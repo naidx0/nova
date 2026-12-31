@@ -50,7 +50,7 @@ const PRESS: Newest = Newest { begins: true, now: false };
 #[tokio::test(start_paused = true)]
 async fn a_nova_from_before_this_is_told_apart_from_one_that_is_away() {
     let (to, mut lines) = mpsc::unbounded_channel();
-    let mut it = follow(To(to));
+    let mut it = follow(To(to), Newest::default());
     let (ear, line, ask) = comes(&mut lines).await;
     assert_eq!(ask, Newest::default(), "to look begins nothing");
     // An engine that ends right now is silent as well.
@@ -72,7 +72,7 @@ async fn a_nova_from_before_this_is_told_apart_from_one_that_is_away() {
 #[tokio::test(start_paused = true)]
 async fn a_press_is_kept_until_it_is_back_and_said_no_more_once_it_is_done() {
     let (to, mut lines) = mpsc::unbounded_channel();
-    let it = follow(To(to));
+    let it = follow(To(to), Newest::default());
     let (ear, line, _) = comes(&mut lines).await;
     gone(ear, &line);
     it.brings(false);
@@ -96,7 +96,7 @@ async fn a_press_is_kept_until_it_is_back_and_said_no_more_once_it_is_done() {
 #[tokio::test(start_paused = true)]
 async fn one_that_goes_to_change_over_is_not_away_until_it_takes_too_long() {
     let (to, mut lines) = mpsc::unbounded_channel();
-    let mut it = follow(To(to));
+    let mut it = follow(To(to), Newest::default());
     it.brings(false);
     let (ear, line, _) = comes(&mut lines).await;
     let change = HowNew::Changes { version: "2".into() };
@@ -114,7 +114,7 @@ async fn one_that_goes_to_change_over_is_not_away_until_it_takes_too_long() {
 #[tokio::test(start_paused = true)]
 async fn one_whose_line_breaks_in_the_middle_is_not_away_at_once() {
     let (to, mut lines) = mpsc::unbounded_channel();
-    let mut it = follow(To(to));
+    let mut it = follow(To(to), Newest::default());
     it.brings(false);
     let (ear, line, _) = comes(&mut lines).await;
     let far = HowNew::Getting { version: "2".into(), percent: 4 };
@@ -132,7 +132,7 @@ async fn one_whose_line_breaks_in_the_middle_is_not_away_at_once() {
 #[tokio::test(start_paused = true)]
 async fn finish_now_is_said_to_one_engine_and_not_to_the_next() {
     let (to, mut lines) = mpsc::unbounded_channel();
-    let mut it = follow(To(to));
+    let mut it = follow(To(to), Newest::default());
     it.brings(false);
     let (mut ear, line, ask) = comes(&mut lines).await;
     assert_eq!(ask, PRESS);

@@ -47,10 +47,11 @@ impl Follows {
     }
 }
 
-pub fn follow(road: impl Road) -> Follows {
+/// `wish`: what it is asked first, on the first line already.
+pub fn follow(road: impl Road, wish: Newest) -> Follows {
     let (asks, asked) = mpsc::unbounded_channel();
     let (tells, stands) = watch::channel(Stands::Dials);
-    let mut one = One { asked, tells, wish: Newest::default(), last: None, left: None, heard: false, silent: 0 };
+    let mut one = One { asked, tells, wish, last: None, left: None, heard: false, silent: 0 };
     tokio::spawn(async move { one.run(&road).await });
     Follows { asks, stands }
 }

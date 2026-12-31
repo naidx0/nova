@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use nova_desk::{HERE, Reach, words};
 use nova_link::{Follows, Stands};
-use nova_model::{Beside, HowNew, beside};
+use nova_model::{Beside, HowNew, Newest, beside};
 use nova_road::{Control, EndpointId};
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
@@ -17,6 +17,9 @@ use super::place::{self, Line, Look};
 use super::{Said, change, checks};
 use crate::nova::{Nova, Post};
 use crate::press::press;
+
+/// The person wants it, and nothing is cut off.
+pub(super) const PRESSED: Newest = Newest { begins: true, now: false };
 
 pub(super) const FILE: &str = "update-all";
 
@@ -109,7 +112,6 @@ impl Both {
         let Some(work) = &self.work else { return };
         let _here = work.enter();
         let Some(follows) = follows(control, road) else { return };
-        follows.brings(false);
         let mut stands = follows.stands.clone();
         work.spawn(async move {
             while stands.changed().await.is_ok() {
@@ -126,7 +128,7 @@ impl Both {
 
 #[cfg(not(test))]
 fn follows(control: &Control, road: &str) -> Option<Follows> {
-    Some(nova_link::follow(control.road(road.parse().ok()?)))
+    Some(nova_link::follow(control.road(road.parse().ok()?), PRESSED))
 }
 
 /// In a test all other computers are made up.
@@ -294,19 +296,16 @@ pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Option<Offer> {
     } else {
         format!("{} {} the update, too", names(&|_| true), if one { "needs" } else { "need" })
     };
-    let (now, later) = (all.iter().filter(|it| it.here).count(), all.iter().filter(|it| !it.here).count());
-    let get = |many, it: String| format!("{it} {}", if many == 1 { "gets" } else { "get" });
-    let mut under = match (now, later) {
-        (1, 0) if one => "It gets the newest now".into(),
-        (0, 1) if one => "It gets the newest when it is back".into(),
-        (now, 0) => format!("{} the newest now", get(now, names(&|it| it.here))),
-        (0, later) => format!("{} the newest when they are back", get(later, names(&|it| !it.here))),
-        (now, later) => format!(
-            "{} the newest now, {} when {} back",
-            get(now, names(&|it| it.here)),
-            names(&|it| !it.here),
-            if later == 1 { "it is" } else { "they are" }
-        ),
+    let later = all.iter().filter(|it| !it.here).count();
+    let mut under = match later {
+        0 if one => "It gets the newest now".into(),
+        0 => "They get the newest now".into(),
+        _ if one => "It gets the newest when it is back".into(),
+        later if later == all.len() => "They get the newest when they are back".into(),
+        later => {
+            let back = if later == 1 { "it is" } else { "they are" };
+            format!("They get the newest now, {} when {back} back", names(&|it| !it.here))
+        }
     };
     if this {
         under += ". This computer goes last";
@@ -358,23 +357,21 @@ pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
         Stands::Old => return say("Its Nova is too old to be told. Update it there once"),
         Stands::Says(it) => &it.far,
     };
+    // As it stands everywhere else.
+    let short = |it: &str| it.parse::<nova_setup::Version>().map_or_else(|()| it.to_owned(), |it| it.to_string());
     match far {
         HowNew::Rests | HowNew::Looks => say("Checking"),
-        HowNew::Getting { version, percent } => say(&format!("Getting {version}, {percent}%")),
+        HowNew::Getting { version, percent } => say(&format!("Getting {}, {percent}%", short(version))),
         HowNew::Waits { sessions, terminals, .. } => {
             let many = |n: usize, one: &str| match n {
                 0 => None,
                 1 => Some(format!("1 {one}")),
                 n => Some(format!("{n} {one}s")),
             };
-            let names = match &sessions[..] {
-                [] => None,
-                [one] => Some(one.clone()),
-                [one, two] => Some(format!("{one} and {two}")),
-                [one, rest @ ..] => Some(format!("{one} and {} more", rest.len())),
-            };
             let terminals = many(*terminals as usize, "terminal");
-            let all: Vec<_> = names.into_iter().chain(terminals.clone()).collect();
+            let named = if sessions.len() > 2 { 1 } else { sessions.len() };
+            let more = (sessions.len() > named).then(|| format!("{} more", sessions.len() - named));
+            let all: Vec<_> = sessions[..named].iter().cloned().chain(more).chain(terminals.clone()).collect();
             if all.is_empty() {
                 return say("Finishes in a moment");
             }
@@ -382,10 +379,12 @@ pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
             let tip = Some(format!("It waits for {whole}. Finish now stops that."));
             Tells { words: format!("Waits for {}", words::and(all)), tip, does: Some(Does::Finish) }
         }
-        HowNew::Changes { version } | HowNew::Opens { version } => say(&format!("Changes over to {version}")),
+        HowNew::Changes { version } | HowNew::Opens { version } => say(&format!("Changes over to {}", short(version))),
         HowNew::Newest => say("Has the newest"),
-        HowNew::Bad { version } => say(&format!("{version} did not open there, so the one before is back")),
-        HowNew::Unread { version } => say(&format!("{version} cannot open the work there. Nothing was stopped")),
+        HowNew::Bad { version } => say(&format!("{} did not open there, so the one before is back", short(version))),
+        HowNew::Unread { version } => {
+            say(&format!("{} cannot open the work there. Nothing was stopped", short(version)))
+        }
         HowNew::NoRoom => say("No room for it there. Make some on its disk, then try again"),
         HowNew::Away => say("It does not reach the place with new versions. It tries again by itself"),
         HowNew::Refused { why } => {

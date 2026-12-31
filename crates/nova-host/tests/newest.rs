@@ -292,7 +292,7 @@ async fn who_asked_follows_it_through_the_change_to_the_new_one() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
     let to = To::default();
-    let it = nova_link::follow(to.clone());
+    let it = nova_link::follow(to.clone(), Newest::default());
     let mut stands = it.stands.clone();
     let mut until = async |what: &dyn Fn(&Stands) -> bool| {
         timeout(LONG_ENOUGH, stands.wait_for(what)).await.expect("in time").unwrap().clone()

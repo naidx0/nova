@@ -12,7 +12,7 @@ use nova_road::Control;
 use nova_setup::Version;
 use stencil_ui::ScrollBlock;
 
-use super::both::{Behind, FILE, both, offer, tells};
+use super::both::{Behind, FILE, PRESSED, both, offer, tells};
 use super::engine::Runs;
 use super::place::tests::here_for_a_test;
 use super::{Line, Look, Said};
@@ -42,7 +42,7 @@ impl Road for To {
 }
 
 pub fn follows(_: &Control, road: &str) -> Option<Follows> {
-    Some(follow(To(road.into())))
+    Some(follow(To(road.into()), PRESSED))
 }
 
 fn host(name: &str, version: &str) -> Host {
@@ -205,11 +205,8 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     assert!(s.all("#update-all").is_empty(), "it is pressed already");
     for (far, words) in [
         (HowNew::Looks, "Checking"),
-        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Getting 9.0.0, 40%"),
-        (
-            waits(&["Fix the login", "Prices", "Letters"], 1),
-            "Waits for Fix the login and 2 more and 1 terminalFinish now",
-        ),
+        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Getting 9.0, 40%"),
+        (waits(&["Fix the login", "Prices", "Letters"], 1), "Waits for Fix the login, 2 more and 1 terminalFinish now"),
         (waits(&["Fix the login"], 0), "Waits for Fix the loginFinish now"),
     ] {
         mini.says(far);
@@ -221,11 +218,11 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     presses(&mut s, ".update-other");
     assert_eq!(mini.asked(), Newest { begins: false, now: true });
     mini.says(HowNew::Changes { version: "9.0.0".into() });
-    s.until("that it changes over", |s| lines(s) == ["Mac miniChanges over to 9.0.0"]);
+    s.until("that it changes over", |s| lines(s) == ["Mac miniChanges over to 9.0"]);
     // The old engine goes and the new one answers. Nobody says away meanwhile, and nothing is cut off there again.
     mini.hangs_up();
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
-    assert_eq!(lines(&s), ["Mac miniChanges over to 9.0.0"]);
+    assert_eq!(lines(&s), ["Mac miniChanges over to 9.0"]);
     mini.greets(&mut s, "9.0.0");
     mini.says(HowNew::Newest);
     s.until("that nothing is left to say", |s| s.all(".update-others .settings-line").is_empty());
@@ -361,7 +358,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     mini.hangs_up();
     mini.hears();
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    let words = "Mac mini9.0.0 did not open there, so the one before is back";
+    let words = "Mac mini9.0 did not open there, so the one before is back";
     s.until("that it fell back", |s| lines(s) == [words]);
     assert_eq!(kept(&s), None, "it is not tried again and again");
     presses(&mut s, "#update-all");
@@ -379,9 +376,9 @@ fn each_state() -> Vec<(Stands, &'static str)> {
         (says(waits(&[], 0)), "Finishes in a moment"),
         (says(waits(&[], 2)), "Waits for 2 terminals; Finish now"),
         (says(waits(&["One", "Two"], 0)), "Waits for One and Two; Finish now"),
-        (says(HowNew::Opens { version: v() }), "Changes over to 9.0.0"),
+        (says(HowNew::Opens { version: v() }), "Changes over to 9.0"),
         (says(HowNew::Newest), "Has the newest"),
-        (says(HowNew::Unread { version: v() }), "9.0.0 cannot open the work there. Nothing was stopped"),
+        (says(HowNew::Unread { version: v() }), "9.0 cannot open the work there. Nothing was stopped"),
         (says(HowNew::NoRoom), "No room for it there. Make some on its disk, then try again"),
         (says(HowNew::Away), "It does not reach the place with new versions. It tries again by itself"),
         (says(HowNew::Refused { why: "why".into() }), "Nothing was taken there. It tries again by itself"),
@@ -409,25 +406,22 @@ fn the_offer_names_who_gets_it_now_and_who_later() {
     assert_eq!(words(&[], true), None);
     assert_eq!(
         words(&[of("One", true), of("Two", true)], false),
-        is("One and Two have an older Nova", "One and Two get the newest now", "Update them")
+        is("One and Two have an older Nova", "They get the newest now", "Update them")
     );
     assert_eq!(
         words(&[of("One", true), of("Two", false)], true),
         is(
             "One and Two have an older Nova",
-            "One gets the newest now, Two when it is back. This computer goes last",
+            "They get the newest now, Two when it is back. This computer goes last",
             "Update all"
         )
     );
     assert_eq!(
         words(&[of("One", false), of("Two", false)], false),
-        is("One and Two have an older Nova", "One and Two get the newest when they are back", "Update them")
+        is("One and Two have an older Nova", "They get the newest when they are back", "Update them")
     );
     let many = ["One", "Two", "Three", "Four"].map(|it| of(it, true));
-    assert_eq!(
-        words(&many, false),
-        is("4 computers have an older Nova", "4 computers get the newest now", "Update them")
-    );
+    assert_eq!(words(&many, false), is("4 computers have an older Nova", "They get the newest now", "Update them"));
 }
 
 /// The person pressed it at another computer, and here a window is open.
@@ -511,7 +505,7 @@ fn pictures_of_the_other_computers() {
     studio.says(waits(&["Prices for the summer", "Letter to all customers", "One more"], 1));
     s.until("how they stand", |s| s.text().contains("Waits for") && s.text().contains("40%"));
     shot(&mut s, "04-on-their-way");
-    for look in ["black", "day"] {
+    for look in ["black", "dusk"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
         shot(&mut s, &format!("05-on-their-way-{look}"));
     }
