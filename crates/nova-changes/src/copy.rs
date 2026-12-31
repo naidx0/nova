@@ -191,7 +191,10 @@ impl Shelf {
 
     fn clears(&self, at: &Path) -> Result<()> {
         // Half of one is none: from now on nobody takes it for whole.
-        let forgets = |copy: &mut Inner| copy.state.origin.take().inspect(|_| _ = copy.save());
+        let forgets = |copy: &mut Inner| {
+            copy.repo.hushes();
+            copy.state.origin.take().inspect(|_| _ = copy.save())
+        };
         if let Some(origin) = self.opens(at, true).ok().and_then(|copy| forgets(&mut copy.inner()))
             && let Ok(book) = self.book(&origin.project)
         {

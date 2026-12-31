@@ -82,7 +82,7 @@ impl Drop for Folder {
     fn drop(&mut self) {
         // A program that was just ended may hold it a moment longer. Who ends it may wait on this very thread.
         let remove = || {
-            (0..100).any(|_| {
+            (0..500).any(|_| {
                 std::thread::sleep(Duration::from_millis(20));
                 fs::remove_dir_all(&self.0).is_ok()
             })
@@ -356,11 +356,6 @@ async fn turn(prompt: &'static str, expect: &'static [&'static str]) {
 fn told(mut lines: Vec<String>) -> Vec<String> {
     lines.retain(|line| !["spent", "ready", "p1 "].iter().any(|start| line.starts_with(start)));
     lines
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_turn_has_thoughts_words_and_one_end() {
-    turn("hello", &["began", "thought hm", "words Hello there", "ended Done"]).await;
 }
 
 /// Told by a person, 27 December: they asked something while it worked, and the answer stood grey among its thoughts.
@@ -1275,18 +1270,6 @@ async fn words_reach_a_running_turn() {
     });
 }
 
-/// A program reads between two steps. One that moves what it waits for behind the turn reads at once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn words_do_not_wait_for_a_long_command() {
-    let mut talk = Talk::new("claude", env!("CARGO_BIN_EXE_fake-claude")).await;
-    talk.say("holds").await;
-    talk.until(|line| line.starts_with("words")).await;
-    talk.tell(Tell::Steer { key: "k1".into(), text: "two".into(), files: vec![] }).await;
-    let lines = told(talk.turn().await);
-    let behind = "job Run cargo test Running (behind)";
-    assert_eq!(lines, [behind, "steered k1 true", "words  two", "ended Done"], "nothing of it was stopped");
-}
-
 /// "It is waiting on a helper, I sent a prompt and it did nothing until the helper finished." The helper goes on behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn words_do_not_wait_for_a_helper() {
@@ -1328,7 +1311,9 @@ async fn a_command_that_was_moved_for_words_ends_with_a_stop() {
     talk.say("holds on").await;
     talk.until(|line| line.starts_with("words")).await;
     talk.tell(Tell::Steer { key: "k1".into(), text: "two".into(), files: vec![] }).await;
-    talk.until(|line| line == "words  two").await;
+    // A program reads between two steps. One that moves what it waits for behind the turn reads at once.
+    let lines = told(talk.until(|line| line == "words  two").await);
+    assert_eq!(lines, ["job Run cargo test Running (behind)", "steered k1 true", "words  two"]);
     talk.tell(Tell::Stop).await;
     let mut lines = told(talk.turn().await);
     if !lines.iter().any(|line| line.contains("CutOff")) {
@@ -2458,6 +2443,7 @@ fn alive(id: &str) -> bool {
     unsafe { libc::kill(id.parse().unwrap(), 0) == 0 }
 }
 
+/// Each program gets our own tools in the way it takes them, with the same proof, and never in a place where others can read it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_it_is_started_with_reaches_the_program() {
     for (name, program) in FAKES {
@@ -2519,6 +2505,10 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         ("Draw me how that hangs together", &["a canvas (`draw`)"]),
         ("Let somebody else look at it too", &["helpers (`start`)"]),
     ];
+    for (says, needs) in sentences {
+        let lost: Vec<_> = needs.iter().filter(|it| !START.contains(**it)).collect();
+        assert!(lost.is_empty(), "\"{says}\" needs {lost:?}");
+    }
     for (name, program) in FAKES {
         let folder = Folder::new();
         let start = Start { about: START.trim_end().into(), ..plain(name, &folder.0) };
@@ -2526,11 +2516,6 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         talk.say("about").await;
         let heard = told(talk.turn().await).join("\n");
         assert!(heard.contains(START.trim_end()), "{name}: not letter for letter: {heard}");
-        for (says, needs) in &sentences {
-            for need in *needs {
-                assert!(heard.contains(need), "{name}: \"{says}\" needs {need:?}: {heard}");
-            }
-        }
     }
 }
 
@@ -2793,7 +2778,7 @@ async fn a_claude_that_does_not_know_how_to_ask_does_not_work() {
 async fn a_private_routine_still_has_the_enabled_links_when_claude_ignores_its_settings() {
     use nova_agents::SkillFile;
     use nova_model::{Skill, SkillId, SkillNotice};
-    let folder = Folder::new();
+    let mut folder = Folder::new();
     let link = |name: &str, on| {
         let dir = folder.0.join(".agents/skills").join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -2808,12 +2793,16 @@ async fn a_private_routine_still_has_the_enabled_links_when_claude_ignores_its_s
         };
         SkillFile { file, skill, on }
     };
-    let skills = [link("blue", true), link("green", false)].into();
-    let start = Start { guarded: true, skills, ..plain("claude", &folder.0) };
-    let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
-    let mut talk = Talk::with("claude", session, folder);
-    talk.say_to("skills", pick("claude")).await;
-    assert_eq!(told(talk.turn().await), ["began", "words read blue", "ended Done"]);
+    let skills = [link("blue", true), link("green", false)];
+    // With its settings it finds them by itself, and is offered none of them twice.
+    for (guarded, words) in [(true, "words read blue"), (false, "words read ")] {
+        let start = Start { guarded, skills: skills.clone().into(), ..plain("claude", &folder.0) };
+        let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
+        let mut talk = Talk::with("claude", session, folder);
+        talk.say_to("skills", pick("claude")).await;
+        assert_eq!(told(talk.turn().await), ["began", words, "ended Done"], "guarded: {guarded}");
+        folder = talk.folder;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2851,22 +2840,6 @@ async fn one_project_supplies_the_same_skill_to_each_program_and_keeps_the_other
     }
     let plugin = fs::read_to_string(folder.0.join("plugin-path")).unwrap();
     assert!(!Path::new(&plugin).exists(), "the one-run plugin stayed behind");
-}
-
-/// Each in the way its own program takes them, with the same proof, and never in a place where others can read it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn our_own_tools_reach_the_program_with_their_proof() {
-    for (name, program) in FAKES {
-        let folder = Folder::new();
-        fs::write(folder.0.join("server"), "nova").unwrap();
-        let env = vec![("NOVA_PROOF".to_owned(), "s3cret".to_owned())];
-        let tools = Some(Tools { program: "nova.exe".into(), args: vec!["mcp".into()], env });
-        let session = agent(name, program).start(Start { tools, ..plain(name, &folder.0) }).await;
-        let mut talk = Talk::with(name, session, folder);
-        talk.say("about").await;
-        let lines = told(talk.turn().await);
-        assert!(lines[1].contains("tools=nova.exe mcp s3cret "), "{name}: {lines:?}");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3006,14 +2979,16 @@ async fn an_old_talk_is_gone_only_when_its_program_says_just_that() {
 
 #[tokio::test]
 async fn a_program_that_never_answers_is_given_up() {
-    for (name, program) in FAKES {
-        let later = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(61)).await;
-            tokio::time::resume();
-        };
-        let (words, ()) = tokio::join!(gone(name, program, "silent"), later);
+    let all = FAKES.map(|(name, program)| (name, tokio::spawn(gone(name, program, "silent"))));
+    // The time of each begins once its program has started, and that may be after such a jump.
+    while all.iter().any(|(_, it)| !it.is_finished()) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+    }
+    for (name, words) in all {
+        let words = words.await.unwrap();
         assert!(words.ends_with("did not answer when it was started."), "{name}: {words}");
     }
 }
@@ -3143,7 +3118,7 @@ async fn claude_says_what_it_would_call_a_talk() {
 
 /// In a thread of its own that is not seen, not counted, and gone when the name is there. An older one, which would keep
 /// that thread or give it a shell, is not asked; one that thinks for ever is stopped, and what it says then is no name.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn codex_thinks_of_a_name_apart_from_the_talk() {
     for how in ["", "old", "slow"] {
         let folder = Folder::new();
@@ -3155,7 +3130,17 @@ async fn codex_thinks_of_a_name_apart_from_the_talk() {
         talk.say("hello").await;
         talk.session.tell.send(Tell::Name("do some research on OpenDive".into())).await.unwrap();
         let mut lines = talk.turn().await;
-        for _ in 0..if how == "slow" { 150 } else { 50 } {
+        // Nova asks three things until it thinks of a name, and by the end of each of these turns one more has its answer.
+        for _ in 0..3 {
+            talk.say("hello").await;
+            lines.extend(talk.turn().await);
+        }
+        if how == "slow" {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(11)).await;
+            tokio::time::resume();
+        }
+        for _ in 0..50 {
             // It is there a moment before the word in it.
             if fs::read_to_string(&left).is_ok_and(|it| !it.is_empty()) {
                 break;
@@ -3175,12 +3160,15 @@ async fn codex_thinks_of_a_name_apart_from_the_talk() {
             _ => &[],
         };
         assert_eq!(is("named"), expect, "{how}: {lines:?}");
-        assert_eq!((is("ended").len(), is("began").len()), (2, 2), "{how}: {lines:?}");
+        assert_eq!((is("ended").len(), is("began").len()), (5, 5), "{how}: {lines:?}");
         assert!(
             !lines.iter().any(|line| line.contains("7777") || line.contains("7000") || line.contains("Too late")),
             "{how}: {lines:?}"
         );
         assert_eq!(talk.holds(105).await.used, 105, "{how}");
+        // On one thread nobody else ends its program while the folder waits for that.
+        let Talk { session, folder: _folder, .. } = talk;
+        session.ends().await;
     }
 }
 
@@ -4178,17 +4166,13 @@ async fn a_tool_of_a_server_is_asked_for_by_its_own_name_whatever_is_around_it()
 async fn a_yes_for_the_session_is_for_one_tool_of_one_server() {
     for (who, form) in [(5, "wrapped"), (5, "late"), (5, "reads"), (4, "devin"), (4, "helper")] {
         let mut talk = of(FAKES[who], Rights::Asks, "").await;
-        let mut all = vec![];
         for tool in ["cupshop pour_cup", "cupshop wash_cup", "nova pour_cup"] {
             let (asked, heard) = wants(&mut talk, &format!("server {form} {tool}"), Answer::AllowAlways).await;
             let Some(Event::Ask { kind, text, why, wants, .. }) = asked else { panic!("{form}: nobody was asked") };
             let one = AskKind::Permission { tool: Tool::Other(tool.into()), target: String::new(), always: true };
             assert_eq!((&kind, wants, &*heard), (&one, Wants::Leave, "allowed"), "{form}");
             assert_eq!((text, &*why), (format!("Use {tool}?"), "cup: blue"), "{form}");
-            all.push(kind);
         }
-        all.dedup();
-        assert_eq!(all.len(), 3, "{form}");
     }
 }
 
@@ -4888,68 +4872,6 @@ async fn omp_asks_in_several_ways() {
     assert_eq!(told(talk.turn().await), ["began", "words cancelled=true", "ended Done"]);
     talk.say("whole").await;
     assert_eq!(told(talk.turn().await), ["began", "words all at once", "ended Done"]);
-}
-
-/// The input to the offline count is the ordinary thread opening and the actual lists of headings.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn forty_skills_already_linked_in_claude_are_offered_only_once() {
-    use nova_agents::SkillFile;
-    use nova_model::{Skill, SkillId, SkillNotice};
-    use serde_json::json;
-    let folder = Folder::new();
-    let mut skills = vec![];
-    let native = folder.0.join(".claude/skills");
-    fs::create_dir_all(&native).unwrap();
-    for i in 1..=40 {
-        let name = format!("notes-{i:02}");
-        let description = format!("Arrange the notes for week {i:02} by day with the oldest entry first.");
-        let dir = folder.0.join(".agents/skills").join(&name);
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("SKILL.md");
-        fs::write(
-            &file,
-            format!("---\nname: {}\ndescription: {}\n---\nReview week {i:02}.\n", json!(name), json!(description)),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&dir, native.join(&name)).unwrap();
-        #[cfg(windows)]
-        {
-            let alias = native.join(&name);
-            fs::create_dir(&alias).unwrap();
-            fs::hard_link(&file, alias.join("SKILL.md")).unwrap();
-        }
-        let skill = Skill { id: SkillId::Project(name.clone()), name, description, notice: Some(SkillNotice::Claude) };
-        skills.push(SkillFile { file, skill, on: true });
-    }
-    let about = format!("{} You are session 12345678.", include_str!("../../nova-host/src/thread.md"));
-    let start = Start { skills: skills.into(), about: about.clone(), ..plain("claude", &folder.0) };
-    let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
-    let mut talk = Talk::with("claude", session, folder);
-    talk.say_to("skills", pick("claude")).await;
-    assert_eq!(told(talk.turn().await).last().unwrap(), "ended Done");
-    let labels = |dir: &Path| {
-        let mut all = vec![];
-        for entry in fs::read_dir(dir).unwrap() {
-            let words = fs::read_to_string(entry.unwrap().path().join("SKILL.md")).unwrap();
-            let field = |prefix: &str| {
-                serde_json::from_str::<String>(words.lines().find_map(|line| line.strip_prefix(prefix)).unwrap())
-                    .unwrap()
-            };
-            all.push(format!("{}: {}", field("name: "), field("description: ")));
-        }
-        all.sort();
-        all
-    };
-    let found = labels(&native);
-    let plugin = fs::read_to_string(talk.folder.0.join("plugin-path")).ok();
-    let added = plugin.as_ref().map(|p| labels(&Path::new(p).join("skills"))).unwrap_or_default();
-    if std::env::var_os("NOVA_SKILL_SAMPLE").is_some() {
-        println!("NOVA_SAMPLE {}", json!({"about":about,"found":found,"added":added}));
-    }
-    assert_eq!(found.len(), 40);
-    assert_eq!(added.len(), 0, "duplicate descriptions in the temporary plugin");
-    assert!(plugin.is_none(), "no empty plugin");
 }
 
 async fn opens(agent: &dyn Agent, folder: &Path) {

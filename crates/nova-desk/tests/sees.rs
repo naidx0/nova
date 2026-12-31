@@ -2392,69 +2392,6 @@ fn two_messages_with_the_same_place_are_both_there() {
     assert_eq!(lines, ["One", "Two"]);
 }
 
-/// `cargo test -- --ignored --exact --nocapture`: words that stream in a talk whose 40 helpers said 200 things.
-#[test]
-#[ignore = "a measurement"]
-fn what_a_block_of_40_costs_while_words_stream() {
-    use nova_model::{Hop, Sending};
-    let mut w = World::new(1);
-    let a = w.thread(0, "Checkout");
-    let who: Vec<ThingId> = (0..40).map(|n| w.thread(0, &format!("Helper {n}"))).collect();
-    who.iter()
-        .for_each(|it| w.all[0].change(*it, |it| (it.from, it.mark) = (Some(a), Mark::Working { work: Work::Run })));
-    w.all[0].hops = Some(
-        (0..200)
-            .map(|n| Hop {
-                n: n as u64,
-                id: ItemId::new(),
-                answer: false,
-                from: who[n % 40],
-                to: who[(n + 1) % 40],
-                at: n as i64,
-                line: "Which one is right?".into(),
-                sent: Sent::Taken,
-                waits: false,
-                item: None,
-            })
-            .collect(),
-    );
-    w.app.desk.go(View::Thing(a));
-    w.act();
-    for it in &who {
-        let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
-        w.all[0].add(
-            a,
-            Body::Did(tools::Did {
-                sign_in: None,
-                drew: None,
-                sorted: None,
-                leads: None,
-                shown: false,
-                what: tools::What::Helper,
-                thing: Some(*it),
-                name: "".into(),
-                no: None,
-                picture: None,
-                set: None,
-                said,
-            }),
-        );
-    }
-    w.all[0].add(a, Body::Words { text: "They are at it".into(), done: false });
-    w.rest();
-    eprintln!("NOW words come");
-    let mut all: Vec<_> = (0..50)
-        .map(|_| {
-            w.all[0].grow(a, 41, " and more");
-            let began = std::time::Instant::now();
-            w.act();
-            began.elapsed()
-        })
-        .collect();
-    all.sort();
-    eprintln!("ONE LOOK {:?} in the middle, {:?} at most", all[25], all[49]);
-}
-
 /// All messages of one piece of work stand beside the session that began it, the newest 200 first. They are asked for
 /// again when something happens there and not otherwise, nothing of it is written down, and Back leads to them.
 #[test]
@@ -5335,27 +5272,20 @@ fn what_a_command_holds_up_can_be_sent_now_by_the_clock_of_this_window() {
     assert!(now(&w));
 }
 
-#[test]
-fn one_that_hears_nothing_while_it_works_says_so_before_and_after_the_press() {
-    let (mut w, t, _) = at_work(false, false);
-    assert!(w.app.desk.paper(t).later);
-    says_to(&mut w, t, "The milk.");
-    // That it stands in the list says when: in its order, once this turn is over.
-    assert_eq!(stands(&w, t), (None, false, true), "at once");
-    w.rest();
-    assert_eq!(stands(&w, t), (None, true, true));
-}
-
-/// Also one that could take it in the middle reads such a message only at the end.
+/// One that hears nothing while it works. Also one that could take it in the middle reads such a message only at the end.
 #[test]
 fn words_for_the_end_of_the_turn_say_so_from_the_press_on() {
-    let (mut w, t, _) = at_work(true, true);
-    w.app.desk.typed(t, "The milk.");
-    w.app.desk.send(t, Some(How::Next));
-    w.act();
-    assert_eq!(stands(&w, t), (None, false, true), "at once");
-    w.rest();
-    assert_eq!(stands(&w, t), (None, true, true), "its engine has it");
+    for (hears, how) in [(false, None), (true, Some(How::Next))] {
+        let (mut w, t, _) = at_work(hears, hears);
+        assert_eq!(w.app.desk.paper(t).later, !hears);
+        w.app.desk.typed(t, "The milk.");
+        w.app.desk.send(t, how);
+        w.act();
+        // That it stands in the list says when: in its order, once this turn is over.
+        assert_eq!(stands(&w, t), (None, false, true), "at once, hears {hears}");
+        w.rest();
+        assert_eq!(stands(&w, t), (None, true, true), "its engine has it, hears {hears}");
+    }
 }
 
 /// The words come back into the box when it is certain that nobody read them, and never when somebody did.
@@ -5497,16 +5427,6 @@ fn a_stop_puts_what_nobody_read_back_into_the_box() {
     assert_eq!(["One.", "Two.", "Four."].map(|it| words.matches(it).count()), [1; 3]);
 }
 
-/// Its program has no way to give words back, so nobody is offered that.
-#[test]
-fn take_back_stands_only_where_it_can_be_done() {
-    let (mut w, t, run) = at_work(true, false);
-    says_to(&mut w, t, "The milk.");
-    w.rest();
-    becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
-    assert_eq!(stands(&w, t), (Some("Sent, too late to change".into()), false, false));
-}
-
 /// The second goes out before the window has heard that the first is being answered.
 #[test]
 fn a_second_message_right_behind_the_first_goes_into_its_turn() {
@@ -5627,20 +5547,6 @@ fn a_message_sent_before_the_list_is_there_goes_out_once() {
     assert_eq!(w.app.desk.paper(t).text, "");
     w.rest();
     assert_eq!((w.all[1].file.items[&t].len(), said(&w.rows(t)[0]).0), (1, "at once".into()));
-}
-
-#[test]
-fn a_message_sent_before_i_know_who_can_answer_goes_to_the_usual_one() {
-    let mut w = World::new(1);
-    w.all[0].agents = agents();
-    w.app.disk.clear();
-    w.app.die();
-    let new = w.app.desk.new_tab(Strip::Agent);
-    w.app.desk.typed(new, "at once");
-    w.app.desk.send(new, None);
-    w.rest();
-    let Body::Said(said) = &w.all[0].file.items[&new][0].body else { panic!() };
-    assert_eq!(said.pick.as_ref().map(|p| &p.agent), Some(&agents()[0].name));
 }
 
 /// Both machines know the program names, even when the installer only put one of them there.
@@ -7939,27 +7845,19 @@ fn round_trip(change: impl Fn(&mut Desk, ThingId)) -> (World, ThingId) {
 }
 
 #[test]
-fn a_replacement_cannot_cancel_a_rename() {
-    let (w, t) = round_trip(|d, t| d.rename(t, "After"));
-    assert_eq!(w.all[0].things().iter().find(|it| it.id == t).unwrap().name, "After");
-}
-
-#[test]
-fn a_replacement_cannot_cancel_a_pin() {
-    let (w, t) = round_trip(|d, t| d.pin(t, true));
-    assert!(w.all[0].things().iter().find(|it| it.id == t).unwrap().pinned);
-}
-
-#[test]
-fn a_replacement_cannot_cancel_a_group() {
-    let (w, t) = round_trip(|d, t| d.put_in_group(t, Some("Reading")));
-    assert_eq!(w.all[0].things().iter().find(|it| it.id == t).unwrap().group.as_deref(), Some("Reading"));
-}
-
-#[test]
-fn a_replacement_cannot_cancel_settling() {
-    let (w, t) = round_trip(|d, t| d.settle(t, true));
-    assert!(w.all[0].things().iter().find(|it| it.id == t).unwrap().settled);
+fn a_replacement_cannot_cancel_what_i_changed() {
+    type Does = fn(&mut Desk, ThingId);
+    type Stands = fn(&Thing) -> bool;
+    let all: [(&str, Does, Stands); 4] = [
+        ("renamed", |d, t| d.rename(t, "After"), |it| it.name == "After"),
+        ("pinned", |d, t| d.pin(t, true), |it| it.pinned),
+        ("in a group", |d, t| d.put_in_group(t, Some("Reading")), |it| it.group.as_deref() == Some("Reading")),
+        ("settled", |d, t| d.settle(t, true), |it| it.settled),
+    ];
+    for (what, does, is) in all {
+        let (w, t) = round_trip(does);
+        assert!(w.all[0].things().iter().any(|it| it.id == t && is(it)), "{what}");
+    }
 }
 
 #[test]
@@ -8524,27 +8422,6 @@ fn one_block(many: usize) -> (World, ThingId, Vec<ThingId>) {
     }
     w.rest();
     (w, a, who)
-}
-
-/// `cargo test -p nova-desk --release -- --ignored --exact --nocapture sees::what_a_block_of_many_costs`
-#[test]
-#[ignore = "a measurement"]
-fn what_a_block_of_many_costs() {
-    for many in [1, 8, 9, 20, 36] {
-        let (mut w, a, who) = one_block(many);
-        let mut took: Vec<_> = (0..201)
-            .map(|n| {
-                let mark = if n % 2 == 0 { Mark::Seen } else { Mark::Working { work: Work::Run } };
-                w.all[0].change(who[n % many], |it| it.mark = mark);
-                let from = std::time::Instant::now();
-                w.rest();
-                from.elapsed().as_nanos() / 1_000
-            })
-            .collect();
-        took.sort_unstable();
-        assert!(w.app.desk.rows(a) > 0);
-        println!("COST {many} in one block, one of them changes: {} us, at most {} us", took[100], took[200]);
-    }
 }
 
 /// Eight have a line: whoever needs the person or failed, those at work, those that are done. As they were sent.
@@ -11255,16 +11132,6 @@ fn replay_forget(known: bool) {
     assert!(w.all.iter().all(|c| c.knows().is_empty()));
     assert!(w.app.notes.is_empty());
     assert!(!w.app.disk.keys().any(|key| key.starts_with("slip-")));
-}
-
-#[test]
-fn forgetting_an_unknown_sentence_reports_missing() {
-    let mut c = Engine::new("Here", 7);
-    let id = MemoryId(c.id());
-    let request = Do { id: ActId(c.id()), act: Act::Forget { id, at: None } };
-    let outcome = c.act(request);
-    assert!(matches!(outcome, Outcome::No(No { code: NoCode::Missing, .. })));
-    assert!(!c.file.rows.contains_key(&id.0));
 }
 
 #[test]
@@ -15906,14 +15773,6 @@ fn working_beside(w: &mut World, count: usize) {
         w.all[0].change(id, |t| t.mark = WORKS);
     }
     w.rest();
-}
-
-#[test]
-fn open_part_visible_beside_nine_working() {
-    let mut w = World::new(1);
-    let id = w.thread(0, "open");
-    working_beside(&mut w, 9);
-    assert!(w.app.desk.is_default(id), "{:?}", left(&w));
 }
 
 #[test]

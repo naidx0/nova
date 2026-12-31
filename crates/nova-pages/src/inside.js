@@ -610,6 +610,13 @@
     cover,
     // Whether one signs in here: also where only the name is asked for, and where the field is not in sight yet. Else
     // where this is, for the address can say it as well.
+    // Whether the keyboard is in a part that the site cannot see into: the frame of an extension, or what holds it.
+    keysElsewhere() {
+      const at = active();
+      if (!at || at === document.body || at === document.documentElement) return false;
+      if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
+      return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
+    },
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
@@ -809,6 +816,13 @@
       if (!at || !want || !has(at)) return [];
       for (let next; (next = [...at.children].find(has)); ) at = next;
       return [at];
+    },
+    // Whether these words stand nowhere outside of `el`, in whatever letters. What only listens has no name for the engine.
+    alone(el, wanted) {
+      const plain = (it) => (it ?? "").replace(/\s+/g, " ").trim().toLowerCase(), want = plain(wanted);
+      const says = (it) => [...it.childNodes].some((n) => n.nodeType === 3 && plain(n.data) === want) ||
+        ["aria-label", "title", "alt", "value", "placeholder"].some((name) => it.hasAttribute(name) && plain(it.getAttribute(name)) === want);
+      return !everywhere("*").some((it) => !el?.contains(it) && !SILENT.test(it.localName) && says(it));
     },
     // A path can ask how the value of a field begins, so the secret ones have none meanwhile.
     css(path) {
