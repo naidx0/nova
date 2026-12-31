@@ -54,8 +54,14 @@ impl Far {
         self.all.iter().filter(|(_, it)| it.waits.is_some() && it.shown.is_none()).map(|it| *it.0)
     }
 
-    pub fn any_waits(&self) -> bool {
-        self.first_waits().next().is_some()
+    /// Nothing of another computer is open, and nothing of one is kept.
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty() && self.beside.is_empty()
+    }
+
+    /// The files that are pages, also one that is on its way.
+    pub fn pages(&self) -> impl Iterator<Item = ThingId> {
+        self.all.iter().filter(|(_, it)| FileKind::of(&it.name) == FileKind::Page).map(|it| *it.0)
     }
 }
 

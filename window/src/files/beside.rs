@@ -55,6 +55,8 @@ pub struct Beside {
     wide: usize,
     /// Since when a page waits, and what its line says of that.
     waits: HashMap<ThingId, (f64, bool)>,
+    /// What each line says now.
+    said: HashMap<ThingId, String>,
     #[cfg(test)]
     gave: Vec<(u64, Result<Part, Lacks>)>,
 }
@@ -69,9 +71,16 @@ impl Default for Beside {
             count: 0,
             wide: WIDE,
             waits: HashMap::new(),
+            said: HashMap::new(),
             #[cfg(test)]
             gave: vec![],
         }
+    }
+}
+
+impl Beside {
+    pub fn is_empty(&self) -> bool {
+        self.kept.is_empty() && self.waits.is_empty() && self.said.is_empty() && self.wants.is_empty()
     }
 }
 
@@ -435,7 +444,7 @@ pub fn ended(nova: &mut Nova, road: &str) {
 pub fn turn(nova: &mut Nova, there: impl Fn(PageId) -> bool) -> Option<f64> {
     let clock = nova.clock;
     let far = &nova.see::<Files>().far;
-    if far.beside.kept.is_empty() && far.beside.waits.is_empty() && !far.any_waits() {
+    if far.is_empty() {
         return None;
     }
     let beside = mine(nova);
@@ -455,15 +464,13 @@ pub fn turn(nova: &mut Nova, there: impl Fn(PageId) -> bool) -> Option<f64> {
         now.insert(thing, (since, clock - since >= SAYS));
     }
     let due = now.values().filter(|it| !it.1).map(|it| it.0 + SAYS).reduce(f64::min);
-    let says = |all: &HashMap<ThingId, (f64, bool)>| {
-        let mut all: Vec<_> = all.iter().filter(|it| it.1.1).map(|it| *it.0).collect();
-        all.sort();
-        all
-    };
-    let other = says(&now) != says(&far.beside.waits);
-    // Only what one sees is news.
-    let files = if other { nova.my::<Files>() } else { nova.quiet::<Files>() };
-    files.far.beside.waits = now;
+    mine(nova).waits = now;
+    // Also when nothing came or went but the computer itself. Only what one sees is news.
+    let lines = |it: ThingId| says(nova, it, true).map(|says| (it, says));
+    let said: HashMap<_, _> = nova.see::<Files>().far.pages().filter_map(lines).collect();
+    if said != nova.see::<Files>().far.beside.said {
+        nova.my::<Files>().far.beside.said = said;
+    }
     due
 }
 

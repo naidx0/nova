@@ -289,6 +289,30 @@ fn a_page_whose_computer_goes_away_keeps_what_came_says_so_and_goes_on_when_it_i
     assert_eq!(beside::gave(&mut s.window.nova), [(two, Err(Lacks::Away))]);
 }
 
+/// Nothing else happens in that moment, and the line still says it.
+#[test]
+fn the_line_over_a_page_says_at_once_that_its_computer_went_and_that_it_is_back() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>"), ("one.png", b"one")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    goes_away(&mut s);
+    assert_eq!(line(&s), "Studio is away", "nobody waits for anything");
+    comes_back(&mut s, on);
+    assert_eq!(line(&s), "on Studio");
+    studio.wants(&mut s, page, "one.png", None);
+    s.run(700.0);
+    assert_eq!(line(&s), "Coming from Studio");
+    goes_away(&mut s);
+    assert_eq!(line(&s), "Studio is away", "and it waits for a picture");
+    // Long after what lay beside it was forgotten here.
+    comes_back(&mut s, on);
+    studio.serves(&mut s);
+    s.jump(crate::lately::STAYS + 60.0);
+    goes_away(&mut s);
+    assert_eq!(line(&s), "Studio is away");
+}
+
 #[test]
 fn a_page_far_away_loads_again_when_it_or_what_lies_beside_it_was_written() {
     let (mut s, talk) = far();
