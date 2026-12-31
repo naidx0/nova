@@ -129,6 +129,8 @@ pub struct Engine {
     pub carries: Result<Vec<carry::Coming>, No>,
     pub carry_asked: Vec<carry::AskCarry>,
     pub carry_fails: Vec<(String, String)>,
+    /// The other computer went away before these.
+    pub carry_waits: Vec<String>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -209,6 +211,7 @@ impl Engine {
             carries: Ok(vec![]),
             carry_asked: vec![],
             carry_fails: vec![],
+            carry_waits: vec![],
             given: HashMap::new(),
             full: false,
             paces: vec![],
@@ -601,8 +604,10 @@ impl Engine {
                     let came = |it: &carry::Ticked| {
                         let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
                         let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
+                        let waits = self.carry_waits.contains(&it.key);
+                        let why = why.or(waits.then(|| "The other computer is away.".into()));
                         let id = (has_id && why.is_none()).then(Uuid::now_v7);
-                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why }
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
                     };
                     let got = match ask {
                         carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),

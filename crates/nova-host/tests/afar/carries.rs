@@ -295,6 +295,51 @@ async fn what_changed_over_there_since_one_looked_does_not_come() {
     assert!(brings(&mut near, vec![gone]).await[0].why.is_some());
 }
 
+/// It goes away between two of them: what is here is whole and stays, and of the rest it is said that it waits.
+#[tokio::test]
+async fn what_did_not_come_before_the_other_one_went_away_waits_for_it() {
+    let (it, mut near, _far) = Two::new().await;
+    let (home, there) = (it.folders[0].path().join(".agents/skills"), it.folders[1].path());
+    for name in ["bread", "cake", "tart"] {
+        fs::write(skill(there, name, "Bake it").join("more.md"), name).unwrap();
+    }
+    let all = looks(&mut near).await;
+    it.wire.files_left.store(1, SeqCst);
+    let came = brings(&mut near, ticks(&all)).await;
+    let said: Vec<_> = came.iter().map(|it| (&*it.key, it.why.is_none(), it.waits)).collect();
+    assert_eq!(said, [("bread", true, false), ("cake", false, true), ("tart", false, true)], "{came:?}");
+    assert_eq!(files(&home.join("bread")), files(&there.join(".agents/skills/bread")));
+    assert!(!home.join("cake").exists() && !home.join("tart").exists());
+    // Asked again while it is away: nothing broke, and all of it waits.
+    let rest = ticks(all.iter().filter(|it| it.it.key != "bread"));
+    assert!(brings(&mut near, rest.clone()).await.iter().all(|it| it.waits));
+    it.wire.mend();
+    assert!(brings(&mut near, rest).await.iter().all(|it| it.why.is_none() && !it.waits));
+    assert!(home.join("tart/more.md").exists());
+}
+
+/// A key in what a program is started with: one sees that there is something, and it stays there.
+#[tokio::test]
+async fn a_command_with_a_key_in_it_is_said_without_the_key() {
+    let (_it, mut near, mut far) = Two::new().await;
+    let hat = Carried {
+        kind: Carries::Extension,
+        does: vec![
+            format!("Command at start: curl -H 'token: {KEY}' example.com"),
+            format!("token={KEY}"),
+            "Skill /tea".into(),
+        ],
+        about: "A hat".into(),
+        value: None,
+        ..setting("hat", "")
+    };
+    assert_eq!(asks_for(&mut far, AskCarry::Has(vec![hat])).await, Ok(GotCarry::Has));
+    let all = looks(&mut near).await;
+    assert_eq!(the(&all, "hat").it.does, ["Command at start: ***", "***", "Skill /tea"]);
+    assert_eq!(stays(the(&all, "hat")), "A key is in it");
+    assert!(!near.all().contains(KEY));
+}
+
 /// What holds a key stays, and what needs one says its name.
 #[tokio::test]
 async fn what_holds_a_key_stays_and_what_needs_one_says_so() {

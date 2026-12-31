@@ -138,7 +138,7 @@ fn one_list_by_kind_says_how_many_are_missing_and_ticks_only_those() {
     assert_eq!(two.says("till-api"), "Needs its key here");
     assert_eq!(two.says("linear"), "Sign in here afterwards");
     assert_eq!(two.says("till"), "A key is in it: run.sh");
-    assert_eq!(two.says("tea"), "Different here, changed 2 h ago. On Studio changed 3 d ago.");
+    assert_eq!(two.says("tea"), "Different here");
     let names: Vec<_> = two.app.desk.carrying().unwrap().heads().iter().map(nova_desk::carry::Under::says).collect();
     let skills = "receipts. 1 is different here. 1 cannot come";
     assert_eq!(names, ["linear, lint and till-api", skills, "Theme"]);
@@ -199,6 +199,18 @@ fn what_lets_agents_do_more_is_not_ticked() {
     ]);
     assert_eq!(two.ticks(), ["size"]);
     assert_eq!(two.says("visits"), "Agents may do more with it, so it is not ticked");
+    // They stand by themselves at the end, and no press for many takes one of them along.
+    let heads = |two: &Two| {
+        let all = two.app.desk.carrying().unwrap().heads();
+        all.iter().map(|it| (it.head, it.head.says(), it.missing)).collect::<Vec<_>>()
+    };
+    assert_eq!(heads(&two), [(Head::Settings, "Settings", 1), (Head::More, "What agents may do", 2)]);
+    two.app.desk.carry_tick_all(Head::Settings);
+    two.app.desk.carry_tick_all(Head::Settings);
+    two.app.desk.carry_tick_all(Head::More);
+    assert_eq!(two.ticks(), ["size"]);
+    two.app.desk.carry_tick(Carries::Setting, "visits");
+    assert_eq!(two.ticks(), ["size", "visits"], "only by its own");
     two.looks(vec![missing(setting("sign-ins", "never"))]);
     assert_eq!(two.ticks(), ["sign-ins"], "this one lets them do less");
 }
@@ -214,8 +226,11 @@ fn a_setting_that_is_different_says_both() {
         Coming { it: slim, beside: Beside::Other(Some(now - 3_600_000)) },
         Coming { it: bar, beside: Beside::Other(None) },
     ]);
-    assert_eq!(two.says("slim"), "Here: Off, changed 1 h ago. Studio: On, changed 2 d ago.");
-    assert_eq!(two.says("bookmarks-bar"), "Here: Off. Studio: On.");
+    assert_eq!(two.says("slim"), "Here: Off. Studio: On.");
+    let all = two.app.desk.carrying().unwrap().lines();
+    let times = |key: &str| all.iter().find(|it| it.it.key == key).unwrap().times();
+    assert_eq!(times("slim"), Some([Some(now - 3_600_000), Some(now - 2 * DAY)]), "the page has a clock for them");
+    assert_eq!(times("bookmarks-bar"), Some([None, None]));
     assert_eq!(two.ticks(), Vec::<String>::new());
 }
 
@@ -284,10 +299,10 @@ fn one_press_brings_what_is_ticked_and_nothing_else() {
     two.asked();
     let frame = |two: &Two| two.app.desk.setting("frame").unwrap().now;
     assert_eq!(frame(&two), "night");
-    assert_eq!(two.app.desk.carry_bring(), ["Vimium"], "the window gets these from their maker");
+    assert_eq!(two.app.desk.carry_bring(), [("Vimium".to_owned(), true)], "the window gets these from their maker");
     assert_eq!(two.app.desk.carrying().unwrap().is, Is::Comes);
     // A second press while it comes does nothing.
-    assert_eq!(two.app.desk.carry_bring(), Vec::<String>::new());
+    assert_eq!(two.app.desk.carry_bring(), Vec::<(String, bool)>::new());
     two.rest();
     let asked = two.asked();
     let brings: Vec<_> = asked.iter().filter(|it| matches!(it, AskCarry::Bring { .. })).collect();
@@ -302,6 +317,65 @@ fn one_press_brings_what_is_ticked_and_nothing_else() {
     assert_eq!((now.is.clone(), now.came(), now.failed()), (Is::Came, 4, 1));
     assert_eq!(two.says("tea"), "It changed on Studio since you looked");
     assert_eq!(two.says("left"), "", "it was not ticked, and nothing happened to it");
+}
+
+/// The Studio goes away in the middle. What is here stays, the rest waits for it, and comes when it is back.
+#[test]
+fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
+    let mut two = Two::new();
+    let all = || vec![missing(carried(Carries::Plugin, "lint")), missing(carried(Carries::Skill, "tea"))];
+    let brings = |two: &mut Two| {
+        let all = two
+            .asked()
+            .into_iter()
+            .filter_map(|it| if let AskCarry::Bring { all, .. } = it { Some(all) } else { None });
+        all.map(|all| all.into_iter().map(|it| it.key).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let how = |two: &Two| two.app.desk.carrying().map(|it| (it.is.clone(), it.came(), it.failed(), it.waiting()));
+    two.all[MAC].carry_waits = vec!["tea".into()];
+    two.looks(all());
+    two.app.desk.carry_bring();
+    two.rest();
+    assert_eq!(how(&two), Some((Is::Waits, 1, 0, 1)));
+    assert_eq!(two.says("tea"), "Waits for Studio");
+    assert_eq!(brings(&mut two), [["lint", "tea"]]);
+    let road = two.app.road(1);
+
+    // It is seen away and comes back: only the rest is asked for, by the same stamp.
+    two.app.cut(&mut two.all, 1);
+    two.app.act(&mut two.all);
+    assert!(brings(&mut two).is_empty());
+    two.all[MAC].carry_waits.clear();
+    two.rest();
+    assert_eq!(how(&two), Some((Is::Came, 2, 0, 0)));
+    assert_eq!(brings(&mut two), [["tea"]]);
+    assert_eq!(two.app.desk.carried(&road), Some(2), "it is one press");
+
+    // One that takes this computer no more is not waited for.
+    two.all[MAC].carry_waits = vec!["tea".into()];
+    two.looks(all());
+    two.app.desk.carry_bring();
+    two.rest();
+    assert_eq!(how(&two).unwrap().0, Is::Waits);
+    two.app.desk.hear(&road, Down::Bye { words: NO_ENTRY.into() });
+    two.app.act(&mut two.all);
+    assert_eq!(how(&two), Some((Is::Came, 1, 1, 0)));
+    assert_eq!(two.says("tea"), NO_ENTRY);
+    two.app.cut(&mut two.all, 1);
+    two.rest();
+
+    // Who closes the list while it waits wants no more of it.
+    two.all[MAC].carry_waits = vec!["tea".into()];
+    two.looks(all());
+    two.app.desk.carry_bring();
+    two.rest();
+    two.app.desk.carry_shut();
+    assert!(two.app.desk.carrying().is_none());
+    brings(&mut two);
+    two.app.cut(&mut two.all, 1);
+    two.rest();
+    assert!(brings(&mut two).is_empty());
+    assert_eq!(two.app.desk.carried(&road), Some(1));
 }
 
 #[test]
