@@ -100,14 +100,14 @@ def works(room):
             begins("stream 14")
             phase(f"five and an answer, {how}", 10)
             time.sleep(4)
-        goes("fast")
+        goes("slow")
         # The same seconds of each version for a film: a wheel, then an answer, and five work all the time.
         begins(talk)
         time.sleep(4)
         win.post(0x200, 0, WIDE // 2, HIGH // 2)
         began, n = time.time(), 0
         notes(film=name, began=began)
-        while time.time() < began + 7:
+        while time.time() < began + 8:
             wheel(n)
             n += 1
             time.sleep(max(0, began + n * 0.1 - time.time()))
@@ -170,39 +170,31 @@ class Line:
 
 
 def films(told, pid, out):
-    """What the window of the client shows, 25 times a second, with the clock of that film in its corner. In a process of its own:
-    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not."""
-    from PIL import ImageDraw
+    """What the window of the client shows, 20 times a second. In a process of its own: the one that
+    measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not. It reads the screen and asks the
+    client for nothing: asked for its picture, the client stood still. And it goes before all others, for a version that keeps the
+    computer busy would get fewer pictures in its film than really came."""
     os.environ["NOVA_SEEN"] = "1"
     import hidden
+    done = 0
     while True:
-        told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
-        begun = [it for it in told_ if "began" in it]
-        if len(begun) * 2 == len(told_):
-            time.sleep(0.02)
+        begun = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and "began" in it and it.endswith("}")] if told.exists() else []
+        if len(begun) == done:
+            time.sleep(0.2)
             continue
-        name, began = begun[-1]["film"], begun[-1]["began"]
+        done, name = len(begun), begun[-1]["film"]
         win = hidden.Window.__new__(hidden.Window)
         win.hwnd = next(h for _, h, whose, _ in win.all(True) if whose == pid)
-        ffmpeg = to = None
-        n = 0
-        while (at := time.time() - began) < 22:
-            im = win.shot()
-            im = im.crop((0, 0, im.width // 2 * 2, im.height // 2 * 2))
-            ImageDraw.Draw(im).rectangle((im.width - 250, 0, im.width, 26), fill="black")
-            ImageDraw.Draw(im).text((im.width - 240, 5), f"{name}  {at:5.2f} s", fill="white", font_size=16)
-            if ffmpeg is None:
-                ffmpeg = subprocess.Popen([MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{im.width}x{im.height}", "-r", "25",
-                    "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", str(out / f"film-{name}.mp4")], stdin=subprocess.PIPE)
-            # A late one stands for as long as it took, so the clock of the film is that of the wall.
-            bits = im.tobytes()
-            while n <= at * 25:
-                ffmpeg.stdin.write(bits)
-                n += 1
-            time.sleep(max(0, began + n / 25 - time.time()))
-        ffmpeg.stdin.close()
-        print("FILM", name, n, "pictures", ffmpeg.wait(), flush=True)
-        time.sleep(3)
+        # In front of all others, and nobody waits for it.
+        hidden.user.SetWindowPos(win.hwnd, hidden.w.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0010 | 0x4000)
+        time.sleep(0.2)
+        it = hidden.w.RECT()
+        hidden.user.GetWindowRect(win.hwnd, hidden.ctypes.byref(it))
+        left, top, wide, high = max(it.left, 0), max(it.top, 0), (it.right - max(it.left, 0)) // 2 * 2, (it.bottom - max(it.top, 0)) // 2 * 2
+        words = [MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "warning", "-stats", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", "20", "-offset_x", left, "-offset_y", top,
+            "-video_size", f"{wide}x{high}", "-i", "desktop", "-t", "21", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", out / f"film-{name}.mp4"]
+        with open(out / f"film-{name}.txt", "wb") as said:
+            subprocess.run([str(it) for it in words], stdin=subprocess.DEVNULL, stdout=said, stderr=said, creationflags=0x80)
 
 
 def seen(log, about):
@@ -264,7 +256,7 @@ def main(exes):
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
     word = secrets.token_urlsafe(18) + "aA1!"
-    print(f"::add-mask::{word}", flush=True)
+    # Printed nowhere, not even to have it masked: all that is printed here is kept with the run.
     does("net", "user", WHO, word, "/add", "/y")
     does("net", "localgroup", "Remote Desktop Users", WHO, "/add")
     does("reg", "add", r"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server", "/v", "fDenyTSConnections", "/t", "REG_DWORD", "/d", "0", "/f")
