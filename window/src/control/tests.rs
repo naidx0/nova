@@ -6117,7 +6117,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
 fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    s.press("#settings");
+    s.general();
     s.run(600.0);
     let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
     let turns = |s: &mut Screen, dy: f32, precise: bool| {

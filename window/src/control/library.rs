@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use nova_desk::table::{self, MadeBy};
-use nova_desk::{Desk, is_code, known, words};
+use nova_desk::{Desk, Strip, is_code, known, words};
 use nova_model::{Kind, Made, Ms, Piece, PieceId, Profile, ThingId, files, tools::Shape};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, ItemSelection, Key, NodeId, Tag, ui};
@@ -17,6 +17,7 @@ use super::{Page, bar::drop_down, change, row::Entry};
 use crate::clock;
 use crate::files as shown;
 use crate::float::Under;
+use crate::invites::Invites;
 use crate::nova::Nova;
 use crate::press::{choice, item as lined, opens, press, soon};
 use crate::rove::{goes as goes_to, stop};
@@ -596,6 +597,14 @@ pub fn stands_at(nova: &mut Nova, at: Option<PieceId>) {
 }
 
 const NONE: &str = "Nothing like it.";
+
+const NOTHING: Invites = Invites {
+    member: "files",
+    sign: Icon::Folder,
+    name: "Nothing made yet",
+    says: "What agents make for you is kept here",
+    begins: "Ask for something",
+};
 /// So the room of each small picture here begins.
 const ROOM: &str = "library-";
 
@@ -652,7 +661,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let whole = waits.is_none() && d.library_from().is_none();
     let narrowed = !mine.find.trim().is_empty() || mine.chosen.iter().any(Option::is_some);
     ui!(retain doc, at => <section class="library" aria-label="Library">
-        if seen.empty && whole { <p class="centre-none">"Nothing made yet."</p> }
+        if seen.empty && whole { <div>{|doc: &mut Document, at| NOTHING.draw(doc, at, |n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}</div> }
         if !seen.empty {
             <div class="library-top">{|doc: &mut Document, at| bar(doc, at, nova, page, &seen)}
                 if seen.came.0 > 0 { <button class="glass act library-came" on:click={press(brings)}>{came(&seen.came)}</button> }

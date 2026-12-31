@@ -58,6 +58,8 @@ const CHOSEN: &[(&str, &str)] = &[
     ("silent", "own/silent"),
     ("hears", "own/hears"),
     ("looks", "own/looks"),
+    // How Nova looks. The one before is a camera.
+    ("half", "own/half"),
     ("users", "material/group-outline-sharp"),
     ("pencil", "carbon/edit"),
     ("check", "carbon/checkmark"),
