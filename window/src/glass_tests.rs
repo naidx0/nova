@@ -309,3 +309,235 @@ fn doc_background(s: &mut Screen, node: NodeId, paper: &str) {
     s.window.ui.set_style(node, format!("position: fixed; inset: 0; z-index: 99; background: {paper}"));
     s.run(500.0);
 }
+
+/// The same screens in every version, so that one can lay them side by side: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_kinds_of_glass() {
+    let picture = evening();
+    let looks = [("night", "night"), ("ultra-black", "black")];
+    let sizes = [("wide", 1440.0, 900.0), ("narrow", 860.0, 700.0)];
+    for ((look, key), (size, wide, high)) in looks.into_iter().flat_map(|it| sizes.map(|size| (it, size))) {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", key));
+        s.run(400.0);
+        // A turn before it, and this one goes on, with helpers and a command at the end of the line.
+        s.say(&format!("say {}", RECEIPT.repeat(6)));
+        s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        s.say(&format!("plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold", RECEIPT.repeat(5)));
+        s.until("it works", |s| {
+            s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
+        });
+        s.run(900.0);
+        let shot = |s: &mut Screen, name: &str| s.still(&format!("{look}-{size}-{name}"));
+        s.over_nothing();
+        shot(&mut s, "end");
+        s.wheel(".talk-scroll", -330.0);
+        s.over_nothing();
+        s.run(600.0);
+        shot(&mut s, "row");
+        s.press(".step-now");
+        s.run(500.0);
+        shot(&mut s, "row-open");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(500.0);
+        s.types("/");
+        s.run(500.0);
+        let second = s.all(".name-row")[2];
+        s.over(second);
+        s.run(200.0);
+        shot(&mut s, "names");
+        s.key(Key::Escape, Modifiers::default());
+        s.does(InputEvent::Command(EditCommand::DeleteBackward));
+        s.run(400.0);
+        for (name, open, row) in [
+            ("models", ".model", ".sheet .model-row:not(.on)"),
+            ("connections", "#connections", ""),
+            ("settings", "#settings", ""),
+        ] {
+            s.press(open);
+            s.run(600.0);
+            if !row.is_empty() {
+                let row = s.all(row)[1];
+                s.over(row);
+                s.run(200.0);
+            }
+            shot(&mut s, name);
+            s.key(Key::Escape, Modifiers::default());
+            s.run(500.0);
+        }
+        let row = *s.all(".answer").last().unwrap();
+        crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
+        s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+        s.over_nothing();
+        s.run(400.0);
+        shot(&mut s, "evening-row");
+        s.press(".model");
+        s.run(600.0);
+        let row = s.all(".sheet .model-row:not(.on)")[1];
+        s.over(row);
+        s.run(200.0);
+        shot(&mut s, "evening-models");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        s.press("#settings");
+        s.run(600.0);
+        shot(&mut s, "evening-settings");
+    }
+}
+
+/// How much is blurred in one picture: what a graphics card pays for glass, counted and not timed.
+/// `cargo test -- --ignored --exact --nocapture glass_tests::how_much_is_blurred_in_one_picture`
+#[test]
+#[ignore = "a measurement"]
+fn how_much_is_blurred_in_one_picture() {
+    let counts = |s: &Screen, name: &str| {
+        let [wide, high] = [s.window.ui.viewport.w, s.window.ui.viewport.h];
+        let (mut many, mut dots, mut who) = (0, 0.0, vec![]);
+        for node in s.all("*").into_iter().filter(|it| glass(s, *it).1) {
+            let [x, y, w, h] = s.seen(node);
+            let [w, h] = [(x + w).min(wide) - x.max(0.0), (y + h).min(high) - y.max(0.0)];
+            if w > 0.0 && h > 0.0 {
+                many += 1;
+                dots += w * h * 4.0;
+                who.push(format!("{w:.0}x{h:.0}"));
+            }
+        }
+        println!("{name}: {many} blurred, {:.2} million dots ({})", dots / 1e6, who.join(", "));
+    };
+    for system in ["windows", "mac"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        let root = s.window.ui.root();
+        s.window.ui.toggle_class(root, "clear", system == "mac");
+        s.say(&format!("say {}", RECEIPT.repeat(6)));
+        s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        s.run(900.0);
+        s.over_nothing();
+        counts(&s, &format!("{system}, the talk at rest"));
+        s.say(&format!("say {}\nhold", RECEIPT.repeat(5)));
+        s.until("it works", |s| s.all(".answer").len() > 1 && !s.all(".talk-now").is_empty());
+        s.run(900.0);
+        counts(&s, &format!("{system}, words come"));
+        for (name, open) in [("the model list", ".model"), ("Settings", "#settings")] {
+            s.press(open);
+            s.run(600.0);
+            counts(&s, &format!("{system}, words come and {name} is open"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(500.0);
+        }
+    }
+}
+
+/// What a picture costs while a list or Settings is open and the talk behind it moves, three times by turns.
+/// `cargo test -- --ignored --exact --nocapture glass_tests::what_a_picture_costs_with_something_open`
+#[test]
+#[ignore = "a measurement, for a machine that is still"]
+fn what_a_picture_costs_with_something_open() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let root = s.window.ui.root();
+    s.say(&format!("say {}\nhold", RECEIPT.repeat(12)));
+    s.until("it works", |s| s.says(".answer").len() > 2000 && !s.all(".talk-now").is_empty());
+    let states = [("nothing", None), ("the model list", Some(".model")), ("Settings", Some("#settings"))];
+    let mut took: std::collections::BTreeMap<String, Vec<f64>> = Default::default();
+    // The first turn only warms up.
+    for turn in 0..4 {
+        for system in ["windows", "mac"] {
+            s.window.ui.toggle_class(root, "clear", system == "mac");
+            for (name, opens) in states {
+                if let Some(it) = opens {
+                    s.press(it);
+                }
+                s.run(600.0);
+                let answer = s.one(".answer");
+                for n in 0..30 {
+                    // Something behind it is another each time, or the blur of before is kept.
+                    s.window.ui.set_style(answer, &format!("transform: translateY({}px)", n % 2 * 4));
+                    s.frame();
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(s.image());
+                    if turn > 0 {
+                        let all = took.entry(format!("{system}, {name} open")).or_default();
+                        all.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+                if opens.is_some() {
+                    s.key(Key::Escape, Modifiers::default());
+                    s.run(500.0);
+                }
+            }
+        }
+    }
+    for (name, mut all) in took {
+        all.sort_by(f64::total_cmp);
+        println!("{name}: {:.2} ms in the middle of {}, {:.2} at 95 of 100", all[45], all.len(), all[85]);
+    }
+}
+
+/// The foot of the talk over words, over code and over a picture, while it rests and while it works: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_foot_of_the_talk() {
+    let picture = evening();
+    let words = "The till takes the order once now, and a second press while it is on its way does nothing. Whoever presses twice gets the first receipt again, and nobody pays for it a second time.\\n\\n";
+    let looks = [("night", "night"), ("ultra-black", "black")];
+    let sizes = [("wide", 1440.0, 900.0), ("480", 480.0, 700.0)];
+    for ((look, key), (size, wide, high)) in looks.into_iter().flat_map(|it| sizes.map(|size| (it, size))) {
+        for (over, part) in [("words", words), ("code", RECEIPT)] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.window.nova.act(|d| _ = d.set("frame", key));
+            s.run(400.0);
+            s.say(&format!("say {}", part.repeat(9)));
+            s.until("the first answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+            s.run(900.0);
+            s.wheel(".talk-scroll", -250.0);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("{look}-{size}-foot-rests-{over}"));
+            s.say(&format!(
+                "plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold",
+                part.repeat(9)
+            ));
+            s.until("it works", |s| {
+                !s.window.nova.desk.running().is_empty() && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
+            });
+            s.run(900.0);
+            s.wheel(".talk-scroll", -330.0);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("{look}-{size}-foot-works-{over}"));
+            if over == "words" {
+                let row = *s.all(".answer").last().unwrap();
+                crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
+                s.window.ui.add_sheet("picture", ".answer > * { visibility: hidden; }");
+                s.run(400.0);
+                s.still(&format!("{look}-{size}-foot-works-picture"));
+            }
+        }
+    }
+}
+
+/// Four seconds in which a talk goes by under the row and the box, 30 pictures in each: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_foot_of_the_talk() {
+    for (look, key) in [("night", "night"), ("ultra-black", "black")] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(860.0, 700.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", key));
+        s.say(&format!("plan Read the code, Mend it, Run the checks\nsay {}\nrun npm test\nhold", RECEIPT.repeat(9)));
+        s.until("it works", |s| {
+            s.says(".answer").len() > 1500 && !s.all(".talk-now").is_empty() && !s.all(".step-now").is_empty()
+        });
+        s.run(900.0);
+        s.over_nothing();
+        for n in 0..120 {
+            s.wheel(".talk-scroll", if n < 60 { -7.0 } else { 7.0 });
+            s.run(33.0);
+            s.still(&format!("film-foot-{look}-{n:04}"));
+        }
+    }
+}
