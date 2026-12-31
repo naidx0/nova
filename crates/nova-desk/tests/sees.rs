@@ -12,7 +12,7 @@ use nova_model::{
     *,
 };
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 use world::*;
 
@@ -9581,6 +9581,91 @@ fn settled_lists_personal_sessions_and_keeps_helpers_under_their_parent() {
     w.act();
     assert_eq!(w.app.desk.front(), View::Thing(helper));
     check(&w);
+}
+
+/// Only this computer answers, until nothing more comes of it.
+fn hears_only(w: &mut World, at: usize) {
+    w.act();
+    while w.app.step(&mut w.all, at, &mut w.rng) {
+        w.act();
+    }
+}
+
+/// A new window, as after an update that cannot read what the last version had on the disk of each computer.
+fn begins_without_lists(w: &mut World) {
+    w.app.close_and_open(&mut w.all);
+    w.app.disk.retain(|name, _| !name.starts_with("host-"));
+    w.app.die();
+}
+
+fn close_all(w: &mut World) {
+    let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
+    tabs.into_iter().for_each(|it| w.app.desk.close_tab(it));
+    w.rest();
+}
+
+/// A session and its helper can be at two computers. While the one of the session has not said what it has, nobody knows whose
+/// helper that is, and it stood there like a session of the person. When its session is deleted it has no other place.
+#[test]
+fn a_helper_stands_in_settled_by_itself_only_once_its_session_is_gone() {
+    let mut w = World::new(2);
+    let boss = w.thread(0, "boss");
+    let [helper, deep, own] = ["helper", "deep", "own"].map(|it| w.thread(1, it));
+    for (id, from) in [(helper, Some(boss)), (deep, Some(helper)), (own, None)] {
+        w.all[1].change(id, |it| (it.from, it.settled) = (from, true));
+    }
+    close_all(&mut w);
+    let stands = |w: &World| (w.app.desk.put_by(), w.app.desk.many_put_by());
+    assert_eq!(stands(&w), (vec![own], 1));
+    w.away(0);
+    assert_eq!(stands(&w), (vec![own], 1), "its computer sleeps");
+    w.app.close_and_open(&mut w.all);
+    hears_only(&mut w, 1);
+    assert_eq!(stands(&w), (vec![own], 1), "in a new window, with what was on the disk");
+    begins_without_lists(&mut w);
+    hears_only(&mut w, 1);
+    assert_eq!(stands(&w), (vec![own], 1), "nobody knows yet what the other one has");
+    w.rest();
+    assert_eq!(stands(&w), (vec![own], 1));
+    w.all[0].delete(boss);
+    w.rest();
+    let (mut all, many) = stands(&w);
+    all.sort();
+    assert_eq!((all, many), (vec![helper, own], 2), "nobody could bring it back from anywhere else");
+}
+
+/// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
+#[test]
+fn of_hundreds_of_helpers_none_stands_in_settled_by_itself() {
+    let mut w = World::new(2);
+    let space = [0, 1].map(|at| w.all[at].spaces()[0]);
+    let own: Vec<_> = (0..48).map(|n| w.all[0].thread(space[0], &format!("Session {n}"))).collect();
+    let mut helpers = vec![];
+    for n in 0..310 {
+        let (at, from) = (usize::from(n % 3 == 0), if n % 15 == 14 { helpers[n - 7] } else { own[n % 48] });
+        let id = w.all[at].thread(space[at], &format!("Helper {n}"));
+        w.all[at].change(id, |it| (it.from, it.settled) = (Some(from), n % 2 == 0));
+        helpers.push(id);
+    }
+    own[..40].iter().for_each(|it| w.all[0].change(*it, |it| it.settled = true));
+    w.rest();
+    let stands = |w: &World, all: &[ThingId], when: &str| {
+        let there: BTreeSet<_> = w.app.desk.put_by().into_iter().collect();
+        assert_eq!((there, w.app.desk.many_put_by()), (all.iter().copied().collect(), all.len()), "{when}");
+    };
+    stands(&w, &own[..40], "both are there");
+    w.away(0);
+    stands(&w, &own[..40], "the one with the sessions sleeps");
+    w.app.close_and_open(&mut w.all);
+    hears_only(&mut w, 1);
+    stands(&w, &own[..40], "a new window, and it still sleeps");
+    for first in [1, 0] {
+        begins_without_lists(&mut w);
+        hears_only(&mut w, first);
+        stands(&w, if first == 0 { &own[..40] } else { &[] }, "nothing on the disk, and one of them answers");
+        w.rest();
+        stands(&w, &own[..40], "and then the other one");
+    }
 }
 
 /// Its helpers came back unsettled in the same moment.

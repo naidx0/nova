@@ -471,6 +471,11 @@ impl Host {
     pub fn known(&self) -> bool {
         self.since.is_some() && !self.half
     }
+
+    /// The same, also while the news since then come in.
+    fn said_all(&self) -> bool {
+        self.since.is_some() && self.named.is_none()
+    }
 }
 
 /// Any question does to learn that everything asked for before it is here: its answer cannot overtake the others.

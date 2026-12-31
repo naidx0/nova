@@ -59,6 +59,8 @@ struct Calm {
     novas: Vec<Option<ThingId>>,
     /// They stand among the others until nobody has their hands on anything.
     goes: BTreeSet<ThingId>,
+    /// Whether the session of a helper is gone when it is in no list.
+    said: bool,
 }
 
 /// Something that waits for the person.
@@ -526,7 +528,17 @@ impl Desk {
             return false;
         }
         let Some(parent) = it.from.filter(|_| it.is_thread()) else { return true };
-        self.is_nova(parent) || !self.thing(parent).is_some_and(Thing::is_thread)
+        let own = match self.thing(parent) {
+            Some(parent) => !parent.is_thread(),
+            // Its session was deleted, or is at a computer that has not said yet what it has.
+            None => self.each_said(),
+        };
+        own || self.is_nova(parent)
+    }
+
+    /// Each computer that one can reach has said once what it has.
+    fn each_said(&self) -> bool {
+        self.hosts.iter().all(|it| it.said_all() || it.road.is_none())
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
@@ -1012,6 +1024,7 @@ impl Desk {
             open: open.iter().filter_map(|it| if let View::Thing(id) = it { Some(*id) } else { None }).collect(),
             novas: self.hosts.iter().map(|it| it.nova).chain([self.nova()]).collect(),
             goes: goes.iter().map(|it| it.id).collect(),
+            said: self.each_said(),
         };
         list.settled = if list.calm == self.list.calm {
             self.list.settled.clone()
