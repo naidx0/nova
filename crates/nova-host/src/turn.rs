@@ -1164,6 +1164,7 @@ impl Worker {
     /// Ends the program, and with it all that it started.
     fn let_go(&mut self) {
         drop(self.lets_go());
+        self.host.core().works.over.notify_one();
     }
 
     /// Ends a program that rests, unless something that it does not tell of runs on for it. Gives when to look again. `ran`:

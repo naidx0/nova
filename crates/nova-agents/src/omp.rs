@@ -1197,8 +1197,8 @@ impl Speaks {
 
     /// The turn is over, and nothing in it is open any more.
     fn forget(&mut self) {
-        self.calls.clear();
-        self.streamed.clear();
+        // Not only emptied: they had room for every step of the longest turn.
+        (self.calls, self.streamed) = Default::default();
         self.helpers.retain(|_, helper| helper.call.state == CallState::Running || helper.asked);
     }
 

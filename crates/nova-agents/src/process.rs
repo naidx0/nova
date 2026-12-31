@@ -30,8 +30,8 @@ use std::os::windows::io::OwnedHandle as Pipe;
 
 /// A longer line is left out. Real ones reach some megabytes, when a tool gives back a picture.
 const LINE: usize = 32 << 20;
-/// So much room it keeps for the next one, as long as its agent is there.
-const ROOM: usize = 64 << 10;
+/// So much room it keeps for the next one, twice, as long as its agent is there. Thirty of them wait for a message all day.
+const ROOM: usize = 8 << 10;
 const ERRORS: usize = 4 << 10;
 /// For a program to say what it is and what it can do.
 pub const LOOK: Duration = Duration::from_secs(15);

@@ -835,6 +835,8 @@ impl Desk {
                 self.events.push(Event::Call { part, call });
             }
         }
+        // It had room for every step of the longest turn.
+        self.calls.shrink_to_fit();
         self.asks.clear();
         self.forms.clear();
         // An end without a count is that of another turn.

@@ -24,6 +24,7 @@ mod goals;
 mod guest;
 mod health;
 mod history;
+mod holds;
 mod inside;
 mod jobs;
 mod leads;
@@ -655,6 +656,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
@@ -1554,6 +1556,10 @@ impl Host {
     }
 
     fn get(self: &Arc<Self>, id: u64, get: Get, line: &Line, window: u64) {
+        // These are asked again and again while somebody looks at the page about it.
+        if !matches!(get, Get::Takes { .. } | Get::Agents | Get::Plans | Get::Paces) {
+            self.core().works.over.notify_one();
+        }
         let (host, to) = (self.clone(), line.clone());
         // What only reads and stands for itself. The rest changes rows, comes unasked as well, or is what a window goes on
         // from with the list: when it may send what was typed before, for example.

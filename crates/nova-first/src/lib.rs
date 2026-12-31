@@ -15,7 +15,7 @@ mod lean;
 mod seen;
 pub use alone::{alone, output, status};
 pub use disk::{clears, patient, puts, whole};
-pub use lean::{heard, lean};
+pub use lean::{gives_back, heard, lean};
 
 #[cfg(windows)]
 pub use seen::{Seen, seen};

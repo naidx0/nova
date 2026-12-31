@@ -330,6 +330,12 @@ impl Store {
         &self.file
     }
 
+    /// What it has read of its file goes out of memory. The system has it still, so the next question reads it from there.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.db.release_memory();
+    }
+
     /// For searching beside the writer, without holding it up.
     pub fn finder(&self) -> Result<Finder> {
         Finder::open(&self.file)

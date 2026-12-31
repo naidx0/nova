@@ -1612,7 +1612,7 @@ impl Speaks {
             }
             desk.runs_on(&self.background);
         }
-        self.calls.clear();
+        self.calls = HashMap::new();
         // Grok never tells it by itself. What stands in `usage` is the sum of all its questions in this turn.
         if let Some(used) = result["_meta"]["totalTokens"].as_u64()
             && let Some(size) = self.choices.size(text(&result["_meta"]["modelId"]))
