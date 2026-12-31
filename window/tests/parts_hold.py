@@ -22,7 +22,7 @@ pictures.
 
 With `--ways` one program goes a shorter way once for each word to the engine of the pages in `WAYS`, so that each stands by itself.
 """
-import collections, functools, http.server, random, statistics, struct, sys, threading, time, zlib
+import collections, functools, http.server, os, pathlib, random, statistics, struct, sys, threading, time, zlib
 
 import psutil
 
@@ -166,7 +166,18 @@ def beats(names):
     return sum(now - Site.beats.get(it, 0) < SILENT for it in names)
 
 
-def once(program, turn, port, way=None, page="page"):
+def films(win, to, does):
+    """What one sees for three seconds after `does`: a picture as often as the window gives one, by thousandths of a second since then."""
+    to.mkdir(parents=True, exist_ok=True)
+    shots = [(0, win.shot())]
+    began = time.time()
+    does()
+    while (at := time.time() - began) < 3: shots.append((round(at * 1000), win.shot()))
+    for at, shot in shots: shot.save(to / f"{at:04}.jpg", quality=85)
+    print(f"FILM {to.name}: {len(shots)} pictures", flush=True)
+
+
+def once(program, turn, port, way=None, page="page", film=None):
     kind = f"parts-{turn}" + (f"-{list(WAYS).index(way)}" if way else "")
     # Half an hour out of sight, in seconds. One from before does not know the word.
     win = program.start(kind, {"NOVA_PAGES_SWITCHES": WAYS[way]} if way else {"NOVA_PAGES_AWAY": str(AWAY)})
@@ -175,6 +186,7 @@ def once(program, turn, port, way=None, page="page"):
         # Whoever has the folder has the engine, too.
         line, all_, names = Control(win.port), Part(win, win.at / "data"), [f"{program.name}-{kind}-{n}" for n in range(MANY)]
         rows = {}
+        tabs = lambda: [it for it in line("tree .tab").get("nodes") or [] if "made-up-" in str(it) or "Made up" in str(it)]
         def does(*words, rest=0.3):
             for it in words:
                 if not (said := line(it)).get("ok"): raise SystemExit(f"{it.split()[0]}: it was not done, {str(said.get('error'))[:200]}")
@@ -207,6 +219,8 @@ def once(program, turn, port, way=None, page="page"):
             # It sleeps first, and is looked at every half minute. One goes after the other.
             time.sleep(AWAY)
             says("one in sight, after half an hour", MANY)
+            # The one that nobody looked at for the longest time.
+            if film: films(win, film, lambda: does(f'click "#{tabs()[0]["id"]}"', rest=0))
         # A new tab in front, so none of the five is in sight. They sleep after 15 seconds.
         does('click "#new-tab"')
         end = time.time() + 90
@@ -215,7 +229,6 @@ def once(program, turn, port, way=None, page="page"):
         says("the five asleep", MANY)
         if rows["the five asleep"]["live"]: print(f"NOT MEASURED {program.name} run {turn + 1}: {rows['the five asleep']['live']} never slept within 90 s")
         if way: return rows
-        tabs = lambda: [it for it in line("tree .tab").get("nodes") or [] if "made-up-" in str(it) or "Made up" in str(it)]
         had = len(tabs())
         if had != MANY: raise SystemExit(f"{had} tabs with pages where there are {MANY}")
         while left := tabs():
@@ -281,7 +294,9 @@ def main(programs, rounds, page="page"):
     got = {it.name: [] for it in programs}
     for turn in range(rounds):
         for it in programs if turn % 2 else programs[::-1]:
-            got[it.name].append(once(it, turn, port, page=page))
+            # Once of each program, where the pictures are kept.
+            film = pathlib.Path(out) / f"back-{page}-{it.name}" if turn == 0 and (out := os.environ.get("STARTS_OUT")) else None
+            got[it.name].append(once(it, turn, port, page=page, film=film))
     middle = lambda them: f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})"
     for name, runs in got.items():
         print(f"\n== {name}: the middle, and each run")
