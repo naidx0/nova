@@ -27,7 +27,7 @@ const GONE: &str = "We could not find the ferry that you looked for. Here are tw
 
 /// Whatever stands in these must stand in no log.
 const SECRETS: [&str; 6] =
-    ["k7Qm2pXw9ZtR4vLs", "harbour.example", "copies.example", "over the harbour", "twenty other", "4 euros"];
+    ["only-for-this-boat", "harbour.example", "copies.example", "over the harbour", "twenty other", "4 euros"];
 
 /// The made-up site: the first source, its copy, one that says the opposite, one that is not there and says a lot about it,
 /// and one behind a sign-in.
@@ -44,7 +44,7 @@ fn site() -> [Seen; 5] {
         Seen { dated: "2026-05-14".into(), ..page(first, "The ferry", 200, FERRY) },
         Seen { first: first.into(), ..page("https://copies.example/a/ferry", "The ferry (copy)", 200, FERRY) },
         Seen { dated: "2026-09-02".into(), ..page("https://town.example/prices", "Prices", 200, OTHER) },
-        page("https://town.example/old/ferry?token=k7Qm2pXw9ZtR4vLs", "Not found", 404, GONE),
+        page("https://town.example/old/ferry?token=only-for-this-boat", "Not found", 404, GONE),
         Seen { no: Some(Unread::SignIn), ..page("https://club.example/ferry", "Sign in", 200, "Sign in to go on") },
     ]
 }
@@ -206,7 +206,7 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     ] {
         assert!(all.contains(it), "{it} in {all}");
     }
-    assert!(!all.contains("k7Qm2pXw9ZtR4vLs"), "{all}");
+    assert!(!all.contains("only-for-this-boat"), "{all}");
 
     let words = "It runs every 20 minutes [s2]. One site says 4 euros, the other one 6 [s1 vs s3]. An old page is gone [s4], and a mark is made up [s9].";
     let read = p.answers(&talk, words).await.unwrap_or_else(|| panic!("{agent}: nothing was written down"));
@@ -227,7 +227,7 @@ async fn an_answer_with_its_sources(agent: &'static str) {
         p.w.all(talk.thing).filter_map(|it| if let Body::Did(it) = &it.body { Some(it.name.clone()) } else { None });
     let names = names.into_iter().chain(steps).collect::<Vec<_>>();
     assert!(names.iter().any(|it| it == "town.example/old/ferry"), "{names:?}");
-    assert!(!names.iter().any(|it| it.contains("k7Qm2pXw9ZtR4vLs")), "{agent}: {names:?}");
+    assert!(!names.iter().any(|it| it.contains("only-for-this-boat")), "{agent}: {names:?}");
     // The step says it too, and not that all went well.
     let no = p.w.all(talk.thing).filter_map(|it| match &it.body {
         Body::Did(it) => it.no.clone(),
@@ -303,7 +303,7 @@ async fn a_page_of_this_computer_is_no_source_and_an_answer_without_a_mark_names
 async fn what_an_agent_looked_up_past_nova_stands_apart() {
     let mut p = Place::of("codex").await;
     let talk = p.says("What does the ferry cost?").await;
-    let target = "https://sea.example/a?token=k7Qm2pXw9ZtR4vLs".to_owned();
+    let target = "https://sea.example/a?token=only-for-this-boat".to_owned();
     let call = Call { tool: Tool::Web, target, state: CallState::Done, ..Call::default() };
     talk.p.tell(Event::Call { part: "c".into(), call }).await;
     p.reads(&talk, &site()[0], FERRY).await;

@@ -60,7 +60,7 @@ async fn what_a_helper_read_on_another_computer_has_its_numbers_here_too() {
     let (it, mut near, mut far) = Two::new().await;
     near.open(it.boss);
     let read =
-        |what: &str| tool("read", json!({"what": format!("https://{what}.example/ferry?token=k7Qm2pXw9ZtR4vLs")}));
+        |what: &str| tool("read", json!({"what": format!("https://{what}.example/ferry?token=only-for-this-boat")}));
     // In an order a mark would name a page of whoever gives it, so its script has it in two pieces.
     let words = [&*read("harbour"), &read("copies"), &read("club"), "say It costs 4 euros [s", "more 1]."].join("\n");
     asks(&mut near, it.boss, &starts("Ferry", &words)).await;
@@ -98,5 +98,5 @@ async fn what_a_helper_read_on_another_computer_has_its_numbers_here_too() {
     {
         assert!(list.contains(it), "{it} in {list}");
     }
-    assert!(!list.contains("k7Qm2pXw9ZtR4vLs"), "{list}");
+    assert!(!list.contains("only-for-this-boat"), "{list}");
 }

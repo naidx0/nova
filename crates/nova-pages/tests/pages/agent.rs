@@ -344,11 +344,11 @@ fn what_an_agent_read_is_known_with_what_the_server_answered() {
     use nova_model::sources::{Print, Seen, Unread};
     let (_data, w) = world();
     let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
-    let page = w.open("/ferry?key=k7Qm2pXw9ZtR4vLs");
+    let page = w.open("/ferry?key=only-for-this-boat");
     let read = |it: Answer| it.read.into_iter().map(|it| (it.status, it.no, it.print.is_empty())).collect::<Vec<_>>();
     let look = w.ask(page, Want::Look { all: false, picture: false });
     let is = Seen {
-        address: w.site.at("/ferry?key=k7Qm2pXw9ZtR4vLs"),
+        address: w.site.at("/ferry?key=only-for-this-boat"),
         title: "/ferry".into(),
         status: Some(200),
         dated: "2026-05-14T10:00:00Z".into(),
