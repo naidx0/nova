@@ -284,8 +284,36 @@ mod system {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod system {
-    pub fn programs() -> Vec<super::Program> {
-        vec![]
+    use std::fs::{read_dir, read_to_string};
+    use std::time::Duration;
+
+    use super::Program;
+
+    pub fn programs() -> Vec<Program> {
+        // SAFETY: both only ask for a number of the system.
+        let (ticks, page) = unsafe { (libc::sysconf(libc::_SC_CLK_TCK), libc::sysconf(libc::_SC_PAGESIZE)) };
+        let (ticks, page) = (ticks.max(1) as u64, page.max(1) as u64);
+        let ids = read_dir("/proc").into_iter().flatten().flatten();
+        ids.filter_map(|it| one(it.file_name().to_str()?.parse().ok()?, ticks, page)).collect()
+    }
+
+    fn one(id: u32, ticks: u64, page: u64) -> Option<Program> {
+        let stat = read_to_string(format!("/proc/{id}/stat")).ok()?;
+        // The name in brackets may hold anything.
+        let (name, rest) = stat.split_once('(')?.1.rsplit_once(')')?;
+        let rest: Vec<&str> = rest.split_whitespace().collect();
+        let number = |at: usize| rest.get(at)?.parse::<u64>().ok();
+        // What is there, and how much of that others have as well.
+        let size = read_to_string(format!("/proc/{id}/statm")).ok()?;
+        let mut size = size.split_whitespace().skip(1).map(|it| it.parse::<u64>().unwrap_or(0));
+        Some(Program {
+            id,
+            parent: number(1)? as u32,
+            born: number(19)?,
+            name: name.into(),
+            time: Duration::from_millis((number(11)? + number(12)?) * 1_000 / ticks),
+            bytes: size.next()?.saturating_sub(size.next()?) * page,
+        })
     }
 }
 

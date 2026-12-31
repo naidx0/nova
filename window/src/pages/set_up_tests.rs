@@ -14,7 +14,7 @@ pub(super) const PLAIN: Modifiers =
     Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const HEAD: &str = "name,url,username,password,note\n";
 
-pub(super) fn folder_of(home: &Path, browser: &str) -> PathBuf {
+pub fn folder_of(home: &Path, browser: &str) -> PathBuf {
     home.join(match (browser, cfg!(target_os = "macos")) {
         ("Chrome", true) => "Library/Application Support/Google/Chrome",
         ("Edge", true) => "Library/Application Support/Microsoft Edge",
@@ -26,7 +26,7 @@ pub(super) fn folder_of(home: &Path, browser: &str) -> PathBuf {
 }
 
 /// What it knows lies in the home, and its program stands there too.
-pub(super) fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
+pub fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
     for one in who {
         let its = folder_of(home, name).join(one);
         std::fs::create_dir_all(&its).unwrap();
@@ -51,32 +51,42 @@ pub(super) fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], us
     std::fs::write(home.join("programs").join(name), "").unwrap();
 }
 
-/// A new tab with "Set up this computer", in a home that `makes` fills.
-pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
-    let mut s = Screen::new();
+/// The home of whoever sits here, which `makes` fills.
+pub fn at_home(s: &mut Screen, makes: impl FnOnce(&Path)) -> PathBuf {
     let home = s.window.nova.data.join("home");
     std::fs::create_dir_all(home.join("Downloads")).unwrap();
     makes(&home);
     let its = &mut web(&mut s.window.nova).brings;
     (its.home, its.downloads) = (Some(home.clone()), Some(home.join("Downloads")));
-    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
-    s.run(300.0);
+    home
+}
+
+/// The connections with "Set up this computer", in a home that `makes` fills.
+pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
+    let mut s = Screen::new();
+    let home = at_home(&mut s, makes);
+    s.press("#connections");
+    s.run(400.0);
     (s, home)
 }
 
 pub(super) fn opened(s: &mut Screen) {
-    s.press("#bring-first");
+    if s.all("#setup-here").is_empty() {
+        s.press("#connections");
+        s.run(400.0);
+    }
+    s.press("#setup-here");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
 
-pub(super) fn marked(s: &Screen, address: &str) -> bool {
+pub fn marked(s: &Screen, address: &str) -> bool {
     seen(&s.window.nova).known.is_marked(address)
 }
 
-/// One press counts, the second one brings, and the line says what came. Several people in one Chrome are one line.
+/// One press reads and brings, and the line says what came. Several people in one Chrome are one line.
 #[test]
-fn one_browser_shows_what_it_has_with_the_first_press_and_brings_it_with_the_second() {
+fn one_browser_brings_what_it_has_with_one_press_and_says_what_came() {
     let (mut s, _) = begins(|home| {
         let marked = ["https://bread.example/", "https://bread.example/loaf"];
         browser(
@@ -91,28 +101,23 @@ fn one_browser_shows_what_it_has_with_the_first_press_and_brings_it_with_the_sec
     assert!(s.all("#set-all").is_empty(), "with one browser there is nothing more to bring at once");
     assert!(s.all("#set-edge, #set-brave").is_empty(), "who is not here is not in the list");
     assert!(s.says("#set-chrome").contains("Bookmarks and sites"));
-    s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
-    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"), "{}", s.says("#set-chrome"));
-    assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
-    assert!(!marked(&s, "https://bread.example/"), "nothing before the second press");
-    // Closed in between: what was only counted is not kept for later.
-    s.key(Key::Escape, PLAIN);
-    s.run(600.0);
-    opened(&mut s);
-    assert!(s.says("#set-chrome").contains("Bookmarks and sites"), "{}", s.says("#set-chrome"));
-    s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("Bring over"));
+    assert!(!marked(&s, "https://bread.example/"), "nothing before the press");
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
-    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"));
-    assert!(!s.says("#set-chrome").contains("Bring over"));
+    assert!(s.says("#set-chrome").contains("2 bookmarks, 1 site"), "{}", s.says("#set-chrome"));
+    assert!(s.says("#set-chrome").contains("sign in again"), "{}", s.says("#set-chrome"));
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://bread.example/loaf"));
     assert!(!s.all(".set-up").is_empty(), "it stays open, so that one sees it");
-    // The line under the box goes with what it hangs at.
+}
+
+/// Who pressed and went on has it all the same.
+#[test]
+fn what_is_read_when_i_close_it_comes_too() {
+    let (mut s, _) = begins(|home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    opened(&mut s);
+    s.press("#set-chrome");
     s.key(Key::Escape, PLAIN);
-    s.run(600.0);
-    assert!(s.all(".set-up").is_empty() && s.all("#bring-first").is_empty());
+    s.until("it came", |s| marked(s, "https://bread.example/"));
 }
 
 #[test]
@@ -135,13 +140,11 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
     assert!(s.says("#set-all").contains("Chrome and Edge"), "{}", s.says("#set-all"));
     assert!(s.all("#set-brave").is_empty());
     s.press("#set-all");
-    s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
+    s.until("all ticks", |s| s.all(".set-tick").len() == 3);
     // A site that both know is one.
     assert!(s.says("#set-all").contains("2 bookmarks, 2 sites"), "{}", s.says("#set-all"));
     assert!(s.says("#set-edge").contains("1 bookmark, 2 sites"));
-    assert!(!marked(&s, "https://work.example/"));
-    s.press("#set-all");
-    s.until("all ticks", |s| s.all(".set-tick").len() == 3);
+    assert_eq!(s.says(".set-up").matches("sign in again").count(), 1, "once for all of them");
     assert!(marked(&s, "https://bread.example/") && marked(&s, "https://work.example/"));
     assert!(!marked(&s, "https://old.example/"));
 }
@@ -149,17 +152,26 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
 #[test]
 fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     let (mut s, home) = begins(|home| browser(home, "Chrome", &["Default"], &[], &[]));
+    std::fs::write(folder_of(&home, "Chrome").join("Default/Bookmarks"), "not one of these").unwrap();
     opened(&mut s);
     s.press("#set-chrome");
     s.until("it says so", |s| s.says("#set-chrome").contains("could not read"));
     browser(&home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
     std::fs::write(folder_of(&home, "Chrome").join("Default/History"), "not one of these").unwrap();
     s.press("#set-chrome");
-    s.until("it counts", |s| s.says("#set-chrome").contains("1 bookmark"));
-    assert!(s.says("#set-chrome").contains("Not all could be read"), "{}", s.says("#set-chrome"));
+    s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
+    assert!(s.says("#set-chrome").contains("1 bookmark"));
+    assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
+}
+
+/// Its Bookmarks could be read, and there are none.
+#[test]
+fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
+    let (mut s, _home) = begins(|home| browser(home, "Chrome", &["Default"], &[], &[]));
+    opened(&mut s);
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
-    assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
+    assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
 }
 
 /// The sign of a browser comes out of its program. Nothing stands in for one that has none, and the names begin on one edge.
@@ -328,15 +340,12 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
             let (all, first) = (s.one(".set-up"), s.one("#set-all"));
             let all = s.rect(all);
             assert!(all[1] >= 0.0 && all[1] + all[3] <= high, "{wide}: {all:?}");
-            let under = s.one("#bring-first");
+            let under = s.one("#setup-here");
             let below = s.rect(under)[1] < all[1];
             // Over what was pressed it grows upwards, so there its last line stays.
             (below, if below { s.rect(first)[1] } else { all[1] + all[3] })
         };
         let before = at(&mut s);
-        s.press("#set-all");
-        s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
-        assert_eq!(at(&mut s), before, "{wide}");
         s.press("#set-all");
         s.until("all ticks", |s| s.all(".set-tick").len() == 3);
         assert_eq!(at(&mut s), before, "{wide}");
@@ -536,11 +545,8 @@ fn film_of_setting_up_this_computer() {
             film.taps(it);
         }
         film.rolls(700.0);
-        taps(&mut film, "#bring-first");
+        taps(&mut film, "#setup-here");
         film.rolls(1100.0);
-        taps(&mut film, "#set-all");
-        waits(&mut film, |s| s.says("#set-all").contains("bookmarks,"));
-        film.rolls(1300.0);
         taps(&mut film, "#set-all");
         waits(&mut film, |s| s.all(".set-tick").len() == 3);
         film.rolls(1300.0);
@@ -578,9 +584,6 @@ fn pictures_of_setting_up_this_computer() {
             opened(&mut s);
             shot(&mut s, "1-menu");
             s.press("#set-all");
-            s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
-            shot(&mut s, "2-counted");
-            s.press("#set-all");
             s.until("all ticks", |s| s.all(".set-tick").len() == 3);
             shot(&mut s, "3-came");
             asked(&mut s);
@@ -601,4 +604,51 @@ fn pictures_of_setting_up_this_computer() {
             shot(&mut s, "8-connections");
         }
     }
+}
+
+/// The cross of the line that an older Nova had on a new tab was a "Not now", and it stays one.
+#[test]
+fn who_closed_the_line_of_an_older_nova_is_not_asked_again() {
+    let mut s = Screen::new();
+    at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    super::brings::done(&mut s.window.nova);
+    offers_quietly(&mut s);
+}
+
+/// Nor who has bookmarks of their own here. Whoever comes from an older Nova would meet a question out of nowhere.
+#[test]
+fn who_has_settled_in_is_not_asked_for_the_bookmarks_of_another_browser() {
+    let mut s = Screen::new();
+    at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    super::web(&mut s.window.nova).known.marks("https://own.example/", "My own", true);
+    offers_quietly(&mut s);
+}
+
+/// Nor who has been to many pages.
+#[test]
+fn who_has_been_to_twenty_pages_has_settled_in() {
+    for (many, asked) in [(19, true), (20, false)] {
+        let mut s = Screen::new();
+        at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+        let page = |n| nova_pages::others::Page {
+            address: format!("https://site{n}.example/"),
+            times: 1,
+            ..Default::default()
+        };
+        web(&mut s.window.nova).known.brought((0..many).map(page).collect(), 0);
+        if !asked {
+            offers_quietly(&mut s);
+            continue;
+        }
+        s.press("#settings");
+        s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+    }
+}
+
+/// Its card is there with its button, and it is not the next thing.
+fn offers_quietly(s: &mut Screen) {
+    s.press("#settings");
+    s.until("who is here", |s| !s.all("#card-bookmarks").is_empty());
+    assert_ne!(s.says(".card-wide .card-head"), "Your bookmarks and sites");
+    assert_eq!(s.says("#card-bookmarks .act"), "Bring over");
 }

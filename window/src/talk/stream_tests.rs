@@ -503,6 +503,107 @@ fn how_a_turn_ended_stands_under_it_with_a_sign() {
     assert_eq!(signs.len(), 3, "each has a sign of its own: {signs:?}");
 }
 
+/// "The green 'Done in 1 s' does not stand under a plain answer: that keeps the grey line of 0.0.10. 'Done in 27 s' comes only at
+/// the end of work with steps" (the owner, 30 December). What it thought is no step. All of one line stands at one height.
+#[test]
+fn done_stands_under_work_and_a_plain_answer_keeps_its_quiet_line() {
+    for steps in [false, true] {
+        let mut t = Told::new();
+        t.puts(Body::Thought { text: "It is on the desk.".into(), took: Some(2_000) }, 0);
+        if steps {
+            t.does(ran("npm test", "46 passed"));
+        }
+        t.puts(words("There it is."), 0);
+        t.works(false);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 27_000, ..Ended::default() }), 0);
+        t.s.run(600.0);
+        assert_eq!(t.s.each(".told-end"), if steps { vec!["Done in 27 s"] } else { vec![] }, "{}", t.s.text());
+        assert_eq!(t.s.text().matches("27 s").count(), 1, "how long it took stands there once: {}", t.s.text());
+        let told = t.s.one(".row-newest .told");
+        let parts = if steps { [".told-end > .fades", "span[title]"] } else { ["span[title]", "span:last-of-type"] };
+        let [one, other] = parts.map(|it| {
+            let mut node = t.s.window.ui.query_all_in(told, it).unwrap()[0];
+            while let Some(inner) = t.s.window.ui.children(node).first() {
+                node = *inner;
+            }
+            let end = stencil_ui::TextPos::new(&t.s.window.ui, node, 1);
+            t.s.window.ui.text_rects(stencil_ui::TextPos::new(&t.s.window.ui, node, 0), end)[0]
+        });
+        assert!((one.y - other.y).abs() < 0.1 && (one.h - other.h).abs() < 0.1, "{one:?} beside {other:?}");
+    }
+}
+
+/// "Each line gets a sign (open, at work, done), the card is only as wide as it needs" (the owner, 30 December). While it works
+/// this list stands over the box, so what is not done here is open.
+#[test]
+fn each_line_of_the_agents_list_has_a_sign_and_its_card_is_as_wide_as_its_words() {
+    use nova_model::{Phase, Plan, Step, StepState};
+    let list = |all: &[(&str, StepState)]| {
+        let steps = all.iter().map(|(text, state)| Step { text: (*text).into(), state: *state, at: None }).collect();
+        Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps }] })
+    };
+    let short = [("Ambach", StepState::Done), ("Feldberg", StepState::Now), ("Gartenweg", StepState::Todo)];
+    let long =
+        "Ask at every door of the street whether the parcel of last week was left there by somebody else ".repeat(3);
+    for (wide, high) in [(480.0, 900.0), (1440.0, 900.0)] {
+        for all in [&short[..], &[("Ambach", StepState::Done), (&*long, StepState::Todo)]] {
+            let mut t = Told::new();
+            t.s.window.ui.set_viewport(wide, high, 1.0);
+            t.puts(list(all), 0);
+            t.puts(words("Two are left."), 0);
+            t.works(false);
+            t.puts(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }), 0);
+            // The person goes on: it is a list of before.
+            t.puts(super::plain_tests::mine("Good"), 0);
+            t.s.run(900.0);
+            assert_eq!(t.s.each(".todo").len(), all.len(), "{}", t.s.text());
+            for (n, line) in t.s.all(".todo").into_iter().enumerate() {
+                let signs = t.s.window.ui.query_all_in(line, ".sign svg").unwrap();
+                assert_eq!(signs.len(), 1, "{:?} has no sign", all[n].0);
+                let [_, _, w, h] = t.s.rect(signs[0]);
+                assert!((12.0..=16.0).contains(&w) && (12.0..=16.0).contains(&h), "{w} {h}");
+            }
+            assert_eq!(t.s.all(".todo .to-come").len(), all.iter().filter(|it| it.1 != StepState::Done).count());
+            let [card, page] = [".card", ".row-plan"].map(|it| {
+                let it = t.s.one(it);
+                t.s.rect(it)
+            });
+            let needs = if all.len() == 3 { card[2] < 220.0 } else { card[2] <= page[2] + 0.5 };
+            assert!(needs && card[0] >= page[0], "{wide}: {card:?} in {page:?}");
+        }
+    }
+}
+
+/// A plain answer, work with steps, and the agent's list under them (#730). `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_end_of_a_turn_and_of_a_list() {
+    use nova_model::{Phase, Plan, Step, StepState};
+    let step = |text: &str, state| Step { text: text.into(), state, at: None };
+    let steps = vec![
+        step("Ambach", StepState::Done),
+        step("Birkenau", StepState::Done),
+        step("Feldberg", StepState::Now),
+        step("Gartenweg", StepState::Todo),
+    ];
+    for look in ["night", "dusk", "black", "ultra"] {
+        let mut t = Told::new();
+        t.s.window.nova.act(|d| _ = d.set("frame", look));
+        t.puts(words("We are open until eight on Sundays."), 0);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 1_000, ..Ended::default() }), 200_000);
+        t.puts(super::plain_tests::mine("Ask in every street."), 100_000);
+        t.does(ran("npm test", "46 passed"));
+        t.puts(Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps: steps.clone() }] }), 0);
+        t.puts(words("Two streets are left."), 0);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 27_000, ..Ended::default() }), 60_000);
+        t.puts(super::plain_tests::mine("And tomorrow?"), 0);
+        t.puts(words("The same, from nine."), 0);
+        t.works(false);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 2_000, ..Ended::default() }), 0);
+        t.s.shots(&format!("ends-{look}"), &[(480.0, 900.0), (860.0, 900.0), (1440.0, 900.0)], 900.0);
+    }
+}
+
 /// "The live place shows the output as it comes, in the colours that the program gives it" (LEAD, 30 December, 23:01, #730).
 #[test]
 fn what_a_program_prints_has_its_colours() {

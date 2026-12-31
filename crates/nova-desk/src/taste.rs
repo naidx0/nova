@@ -118,6 +118,8 @@ pub(crate) struct Taste {
     pub not_now: BTreeSet<(Option<WorkspaceId>, String)>,
     /// Whether updates of agents shall come by themselves was asked, and is not asked again.
     pub asked_updates: bool,
+    /// What is not set up and the person does not want now.
+    pub put_off: crate::steps::Kept,
     /// GitHub was there when it was asked last.
     pub github: bool,
     /// The person said that an admin has to let Nova into their Slack first.

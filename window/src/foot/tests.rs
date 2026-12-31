@@ -329,6 +329,7 @@ fn busy_with(s: &mut Screen, thing: nova_model::ThingId, job: nova_model::JobId)
         since: 1,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| {
         d.hear(nova_desk::HERE, Down::Jobs(vec![one]));
@@ -482,6 +483,7 @@ fn the_sheets_hold_with_nothing_and_with_very_many() {
             since: 1,
             state: JobState::Runs,
             settled: false,
+            idle: None,
         })
         .collect();
     s.window.nova.act(|d| {
@@ -1379,7 +1381,7 @@ fn the_plug_opens_the_connections() {
     assert_eq!(s.all("#connect-linear").len(), 1, "{}", s.text());
     let lit = |s: &mut Screen| ["#settings.on", "#connections.on", "#usage.on"].map(|it| s.all(it).len());
     assert_eq!(lit(&mut s), [0, 1, 0], "one of them says where one is");
-    s.press("#settings");
+    s.general();
     s.run(100.0);
     assert_eq!(lit(&mut s), [1, 0, 0], "the gear leads to the other settings");
     assert!(s.all("#connect-linear").is_empty());
