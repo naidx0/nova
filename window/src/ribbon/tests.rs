@@ -73,7 +73,7 @@ impl Alone {
                 self.ui.toggle_class(sheet, "sheet", true);
                 self.ui.append(body, sheet);
                 self.ui.append(sheet, place);
-                super::lies(&mut self.ui, place, "looks");
+                super::lies(&mut self.ui, place, "looks", Words::Beside);
                 sheet
             }
             [sheet, ..] => sheet,
@@ -781,4 +781,76 @@ fn a_low_window_and_the_other_pages_keep_their_plain_head() {
     crate::control::open(&mut s.window.nova, crate::control::List::Connected);
     s.run(600.0);
     assert!(s.all(".set-head > .ribbon").is_empty() && tall(&mut s) < 64.0);
+}
+
+/// The middle of what one sees of the white sign on this picture, in px of the window: between the outermost edges, each as far
+/// as its last dot is covered.
+fn seen_middle(image: &Image, scale: f32) -> [f32; 2] {
+    let light = |x: u32, y: u32| f32::from(image.pixel(x, y).rgb().0[1]) / 245.0;
+    let side = |long: u32, wide: u32, at: &dyn Fn(u32, u32) -> f32| {
+        let line = |n: u32| (0..wide).map(|k| at(n, k)).fold(0.0, f32::max);
+        let first = (0..long).find(|n| line(*n) > 0.1).expect("a sign");
+        let last = (0..long).rev().find(|n| line(*n) > 0.1).unwrap();
+        ((first + 1) as f32 - line(first).min(1.0) + last as f32 + line(last).min(1.0)) / 2.0 / scale
+    };
+    [side(image.width, image.height, &light), side(image.height, image.width, &|y, x| light(x, y))]
+}
+
+/// Each of the twelve signs of the drawing, at 100, 125 and 200 percent, on a card and on one that invites: what one sees of it
+/// stands with its middle at 73% of the width and as far down as it is to be, at most half a point off.
+#[test]
+fn a_sign_stands_over_its_ribbon_with_the_middle_of_what_one_sees() {
+    use crate::signs::{self, Form, Mood};
+    use crate::start::Icon;
+    let signs = [
+        ("start", None),
+        ("looks", Some(Icon::Looks)),
+        ("agents", Some(Icon::Cell)),
+        ("skills", Some(Icon::Zap)),
+        ("routines", Some(Icon::Clock)),
+        ("files", Some(Icon::Folder)),
+        ("web", Some(Icon::Globe)),
+        ("computers", Some(Icon::Macbook)),
+        ("services", Some(Icon::Plug)),
+        ("letters", Some(Icon::Inbox)),
+        ("passwords", Some(Icon::Key)),
+        ("memory", Some(Icon::Memories)),
+    ];
+    assert_eq!(signs.map(|it| it.0), MEMBERS.map(|it| it.0), "each member has its sign");
+    let mut s = crate::tests::Screen::new();
+    let body = s.window.ui.body();
+    let mut wrong = vec![];
+    for (member, sign) in signs {
+        for (wide, high, size, down) in [(232.0, 148.0, 40.0, 42.0), (712.0, 260.0, 72.0, 88.0)] {
+            let ui = &mut s.window.ui;
+            let place = ui.create(Tag::Div);
+            ui.set_style(
+                place,
+                format!("position: fixed; z-index: 99; inset: 0 auto auto 0; width: {wide}px; height: {high}px; background: #0b0b0c; --face-white: #f5f5f5; --ground: #0b0b0c")
+                    .as_str(),
+            );
+            ui.append(body, place);
+            match sign {
+                Some(sign) => _ = super::floats(ui, place, sign, size, down),
+                None => {
+                    let at = super::floating(ui, place, size, down, [0.0; 2]);
+                    signs::face(ui, at, Mood::Rest, ("white", Form::Soft), size as u32);
+                }
+            }
+            for scale in [1.0, 1.25, 2.0] {
+                s.window.ui.set_viewport(wide, high, scale);
+                s.run(300.0);
+                let image = s.image();
+                keeps(&format!("floats-{member}-{size}-{scale}"), &image);
+                let [x, y] = seen_middle(&image, scale);
+                let off = [x - wide * 0.73, y - down];
+                println!("{member}, {size} at {scale}: {off:.2?}");
+                if off.iter().any(|it| it.abs() > 0.5) {
+                    wrong.push(format!("{member}, {size} at {scale}: {off:.2?}"));
+                }
+            }
+            s.window.ui.remove(place);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
