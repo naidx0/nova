@@ -652,6 +652,13 @@ impl Nova {
             .collect()
     }
 
+    /// What this window told the engine here of its way to the newest Nova, and has not sent yet.
+    #[cfg(test)]
+    pub(crate) fn queued_newest(&self) -> Vec<nova_model::HowNew> {
+        let far = |out: &Out| if let Out::Say { up: Up::Newest(far), .. } = out { Some(far.clone()) } else { None };
+        self.todo.iter().filter_map(far).collect()
+    }
+
     /// What was asked of computers that nobody has: the scene answers it itself.
     #[cfg(feature = "harness")]
     pub fn asked(&mut self) -> Vec<Up> {
@@ -843,6 +850,7 @@ impl Nova {
                     pages::signed::said(self, by, &site, may)
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
+                Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
                 Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
