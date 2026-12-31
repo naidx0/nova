@@ -10906,6 +10906,111 @@ fn a_row_keeps_its_place_whatever_happens_to_it_and_a_new_one_is_on_top() {
     assert_eq!(places(&w), ["e", "d", "c", "b", "a"]);
 }
 
+/// Decided 88: "While the pointer is in the list no row changes its place." What comes from elsewhere waits for that. What the
+/// person does themselves is there at once.
+#[test]
+fn what_is_new_waits_until_the_pointer_leaves_the_list() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    let new = |w: &mut World, name: &str| {
+        w.all[0].now += 1000;
+        w.all[0].thread(shop, name)
+    };
+    let old: Vec<_> = (0..3).map(|i| new(&mut w, &format!("old{i}"))).collect();
+    let all: Vec<_> = (0..9).map(|i| new(&mut w, &format!("s{i}"))).collect();
+    w.rest();
+    for id in &all[..2] {
+        w.app.desk.put_in_group(*id, Some("Launch"));
+    }
+    w.app.desk.fold_group("Launch");
+    w.rest();
+    anew(&mut w);
+    let before = left(&w);
+    assert_eq!(before[9..], ["Launch 2", "    s1", "    s0", "+Shop 2"], "{before:?}");
+    w.app.desk.hold(true);
+    // One begins, one begins in that group, an old one asks that had no place, and one that was there is done.
+    let begun = new(&mut w, "begun");
+    let beside = new(&mut w, "beside");
+    w.all[0].change(beside, |t| t.group = Some("Launch".into()));
+    w.all[0].change(old[0], |t| t.mark = Mark::Asks);
+    w.all[0].change(all[5], |t| t.mark = Mark::Fresh);
+    w.rest();
+    let rows = |w: &World| left(w).into_iter().filter(|it| it.starts_with("  ")).collect::<Vec<_>>();
+    let (stood, heads) = (rows(&w), |w: &World| w.app.desk.left().len());
+    assert_eq!((stood, heads(&w)), (before.iter().filter(|it| it.starts_with("  ")).cloned().collect(), before.len()));
+    // What the person begins is in front, so it comes, and moves only what is under it.
+    let mine = new(&mut w, "mine");
+    w.rest();
+    w.app.desk.go(View::Thing(mine));
+    w.rest();
+    assert_eq!(left(&w)[1..4], ["  mine", "  s8", "  s7"], "{:?}", left(&w));
+    // The same for what they bring back, and what they put into a group.
+    w.app.desk.settle(all[8], true);
+    w.rest();
+    assert_eq!(left(&w)[1..4], ["  mine", "  s7", "  s6"], "{:?}", left(&w));
+    w.app.desk.settle(all[8], false);
+    w.rest();
+    assert_eq!(left(&w)[1..4], ["  mine", "  s8", "  s7"], "{:?}", left(&w));
+    w.app.desk.put_in_group(all[7], Some("Launch"));
+    w.rest();
+    let at = left(&w).iter().position(|it| it.starts_with("Launch")).unwrap();
+    assert_eq!(left(&w)[at + 1..at + 4], ["    s7", "    s1", "    s0"], "{:?}", left(&w));
+    assert!(!left(&w).iter().any(|it| ["begun", "beside", "old0!"].contains(&it.trim_start())), "{:?}", left(&w));
+    // The pointer leaves, and all of them stand where they belong.
+    w.app.desk.hold(false);
+    w.rest();
+    assert_eq!(left(&w)[1..4], ["  mine", "  begun", "  s8"], "{:?}", left(&w));
+    assert!(left(&w).contains(&"  old0!".into()), "{:?}", left(&w));
+    let at = left(&w).iter().position(|it| it.starts_with("Launch")).unwrap();
+    assert_eq!(left(&w)[at + 1..at + 5], ["    beside", "    s7", "    s1", "    s0"], "{:?}", left(&w));
+    assert!(w.app.desk.is_default(begun));
+}
+
+/// A press on a line of the list brings all that it promises, also with the pointer still there, and that line stays.
+#[test]
+fn a_press_in_the_list_brings_what_was_kept_back_also_under_the_pointer() {
+    let mut w = World::new(1);
+    let shop = w.all[0].spaces()[0];
+    for i in 0..14 {
+        w.all[0].now += 1000;
+        let id = w.all[0].thread(shop, &format!("s{i:02}"));
+        w.app.desk.go(View::Thing(id));
+        w.all[0].change(id, |t| t.mark = WORKS);
+        w.rest();
+        w.all[0].change(id, |t| t.mark = Mark::Fresh);
+    }
+    w.app.desk.go(View::Control);
+    w.rest();
+    anew(&mut w);
+    let few = left(&w);
+    assert!(few.last().unwrap().ends_with(" more"), "{few:?}");
+    w.app.desk.hold(true);
+    w.app.desk.more_default();
+    w.act();
+    let whole = left(&w);
+    assert_eq!((whole.len(), &**whole.last().unwrap()), (16, "0 more"), "{whole:?}");
+    // Something happens, and the line to press again is still there.
+    w.all[0].change(
+        w.app.desk.left().iter().find_map(|l| if let Left::One(id) = l { Some(*id) } else { None }).unwrap(),
+        |t| t.mark = Mark::Asks,
+    );
+    w.rest();
+    assert_eq!(left(&w).last().unwrap(), "0 more", "{:?}", left(&w));
+    w.app.desk.more_default();
+    w.act();
+    assert_eq!(left(&w).len(), few.len(), "{:?}", left(&w));
+    // Folded and opened, with one that came meanwhile.
+    w.app.desk.fold_default();
+    w.act();
+    w.all[0].now += 1000;
+    let new = w.all[0].thread(shop, "new");
+    w.all[0].change(new, |t| t.mark = WORKS);
+    w.rest();
+    w.app.desk.fold_default();
+    w.act();
+    assert!(left(&w)[1] == "  new" && left(&w).contains(&"6 more".into()), "{:?}", left(&w));
+}
+
 /// Who asked was shown, though it is old. That somebody answered or read it is no reason to take its row away: it stays until
 /// the person says "Show less".
 #[test]
