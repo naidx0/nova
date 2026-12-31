@@ -1,4 +1,6 @@
-//! What a run of a routine does on a page while nobody sits there.
+//! What a run of a routine does on a page while nobody sits there: it reads.
+
+use std::time::Duration;
 
 use nova_pages::*;
 
@@ -6,13 +8,12 @@ use crate::world;
 use crate::world::{ACCOUNT, World};
 
 pub const ALL: &[(&str, fn())] = &[
+    ("a_run_reads_as_me_and_the_page_hears_nothing_of_it", a_run_reads_as_me_and_the_page_hears_nothing_of_it),
+    ("a_run_leaves_out_whatever_is_more_than_reading", a_run_leaves_out_whatever_is_more_than_reading),
+    ("a_page_that_goes_on_takes_no_run_along", a_page_that_goes_on_takes_no_run_along),
     (
-        "a_run_reads_and_fills_in_as_me_and_leaves_out_what_goes_further",
-        a_run_reads_and_fills_in_as_me_and_leaves_out_what_goes_further,
-    ),
-    (
-        "once_it_read_what_others_wrote_a_run_writes_only_where_it_should",
-        once_it_read_what_others_wrote_a_run_writes_only_where_it_should,
+        "once_it_read_what_others_wrote_a_run_opens_only_what_it_should",
+        once_it_read_what_others_wrote_a_run_opens_only_what_it_should,
     ),
 ];
 
@@ -32,106 +33,188 @@ fn left(does: &str, what: &str, site: &str) -> Undone {
     Undone { does: does.into(), what: what.into(), site: site.into() }
 }
 
-/// All of this is free: it reads, opens, fills in and searches.
-const FREE: &str = r##"type("Words", "Hello\r"); choose("Size", "Large"); press("Gift"); press("Show more"); press("Ada Lovelace");
-    key("Tab"); type("Search", "plums"); key("Enter"); press("css=#row"); scroll("down"); return "well""##;
+fn acted(w: &World) -> bool {
+    w.site.asked().iter().any(|it| it.contains("acted"))
+}
 
-#[cfg_attr(windows, test)]
-fn a_run_reads_and_fills_in_as_me_and_leaves_out_what_goes_further() {
-    let (_data, w) = world();
+/// The person is signed in there, and agents may have that.
+fn as_me(w: &World) {
     let mine = w.open_as(Profile::Mine, "/session");
     w.until("signed in", || w.heard(mine, |n| matches!(n, News::Signed { .. })));
-    w.pages.sites(vec![(site(&w), true)]);
-    let its = w.open_as(ACCOUNT, "/alone");
-    let out = || runs(&w, its, r##"return read("css=#out")"##, None).text;
-    assert!(
-        runs(&w, its, r##"return read("css=#who")"##, None).text.contains("auth_token="),
-        "it is there as the person"
-    );
-    let answer = runs(&w, its, FREE, None);
-    assert_eq!((answer.end, &*answer.text, answer.left), (End::Done, "well", None));
-    let free = "more ada searched opened";
-    assert_eq!(out(), free);
+    w.pages.sites(vec![(site(w), true)]);
+}
 
-    // Each of these ends it, though the program catches what it can, and nothing of it was done.
-    let there = w.site.at("/alone?do=unsubscribe");
-    let goes = format!("goto({there:?})");
-    let keyed = format!("http://localhost:{}/one?t=8fK2Lq9ZxW", w.site.port);
-    let key = format!("goto({keyed:?})");
+/// All that a run needs to read. The page writes down each press, key and letter that it hears, and there is none.
+#[cfg_attr(windows, test)]
+fn a_run_reads_as_me_and_the_page_hears_nothing_of_it() {
+    let (_data, w) = world();
+    as_me(&w);
+    let its = w.open_as(ACCOUNT, "/alone");
+    let well = |program: &str| {
+        let answer = runs(&w, its, program, None);
+        assert_eq!((answer.end, answer.left), (End::Done, None), "{program}: {}", answer.text);
+        answer.text
+    };
+    let here = r#"const at = () => read("css=#out");"#;
+    assert!(well(r##"return read("css=#who")"##).contains("auth_token="), "it is there as the person");
+    let folded = well(&format!(r#"{here} press("Older letters"); waitFor("The boat leaves at nine"); return at()"#));
+    let plan = w.site.at("/one");
+    assert!(folded.contains(&format!("The boat leaves at nine, see the plan ({plan})")), "{folded}");
+    assert!(!folded.contains("no word of it"), "{folded}");
+    let tab = well(&format!(r#"{here} const it = press("Paid"); return [it, at()].join("|")"#));
+    assert!(tab.ends_with("Three bills|"), "{tab}");
+    let down = r##"key("PageDown"); scroll("down"); key("End"); const end = read("css=#end"); scroll("The end"); key("Home"); picture();"##;
+    assert_eq!(well(&format!("{here} {down} return [end, at()].join('|')")), "The end|", "it moves the page itself");
+    assert!(!acted(&w), "{:?}", w.site.asked());
+
+    // It goes along a link by its address: no script of the link, no new window, and nobody is told.
+    well(r#"press("Your order"); waitFor({ address: "/one?order=4" })"#);
+    well(r#"back(); waitFor("Older letters"); press("On its way"); waitFor({ address: "/two" })"#);
+    // A search is an address too, whatever one looks for.
+    well(&format!("goto({:?})", w.site.at("/alone")));
+    let asks = |words: &str| w.site.asked().iter().any(|it| it.contains(words));
+    well(&format!(r#"type("Search", "how to delete"); if (read("css=#out")) return "it heard"; key("Enter")"#));
+    assert!(asks("/two?in=all&q=how+to+delete"), "{:?}", w.site.asked());
+    well(&format!("goto({:?}); type(\"Search\", \"plums\"); press(\"Find\")", w.site.at("/alone")));
+    assert!(asks("/two?in=all&q=plums"), "{:?}", w.site.asked());
+    w.wait(Duration::from_millis(300));
+    assert!(!acted(&w), "{:?}", w.site.asked());
+
+    // Who has a person beside them works there as always.
+    w.run(its, &format!("goto({:?}); press(\"Show more\")", w.site.at("/alone")));
+    w.until("the press", || acted(&w));
+}
+
+/// Each of these ends it, though the program catches what it can, and the page hears of none.
+#[cfg_attr(windows, test)]
+fn a_run_leaves_out_whatever_is_more_than_reading() {
+    let (_data, w) = world();
+    as_me(&w);
+    let its = w.open_as(ACCOUNT, "/alone");
     let here = site(&w);
-    for (program, does, what) in [
-        (r#"press("Send")"#, "Press", "Send"),
-        (r##"press("css=#send")"##, "Press", "Send"),
-        (r#"press("Senden")"#, "Press", "Senden"),
+    let keyed = format!("http://localhost:{}/one?t=8fK2Lq9ZxW", w.site.port);
+    let named = format!("http://ada:pass@127.0.0.1:{}/one", w.site.port);
+    let goes = [w.site.at("/alone?do=unsubscribe"), keyed, named];
+    let goes = goes.each_ref().map(|it| (format!("goto({it:?})"), it));
+    let mut all = vec![
         (r#"press("Next")"#, "Press", "Next"),
+        (r##"press("css=#next")"##, "Press", "Next"),
+        (r#"press("Show more")"#, "Press", "Show more"),
+        (r#"press("Ada Lovelace")"#, "Press", "Ada Lovelace"),
         (r##"press("css=#bare")"##, "Press a button without a name", ""),
-        (r#"press("Pay now")"#, "Press", "Pay now"),
-        (r#"press("Read more")"#, "Press", "Read more"),
+        (r#"press("Gift")"#, "Press", "Gift"),
+        (r#"press("Words")"#, "Press", "Words"),
         (r#"press("Weekly mail")"#, "Press", "Weekly mail"),
-        (r##"press("css=#part")"##, "Press", "Letters"),
+        (r#"press("Your order", { button: "right" })"#, "Press", "Your order"),
+        (r#"press("Sign out")"#, "Press", "Sign out"),
         (r#"press("here")"#, "Press", "here"),
+        (r#"press("The bill")"#, "Press", "The bill"),
+        (r#"press("Your account")"#, "Press", "Your account"),
+        (r#"press("Later")"#, "Press", "Later"),
+        (r#"press("Sooner")"#, "Press", "Sooner"),
+        (r#"press("Place my bid")"#, "Press", "Place my bid"),
+        (r#"press("Old letters")"#, "Press", "Old letters"),
+        (r##"press("css=#inside")"##, "Press", "Look"),
         // A letter of mine: whoever opens such a link has said yes.
         (r#"press("Approve this sign-in")"#, "Press", "Approve this sign-in"),
-        (r#"press("Your day")"#, "Press", "Your day"),
-        (&key, "Open", &keyed),
-        (r#"choose("Colour", "Blue")"#, "Choose in", "Colour"),
-        (r#"type("Words", "Hello"); key("Enter")"#, "Press the key", "Enter"),
-        (r#"press("Show all"); answer(true)"#, "Say yes to", "Delete all?"),
-        (r##"answer(false); drag("css=#card", "css=#place")"##, "Move", "Card"),
-        (&goes, "Open", &there),
-    ] {
-        let caught = format!("try {{ {program} }} catch (e) {{ say(e) }} press(\"Send\"); return 1");
-        // What went wrong says it itself.
-        let program = if program.contains("answer(") { program } else { &caught };
-        let answer = runs(&w, its, program, None);
+        (r#"press("Your day in the garden")"#, "Press", "Your day in the garden"),
+        (r#"type("Words", "Hello")"#, "Write into", "Words"),
+        (r#"type("Search letters", "plums"); key("Enter")"#, "Write into", "Search letters"),
+        (r#"type("Search elsewhere", "plums"); key("Enter")"#, "Write into", "Search elsewhere"),
+        (r#"type("Search by post", "plums"); key("Enter")"#, "Write into", "Search by post"),
+        (r#"choose("Size", "Large")"#, "Choose in", "Size"),
+        (r#"hover("Show more")"#, "Point at", "Show more"),
+        (r##"drag("css=#card", "css=#place")"##, "Move", "Card"),
+        (r##"upload("css=#words", "a.txt")"##, "Add a file to", "Words"),
+        (r#"key("Enter")"#, "Press the key", "Enter"),
+        (r#"key("Tab")"#, "Press the key", "Tab"),
+        (r#"key("Escape")"#, "Press the key", "Escape"),
+        (r#"key("a")"#, "Press the key", "a"),
+    ];
+    all.extend(goes.iter().map(|(program, to)| (program.as_str(), "Open", to.as_str())));
+    let mut through = vec![];
+    for (program, does, what) in all {
+        let caught = format!("try {{ {program} }} catch (e) {{ say(e) }} press(\"Next\"); return 1");
+        let answer = runs(&w, its, &caught, None);
         let at = if does == "Open" { "" } else { &here };
-        assert_eq!((answer.end, answer.left), (End::Left, Some(left(does, what, at))), "{program}: {}", answer.text);
-        assert!(
-            answer.text.contains("nobody sits here") && !answer.text.contains("In the middle of"),
+        if (answer.end, &answer.left) != (End::Left, &Some(left(does, what, at))) {
+            through.push(format!("{program}: {:?} {:?} {}", answer.end, answer.left, answer.text));
+        }
+    }
+    assert!(through.is_empty(), "{through:#?}");
+    assert_eq!(runs(&w, its, r##"return read("css=#out")"##, None).text, "", "the page heard something");
+    let asks = runs(&w, its, r#"try { yourTurn("Sign in") } catch (e) { return e.message }"#, None);
+    assert!(asks.end == End::Done && asks.text.contains("Nobody sits here"), "{}", asks.text);
+    assert!(!acted(&w), "{:?}", w.site.asked());
+
+    // A question of the page has two answers, and either can go further.
+    for yes in [true, false] {
+        w.site.asked();
+        let its = w.open_as(ACCOUNT, "/alone");
+        w.run(its, r#"press("Show all")"#);
+        let answer = runs(&w, its, &format!("answer({yes})"), None);
+        assert_eq!(
+            (answer.end, answer.left),
+            (End::Left, Some(left("Answer", "Delete all?", &here))),
             "{}",
             answer.text
         );
+        w.pages.close(its);
     }
-    assert_eq!(out(), free, "nothing of it was done");
-    let asks = runs(&w, its, r#"try { yourTurn("Sign in") } catch (e) { return e.message }"#, None);
-    assert!(asks.end == End::Done && asks.text.contains("Nobody sits here"), "{}", asks.text);
-
-    // Who has a person beside them leaves nothing out.
-    assert_eq!(w.run(its, r#"press("Send"); press("Next")"#).end, End::Done);
-    assert_eq!(out(), format!("{free} sent handed over"));
 
     // A link of the letter to something to read is one like any other.
     let answer = runs(&w, its, r#"press("Why the ferry is late again"); waitFor({ address: "/two" })"#, None);
     assert_eq!((answer.end, answer.left), (End::Done, None), "{}", answer.text);
 }
 
-/// Words can be carried out in an address and in a field. Links are the page's own words, and are free.
+/// A redirect, a script and a form that goes off by itself: the address that says it does something is never asked for.
 #[cfg_attr(windows, test)]
-fn once_it_read_what_others_wrote_a_run_writes_only_where_it_should() {
+fn a_page_that_goes_on_takes_no_run_along() {
+    let (_data, w) = world();
+    let to = w.site.at("/acted?do=unsubscribe");
+    for (from, held) in [("/moved", &*to), ("/goes-on", &to), ("/hands-over", &w.site.at("/acted"))] {
+        let its = w.open_as(ACCOUNT, "/one");
+        let answer = runs(&w, its, &format!("goto({:?}); pause(2); return 1", w.site.at(from)), None);
+        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", held, ""))), "{from}: {}", answer.text);
+        w.pages.close(its);
+        // The same as the first address of a page that a run opens, before it does anything there.
+        let its = w.pages.open_for(w.agent, true, ACCOUNT, &w.site.at(from));
+        w.pages.only_reads(its);
+        w.wait(Duration::from_secs(1));
+        let answer = runs(&w, its, "return 1", None);
+        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", held, ""))), "{from}: {}", answer.text);
+        w.pages.close(its);
+    }
+    assert!(!acted(&w), "{:?}", w.site.asked());
+    // The person goes wherever they like.
+    let mine = w.open_as(Profile::Mine, "/goes-on");
+    w.until("it goes on", || acted(&w));
+    w.pages.close(mine);
+}
+
+/// Words can be carried out in an address. Links are the page's own words, and are free.
+#[cfg_attr(windows, test)]
+fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let (_data, w) = world();
     let (here, there) = (site(&w), format!("localhost:{}", w.site.port));
     let its = w.open_as(ACCOUNT, "/alone");
+    let own = Some(vec![there.clone()]);
+    let answer = runs(&w, its, r#"type("Search", "2 loaves"); key("Enter")"#, own.clone());
+    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Write into", "Search", &here))), "{}", answer.text);
     let own = Some(vec![here.clone()]);
-    let well = |program: &str, only: Option<Vec<String>>| {
+    let well = |its: PageId, program: &str, only: Option<Vec<String>>| {
         let answer = runs(&w, its, program, only);
         assert_eq!(answer.end, End::Done, "{program}: {}", answer.text);
     };
-    well(r#"type("Words", "Hello"); press("Over there"); waitFor("Name")"#, own.clone());
+    well(its, r#"press("Over there"); waitFor("Name")"#, own.clone());
     let address = format!("http://{there}/one?words=Hello");
-    for (program, does, what, at) in [
-        (r#"type("Name", "Hello")"#, "Write into", "Name", &*there),
-        (r#"press("Name"); key("H")"#, "Press the key", "H", &there),
-        (r#"choose("Country", "Norway")"#, "Write into", "Country", &there),
-        (&*format!("goto({address:?})"), "Open", &address, ""),
-    ] {
-        let answer = runs(&w, its, program, own.clone());
-        assert_eq!((answer.end, answer.left), (End::Left, Some(left(does, what, at))), "{program}: {}", answer.text);
-    }
-    // Where it has the person's sign-in it writes too, and before it read anything everywhere.
-    w.pages.sites(vec![(there, true)]);
-    let its = w.pages.open_for(w.agent, true, ACCOUNT, &format!("http://localhost:{}/form", w.site.port));
-    let answer = runs(&w, its, r#"waitFor("Name"); type("Name", "Hello")"#, own);
-    assert_eq!(answer.end, End::Done, "{}", answer.text);
+    let goes = format!("goto({address:?})");
+    let answer = runs(&w, its, &goes, own.clone());
+    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &address, ""))), "{}", answer.text);
+    // Where it has the person's sign-in it goes too, and before it read anything everywhere.
+    w.pages.sites(vec![(there.clone(), true)]);
+    let its = w.pages.open_for(w.agent, true, ACCOUNT, &format!("http://{there}/form"));
+    well(its, &format!("waitFor(\"Name\"); {goes}"), own);
     w.pages.sites(Vec::<(String, bool)>::new());
-    well(&format!("goto({:?})", w.site.at("/one")), None);
+    well(its, &format!("goto({:?})", w.site.at("/one")), None);
 }

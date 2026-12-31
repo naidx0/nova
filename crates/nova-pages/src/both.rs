@@ -565,6 +565,9 @@ impl Pages {
         self.with(id, |page| self.0.hold(page, Holder::Person));
     }
 
+    /// A run of a routine opened it, and nobody sits there. So already its first address goes nowhere on where something is done.
+    pub fn only_reads(&self, _: PageId) {}
+
     /// The person is done: agents may go on.
     pub fn give_back(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Nobody));

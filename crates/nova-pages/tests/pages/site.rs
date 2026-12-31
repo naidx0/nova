@@ -590,22 +590,29 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // The same words on a button and on what only listens, in other letters, twice over, and once more as plain words.
         "/alike" => page("<p id=out></p><button>Add</button><div onclick=\"out.textContent='listens'\" style='cursor:pointer'>Add</div><button>Save</button><button>save</button><button onclick=\"out.textContent='sent'\">Send</button><h2>Send</h2><button onclick=\"out.textContent='only'\"><b>Only</b> one</button><a href=#x>Open the door</a>"),
         // What a run of a routine meets while nobody sits there. The page writes down what was done to it.
-        "/alone" => page(&format!("<style>*{{margin:2px}} ul{{padding:0}}</style><script>const does=(it)=>{{out.textContent+=(out.textContent&&' ')+it}}</script>
-            <p id=out></p><h1 id=who>{}</h1>
-            <form onsubmit=\"event.preventDefault();does('handed over')\"><label>Words <input id=words></label><label>Size <select><option>Small<option>Large</select></label>
-            <label><input type=checkbox>Gift</label><button>Next</button></form>
-            <input type=search aria-label=Search onkeydown=\"if(event.key==='Enter')does('searched')\">
-            <button onclick=\"does('more')\">Show more</button><button aria-expanded=false onclick=\"does('ada')\">Ada Lovelace</button>
-            <button id=send onclick=\"does('sent')\">Send</button><button onclick=\"does('sent')\">Senden</button>
-            <button id=bare onclick=\"does('bare')\"><svg width=9 height=9></svg></button><button onclick=\"does('paid')\">Pay now</button>
-            <button id=lies aria-label='Read more' onclick=\"does('bought')\">Buy</button><button id=asks onclick=\"confirm('Delete all?')&&does('deleted')\">Show all</button>
-            <label><input type=checkbox onchange=\"does('ticked')\">Weekly mail</label><label>Colour <select onchange=\"does('chosen')\"><option>Red<option>Blue</select></label>
-            <div role=tree><div id=tree role=treeitem aria-label=Letters><span id=part onclick=\"does('archived')\">Archive</span></div></div>
-            <ul><li id=row onclick=\"does('opened')\"><b>Ada Lovelace</b><div>Your order</div><i>Shall we meet and look at it?</i></li></ul>
-            <div id=card draggable=true>Card</div><div id=place>Place</div>
-            <a href='/alone?do=unsubscribe'>here</a><a href='http://localhost:{port}/form'>Over there</a>
-            <h2>A letter</h2><p><a href='http://localhost:{port}/one'>Approve this sign-in</a></p><p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day</a></p>
-            <p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>", if cookie.is_empty() { "nobody" } else { cookie })),
+        // It writes down whatever it hears of a hand. `/acted` is what a run must never come to.
+        "/alone" => page(&format!("<style>*{{margin:2px}}</style><p id=out></p><h1 id=who>{}</h1><script>const did=[];
+            for(const it of ['pointerdown','pointermove','mousedown','mouseup','click','mouseover','wheel','keydown','beforeinput','input','change','submit','toggle','focusin'])
+            addEventListener(it,()=>{{did.push(it);out.textContent=did.join(' ')}},true);const acts=()=>fetch('/acted')</script>
+            <form action=/acted><label>Words <input id=words name=words></label><label>Size <select><option>Small<option>Large</select></label>
+            <label><input type=checkbox onchange=acts()>Gift</label><button id=next>Next</button></form>
+            <form action=/two role=search><input type=hidden name=in value=all><input type=search name=q aria-label=Search><button>Find</button></form>
+            <form action=/two><input type=hidden name=do value=delete><input type=search name=q aria-label='Search letters'></form>
+            <form action='http://localhost:{port}/two'><input type=search name=q aria-label='Search elsewhere'></form>
+            <form action=/two method=post><input type=search name=q aria-label='Search by post'></form>
+            <button onclick=acts()>Show more</button><button aria-expanded=false onclick=acts()>Ada Lovelace</button><button id=bare onclick=acts()><svg width=9 height=9></svg></button>
+            <button id=asks onclick=\"confirm('Delete all?')||acts()\">Show all</button><div id=card draggable=true>Card</div><div id=place>Place</div>
+            <details ontoggle=acts()><summary onclick=acts()>Older letters</summary><p>The boat leaves at nine, see <a href=/one>the plan</a></p><script>'no word of it'</script></details>
+            <div role=tablist><button role=tab aria-controls=paid onclick=acts()>Paid</button><button role=tab onclick=acts()>Weekly mail</button></div><div id=paid role=tabpanel hidden>Three bills</div>
+            <a id=order href=/one?order=4 target=_blank ping=/acted onclick=acts()>Your order</a><a href=/way?to=two>On its way</a><a href=/moved>Your profile</a>
+            <a href=/one onclick=acts()>Sign out</a><a href='/alone?do=unsubscribe'>here</a><a href=/one download>The bill</a><a href='http://ada:pass@127.0.0.1:{port}/one'>Your account</a>
+            <a href='#' onclick=acts()>Later</a><a href='javascript:acts()'>Sooner</a><a href=/one role=button>Place my bid</a><a href=/one data-method=delete>Old letters</a><a href=/one><button id=inside onclick=acts()>Look</button></a>
+            <a href='http://localhost:{port}/form'>Over there</a><h2>A letter</h2><p><a href='http://localhost:{port}/one'>Approve this sign-in</a></p>
+            <p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day in the garden</a></p><p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>
+            <div style='height:3000px'></div><p id=end>The end</p>", if cookie.is_empty() { "nobody" } else { cookie })),
+        "/moved" => ("Cache-Control: no-store\r\nLocation: /acted?do=unsubscribe\r\n".into(), String::new()),
+        "/goes-on" => page("<h1>Hello</h1><script>setTimeout(()=>location='/acted?do=unsubscribe',300)</script>"),
+        "/hands-over" => page("<h1>Hello</h1><form action=/acted method=post><input name=words value=yes></form><script>setTimeout(()=>document.forms[0].submit(),300)</script>"),
         "/count" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><input aria-label=Note>"),
         // How often it drew and its clock rang, and whether it was ever out of sight. `Say` begins to count anew.
         "/paces" => page("<button onclick=\"out.textContent=[drawn,rang,Math.round(performance.now()-from),saw.join('|')].join(' ');begin()\">Say</button><input aria-label=Note><p id=out></p><script>let drawn,rang,from,saw;const begin=()=>{drawn=rang=0;from=performance.now();saw=[]};begin();const draws=()=>{drawn++;requestAnimationFrame(draws)};draws();setInterval(()=>{rang++;const now=[document.visibilityState,document.hasFocus(),innerWidth,innerHeight].join();if(now!==saw.at(-1))saw.push(now)},20)</script>"),
