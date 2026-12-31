@@ -115,8 +115,10 @@ fn a_file_goes_to_the_other_computer_with_its_size_and_one_for_a_letter_nobody_w
     w.rest();
     let had: usize = w.all[LAPTOP].given.values().map(Vec::len).filter(|n| *n != 700_000).sum();
     assert!(had < 2_000_000, "{had}: no more of it goes there");
-    let files = w.all[LAPTOP].wrote_did.iter().filter(|it| matches!(it, DoLetter::File { .. })).count();
-    assert_eq!((files, w.app.desk.letter(other).is_none()), (1, true));
+    // What is there of it goes away with this: an engine keeps no file for a letter that it does not have.
+    let clears = |it: &&DoLetter| matches!(it, DoLetter::File { id, path } if *id == other && path == "/there/plan.pdf");
+    assert_eq!(w.all[LAPTOP].wrote_did.iter().filter(clears).count(), 1, "{:?}", w.all[LAPTOP].wrote_did);
+    assert!(w.app.desk.letter(other).is_none() && w.app.notes.len() == 1, "{:?}", w.app.notes);
 
     let light = w.begins(Begins::Forward);
     w.rest();

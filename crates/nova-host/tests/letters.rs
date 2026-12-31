@@ -345,6 +345,12 @@ async fn a_letter_that_was_thrown_away_is_nowhere_any_more() {
     // Nothing is copied for it afterwards either.
     let late = s.does(DoLetter::File { id: it.id, path: note.display().to_string() }).await.unwrap_err();
     assert_eq!((late.code, having(folder.path(), SECRET).len()), (NoCode::Missing, 0));
+    // One that was on its way from another computer goes away with that, too.
+    let came = folder.path().join("pasted").join("0000").join("plan.txt");
+    fs::create_dir_all(came.parent().unwrap()).unwrap();
+    fs::write(&came, SECRET).unwrap();
+    let late = s.does(DoLetter::File { id: it.id, path: came.display().to_string() }).await.unwrap_err();
+    assert_eq!((late.code, having(folder.path(), SECRET).len()), (NoCode::Missing, 0));
 }
 
 #[tokio::test]
