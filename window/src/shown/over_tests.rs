@@ -537,7 +537,13 @@ fn the_box_says_which_of_them_its_words_answer() {
     s.window.nova.focus_box();
     s.run(48.0);
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Deny", "Words(\"After Easter\")", "Deny"]);
+    s.run(400.0);
+    // It is taken, and nothing goes out before the others were looked at (#747).
+    assert_eq!(
+        (lines(&s)[1].as_str(), s.window.nova.desk.questions(thing(&s)).len()),
+        ("Who may change a day?: After Easter", 3)
+    );
+    assert_eq!(hint(&s).trim(), "Your answer to \"From when on?\"");
 }
 
 /// Over the box while its agent works on, the words in it are for the agent and answer nothing, and it says nothing else.
