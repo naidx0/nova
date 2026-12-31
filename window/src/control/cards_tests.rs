@@ -850,3 +850,44 @@ fn pictures_of_the_set_up_that_stays() {
         shows(&mut s, "6-all-done");
     }
 }
+
+/// All that is said on a new tab about it.
+fn on_the_tab(s: &Screen) -> String {
+    format!("{} | {} | {}", s.says(".start-far"), s.says(".start-asks"), s.says(".start-line"))
+}
+
+/// Before its computer answers nothing is known, and somebody who has all of it reads that nothing is there.
+#[test]
+fn nothing_is_said_about_the_set_up_before_the_computer_answers() {
+    let mut s = Screen::before_its_engine();
+    s.run(4_000.0);
+    assert!(s.all(".start-card, .start-line").is_empty(), "{}", on_the_tab(&s));
+}
+
+/// What was done counts: who does one more of them is further than before.
+#[test]
+fn a_first_piece_of_work_brings_the_set_up_further() {
+    let mut s = knows(Screen::new());
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    let before = on_the_tab(&s);
+    s.types("hello");
+    s.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+    s.until("it went", |s| !s.window.nova.desk.is_new());
+    s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    s.until("a new tab", |s| !s.all(".start-card").is_empty());
+    let after = on_the_tab(&s);
+    assert!(before.starts_with("Set up, 1 of 4") && after.starts_with("Set up, 2 of 4"), "{before} then {after}");
+}
+
+/// The line and the card count the same as the page to which they lead.
+#[test]
+fn what_is_left_is_the_same_number_wherever_it_stands() {
+    let mut s = knows(Screen::new());
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    for step in [nova_desk::steps::Step::Computer, nova_desk::steps::Step::Services] {
+        s.window.nova.act(|d| d.puts_off(step));
+    }
+    s.run(400.0);
+    // Only the first piece of work is left: the ring is at the gear, and the new tab says nothing.
+    assert_eq!(mark(&s) == "", s.all(".start-card, .start-line").is_empty(), "{} {}", mark(&s), on_the_tab(&s));
+}

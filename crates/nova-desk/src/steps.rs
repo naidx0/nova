@@ -230,4 +230,14 @@ mod tests {
         kept.later(Phone);
         assert_eq!(serde_json::to_string(&kept).unwrap(), r#"["phone","ribbons"]"#);
     }
+
+    #[test]
+    fn what_nobody_knows_is_not_counted_as_done() {
+        let steps = Steps::new(&Kept::default(), |it| match it {
+            Agent => How::Unknown,
+            Services | Computer => How::Open,
+            _ => How::Not,
+        });
+        assert_eq!(steps.far().0, 0, "nothing was done or put off");
+    }
 }
