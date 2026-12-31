@@ -75,7 +75,7 @@ struct Sits {
 /// So long somebody waits for the rest of a conversation: less than a message waits for the words of a letter in its box.
 const COMPLETES: std::time::Duration = std::time::Duration::from_millis(1_800);
 /// So long an agent waits for what its question makes Nova fetch.
-const ARRIVES: std::time::Duration = std::time::Duration::from_secs(5);
+const ARRIVES: std::time::Duration = std::time::Duration::from_secs(8);
 /// So often at most, while somebody looks.
 const NEAR: Ms = 3_000;
 const HOUR: Ms = 3_600_000;
@@ -132,8 +132,9 @@ pub struct Inbox {
     open: Mutex<Vec<String>>,
     /// When what lies on this computer itself was looked at last.
     near: AtomicI64,
-    /// One look at a time.
+    /// One look at a time, and when the last one began.
     looks: tokio::sync::Mutex<()>,
+    began: AtomicI64,
     /// One at a time tells the mailboxes what is read.
     marks: tokio::sync::Mutex<()>,
     /// One question about letters at a time, and when one had no answer.
@@ -214,6 +215,11 @@ fn is_other_post(it: &Server) -> bool {
 /// GitHub can refuse this question alone. A sign-in that ended and a missing program are said where the cards are.
 const NOT_SAID: &str = "GitHub did not say what is new. Nova asks again soon.";
 
+/// Agents may read what it brings.
+fn is_open(it: &Server) -> bool {
+    it.agents && it.inbox
+}
+
 /// Why a mailbox that is connected brings nothing now. Empty: it does, or the person does not want it here.
 fn cut_off(it: &Server) -> &str {
     match &it.works {
@@ -251,6 +257,7 @@ impl Inbox {
             closed: Mutex::default(),
             gone: Mutex::default(),
             looks: tokio::sync::Mutex::default(),
+            began: AtomicI64::new(0),
             marks: tokio::sync::Mutex::default(),
             judges: tokio::sync::Mutex::default(),
             silent: AtomicI64::new(0),
@@ -482,6 +489,7 @@ impl Host {
     /// Everything once. What goes wrong in one place holds up no other, and stands at that place.
     async fn gather(self: &Arc<Self>) {
         let _one = self.inbox.looks.lock().await;
+        self.inbox.began.store(now(), Relaxed);
         let host = self.clone();
         let done = spawn_blocking(move || {
             for (feed, does) in [
@@ -499,7 +507,7 @@ impl Host {
             }
         });
         loops::joined(done.await);
-        self.from_mail().await;
+        self.from_mail(false).await;
         _ = self.inbox.with(|b| b.wake(now()));
         self.says_waits(false);
         self.dreams().await;
@@ -1067,7 +1075,8 @@ impl Host {
         done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not read its inbox.")))
     }
 
-    async fn from_mail(self: &Arc<Self>) {
+    /// `for_agent`: only where agents may read.
+    async fn from_mail(self: &Arc<Self>, for_agent: bool) {
         let Ok(boxes) = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()) else { return };
         // Switched off for the Inbox it stays, and only brings nothing. Taken away it goes, with its letters.
         // Who cannot say which are there says nothing about which are gone.
@@ -1095,8 +1104,10 @@ impl Host {
         for it in there.iter().filter(|it| it.reach.mailbox().is_some() && reads.iter().all(|one| one.id != it.id)) {
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), ""));
         }
-        self.marks_mail().await;
-        for it in reads {
+        if !for_agent {
+            self.marks_mail().await;
+        }
+        for it in reads.into_iter().filter(|it| !for_agent || is_open(it)) {
             let wrong = self.letters(it).await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
         }
@@ -1142,7 +1153,7 @@ impl Host {
             for feed in b.feeds(now())?.iter().filter(|it| it.key.starts_with(MAILS)) {
                 let of = |it: &&Server| feed.key.strip_prefix(MAILS) == Some(&*it.id.to_string());
                 let it = all.as_ref().ok().and_then(|all| all.iter().find(of));
-                let may = it.is_some_and(|it| it.agents && it.inbox);
+                let may = it.is_some_and(is_open);
                 let asks = may && it.is_some_and(|it| it.thinks);
                 if may != feed.agents {
                     b.lets_agents(&feed.key, may)?;
@@ -1555,28 +1566,34 @@ impl Host {
     }
 
     /// A site sends its code the moment one signs in, and by itself Nova looks every two minutes. So a question of an agent
-    /// fetches first what came to where it may read. What takes longer is there for the next question.
+    /// fetches first what came to where agents may read, and to nowhere else. What takes longer is there for the next question.
     pub async fn fetches(self: &Arc<Self>, thing: ThingId) {
-        let old = |host: &Self| {
-            let letters = |it: &str| it == MESSAGES || it.starts_with(MAILS);
-            let feeds = host.inbox.with(|b| b.feeds(now())).unwrap_or_default();
-            feeds.iter().any(|it| it.agents && letters(&it.key) && now() - it.looked > NEAR)
-        };
-        let host = self.clone();
+        let (host, asked) = (self.clone(), now());
         // Who may not ask makes nobody look, and a switch that the person moved counts from that moment.
-        if !spawn_blocking(move || host.asks_inbox(thing).is_ok() && old(&host)).await.unwrap_or_default() {
-            return;
-        }
+        let open = spawn_blocking(move || {
+            host.asks_inbox(thing).ok()?;
+            let messages = host.inbox.with(|b| b.feeds(now())).ok()?.iter().any(|it| it.key == MESSAGES && it.agents);
+            let mail = host.inbox.calls.servers(&host, |it| it.reach.mailbox().is_some()).ok()?.iter().any(is_open);
+            (messages || mail).then_some(messages)
+        });
+        let Some(messages) = open.await.ok().flatten() else { return };
         let host = self.clone();
         let looks = async move {
             let _one = host.inbox.looks.lock().await;
-            // A look that was on its way has brought it.
-            if old(&host) {
+            let last = host.inbox.began.load(Relaxed);
+            // One that began since has brought it.
+            if last >= asked {
+                return;
+            }
+            // Who asks again and again does not make the mailbox work each time.
+            tokio::time::sleep(Duration::from_millis((last + NEAR - now()).clamp(0, NEAR) as u64)).await;
+            host.inbox.began.store(now(), Relaxed);
+            if messages {
                 let near = host.clone();
                 loops::joined(spawn_blocking(move || near.looks_at_messages()).await);
-                host.from_mail().await;
-                host.says_waits(false);
             }
+            host.from_mail(true).await;
+            host.says_waits(false);
         };
         _ = timeout(ARRIVES, tokio::spawn(looks)).await;
     }

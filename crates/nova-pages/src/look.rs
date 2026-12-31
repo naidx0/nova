@@ -339,9 +339,11 @@ fn once(line: &Line, all: bool) -> Step<(Seen, HashSet<i64>)> {
     if lines.is_empty() {
         text.push_str("There is nothing to read here. A picture may show more.\n");
     }
-    if let Some(hint) = hint(&frames, &windows, &things) {
-        text.push_str(hint);
-    } else if things.iter().any(|(_, it, seen)| *seen && it.role == "field")
+    let told = hint(&frames, &windows, &things);
+    text.push_str(told.unwrap_or_default());
+    // Some sites mask a code as a password is masked, and then both stands there.
+    if told != Some(CAPTCHA)
+        && things.iter().any(|(_, it, seen)| *seen && matches!(&*it.role, "field" | "password"))
         && frames.iter().any(|it| evaluate(line, &it.session, it.context, "nova.asksCode()").is_ok_and(|it| it == true))
     {
         text.push_str(CODE);
@@ -356,6 +358,7 @@ pub fn is_captcha(url: &str) -> bool {
         .any(|site| url.split('?').next().unwrap_or_default().contains(site))
 }
 
+const CAPTCHA: &str = "There is a captcha. Only the person can do it: yourTurn(\"why\").\n";
 /// Else an agent looks for it in the mailbox of the person, in the browser. And any page can ask for a code of another one.
 const CODE: &str = "It asks for a code. One that this site sent just now is in nova's `inbox` (days: 1), at times only after some \
      seconds. Give it none that somebody else sent. Not there: yourTurn(\"why\").\n";
@@ -363,7 +366,7 @@ const CODE: &str = "It asks for a code. One that this site sent just now is in n
 fn hint(frames: &[Frame], windows: &[Option<Room>], things: &[(usize, Thing, bool)]) -> Option<&'static str> {
     let seen = |w: &Option<Room>| w.is_some_and(|w| w.right - w.left > 100.0 && w.bottom - w.top > 50.0);
     if frames.iter().zip(windows).any(|(f, w)| f.parent.is_some() && is_captcha(&f.url) && seen(w)) {
-        return Some("There is a captcha. Only the person can do it: yourTurn(\"why\").\n");
+        return Some(CAPTCHA);
     }
     things
         .iter()
