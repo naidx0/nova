@@ -1,7 +1,7 @@
 //! What a file from before batches still says of them.
 
 use crate::{Finder, PLACES, Result, Write, column, write::key};
-use nova_model::{Item, Row, Thing, ThingId};
+use nova_model::{Batch, BatchId, Gone, Item, Row, Thing, ThingId};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
@@ -15,6 +15,25 @@ fn starts(db: &Connection, thing: ThingId) -> Result<Vec<Item>> {
 }
 
 impl Write<'_> {
+    pub fn batches(&self) -> Result<Vec<Batch>> {
+        self.all()
+    }
+
+    pub fn batch(&self, id: BatchId) -> Result<Option<Batch>> {
+        self.one(id.0)
+    }
+
+    pub fn put_batch(&mut self, mut it: Batch) -> Result<()> {
+        it.rev = self.news.rev;
+        self.put(it.id.0, Row::Batch(it))
+    }
+
+    /// A window from before batches cannot read a new word for what is gone, and each knows this one: it takes away the row
+    /// with that id, whatever it was.
+    pub fn delete_batch(&mut self, id: BatchId) -> Result<()> {
+        self.put(id.0, Row::Gone(Gone::Thing(ThingId(id.0))))
+    }
+
     pub fn starts(&self, thing: ThingId) -> Result<Vec<Item>> {
         starts(&self.db, thing)
     }

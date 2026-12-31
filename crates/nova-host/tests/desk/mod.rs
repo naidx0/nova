@@ -328,6 +328,7 @@ impl Window {
                         }
                         Row::Room(_) => {}
                         Row::Gone(Gone::Thing(thing)) => {
+                            self.batches.remove(&BatchId(thing.0));
                             self.things.remove(&thing);
                             self.gone.insert(thing);
                         }
@@ -353,7 +354,6 @@ impl Window {
                         Row::Draft(it) => drop(self.drafts.insert(it.id, it)),
                         Row::Gone(Gone::Draft(id)) => drop(self.drafts.remove(&id)),
                         Row::Batch(it) => drop(self.batches.insert(it.id, it)),
-                        Row::Gone(Gone::Batch(id)) => drop(self.batches.remove(&id)),
                         Row::Gone(Gone::Routine(id)) => drop(self.routines.remove(&id)),
                         Row::Rule(rule) => drop(self.rules.insert(rule.id, rule)),
                         Row::Gone(Gone::Rule(id)) => drop(self.rules.remove(&id)),

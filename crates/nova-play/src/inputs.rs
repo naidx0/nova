@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
-    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
-    ServerId, Soon, ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor, DoDraft,
+    DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId,
+    RoutineId, RuleId, RunId, ServerId, Soon, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -244,12 +244,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Waiting { thing: thread(), does }), no);
         }
         Stop => desk.stop(thread()),
-        Batch => {
-            let batch = nova_model::BatchId::new();
-            return send(
-                act(Act::Batch { batch, things: vec![thing], does: nova_model::DoBatch::Stop, at: None }),
-                missing,
-            );
+        BatchStop | BatchPutAway | BatchBringBack => {
+            let does = match verb {
+                BatchStop => DoBatch::Stop,
+                BatchPutAway => DoBatch::PutAway,
+                _ => DoBatch::BringBack,
+            };
+            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
         }
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
