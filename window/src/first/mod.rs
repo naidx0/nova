@@ -10,12 +10,12 @@ use nova_desk::known::{self, Use};
 use nova_desk::works;
 use nova_model::health::{Is, Part};
 use nova_model::{AgentInfo, Ms, Pick, ThingId};
-use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
 
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{in_groups, item, press};
+use crate::press::{drawn, in_groups, item, press};
 use crate::start::Icon;
 use crate::{clock, control, marks, pages, signs, talk, terminal};
 
@@ -956,6 +956,51 @@ fn sign_of(next: &Could) -> Icon {
     next.uses.filter(|_| next.here).map_or_else(|| marks::agent(&next.agent), |it| marks::service(it.id))
 }
 
+/// The key that takes an answer, where one sees it. There are no more than nine.
+fn takes(doc: &mut Document, at: NodeId, key: &str) -> NodeId {
+    ui!(retain doc, at => <span class="minute-key" aria-hidden="true">{key}</span>)
+}
+
+fn number(n: usize) -> Option<String> {
+    (n <= 9).then(|| n.to_string())
+}
+
+/// A question is there and no box: a number is the answer that has it, Enter the one button and Escape the way back.
+pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
+    const ASKS: &str = ".pane.on .no-agent:not(.writes-on) .minute";
+    let mods = ev.mods;
+    if mods.primary || mods.secondary || mods.alt || doc.top_layer().is_some() {
+        return false;
+    }
+    if !matches!(ev.key, Some(Key::Char('1'..='9') | Key::Enter | Key::Escape)) {
+        return false;
+    }
+    let Some(asks) = drawn(doc, ASKS) else { return false };
+    let has = doc.focused();
+    // The box of this pane is not drawn and may have the keyboard all the same.
+    let writes = has.is_some_and(|it| doc.matches(it, "textarea, input") && doc.closest(it, ".no-agent").is_none());
+    if writes {
+        return false;
+    }
+    let one = |doc: &Document, what: &str| doc.query_all_in(asks, what).ok()?.first().copied();
+    let takes = match ev.key {
+        Some(Key::Char(it @ '1'..='9')) => {
+            let all = doc.query_all_in(asks, ".minute-key").unwrap_or_default();
+            all.into_iter().find(|key| doc.text_content(*key) == it.to_string())
+        }
+        // Whoever went to a button with the keys means that one.
+        Some(Key::Enter) if !has.is_some_and(|it| doc.matches(it, "button")) => one(doc, ".minute-press"),
+        Some(Key::Escape) => one(doc, ".minute-other"),
+        _ => None,
+    };
+    let Some(button) = takes.and_then(|it| doc.closest(it, "button")) else { return false };
+    ev.prevent();
+    if !held {
+        doc.click(button);
+    }
+    true
+}
+
 /// How much is on its way, else what its maker says about this sign-in.
 fn about(next: &Could, comes: bool) -> Option<&'static str> {
     let it = if comes { known::loads(&next.agent) } else { next.uses.filter(|_| next.here)?.says };
@@ -970,8 +1015,8 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
     let all = works::lends(&nova.desk);
     ui!(retain doc, at =>
         <div class="minute-lends">
-            for it in all.iter().take(LENDS), key = it.agent.clone() {
-                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+            for (key, it) in (1..).map(number).zip(all.iter().take(LENDS)), key = it.agent.clone() {
+                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" aria-keyshortcuts={key.clone()} on:click={press({
                     let it = it.clone();
                     move |n| n.act_then_type(|d| {
                         d.choose_computer(thing, it.computer);
@@ -981,6 +1026,7 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
                     {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                     <span class="minute-name">{&it.label}<span class="minute-pays">{format!("Works while {} is on", nova.desk.nick(it.computer))}</span></span>
                     <span class="minute-best">"Use it"</span>
+                    if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                 </button>
             }
             if !all.is_empty() {
@@ -991,35 +1037,43 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
+    // As one reads them: who can answer on another computer, the one that takes every plan, the makers' own, something else.
+    let (lent, all) =
+        (works::lends(&nova.desk).len().min(LENDS), if let Stands::Asks(all) = it { &all[..] } else { &[] });
+    let over = lent + all.iter().filter(|it| it.asks_what()).take(1).count();
+    let own = all.iter().filter(|it| !it.asks_what()).count();
     match it {
         Stands::Asks(all) => ui!(retain doc, at =>
             <div class="minute-in">
                 {|doc: &mut Document, at| lends(doc, at, nova, thing)}
                 <h1 class="fresh-asks">"Which plan do you have?"</h1>
                 if let Some(it) = all.iter().find(|it| it.asks_what()) {
-                    <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+                    <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" aria-keyshortcuts={number(over)} on:click={press({
                         let it = it.clone();
                         move |n| bring(n, thing, it.clone())
                     })}>
                         {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                         <span class="minute-name">{&it.name}<span class="minute-pays">"All your plans, or a free model"</span></span>
                         <span class="minute-best">"Recommended"</span>
+                        if let Some(key) = number(over) { {|doc: &mut Document, at| takes(doc, at, &key)} }
                     </button>
                     <p class="minute-own">"Or the maker's own program"</p>
                 }
                 <div class="minute-plans">
-                    for it in all.iter().filter(|it| !it.asks_what()), key = it.agent.clone() {
-                        <button id={format!("could-{}", it.agent)} class="minute-plan" on:click={press({
+                    for (key, it) in (over + 1..).map(number).zip(all.iter().filter(|it| !it.asks_what())), key = it.agent.clone() {
+                        <button id={format!("could-{}", it.agent)} class="minute-plan" aria-keyshortcuts={key.clone()} on:click={press({
                             let it = it.clone();
                             move |n| bring(n, thing, it.clone())
                         })}>
                             {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                             <span class="minute-name">{&it.name}if !it.plan.is_empty() { <span class="minute-pays">{it.plan}</span> }</span>
+                            if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                         </button>
                     }
                 </div>
                 <div class="minute-ways">
-                    <button class="act bare minute-else" on:click={press(control::connected::all_agents)}>"I use something else"</button>
+                    <button class="act bare minute-else" aria-keyshortcuts={number(over + own + 1)} on:click={press(control::connected::all_agents)}>"I use something else"
+                        if let Some(key) = number(over + own + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
                     <button id={format!("setup-start-{thing}")} class="act bare" aria-haspopup="menu" on:click={press(move |n| pages::first_setup(n, thing))}>"Set up this computer"</button>
                 </div>
             </div>
@@ -1028,13 +1082,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
             <div class="minute-in">
                 <h1 class="fresh-asks">{format!("What should {} use?", next.name)}</h1>
                 <div class="minute-plans minute-uses">
-                    for it in known::USES.iter(), key = it.id {
-                        <button id={format!("uses-{}", it.id)} class="minute-plan" on:click={press({
+                    for (key, it) in (1..).map(number).zip(known::USES.iter()), key = it.id {
+                        <button id={format!("uses-{}", it.id)} class="minute-plan" aria-keyshortcuts={key.clone()} on:click={press({
                             let next = next.clone();
                             move |n| chooses(n, thing, next.clone(), it)
                         })}>
                             {|doc: &mut Document, at| mark(doc, at, marks::service(it.id))}
                             <span class="minute-name">{it.name()}if !it.pays.is_empty() { <span class="minute-pays">{it.pays}</span> }</span>
+                            if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                         </button>
                     }
                 </div>
@@ -1049,8 +1104,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     <button id="uses-else" class="act bare minute-details" on:click={press({
                         let next = next.clone();
                         move |n| chooses(n, thing, next.clone(), &known::ELSE)
-                    })}>"Something else"</button>
-                    <button class="act bare minute-other" on:click={press(another)}>"Back"</button>
+                    })}>"Something else"
+                        if let Some(key) = number(known::USES.len() + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
+                    <button class="act bare minute-other" aria-keyshortcuts="Escape" on:click={press(another)}>"Back"
+                        {|doc: &mut Document, at| takes(doc, at, "Esc")}</button>
                 </div>
             </div>
         ),
@@ -1089,7 +1146,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     } else {
                         <button id={format!("setup-start-{thing}")} class="act bare" aria-haspopup="menu" on:click={press(move |n| pages::first_setup(n, thing))}>"Set up this computer"</button>
                     }
-                    <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
+                    <button class="act bare minute-other" on:click={press(another)}>"Another plan" if open.is_none() { {|doc: &mut Document, at| takes(doc, at, "Esc")} }</button>
                 </div>
             </div>
         ),

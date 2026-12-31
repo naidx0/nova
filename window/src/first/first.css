@@ -14,6 +14,12 @@
 .minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
 .minute-pays { font: var(--second); color: var(--words3); text-align: center; }
 .minute-plan:hover { background: var(--raised); }
+/* The key that takes it, in the corner of a tile and at the end of a line. */
+.minute-plan { position: relative; }
+.minute-key { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: var(--ctl-r-sm); background: var(--under); font: var(--second); color: var(--words2); }
+.minute-plan > .minute-key { position: absolute; right: 8px; top: 8px; }
+.minute-all > .minute-key { position: static; flex: none; margin-right: -8px; }
+.act > .minute-key { margin-left: 8px; }
 /* Here what pays may take two lines. */
 .minute-uses > .minute-plan { height: 108px; padding: 0 6px; }
 .minute-uses .minute-name { min-height: 52px; }
@@ -45,6 +51,8 @@
   .minute-plan { height: 48px; flex-direction: row; gap: 10px; }
   .minute-plan .minute-mark svg { width: 20px; height: 20px; }
   .minute-plan .minute-name { justify-items: start; min-height: 0; }
+  .minute-plan > .minute-key { top: 50%; margin-top: -11px; }
+  .minute-all > .minute-key { margin-top: 0; }
   .minute-uses > .minute-plan { height: 64px; }
   .minute-uses .minute-pays { text-align: left; }
   .minute-in.one { margin-top: 0; }
