@@ -194,3 +194,28 @@ async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_
     }
     assert_eq!(undone, Vec::<String>::new());
 }
+
+/// Found by a reader. That a press was done there is lost with the line, and before that is back somebody pressed there too. It
+/// goes there once more and does nothing, so here it stands as it stands there.
+#[tokio::test]
+async fn a_press_that_goes_there_twice_undoes_nothing_that_came_after_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let settle = |settled| Act::Settle { id, settled, at: None };
+    let both: [(Act, Act, fn(&Thing) -> bool); 2] = [
+        (Act::Seen { id }, Act::Unseen { id }, |it| it.mark == Mark::Fresh),
+        (settle(true), settle(false), |it| !it.settled),
+    ];
+    for (here, there, is) in both {
+        it.wire.no_done.store(true, SeqCst);
+        near.does(here).await;
+        until_row(&mut far, id, "it is done there", |it| !is(it)).await;
+        it.wire.cut();
+        it.wire.no_done.store(false, SeqCst);
+        far.does(there.clone()).await;
+        it.wire.mend();
+        until_row(&mut near, id, &format!("it is here as it is there: {there:?}"), is).await;
+    }
+}
