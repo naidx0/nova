@@ -1593,3 +1593,31 @@ fn a_side_gives_way_to_a_new_session_and_comes_back() {
     s.run(500.0);
     assert_eq!(wide(&mut s).len(), 3, "with room it is there again");
 }
+
+/// How it was in 0.0.10, for the entry of #673.
+#[test]
+#[ignore = "it only makes pictures"]
+fn pictures_of_a_session_that_is_settled_by_hand() {
+    use nova_model::{Kind, Profile};
+    let mut s = Screen::new();
+    let all = ["Till", "Shop", "Stock"].map(|name| {
+        s.window.nova.act(|d| _ = d.new_tab(nova_desk::Strip::Agent));
+        s.window.nova.focus_box();
+        s.run(100.0);
+        s.say(&format!("say {name} is right"));
+        s.until("its answer", |s| {
+            s.says(".answer").contains(&format!("{name} is right")) && s.window.nova.desk.running().is_empty()
+        });
+        s.window.nova.desk.front().thing().unwrap()
+    });
+    let site = Kind::Page { url: "https://example.com/shop".into(), profile: Profile::Mine };
+    s.window.nova.act(|d| {
+        d.go(View::Thing(all[0]));
+        d.page_beside(all[0], site, "Shop");
+    });
+    s.run(900.0);
+    s.still_at("settled-by-hand-0010-1-before", 1200.0, 760.0);
+    s.window.nova.act(|d| d.settle(all[0], true));
+    s.run(900.0);
+    s.still_at("settled-by-hand-0010-2-after", 1200.0, 760.0);
+}
