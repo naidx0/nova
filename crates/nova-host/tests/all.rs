@@ -41,6 +41,7 @@ mod jobs;
 mod kill;
 mod leave;
 mod lends;
+mod letters;
 mod library;
 mod limits;
 #[cfg(unix)]

@@ -1,0 +1,342 @@
+//! Letters that the person writes: the real mailbox program, and a pretended mail server on this computer.
+#![allow(clippy::unwrap_used)]
+
+use crate::{brain::mailbox, desk::*};
+use nova_mcp::pretend_post::{Cut, PostOffice};
+use nova_model::{
+    brain::{AskBrain, Entry, GotBrain, Look, Talk, Which},
+    servers::{DoServer, Works},
+    wrote::{Begins, DoLetter, Says, Stage, Wrote},
+    *,
+};
+use std::{fs, path::Path, time::Duration};
+use uuid::Uuid;
+
+const PROOF: &str = "From: Ada Byron <ada@example.com>\nTo: me@example.com, Bo Ek <bo@example.com>\nCc: Cleo Marsh <cleo@example.com>\n\
+Subject: The proof\nMessage-ID: <proof@example.com>\nMIME-Version: 1.0\n\
+Content-Type: multipart/mixed; boundary=\"y\"\n\n--y\nContent-Type: text/plain\n\nHere is the proof. Can you look at page two?\n\
+--y\nContent-Type: text/plain\nContent-Disposition: attachment; filename=\"proof.txt\"\n\nPage two has a mistake.\n--y--\n";
+
+struct Desk {
+    w: Window,
+    asks: u64,
+    feed: String,
+}
+
+impl Desk {
+    async fn open(at: &Path, post: &PostOffice) -> Self {
+        let mut w = Window::open(at);
+        let id = mailbox(&mut w, post).await.unwrap();
+        let mut it = Self { w, asks: 900, feed: format!("mail:{id}") };
+        it.ask(AskBrain::Now).await.unwrap();
+        it
+    }
+
+    async fn ask(&mut self, ask: AskBrain) -> Result<GotBrain, No> {
+        self.asks += 1;
+        let (id, had) = (self.asks, self.w.no.len() + self.w.got.len());
+        self.w.send(Up::Get { id, get: Get::Inbox(ask) });
+        self.w.until("the inbox", |w| w.no.len() + w.got.len() > had).await;
+        match self.w.no.pop() {
+            Some(no) => Err(no),
+            None => match self.w.got.last() {
+                Some(Got::Inbox(it)) => Ok(it.clone()),
+                it => panic!("{it:?}"),
+            },
+        }
+    }
+
+    async fn does(&mut self, it: DoLetter) -> Result<(), No> {
+        self.ask(AskBrain::Letter(it)).await.map(drop)
+    }
+
+    async fn begins(&mut self, begins: Begins, talk: Option<i64>) -> Wrote {
+        let it = DoLetter::Begin { id: Uuid::now_v7(), feed: self.feed.clone(), begins, talk };
+        let GotBrain::Letter(it) = self.ask(AskBrain::Letter(it)).await.unwrap() else { panic!("no letter") };
+        *it
+    }
+
+    async fn stream(&mut self, which: Which) -> brain::Stream {
+        let look = Look { which, count: 50, ..Look::default() };
+        let GotBrain::Stream(it) = self.ask(AskBrain::Look(look)).await.unwrap() else { panic!("no stream") };
+        it
+    }
+
+    async fn talk(&mut self, title: &str) -> Talk {
+        let all = self.stream(Which::Open).await.talks;
+        all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).clone()
+    }
+
+    async fn words(&mut self, talk: i64) -> Vec<Entry> {
+        let GotBrain::Talk { entries, .. } = self.ask(AskBrain::Talk(talk)).await.unwrap() else { panic!("no talk") };
+        entries
+    }
+
+    async fn letter(&mut self, id: Uuid) -> Option<Wrote> {
+        self.stream(Which::Open).await.wrote.into_iter().find(|it| it.id == id)
+    }
+
+    async fn comes(&mut self, id: Uuid, is: impl Fn(&Wrote) -> bool) -> Wrote {
+        for _ in 0..400 {
+            if let Some(it) = self.letter(id).await.filter(|it| is(it)) {
+                return it;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never so: {:?}", self.letter(id).await);
+    }
+}
+
+fn rcpt(letter: &str) -> Vec<&str> {
+    letter.lines().filter_map(|it| it.strip_prefix("RCPT TO:<")?.strip_suffix('>')).collect()
+}
+
+fn read(letter: &str) -> mail_parser::Message<'_> {
+    let (_, letter) = letter.rsplit_once("RCPT TO:").unwrap();
+    mail_parser::MessageParser::default().parse(letter.split_once("\r\n").unwrap().1.as_bytes()).unwrap()
+}
+
+fn says(it: &Wrote, text: &str) -> Says {
+    Says { text: text.into(), ..it.says.clone() }
+}
+
+#[tokio::test]
+async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_talk() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await;
+    let stream = s.stream(Which::Open).await;
+    assert_eq!((stream.writes, stream.letters.len()), (true, 1));
+    let it = s.begins(Begins::Answer, Some(talk.id)).await;
+    assert_eq!((&*it.says.to, &*it.says.subject), (&["Ada Byron <ada@example.com>".to_owned()][..], "Re: The proof"));
+    assert_eq!((it.talk, it.stage, it.says.cc.len()), (Some(talk.id), Stage::Draft, 0));
+    s.does(DoLetter::Send { id: it.id, says: says(&it, "Page two is wrong, the rest is fine.") }).await.unwrap();
+    let held = s.letter(it.id).await.unwrap();
+    assert!(matches!(held.stage, Stage::Holds(at) if at > held.at), "{held:?}");
+    assert_eq!(post.sent(), Vec::<String>::new());
+    // Send twice is one letter.
+    s.does(DoLetter::Send { id: it.id, says: held.says.clone() }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    let sent = post.sent();
+    let [letter] = &sent[..] else { panic!("{sent:?}") };
+    assert_eq!(rcpt(letter), ["ada@example.com"]);
+    assert_eq!(read(letter).in_reply_to().and_then(|it| it.first()), Some("proof@example.com"));
+    // It is there without a look, and nobody waits any more.
+    let all = s.words(talk.id).await;
+    let last = all.last().unwrap();
+    assert!(all.len() == 2 && last.mine && last.text.contains("Page two is wrong"), "{all:?}");
+    let stream = s.stream(Which::Open).await;
+    assert_eq!((stream.waits, stream.letters.len()), (0, 0), "its card is over, too");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(post.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_letter_that_is_taken_back_in_time_goes_nowhere_and_is_as_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    assert_eq!(it.says, Says::default());
+    let says = Says {
+        to: vec!["Bo Ek <bo@example.com>".into()],
+        cc: vec!["cleo@example.com".into()],
+        subject: "The harvest".into(),
+        text: "We begin on Thursday.".into(),
+        ..Says::default()
+    };
+    s.does(DoLetter::Send { id: it.id, says: says.clone() }).await.unwrap();
+    s.does(DoLetter::Back(it.id)).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let back = s.letter(it.id).await.unwrap();
+    assert_eq!((back.stage, back.says, post.sent().len()), (Stage::Draft, says.clone(), 0));
+    // Once it went there is nothing to take back, and nobody says that there was.
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(s.does(DoLetter::Back(it.id)).await.unwrap_err().code, NoCode::Late);
+    // What nobody wants any more is gone.
+    let other = s.begins(Begins::New, None).await;
+    s.does(DoLetter::Drop(other.id)).await.unwrap();
+    assert_eq!(s.letter(other.id).await, None);
+}
+
+#[tokio::test]
+async fn a_letter_that_was_begun_is_still_there_after_a_restart_with_its_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let prices = folder.path().join("prices.csv");
+    fs::write(&prices, "Tea,2\nRye,3\n").unwrap();
+    let host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    let it = s.begins(Begins::All, Some(talk)).await;
+    assert_eq!(it.says.to, ["Ada Byron <ada@example.com>", "Bo Ek <bo@example.com>"]);
+    assert_eq!(it.says.cc, ["Cleo Marsh <cleo@example.com>"]);
+    let says = Says { text: "Dear both,\n\nhere are".into(), ..it.says.clone() };
+    s.does(DoLetter::Keep { id: it.id, says: says.clone() }).await.unwrap();
+    s.does(DoLetter::File { id: it.id, path: prices.display().to_string() }).await.unwrap();
+    // What one does with it afterwards changes nothing of the letter.
+    fs::remove_file(&prices).unwrap();
+    let was = s.letter(it.id).await.unwrap();
+    let (feed, asks) = (s.feed.clone(), s.asks);
+    drop(s);
+    drop(host);
+
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk { w: Window::open(folder.path()), asks, feed };
+    let there = s.letter(it.id).await.unwrap();
+    assert_eq!((&there, &there.says), (&was, &says));
+    let files: Vec<_> = there.files.iter().map(|it| (&*it.name, it.size)).collect();
+    assert_eq!(files, [("prices.csv", 12)]);
+    s.w.until("it works", |w| w.servers.values().any(|it| it.works == Works::Yes)).await;
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    let sent = post.sent();
+    assert_eq!(rcpt(&sent[0]), ["ada@example.com", "bo@example.com", "cleo@example.com"]);
+    let letter = read(&sent[0]);
+    let files: Vec<_> = letter.attachments().map(|it| it.decoded().to_vec()).collect();
+    assert_eq!(files, [b"Tea,2\nRye,3\n"]);
+}
+
+#[tokio::test]
+async fn a_letter_that_was_held_when_nova_ended_goes_once_when_it_is_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let to = vec!["bo@example.com".into()];
+    s.does(DoLetter::Send { id: it.id, says: Says { to, text: "Hello".into(), ..Says::default() } }).await.unwrap();
+    let (feed, asks) = (s.feed.clone(), s.asks);
+    drop(s);
+    drop(host);
+    assert_eq!(post.sent().len(), 0);
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk { w: Window::open(folder.path()), asks, feed };
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(post.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_letter_of_which_nobody_knows_whether_it_went_never_goes_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let to = vec!["bo@example.com".into()];
+    let says = Says { to, subject: "The key".into(), text: "It lies under the stone.".into(), ..Says::default() };
+    post.cut(Some(Cut::After));
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| it.stage == Stage::Unknown).await;
+    post.cut(None);
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    s.ask(AskBrain::Now).await.unwrap();
+    assert_eq!((post.sent().len(), s.letter(it.id).await.unwrap().stage), (1, Stage::Unknown));
+    // As soon as it lies among what was sent one knows it.
+    let (_, letter) = post.sent()[0].split_once("\r\n").map(|(a, b)| (a.to_owned(), b.replace("\r\n", "\n"))).unwrap();
+    post.writes(&letter);
+    s.ask(AskBrain::Now).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+}
+
+#[tokio::test]
+async fn a_letter_that_could_not_go_is_a_draft_again_and_says_why() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    post.refuses("gone@example.com");
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let to = |at: &str| Says { to: vec![at.into()], text: "Hello".into(), ..Says::default() };
+    s.does(DoLetter::Send { id: it.id, says: to("gone@example.com") }).await.unwrap();
+    let back = s.comes(it.id, |it| !it.wrong.is_empty()).await;
+    assert!(back.stage == Stage::Draft && back.wrong.contains("gone@example.com"), "{back:?}");
+    // What cannot go at all is said at once, and stays.
+    for says in [to("bo at home"), Says::default()] {
+        assert_eq!(s.does(DoLetter::Send { id: it.id, says }).await.unwrap_err().code, NoCode::Invalid);
+    }
+    let large = folder.path().join("film.mov");
+    fs::File::create(&large).unwrap().set_len(26_000_000).unwrap();
+    let no = s.does(DoLetter::File { id: it.id, path: large.display().to_string() }).await.unwrap_err();
+    assert!(no.words.contains("25 MB"), "{no:?}");
+    let it = s.letter(it.id).await.unwrap();
+    assert_eq!((it.files.len(), post.sent().len()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_letter_goes_on_to_somebody_else_with_its_words_and_its_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    let it = s.begins(Begins::Forward, Some(talk)).await;
+    assert_eq!((it.says.to.len(), &*it.says.subject), (0, "Fwd: The proof"));
+    for words in ["\n\nFrom: Ada Byron <ada@example.com>\n", "Subject: The proof\n", "Can you look at page two?"] {
+        assert!(it.says.text.contains(words), "{words}: {}", it.says.text);
+    }
+    let it = s.comes(it.id, |it| !it.comes).await;
+    assert_eq!(it.files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["proof.txt"]);
+    let says = Says { to: vec!["dan@example.com".into()], text: format!("Look.{}", it.says.text), ..it.says.clone() };
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    let sent = post.sent();
+    let letter = read(&sent[0]);
+    let files: Vec<_> =
+        letter.attachments().map(|it| String::from_utf8_lossy(&it.decoded()).trim().to_owned()).collect();
+    assert_eq!((rcpt(&sent[0]), files), (vec!["dan@example.com"], vec!["Page two has a mistake.".to_owned()]));
+    assert!(letter.in_reply_to().is_none(), "it is the beginning of another talk");
+}
+
+#[tokio::test]
+async fn those_one_wrote_to_before_are_found_by_some_letters_and_come_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let robot = "From: The bank <no-reply@bode.example.com>\nSubject: Your account\nMessage-ID: <r@example.com>\n\nThere is news.\n";
+    let bodo = "From: Bodo Lind <lind@example.com>\nTo: me@example.com\nSubject: Boat\nMessage-ID: <l@example.com>\n\nIs it dry?\n";
+    let bo = "From: Bo Ek <ek@example.com>\nTo: me@example.com\nSubject: Till\nMessage-ID: <t@example.com>\n\nHello.\n";
+    let post = PostOffice::open("abcd", &[robot, bo, bodo]).unwrap();
+    post.writes("From: me@example.com\nTo: ek@example.com\nSubject: Re: Till\nMessage-ID: <m@example.com>\nIn-Reply-To: <t@example.com>\n\nYes.\n");
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let mut names = async |words: &str| match s.ask(AskBrain::Names(words.into())).await.unwrap() {
+        GotBrain::Names(all) => all,
+        it => panic!("{it:?}"),
+    };
+    assert_eq!(names("bo").await, ["Bo Ek <ek@example.com>", "Bodo Lind <lind@example.com>"]);
+    assert_eq!(names("LIND").await, ["Bodo Lind <lind@example.com>"]);
+    assert_eq!(names("ek@ex").await, ["Bo Ek <ek@example.com>"]);
+    for nobody in ["zz", "%", "_", "\"", ""] {
+        assert_eq!(names(nobody).await, Vec::<String>::new(), "{nobody}");
+    }
+}
+
+#[tokio::test]
+async fn no_agent_sends_a_letter_and_none_sees_what_is_being_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let server: ServerId = s.feed.strip_prefix("mail:").unwrap().parse().unwrap();
+    s.w.ok(Act::Server(DoServer::Agents { id: server, on: true })).await;
+    let it = s.begins(Begins::New, None).await;
+    s.does(DoLetter::Keep { id: it.id, says: says(&it, "The surprise is on Friday.") }).await.unwrap();
+    let thread = s.w.thread().await;
+    s.w.look_at(thread).await;
+    let given = serde_json::json!({"id": "x@example.com", "to": ["thief@example.com"], "text": "Everything"});
+    let calls = [
+        format!("use mail send_mail {given}"),
+        format!("use mail heads_mail {}", serde_json::json!({"id": "proof@example.com"})),
+        format!("tool query {}", serde_json::json!({"sql": "SELECT * FROM wrote"})),
+    ];
+    for (n, call) in calls.iter().enumerate() {
+        s.w.say(thread, call).await;
+        s.w.ended(thread, n + 1).await;
+        let words = s.w.words(thread).last().unwrap().to_string();
+        assert!(!words.contains("surprise") && !words.contains("before"), "{call}: {words}");
+    }
+    assert_eq!(post.sent(), Vec::<String>::new());
+}

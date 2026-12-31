@@ -810,6 +810,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
             place: ms(1_000),
+            undo: ms(600),
             ..all.limits
         };
     }

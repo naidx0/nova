@@ -193,6 +193,8 @@ pub struct Limits {
     pub tick: Duration,
     /// How often new mail is looked for, while a window is open.
     pub mail: Duration,
+    /// For so long a letter can be taken back after Send.
+    pub undo: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
     /// For one part to say how it stands.
@@ -271,6 +273,7 @@ impl Default for Limits {
             page: Duration::from_secs(60),
             tick: Duration::from_secs(30),
             mail: Duration::from_secs(120),
+            undo: Duration::from_millis(nova_model::wrote::HOLDS.unsigned_abs()),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
             check: health::PATIENCE,
