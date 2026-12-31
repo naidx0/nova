@@ -864,6 +864,29 @@
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
 .whole-place .need-quiet { margin-left: -10px; }
 .whole-card { max-width: 540px; margin: 22px auto 0; padding: 12px 12px 14px 18px; border-radius: var(--r-sheet); background: var(--kind); animation: appears var(--changes) var(--lands); text-align: left; }
+/* What comes over from another computer: all of it by kind, a box before each, and one press below. */
+.carry:empty { display: none; }
+.carry-list { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; }
+.carry-top { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.carry-says { margin: 0; font: var(--name); color: var(--words); }
+.carry-waits { flex: none; display: grid; width: 18px; }
+.carry-name.carry-head b { display: flex; align-items: baseline; gap: 10px; font: var(--name); }
+.carry-name.carry-head b > span { flex: 1; font: var(--second); color: var(--words3); }
+.carry-lines { padding-left: 30px; }
+.carry-line { display: flex; align-items: flex-start; gap: 10px; }
+.carry-tick { flex: none; display: grid; place-items: center; width: 24px; height: 32px; margin-left: -4px; border-radius: 8px; }
+.carry-tick.came { color: var(--good); }
+.carry-tick.needs { color: var(--words3); }
+.carry-box { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; background: var(--soft-on); color: var(--words); }
+.carry-box.on { background: var(--send); color: var(--on-white); }
+.carry-box b { display: block; width: 8px; height: 2px; border-radius: 1px; background: currentcolor; }
+.carry-tick:hover .carry-box:not(.on) { background: var(--pressed); }
+.carry-name { flex: 1; min-width: 0; min-height: 32px; padding: 6px 0; text-align: left; border-radius: 8px; }
+.carry-name b { display: block; font: var(--row-name); color: var(--words); overflow-wrap: anywhere; }
+.carry-name span { display: block; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
+.stays > .carry-line .carry-name b { color: var(--words3); }
+.carry-about { display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px 30px; font: var(--second); color: var(--words2); }
+.carry-about p { margin: 0; overflow-wrap: anywhere; user-select: text; }
 /* All sign-ins, one after the other. The words may break, the ways to skip and to stop do not move for that. */
 .round { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; font: var(--interface); color: var(--words2); }
 .round-says { flex: 1; min-width: 0; overflow-wrap: anywhere; }

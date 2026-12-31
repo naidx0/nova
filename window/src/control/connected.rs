@@ -18,7 +18,7 @@ use stencil_window::system::OpenDialog;
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::places;
 use super::row::{self, Way, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Mine, Page, What, accounts, came, change, connect, may_one, open, skills};
+use super::{At, Field, List, Mine, Page, What, accounts, came, carries, change, connect, may_one, open, skills};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
@@ -862,6 +862,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, it: 
             }
             // A check may finish during a press. Its report grows below the buttons.
             if let Row::Agent(which) = row { <div>{|doc: &mut Document, at| { let (first, rest) = of_agent(d, which, &page.connected.alone(d, row)); ways_more(doc, at, format!("more-{}", id_of(row)), &first, &rest) }}</div> }
+            if let (Row::Computer(at), Some(road)) = (row, &road) { <div>{|doc: &mut Document, node| carries::draw(doc, node, nova, at, road)}</div> }
             if let Some(road) = &road { <div>{|doc: &mut Document, at| devices::removes(doc, at, nova, road)}</div> }
             if let Some((words, when)) = &said {
                 // Of what works the row has said it.

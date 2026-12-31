@@ -12,6 +12,7 @@ pub mod beside;
 #[cfg(test)]
 mod beside_tests;
 pub mod came;
+mod carries;
 #[cfg(test)]
 pub mod carries_tests;
 pub mod connect;
@@ -1206,7 +1207,11 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>() || news.own::<whole::Whole>()
+    news.own::<Mine>()
+        || news.own::<itself::Opened>()
+        || news.own::<beside::Small>()
+        || news.own::<whole::Whole>()
+        || news.own::<carries::Opened>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
