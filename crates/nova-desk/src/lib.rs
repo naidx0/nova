@@ -1495,8 +1495,12 @@ impl Desk {
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
-                // No list asks at what it works, only whether it does: its own row says that.
-                let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
+                // No list asks at what it works, only whether it does: its own row says that. One that was stopped says so in its line
+                // alone, and waits for none of its commands any more (`Thing::fares`).
+                let lists = |it: &Thing| {
+                    let stopped = it.line == nova_model::STOPPED;
+                    (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits(), stopped)
+                };
                 // What it began and still waits for, one by one: its row says how many or which.
                 let runs = (&a.commands, &a.background) != (&b.commands, &b.background);
                 let does = a.mark != b.mark || word || runs;
