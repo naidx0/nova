@@ -693,7 +693,11 @@ mod tests {
                     };
                     (says(0), says(39))
                 };
-                let looks: Vec<_> = (0..60).map(|_| look()).collect();
+                // On a busy computer the other one writes when it is its turn.
+                let (from, mut looks) = (std::time::Instant::now(), vec![look()]);
+                while looks.len() < 60 || looks.iter().all(|it| *it == looks[0]) && from.elapsed().as_secs() < 20 {
+                    looks.push(look());
+                }
                 ends.store(true, std::sync::atomic::Ordering::Relaxed);
                 assert!(looks.iter().all(|(one, two)| one == two), "{form}: {looks:?}");
                 assert!(looks.iter().any(|it| *it != looks[0]), "{form}: it wrote nothing meanwhile");
