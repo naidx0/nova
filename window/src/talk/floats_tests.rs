@@ -1024,6 +1024,43 @@ fn pictures_of_the_box_that_floats() {
     s.still("grown");
 }
 
+/// What lies round the box while an agent writes, as the owner has it: with the names of real models, over words, code and a table
+/// (decided 53 and 134). `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_ground_round_the_box() {
+    let ask = "Why is the receipt one cent less than the till?";
+    let words = "The till rounds once at the end, and the receipt rounded every line by itself. Three lines of 0.335 become 1.01 on the receipt and 1.005 at the till, which it writes as 1.00.\n\n";
+    let code = "```ts\nexport function total(cart: Cart) {\n  const sum = cart.lines.reduce((all, it) => all + it.price * it.count, 0)\n  return Math.round(sum * 100) / 100\n}\n```\n\n";
+    let table = "| Basket | Till | Receipt | Now |\n|---|---|---|---|\n| Monday | 41.20 | 41.19 | 41.20 |\n| Tuesday | 18.05 | 18.05 | 18.05 |\n| Wednesday | 77.60 | 77.58 | 77.60 |\n| Thursday | 12.95 | 12.94 | 12.95 |\n| Friday | 63.40 | 63.40 | 63.40 |\n\n";
+    let answer = format!("{words}{code}{words}{table}{words}{words}").repeat(2).replace('\n', "\\n");
+    let mut s = crate::six::with("claude");
+    std::fs::write(
+        s.folder().join("plays.json"),
+        serde_json::json!({ask: format!("full 16\nsay {answer}\nhold")}).to_string(),
+    )
+    .unwrap();
+    s.say(ask);
+    s.until("it writes", |s| s.says(".answer").len() > 1500 && !s.all(".talk-now").is_empty());
+    for (wide, high) in [(1440.0, 900.0), (480.0, 760.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        for look in ["black", "night"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.run(600.0);
+            s.wheel(".talk-scroll", 100_000.0);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("round-{look}-{wide}-end"));
+            for (n, by) in [-150.0, -210.0, -230.0].into_iter().enumerate() {
+                s.wheel(".talk-scroll", by);
+                s.over_nothing();
+                s.run(500.0);
+                s.still(&format!("round-{look}-{wide}-{n}"));
+            }
+        }
+    }
+}
+
 #[test]
 fn box_glass_shows_colour_and_has_one_thin_edge() {
     let mut s = middle("");
