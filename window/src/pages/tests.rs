@@ -5026,6 +5026,7 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
         new_page(&mut s);
         s.types(typed);
         s.run(48.0);
+        s.shot("open-already");
         let first = s.each(".goes.at").join("");
         assert!(first.contains("Bread and salt") && first.contains("Open already, go there"), "{first}");
         assert!(first.contains(&crate::keys::here("Ctrl Enter")), "{first}");
@@ -5150,6 +5151,7 @@ fn music_out_of_a_tab_that_has_no_room_is_silenced_beside_the_plus_and_in_the_li
     assert_eq!(s.all(".out-plays .tab-sound.silent").len(), 1);
     s.press("#more-tabs");
     s.run(300.0);
+    s.shot("music-in-the-list");
     let row = ".all-open .holds-one:has([title=Radio]) .tab-sound";
     assert_eq!((s.all(".all-open .tab-sound").len(), s.all(row).len()), (1, 1));
     s.press(row);
