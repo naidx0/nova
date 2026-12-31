@@ -375,7 +375,7 @@ fn lies(
     draws.render_to_image(gpu, &scene, &mut Document::new().fonts, w, h, scale as f32, Rgba::BLACK)
 }
 
-/// Not a test: what a ribbon takes the first time, with one, two and three samples along each edge of a dot, and what the same
+/// Not a test: what the first ribbon of all takes, and what each takes that is drawn anew, with one, two and three samples along each edge of a dot, and what the same
 /// picture takes without it. For a look at each system: `Look: windows:window:test(what_a_ribbon_takes)`.
 #[test]
 #[ignore = "it only measures"]
@@ -384,6 +384,12 @@ fn what_a_ribbon_takes() {
     println!("{} over {}, by the processor: {}", gpu.info.name, gpu.info.backend, gpu.info.software);
     let mut draws = Renderer::new(&gpu);
     let mut fonts = Document::new().fonts;
+    let its = super::numbers::member("looks").unwrap();
+    for what in ["with its program", "after that"] {
+        let begins = std::time::Instant::now();
+        lies((&gpu, &mut draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
+        println!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0);
+    }
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
             let mut ms = |fills: Option<(Member, f64)>| {
