@@ -231,6 +231,38 @@ fn a_question_waits_when_it_is_of_somebody_whom_the_person_has_written_to() {
     assert!(waits(&it).is_empty());
 }
 
+/// "Or half past twelve" after "Lunch at noon?" is no answer of the person. The question stays until they answer it, put it
+/// off or clear it, or until whoever asked says that it is over.
+#[test]
+fn a_question_stays_open_when_whoever_asked_adds_a_line() {
+    let asked = |then: &[Came]| {
+        let (_folder, mut it) = brain();
+        let bo = Came { to: vec!["bo@example.com".into()], ..mine("0", "stand", 9 * HOUR, "It is ready.") };
+        it.put("mail", &[bo, came("1", "lunch", "bo@example.com", 8 * HOUR, "Lunch on Friday, at noon?")], None, NOW)
+            .unwrap();
+        for one in then {
+            it.put("mail", std::slice::from_ref(one), None, NOW).unwrap();
+        }
+        it
+    };
+    let waits = |it: &Brain| all(it).talks.into_iter().any(|it| it.title == "About lunch" && it.waits);
+    let adds = |ext: &str, ago: i64, text: &str| came(ext, "lunch", "bo@example.com", ago * HOUR, text);
+    let later = adds("2", 5, "Or half past twelve, if noon is too early.");
+    assert!(waits(&asked(&[])));
+    assert!(waits(&asked(&[later.clone()])), "nobody answered it");
+    assert!(waits(&asked(&[later.clone(), adds("3", 4, "Oder um eins.")])), "in every language");
+    assert!(!waits(&asked(&[later.clone(), adds("3", 4, "Never mind, I eat here.")])), "they say that it is over");
+    assert!(
+        !waits(&asked(&[mine("2", "lunch", 6 * HOUR, "Yes."), adds("3", 5, "I bring the bread.")])),
+        "it was answered"
+    );
+    let mut it = asked(&[]);
+    let talk = all(&it).talks.iter().find(|it| it.waits).unwrap().id;
+    it.does(&[talk], &DoTalk::Done, "you", NOW).unwrap();
+    it.put("mail", &[later], None, NOW).unwrap();
+    assert!(!waits(&it), "it was cleared, and what comes then asks nothing");
+}
+
 /// Another one than the person wrote to answers. It waits when it ends with the question, and the shop's never does.
 #[test]
 fn an_answer_to_what_the_person_wrote_waits_when_it_ends_in_a_question() {
