@@ -28,7 +28,7 @@ use crate::start::FACES;
 use crate::talk::sees;
 use picture::{Picture, Stage};
 
-pub use choose::{NAME, answers, choose, is_opening, meant, offers, opens_first, whole};
+pub use choose::{NAME, answers, asks_to_open, choose, is_opening, meant, offers, opens_first, whole};
 pub use tab::{carry, forget, knows};
 pub use view::{Pane, SHEET, chips, lines};
 
