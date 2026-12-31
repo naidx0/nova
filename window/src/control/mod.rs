@@ -702,7 +702,7 @@ fn write(nova: &mut Nova, field: Field) {
             (page.at, page.open) = (Some(At::Agent(id)), Some(At::Agent(id)));
         }
     });
-    nova.focus_on(row::WORDS, None);
+    nova.focus_on(if let Field::Routine(_) = field { itself::WHEN } else { row::WORDS }, None);
 }
 
 /// Enter in the field.

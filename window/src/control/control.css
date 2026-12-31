@@ -525,8 +525,8 @@
 .does-one .entry-more { padding-top: 0; }
 .does-one .centre-says { padding-bottom: 12px; }
 .does-what { color: var(--words); white-space: pre-wrap; }
-.does-when, .does-who { color: var(--words3); }
-.does-who { align-self: flex-start; max-width: calc(100% + 10px); margin: -6px -10px; gap: 6px; font: inherit; }
+.does-when { color: var(--words3); }
+.does-who { gap: 6px; font: inherit; }
 .does-who .ico { transform: rotate(90deg); }
 .centre-run.wrong .fades { color: var(--stopped); }
 .does-head { display: flex; align-items: center; gap: 12px; min-height: 36px; font: var(--row-second); color: var(--words3); }
@@ -536,8 +536,17 @@
 .does-was .arrow.down { transform: rotate(90deg); }
 .does-gone { padding-bottom: 6px; }
 .does-gone p { display: flex; justify-content: space-between; gap: 12px; height: 28px; align-items: center; font: var(--row-second); color: var(--words3); }
-.does-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 12px; }
-.does-form .own-field { min-height: 88px; }
+/* What it does, and under it each other thing in a line of its own. All that one can change lies on the same ground, and that
+   reaches as far around the words as that of every field here. */
+.does-form { display: flex; flex-direction: column; gap: 6px; }
+.does-form .own-field, .does-line > .types, .does-line > .does-who { border-radius: var(--r-row); background: var(--soft); }
+.does-form .own-field { min-height: 0; }
+.does-line { display: flex; align-items: center; height: 32px; }
+.does-line > span { flex: none; width: 52px; color: var(--words3); }
+.side-plate .does-line > .types:not(.line), .does-line > .does-who { flex: 1; min-width: 0; width: auto; height: 32px; margin: 0 -8px 0 0; padding: 0 8px; }
+.does-line > .does-who { justify-content: space-between; color: var(--words); }
+.does-line > .does-who:hover { background: var(--raised); }
+.does-form > .centre-ways { padding-top: 6px; }
 /* The ground of a field lies around the words, which stay on the line of the row. */
 .side-plate .types:not(.line) { width: calc(100% + 16px); margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
 .side-plate > .types, .side-plate > div > .own-field { width: 100%; margin: 0; }
