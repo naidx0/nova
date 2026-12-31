@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
-    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Memory, MemoryId, Ms, PROTOCOL,
-    Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
+    Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Memory, MemoryId, Ms,
+    PROTOCOL, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
 };
 use nova_pages::{Form, News};
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use super::tests::{page, says};
 use crate::control::{self, List};
 use crate::nova::WALL;
 use crate::tests::Screen;
+use crate::windows::tests::{lies_open, window};
 
 const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -458,14 +459,18 @@ fn the_list_of_models_with_two_missing() {
         }
         agents(data, &all);
     };
-    each("02-missing", move || models_of(missing), |it| {
-        assert!(it.press(&[".pane.on .model"]));
-        it.shot("1-opens");
-        // Before there was no such line, and what is missing stood at the end.
-        it.to(&[".models-add", ".models-part:last-child"]);
-        it.press(&[".models-add"]);
-        it.shot("2-end");
-    });
+    each(
+        "02-missing",
+        move || models_of(missing),
+        |it| {
+            assert!(it.press(&[".pane.on .model"]));
+            it.shot("1-opens");
+            // Before there was no such line, and what is missing stood at the end.
+            it.to(&[".models-add", ".models-part:last-child"]);
+            it.press(&[".models-add"]);
+            it.shot("2-end");
+        },
+    );
 }
 
 /// 4: with which model a new session begins, where one takes it and in the settings.
@@ -524,6 +529,41 @@ fn filling_in_a_password() {
         it.opens(List::Connected);
         it.to(&["#fills-on", "#bring-over"]);
         it.shot("4-switch");
+    });
+}
+
+fn two_windows() -> Screen {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
+    s
+}
+
+/// 32: an agent needs two windows of one program.
+#[test]
+#[ignore = "pictures to look at"]
+fn two_windows_of_one_program() {
+    each("32-program", two_windows, |it| {
+        let borrows = |it: &mut Look, window: &str| {
+            it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+            it.s.run(1100.0);
+            it.s.say(&format!("tool borrow {{\"window\":\"{window}\",\"why\":\"The numbers are only there.\"}}"));
+        };
+        borrows(it, "Stock list");
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.shot("1-question");
+        // The version before has no word for the whole program.
+        let whole = it.s.says(".question .pill").contains("session");
+        assert!(it.press(&[if whole { ".question .pill:nth-child(2)" } else { ".question .pill" }]));
+        it.s.until("it has it", |s| s.log().contains("lends it to you"));
+        it.shot("2-lent");
+        borrows(it, "Order form");
+        it.s.until("it has it or asks", |s| {
+            !s.all(".question .pill").is_empty() || s.log().contains("whole program, so you have it")
+        });
+        it.shot("3-another");
     });
 }
 
