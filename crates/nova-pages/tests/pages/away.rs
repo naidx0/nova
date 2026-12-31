@@ -69,21 +69,25 @@ fn shown(w: &World, path: &str) -> PageId {
 }
 
 fn shows(w: &World, page: PageId) {
-    #[cfg(windows)]
-    let (_room, place) = {
-        let room = crate::world::Room::new(w.window);
-        let place = room.place([0, 0, 700, 500], 1.0, false);
-        (room, place)
-    };
-    #[cfg(target_os = "macos")]
-    let (_room, place) = {
-        let room = crate::world::Room::new(w, [0.0, 0.0, 700.0, 500.0]);
-        let place = room.place();
-        (room, place)
-    };
+    let (_room, place) = pane(w, 700, 500);
     w.pages.place(page, place);
     w.wait(Duration::from_secs(1));
     w.pages.place(page, None);
+}
+
+/// Room for a page in the window.
+#[cfg(windows)]
+fn pane(w: &World, wide: i32, high: i32) -> (crate::world::Room, Option<Place>) {
+    let room = crate::world::Room::new(w.window);
+    let place = room.place([0, 0, wide, high], 1.0, false);
+    (room, place)
+}
+
+#[cfg(target_os = "macos")]
+fn pane(w: &World, wide: i32, high: i32) -> (crate::world::Room, Option<Place>) {
+    let room = crate::world::Room::new(w, [0.0, 0.0, wide.into(), high.into()]);
+    let place = room.place();
+    (room, place)
 }
 
 /// Wide and high, as a JPEG says it in its frame.
@@ -352,6 +356,105 @@ fn without_a_connection_none_goes() {
     assert!(pages.iter().all(|page| !w.pages.is_away(*page)), "it went, and nobody can load it");
 }
 
+/// Its words lie otherwise at every width, so so many dots from the top is another place there. It was moved sideways too.
+#[cfg_attr(windows, test)]
+fn in_a_narrow_pane_it_is_where_it_was() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = w.open_as(Profile::Mine, "/lines");
+    let (_room, place) = pane(&w, 420, 500);
+    let tops =
+        || w.site.asked().iter().filter_map(|it| it.split(" /top-").nth(1).map(str::to_owned)).collect::<Vec<_>>();
+    w.pages.place(page, place);
+    w.wait(Duration::from_secs(2));
+    let was = tops().pop().expect("what is on top");
+    assert!(!was.starts_with("0-") && !was.trim().ends_with("-0"), "in the middle: {was}");
+    w.pages.place(page, None);
+    three(&w);
+    goes(&w, page, "a page in a narrow pane");
+    let before = tops().len();
+    w.pages.place(page, place);
+    w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
+    w.wait(Duration::from_secs(1));
+    let after = tops().split_off(before);
+    assert_eq!(after.last(), Some(&was), "{after:?}");
+}
+
+/// The way there and back belongs to the tab, and not to the program that drew it.
+#[cfg_attr(windows, test)]
+fn back_and_forth_go_on_as_before() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let at = |n: u32| w.site.at(&format!("/me?{n}"));
+    let page = shown(&w, "/me?1");
+    let there = |n: u32| {
+        w.until(&format!("page {n}"), || {
+            w.pages.at(page) == Some(at(n)) && w.heard(page, |n| *n == News::Loaded { ok: true })
+        });
+        w.wait(Duration::from_millis(500));
+        w.clear();
+    };
+    w.clear();
+    for n in 2..5 {
+        w.pages.go(page, &at(n));
+        there(n);
+    }
+    w.pages.back(page);
+    there(3);
+    three(&w);
+    goes(&w, page, "a page with a way behind it and one before it");
+    w.does(page, "");
+    w.pages.give_back(page);
+    there(3);
+    for (n, by) in [(2, -1), (1, -1), (2, 1), (3, 1), (4, 1), (3, -1), (2, -1)] {
+        if by < 0 {
+            w.pages.back(page)
+        } else {
+            w.pages.forward(page)
+        }
+        there(n);
+    }
+    // Who goes elsewhere from here has nothing before them any more.
+    w.pages.go(page, &at(9));
+    there(9);
+    w.pages.forward(page);
+    w.wait(Duration::from_secs(1));
+    assert_eq!(w.pages.at(page), Some(at(9)));
+    w.pages.back(page);
+    there(2);
+    w.pages.back(page);
+    there(1);
+}
+
+/// One presses the first line of a list, and another came to stand there meanwhile.
+#[cfg(windows)]
+#[test]
+fn no_press_goes_through_the_picture_that_lies_over_a_page() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = shown(&w, "/under-late");
+    three(&w);
+    goes(&w, page, "a page that comes back slowly");
+    let pressed = || w.site.asked().iter().filter(|it| it.contains(" /pressed ")).count();
+    let press = || {
+        for does in [Does::Down(Button::Left), Does::Up(Button::Left)] {
+            w.pages.mouse(page, Mouse { does, at: (300, 300), held: [false; 3], ctrl: false, shift: false });
+        }
+    };
+    let (_room, place) = pane(&w, 700, 500);
+    w.clear();
+    w.pages.place(page, place);
+    w.until("its first words", || {
+        press();
+        w.wait(Duration::from_millis(20));
+        w.heard(page, |n| *n == News::Drawn)
+    });
+    w.wait(Duration::from_millis(500));
+    assert_eq!(pressed(), 0, "through the picture");
+    press();
+    w.until("a press", || pressed() == 1);
+}
+
 /// The microphone is made up by the engine. On a Mac this bare program has none.
 #[cfg(windows)]
 #[test]
@@ -458,6 +561,8 @@ pub const ALL: &[(&str, fn())] = &[
         "where_somebody_did_something_it_stays_four_times_as_long",
         where_somebody_did_something_it_stays_four_times_as_long,
     ),
+    ("in_a_narrow_pane_it_is_where_it_was", in_a_narrow_pane_it_is_where_it_was),
+    ("back_and_forth_go_on_as_before", back_and_forth_go_on_as_before),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
     (
