@@ -636,7 +636,7 @@ fn what_was_left_behind_stands_a_step_from_the_talk_and_from_the_box() {
             let over = s.rect(s.one(".box"))[1];
             seen.push([0.0, over, 0.0, over]);
             let far: Vec<_> = seen.windows(2).map(|it| it[1][1] - it[0][3]).collect();
-            assert_eq!(far.len(), if works { 4 } else { 3 });
+            assert_eq!(far.len(), 3);
             assert!(far.iter().all(|it| (it - 12.0).abs() <= 1.0), "{wide}, works {works}: {far:?}");
         }
     }

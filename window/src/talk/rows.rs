@@ -1072,10 +1072,24 @@ fn beat(nova: &Nova, around: &Around, i: usize, row: &Row) -> [i32; 3] {
         None if !nova.desk.said_waiting(thing).is_empty() => TURN - own,
         // With the line over the box gone the last words stand as far over the box as before, and Copy and the time have their
         // place where it was. So nothing moves when a turn is over.
-        None if told(i, row) => ENDS - own,
+        None if is_told_under(nova, thing, i, row) => ENDS - own,
         _ => under(is, own),
     };
     [(above - over).max(0), below, own]
+}
+
+/// Copy and the time lie under this, in the room that comes after it, and not in a line of its own that says how it ended or
+/// what proves it.
+fn is_told_under(nova: &Nova, thing: ThingId, i: usize, row: &Row) -> bool {
+    !matches!(row.is, Is::End(_) | Is::Over(..))
+        && nova.desk.told(thing, i).is_some()
+        && !(matches!(row.is, Is::Files(_)) && nova.desk.proof(thing, i).is_some())
+}
+
+/// They are the last that one reads of this talk.
+pub fn ends_told(nova: &Nova, thing: ThingId) -> bool {
+    let last = nova.desk.rows(thing).checked_sub(1);
+    last.is_some_and(|i| nova.desk.row(thing, i).is_some_and(|row| is_told_under(nova, thing, i, &row)))
 }
 
 /// So much of a row is room around it.

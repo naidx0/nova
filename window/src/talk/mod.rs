@@ -318,8 +318,9 @@ pub struct Talk {
     kept: bool,
     /// Pending bubbles at the end of the talk.
     waits: Option<NodeId>,
-    /// What is said over the box, and the line right over it. That line has the beat of the talk while it is alone there.
-    over: [Option<NodeId>; 2],
+    /// What is said over the box, the line right over it, and what was left behind. Such a line has the beat of the talk while
+    /// nothing else is there.
+    over: [Option<NodeId>; 3],
     /// Only the local send can lead us ahead of messages queued for later.
     sent_item: Option<nova_model::ItemId>,
     asked: ask::Asked,
@@ -1067,14 +1068,13 @@ impl Area for Talk {
             |doc: &Document, what| doc.query_all_in(self.dock, what).ok().and_then(|it: Vec<_>| it.first().copied());
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
-        self.over = [".over-lines", ".box-above > .talk-now:not(.only-signs), .box-above > .looks-now"]
-            .map(|it| first(doc, it));
+        let line = ".box-above > .talk-now:not(.only-signs), .box-above > .looks-now";
+        self.over = [".over-lines", line, ".left-behind"].map(|it| first(doc, it));
         if sent {
             self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
         }
         if self.glass {
-            let lines =
-                ".question, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
+            let lines = ".question, .left-behind, .talk-now:not(.only-signs), .looks-now, .over-lines :is(.lacks, .also, .tab-line, .cannot)";
             let line = first(doc, lines).is_some();
             doc.toggle_class(self.at, "talk-ends", line);
         }
@@ -1185,9 +1185,11 @@ impl Area for Talk {
         let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
         let question = question - card;
         self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
-        let [says, line] = self.over.map(|it| it.filter(|it| doc.is_attached(*it)));
-        let alone = line.is_some() && question + card < 1.0 && says.is_none_or(|it| doc.rect(it).raw().h < 1.0);
+        let [says, line, left] = self.over.map(|it| it.filter(|it| doc.is_attached(*it)));
+        let alone =
+            line.or(left).is_some() && question + card < 1.0 && says.is_none_or(|it| doc.rect(it).raw().h < 1.0);
         doc.toggle_class(self.at, "line-alone", alone);
+        doc.toggle_class(self.at, "after-told", alone && rows::ends_told(nova, self.thing));
         // What is open over the line and what is kept lie over the last words too, and they can be scrolled clear of them.
         let [now, view] = self
             .view

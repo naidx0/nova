@@ -93,7 +93,7 @@
 | Step while it works, inside: Searched the project lines | 0 | 12.5 | 12.5 | -0 |
 | Step while it works, inside: Ran the tests failed | 0 | 12.5 | 6 | -0 |
 | Under it, 1 | 0 | 6 | 12 |  |
-| Its list: The agent's list of | 0 | 12 | 12 | 0 |
+| Its list: The agent's list of | 0 | 12 | 12 |  |
 | Answered question: Where shall it round? | 0 | 12 | 12 |  |
 | What it set out to do: Now I'll round once, | 0 | 12 | 12.5 | 0 |
 | Messages between agents: a session that is | 0 | 12.5 | 12.5 | 0 |
@@ -104,7 +104,7 @@
 | Under it, 1 | 0 | 6 | 12 |  |
 | Step while it works, inside: Running the tests s | 0 | 12 | 13 | 0 |
 | Words of the agent: The receipt and the | 0 | 13 | 7 |  |
-| Files of a turn: receipt.ts Ended after min | 0 | 7 | 24 |  |
+| Files of a turn: test failed in file | 0 | 7 | 24 |  |
 | Message that waits: And look at the |  | 24 | 7 |  |
 | Under it, 1 |  | 7 |  |  |
 
@@ -129,7 +129,7 @@
 | All else in one line, inside: Ran the tests failed | 0 | 12.5 | 12 | -0 |
 | Line of Nova's own: Its memory was full, | 0 | 12 | 12.5 |  |
 | Words of the agent: The receipt and the | 0 | 12.5 | 7 |  |
-| Files of a turn: receipt.ts Ended after min | 0 | 7 | 24 |  |
+| Files of a turn: test failed in file | 0 | 7 | 24 |  |
 | Message that waits: And look at the |  | 24 | 7 |  |
 | Under it, 1 |  | 7 |  |  |
 
@@ -154,7 +154,7 @@
 | Chapter, inside: Find where the cent | 0 | 12.5 | 6.5 | -0 |
 | Thought, inside: The till adds the | 0 | 6.5 | 12.5 |  |
 | Service, inside: Linear Receipt is one | 0 | 12.5 | 12 | -0 |
-| Its list, inside: The agent's list of | 0 | 12 | 12 | 0 |
+| Its list, inside: The agent's list of | 0 | 12 | 12 |  |
 | All else in one line, inside: Ran the tests failed | 0 | 12 | 6 | -0 |
 | Step, inside: npm test receipt failed | 0 | 6 | 12 | 0 |
 | All else in one line, inside: Searched, read files | 0 | 12 | 6 |  |
@@ -168,7 +168,7 @@
 | All else in one line, inside: step still running | 0 | 12 | 6 |  |
 | Step, inside: npm test | 0 | 6 | 12.5 | 0 |
 | Words of the agent: The receipt and the | 0 | 12.5 | 7 |  |
-| Files of a turn: receipt.ts Ended after min | 0 | 7 | 24 |  |
+| Files of a turn: test failed in file | 0 | 7 | 24 |  |
 | Message that waits: And look at the |  | 24 | 7 |  |
 | Under it, 1 |  | 7 |  |  |
 
