@@ -17,8 +17,8 @@ use crate::{
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
     Do, DoBatch, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms,
-    NoCode, Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace,
-    WorkspaceId,
+    NoCode, Outcome, Pick, Profile, Rights, Row, STOP_WAITS, Said, Sent, Soon, Thing, ThingId, Up, Who, Work,
+    Workspace, WorkspaceId,
     changes::DoChanges,
     files,
     parts::Back,
@@ -35,8 +35,6 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
-/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
-const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,20 +253,6 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Know(_)
             | Act::GoOn { .. }
             | Act::StartNow { .. }
-    )
-}
-
-/// Ends what runs there when it arrives.
-pub(crate) fn stops(act: &Act) -> bool {
-    matches!(
-        act,
-        Act::Stop { .. }
-            | Act::StopCall { .. }
-            | Act::Job { on: false, .. }
-            | Act::SendNow { .. }
-            | Act::End { .. }
-            | Act::Plan(DoPlan::Stop { .. })
-            | Act::Batch { does: DoBatch::Stop, .. }
     )
 }
 
@@ -1102,7 +1086,8 @@ impl Desk {
         self.send_off(h, thing.0);
     }
 
-    pub(crate) fn reaches(&self, thing: ThingId) -> bool {
+    /// Its computer can be asked now. Until then nobody could bring anything of it again.
+    pub fn reaches(&self, thing: ThingId) -> bool {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
@@ -1153,10 +1138,11 @@ impl Desk {
             || self.slips.values().any(|it| it.acts.iter().any(with_others))
     }
 
-    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
+    /// Every Stop and every start without an answer, and until when it counts: the line is not there, what goes before it has
+    /// no answer, or it left just as the line broke. The link lets it go at the same time.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
         self.slips.iter().flat_map(|(about, slip)| {
-            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            let mine = slip.acts.iter().filter(|it| !it.done && (it.act.stops() || it.act.starts()));
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
     }
@@ -1165,7 +1151,7 @@ impl Desk {
         self.stops_waiting().map(|it| it.2).min()
     }
 
-    /// They did not leave in time: they go nowhere, and the person hears that.
+    /// Nobody heard them in time: they go nowhere, and the person hears that.
     pub(crate) fn give_up_stops(&mut self) {
         let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
         let mut says = vec![];
@@ -1190,11 +1176,16 @@ impl Desk {
             self.show(Show::Box(ThingId(about)));
             let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
             let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
-            if !says.contains(&who) {
-                says.push(who);
+            let says_so = if late.act.starts() { words::no_start(who) } else { words::no_stop(who) };
+            // The one that waits stands there as before, with what one can do for it.
+            if late.act.starts() {
+                self.shows_who_waits();
+            }
+            if !says.contains(&says_so) {
+                says.push(says_so);
             }
         }
-        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+        says.iter().for_each(|it| self.say_note(it));
     }
 
     /// Nothing was stopped, so what the same press took back is not taken back either.
@@ -2344,7 +2335,7 @@ impl Desk {
         };
         q.yours = slip.waits().find_map(mine);
         let host = &self.hosts[slip.h];
-        q.note = q.yours.as_ref().filter(|_| host.reach != Reach::Here).map(|_| crate::words::waits_for(host.called()));
+        q.note = q.yours.as_ref().filter(|_| host.reach == Reach::Away).map(|_| crate::words::waits_for(host.called()));
     }
 
     /// Whether the person asked for something about this item that has no answer yet.
