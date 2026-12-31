@@ -100,14 +100,14 @@ def works(room):
             begins("stream 14")
             phase(f"five and an answer, {how}", 10)
             time.sleep(4)
-        goes("fast")
+        goes("slow")
         # The same seconds of each version for a film: a wheel, then an answer, and five work all the time.
         begins(talk)
         time.sleep(4)
         win.post(0x200, 0, WIDE // 2, HIGH // 2)
         began, n = time.time(), 0
         notes(film=name, began=began)
-        while time.time() < began + 7:
+        while time.time() < began + 8:
             wheel(n)
             n += 1
             time.sleep(max(0, began + n * 0.1 - time.time()))
@@ -170,7 +170,7 @@ class Line:
 
 
 def films(told, pid, out):
-    """What the window of the client shows, 20 times a second, with a clock in its corner. In a process of its own: the one that
+    """What the window of the client shows, 20 times a second. In a process of its own: the one that
     measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not. It reads the screen and asks the
     client for nothing: asked for its picture, the client stood still. And it goes before all others, for a version that keeps the
     computer busy would get fewer pictures in its film than really came."""
@@ -191,9 +191,8 @@ def films(told, pid, out):
         it = hidden.w.RECT()
         hidden.user.GetWindowRect(win.hwnd, hidden.ctypes.byref(it))
         left, top, wide, high = max(it.left, 0), max(it.top, 0), (it.right - max(it.left, 0)) // 2 * 2, (it.bottom - max(it.top, 0)) // 2 * 2
-        clock = f"drawtext=fontfile='C\\:/Windows/Fonts/consola.ttf':text='{name}  %{{pts\\:flt}}':x=w-300:y=6:fontsize=18:fontcolor=white:box=1:boxcolor=black"
         words = [MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "warning", "-stats", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", "20", "-offset_x", left, "-offset_y", top,
-            "-video_size", f"{wide}x{high}", "-i", "desktop", "-t", "21", "-vf", clock, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", out / f"film-{name}.mp4"]
+            "-video_size", f"{wide}x{high}", "-i", "desktop", "-t", "21", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", out / f"film-{name}.mp4"]
         with open(out / f"film-{name}.txt", "wb") as said:
             subprocess.run([str(it) for it in words], stdin=subprocess.DEVNULL, stdout=said, stderr=said, creationflags=0x80)
 
