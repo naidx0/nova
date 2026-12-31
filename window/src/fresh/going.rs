@@ -354,7 +354,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId
     let were = state.held.as_ref().filter(|it| it.new == new).map_or(all.len(), |it| it.rows.len());
     let (first, more) = all.split_at(all.len().min(most));
     // One goes down the first column and then down the second. The first ones fill theirs, the others share.
-    let one = if slim || were <= rows { most } else { rows };
+    // Those that were alone in one stay so, whatever comes meanwhile.
+    let one = if slim || were <= rows.min(super::ALONE) { most } else { super::tall(were, rows) };
     let other = if slim { usize::MAX } else { were.saturating_sub(most).div_ceil(2).max(rows) };
     let open = state.open.contains(&new);
     let says = if open { "Fewer".to_owned() } else { format!("{} more", more.len()) };

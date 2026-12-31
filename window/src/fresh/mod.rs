@@ -291,26 +291,39 @@ struct Wanted {
     saved: usize,
 }
 
+/// Up to so many stand in one column, and their names have its whole width.
+pub const ALONE: usize = 3;
+
+/// So many stand in the first column.
+pub fn tall(now: usize, rows: usize) -> usize {
+    if now <= rows.min(ALONE) { now } else { now.div_ceil(2).min(rows) }
+}
+
 impl Wanted {
     fn high(&self, it: Room) -> f32 {
         let list = |rows: usize| if rows == 0 { 0.0 } else { 12.0 + 32.0 + ROW * rows as f32 };
         let now = match self.now {
             0 => 0.0,
-            // What fits into one column stands in one.
-            now => 16.0 + ROW * now.min(it.rows) as f32 + if now > it.rows * self.columns { WAY } else { 0.0 },
+            now => {
+                let tall = if self.columns == 1 { now.min(it.rows) } else { tall(now, it.rows) };
+                16.0 + ROW * tall as f32 + if now > it.rows * self.columns { WAY } else { 0.0 }
+            }
         };
         let (lately, saved) = (self.lately.min(it.lately), if it.saved { self.saved } else { 0 });
         let more = self.others > lately || self.saved > saved;
         now + list(lately) + list(saved) + if more { WAY } else { 0.0 }
     }
 
-    /// First the groups give way, then those to go on with down to three, then what goes on now down to two rows, and in the
-    /// lowest window one row of that is left.
+    /// First the groups give way, then those to go on with down to three. Then what goes on now goes down to three rows, so
+    /// that three stay in one column, and both to two. In the lowest window one row of what goes on now is left.
     fn in_room(&self, room: f32) -> Room {
         let all = |rows, lately| [true, false].map(|saved| Room { rows, lately, saved });
-        let less = [(5, 5), (5, 4), (5, 3), (4, 3), (3, 3), (2, 3), (2, 2), (2, 1), (2, 0), (1, 0)];
+        let less =
+            [(5, 5), (5, 4), (5, 3), (4, 3), (3, 3), (3, 2), (2, 3), (2, 2), (3, 1), (2, 1), (3, 0), (2, 0), (1, 0)];
         let mut each = less.into_iter().flat_map(|(rows, lately)| all(rows, lately));
-        each.find(|it| self.high(*it) <= room).unwrap_or(Room { rows: 1, lately: 0, saved: false })
+        // "1 more" would take the room of that one.
+        let one_more = |it: &Room| self.now == it.rows * self.columns + 1;
+        each.find(|it| self.high(*it) <= room && !one_more(it)).unwrap_or(Room { rows: 1, lately: 0, saved: false })
     }
 }
 
@@ -481,10 +494,13 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
         stands.down = y;
     }
     // The box stands in the middle by itself: what comes over it goes up, and what one writes goes down.
-    if y < 0.5 && !types && nova.desk.paper(thing).files.is_empty() {
+    if y < 0.5 {
         let inside = doc.rect(doc.closest(paper, ".dock-in").unwrap_or(dock)).raw().y;
-        (stands.rests, stands.over) = (high, (doc.rect(paper).raw().y - inside) / part);
-        fits(doc, dock, under, nova, thing);
+        stands.over = (doc.rect(paper).raw().y - inside) / part;
+        if !types && nova.desk.paper(thing).files.is_empty() {
+            stands.rests = high;
+            fits(doc, dock, under, nova, thing);
+        }
     }
     let presses = went && !std::mem::replace(&mut stands.was_down, went);
     stands.was_down = went;

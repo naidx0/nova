@@ -1,3 +1,6 @@
+/* In the free half over the box, 24 over it. In the lowest windows there is no such half. */
+.over-new { margin-bottom: 24px; }
+@container pane (max-height: 480px) { .over-new { display: none; } }
 .others { padding: 8px 0 28px; }
 /* What is under the first comes when one goes down, and goes at the top. */
 .further { animation: appears var(--slides) var(--lands); }

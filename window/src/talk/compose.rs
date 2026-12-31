@@ -106,6 +106,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
+        // The place for what is left to set up. Whatever stands here, the box stays where it is (`fresh::fit`).
+        if new && first.is_none() { <div class="over-new"></div> }
         <div class="over-lines">
             {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
             if !asked.open() {

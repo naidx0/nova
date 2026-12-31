@@ -168,6 +168,20 @@ fn those_at_work_and_those_to_go_on_with_share_the_room() {
     }
 }
 
+/// "1 more" takes as much room as that one.
+#[test]
+fn nowhere_does_it_say_that_there_is_one_more() {
+    let mut s = with(40);
+    for n in 10..13 {
+        marks(&mut s, n, WORKS);
+    }
+    for size in [(1440.0, 900.0), (860.0, 700.0), (480.0, 800.0), (480.0, 700.0)] {
+        sizes(&mut s, size);
+        assert_eq!((s.all(&format!("{PAGE} .now-on .goes")).len(), s.all(".now-on-more").len()), (3, 0), "{size:?}");
+        all_fits(&mut s, &format!("{size:?}"));
+    }
+}
+
 /// With nothing more to see there is no way to it.
 #[test]
 fn with_few_there_is_nothing_to_press_for_more() {
