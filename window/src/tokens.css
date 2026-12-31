@@ -6,7 +6,7 @@
   --nav-quiet: #a5a5a5; --nav-meta: #b4b4b4; --nav-name: #cdcdcd; --nav-working: #f7f7f7;
   --black-frame: #070707; --black-raised: #181818; --black-chosen: #222222; --black-pressed: #2c2c2c;
   --pane-rim: rgb(255 255 255 / 4%);
-  --box-ground: #2d2d2d;
+  --box-ground: #262626;
   --words: #f5f5f5; --words2: #cdcdcd; --words3: #a6a6a6; --step: #a8a8a8; --helps: #969696;
   --twig: #383838; --to-come: #484848; --gauge: #a8a8a8; --gauge-all: #8a8a8a; --gauge-line: #8c8c8c;
   --good: #1fb85c; --ask: #6ea4ff; --ask-words: #6ea4ff; --link: #9cbcf2; --stopped: #ff6b57; --idle: #999999; --at-rest: #7d7d7d; --idle-on-glass: #c9c9c9; --hand: #2563d9; --on-white: #0b0b0b;
@@ -98,9 +98,12 @@
   --clear-fill: rgb(255 255 255 / var(--clears)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
   --frost-fill: color-mix(in srgb, var(--frosts) 62%, transparent); --frost-filter: blur(24px) saturate(1.6) brightness(var(--frost-colour)); --frost-over: rgb(255 255 255 / 9%); --frost-held: rgb(255 255 255 / 16%);
   --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(calc(49px + 50px * var(--deep-colour))) saturate(1.6) brightness(var(--deep-colour)); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);
-  /* The box has the ground that it had when it was solid, and a little of what is behind it: it has no rim and stands out
-     from the page by that ground alone. Its quiet words are read over a white picture and are no typed ones. */
-  --writes: rgb(56 56 56); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) saturate(1.6) brightness(0.35);
+  /* The box is dark, and one sees a little through it: colours, now and then a hint of words (decided 53). Words are thin, so
+     their blur is dim: it is made brighter first, where white stays white, and then all of it dark. So one sees more of words
+     and of colours, and no more of a white page: over that its quiet words are read, and they are no typed ones. Over the
+     page the box has the ground that it has when it is solid. */
+  --writes: rgb(55 55 55); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) brightness(1.8) saturate(2) brightness(0.32);
+  --writes-edge: inset 0 0 0 1px rgb(255 255 255 / 11%);
   /* Over a page of the browser, which is no part of the picture that the kit blurs. */
   --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
 }
