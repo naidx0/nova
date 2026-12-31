@@ -75,6 +75,8 @@ pub mod settled;
 #[cfg(test)]
 mod settled_tests;
 #[cfg(test)]
+mod stands_tests;
+#[cfg(test)]
 mod steer_tests;
 pub mod there;
 #[cfg(test)]
@@ -165,6 +167,10 @@ const GIVES: f64 = 1.0;
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
 const FAR: f32 = 120.0;
+/// A thought of two lines, and the air under the last row.
+const PLACE: f32 = 78.0;
+/// One line of what a step says.
+const ONE: f32 = 24.0;
 /// So much under a line that was pressed is seen at the least: three lines of what it opened. And so much of a talk that holds
 /// its place.
 const SHOWS: f32 = 72.0;
@@ -327,8 +333,11 @@ pub struct Talk {
     quiet: NodeId,
     helps: helps::Quiet,
     eye: Rc<Eye>,
-    /// The line that was pressed just now, and where it stood.
-    pressed: Option<(NodeId, f32)>,
+    /// The line that was pressed just now, where it stood and how high it was.
+    pressed: Option<(NodeId, f32, f32)>,
+    /// Until then the line that was shut gets lower, and what it leaves free under the talk stays free: else all would come down,
+    /// and the line would go from under the pointer.
+    shuts: f64,
     /// How the rows stood when it was pressed, until they stand still again.
     lines: Vec<Row>,
     /// How they stood when a step went into the line over it.
@@ -712,6 +721,11 @@ impl Talk {
         self.lines(doc).into_iter().rev().find(|it| now.contains(&it.0.item)).map(|it| (it.0, it.2))
     }
 
+    /// How high the last line of what it does stands there, and nothing when words or a card are behind it.
+    fn newest(&self, doc: &Document) -> f32 {
+        self.lines(doc).last().filter(|it| is_work(doc, it.1)).map_or(0.0, |it| it.3)
+    }
+
     /// Something folded, and this is the end that it leaves: all goes there at once, and `unfolds` shows it as one movement. The
     /// last row that stood there never comes down for it. In a talk that is shorter than its page it does not go up either: there
     /// is room over the first row then, and what comes next takes that.
@@ -722,6 +736,9 @@ impl Talk {
         if let Some((id, was)) = self.keeps.take() {
             let row = self.lines(doc).into_iter().find(|it| it.0.item == id.item);
             let down = row.map_or(0.0, |it| it.2 + y - to - was);
+            // Held where next to nothing of it is left it would be an empty page: one is at its end then.
+            let ends = doc.offset_in(self.end, self.scroll).y - SHOWS * part;
+            let down = if to + down > ends { 0.0 } else { down };
             if down > 0.5 {
                 self.air += down / part;
                 doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
@@ -972,7 +989,8 @@ impl Area for Talk {
                 line.1 += over;
                 self.stood -= over;
             }
-            (self.pressed, self.at_once, self.softly) = (Some(line), nova.clock, nova.clock + SOON);
+            let high = doc.rect(line.0).raw().h;
+            (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
             // A key opens without movement, but a card is answered by key as by hand.
             let still =
                 crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") && !did.is_some_and(|it| it.leaves);
@@ -990,6 +1008,7 @@ impl Area for Talk {
         }
         if sent {
             self.eye.follows.set(true);
+            self.eye.opened.set(None);
         }
         // The turn before goes into its line with the message that comes, in one movement.
         let had = |it: &RowId| it.part == nova_desk::Part::Live && nova.desk.row_ids(thing).all(|row| row.0 != *it);
@@ -1318,7 +1337,7 @@ impl Area for Talk {
         let folds = self.folds(doc, nova, falls) | self.closes(doc, nova, rect.y)
             || thought
             || nova.clock < self.leaves
-            || self.pressed.is_none() && opened::goes_on(doc);
+            || self.pressed.is_none() && (opened::goes_on(doc) || nova.clock < self.shuts);
         self.gives(doc, nova);
         self.names(doc);
         self.sees_step(doc, nova);
@@ -1337,7 +1356,8 @@ impl Area for Talk {
         let lost = held - self.depth(doc);
         // Held where next to nothing of it is left it would be an empty page.
         let stays = !put_away && doc.offset_in(self.end, self.scroll).y - (held - under) >= SHOWS * part;
-        if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds && stays {
+        let holds = self.eye.follows.get() || nova.clock < self.shuts;
+        if holds && self.at_once != f64::INFINITY && lost > 0.5 && folds && stays {
             // What it did went into its line, what it thought made room for words, or a card was answered. All over it stays
             // where it is, and what comes next takes that room.
             self.stood = held - under;
@@ -1347,7 +1367,13 @@ impl Area for Talk {
             self.eye.y.set(self.stood);
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
-        let mut high = dock;
+        // What it does now has one place, as high as a thought of two lines. A step of one line leaves the rest of it free, and what
+        // comes there next moves nothing.
+        let works = doc.max_scroll(self.scroll).y > 0.5 && nova.desk.at_work(self.thing).is_some();
+        let newest = if works { self.newest(doc) } else { 0.0 };
+        let free = if newest > 0.0 { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };
+        let least = dock + free;
+        let mut high = least;
         if high < self.air && self.at_once != f64::INFINITY {
             // What is read never comes down by itself: what is new goes up into the air that the box left.
             // The end is a whole number, and by less than one pixel this would come to no end.
@@ -1388,13 +1414,25 @@ impl Area for Talk {
                 || doc.attr(line, "aria-expanded").and_then(|it| it.text()).is_some_and(|it| it == "true")
         };
         self.pressed = self.pressed.filter(|it| doc.is_attached(it.0) && nova.clock - self.at_once < UNROLLED);
-        if let Some((line, stood)) = self.pressed {
+        if let Some((line, stood, high)) = self.pressed {
             let now = doc.rect(line).raw();
-            // One that is itself higher than all of that shows how it begins.
+            // What it opens comes under it, however high that is, also when it is a part of what is held here. It goes up only when
+            // not one line of that would be in sight, and then until there are three.
             // What proves work stands at the very end, where nobody would see it open: that comes up as a whole.
-            let shows = proof::opened(doc, line).map_or(SHOWS * part, |it| it.max(SHOWS * part));
-            let least = (rect.y + rect.h - dock * part - shows - room - now.h).max(rect.y + TOP * part);
-            let y = doc.node(self.scroll).scroll.y + now.y - if open(doc, line) { stood.min(least) } else { stood };
+            let shows = proof::opened(doc, line).map(|it| it.max(SHOWS * part));
+            let ends = rect.y + rect.h - dock * part - room - now.h.min(high);
+            let hides = open(doc, line) && ends - stood < shows.unwrap_or(ONE * part);
+            let least = (ends - shows.unwrap_or(SHOWS * part)).max(rect.y + TOP * part);
+            let y = doc.node(self.scroll).scroll.y + now.y - if hides { stood.min(least) } else { stood };
+            let lacks = y - doc.max_scroll(self.scroll).y;
+            if !open(doc, line) {
+                self.shuts = nova.clock + SOON;
+                if lacks > 0.5 {
+                    self.air += lacks / part;
+                    doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
+                    doc.rect(self.scroll);
+                }
+            }
             self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
             // How high it is what it opened is known to the list in the next picture.
@@ -1423,7 +1461,11 @@ impl Area for Talk {
             self.eye.opened.get().filter(|line| {
                 self.eye.follows.get() && doc.is_attached(*line) && (open(doc, *line) || reads(doc, *line))
             });
-        self.eye.opened.set(opened);
+        // It is shut again, or its line went, and the end is out of sight for all else that is open: one reads further up.
+        let was = self.eye.opened.replace(opened).is_some();
+        if was && opened.is_none() && nova.clock >= self.leaves && end - self.eye.y.get() > ONE * part {
+            self.eye.follows.set(false);
+        }
         let hand = self.at_hand(doc);
         if self.hand.replace(hand) != Some(hand) {
             let thing = self.thing;

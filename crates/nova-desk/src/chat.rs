@@ -2970,7 +2970,14 @@ impl Chat {
         // The lines of each chapter: where they are among the slots, and the places of what they say.
         let mut chapters: Vec<(u64, Vec<(usize, u64)>)> = vec![];
         let (mut from, mut parts) = (0, None);
-        for (at, slot) in slots.iter().enumerate().filter(|it| it.1.inside == 2) {
+        // Those that were sent together stand under their own line when that is open, also the one of them that is done.
+        let mut under = false;
+        let helps = |slot: &Slot| self.item(slot.id.item).and_then(tool_of) == Some(&Tool::Agent);
+        for (at, slot) in slots.iter().enumerate() {
+            under = helps(slot) && (under || slot.id.part == Part::Rest);
+            if under || slot.inside != 2 {
+                continue;
+            }
             let Some(n) = self.item(slot.id.item).map(|i| i.n) else { continue };
             if chapters.is_empty() || (from..n).any(|n| self.at(n).is_some_and(|i| self.parts_heads(i))) {
                 parts = Some(self.chapter_of(n)).filter(|_| self.away(n).is_none());
@@ -2990,7 +2997,10 @@ impl Chat {
             let until = until.unwrap_or(self.end());
             // What each line says, and up to where among the slots it stands with what is open under it.
             let ends = lines.iter().skip(1).map(|it| it.1).chain([until]);
-            let lines: Vec<_> = lines.iter().zip(ends).map(|((at, n), end)| (*at, *n..end)).collect();
+            // A helper that was sent has a line of its own, and works on when the step before it is long done.
+            let sent = |n: u64, end: u64| (n + 1..end).find(|n| self.at(*n).and_then(tool_of) == Some(&Tool::Agent));
+            let lines: Vec<_> =
+                lines.iter().zip(ends).map(|((at, n), end)| (*at, *n..sent(*n, end).unwrap_or(end))).collect();
             let is = |places: &std::ops::Range<u64>, is: &dyn Fn(&Item) -> bool| {
                 places.clone().filter_map(|n| self.at(n)).any(is)
             };
@@ -3001,7 +3011,14 @@ impl Chat {
             // opened later shows all of them.
             let to = match lines.last() {
                 _ if until <= self.chapter && headed => 0,
-                Some(it) if until > self.chapter => it.1.start,
+                // Who was sent after the last step takes its place, as the next step does.
+                Some(it) if until > self.chapter => {
+                    if it.1.end < until {
+                        it.1.end
+                    } else {
+                        it.1.start
+                    }
+                }
                 _ => u64::MAX,
             };
             let to = if to == 0 { 0 } else { self.folds_to(stood.get(&first).copied().unwrap_or(0), to) };

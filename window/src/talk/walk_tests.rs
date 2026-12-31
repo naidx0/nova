@@ -224,7 +224,7 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
             folds = s.now + 300.0;
         }
         let fell = fell(&stood, if s.now < folds { &lines[lines.len().saturating_sub(1)..] } else { &lines });
-        assert!(fell.is_empty(), "{agent}: {fell:?}: {stood:?} {lines:?}");
+        assert!(fell.is_empty(), "{agent}: {fell:?}: {stood:?} {lines:?} {}", s.says(".talk-rows"));
         stood = lines;
         assert!(!s.says(".over-signs").contains("done"), "{agent}: {}", s.says(".over-signs"));
         std::thread::sleep(Duration::from_millis(4));

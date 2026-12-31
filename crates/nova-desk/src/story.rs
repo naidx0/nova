@@ -413,8 +413,9 @@ impl Chat {
             let row = match &item.body {
                 Body::Thought { .. } => {
                     let id = RowId { item: item.id, part: Part::Item };
-                    // Over, it stands as it came until the next one takes its place: it gets no lower for that, and says no "more".
-                    let live = matches!(item.body, Body::Thought { took, .. } if took.is_none() || newest == Some(item.id))
+                    // Over, it stands as it came until something newer is there: it gets no lower for its end alone.
+                    let last = self.newest().next().is_some_and(|it| it.id == item.id);
+                    let live = matches!(item.body, Body::Thought { took, .. } if took.is_none() || last)
                         && self.turn_of(item.n).is_none();
                     let made = Some(Made::Thought { open: self.is_open(id), live });
                     Told { n: item.n, order: ITEM, id, inside: 2, made, of: vec![item.n] }

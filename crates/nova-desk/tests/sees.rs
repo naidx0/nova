@@ -3204,8 +3204,7 @@ fn a_thought_goes_on_only_while_it_comes_and_has_one_line() {
     w.0.all[0].write(vec![], vec![Item { body: thought("Who asks twice?", Some(2_000)), ..first }]);
     w.0.rest();
     assert_eq!((now(&w), &*w.sees()[0]), (None, "  thinks Who asks twice?"));
-    // It stands as it came until the next one takes its place, so it gets no lower for its end (99, #743).
-    assert!(matches!(w.0.rows(w.1)[0], Is::Thinks { live: true, .. }), "{:?}", w.sees());
+    assert!(matches!(w.0.rows(w.1)[0], Is::Thinks { live: false, .. }), "{:?}", w.sees());
     assert_eq!(w.0.app.desk.row_ids(w.1).next().map(|it| it.0), line);
     w.add(thought("The list does.", None));
     w.add(said("And the milk", Sent::Waiting));
@@ -3901,8 +3900,13 @@ fn a_helper_of_its_own_program_is_one_line_and_opens_beside() {
         .expect("who was sent has a line");
     let line = w.app.desk.row_ids(t).nth(at).unwrap().0;
     w.app.desk.unfold(t, line);
+    // The one that is done is a finished step, and those are in the line that counts (99, #743).
+    let counts = w.rows(t).iter().position(|it| matches!(it, Is::Quiet { .. })).expect("what is done has a line");
+    let counts = w.app.desk.row_ids(t).nth(counts).unwrap().0;
+    w.app.desk.unfold(t, counts);
     let row = w.rows(t).into_iter().find_map(|it| if let Is::Work(line) = it { Some(line.to) } else { None });
     assert_eq!(row, Some(Some(View::Thing(helper))), "its row leads there too");
+    w.app.desk.unfold(t, counts);
     w.app.desk.unfold(t, line);
     add(&mut w, Body::Words { text: "I go on when they are done.".into(), done: true });
     add(&mut w, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));

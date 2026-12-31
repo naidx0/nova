@@ -607,6 +607,25 @@ fn what_is_done_is_one_line_that_counts_and_under_it_is_the_one_that_runs() {
     }
 }
 
+/// Who was sent takes the place of the step before, and works on over the next ones: that step is done all the same (99, #743).
+#[test]
+fn a_step_before_a_helper_that_works_is_in_the_line_that_counts() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(one(1));
+    let asks = |state| Call { tool: Tool::Agent, target: "Who else rounds".into(), state, ..Call::default() };
+    let helper = w.runs(asks(CallState::Running));
+    let counts = "Read 1 file, ran 1 command";
+    let sees = w.sees();
+    assert!(sees.len() == 2 && sees[0] == counts && sees[1].contains("Sent a helper"), "{sees:#?}");
+    w.does(changed("src/pay.rs", 1, 1));
+    let sees = w.sees();
+    assert!(sees.len() == 3 && sees[0] == counts && sees[2].contains("Sent a helper"), "{sees:#?}");
+    w.ends(&helper, asks(CallState::Done));
+    w.does(read("src/till.rs"));
+    assert_eq!(w.sees().len(), 2, "{:#?}", w.sees());
+}
+
 /// "The thought has one place. The next one takes its turn there, all of them are in the fold. No line for each" (99, #743).
 #[test]
 fn a_thought_stands_where_the_step_stood_and_the_next_takes_its_turn() {
