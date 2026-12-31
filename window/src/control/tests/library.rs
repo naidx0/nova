@@ -476,12 +476,12 @@ fn it_says_on_which_computer_it_waits() {
     let (mut s, _) = talk();
     opens(&mut s);
     // The card that invites says so, and what will stand here.
-    let empty = |s: &mut Screen| s.says(".library").starts_with("Nothing made yet");
-    s.until("nothing was made", empty);
+    let empty = "Nothing made yet";
+    s.until("nothing was made", |s| s.says(".library").starts_with(empty));
     studio(&mut s);
     s.until("it waits", |s| s.says(".library") == "Looking on Studio");
     says(&mut s, vec![]);
-    s.until("it has answered", empty);
+    s.until("it has answered", |s| s.says(".library").starts_with(empty));
 }
 
 /// It says so under the cards that are there, and they stay where they are when it has answered.
