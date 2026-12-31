@@ -122,7 +122,8 @@ impl Lacks {
     }
 }
 
-/// The line at the bottom, the box and the two that help: each has the sign, and none a sentence.
+/// The box and the two that help: each has the sign, and none a sentence. The line at the bottom and the one under the box say
+/// it in words, as in 0.0.10 (decided 50 and 51).
 #[test]
 fn a_computer_that_is_away_is_one_sign_at_every_place() {
     let (mut s, _, rests) = studio(5 * 60_000 + 20_000);
@@ -130,18 +131,23 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
     s.watch();
     s.until("those who help", |s| s.all(".helps").len() == 2);
     s.run(400.0);
-    lacks.signs(&s, ".foot", 1, true);
     lacks.signs(&s, ".talk-gone", 1, true);
     lacks.signs(&s, ".helps", 2, true);
-    lacks.signs(&s, ".says-computers", 1, true);
+    let under = s.says(".says-computers");
+    lacks.so("under the box its whole name", under == "Mac Studio" && s.all(".says-computers .gone").is_empty(), under);
     // Nothing of this talk came before it went.
     let later = s.each(".talk-later").iter().any(|it| it.contains("The conversation shows when it is back"));
     lacks.signs(&s, ".talk-later", 1, true);
     lacks.so("a talk that is not here says when", later, s.each(".talk-later"));
-    lacks.so("only the sign at the bottom", s.says(".foot-away").trim() == "Studio", s.says(".foot-away"));
+    let words = "Mac Studio is away. Your words wait here";
+    lacks.so(
+        "words at the bottom",
+        s.each(".foot-away") == [words] && s.all(".foot .gone").is_empty(),
+        s.each(".foot-away"),
+    );
     let waits = |s: &Screen| s.each(".talk-gone").iter().any(|it| it.contains("Your words wait here"));
     lacks.so("at the box it is about what one sends now", waits(&s), s.each(".talk-gone"));
-    lacks.so("no sentence is left", !s.text().contains("is away"), s.text());
+    lacks.so("no other sentence is left", s.text().matches("is away").count() == 1, s.text());
     lacks.so("nothing goes on there", s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty(), "a light");
 
     s.window.nova.act(|d| d.go(View::Thing(rests)));
@@ -202,9 +208,6 @@ fn the_pages_have_that_sign_too() {
     s.run(300.0);
     s.press("#new-tab");
     s.run(500.0);
-    let (away, next) =
-        (s.seen(s.one(".foot-away .gone")), s.seen(s.all(".foot-says .foot-number .ico, #foot .foot-number .ico")[0]));
-    lacks.so("air before the numbers", next[0] - away[0] - away[2] > 14.0, (away, next));
     let ends = s.each(".goes-when");
     lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
