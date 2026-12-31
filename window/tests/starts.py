@@ -446,9 +446,10 @@ def holds(program, kind, rounds=3, many=10):
         does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Now many words."', 'click ".pane.on .send"', rest=1)
         for turn in range(1, 13):
             does('click ".pane.on .talk .field"', 'commit "stream 10"', "key Enter", rest=4)
-            # Only the rows nearby are there, so the talk need not get longer. But while words come in it is another one.
-            early = line("tree .pane.on .talk"); time.sleep(3)
-            if line("tree .pane.on .talk") == early: raise SystemExit(f"nothing was written in answer {turn}")
+            # An answer gets larger while words come in. Of its words only the first 200 letters are told.
+            stand = lambda: [it["rect"] for it in line("tree .pane.on .answer").get("nodes") or []]
+            early = stand(); time.sleep(3)
+            if stand() == early: raise SystemExit(f"nothing was written in answer {turn}: {early}")
             time.sleep(4.5)
             if turn in (1, 4, 12): says(f"{turn} answers of ten seconds streamed", win, line)
         does("key Cmd+w", rest=12)
