@@ -10,6 +10,7 @@ use stencil_ui::{Document, NodeId, ui};
 
 use crate::gives;
 use crate::nova::Nova;
+use crate::reach;
 use crate::start::Icon;
 use crate::talk::given;
 
@@ -20,7 +21,9 @@ pub struct Unsent {
 
 /// A box that one looks at is no news: its row is drawn again when one goes elsewhere.
 pub fn is_seen(nova: &Nova, id: ThingId) -> bool {
-    nova.desk.tab().is_some_and(|tab| tab.pane_of(View::Thing(id)).is_some())
+    // Nova comes over any other place too.
+    let own = || nova.desk.nova() == Some(id) && nova.is_open(reach::NAME);
+    nova.desk.tab().is_some_and(|tab| tab.pane_of(View::Thing(id)).is_some()) || own()
 }
 
 /// One sign: that of a letter before that of anything else, and words only where nothing else lies.

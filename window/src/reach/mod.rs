@@ -10,6 +10,7 @@ use crate::areas::Area;
 use crate::control::Control;
 use crate::float::Under;
 use crate::grip::grip;
+use crate::left::unsent;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
@@ -157,8 +158,10 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     // Before the first word there is no time to say.
     let time = it.as_ref().filter(|_| says.is_some());
     let says = says.unwrap_or_else(|| "Say what to do".into());
+    let lies = nova.desk.nova().and_then(|id| unsent::of(nova, id));
+    let not_sent = lies.as_ref().map_or("", |it| &it.says);
     ui!(retain doc, at =>
-        <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} aria-label={marks::listed(&["Nova", words::sign(sign), &says])} on:click={press(page)}>
+        <button id="nova-tile" class="nova-tile" class:on={nova.desk.at_nova()} class:unread={sign == Sign::New} aria-label={marks::listed(&["Nova", words::sign(sign), &says, not_sent])} on:click={press(page)}>
             <span class="nova-face">
                 {|doc: &mut Document, at| signs::nova(doc, at, nova, if nova.slim() { 28 } else { 36 })}
                 if sign == Sign::New { <i class="nova-new"><i:done/></i> }
@@ -169,7 +172,10 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
                     </span> }
                 </span>
-                <span class="nova-says fades">{&says}</span>
+                <span class="nova-second">
+                    <span class="nova-says fades">{&says}</span>
+                    if let Some(it) = &lies { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
+                </span>
             </span>
         </button>
     )

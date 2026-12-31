@@ -30,7 +30,7 @@ pub mod edge;
 mod sides_tests;
 #[cfg(test)]
 mod tests;
-mod unsent;
+pub mod unsent;
 use change::Named;
 use edge::Edge;
 
