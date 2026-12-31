@@ -117,8 +117,9 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
 #[test]
 fn the_card_says_how_a_session_stands_the_whole_question_and_who_helps() {
     let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 1_400.0, 1.0);
     list_of_a_day(&mut s);
-    let long = LONG.repeat(2);
+    let long = LONG.repeat(3);
     turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, &long);
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
@@ -137,7 +138,7 @@ fn the_card_says_how_a_session_stands_the_whole_question_and_who_helps() {
         assert_eq!(ink(&s, ".about-stands"), look(&s, "--ask"));
         assert_eq!(s.says(".about-asks"), long);
         let asks = s.one(".about-asks");
-        assert!(s.rect(asks)[3] >= 5.0 * 22.0, "all of its lines: {:?}", s.rect(asks));
+        assert!(s.rect(asks)[3] >= 6.0 * 22.0, "all of its lines: {:?}", s.rect(asks));
         assert_eq!(card(&mut s, "Send the invoices"), ["Failed", "5 min"]);
         assert_eq!(
             (s.says(".about-does.broke"), ink(&s, ".broke")),
@@ -147,16 +148,23 @@ fn the_card_says_how_a_session_stands_the_whole_question_and_who_helps() {
         assert_eq!(card(&mut s, "Prices for the summer"), ["Done", "9 min"]);
         assert_eq!(s.says(".about-does"), "The prices are in.");
         for (name, count, last) in
-            [("Order form on the phone", 4, "Part 3Reading"), ("Search finds nothing", 5, "3 more")]
+            [("Order form on the phone", 4, "Letters after the orderReading"), ("Search finds nothing", 5, "3 more")]
         {
             card(&mut s, name);
             let crew = s.each(".about-crew p");
             assert_eq!((crew.len(), crew.last().map(|it| &**it)), (count, Some(last)), "{crew:?}");
             assert_eq!(s.all(".about-crew .who").len(), 4, "each has its sign");
+            assert!(s.all(".about-does").is_empty(), "how many they are one sees: {:?}", s.each(".about-does"));
         }
         card(&mut s, "Till for the market");
-        assert_eq!(s.each(".about-crew p")[0], "Part 1Needs you", "who needs the person is the first");
+        assert_eq!(s.each(".about-crew p")[0], "Coins of the marketNeeds you", "who needs the person is the first");
     }
+    let does = nova_model::Mark::Working { work: nova_model::Work::Run };
+    turns_to(&mut s, "Order form on the phone", does, "Trying the form at 390 wide");
+    s.over(row(&s, "Order form on the phone"));
+    s.run(400.0);
+    assert_eq!(s.says(".about-does"), "Trying the form at 390 wide", "what it does itself stays, also with helpers");
+    assert_eq!(s.all(".about-crew p").len(), 4);
 }
 
 /// The person has seen it: what happens to its row afterwards draws that anew under the pointer, and brings no card.

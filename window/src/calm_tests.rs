@@ -195,11 +195,26 @@ fn the_foot() {
 /// ago. Which helps whom, who asks and who failed is all in here.
 pub fn list_of_a_day(s: &mut Screen) {
     let run = |work| Mark::Working { work };
-    let helped = |name, count, asks| (name, (count, asks));
-    let helpers = [
-        helped("Order form on the phone", 4, false),
-        helped("Search finds nothing", 7, false),
-        helped("Till for the market", 3, true),
+    let helpers: [(&str, &[&str], bool); 3] = [
+        (
+            "Order form on the phone",
+            &["Fields on the phone", "Pay by card", "Words of the form", "Letters after the order"],
+            false,
+        ),
+        (
+            "Search finds nothing",
+            &[
+                "Words with a typing error",
+                "Names of the teas",
+                "Pages without a title",
+                "Prices in the search",
+                "Order of what is found",
+                "Search on the phone",
+                "Old addresses",
+            ],
+            false,
+        ),
+        ("Till for the market", &["Receipts without a printer", "Coins of the market", "List of the goods"], true),
     ];
     let here = [
         ("Plan for the spring market", 1, Mark::Seen, "", 60),
@@ -247,10 +262,10 @@ pub fn list_of_a_day(s: &mut Screen) {
             it.pinned = name.starts_with("Plan");
             it.settled = ago > 500;
             it.settled_at = it.settled.then_some(it.touched);
-            if let Some((_, (count, asks))) = helpers.iter().find(|of| of.0 == name) {
-                for n in 0..*count {
+            if let Some((_, parts, asks)) = helpers.iter().find(|of| of.0 == name) {
+                for (n, part) in (0..).zip(*parts) {
                     let mark = if *asks && n == 1 { Mark::Asks } else { run(Work::Read) };
-                    let mut helper = new(&format!("Part {n}"), space, mark, "Reading hours.md", 3);
+                    let mut helper = new(part, space, mark, "Reading hours.md", 3);
                     (helper.from, helper.inside, helper.made) = (Some(it.id), true, helper.made + n);
                     rows.push(Row::Thing(helper));
                 }
@@ -316,6 +331,22 @@ fn the_list() {
                 s.over(row);
                 shot(s, &format!("{name}-pointer-{of}"));
             }
+        }
+        // The card of each state.
+        s.window.nova.act(|d| d.show_lines(Lines::Two));
+        s.over_nothing();
+        s.run(600.0);
+        for (what, of) in [
+            ("Receipt one cent off", "asks"),
+            ("Send the invoices", "failed"),
+            ("Prices for the summer", "done"),
+            ("Search finds nothing", "seven"),
+            ("Till for the market", "asks-for-another"),
+            ("Tax for the last quarter", "rests"),
+        ] {
+            let row = row(s, what);
+            s.over(row);
+            shot(s, &format!("card-{of}"));
         }
         for (lines, name) in [(Lines::Two, "two"), (Lines::One, "one")] {
             s.window.nova.act(|d| {

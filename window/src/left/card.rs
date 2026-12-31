@@ -1,12 +1,12 @@
 //! Beside the session that the pointer rests on: all that its line leaves out.
 
-use nova_desk::{Lines, Sign, words};
-use nova_model::{Kind, ThingId};
+use nova_desk::{Sign, words};
+use nova_model::{Fares, Kind, ThingId};
 use stencil_ui::top_layer::{InputTrap, LayerTier};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::edge::{self, Edge};
-use super::{Mine, OVER};
+use super::{Mine, OVER, unsent};
 use crate::clock;
 use crate::marks;
 use crate::moving;
@@ -26,6 +26,8 @@ const GAP: f32 = 4.0;
 /// As wide as there is room, up to this. With less than the other it does not come: nobody could read it.
 const WIDE: f32 = 280.0;
 const LEAST: f32 = 180.0;
+/// So many of those who help have a line. With more it is one less, and how many more there are.
+const LINES: usize = 5;
 
 /// The session that the pointer is on and the id of its line, when its card is due, and whether it is there. On none:
 /// since when.
@@ -36,7 +38,8 @@ pub struct Rests {
     said: bool,
     /// The keyboard brought it, so it goes with that.
     keyed: bool,
-    /// The person put it away by key. It comes again with another one.
+    /// The person opened this one or put its card away. It has none until they are at another one: a row that is drawn anew is as
+    /// if the pointer had just come.
     hushed: Option<ThingId>,
 }
 
@@ -46,7 +49,11 @@ pub fn over(nova: &mut Nova, id: ThingId, line: String) {
         return away(nova);
     }
     let clock = nova.clock;
+    if nova.see::<Rests>().hushed == Some(id) {
+        return;
+    }
     let it = nova.my::<Rests>();
+    it.hushed = None;
     it.said = it.said && (it.on.is_some() || clock - it.due < NEXT);
     (it.on, it.due, it.keyed) = (Some((id, line)), clock + AFTER, false);
 }
@@ -69,7 +76,8 @@ pub fn leaves(nova: &mut Nova) {
 
 /// The person has seen it: opened, or put away by key.
 pub fn hush(nova: &mut Nova) {
-    let hushed = nova.see::<Rests>().on.as_ref().map(|(id, _)| *id);
+    let it = nova.see::<Rests>();
+    let hushed = it.on.as_ref().map(|(id, _)| *id).or(it.hushed);
     *nova.my::<Rests>() = Rests { hushed, ..Rests::default() };
 }
 
@@ -146,36 +154,70 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                 <div id="about" class="glass about">
                     {|doc: &mut Document, at| {
                         let waits = nova.desk.waits_for(it.id);
-                        let does = waits.map_or(&*it.line, |it| it.text);
                         let gone = it.absent.as_ref().filter(|it| !it.engine);
-                        // Its last line says that whole.
-                        let does = if gone.is_some() && does == words::AWAY { "" } else { does };
-                        // It says how it stands before what is in it, as the row does: "not just an icon".
-                        let stands = if matches!(it.sign, Sign::Works(_)) { "" } else { it.stands(it.sign) };
-                        let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
-                        let does = if stands.is_empty() && does.is_empty() { words::sign(it.sign) } else { does };
+                        let sign = marks::stands(nova, it.id, it.sign);
+                        let thing = nova.desk.thing(it.id);
+                        let settled = thing.is_some_and(|it| it.settled);
+                        let word = match (it.stands(sign), settled) {
+                            (_, true) => words::SETTLED,
+                            ("", _) => words::sign(sign),
+                            (says, _) => says,
+                        };
+                        let (light, picture) = marks::looks(sign);
+                        let crew = if settled { vec![] } else { nova.desk.crew(it.id) };
+                        // When it does nothing itself its line only counts who helps, and each of them has one here.
+                        let counts = !crew.is_empty() && it.line.starts_with(&words::at_work(nova.desk.helpers(it.id) as usize));
+                        // What it waits for and until when says the word already.
+                        let does = if settled || counts || matches!(sign, Sign::Waits | Sign::Limit) { "" } else { waits.map_or(&*it.line, |it| it.text) };
+                        let does = if [word, words::AWAY].contains(&does) { "" } else { does };
+                        let wants = waits.map_or("", |it| it.wants);
+                        let then = if settled { thing.map(|it| it.put_away()) } else { it.seen };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
                             _ => String::new(),
                         };
-                        let helpers = nova.desk.who_helps(it.id);
+                        let shown = if crew.len() > LINES { LINES - 1 } else { crew.len() };
+                        let more = crew.len() - shown;
                         let wrote = nova.desk.wrote(it.id).map_or(String::new(), |(files, added, removed)| {
                             format!("{} in {}", words::lines(added, removed).replace('-', "\u{2212}"), words::many(files, "file", "files"))
                         });
-                        let asked = nova.desk.thing(it.id).and_then(|it| it.asked.clone());
-                        let wants = waits.map_or("", |it| it.wants);
+                        let asked = thing.and_then(|it| it.asked.clone());
                         let maker = nova.desk.pick_of(it.id).map_or(Icon::MessageSquare, |it| marks::agent(&it.agent));
-                        // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
-                        let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
-                        let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
-                        let on = if gone.is_some() { "" } else { on };
-                        let facts = facts.map(|(sign, says)| if says == it.on { (sign, on) } else { (sign, says) });
+                        let unsent = unsent::of(nova, it.id);
+                        // Its sign says what a fact is, so none has a word for that. A computer that is away has its own line.
+                        let on = if gone.is_some() { "" } else { it.on };
+                        let unsent = unsent.as_ref().map_or((Icon::Pencil, ""), |it| (it.sign, &*it.says));
+                        let facts = [(Icon::Folder, it.project), (marks::computer(it.made), on), (maker, &*model), (Icon::Diff, &*wrote), unsent];
                         ui!(retain doc, at =>
-                            <div>
+                            <div class="about-in">
                                 <p class="about-name">{it.name}</p>
                                 if let Some(asked) = asked { <p class="about-asked">{asked}</p> }
-                                if !stands.is_empty() { <p class="about-stands">{stands}</p> }
-                                if !does.is_empty() && does != stands { <p class="about-does">{does}</p> }
+                                <p class={format!("about-stands {light}")}>
+                                    if let Some(it) = picture.filter(|_| !settled) { <span class="about-mark">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
+                                    else if !settled { <span class="about-mark"><i:rests class="idle"/></span> }
+                                    <span class="about-word">{word}</span>
+                                    if sign != Sign::Limit { <span class="about-time digits">{|doc: &mut Document, at| match it.since {
+                                        Some(since) => clock::short(doc, at, since),
+                                        None => clock::brief(doc, at, then.unwrap_or(it.touched)),
+                                    }}</span> }
+                                </p>
+                                if !does.is_empty() { <p class={match sign { Sign::NeedsYou => "about-asks", Sign::Stopped => "about-does broke", _ => "about-does" }}>{does}</p> }
+                                if !wants.is_empty() && wants != does { <p class="about-does about-wants">{wants}</p> }
+                                if !crew.is_empty() { <div class="about-crew">
+                                    for (id, fares) in crew.iter().copied().take(shown), key = id {
+                                        <p>
+                                            {|doc: &mut Document, at| super::helper(doc, at, id, fares, gone.is_some())}
+                                            <span class="about-who fades">{nova.desk.thing(id).map_or("", |it| &*it.name)}</span>
+                                            <span>{match fares {
+                                                Fares::Needs => words::sign(Sign::NeedsYou),
+                                                Fares::Stopped { .. } => words::sign(Sign::Stopped),
+                                                _ if gone.is_some() => words::AWAY,
+                                                _ => nova.desk.sign_of(id).map_or("", words::sign),
+                                            }}</span>
+                                        </p>
+                                    }
+                                    if more > 0 { <p class="about-more">{format!("{more} more")}</p> }
+                                </div> }
                                 <div class="about-facts">
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>

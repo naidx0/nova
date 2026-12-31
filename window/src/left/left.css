@@ -97,9 +97,9 @@
 .stands .idle { width: 7px; height: 7px; margin: 3.5px; color: var(--at-rest); }
 .comes-for { flex: 0 1 auto; min-width: 0; max-width: 75%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--row-state); }
 /* How it stands, in one word and in the colour of its sign, on whichever line has room for it. */
+.comes-for.grows { flex: 1 1 0; max-width: none; text-overflow: clip; }
 .how { flex: none; font: var(--row-second); }
 .how.fades { flex: 0 1 auto; margin-right: 0; }
-.first .how { position: relative; top: var(--half-down); }
 .holds :is(.how, .comes-for) { color: var(--step); }
 .asks :is(.how, .comes-for) { color: var(--ask); }
 .ready :is(.how, .comes-for) { color: var(--good); }
@@ -189,7 +189,7 @@
 .asks-whole.asks-short { -webkit-line-clamp: 1; }
 .wrong .wants { color: var(--stopped); }
 /* Nor has anything beside a word for how it stands. */
-@container sessions (max-width: 255px) { .how ~ :is(.wants, .fades) { display: none; } }
+@container sessions (max-width: 255px) { .how ~ .fades { display: none; } }
 /* For whom it waits is said whole while there is room, and the name of the computer gives way to that. Its sign stays. */
 .works-in:has(.how.fades) .where-it-works { flex: 0 1 auto; margin-right: auto; }
 .works-in:has(.how.fades) .far { flex: 0 1000 auto; min-width: 16px; }
@@ -220,16 +220,35 @@
 
 /* The card beside a session. */
 .abouts { position: absolute; z-index: 3; top: 0; pointer-events: none; }
-.about { position: absolute; left: 0; width: 100%; padding: 10px 12px; border-radius: 14px; font: var(--interface); animation: appears var(--goes) var(--lands); }
-.about-name { font: var(--about); }
-.about-asked, .about-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.about-asked { color: var(--on-glass); }
-.about-stands { color: var(--words); }
-.about-does { -webkit-line-clamp: 1; color: var(--on-glass); }
-.about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font: var(--second); color: var(--on-glass); }
+.about { position: absolute; left: 0; width: 100%; padding: 11px 13px 12px; border-radius: 14px; font: var(--interface); color: var(--on-glass); animation: appears var(--goes) var(--lands); }
+.about-in { display: flex; flex-direction: column; gap: 8px; }
+.about-name { font: var(--about); color: var(--words); }
+.about :is(.about-asked, .about-asks, .about-does) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.about .about-asked { margin-top: -6px; -webkit-line-clamp: 2; }
+/* How it stands: its sign, the word in the colour of that, and at the end the time. */
+.about-stands { display: flex; align-items: center; gap: 8px; height: 18px; font: var(--row-second); }
+.about-mark { flex: none; width: 14px; height: 14px; }
+.about-mark .ico { width: 14px; height: 14px; }
+.about-mark .idle { width: 7px; height: 7px; margin: 3.5px; }
+.about-word { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.about-time { flex: none; font: var(--second); color: var(--on-glass); }
+.about-stands.asks { color: var(--ask); }
+.about-stands.ready { color: var(--good); }
+.about-stands.wrong { color: var(--stopped); }
+/* A question is there whole. One as long as a page would leave the window. */
+.about .about-asks { font: var(--asked); color: var(--words); -webkit-line-clamp: 12; }
+.about .about-wants { -webkit-line-clamp: 6; }
+.about-does.broke { color: var(--stopped); }
+.about-crew { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.about-crew p { display: flex; align-items: center; gap: 8px; }
+.about-crew p > :first-child { flex: none; }
+.about-crew p > :not(span), .about-crew .ico { width: 14px; height: 14px; }
+.about-who { flex: 1 1 0; min-width: 0; color: var(--words); }
+.about-more { padding-left: 22px; }
+.about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font: var(--second); }
 .about-facts:empty { display: none; }
-.about-facts p { display: flex; gap: 6px; }
-.about-sign { flex: none; display: grid; place-items: center; width: 16px; height: 1lh; }
+.about-facts p { display: flex; gap: 8px; }
+.about-sign { flex: none; display: grid; place-items: center; width: 14px; height: 1lh; }
 .about-says { min-width: 0; overflow-wrap: anywhere; }
 
 /* One column of tiles of 36: the Inbox and Find, Nova, a tile for each session with the letters of its name, and 12 between

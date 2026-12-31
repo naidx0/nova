@@ -527,8 +527,9 @@ impl Desk {
         let of = |most: u8| loose.iter().filter(|(t, s)| rank(t, *s, false) <= most).count();
         let few = FEW.max(of(1) + (of(4) - of(1)).min(AT_WORK));
         let (many, mut n) = (few.max(of(7)), 0);
-        // Who has a place there keeps it, or a row would go because somebody read it. With one that was begun since it is
-        // looked at anew who has one, or the list would only grow.
+        // Who has a place there keeps it, whatever happens to it, or a row would go because somebody read it. Only when another
+        // was begun since, or the person shows less, is it looked at anew who has one: "rows keep their place, a new one on
+        // top" (decided 88), and a list that grows all day is not that.
         let had = &self.groups.shown;
         let last = loose.iter().filter(|(t, _)| had.contains(&t.id)).map(|(t, _)| (t.made, t.id)).max();
         let begun = !hold && loose.iter().take(few).any(|(t, _)| last.is_some_and(|last| (t.made, t.id) > last));

@@ -803,6 +803,16 @@ fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
 }
 
+/// One who helps, and how that goes. `away`: with the computer of the session, so nobody knows whether they still work.
+fn helper(doc: &mut Document, at: NodeId, id: ThingId, fares: Fares, away: bool) -> NodeId {
+    match fares {
+        Fares::Needs => signs::helper(doc, at, Some(id), Far::Waits),
+        Fares::Stopped { .. } => signs::helper(doc, at, Some(id), Far::Stopped),
+        _ if away => signs::helper(doc, at, Some(id), Far::ToCome),
+        _ => signs::named(doc, at, id),
+    }
+}
+
 /// Those who help, one over the edge of the other. They stand still: the one light is that in the name of the session.
 fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) -> NodeId {
     let signs = if all.len() > SIGNS { SIGNS - 1 } else { all.len() };
@@ -810,13 +820,7 @@ fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) ->
     ui!(retain doc, at =>
         <span class="crew digits">
             for (id, fares) in all.iter().copied().take(signs), key = id {
-                <span class="crew-one">{|doc: &mut Document, at| match fares {
-                    Fares::Needs => signs::helper(doc, at, Some(id), Far::Waits),
-                    Fares::Stopped { .. } => signs::helper(doc, at, Some(id), Far::Stopped),
-                    // Nobody knows whether they still work.
-                    _ if away => signs::helper(doc, at, Some(id), Far::ToCome),
-                    _ => signs::named(doc, at, id),
-                }}</span>
+                <span class="crew-one">{|doc: &mut Document, at| helper(doc, at, id, fares, away)}</span>
             }
             if more > 0 { <span class="crew-more">{|doc: &mut Document, at| crate::count::bare(doc, at, &format!("+{more}"))}</span> }
         </span>
@@ -855,8 +859,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             .and_then(|it| nova.desk.thing(it))
             .is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside)
     };
-    // Whoever looks reads it, and does not have to know the signs: "not just an icon". What works has the Comb, which turns, and
-    // what rests has its dot.
+    // With three lines, and with two when nothing better is to be said. With one the sign says it alone (decided 88), and the card
+    // has the word. What works has the Comb, which turns, and what rests has its dot.
     let word = match sign {
         Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Waits if !settled => stands,
         _ => "",
@@ -883,8 +887,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
     let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
     let word = if gone.is_some() && word == words::AWAY { "" } else { word };
-    // What it asks and what went wrong say that themselves.
-    let says = if wants.is_some() && sign != Sign::New { "" } else { word };
+    // What it asks, what went wrong and its last words say that themselves.
+    let says = if wants.is_some() { "" } else { word };
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
@@ -963,7 +967,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             }}
             on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, card::moved)}
             on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| card::out(n, id))}
-            on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::away)}
+            on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::hush)}
             on:focusin={move |doc: &mut Document, ev: &mut Event| if doc.matches(ev.target, ":focus-visible") {
                 let on = by_key.clone();
                 soon(doc, move |n| card::by_key(n, id, on));
@@ -1000,8 +1004,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 else if !settled { <span class="stands"><i:rests class="idle"/></span> }
                 if lines == Lines::Three {
                     <span class="works-in">
-                        <span class="grows fades">{project.unwrap_or_default()}</span>
-                        if !word.is_empty() { <span class="comes-for">{word}</span> }
+                        // For whom it waits has all of the line.
+                        if sign == Sign::Waits && !word.is_empty() { <span class="comes-for grows fades">{word}</span> }
+                        else {
+                            <span class="grows fades">{project.unwrap_or_default()}</span>
+                            if !word.is_empty() { <span class="comes-for">{word}</span> }
+                        }
                     </span>
                 }
                 <span class="first">
@@ -1009,7 +1017,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
-                        if lines == Lines::One && !breathes && !word.is_empty() { <span class="how">{if sign == Sign::Waits { "Waits" } else { word }}</span> }
                         if let Some(it) = lies.as_ref().filter(|_| lines == Lines::One || whole_asks.is_some()) { {|doc: &mut Document, at| unsent::draw(doc, at, it)} }
                         if counts && lines == Lines::One { {|doc: &mut Document, at| crew(doc, at, &helps, gone.is_some())} }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }

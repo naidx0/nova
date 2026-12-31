@@ -15,7 +15,7 @@ use crate::start::Icon;
 use crate::talk::given;
 
 pub struct Unsent {
-    sign: Icon,
+    pub sign: Icon,
     pub says: String,
 }
 
