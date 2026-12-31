@@ -114,6 +114,8 @@ pub struct Inbox {
     letters: Mutex<Option<Vec<(String, DecisionId)>>>,
     /// What waits for the person, as every window of theirs was told last.
     waits: Mutex<Vec<Talk>>,
+    /// Held from working that out until it is said, so that no older list comes after a newer one. Taken before `brain`.
+    saying: Mutex<()>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
     told: Mutex<Option<(u64, HashMap<i64, DecisionId>)>>,
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
@@ -235,6 +237,7 @@ impl Inbox {
             cards: Mutex::default(),
             letters: Mutex::default(),
             waits: Mutex::default(),
+            saying: Mutex::default(),
             told: Mutex::default(),
             closed: Mutex::default(),
             gone: Mutex::default(),
@@ -511,6 +514,7 @@ impl Host {
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
     fn says_waits(self: &Arc<Self>, always: bool) {
+        let _saying = crate::lock(&self.inbox.saying);
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
             let now = Some((turned, letters));
@@ -1183,6 +1187,7 @@ impl Host {
                     _ = host.from_agents().and_then(|()| host.from_services());
                 }
                 host.mailboxes();
+                let saying = crate::lock(&host.inbox.saying);
                 let letters = host.letters_of()?;
                 let (it, waits) = host.inbox.with(|b| {
                     b.wake(now())?;
@@ -1194,6 +1199,8 @@ impl Host {
                     it.letters.sort_unstable();
                     Ok((it, waits))
                 })?;
+                host.say_waits(waits, false);
+                drop(saying);
                 let mut it = it;
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
@@ -1203,7 +1210,6 @@ impl Host {
                         cut_off(&one).clone_into(&mut feed.wrong);
                     }
                 }
-                host.say_waits(waits, false);
                 Ok(GotBrain::Stream(it))
             }
             AskBrain::Talk(id) | AskBrain::Whole(id) => {
