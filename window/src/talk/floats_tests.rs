@@ -376,6 +376,53 @@ fn a_lone_sign_over_novas_box_changes_nothing_of_how_the_talk_goes_out() {
     }
 }
 
+/// A small page that needs the room goes past the words on both sides. Over the box it went out with them, and beside the box it stood
+/// there to the foot of the pane, with a hard step where the one met the other.
+#[test]
+fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
+    let mut wrong = vec![];
+    for (wide, then) in [(1740.0, ""), (1740.0, "\nhold"), (1400.0, "")] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        let page = "```page\\ntitle Rooms\\n<body><div class=three>Here</div>\\n```\\n\\n";
+        let line = "The till takes the order once now.\\n\\n".repeat(20);
+        send(&mut s, format!("say {line}{page}{line}{then}"));
+        s.until("the whole answer", |s| {
+            s.says(".answer").matches("The till").count() == 40 && !s.all(".inlay.goes-wide").is_empty()
+        });
+        s.window.ui.add_sheet(
+            "white",
+            ".inlay.inlay { height: 1600px; background: white; } .inlay > * { visibility: hidden; }",
+        );
+        s.window.ui.add_sheet("bare", BARE);
+        s.run(600.0);
+        let high = s.rect(s.one(".inlay"))[1];
+        s.wheel(".talk-scroll", high);
+        s.over_nothing();
+        s.run(600.0);
+        s.shot(&format!("wide-page-{wide}{}", then.replace('\n', "-")));
+        let [[x, _, w, _], [left, paper, across, _], [_, y, _, h]] =
+            [".inlay", ".box", ".talk"].map(|it| s.rect(s.one(it)));
+        assert!(x + 60.0 < left && x + w - 60.0 > left + across, "it goes past the box on both sides");
+        let (image, from) = (s.image(), paper - 70.0);
+        let page = crate::start::page_ground(nova_desk::Ground::Night);
+        // It is gone 5 under the upper edge of the box. Where half of it is gone, in points from the first.
+        let half = |dots: &[u8]| dots.iter().position(|it| *it < 128).map_or(f32::MAX, |it| it as f32 / 2.0);
+        let over = half(&downwards(&image, left + across / 2.0, from, 72));
+        for (name, at) in
+            [("far left", x + 4.0), ("left", left - 8.0), ("right", left + across + 8.0), ("far right", x + w - 4.0)]
+        {
+            let one = downwards(&image, at, from, (y + h - from) as usize - 1);
+            let below = one[150..].iter().filter(|it| it.abs_diff(page) > 1).count();
+            if one[0] != 255 || !is_soft(&one) || (half(&one) - over).abs() > 3.0 || below > 0 {
+                let (gone, all) = (half(&one), one.len() - 150);
+                wrong.push(format!("{wide}{then:?}, {name}: half gone at {gone}, over the box at {over}; {below} of {all} dots beside the box show it"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// "Just clean fading around that whole top part": in the pane and in Nova's glass, and at the very begin of a talk nothing is
 /// out of sight, so nothing fades.
 #[test]
