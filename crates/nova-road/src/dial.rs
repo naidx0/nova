@@ -43,7 +43,7 @@ pub(crate) fn parse(link: &str, digits: &str) -> io::Result<(EndpointId, Handle)
     Ok((host.parse().map_err(refused)?, u128::from_str_radix(id, 16).map_err(refused)?.to_be_bytes()))
 }
 
-pub(crate) fn limits() -> QuicTransportConfigBuilder {
+pub fn limits() -> QuicTransportConfigBuilder {
     // Without `ack_frequency_config`: with it the line fails once the other end has given up its last path (noq#807).
     QuicTransportConfig::builder()
         .max_concurrent_bidi_streams(8u32.into())

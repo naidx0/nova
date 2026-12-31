@@ -239,6 +239,12 @@ impl Net {
         self.state().damage = Some((source, packets));
     }
 
+    #[cfg(test)]
+    pub fn weather(&self, delay: u64, loss: u64) {
+        let mut state = self.state();
+        (state.day.delay, state.day.loss) = (delay, loss);
+    }
+
     /// One of the two is so busy that nothing of it runs for this long. What is on its way comes after that, late and whole.
     #[cfg(test)]
     pub fn hold(&self, time: Duration) {

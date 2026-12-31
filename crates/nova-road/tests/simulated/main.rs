@@ -5,6 +5,8 @@
 mod awake;
 mod company;
 mod devices;
+#[cfg(test)]
+mod endings;
 mod net;
 mod play;
 mod window;
