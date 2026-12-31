@@ -93,6 +93,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           icacls "$env:LOCALAPPDATA\ms-playwright" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: a hang that is planted
+        run: |
+          sudo tee /usr/local/sbin/apt-get > /dev/null <<'X'
+          #!/bin/bash
+          if [ "$1" = update ]; then echo >> /tmp/asked; n=$(wc -l < /tmp/asked); case " 1 2 3 " in *" $n "*) echo "planted: try $n stands still"; trap '' TERM; sleep 100000;; esac; fi
+          exec /usr/bin/apt-get "$@"
+          X
+          sudo chmod 755 /usr/local/sbin/apt-get; sudo sh -c 'command -v apt-get'
       # What draws the window without a graphics card, and letters of the system for what Nova's own have not.
       # It takes a quarter of a minute. Once its list of packages stood still for an hour, so each try has an end of its own,
       # a hard one: at a mild one the shell goes and what it began stays, with the lock that the next try needs.
