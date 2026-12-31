@@ -285,3 +285,60 @@ async fn a_stop_right_before_the_end_of_the_engine_holds() {
     w.wait(1_000).await;
     assert_eq!((times_told(folder.path(), GOES_ON), w.busy(thing)), (0, false));
 }
+
+/// Both have an answer: it goes on once, with both, and each yes is one for its own step.
+#[tokio::test]
+async fn it_goes_on_with_the_answers_to_all_of_its_questions_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt", "send letters/two.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    w.ok(Act::Answer { ask: w.asks(thing)[1].id, answer: Answer::Allow }).await;
+    w.wait(300).await;
+    assert!(programs.none() && w.things[&thing].mark == Mark::Asks, "one of them is still open");
+    w.ok(Act::Answer { ask: w.asks(thing)[0].id, answer: Answer::Deny }).await;
+    let mut p = programs.next().await;
+    let (key, text) = begins(&mut p).await;
+    let parts =
+        [GOES_ON, "send letters/two.txt\nMy answer: Yes, do it.", "send letters/one.txt\nMy answer: No, do not do it."];
+    assert_eq!(parts.map(|it| text.matches(it).count()), [1; 3], "{text}");
+    p.tell(may("7", all[1])).await;
+    p.tell(may("8", all[0])).await;
+    w.until("the one it was refused", |w| w.asks(thing).len() == 3).await;
+    w.wait(300).await;
+    assert_eq!(w.asks(thing).len(), 3, "a yes was given for the other one");
+    p.end(key, Why::Done).await;
+    let (_, text) = begins(&mut p).await;
+    assert!(text.contains("and then the roof"), "{text}");
+}
+
+/// After a night whoever waited for a helper is not set going by its end either. It hears that with what the person says next.
+#[tokio::test]
+async fn after_a_night_nobody_is_set_going_by_a_helper_that_was_cut_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let thing = w.thread().await;
+    let start = serde_json::json!({"words": "say Counting\nwait", "name": "Helper"});
+    w.say(thing, &format!("tool start {start}\nsay Begun")).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing) && it.name == "Helper")).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    w.until("its words", |w| w.words(helper) == ["Counting"]).await;
+    w.until("the session rests", |w| w.ends(thing).len() == 1 && w.words(thing).contains(&"Begun")).await;
+    host.kill();
+    let then = std::time::SystemTime::now() - Duration::from_secs(9 * 60 * 60);
+    let alive = std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+    alive.set_modified(then).unwrap();
+    host.start_again();
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.look_at(helper).await;
+    w.until("its end", |w| !w.ends(helper).is_empty()).await;
+    w.wait(1_500).await;
+    assert_eq!((w.ends(thing).len(), w.busy(thing), w.busy(helper)), (1, false, false));
+    w.say(thing, "say Morning").await;
+    w.until("it hears of its helper", |_| {
+        told(folder.path()).iter().any(|it| it.contains("was cut off in the middle"))
+    })
+    .await;
+}

@@ -1048,10 +1048,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_command_that_begins_while_the_watch_looks_is_not_left_behind() {
+        let starts = "set -m; while :; do sleep 60 & echo $! >> \"$0\"; sleep 0.002; done";
+        begins_while_the_watch_looks(starts).await;
+        // The same from a script that it started, and it only waits for that.
+        begins_while_the_watch_looks(&format!("set -m; ({starts}) & wait")).await;
+    }
+
+    #[cfg(unix)]
+    async fn begins_while_the_watch_looks(starts: &str) {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("ids");
         let mut it = Command::new("/bin/bash");
-        it.args(["-c", "set -m; while :; do sleep 60 & echo $! >> \"$0\"; sleep 0.002; done"]).arg(&file);
+        it.args(["-c", starts]).arg(&file);
         it.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut program = it.spawn().unwrap();
         let here = watched(&program, None).unwrap();
