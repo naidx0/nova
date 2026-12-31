@@ -1,8 +1,11 @@
 //! Several sign-ins of the person at one agent: which there are, what is left of each, and which one is in use. The computer
 //! that they are on decides; what was pressed shows at once.
 
-use crate::{Asked, Desk, Need, usage::Plan, words};
-use nova_model::{Account, Accounts, Act, ActId, DoAccount, Get, Mark, Ms, Stage, ThingId, account_key, of_account};
+use crate::{Asked, Desk, Need, models, usage::Plan, words};
+use nova_model::{
+    Account, Accounts, Act, ActId, AgentInfo, DoAccount, Get, Kind, Mark, Ms, Pick, Stage, Thing, ThingId, account_key,
+    health::Span, of_account,
+};
 
 /// One of them, as it stands in the glass.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +15,15 @@ pub struct Row {
     pub uses: bool,
     /// What it is called and what is used of it, or that nobody is signed in.
     pub about: String,
+}
+
+/// Another agent that can go on where a plan is used up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Other {
+    pub pick: Pick,
+    pub name: String,
+    /// Of a hundred. Nothing: nobody said it.
+    pub left: Option<u8>,
 }
 
 impl Desk {
@@ -72,6 +84,60 @@ impl Desk {
         let (h, agent) = (self.host_of(thing.0)?, self.pick_of(thing)?.agent);
         self.accounts(h, &agent).filter(|it| it.several())?;
         Some((h, agent))
+    }
+
+    /// The other agents that can go on with this session while its plan is used up: signed in where it works, with something left
+    /// for the model that each would take, and allowed to work here as this one is. Never one that the person is not asked
+    /// about: a helper within its program, or somebody else's session.
+    pub fn others_at(&self, thing: ThingId) -> Vec<Other> {
+        let is = |it: &&Thing| it.limit.is_some() && it.is_thread() && !it.inside && !self.is_guest(thing);
+        let (Some(it), Some(h)) = (self.thing(thing).filter(is), self.models_on(thing)) else { return vec![] };
+        let own = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
+        let own = it.at_it.as_ref().or(own).cloned().or_else(|| self.pick_for_new(self.host_for(thing)));
+        let Some(own) = own.map(|it| of_account(&it.agent).0.to_owned()) else { return vec![] };
+        let all = self.agents_for(thing).iter();
+        let mut all = all.filter(|it| it.name != own && self.takes_over(thing, it)).peekable();
+        // The list asks this of each session that stands at a limit, and most have nobody else.
+        let lately = if all.peek().is_some() { self.used_lately(h) } else { vec![] };
+        let one = |it: &AgentInfo| {
+            let (pick, left) = self.has_left(h, it, &lately)?;
+            Some(Other { pick, name: it.label.clone(), left })
+        };
+        all.filter_map(one).collect()
+    }
+
+    fn takes_over(&self, thing: ThingId, it: &AgentInfo) -> bool {
+        // In a room with others only those work that keep to its folder and tell nothing of the person.
+        let shared = self.company(thing).is_some();
+        it.version.is_some()
+            && it.signed_in == Some(true)
+            && self.rests(thing, &it.name).is_none()
+            && (!shared || it.can.rooms)
+    }
+
+    /// The model that this one would take, as the person used it last there, and how much of its plan is left, where somebody
+    /// said so. With nothing left for that one it is the next. Nothing: for none of them.
+    fn has_left(&self, h: usize, it: &AgentInfo, lately: &[Pick]) -> Option<(Pick, Option<u8>)> {
+        let used =
+            lately.iter().filter(|pick| pick.agent == it.name && models::offered(std::slice::from_ref(it), pick));
+        let first = models::starting_with(it, models::start_models(it, self.now).next());
+        used.chain([&first])
+            .map(|pick| (pick, self.left_of_plan(h, it, pick)))
+            .find(|(_, left)| *left != Some(0))
+            .map(|(pick, left)| (pick.clone(), left))
+    }
+
+    /// So many of a hundred are left of the stretch that is the nearest to its end, of those that count this model.
+    fn left_of_plan(&self, h: usize, it: &AgentInfo, pick: &Pick) -> Option<u8> {
+        let id = pick.model.as_deref().unwrap_or_default();
+        // Its short name can be one that says nothing.
+        let is = it.models.iter().find(|it| it.id == id).and_then(|it| it.is.as_deref()).unwrap_or(id);
+        let used = self.hosts[h].plans.iter().find(|used| used.agent == self.in_use(h, &it.name))?;
+        // OMP has no plan of its own, only those of the makers that it is signed in with.
+        let whose = nova_model::plan_of(id).map(nova_model::service);
+        let theirs = used.others.iter().filter(|it| whose.as_ref() == Some(&it.of)).flat_map(|it| &it.spans);
+        let counts = |it: &&Span| it.until.is_none_or(|until| until > self.now) && (it.counts(id) || it.counts(is));
+        used.spans.iter().chain(theirs).filter(counts).map(|it| 100 - it.percent.min(100)).min()
     }
 
     /// A message waits here until the plan of its agent opens again, and goes by itself then: when that is, and how far the
