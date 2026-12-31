@@ -824,7 +824,7 @@ pub fn starts(doc: &mut Document, at: NodeId, id: ThingId, it: &Helper, place: &
     let cost = it.starts.filter(|it| !it.is_empty());
     let label = marks::listed(&[&format!("{START_NOW}: {}", it.does), cost.unwrap_or_default()]);
     ui!(retain doc, at =>
-        <div class="helper-starts">
+        <div class="helper-starts" class:starts-in-list={place != "own"}>
             if let Some(cost) = cost { <span class="starts-cost">{cost}</span> }
             <button class="act" data-does="start-now" title="It begins before all others and does not wait for room." aria-label={label} on:click={press(move |n| n.act(|d| d.start_now(id)))}>{START_NOW}</button>
             if let Some(way) = &it.elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, true, place, &it.does)} }

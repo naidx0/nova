@@ -829,9 +829,9 @@
 .who-helps .helper-starts [data-does="elsewhere"] > span { display: none; }
 .who-helps .helper-starts [data-does="elsewhere"] .ico { display: block; }
 @container pane (max-width: 760px) {
-  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] { padding: 0 6px; }
-  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] > span { display: none; }
-  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] .ico { display: block; }
+  .starts-in-list [data-does="elsewhere"] { padding: 0 6px; }
+  .starts-in-list [data-does="elsewhere"] > span { display: none; }
+  .starts-in-list [data-does="elsewhere"] .ico { display: block; }
 }
 .starts-cost { margin-right: 2px; font: var(--second); color: var(--words3); white-space: nowrap; }
 .helps > .helper-starts { position: absolute; top: 0; right: 0; height: 32px; margin-right: 36px; opacity: 0; pointer-events: none; }

@@ -235,7 +235,7 @@ impl Page {
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| state(n, of).held = None)}>
                         if all.is_empty() { <p class="helpers-none">"Nobody helps here yet"</p> }
                         if let Some(place) = &place { <p class="helpers-where fades">{place}</p> }
-                        for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}if one.it.starts.is_some() { {|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")} }</div> }
+                        for one in all.iter(), key = one.to.0 { <div class="helpers-row" data-of={one.to.to_string()} memo={one.clone()}>{|doc: &mut Document, at| line(doc, at, of, one)}if one.it.starts.is_some() { <div class="helpers-starts">{|doc: &mut Document, at| crew::starts(doc, at, one.to, &one.it, "page")}</div> }</div> }
                         if stops.len() > 1 { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
                     </div>
                 </div>
