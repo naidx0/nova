@@ -301,6 +301,8 @@ pub enum Down {
     Again {
         page: ThingId,
     },
+    /// Another computer of the person wants the passwords that are saved here. Only to the windows of this computer.
+    Passwords(crate::passwords::PasswordsAsk),
     /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
     ShowLent {
         id: Uuid,
@@ -608,6 +610,9 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Saved passwords of another computer of the person, and the answer to who asks for those of this one. Only for a
+    /// window of this computer.
+    Passwords(crate::passwords::AskPasswords),
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
@@ -721,6 +726,7 @@ pub enum Got {
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
     Carry(crate::carry::GotCarry),
+    Passwords(crate::passwords::GotPasswords),
     ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
@@ -967,6 +973,9 @@ pub struct AgentInfo {
     /// All else here is of the one that is in use. Nothing: it can have only one sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::Accounts>,
+    /// Who goes on by itself each time its plan is used up, as the person chose it. Nothing: nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Pick>,
     /// Since when it has the version that it has, where Nova saw it change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renewed: Option<Ms>,

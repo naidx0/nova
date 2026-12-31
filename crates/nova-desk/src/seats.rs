@@ -40,6 +40,8 @@ pub struct Seat {
     pub at: usize,
     /// It is the one in use of several accounts, and there this can be changed.
     pub switches: Option<(usize, String)>,
+    /// It is another one of several accounts, and one press lets the next message go to it: where, and which one.
+    pub takes: Option<(usize, Account)>,
 }
 
 /// One press, and somebody more can answer.
@@ -180,6 +182,7 @@ impl Desk {
             asks: it.hosts.iter().any(|h| self.asks_plans(*h)),
             at: here(self).filter(|h| it.hosts.contains(h)).unwrap_or(it.hosts[0]),
             switches: self.switches(&it.hosts, &it.key),
+            takes: self.can_use(&it.hosts, &it.key),
             agent: it.agent,
             key: it.key,
             name: it.name,

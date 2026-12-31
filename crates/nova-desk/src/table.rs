@@ -117,6 +117,19 @@ pub enum MadeBy {
     Newest,
 }
 
+/// As what one sees that which Nova knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAs {
+    Words,
+    /// How often sessions were given it.
+    Use,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Picture,
+}
+
 /// How the person made it. Nothing is as wide as it comes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
