@@ -504,6 +504,268 @@ fn what_cannot_be_read_stands_there_as_it_was_written() {
     assert_eq!(s.each(".part-number > b").last().map(String::as_str), Some("€14"));
 }
 
+/// Digits on the way to a number say one thing in the field and are another one everywhere else. The press that settles it shows
+/// that, and sends nothing.
+#[test]
+fn a_press_that_changes_the_number_shows_it_first() {
+    let mut s = asked(PARTY);
+    for by_key in [false, true] {
+        for (typed, is) in [("3", "10"), ("many", "36"), ("36.4", "36"), ("900", "60")] {
+            field(&mut s, 0);
+            s.instead("36");
+            s.instead(typed);
+            s.frame();
+            assert_eq!(s.window.ui.input_value(s.all(FIELD)[0]), typed);
+            if by_key {
+                s.key(Key::Enter, Modifiers { primary: true, ..PLAIN });
+            } else {
+                s.press(SEND);
+            }
+            s.run(400.0);
+            assert_eq!(told(&s).len(), 1, "{typed}: nobody saw {is} there");
+            assert_eq!(s.window.ui.input_value(s.all(FIELD)[0]), is, "{typed}");
+        }
+        s.press(BACK);
+        s.run(100.0);
+    }
+    // Now it is in sight, and the next press sends it.
+    field(&mut s, 0);
+    s.instead("36");
+    s.instead("3");
+    s.press(SEND);
+    s.run(100.0);
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 2);
+    assert!(told(&s)[1].contains("Guests | 10 | changed"), "{}", told(&s)[1]);
+    // What stands there as it is goes with the first press, also with its sign.
+    s.until("it was heard", |s| s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    field(&mut s, 1);
+    s.instead("€50");
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 3);
+}
+
+/// What is typed has no more digits than what is shown, so each sum is one that a person can add up.
+#[test]
+fn what_is_typed_is_reckoned_as_it_is_shown() {
+    let mut s = asked(PARTY);
+    field(&mut s, 1);
+    s.instead("42.40");
+    s.key(Key::Enter, PLAIN);
+    s.run(100.0);
+    assert_eq!(stands(&s), "24 42 / €2,010 / €1,008 €432 €320 €250 / 24 / €2,010 €84");
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 2);
+    assert!(told(&s)[1].ends_with("Food, a head | €42 | changed\nTogether | €2,010 | follows"), "{}", told(&s)[1]);
+}
+
+/// These are all that stand in the talk, each the same one as before.
+fn stand(s: &mut Screen, rev: u64, all: &[(nova_model::ItemId, Body)]) {
+    let thing = thing(s);
+    let items = all.iter().zip(1..).map(|((id, body), n)| {
+        let (id, body) = (*id, body.clone());
+        nova_model::Item { id, thing, n, rev, at: n as i64, run: None, stands: None, body }
+    });
+    let down = nova_model::Down::Items { thing, rev, items: items.collect(), older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.run(100.0);
+}
+
+/// Its last line gives a link its place, and with that all of it is drawn once more.
+const LINKED: &str = "\nAll of it is in [the plan][1].\n\n[1]: https://example.com/plan\n";
+
+/// While one types the answer goes on and is drawn once more: the next digit still belongs to the number. In the box the first
+/// Enter would send it.
+#[test]
+fn the_keyboard_stays_at_the_number_while_more_comes() {
+    let mut s = answer("Good");
+    let id = nova_model::ItemId::new();
+    let words = |text: String, done| [(id, Body::Words { text, done })];
+    stand(&mut s, 60, &words(format!("{PARTY}\nThat is"), false));
+    field(&mut s, 0);
+    s.instead("3");
+    let was = s.all(FIELD)[0];
+    stand(&mut s, 61, &words(format!("{PARTY}{LINKED}"), true));
+    assert_ne!(s.all(FIELD)[0], was, "it was drawn once more");
+    s.types("0");
+    s.frame();
+    assert_eq!(stands(&s), WITH_30);
+    assert_eq!(s.window.ui.focused(), Some(s.all(FIELD)[0]));
+    assert_eq!(s.window.nova.desk.paper(thing(&s)).text, "");
+    // It is still what one began there, and Escape gives that back.
+    s.key(Key::Escape, PLAIN);
+    s.frame();
+    assert_eq!(stands(&s), BEGINS);
+}
+
+/// The hand has a number when it is drawn once more. That pull ends, and none goes on when no button is down.
+#[test]
+fn a_pull_ends_when_its_button_is_up() {
+    use stencil_ui::{InputEvent, Pointer};
+    let mut s = answer("Good");
+    let id = nova_model::ItemId::new();
+    let words = |text: String, done| [(id, Body::Words { text, done })];
+    stand(&mut s, 60, &words(format!("{PARTY}\nThat is"), false));
+    let chip = |s: &mut Screen| {
+        let it = s.one(".sum-chip");
+        let [x, y, w, h] = s.rect(it);
+        (x + w / 2.0, y + h / 2.0)
+    };
+    let (pointer, button, mods) = (Pointer::default(), PointerButton::Primary, PLAIN);
+    let (x, y) = chip(&mut s);
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    s.does(InputEvent::PointerMove { x: x + 48.0, y, pointer, mods });
+    s.frame();
+    let pulled = stands(&s);
+    assert!(pulled.starts_with("34 45 /"), "{pulled}");
+    stand(&mut s, 61, &words(format!("{PARTY}{LINKED}"), true));
+    s.does(InputEvent::PointerUp { x: x + 48.0, y: 4.0, button, pointer, mods });
+    s.frame();
+    // No button is down any more, and one only goes over it.
+    let (x, y) = chip(&mut s);
+    for by in [-6.0, 0.0, 6.0] {
+        s.does(InputEvent::PointerMove { x: x + by, y, pointer, mods });
+        s.frame();
+    }
+    assert_eq!(stands(&s), pulled);
+    // It is written down as what one lets go is: another window has it.
+    s.run(300.0);
+    let item = s.window.nova.desk.in_cards(thing(&s), id).map(|it| it.1.to_owned()).collect::<Vec<_>>();
+    assert_eq!(item, [r#"{"numbers":[[0,34.0]]}"#]);
+}
+
+/// Two are in one talk. What one of them pulled and has not sent lies over what the other one sends, and only that.
+#[test]
+fn what_another_one_sends_leaves_what_i_pulled() {
+    let mut s = asked(PARTY);
+    let talk = thing(&s);
+    let mut b = s.beside();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    b.until("the answer", |s| s.all(".sum-foot").len() == 1);
+    b.run(400.0);
+    // One has the field of it, and the other one is done there.
+    for (n, (mine, theirs, both)) in [("50", "36", "36 50"), ("55", "40", "40 55")].into_iter().enumerate() {
+        field(&mut s, 1);
+        s.instead(mine);
+        if n == 1 {
+            s.key(Key::Enter, PLAIN);
+            s.key(Key::Escape, PLAIN);
+            s.key(Key::Escape, PLAIN);
+            field(&mut s, 1);
+            s.instead(mine);
+            s.key(Key::Enter, PLAIN);
+            s.window.nova.focus_box();
+        }
+        s.run(100.0);
+        field(&mut b, 0);
+        b.instead(theirs);
+        b.run(100.0);
+        b.press(SEND);
+        s.until("the other one said it", |s| told(s).len() == 2 + 2 * n && s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        assert!(stands(&s).starts_with(both), "{both}: {}", stands(&s));
+        s.press(SEND);
+        s.until("both are said", |s| told(s).len() == 3 + 2 * n && s.window.nova.desk.running().is_empty());
+        let all = told(&s);
+        let [guests, seat] = [0, 1].map(|n| both.split(' ').nth(n).unwrap());
+        assert!(
+            all[2 + 2 * n].contains(&format!("Guests | {guests} | changed\nFood, a head | €{seat} | changed")),
+            "{all:?}"
+        );
+        b.until("it is here too", |b| told(b).len() == 3 + 2 * n && b.window.nova.desk.running().is_empty());
+        b.run(600.0);
+        assert!(stands(&b).starts_with(both), "{both}: {}", stands(&b));
+    }
+}
+
+/// One sent the numbers while the answer still came, and it goes on with one more that can be changed.
+#[test]
+fn what_was_sent_early_stays_when_more_comes() {
+    let mut s = answer("Good");
+    let said = Body::Said(nova_model::Said {
+        by: nova_model::Who::Me,
+        text: THIRTY.into(),
+        files: vec![],
+        pick: None,
+        sent: nova_model::Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    let text = format!("{PARTY}\n```numbers\nNights | 1 to 5, *2\nAll nights | Nights * Together\n```\n");
+    let ids = [nova_model::ItemId::new(), nova_model::ItemId::new()];
+    stand(&mut s, 60, &[(ids[0], Body::Words { text, done: true }), (ids[1], said)]);
+    assert!(stands(&s).starts_with("30 45 2 / €2,460 €4,920 /"), "{}", stands(&s));
+}
+
+/// The same is asked once more, with the same title and names. What is sent there is nothing of the answer above.
+#[test]
+fn an_older_answer_with_the_same_names_stays_as_it_is() {
+    let mut s = asked(PARTY);
+    s.say(&format!("say {}", PARTY.replace('\n', "\\n")));
+    s.until("it answers again", |s| s.all(FIELD).len() == 4 && s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    field(&mut s, 2);
+    s.instead("30");
+    s.run(100.0);
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 3 && s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    let mut fields = vec![];
+    for _ in 0..4 {
+        fields = s.all(FIELD).into_iter().map(|it| s.window.ui.input_value(it).to_owned()).collect();
+        s.wheel(".talk-scroll", -300.0);
+        s.run(200.0);
+        if fields.len() == 4 {
+            break;
+        }
+    }
+    assert_eq!(fields, ["24", "45", "30", "45"]);
+}
+
+/// The numbers of an answer above are read once, and not again for each word that comes below.
+#[test]
+fn what_streams_below_does_not_read_it_again() {
+    let mut s = asked(PARTY);
+    field(&mut s, 0);
+    s.instead("30");
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 2 && s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    let talk = thing(&s);
+    let of = |n: usize| {
+        let row = s.window.nova.desk.row(talk, n).unwrap();
+        (row.id.item, matches!(row.is, Is::Words { .. }))
+    };
+    let answer = (0..s.window.nova.desk.rows(talk)).map(of).find(|it| it.1).unwrap().0;
+    let (words, said) = (Body::Words { text: PARTY.into(), done: true }, THIRTY);
+    let said = Body::Said(nova_model::Said {
+        by: nova_model::Who::Me,
+        text: said.into(),
+        files: vec![],
+        pick: None,
+        sent: nova_model::Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    let (said, more) = ((nova_model::ItemId::new(), said), nova_model::ItemId::new());
+    stand(&mut s, 5_000, &[(answer, words.clone()), said.clone()]);
+    super::sums::READ.set(0);
+    for n in 0..20 {
+        let text = "One more word. ".repeat(n + 1);
+        stand(
+            &mut s,
+            5_001 + n as u64,
+            &[(answer, words.clone()), said.clone(), (more, Body::Words { text, done: false })],
+        );
+    }
+    assert!(stands(&s).starts_with("30 45"), "{}", stands(&s));
+    assert!(super::sums::READ.get() < 3, "it was read {} times", super::sums::READ.get());
+}
+
 /// The first one stands with the next picture, fifty hold up none, and one that nobody touches costs nothing.
 #[test]
 fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
@@ -551,6 +813,7 @@ fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
     let [middle, worst] = [50, 99].map(|n| [all[0][n], all[1][n]]);
     println!("fixed and free: the jump {jumps:?}, a picture while scrolling, middle {middle:?} and worst {worst:?}");
     assert!(worst[1].as_millis() < 50, "{worst:?}");
+    assert!(jumps[1].as_millis() < 50, "{jumps:?}");
     assert!(jumps[1] < jumps[0] * 3, "as quick as before there were others: {jumps:?}");
     assert!(middle[1] < middle[0] * 2, "{middle:?}");
 }

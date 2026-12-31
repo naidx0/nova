@@ -110,6 +110,24 @@ fn what_is_taken_goes_with_the_numbers_that_are_changed() {
     assert!(s.all("[data-does=send-numbers]").is_empty(), "nothing is left to send");
 }
 
+/// The field says 3 while everything else says €500, and the number is €450 with the press. One sees that first.
+#[test]
+fn a_card_is_not_taken_with_a_number_that_nobody_saw() {
+    let mut s = asked(MONEY);
+    pulls_down_to(&mut s, "500");
+    s.window.ui.focus(s.one(".sum-chip input"));
+    s.frame();
+    s.instead("3");
+    s.press_with(s.all(TAKE)[1], PointerButton::Primary);
+    s.run(400.0);
+    assert_eq!(told(&s).len(), 1, "nothing is said yet");
+    assert!(s.all(".pick-card.on").is_empty());
+    assert_eq!(s.window.ui.input_value(s.one(".sum-chip input")), "450");
+    s.press_with(s.all(TAKE)[1], PointerButton::Primary);
+    s.until("it was said", |s| told(s).len() == 2);
+    assert!(told(&s)[1].contains("Repairs | €450 | changed"), "{}", told(&s)[1]);
+}
+
 /// Who sends the numbers alone has taken nothing yet.
 #[test]
 fn numbers_that_are_sent_leave_the_choice_open() {

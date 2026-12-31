@@ -113,6 +113,10 @@ struct Held {
     came: Option<CameBack>,
 }
 
+/// How often a whole answer was read to find what was sent from it.
+#[cfg(test)]
+thread_local! { pub static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// What became of the numbers of one answer.
 pub struct Heard {
     back: Option<Back>,
@@ -142,6 +146,8 @@ impl Heard {
         };
         let all: Vec<_> = nova.desk.below(thing, id.item).filter_map(told).collect();
         // Most of what a person says is none of this, and then nobody has to read the numbers here.
+        #[cfg(test)]
+        READ.set(READ.get() + usize::from(!all.is_empty()));
         let sums = (!all.is_empty()).then(|| Sums::of(text));
         let back = sums.and_then(|sums| all.into_iter().rev().find(|it| sums.hears(it).is_some()));
         let mut held = nova.desk.in_cards(thing, id.item);
