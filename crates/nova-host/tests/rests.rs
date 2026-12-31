@@ -310,3 +310,28 @@ async fn github_is_asked_once_for_the_cards_and_the_inbox_and_seldom_when_nobody
     println!("{signed_in} times signed in, and {signed_out} signed out");
     assert!(signed_in <= 41 && signed_out <= 7, "{signed_in} times signed in, and {signed_out} signed out");
 }
+
+/// Git itself writes a file for each of its processes.
+#[tokio::test]
+async fn an_hour_in_a_project_starts_no_git() {
+    let mut it = Rest::new().await;
+    let calls = tempfile::tempdir().unwrap();
+    // Safety: each test has a program of its own, and nothing else in it asks for this name.
+    unsafe { std::env::set_var("GIT_TRACE2_EVENT", calls.path()) };
+    // Ten sessions have worked here.
+    for n in 0..10 {
+        let session = if n == 0 { it.session } else { ThingId::new() };
+        if n > 0 {
+            let kind = Kind::Thread { pick: Some(pick("fine")) };
+            it.w.ok(Act::Make { id: session, workspace: it.space, kind, name: None }).await;
+            it.w.look_at(session).await;
+        }
+        it.w.say(session, &format!("edit {n}.txt one\nsay Done")).await;
+        it.w.ended(session, 1).await;
+    }
+    let all = || std::fs::read_dir(calls.path()).unwrap().count();
+    let was = all();
+    assert!(was > 0, "the turn itself asked git");
+    it.hour().await;
+    assert_eq!(all() - was, 0);
+}

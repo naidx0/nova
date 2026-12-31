@@ -1,6 +1,9 @@
 //! How often git is started for one turn. On Windows each start costs a person up to a tenth of a second.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../examples/starts.rs"]
+#[allow(dead_code)]
+mod starts;
 mod world;
 
 use nova_changes::{Shelf, Tools, find};
@@ -107,4 +110,54 @@ fn a_look_asks_git_no_more_often_when_there_are_more_pictures() {
         asked
     };
     assert_eq!(look(2), look(40), "for 2 and for 40 new pictures");
+}
+
+/// An agent that wrote 20 files had started git 46 times, and one look at what goes out 19 times. On Windows each start is about 50 ms,
+/// and a scanner for viruses looks at each.
+#[test]
+fn a_turn_and_a_look_start_git_a_few_times_wherever_the_project_lies() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let calls = tempfile::tempdir().unwrap();
+    let count = |f: &mut dyn FnMut()| count(calls.path(), f);
+    let mut all = String::new();
+    for which in starts::PLACES {
+        let room = tempfile::tempdir().unwrap();
+        let root = starts::place(room.path(), which);
+        let shelf = Shelf::new(room.path().join("nova"), || Some(Tools { git: find("git").unwrap(), gh: None }));
+        let book = shelf.book(&root).unwrap();
+        book.look_ahead();
+        let thing = ThingId::new();
+        let turn = |says: bool, files: std::ops::Range<usize>, text: &str| {
+            let run = RunId::new();
+            count(&mut || {
+                book.begins(thing, run).unwrap();
+                for n in files.clone() {
+                    let path = format!("src/{}/{n}.txt", n % 20);
+                    starts::write(&root, &path, text);
+                    if says {
+                        book.step(run, None, Some(&root.join(path)), "").unwrap();
+                    }
+                }
+                book.ends(run).unwrap();
+            })
+        };
+        let look = |span: Span| count(&mut || drop(book.look(thing, span, "").unwrap()));
+        turn(true, 1..2, "first");
+        let mut is = |what: &str, most: usize, starts: usize| {
+            if starts > most {
+                all += &format!("{which}, {what}: {starts} and not {most}\n");
+            }
+        };
+        is("nothing changes", 2, turn(true, 0..0, ""));
+        is("1 file", 5, turn(true, 40..41, "one"));
+        is("1 new file", 5, turn(true, 900..901, "new"));
+        is("20 files", 5, turn(true, 60..80, "twenty"));
+        is("20 files of a command", 5, turn(false, 100..120, "command"));
+        is("the first look", 8, look(Span::Folder));
+        is("another look", 2, look(Span::Folder));
+        starts::write(&root, "src/2/2.txt", "once more");
+        is("a look after a change", 6, look(Span::Folder));
+        is("a look at the last turn", 6, look(Span::Last));
+    }
+    assert!(all.is_empty(), "\n{all}");
 }
