@@ -584,6 +584,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         ),
         // It says five times a second that it runs.
         "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        "/shows" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
+        "/late.svg" => {
+            std::thread::sleep(Duration::from_millis(500));
+            ("Content-Type: image/svg+xml\r\nCache-Control: no-store\r\n".into(), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100'/></svg>".into())
+        }
         "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),

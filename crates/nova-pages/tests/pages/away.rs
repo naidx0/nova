@@ -125,6 +125,22 @@ fn what_one_saw_of_it_last_is_what_was_there() {
     assert!(near(16, 255) && near(8, 0) && near(0, 255), "{colour:06x}");
 }
 
+/// One would see its pictures come in one by one where all of them stood a moment ago.
+#[cfg_attr(windows, test)]
+fn what_one_saw_stands_until_the_pictures_in_sight_are_there() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = shown(&w, "/shows");
+    three(&w);
+    goes(&w, page, "a page with a picture");
+    w.clear();
+    w.does(page, "");
+    w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
+    let news = w.news.borrow();
+    let at = |what: News| news.iter().position(|(id, n)| *id == page && *n == what);
+    assert!(at(News::Title("it came".into())).is_some_and(|came| Some(came) < at(News::Drawn)), "{news:?}");
+}
+
 /// Nova's word that it sleeps is one thing. The site hears whether that is so.
 #[cfg(windows)]
 #[test]
@@ -299,6 +315,10 @@ pub const ALL: &[(&str, fn())] = &[
         a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back,
     ),
     ("what_one_saw_of_it_last_is_as_large_as_it_was", what_one_saw_of_it_last_is_as_large_as_it_was),
+    (
+        "what_one_saw_stands_until_the_pictures_in_sight_are_there",
+        what_one_saw_stands_until_the_pictures_in_sight_are_there,
+    ),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
     (
