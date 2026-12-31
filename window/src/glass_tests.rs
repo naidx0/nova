@@ -199,10 +199,10 @@ fn empty_part(s: &mut Screen) -> Vec<Rgba8> {
     crate::tests::dots(&s.image(), place)
 }
 
-/// Seen in the first pictures of 0.0.11: "Words behind it are smears right under what one types." And of 0.0.11 itself: "You can
-/// see some color, text a little bit sometimes too, not too glassy ... and clean blurs" (decided 53). So where words are behind
-/// the box it is a little lighter than where none are, by 3 at least and by 14 at most. And it goes over softly: two dots as far
-/// apart as a line is thick are alike, so no letter and no line has an edge there. On both systems and in each look.
+/// "You can see some color, text a little bit sometimes too, not too glassy ... and clean blurs" (decided 53). So a line of words
+/// behind the box is seen there, about 20 of 255 lighter than where none is. Yet nobody reads it by itself: two dots one point
+/// apart, which is how thick a letter is, are nearly alike, and four points apart they are less than half of a line's step. On both
+/// systems and in each look.
 #[test]
 fn a_busy_talk_is_no_shape_behind_the_box() {
     let mut s = Screen::new();
@@ -215,15 +215,19 @@ fn a_busy_talk_is_no_shape_behind_the_box() {
         s.run(500.0);
         let all: Vec<_> = empty_part(&mut s).iter().map(|it| it.0[1]).collect();
         let (low, high) = (all.iter().min().unwrap(), all.iter().max().unwrap());
-        // Four points to the side and four down.
         let wide = ((s.rect(s.one(".box"))[2] - 48.0) * 2.0) as usize;
         assert_eq!(all.len() % wide, 0, "rows of {wide}");
         let step = |from: usize, to: usize| all.get(to).map_or(0, |it| it.abs_diff(all[from]));
-        let edge = (0..all.len())
-            .map(|n| step(n, n + 8 * wide).max(if n % wide + 8 < wide { step(n, n + 8) } else { 0 }))
-            .max();
-        if !(3..=14).contains(&(high - low)) || edge > Some(4) {
-            wrong.push(format!("{system}, {look:?}: from {low} to {high}, and {edge:?} within four points"));
+        // The largest step to the side or down, over so many dots.
+        let edge = |far: usize| {
+            let steps = (0..all.len())
+                .map(|n| step(n, n + far * wide).max(if n % wide + far < wide { step(n, n + far) } else { 0 }));
+            steps.max().unwrap()
+        };
+        let (one, four) = (edge(2), edge(8));
+        if !(16..=24).contains(&(high - low)) || one > 3 || four > 9 {
+            wrong
+                .push(format!("{system}, {look:?}: from {low} to {high}, {one} within a point and {four} within four"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

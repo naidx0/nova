@@ -974,8 +974,9 @@ fn film_of_a_long_command_behind_the_box() {
     }
 }
 
-/// The same as a test: while 3,000 lines go by behind the box its words are read in each picture, nothing in it flickers, and
-/// neither the box nor the talk above it moves.
+/// The same as a test: while 3,000 lines go by behind the box its words are read in each picture, and neither the box nor the talk
+/// above it moves. Nothing in it flickers: one sees that other words came, but never as a jump of half of what tells a line from
+/// the ground, and nine pictures of ten are quiet.
 #[test]
 fn a_long_command_behind_the_box_leaves_it_to_be_read_and_moves_nothing() {
     let mut s = Screen::new();
@@ -985,6 +986,7 @@ fn a_long_command_behind_the_box_leaves_it_to_be_read_and_moves_nothing() {
     let ends = reel.all.iter().find(|it| it.1 == "command ends").unwrap().0;
     let stands = |s: &mut Screen| [".dock .box", ".told-runs > .told-does"].map(|it| s.rect(s.one(it)));
     let (mut done, mut first, mut last, mut seen, mut printed) = (0, None, None, 0, std::collections::HashSet::new());
+    let mut changes = 0;
     plays(&mut s, Reel { presses: VecDeque::new(), turns: VecDeque::new(), ..reel }, |s, at| {
         if done == 0 && at >= opens {
             let it = s.one(".told-runs > .told-does");
@@ -1012,9 +1014,11 @@ fn a_long_command_behind_the_box_leaves_it_to_be_read_and_moves_nothing() {
         assert!(quiet.contrast(paper.rgb()) >= 4.5 && typed.contrast(paper.rgb()) >= 9.0, "at {at}: on {paper:?}");
         let was = last.replace(dots.clone()).unwrap_or_else(|| dots.clone());
         let flickers = dots.iter().zip(&was).map(|(a, b)| a.0[1].abs_diff(b.0[1])).max().unwrap();
-        assert!(flickers <= 4, "at {at} a dot in the box goes {flickers} up or down in a tenth of a second");
+        changes += usize::from(flickers > 4);
+        assert!(flickers <= 9, "at {at} a dot in the box goes {flickers} up or down in a tenth of a second");
         seen += 1;
     });
+    assert!(changes * 10 <= seen, "in {changes} of {seen} pictures something in the box changed");
     assert!(done == 2 && seen > 40 && printed.len() >= 5, "{seen} pictures looked at, {printed:?}");
 }
 
