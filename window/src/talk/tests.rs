@@ -8152,14 +8152,14 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
             // What does not fit is cut at the edge of its box, so that is where the letters end.
             let [words, line] = [".talk-says", ".talk-now"].map(|it| s.rect(s.one(it)));
             let square = s.rect(s.one(".talk-does .line-stop > *"));
-            // Its row is in sight, and says what it is (#730).
-            assert_eq!((s.says(".talk-says"), s.window.ui.max_scroll(s.one(".talk-says")).x), ("At work".into(), 0.0));
+            // They have all the room up to there (#747).
+            assert!(s.says(".talk-says").starts_with(says) && s.window.ui.max_scroll(s.one(".talk-says")).x > 0.0);
             // Its drawing has 3 of its 16 before the square.
             assert!(
                 words[0] + words[2] + 10.0 <= square[0] + square[2] * 3.0 / 16.0,
                 "{wide}: {words:?} under {square:?}"
             );
-            // It stands behind its few words, and no longer at the end of a line that a command fills.
+            // It stands right behind them.
             assert!(
                 square[2] == square[3] && square[0] + square[2] <= line[0] + line[2],
                 "{wide}: {square:?} in {line:?}"
@@ -8225,10 +8225,10 @@ pub fn opens_work(s: &mut Screen) {
 /// The line over the box and the talk say what it does in the same words: "The row over the box says what it does in the words of
 /// the step", and never "At work" (#730). So many commands run.
 fn runs(s: &Screen, many: usize, says: &str) -> bool {
-    // "While the running row is in sight, the line over the box says the chapter. So it never repeats what one sees" (LEAD, 30
-    // December, #730). These have no chapter.
+    // "In the line stands what runs at this moment, never the heading that stands over it" (LEAD, 31 December, #747). Of a long
+    // command it is all of it.
     let line = s.says(".talk-says");
-    (if many > 1 { line == format!("Running {many} commands") } else { line == says || line == "At work" })
+    (if many > 1 { line == format!("Running {many} commands") } else { line.starts_with(says) })
         && s.window.nova.desk.commands(thing(s)).len() == many
         && s.says(".told-now:not(.bye)").contains(says)
 }
@@ -11588,9 +11588,9 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
         d.hear(nova_desk::HERE, Down::Items { thing: new.thing, rev: 702, items: vec![new], older: None, anew: false })
     });
     s.run(400.0);
-    // Its row says that it runs the tests. The line says what for, and how long all of it takes (LEAD, 30 December, #730).
+    // Its row and the line both say what runs now, and nothing over the box says what it said before that (LEAD, 31 December, #747).
     assert_eq!(s.each(".told-now:not(.bye) .told-what").last().map(String::as_str), Some("Running the tests"));
-    assert_eq!(s.says(".talk-says"), "Last the report and the numbers of the week");
+    assert_eq!(s.says(".talk-says"), "Running the tests");
 }
 
 /// Sixty minutes of one command: the line says what, since when, and for how long it has printed nothing. A command behind has
@@ -11634,8 +11634,8 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
         s.run(400.0);
         assert_eq!(
             (s.says(".talk-says"), s.says(".talk-since"), s.says(".talk-quiet")),
-            // Its row says that it builds, and the line over the box says the time of all (LEAD, 30 December, #730).
-            ("At work".into(), "1 h".into(), quiet.into())
+            // What runs now, for as long as all of it (LEAD, 31 December, #747).
+            ("Building it".into(), "1 h".into(), quiet.into())
         );
         assert_eq!(s.each(".told-now .told-what"), ["npm run import", "Building it"], "each by its name, or as it is");
         s.still(&format!("command-{name}"));
