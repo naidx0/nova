@@ -4105,7 +4105,13 @@ pub fn answered(
     if by == Who::Me {
         person(w, thing)?;
     }
+    let mut asked = ask.text.clone();
     let words = match (answer, &ask.kind) {
+        (_, AskKind::Permission { tool, target, .. }) => {
+            let says = crate::again::answered(w, thing, ask.wants, (tool, target), answer)?;
+            asked = crate::again::asked(&asked, target);
+            says.into()
+        }
         (Answer::Words(words), _) => words.trim().to_owned(),
         (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
             let label = |at: &u32| options.get(*at as usize).map(|o| o.label.clone());
@@ -4128,7 +4134,9 @@ pub fn answered(
             if then.is_some() {
                 return Ok(then);
             }
-            deliver_by(w, thing, format!("You asked: {}\nMy answer: {words}", ask.text), by)
+            let then = deliver_by(w, thing, format!("You asked: {asked}\nMy answer: {words}"), by)?;
+            crate::again::goes_behind(w, thing)?;
+            Ok(then)
         }
     }
 }
@@ -4185,6 +4193,26 @@ pub fn helper_order(w: &mut Write, item: &Item) -> Result<()> {
         w.keep(HELPER_ORDER, item.thing.0, Some(&item.id))?;
     }
     Ok(())
+}
+
+/// This turn was one for the order of the session that started it and waits for it: `goes_again` sees to that.
+pub fn is_order(w: &Write, it: &Thing, run: nova_model::RunId) -> Result<bool> {
+    let Some(parent) = it.from else { return Ok(false) };
+    let mut items = vec![];
+    for wait in w.waits_upon(it.id)?.into_iter().filter(|wait| wait.thing == parent && wait.answer.is_none()) {
+        items.push(continued(w, wait.id)?);
+    }
+    if items.is_empty() {
+        return Ok(false);
+    }
+    items.extend(w.kept::<ItemId>(HELPER_ORDER, it.id.0)?);
+    for id in items {
+        let Some(Item { n, run: Some(first), .. }) = w.item(id)? else { continue };
+        if first == run || History::of(it.id).last_run(w, n, first)? == Some(run) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The caller keeps its own id while the answer comes from the continuation.
@@ -5253,8 +5281,15 @@ fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
     })
 }
 
-fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said, agent: &str) -> Result<String> {
-    if said.takes_over(thing) {
+pub(super) fn said_to(
+    host: &Host,
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    said: &Said,
+    agent: &str,
+) -> Result<String> {
+    if said.takes_over(thing) || crate::again::last(w, thing)? == Some(item) {
         return Ok(said.text.clone());
     }
     if let Who::Caller(by) = &said.by {

@@ -258,6 +258,59 @@ async fn after_an_hour_a_session_hears_with_the_next_message_what_it_waited_for(
     assert!(text.contains("cargo test"), "{text}");
 }
 
+/// What an agent let go of on purpose is no part of it: it lives on, and the next engine finds it again. The agent itself ends
+/// with the engine also when it rests, and nothing of what Nova put beside it stays or stands in a list.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
+    let mut work = Work::begins();
+    let mut w = Window::open(&work.folder());
+    let mut talks = vec![];
+    for (name, _) in SEVEN {
+        let file = program(work.home.path(), name).display().to_string();
+        w.ok(Act::Program { agent: name.into(), file: Some(file) }).await;
+        let thing = w.thread_with(pick_of(name)).await;
+        w.say(thing, "lets one go").await;
+        talks.push((name, thing));
+    }
+    let running =
+        |w: &Window, thing| w.jobs.iter().filter(|it| it.thing == thing && it.state == JobState::Runs).count();
+    for (name, thing) in &talks {
+        w.until(name, |w| w.ends(*thing).len() == 1 && running(w, *thing) == 1).await;
+        assert_eq!(work.of(*thing), [*name, "stays"], "{name}");
+    }
+    assert!(!format!("{:?}", w.jobs).contains("watch"), "{:#?}", w.jobs);
+    // Other tests have watches of their own.
+    let watches = || runs::left().into_iter().filter(|it| talks.iter().any(|talk| talk.1.0 == *it)).count();
+    assert_eq!(watches(), SEVEN.len());
+    // What they hold, for a person who asks: a `Look:` keeps it.
+    if let Some(to) = std::env::var_os("NOVA_PICTURES") {
+        let holds = "ps -A -o pid=,rss=,args= | grep '[n]ova-watch' | while read -r id rss _; do echo \"$id rss $rss KB\"; \
+                     grep -E '^(Pss|Private_.*):' /proc/$id/smaps_rollup || footprint $id | grep -i footprint; done";
+        let said = std::process::Command::new("/bin/sh").args(["-c", holds]).output().unwrap().stdout;
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(Path::new(&to).join("watches.txt"), said).unwrap();
+    }
+    work.kill();
+    let until = Instant::now() + Duration::from_secs(3);
+    while talks.iter().any(|it| work.of(it.1) != ["stays"]) {
+        assert!(Instant::now() < until, "{:?}", work.programs());
+        w.wait(10).await;
+    }
+    assert_eq!(watches(), 0, "a watch stays though nothing is left to it");
+    work.engine = engine(work.home.path());
+    let mut w = Window::open(&work.folder());
+    for (name, thing) in &talks {
+        w.look_at(*thing).await;
+        w.until(name, |w| running(w, *thing) == 1).await;
+    }
+    w.wait(1_000).await;
+    for (name, thing) in &talks {
+        assert_eq!((heard(&w, *thing), w.notes(*thing)), (vec![], vec![]), "{name}: it did not end");
+        assert_eq!(work.of(*thing), ["stays"], "{name}");
+    }
+}
+
 /// What an agent waits for behind its turn: a command, one of its own helpers, a command in a terminal that is to wake it, both
 /// of the first two, and another session. Seen on 30 December: it was forgotten, and each rested until the person wrote.
 #[tokio::test]

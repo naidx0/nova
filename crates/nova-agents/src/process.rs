@@ -181,7 +181,7 @@ impl Program {
         let args: Vec<String> = args.iter().map(|arg| (*arg).into()).collect();
         let mut command = self.command(&args, folder);
         command.envs(env.iter().copied());
-        let it = Process::run(command, false, None)?;
+        let it = Process::run(command, None, None)?;
         _ = runs::begins(None, &it.tree);
         Ok(to_its_end(it).await)
     }
@@ -491,7 +491,69 @@ pub async fn by_shell(line: &str, folder: &Path) -> io::Result<(String, Option<i
         cmd.args(["-c", guard, "check"]).arg(shell).args(["-lc", line]);
         cmd
     };
-    Ok(to_its_end(Process::run(command, false, None)?).await)
+    Ok(to_its_end(Process::run(command, None, None)?).await)
+}
+
+/// Which program has which one over it, two numbers a line. A small server has no `ps`.
+#[cfg(target_os = "linux")]
+macro_rules! over {
+    () => {
+        r#"cat /proc/[0-9]*/status | awk '$1 == "Pid:" { id = $2 } $1 == "PPid:" { print id, $2 }'"#
+    };
+}
+#[cfg(all(unix, not(target_os = "linux")))]
+macro_rules! over {
+    () => {
+        "ps -A -o pid= -o ppid="
+    };
+}
+
+/// Waits until nobody holds the other end of its input any more. Then the program with the number `$1` ends with all below it,
+/// and with all of its group, which this is in too.
+#[cfg(unix)]
+const WATCH: &str = concat!(
+    r#"trap '' HUP INT TERM
+read -r _
+all=$("#,
+    over!(),
+    r#" | awk -v top="$1" '{ over[$1] = $2 }
+END {
+    for (id in over) {
+        at = id
+        for (n = 0; n < 64 && at != top && (at in over); n++) at = over[at]
+        if (at == top) print id
+    }
+}')
+kill -KILL $all
+kill -KILL 0"#
+);
+
+/// What stands in the line of each watch, and behind it the program and the session.
+#[cfg(unix)]
+pub(crate) const WATCHES: &str = "nova-watch";
+
+/// Ends this program with all that it started once the engine is gone, and gives what only the engine holds. On Windows its
+/// job does that.
+///
+/// It is in the group of the program, so nobody else can get that number. And it holds the engine's ends of the pipes to it:
+/// one that saw them close would end by itself, before anybody knows what stands below it.
+#[cfg(unix)]
+fn watched(program: &tokio::process::Child, session: Option<uuid::Uuid>) -> io::Result<io::PipeWriter> {
+    use std::os::fd::AsFd;
+    let gone = || io::Error::other("it ended at once");
+    let id = program.id().ok_or_else(gone)?;
+    let to = program.stdin.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
+    let from = program.stdout.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
+    let mut it = Command::new("/bin/sh");
+    it.args(["-c", WATCH, WATCHES, &id.to_string(), &session.map_or_else(String::new, |it| it.to_string())]);
+    it.env_clear().env("PATH", "/usr/bin:/bin").current_dir("/").process_group(id as i32).stdout(to).stderr(from);
+    let (mut watch, here) = nova_first::alone(|| {
+        let (waits, here) = io::pipe()?;
+        Ok::<_, io::Error>((it.stdin(waits).spawn()?, here)) // in `alone(`
+    })?;
+    // It ends with the group.
+    tokio::spawn(async move { watch.wait().await });
+    Ok(here)
 }
 
 async fn to_its_end(mut it: Process) -> (String, Option<i32>) {
@@ -516,6 +578,9 @@ pub struct Process {
     exit: watch::Receiver<Option<Option<i32>>>,
     pub tree: Arc<Tree>,
     pub(crate) own: runs::Own,
+    /// See `watched`. It closes when the engine ends, however that is.
+    #[cfg(unix)]
+    _here: Option<io::PipeWriter>,
 }
 
 impl Process {
@@ -534,8 +599,9 @@ impl Process {
     ) -> io::Result<Self> {
         let mut command = program.command(args, folder);
         command.envs(env.iter().cloned());
-        let mut it = Self::run(command, true, short)?;
-        if let Some(session) = runs::session_in(env) {
+        let session = runs::session_in(env);
+        let mut it = Self::run(command, Some(session), short)?;
+        if let Some(session) = session {
             it.own = runs::begins(Some(session), &it.tree);
         }
         Ok(it)
@@ -543,16 +609,17 @@ impl Process {
 
     /// For what Nova itself wants to know. That is no work of anybody, and `runs` knows it.
     pub fn asks(program: &Program, args: &[String], folder: &Path) -> io::Result<Self> {
-        let it = Self::run(program.command(args, folder), true, None)?;
+        let it = Self::run(program.command(args, folder), Some(None), None)?;
         _ = runs::begins(None, &it.tree);
         Ok(it)
     }
 
-    /// `talks`: it says lines of JSON. Else all that it says goes with its complaints through one pipe, so it keeps its order.
-    fn run(mut command: Command, talks: bool, short: Option<Source>) -> io::Result<Self> {
+    /// `talks`: it says lines of JSON, for this session or for Nova itself, and ends with the engine. Else all that it says goes
+    /// with its complaints through one pipe, so it keeps its order.
+    fn run(mut command: Command, talks: Option<Option<uuid::Uuid>>, short: Option<Source>) -> io::Result<Self> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let (mut child, one) = nova_first::alone(|| {
-            let one = if talks {
+            let one = if talks.is_some() {
                 None
             } else {
                 let (out, into) = io::pipe()?;
@@ -566,6 +633,9 @@ impl Process {
         let tree = Arc::new(Tree::of(&child)?);
         child.id().into_iter().for_each(nova_first::behind);
 
+        // Without it the program runs all the same.
+        #[cfg(unix)]
+        let here = talks.and_then(|session| watched(&child, session).ok());
         let gone = || io::Error::other("a pipe is missing");
         let stderr = one.map(tokio::process::ChildStderr::from_std).transpose()?.or_else(|| child.stderr.take());
         let (mut stdin, stderr) = (child.stdin.take().ok_or_else(gone)?, stderr.ok_or_else(gone)?);
@@ -596,7 +666,18 @@ impl Process {
             // Until then it is known whose they were.
             whole.gone().await;
         });
-        Ok(Self { lines, said, pen, errors, exit, tree, own: Default::default() })
+        let own = Default::default();
+        Ok(Self {
+            lines,
+            said,
+            pen,
+            errors,
+            exit,
+            tree,
+            own,
+            #[cfg(unix)]
+            _here: here,
+        })
     }
 
     pub fn members(&self) -> Option<Vec<u32>> {
@@ -933,6 +1014,33 @@ mod tests {
         assert_eq!(theirs.try_wait().unwrap(), None, "it was ended");
         Tree(id as i32, Default::default(), Some(real)).end();
         assert_eq!(theirs.wait().unwrap().code(), None);
+    }
+
+    /// The engine is gone, and all of its ends of the pipes close at once. A program that ends by itself then may not leave
+    /// behind what it had started in a group of its own: nobody would know any more whose that was.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_a_program_started_in_a_group_of_its_own_ends_with_the_engine_too() {
+        let mut it = Command::new("/bin/bash");
+        it.args(["-c", "set -m; sleep 60 & echo $!; read -r _"]).process_group(0);
+        let mut program = it.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut said = tokio::io::BufReader::new(program.stdout.take().unwrap());
+        let mut id = String::new();
+        tokio::io::AsyncBufReadExt::read_line(&mut said, &mut id).await.unwrap();
+        program.stdout = Some(said.into_inner());
+        let here = watched(&program, None).unwrap();
+        let id: u32 = id.trim().parse().unwrap();
+        assert!(runs::born(id).is_some());
+        drop((program.stdin.take(), program.stdout.take(), program.stderr.take(), here));
+        timeout(Duration::from_secs(20), program.wait()).await.unwrap().unwrap();
+        for _ in 0..200 {
+            if runs::born(id).is_none() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        _ = std::process::Command::new("/bin/kill").args(["-KILL", &id.to_string()]).status();
+        panic!("it lives on");
     }
 
     #[test]

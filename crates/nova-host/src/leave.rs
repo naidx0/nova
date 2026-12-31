@@ -113,6 +113,8 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
+        // What is cut off with it stays so.
+        crate::there::wanted(&self.folder);
         for window in core.windows.values() {
             window.line.end(Out::words(&Down::Bye { words: words.into() }).ok());
         }

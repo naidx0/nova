@@ -420,3 +420,25 @@ async fn an_engine_starts_although_the_one_before_is_not_quite_gone() {
     drop(lock);
     w.until("the engine", |w| w.nova.is_some()).await;
 }
+
+/// The watch of a program that the engine before had started is still at it. Until that program is gone nothing goes on, else
+/// two would work in the same talk.
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_goes_on_before_the_programs_of_the_engine_before_are_gone() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.say(thing, "say Begun\nwait").await;
+    w.until("it works", |w| w.words(thing) == ["Begun"]).await;
+    host.kill();
+    let mut watch = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 1; true", "nova-watch", "1", &thing.to_string()])
+        .spawn()
+        .unwrap();
+    host.start_again();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while times_told(folder.path(), GOES_ON) == 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(watch.try_wait().unwrap().is_some(), "two at once");
+    assert_eq!(times_told(folder.path(), GOES_ON), 1);
+}
