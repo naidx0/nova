@@ -33,8 +33,10 @@ impl Desk {
 
     /// Ends it with all that it started, or starts it again.
     pub fn turn_job(&mut self, talk: ThingId, job: JobId, on: bool) {
-        if self.stops_here(talk) {
-            self.act(talk.0, Act::Job { thing: talk, job, on });
+        let act = Act::Job { thing: talk, job, on };
+        let goes = if on { self.only_now(talk) } else { self.stops_here(talk) };
+        if goes && !self.waits_already(talk.0, &act) {
+            self.act(talk.0, act);
         }
     }
 

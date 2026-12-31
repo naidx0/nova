@@ -214,6 +214,8 @@ pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
 /// In the place of a talk that is not here yet.
 pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
+/// No line came about, and nobody knows whether it is away.
+pub const COMPUTER_SILENT: &str = "Its computer is not answering";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
 pub const BACK_IN_THE_BOX: &str = "Your words are in its box";
@@ -1038,6 +1040,11 @@ pub fn sent(sent: Sent) -> Option<&'static str> {
 /// `away`: who is.
 pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
+}
+
+/// The same of what counts only at once.
+pub fn no_change(away: &str) -> String {
+    format!("{away}, so nothing there was changed.")
 }
 
 pub fn lost(computer: &str) -> String {

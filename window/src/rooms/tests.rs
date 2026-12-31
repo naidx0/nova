@@ -198,6 +198,8 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
     // The same for a choice of one thing.
     two.a.say("@agent say ```choice\\nThe blue one\\nThe green one\\n```");
     two.there("a choice", |s| !s.all(".part-pick:not([disabled])").is_empty());
+    // It comes up from behind the box, and nobody presses it there.
+    two.b.run(600.0);
     let blue = two.b.all(".part-pick")[0];
     two.b.press_with(blue, PointerButton::Primary);
     two.b.press("[data-does=send-picks]");

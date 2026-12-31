@@ -957,6 +957,7 @@ impl Desk {
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
+        self.give_up_stops();
         self.chats.iter_mut().for_each(|it| it.time(now));
         // A plan that opens again is something that the person can go on with.
         if self.groups.opens.take_if(|at| *at <= now).is_some() {
@@ -1019,8 +1020,8 @@ impl Desk {
         if let Some(road) = self.hosts[h].road.as_ref() {
             self.outs.retain(|out| !matches!(out, Out::Say { road: to, .. } if to == road));
         }
-        let gone: Vec<_> = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h)).collect();
-        gone.into_iter().for_each(|t| _ = self.stopped.remove(&t));
+        let gone = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h) && !self.stop_waits(*t));
+        gone.collect::<Vec<_>>().into_iter().for_each(|t| _ = self.stopped.remove(&t));
         self.hosts[h].watching = false;
         self.server_lost(h);
         self.came_lost(h);
@@ -1045,7 +1046,8 @@ impl Desk {
         // This link was told nothing yet.
         let mut told = vec![];
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            slip.acts.retain(|s| !acts::passes(&s.act));
+            // A Stop that has not left yet goes out with the next one, as long as it may wait at all.
+            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && acts::stops(&s.act));
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }
@@ -3207,7 +3209,10 @@ impl Desk {
         let trouble = chat.and_then(|c| c.trouble.clone());
         let why = match self.thing(thing).map(|t| &t.kind) {
             Some(Kind::Unknown(_)) => Some(words::NEWER_THING.to_owned()),
-            _ => h.filter(|_| away && !loaded).map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
+            // While the line is being made nobody knows yet that it is away.
+            _ => h
+                .filter(|h| self.away(*h) && !loaded)
+                .map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
         };
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
@@ -3411,12 +3416,13 @@ impl Desk {
     /// Whether one that works, or waits for a command, can be ended by itself. What it left is not a guest's to end.
     pub fn can_stop(&self, id: ThingId) -> bool {
         let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits && !self.is_guest(id);
-        self.reaches(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
+        !self.out_of_reach(id)
+            && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
     /// The call that started this helper, when its program can end it by itself and it goes on.
     pub fn stops_helper(&self, id: ThingId) -> Option<ItemId> {
-        let t = self.thing(id).filter(|t| t.inside && t.busy() && self.reaches(id))?;
+        let t = self.thing(id).filter(|t| t.inside && t.busy() && !self.out_of_reach(id))?;
         let Kind::Thread { pick: Some(pick) } = &t.kind else { return None };
         let ends = self
             .agents(t.from?)?
@@ -3734,9 +3740,11 @@ impl Desk {
         *end == chat.and_then(Chat::last_end)
     }
 
-    /// How long it still may take to stop before the person is asked whether to end it. Nothing when that was not told.
+    /// How long it still may take to stop before the person is asked whether to end it. Nothing when that was not told, also
+    /// while its computer has not heard of it.
     pub fn stops_in(&self, thing: ThingId) -> Option<Ms> {
-        let (_, at, _) = self.stopped.get(&thing).filter(|_| self.stopping(thing))?;
+        let heard = self.reaches(thing) && !self.stop_waits(thing);
+        let (_, at, _) = self.stopped.get(&thing).filter(|_| heard && self.stopping(thing))?;
         Some(at + SLOW - self.now)
     }
 

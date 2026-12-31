@@ -33,6 +33,8 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes in a new tab.
 const SOON: Ms = 30_000;
+/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
+const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +228,19 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
+    )
+}
+
+/// Ends what runs there when it arrives.
+pub(crate) fn stops(act: &Act) -> bool {
+    matches!(
+        act,
+        Act::Stop { .. }
+            | Act::StopCall { .. }
+            | Act::Job { on: false, .. }
+            | Act::SendNow { .. }
+            | Act::End { .. }
+            | Act::Plan(DoPlan::Stop { .. })
     )
 }
 
@@ -1003,26 +1018,110 @@ impl Desk {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
+    pub(crate) fn out_of_reach(&self, thing: ThingId) -> bool {
+        self.host_of(thing.0).is_none_or(|h| self.away(h))
+    }
+
+    /// While the line to its computer is being made, a Stop waits for that as a message does.
     pub(crate) fn stops_here(&mut self, thing: ThingId) -> bool {
+        let away = self.out_of_reach(thing);
+        if away {
+            self.say_note(&words::no_stop(self.away_from(thing)));
+        }
+        !away
+    }
+
+    /// What does not wait for the line either: it starts something, or goes on in another way, and by then that could be wrong.
+    pub(crate) fn only_now(&mut self, thing: ThingId) -> bool {
         let here = self.reaches(thing);
         if !here {
-            self.say_note(&words::no_stop(self.away_from(thing)));
+            let who = if self.out_of_reach(thing) { self.away_from(thing) } else { words::COMPUTER_SILENT };
+            self.say_note(&words::no_change(who));
         }
         here
     }
 
+    /// The same was pressed and has not left yet. One is enough.
+    pub(crate) fn waits_already(&self, about: Uuid, act: &Act) -> bool {
+        self.slips.get(&about).is_some_and(|slip| slip.acts.iter().any(|it| !it.said && it.act == *act))
+    }
+
+    /// Whoever works there has not heard of this Stop yet.
+    pub(crate) fn stop_waits(&self, thing: ThingId) -> bool {
+        self.waits_already(thing.0, &Act::Stop { thing })
+    }
+
+    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
+    fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
+        self.slips.iter().flat_map(|(about, slip)| {
+            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
+        })
+    }
+
+    pub(crate) fn stops_due(&self) -> Option<Ms> {
+        self.stops_waiting().map(|it| it.2).min()
+    }
+
+    /// They did not leave in time: they go nowhere, and the person hears that.
+    pub(crate) fn give_up_stops(&mut self) {
+        let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
+        let mut says = vec![];
+        for (about, id, _) in late {
+            self.acts.remove(&id);
+            let Some(slip) = self.slips.get_mut(&about) else { continue };
+            let Some(at) = slip.acts.iter().position(|it| it.id == id) else { continue };
+            let (late, h) = (slip.acts.remove(at), slip.h);
+            if let Act::Stop { thing } = &late.act {
+                self.stopped.remove(thing);
+                self.stays_in_turn(*thing, late.at);
+            }
+            self.typing.insert(about);
+            self.overlay(about);
+            self.touch(ThingId(about), item_of(&late.act));
+            self.show(Show::Box(ThingId(about)));
+            let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
+            let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
+            if !says.contains(&who) {
+                says.push(who);
+            }
+        }
+        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+    }
+
+    /// Nothing was stopped, so what the same press took back is not taken back either.
+    fn stays_in_turn(&mut self, thing: ThingId, pressed: Ms) {
+        let Some(slip) = self.slips.get_mut(&thing.0) else { return };
+        let mut stays = vec![];
+        slip.acts.retain(|it| {
+            let Act::TakeBack { item } = it.act else { return true };
+            let with = !it.said && it.at == pressed;
+            if with {
+                stays.push((it.id, item));
+            }
+            !with
+        });
+        for (id, item) in stays {
+            self.acts.remove(&id);
+            self.removed.retain(|it| it.1 != item);
+            self.touch(thing, Some(item));
+        }
+    }
+
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
     pub fn send_now(&mut self, thing: ThingId, item: ItemId) {
-        if self.stops_here(thing) {
+        let act = Act::SendNow { item };
+        if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
             self.sent_as_it_was(thing, item);
-            self.act(thing.0, Act::SendNow { item });
+            self.act(thing.0, act);
         }
     }
 
     /// Ends one command that runs, in the turn (`Command`) or behind it (`Helper::runs`).
     pub fn stop_call(&mut self, thing: ThingId, call: ItemId) {
-        if self.stops_here(thing) {
-            self.act(thing.0, Act::StopCall { thing, call });
+        let act = Act::StopCall { thing, call };
+        if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
+            self.act(thing.0, act);
         }
     }
 
@@ -1043,7 +1142,7 @@ impl Desk {
             return;
         }
         // One press is enough. It says so at once, however long the program takes.
-        if !self.stopping(thing) {
+        if !self.stopping(thing) && !self.stop_waits(thing) {
             self.all_back(thing);
             // A command that it waits for ends without an end in the talk.
             if self.thing(thing).is_some_and(Thing::busy) {
@@ -1057,8 +1156,9 @@ impl Desk {
 
     /// It did not stop: its program ends, and the talk stays.
     pub fn end_now(&mut self, thing: ThingId) {
-        if self.stopping(thing) {
-            self.act(thing.0, Act::End { thing });
+        let act = Act::End { thing };
+        if self.stopping(thing) && !self.waits_already(thing.0, &act) {
+            self.act(thing.0, act);
         }
     }
 
@@ -1724,6 +1824,11 @@ impl Desk {
                     leaves.push(*about);
                 }
                 (sending.said, sending.left) = (true, true);
+                if let Act::Stop { thing } = &sending.act
+                    && let Some((_, since, _)) = self.stopped.get_mut(thing)
+                {
+                    *since = self.now;
+                }
                 let about = (!for_host(&sending.act)).then_some(*about);
                 due.push((sending.seq, about, Do { id: sending.id, act: sending.act.clone() }));
             }

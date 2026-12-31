@@ -7,6 +7,7 @@ use nova_desk::*;
 use nova_model::{
     Row as Fact,
     health::{Span, Used},
+    plans::DoPlan,
     tools::{Deed, DoHere, Place},
     *,
 };
@@ -16166,6 +16167,265 @@ fn stopping_does_not_get_stuck_after_unlink_refusal_or_unloaded_next_turn() {
     });
     w.rest();
     assert!(!w.app.desk.stopping(behind), "new turn on unloaded session must clear stopping");
+}
+
+/// At the start and after a new line nobody has said yet that the computer is away. A talk that is not loaded said so at once.
+#[test]
+fn a_talk_that_is_not_loaded_calls_nobody_away_while_the_line_is_made() {
+    let mut w = World::new(1);
+    let t = w.thread_behind("Payments");
+    w.app.link_anew(&mut w.all, 0);
+    w.app.desk.go(View::Thing(t));
+    w.app.desk.take();
+    assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+    let around = w.app.desk.around(t);
+    assert_eq!((around.loaded, around.trouble), (false, None));
+    // It did not come about: now it is said, and why there is nothing to see.
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    let says = w.app.desk.around(t).trouble.unwrap();
+    assert!(says.starts_with(words::COMPUTER_AWAY) && says.contains(words::SHOWS_LATER), "{says}");
+}
+
+type Press = fn(&mut Desk, ThingId, ItemId);
+
+/// What ends something there: its name, the press, and what goes out for it.
+const STOPS: [(&str, Press, fn(&Act) -> bool); 5] = [
+    ("the turn", |d, t, _| d.stop(t), |it| matches!(it, Act::Stop { .. })),
+    ("a command", |d, t, item| d.stop_call(t, item), |it| matches!(it, Act::StopCall { .. })),
+    ("send now", |d, t, item| d.send_now(t, item), |it| matches!(it, Act::SendNow { .. })),
+    ("a server", |d, t, _| d.turn_job(t, JobId(t.0), false), |it| matches!(it, Act::Job { .. })),
+    (
+        "a plan",
+        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None }),
+        |it| matches!(it, Act::Plan(DoPlan::Stop { .. })),
+    ),
+];
+
+/// Whoever pressed Stop in the first second was told that the computer is away, and the agent went on.
+#[test]
+fn stop_waits_for_a_line_that_is_being_made_and_goes_out_once() {
+    // The first try can fail, and the next one is there a moment later.
+    for (what, press, is) in STOPS {
+        for fails in [false, true] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+            assert!(w.app.desk.can_stop(t), "{what}: its Stop is there");
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            // Nothing shows for some of them that it was pressed, so it is pressed again.
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            assert_eq!((sent(&w), &w.app.notes), (0, &vec![]), "{what}: too early, and nobody is away");
+            if fails {
+                w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+                w.act();
+            }
+            w.rest();
+            assert_eq!(sent(&w), 1, "{what}, after a try that failed: {fails}");
+            w.away(0);
+            w.rest();
+            assert_eq!(sent(&w), 1, "{what}: once");
+        }
+    }
+}
+
+/// "It has not stopped yet" is said of an agent that heard it, so the time runs from when it went out.
+#[test]
+fn a_stop_that_waits_for_the_line_is_not_called_slow() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.desk.stop(t);
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, None));
+    // Longer than a slow agent may take, and shorter than it waits at all: see the next test.
+    w.app.now += 20_000;
+    w.act();
+    assert_eq!(w.app.desk.stops_in(t), None);
+    let host = w.all[0].me.clone();
+    let nova = ThingId(host.id.0);
+    let start = StartId(w.all[0].id());
+    w.app.desk.hear(&road(0), Down::Welcome { protocol: PROTOCOL, host, start, nova });
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, Some(3_000)));
+}
+
+/// It names no turn. Sent when the line is back after two hours, it would end what runs there by then.
+#[test]
+fn a_stop_waits_half_a_minute_for_the_line_and_then_it_goes_nowhere_and_says_so() {
+    for (what, press, is) in STOPS {
+        for fails in [false, true] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            let pressed = w.app.now;
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            if fails {
+                w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+                w.act();
+            }
+            assert!(w.app.desk.due().is_some_and(|at| at <= pressed + 30_000), "{what}: the window sleeps through it");
+            w.app.now = pressed + 29_999;
+            w.act();
+            assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: too early");
+            w.app.now = pressed + 30_000;
+            w.act();
+            // Of one that did not fail yet nobody knows that it is away.
+            let who = if fails { words::COMPUTER_AWAY } else { words::COMPUTER_SILENT };
+            assert_eq!(w.app.notes, [words::no_stop(who)], "{what}, after a try that failed: {fails}");
+            assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
+            assert!(w.app.desk.due().is_none_or(|at| at > w.app.now), "{what}: it is done with");
+            w.app.now += 2 * 60 * 60_000;
+            w.rest();
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            assert_eq!(sent(&w), 0, "{what}: it ends what runs there now");
+            press(&mut w.app.desk, t, item);
+            w.act();
+            assert_eq!(sent(&w), 1, "{what}: pressed again it goes out");
+        }
+    }
+}
+
+/// The first line can be given up for a fresh one before anybody greets. What was pressed meanwhile was gone without a word.
+#[test]
+fn a_stop_that_waits_goes_out_with_a_fresh_line_and_its_time_runs_on() {
+    for (what, press, is) in STOPS {
+        for comes in [true, false] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let (pressed, stops) = (w.app.now, w.app.desk.stopping(t));
+            w.app.now += 5_000;
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            assert_eq!(w.app.desk.stopping(t), stops, "{what}: what it said is gone");
+            assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: there is nothing to say yet");
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            if comes {
+                w.rest();
+                assert_eq!(sent(&w), 1, "{what}: it went with the line before");
+                // What left on a line that broke is not sent once more: nobody knows whether it did its work.
+                w.app.link_anew(&mut w.all, 0);
+                w.rest();
+                assert_eq!(sent(&w), 1, "{what}: once");
+                continue;
+            }
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)], "{what}");
+            assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
+            w.rest();
+            assert_eq!(sent(&w), 0, "{what}: too late");
+        }
+    }
+}
+
+/// What its agent may do goes out before all else, and its computer has to answer that first. It never did, and the talk said
+/// for ever that it stops.
+#[test]
+fn a_stop_behind_what_nobody_answers_is_given_up_too() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.notes.clear();
+    w.app.desk.let_here(t, Rights::Reads);
+    w.app.desk.stop(t);
+    let pressed = w.app.now;
+    let host = w.all[0].me.clone();
+    let nova = ThingId(host.id.0);
+    let start = StartId(w.all[0].id());
+    w.app.desk.hear(&road(0), Down::Welcome { protocol: PROTOCOL, host, start, nova });
+    w.act();
+    let left = |w: &World| w.app.ups.iter().any(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::Stop { .. })));
+    assert!(!left(&w), "the other one goes first");
+    w.app.now = pressed + 20_000;
+    w.act();
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, None), "nobody there heard of it");
+    w.app.now = pressed + 30_000;
+    w.act();
+    assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)]);
+    assert!(!w.app.desk.stopping(t) && !left(&w));
+}
+
+/// It waited with the Stops, and nobody took it back: two hours later a server started.
+#[test]
+fn a_server_is_not_started_by_a_press_that_waited_for_the_line() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.notes.clear();
+    w.app.desk.turn_job(t, JobId(t.0), true);
+    w.act();
+    assert_eq!(w.app.notes, [words::no_change(words::COMPUTER_SILENT)], "nobody said that it is away");
+    w.app.now += 2 * 60 * 60_000;
+    w.rest();
+    let starts =
+        |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::Job { .. }))).count();
+    assert_eq!(starts(&w), 0);
+    w.app.desk.turn_job(t, JobId(t.0), true);
+    w.act();
+    assert_eq!(starts(&w), 1, "pressed again it goes out");
+}
+
+/// What its agent may do goes out before it, and is not answered yet.
+#[test]
+fn end_now_that_waits_goes_out_once_however_often_it_is_pressed() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.desk.stop(t);
+    w.app.desk.let_here(t, Rights::Reads);
+    w.app.desk.end_now(t);
+    w.app.desk.end_now(t);
+    w.act();
+    w.rest();
+    let ends = w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::End { .. })));
+    assert_eq!(ends.count(), 1);
+}
+
+/// Three presses in three sessions, and one thing to say.
+#[test]
+fn several_stops_that_no_line_came_for_say_so_once() {
+    let mut w = World::new(1);
+    let all = ["Payments", "Stock", "Till"].map(|name| w.thread(0, name));
+    all.iter().for_each(|t| w.all[0].change(*t, |it| it.mark = Mark::Working { work: Work::Run }));
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.notes.clear();
+    all.iter().for_each(|t| w.app.desk.stop(*t));
+    w.app.now += 30_000;
+    w.act();
+    assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)]);
+    assert!(all.iter().all(|t| !w.app.desk.stopping(*t)));
 }
 
 /// It stood under an answer that was fine, and nobody could do anything with it.
