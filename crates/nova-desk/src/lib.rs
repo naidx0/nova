@@ -422,6 +422,8 @@ pub(crate) struct Host {
     library_again: Option<own::Last>,
     /// An older Nova is there. It has more, and cannot say what.
     library_short: bool,
+    /// How often agents used the services there, once somebody asked.
+    server_uses: Option<nova_model::ServerUses>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -505,6 +507,7 @@ enum Asked {
     Plugins,
     /// Those of another computer.
     TheirPlugins,
+    ServerUses,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -1792,6 +1795,7 @@ impl Desk {
             }
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
+            (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;

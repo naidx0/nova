@@ -7,7 +7,7 @@ use crate::{
     acts::{self, rests},
     browser::{self, Goes},
     changes::{self, Diary},
-    decisions, errands, foreign, goals, health, inside,
+    counts, decisions, errands, foreign, goals, health, inside,
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
@@ -241,6 +241,11 @@ impl Live {
         let mut all: Vec<_> = named.chain(nameless).collect();
         let last = all.pop()?;
         Some(if all.is_empty() { last } else { format!("{} and {last}", all.join(", ")) })
+    }
+
+    /// Who it is, for the skills that it takes.
+    fn works(&self, thing: ThingId) -> counts::Works<'_> {
+        counts::Works { thing, agent: &self.agent, folder: &self.folder, skills: &self.skills }
     }
 
     fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
@@ -962,6 +967,12 @@ fn waits_again(
 /// Who spoke last in a thread. Kept there.
 const SPOKE: &str = "spoke";
 
+/// Who works in a thread now, as far as it has said or done something.
+pub fn speaks_now(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
+    let chosen = || Ok(w.thing(thing)?.and_then(|it| if let Kind::Thread { pick } = it.kind { pick } else { None }));
+    w.kept::<Pick>(SPOKE, thing.0)?.map_or_else(chosen, |it| Ok(Some(it)))
+}
+
 /// Who spoke here before, when it is this one's own fault that nothing came of it. With another account it is the same one:
 /// only the person goes back to that.
 fn back_to(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Pick>> {
@@ -1439,6 +1450,9 @@ impl Worker {
             event => event,
         };
         let live = &mut self.aside[at];
+        if let Some(event) = &event {
+            self.host.uses_by(&live.works(thing), event);
+        }
         let over = match event {
             Some(Event::Helper { part, event }) => {
                 let _ = self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event));
@@ -2574,12 +2588,22 @@ impl Worker {
         // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
         let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
-        let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
+        let skills = self.live.as_ref().map_or_else(String::new, |it| {
+            let named = skills::named_in(&it.skills, &own);
+            self.host.uses_skills(&it.works(self.thing), named.iter().copied());
+            skills::asked_for(&named)
+        });
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
 
     /// From handing the message over to the end. False: this worker is done.
     async fn turn(&mut self, what: What) -> bool {
+        let goes_on = self.turns(what).await;
+        self.host.ends_uses(self.thing);
+        goes_on
+    }
+
+    async fn turns(&mut self, what: What) -> bool {
         let host = self.host.clone();
         let Some(agent) = self.live.as_ref().map(|l| l.agent.clone()) else { return true };
         let turn = Turn { run: RunId::new(), agent: agent.clone(), at: now() };
@@ -3332,6 +3356,7 @@ impl Worker {
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
+                host.ends_uses(thing);
                 if stops && t.stopped.is_none() {
                     t.stopped = Some(now());
                     t.tell = [(Tell::Stop, None)].into();
@@ -3635,6 +3660,7 @@ impl Worker {
     /// else comes back.
     fn behind(&mut self, event: Event) -> Result<Option<Event>> {
         let Some(live) = &mut self.live else { return Ok(Some(event)) };
+        self.host.uses_by(&live.works(self.thing), &event);
         match event {
             Event::Helper { part, mut event } => {
                 if let Event::Call { call, .. } = &mut *event {
