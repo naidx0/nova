@@ -7,7 +7,7 @@ use crate::{
     Host,
     acts::perform,
     loops,
-    stays::{Around, Piece, Programs, stays},
+    stays::{Around, Links, Piece, Programs, stays},
     uses,
 };
 use nova_agents::runs;
@@ -175,6 +175,9 @@ struct Round {
     /// What ran, and until when that is good enough to say that something stays. It never says that something may go.
     ran: Programs,
     until: Ms,
+    /// Where sessions led to then, and whether that is still good enough for the same. Else it only saves reading.
+    links: Links,
+    led: bool,
 }
 
 impl Host {
@@ -196,8 +199,11 @@ impl Host {
             // What runs now is looked at only when nothing else holds one.
             if at >= round.until || round.until - at > Ms::from(RAN) * tick.as_millis() as Ms {
                 round.ran = Programs::default();
+                round.led = false;
             }
-            let around = core.around(self, &needed, Some(&round.ran));
+            let nowhere = Links::default();
+            let links = if round.led { &round.links } else { &nowhere };
+            let around = core.around(self, &needed, Some(&round.ran), Some(links));
             let left = {
                 let mut there = crate::lock(&self.unused.there);
                 there.looks(at);
@@ -225,21 +231,26 @@ impl Host {
         round.behind = found.more;
         if !found.may.is_empty() {
             let shells = self.terminals.shells();
-            let look = tokio::task::spawn_blocking(move || Programs::of(&runs::Look::now(), &shells)).await;
-            let programs = loops::joined(look).flatten();
+            let (finder, before) = (self.finds()?, round.links.clone());
+            let look = tokio::task::spawn_blocking(move || {
+                let links = open_ones(&finder, nova).and_then(|open| before.of(&finder, nova, &open));
+                (Programs::of(&runs::Look::now(), &shells), links.ok())
+            });
+            let (programs, links) = loops::joined(look.await).unwrap_or_default();
             let mut core = self.core();
             // A window that came meanwhile has not said yet what was used there.
             if core.windows.values().any(|it| it.shows() && !it.tells_uses) {
                 return Ok(Some(tick));
             }
             let needed = core.needed(self);
-            let around = core.around(self, &needed, programs.as_ref());
+            let around = core.around(self, &needed, programs.as_ref(), links.as_ref());
             let (_, news) = core.store.write(Keep::Disk, |w| put_away(w, &around, long, &found.may))?;
             self.after(&mut core, news);
             drop(core);
             self.look_at_jobs();
-            if let Some(programs) = programs {
-                (round.ran, round.until) = (programs, now() + Ms::from(RAN) * tick.as_millis() as Ms);
+            if let (Some(programs), Some(links)) = (programs, links) {
+                let until = now() + Ms::from(RAN) * tick.as_millis() as Ms;
+                (round.ran, round.until, round.links, round.led) = (programs, until, links, true);
             }
         }
         if found.more.is_some() {
@@ -376,8 +387,17 @@ mod tests {
             let (needed, programs, open) =
                 (Needed::default(), Programs::default(), self.open.iter().copied().collect());
             let (nova, programs) = (self.nova, Some(&programs));
-            let around =
-                Around { nova, needed: &needed, programs, open, pages: Default::default(), lent: Default::default() };
+            let links = Links::default();
+            let links = Some(&links);
+            let around = Around {
+                nova,
+                needed: &needed,
+                programs,
+                links,
+                open,
+                pages: Default::default(),
+                lent: Default::default(),
+            };
             self.write(|w| does(w, &around))
         }
 

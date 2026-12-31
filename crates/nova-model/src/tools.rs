@@ -903,6 +903,14 @@ pub fn is(id: Uuid, end: &str) -> bool {
     end_of(end).is_some_and(|end| id.simple().to_string().ends_with(&end))
 }
 
+/// What the links in this lead to, by the letters of the ids: `nova:9f3ab2`, and `nova://9f3ab2` as it is copied.
+pub fn links_in(text: &str) -> impl Iterator<Item = String> {
+    text.split("nova:").skip(1).filter_map(|it| {
+        let it = it.trim_start_matches('/');
+        end_of(it.split(|c: char| !c.is_ascii_hexdigit() && c != '-').next()?)
+    })
+}
+
 /// The letters of an id that somebody wrote, if it is one.
 pub fn end_of(written: &str) -> Option<String> {
     let end = written.trim().trim_start_matches("nova:").replace('-', "").to_lowercase();

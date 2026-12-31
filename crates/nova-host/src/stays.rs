@@ -7,9 +7,9 @@ use crate::{
     Core, Host, copies::is_due, foreign, goals, jobs, opened::Needed, plans, rooms, routines, terminal::Shell, uses,
 };
 use nova_agents::runs;
-use nova_model::{Kind, Mark, PlanId, Thing, ThingId};
-use nova_store::{Result, Write};
-use std::collections::HashSet;
+use nova_model::{Kind, Mark, PlanId, Rev, Thing, ThingId, plans::Step, tools};
+use nova_store::{Finder, Result, Write};
+use std::collections::{HashMap, HashSet};
 
 /// Why a session stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub enum Stays {
     Shared,
     Routine,
     Pinned,
+    /// Another open session, a plan, a routine or a pinned page leads there.
+    Linked,
     /// It is Nova's own talk, a part of another one, or no session that this version knows.
     Other,
     /// Nobody could tell.
@@ -70,12 +72,39 @@ impl Programs {
     }
 }
 
+/// Which session leads where, by the letters of the ids. To read all talks takes a while, so never while the engine is held.
+#[derive(Clone, Debug, Default)]
+pub struct Links(HashMap<ThingId, (Rev, Vec<String>)>);
+
+impl Links {
+    /// Of the open sessions of the person, and of their pinned pages. One in which nothing happened since is not read again.
+    /// Nova's own talk names whatever it began, and leads to nothing that somebody has to keep.
+    pub fn of(self, finder: &Finder, nova: ThingId, open: &[Thing]) -> Result<Self> {
+        let (mut old, mut new) = (self.0, HashMap::new());
+        for it in open.iter().filter(|it| it.id != nova) {
+            let ends = match old.remove(&it.id).filter(|known| known.0 == it.rev) {
+                Some(known) => known.1,
+                None => finder.links_in(it.id)?,
+            };
+            new.insert(it.id, (it.rev, ends));
+        }
+        for it in finder.things()?.0.iter().filter(|it| it.pinned && !it.settled) {
+            if let Kind::Page { url, .. } = &it.kind {
+                new.insert(it.id, (it.rev, tools::links_in(url).collect()));
+            }
+        }
+        Ok(Self(new))
+    }
+}
+
 /// What the store does not know.
 pub struct Around<'a> {
     pub nova: ThingId,
     pub needed: &'a Needed,
     /// Nothing: nobody could look.
     pub programs: Option<&'a Programs>,
+    /// Nothing: nobody could look.
+    pub links: Option<&'a Links>,
     /// The talks that a window has open: in front, or because they ask something.
     pub open: HashSet<ThingId>,
     /// The pages that are alive in a window, without those of which it says that nothing would be lost there.
@@ -157,6 +186,7 @@ const ROWS: &[(Is, Stays)] = &[
     (shared, Stays::Shared),
     (routine, Stays::Routine),
     (pinned, Stays::Pinned),
+    (linked, Stays::Linked),
 ];
 
 /// `piece.talks.iter().any`, for a question that can fail.
@@ -262,14 +292,40 @@ fn pinned(_: &Write, _: &Around, piece: &Piece) -> Result<bool> {
     Ok(piece.all().any(|it| it.pinned))
 }
 
+fn linked(w: &Write, around: &Around, piece: &Piece) -> Result<bool> {
+    let leads = |end: &String| piece.all().any(|it| tools::is(it.id.0, end));
+    let says = |text: &str| tools::links_in(text).any(|end| leads(&end));
+    let Some(links) = around.links else { return Ok(true) };
+    let other = |id: ThingId| piece.all().all(|it| it.id != id);
+    for (from, (_, ends)) in links.0.iter().filter(|it| other(*it.0)) {
+        if ends.iter().any(leads) && w.thing(*from)?.is_some_and(|it| !it.settled) {
+            return Ok(true);
+        }
+    }
+    let step = |it: &Step| says(&it.words) || says(&it.done_when);
+    for plan in w.plans()?.iter().filter(|it| !it.gone && other(it.thing)) {
+        if (says(&plan.why) || plan.steps.iter().any(step)) && w.thing(plan.thing)?.is_some_and(|it| !it.settled) {
+            return Ok(true);
+        }
+    }
+    Ok(w.routines()?.iter().any(|it| says(&it.what)))
+}
+
 impl Core {
     /// What the engine and its windows know now, beside the store.
-    pub fn around<'a>(&self, host: &Host, needed: &'a Needed, programs: Option<&'a Programs>) -> Around<'a> {
+    pub fn around<'a>(
+        &self,
+        host: &Host,
+        needed: &'a Needed,
+        programs: Option<&'a Programs>,
+        links: Option<&'a Links>,
+    ) -> Around<'a> {
         let windows = || self.windows.values();
         Around {
             nova: host.nova,
             needed,
             programs,
+            links,
             open: windows().flat_map(|it| it.open.iter().copied()).collect(),
             pages: windows().flat_map(|it| it.pages.iter().filter(|page| !it.rests.contains(page)).copied()).collect(),
             lent: host.lends.whose().into_iter().chain(host.terminals.waited_for()).collect(),
@@ -310,6 +366,7 @@ mod tests {
         at: Ids,
         needed: Needed,
         programs: Option<Programs>,
+        links: Option<Links>,
         open: HashSet<ThingId>,
         pages: HashSet<ThingId>,
         lent: HashSet<ThingId>,
@@ -330,6 +387,7 @@ mod tests {
                 at: Ids { nova, own, helper, page, terminal },
                 needed: Needed::default(),
                 programs: Some(Programs::default()),
+                links: Some(Links::default()),
                 open: HashSet::new(),
                 pages: HashSet::new(),
                 lent: HashSet::new(),
@@ -366,6 +424,7 @@ mod tests {
                 nova: self.at.nova,
                 needed: &self.needed,
                 programs: self.programs.as_ref(),
+                links: self.links.as_ref(),
                 open: self.open.clone(),
                 pages: self.pages.clone(),
                 lent: self.lent.clone(),
@@ -749,6 +808,77 @@ mod tests {
                 s.put_room(room(other, vec![guest()], vec![it]))?;
                 s.keep("guest", Uuid::now_v7(), Some(&grant(other, 0, Some(1))))
             });
+        });
+    }
+
+    /// Another session of the person, in which this is said.
+    fn says(w: &mut World, text: String) -> ThingId {
+        let other = ThingId::new();
+        w.puts(other, thread(), None, Mark::Seen);
+        w.write(|s| s.add(other, ItemId::new(), None, Body::Words { text, done: true }).map(drop));
+        reads(w);
+        other
+    }
+
+    fn reads(w: &mut World) {
+        let finder = w.store.finder().unwrap();
+        let mut open = finder.things().unwrap().0;
+        open.retain(|it| it.is_thread() && !it.settled);
+        w.links = Some(w.links.take().unwrap_or_default().of(&finder, w.at.nova, &open).unwrap());
+    }
+
+    #[test]
+    fn what_another_open_session_leads_to_stays_until_that_one_is_away() {
+        for form in ["[the till](nova:END)", "It stands in nova://END.", "Look at `nova:END`"] {
+            let mut w = World::new();
+            let end = tools::short(w.at.own.0);
+            let other = says(&mut w, form.replace("END", &end));
+            assert_eq!(w.stays(), Some(Stays::Linked), "{form}");
+            w.is(other, |it| it.settled = true);
+            assert_eq!(w.stays(), None, "{form}");
+        }
+        // To the page beside it, or to one that helped.
+        holds(Stays::Linked, |w, at| drop(says(w, format!("See nova:{}", tools::short(at.page.0)))));
+        holds(Stays::Linked, |w, at| drop(says(w, format!("See nova:{}", tools::short(at.helper.0)))));
+        // A name, or what the session says of itself, leads nowhere.
+        let mut w = World::new();
+        let end = tools::short(w.at.own.0);
+        says(&mut w, format!("nova {end}, nova:computer and {end}"));
+        let own = w.at.own;
+        w.write(|s| s.add(own, ItemId::new(), None, message(Sent::Taken)).map(drop));
+        let body = Body::Words { text: format!("I am nova:{end}"), done: true };
+        w.write(|s| s.add(own, ItemId::new(), None, body).map(drop));
+        // Nova names each that it began.
+        let (nova, body) = (w.at.nova, Body::Words { text: format!("I began nova:{end}"), done: true });
+        w.write(|s| s.add(nova, ItemId::new(), None, body).map(drop));
+        reads(&mut w);
+        assert_eq!(w.stays(), None);
+        // Nobody could look.
+        w.links = None;
+        assert_eq!(w.stays(), Some(Stays::Linked));
+    }
+
+    #[test]
+    fn what_a_plan_a_routine_or_a_pinned_page_leads_to_stays() {
+        let link = |at: Ids| format!("Go on with nova:{}", tools::short(at.own.0));
+        holds(Stays::Linked, |w, at| {
+            let other = says(w, "A plan".into());
+            let mut plan = Plan::new(other, 0);
+            plan.steps = vec![Step { state: State::Done, ..Step::new(StepId::new(), &link(at)) }];
+            w.write(|s| s.put_plan(plan));
+        });
+        holds(Stays::Linked, |w, at| {
+            let new = Routine::new(RoutineId::new(), link(at), When::Every { minutes: 60 }, None, 0);
+            w.write(|s| s.put_routine(new));
+        });
+        holds(Stays::Linked, |w, at| {
+            let page = ThingId::new();
+            let url = format!("https://shop.example/#nova:{}", tools::short(at.own.0));
+            w.puts(page, Kind::Page { url, profile: Profile::Mine }, None, Mark::Idle);
+            reads(w);
+            assert_eq!(w.stays(), None, "it is not pinned");
+            w.is(page, |it| it.pinned = true);
+            reads(w);
         });
     }
 
