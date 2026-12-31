@@ -268,6 +268,8 @@ struct Eye {
     /// Where a glide goes that is under way.
     heads: Cell<Option<by_page::Heads>>,
     first: Cell<Option<RowId>>,
+    /// Somebody comes back to where they read, and their row is not laid out yet.
+    back: Cell<bool>,
     /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
     told: Cell<Option<bool>>,
 }
@@ -410,6 +412,8 @@ impl Talk {
                         if !ev.anchored || y > was {
                             seen.y.set(y);
                         }
+                        // On the way back its rows are as high as they were guessed, and an end there is none.
+                        let ends = ends && !seen.back.get();
                         let follows = ends || seen.follows.get() && y >= was - 0.5;
                         if ends && !ev.anchored && y > was + 0.5 {
                             seen.opened.set(None);
@@ -1017,6 +1021,7 @@ impl Area for Talk {
                 let row = &stood.map_or(*row, |it| it.0);
                 self.back_to = stood.map(|it| (it.1, it.2));
                 self.back_there = false;
+                self.eye.back.set(self.back_to.is_some());
                 self.began = Some(*row).filter(|_| !looked_for);
                 self.eye.follows.set(false);
                 // The desk knows it, for it led there. So it hears when this is at the end again.
@@ -1080,6 +1085,8 @@ impl Area for Talk {
         {
             return;
         }
+        // Of a talk whose beginning is still to come the end stands over the box, and not under the head: what comes goes over it.
+        doc.toggle_class(self.scroll, "has-older", nova.desk.around(self.thing).older);
         // One that opens is read from its end: else the rows at its beginning were built first, and never seen.
         if self.eye.follows.get() && doc.mounted_items(self.list).is_empty() {
             let end = doc.max_scroll(self.scroll).y;
@@ -1113,6 +1120,7 @@ impl Area for Talk {
                 }
             }
         }
+        self.eye.back.set(false);
         // What was marked from one end of a long talk to the other is copied whole.
         for i in doc.missing_item_texts(self.list) {
             let says =
@@ -1344,7 +1352,8 @@ impl Area for Talk {
         if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
-        if self.at_once == f64::INFINITY {
+        // What came while one was away is no news, however late its computer tells it.
+        if self.at_once == f64::INFINITY && !nova.desk.catches_up(thing) {
             self.at_once = nova.clock;
         }
         self.stood = y;

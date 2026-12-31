@@ -4337,7 +4337,8 @@ impl Desk {
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            if !near[..front].contains(&thing) {
+            // Who reads further up finds it as they left it. What is over folds where they read the end.
+            if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].stand(u64::MAX);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
