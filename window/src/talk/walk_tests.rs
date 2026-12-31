@@ -268,6 +268,43 @@ fn devin_keeps_the_rules_of_a_turn() {
     keeps_the_rules("devin", false);
 }
 
+/// As from another computer or from the cloud: what the engine says comes one by one, and a picture is made between any two.
+fn slowly(agent: &str, thinks: bool) {
+    // SAFETY: each test has its process for itself, and nothing else of it runs yet.
+    unsafe { std::env::set_var("NOVA_APART", "8") };
+    keeps_the_rules(agent, thinks);
+}
+
+#[test]
+fn claude_code_keeps_the_rules_over_a_slow_line() {
+    slowly("claude", true);
+}
+
+#[test]
+fn codex_keeps_the_rules_over_a_slow_line() {
+    slowly("codex", true);
+}
+
+#[test]
+fn antigravity_keeps_the_rules_over_a_slow_line() {
+    slowly("antigravity", false);
+}
+
+#[test]
+fn grok_build_keeps_the_rules_over_a_slow_line() {
+    slowly("grok", true);
+}
+
+#[test]
+fn omp_keeps_the_rules_over_a_slow_line() {
+    slowly("omp", true);
+}
+
+#[test]
+fn devin_keeps_the_rules_over_a_slow_line() {
+    slowly("devin", false);
+}
+
 /// The one that is open, in the darkest look and in a narrow window.
 #[test]
 #[ignore = "pictures to look at"]
