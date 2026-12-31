@@ -991,12 +991,17 @@ impl Desk {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
+    pub(crate) fn is_away(&self, thing: ThingId) -> bool {
+        self.host_of(thing.0).is_none_or(|h| self.away(h))
+    }
+
+    /// While the line to its computer is being made, a Stop waits for that as a message does.
     pub(crate) fn stops_here(&mut self, thing: ThingId) -> bool {
-        let here = self.reaches(thing);
-        if !here {
+        let away = self.is_away(thing);
+        if away {
             self.say_note(&words::no_stop(self.away_from(thing)));
         }
-        here
+        !away
     }
 
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
@@ -1679,6 +1684,11 @@ impl Desk {
                     leaves.push(*about);
                 }
                 (sending.said, sending.left) = (true, true);
+                if let Act::Stop { thing } = &sending.act
+                    && let Some((_, since, _)) = self.stopped.get_mut(thing)
+                {
+                    *since = self.now;
+                }
                 let about = (!for_host(&sending.act)).then_some(*about);
                 due.push((sending.seq, about, Do { id: sending.id, act: sending.act.clone() }));
             }

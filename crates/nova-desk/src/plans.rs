@@ -339,7 +339,7 @@ impl Desk {
     pub fn do_plan(&mut self, act: DoPlan) {
         let (thing, about) = (act.thing(), PlanId::of(act.thing()).0);
         let Some(h) = self.host_of(thing.0) else { return };
-        if matches!(act, DoPlan::Stop { .. }) && self.hosts[h].reach != Reach::Here {
+        if matches!(act, DoPlan::Stop { .. }) && self.away(h) {
             return self.say_note(&words::no_stop(self.who_is_away(h)));
         }
         if let DoPlan::Step { step, set: Set::Words { words, .. }, .. } = &act

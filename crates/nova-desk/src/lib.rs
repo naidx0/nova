@@ -3036,7 +3036,10 @@ impl Desk {
         let trouble = chat.and_then(|c| c.trouble.clone());
         let why = match self.thing(thing).map(|t| &t.kind) {
             Some(Kind::Unknown(_)) => Some(words::NEWER_THING.to_owned()),
-            _ => h.filter(|_| away && !loaded).map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
+            // While the line is being made nobody knows yet that it is away.
+            _ => h
+                .filter(|h| self.away(*h) && !loaded)
+                .map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
         };
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
@@ -3239,12 +3242,12 @@ impl Desk {
     /// Whether one that works, or waits for a command, can be ended by itself. What it left is not a guest's to end.
     pub fn can_stop(&self, id: ThingId) -> bool {
         let runs = |t: &Thing| t.busy() || t.fares(Ms::MIN) == Fares::Waits && !self.is_guest(id);
-        self.reaches(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
+        !self.is_away(id) && self.thing(id).is_some_and(|t| runs(t) && (!t.inside || self.stops_helper(id).is_some()))
     }
 
     /// The call that started this helper, when its program can end it by itself and it goes on.
     pub fn stops_helper(&self, id: ThingId) -> Option<ItemId> {
-        let t = self.thing(id).filter(|t| t.inside && t.busy() && self.reaches(id))?;
+        let t = self.thing(id).filter(|t| t.inside && t.busy() && !self.is_away(id))?;
         let Kind::Thread { pick: Some(pick) } = &t.kind else { return None };
         let ends = self
             .agents(t.from?)?
@@ -3538,9 +3541,10 @@ impl Desk {
         *end == chat.and_then(Chat::last_end)
     }
 
-    /// How long it still may take to stop before the person is asked whether to end it. Nothing when that was not told.
+    /// How long it still may take to stop before the person is asked whether to end it. Nothing when that was not told, also
+    /// while its computer has not heard of it.
     pub fn stops_in(&self, thing: ThingId) -> Option<Ms> {
-        let (_, at, _) = self.stopped.get(&thing).filter(|_| self.stopping(thing))?;
+        let (_, at, _) = self.stopped.get(&thing).filter(|_| self.reaches(thing) && self.stopping(thing))?;
         Some(at + SLOW - self.now)
     }
 
