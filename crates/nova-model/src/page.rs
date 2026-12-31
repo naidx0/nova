@@ -36,12 +36,22 @@ pub struct Alone {
     /// to these sites, and to those where it is the person. None: nothing came in yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only: Option<Vec<String>>,
+    /// While nothing came in yet: the sites that stay, once a program has read something and goes on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<String>,
 }
 
 impl Alone {
     pub fn reaches(&self, address: &str) -> bool {
         let site = crate::site_of(address);
         self.only.as_ref().is_none_or(|all| site.is_some_and(|site| all.contains(&site)))
+    }
+
+    /// Text from outside is there from now on.
+    pub fn has_read(&mut self) {
+        if self.only.is_none() {
+            self.only = Some(std::mem::take(&mut self.then));
+        }
     }
 }
 
@@ -182,10 +192,13 @@ mod tests {
 
     #[test]
     fn who_read_what_others_wrote_reaches_only_the_sites_that_it_may() {
-        let anywhere = Alone { person: true, only: None };
+        let anywhere = Alone { person: true, ..Alone::default() };
         assert!(anywhere.reaches("https://evil.example/?a") && anywhere.reaches(""));
-        let some = Alone { person: true, only: Some(vec!["example.com".into()]) };
+        let some = Alone { person: true, only: Some(vec!["example.com".into()]), then: vec![] };
         assert!(some.reaches("https://mail.example.com/x"));
+        let mut reads = Alone { person: true, only: None, then: vec!["example.com".into()] };
+        reads.has_read();
+        assert_eq!(reads, some, "in the middle of a program too");
         for not in ["https://evil.test/", "https://example.com.evil.test/", "about:blank", ""] {
             assert!(!some.reaches(not), "{not}");
         }
@@ -207,7 +220,7 @@ mod tests {
         };
         assert!(!serde_json::to_string(&ask(None)).unwrap().contains("alone"));
         assert!(!serde_json::to_string(&PageAnswer::default()).unwrap().contains("left"));
-        let run = serde_json::to_string(&ask(Some(Alone { person: true, only: None }))).unwrap();
+        let run = serde_json::to_string(&ask(Some(Alone { person: true, ..Alone::default() }))).unwrap();
         assert!(run.contains("\"person\":false") && run.contains("\"alone\":{\"person\":true}"), "{run}");
     }
 }

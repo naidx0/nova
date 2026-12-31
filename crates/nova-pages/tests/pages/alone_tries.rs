@@ -16,7 +16,7 @@ fn runs(w: &World, id: PageId, program: &str, only: Option<Vec<String>>) -> Answ
     let program =
         program.replace("THERE", &format!("http://localhost:{}", w.site.port)).replace("HERE", &w.site.at(""));
     let want = Want::Run { program, folder: Some(std::env::temp_dir()) };
-    w.ask_as(id, want, Some(Alone { person: true, only }))
+    w.ask_as(id, want, Some(Alone { person: true, only, then: vec![] }))
 }
 
 /// What came of a program on a page of its own, and whether anything acted. `then` reads on in the page.

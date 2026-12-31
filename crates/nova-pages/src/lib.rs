@@ -422,7 +422,7 @@ pub struct Ask {
     pub by: Uuid,
     pub want: Want,
     pub limit: Duration,
-    /// Nobody sits at this agent: it ends with `End::Left` before a press that is not known to be harmless.
+    /// Nobody sits at this agent: it only reads, and ends with `End::Left` before anything else.
     pub alone: Option<Alone>,
 }
 
@@ -449,7 +449,7 @@ pub enum End {
     /// The person is signed in where the page is, and did not say yet whether this agent may use that: `Pages::may_use`.
     /// Without a text nothing was done at all.
     Signed,
-    /// Nobody sits at this agent, and this goes further than reading and filling in: `Answer::left`.
+    /// Nobody sits at this agent, and this goes further than reading: `Answer::left`.
     Left,
     /// Passwords for programs are made there, and that is the person's alone.
     Maker,

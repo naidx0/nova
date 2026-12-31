@@ -25,7 +25,7 @@ fn runs(w: &World, id: PageId, program: &str, only: Option<Vec<String>>) -> Answ
     w.ask_as(
         id,
         Want::Run { program: program.into(), folder: Some(std::env::temp_dir()) },
-        Some(Alone { person: true, only }),
+        Some(Alone { person: true, only, then: vec![] }),
     )
 }
 
@@ -137,7 +137,8 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
         let caught = format!("try {{ {program} }} catch (e) {{ say(e) }} press(\"Next\"); return 1");
         let answer = runs(&w, its, &caught, None);
         let at = if does == "Open" { "" } else { &here };
-        if (answer.end, &answer.left) != (End::Left, &Some(left(does, what, at))) {
+        let says = answer.text.contains("nobody sits here") && !answer.text.contains("In the middle of");
+        if (answer.end, &answer.left, says) != (End::Left, &Some(left(does, what, at)), true) {
             through.push(format!("{program}: {:?} {:?} {}", answer.end, answer.left, answer.text));
         }
     }
@@ -149,7 +150,6 @@ fn a_run_leaves_out_whatever_is_more_than_reading() {
 
     // A question of the page has two answers, and either can go further.
     for yes in [true, false] {
-        w.site.asked();
         let its = w.open_as(ACCOUNT, "/alone");
         w.run(its, r#"press("Show all")"#);
         let answer = runs(&w, its, &format!("answer({yes})"), None);
@@ -192,29 +192,34 @@ fn a_page_that_goes_on_takes_no_run_along() {
     w.pages.close(mine);
 }
 
-/// Words can be carried out in an address. Links are the page's own words, and are free.
+/// Words can be carried out in an address, and a page can say where to. What a program reads counts from there on.
 #[cfg_attr(windows, test)]
 fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let (_data, w) = world();
     let (here, there) = (site(&w), format!("localhost:{}", w.site.port));
-    let its = w.open_as(ACCOUNT, "/alone");
-    let own = Some(vec![there.clone()]);
-    let answer = runs(&w, its, r#"type("Search", "2 loaves"); key("Enter")"#, own.clone());
-    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Write into", "Search", &here))), "{}", answer.text);
-    let own = Some(vec![here.clone()]);
-    let well = |its: PageId, program: &str, only: Option<Vec<String>>| {
-        let answer = runs(&w, its, program, only);
-        assert_eq!(answer.end, End::Done, "{program}: {}", answer.text);
-    };
-    well(its, r#"press("Over there"); waitFor("Name")"#, own.clone());
     let address = format!("http://{there}/one?words=Hello");
     let goes = format!("goto({address:?})");
-    let answer = runs(&w, its, &goes, own.clone());
-    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &address, ""))), "{}", answer.text);
-    // Where it has the person's sign-in it goes too, and before it read anything everywhere.
+    let well = |its: PageId, program: &str, only: Option<Vec<String>>| {
+        let answer = runs(&w, its, program, only);
+        assert_eq!((answer.end, answer.left), (End::Done, None), "{program}: {}", answer.text);
+    };
+    let (own, its) = (Some(vec![here.clone()]), w.open_as(ACCOUNT, "/alone"));
+    let after = format!("read(); {goes}");
+    for (program, only, what) in
+        [(&goes, own.clone(), left("Open", &address, "")), (&after, None, left("Open", &address, ""))]
+    {
+        let answer = runs(&w, its, program, only);
+        assert_eq!((answer.end, answer.left), (End::Left, Some(what)), "{program}: {}", answer.text);
+    }
+    let answer = runs(&w, its, r#"press("Over there")"#, own.clone());
+    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Press", "Over there", &here))), "{}", answer.text);
+    // Where it is already, where its routine sends it, and before it read anything everywhere.
+    well(its, &format!("goto({:?}); press(\"Your order\")", w.site.at("/alone")), Some(vec![]));
+    let named = Alone { person: true, only: None, then: vec![there.clone()] };
+    let want = Want::Run { program: after.clone(), folder: Some(std::env::temp_dir()) };
+    assert_eq!(w.ask_as(its, want, Some(named)).end, End::Done);
+    well(its, &format!("goto({:?}); {goes}", w.site.at("/one")), None);
+    // Where it has the sign-in of the person it goes too.
     w.pages.sites(vec![(there.clone(), true)]);
-    let its = w.pages.open_for(w.agent, true, ACCOUNT, &format!("http://{there}/form"));
-    well(its, &format!("waitFor(\"Name\"); {goes}"), own);
-    w.pages.sites(Vec::<(String, bool)>::new());
-    well(its, &format!("goto({:?})", w.site.at("/one")), None);
+    well(w.open_as(ACCOUNT, "/alone"), &goes, own);
 }

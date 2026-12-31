@@ -25,7 +25,7 @@ pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
             line: Line::new(shared.clone(), run, until, folder),
             fresh: fresh.into(),
             told: Default::default(),
-            held: Default::default(),
+            sought: Default::default(),
         });
         let (end, words) = work(&hand, &ask.want);
         if !words.is_empty() {
@@ -128,7 +128,7 @@ fn why(end: End) -> Option<&'static str> {
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
         End::Left => {
-            "Stopped before a step that goes further than reading and filling in: nobody sits here. It was not done, and Nova \
+            "Stopped before a step that goes further than reading: nobody sits here. It was not done, and Nova \
              tells the person so by itself. Look for no other way to it, and go on with the rest."
         }
         End::Maker => crate::signs::MAKER_IS_THEIRS,

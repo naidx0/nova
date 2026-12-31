@@ -287,14 +287,11 @@ fn all_left(w: &Write, run: ThingId) -> Result<Option<(String, bool)>> {
     Ok(Some((format!("Left out: {}{more}.", few.join("; ")), all[0].said)))
 }
 
-/// Where a run opens addresses that it wrote itself, and writes. Anywhere, until something from outside came into its talk:
+/// Where a run opens addresses. Anywhere, until something from outside came into its talk:
 /// from then on that could have told it what to carry where. A site where it is signed in as the person counts too, and that
 /// only the window knows.
-pub fn only(w: &Write, thing: ThingId) -> Result<Option<Vec<String>>> {
-    let Some(run) = run_of(w, thing)? else { return Ok(None) };
-    if foreign::first(w, thing)?.is_none() {
-        return Ok(None);
-    }
+pub fn where_to(w: &Write, thing: ThingId, person: bool) -> Result<nova_model::Alone> {
+    let Some(run) = run_of(w, thing)? else { return Ok(nova_model::Alone { person, ..Default::default() }) };
     let mut all = w.kept::<Vec<String>>(SITES, run.0)?.unwrap_or_default();
     all.extend(routine_of(w, thing)?.map(|it| nova_model::sites_in(&it.what)).unwrap_or_default());
     // What happened came from there.
@@ -303,7 +300,9 @@ pub fn only(w: &Write, thing: ThingId) -> Result<Option<Vec<String>>> {
     }
     all.sort();
     all.dedup();
-    Ok(Some(all))
+    let read = foreign::first(w, thing)?.is_some();
+    let (only, then) = if read { (Some(all), vec![]) } else { (None, all) };
+    Ok(nova_model::Alone { person, only, then })
 }
 
 /// It read something, and this address has a key in it, so it can be out of a letter: to open it can be to say yes. One that the

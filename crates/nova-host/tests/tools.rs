@@ -2442,7 +2442,7 @@ async fn a_routine_that_reads_as_me_asks_nobody_for_a_sign_in() {
     // It may read the page of another. A window that says that they are signed in there, and that they are to be asked, gets a no.
     p.w.until("a look", |w| !w.pages.is_empty()).await;
     // An older window knows nothing of what is left out, so it gives no sign-in.
-    let nobody = Some(Alone { person: true, only: Some(vec![]) });
+    let nobody = Some(Alone { person: true, only: Some(vec![]), then: vec![] });
     assert_eq!((p.w.pages[0].by, p.w.pages[0].person, &p.w.pages[0].alone), (run, false, &nobody));
     let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
     p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });

@@ -1912,7 +1912,7 @@ fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
         s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, setting));
         let id = uuid::Uuid::new_v4();
         let want = PageWant::Look;
-        let alone = run.map(|person| nova_model::Alone { person, only: None });
+        let alone = run.map(|person| nova_model::Alone { person, ..Default::default() });
         let ask = PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person, alone };
         s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
         let answer = |s: &Screen| {

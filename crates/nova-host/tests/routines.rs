@@ -909,11 +909,14 @@ async fn a_run_works_in_my_pages_and_its_result_names_what_it_left_out() {
     let page = w.things.values().find(|t| t.from == Some(run)).unwrap();
     assert!(page.person && page.behind, "{page:?}");
     let ask = answers(&mut w, 1, well("Filled in")).await;
-    assert_eq!((ask.person, ask.alone), (false, Some(Alone { person: true, only: None })));
+    assert_eq!(
+        (ask.person, ask.alone),
+        (false, Some(Alone { person: true, only: None, then: vec!["shop.example".into()] }))
+    );
     answers(&mut w, 2, well("2 loaves")).await;
     // It read what others wrote, so from here on it writes only where it was already.
     let ask = answers(&mut w, 3, ends_before("Send")).await;
-    assert_eq!(ask.alone, Some(Alone { person: true, only: Some(vec!["shop.example".into()]) }));
+    assert_eq!(ask.alone, Some(Alone { person: true, only: Some(vec!["shop.example".into()]), then: vec![] }));
     // The name is the page's, so it is no mark of the talk.
     answers(&mut w, 4, ends_before("Pay [now](https://evil.example) `4`")).await;
     done(&mut w, id, 1).await;

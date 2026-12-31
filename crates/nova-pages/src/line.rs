@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nova_model::sources::Seen;
+use nova_model::{harmless, site_of, sources::Seen};
 use serde_json::Value;
 
 use crate::log::Log;
@@ -156,6 +156,8 @@ pub struct Board {
     pub nobody: Option<Alone>,
     /// Before this it ended.
     pub left: Option<Undone>,
+    /// The words that it looks for: in an address they are its own, and no order of the page.
+    pub sought: Option<String>,
     /// When it last did something there, or something loaded.
     pub acted: Option<Instant>,
     /// What the agent saw last, and of which document.
@@ -209,8 +211,46 @@ impl Board {
         self.pictures.clear();
         self.read.clear();
         self.sign_in = None;
-        (self.nobody, self.left) = (None, None);
+        (self.nobody, self.left, self.sought) = (None, None, None);
         fresh
+    }
+
+    /// Nobody sits at the agent whose program this is, so it ends here, before this was done.
+    pub fn leaves(&mut self, does: &str, what: &str, at: &str) {
+        // One that has no site, a file or what a page made itself, is one of its own.
+        let left = Undone { does: does.into(), what: self.clean(what), site: site_of(at).unwrap_or_default() };
+        self.did.ends(false);
+        (self.left, self.cut) = (Some(left), Some(End::Left));
+    }
+
+    /// A run of a routine has it. Before its first program nobody does, and the person can come first.
+    pub fn only_reads(&self) -> bool {
+        self.nobody.is_some() && self.holder != Holder::Person && !(self.holder == Holder::Nobody && self.focused)
+    }
+
+    /// Whether a run may be there: where it is already, and where its routine lets it.
+    pub fn reaches(&self, to: &str) -> bool {
+        let here = site_of(&self.address).is_some_and(|here| site_of(to) == Some(here));
+        here || self.nobody.as_ref().is_none_or(|it| it.reaches(to))
+    }
+
+    /// Whether the whole page may go there. One that a run of a routine has goes nowhere, by a redirect or by itself, where
+    /// the address says that something is done. `posts`: something is handed over.
+    pub fn may_go(&mut self, to: &str, posts: bool) -> bool {
+        if !self.only_reads() {
+            return true;
+        }
+        let leads_out = !to.starts_with("about:") && !self.reaches(to);
+        let plain = self.sought.as_ref().map_or_else(|| to.into(), |words| harmless::without(to, words));
+        if !posts && !leads_out && (to.starts_with("about:") || harmless::only_opens(&plain)) {
+            return true;
+        }
+        self.log.blocks(to, "nobody sits at this routine, and it only reads");
+        // Between two programs too: the next one hears of it.
+        if self.left.is_none() {
+            self.leaves("Open", to, "");
+        }
+        false
     }
 
     pub fn say(&mut self, words: String) {
@@ -399,6 +439,13 @@ impl Line {
     pub fn send(&self, session: &str, method: &'static str, params: Value) -> u64 {
         let call = self.calls.get() + 1;
         self.calls.set(call);
+        // The last word on it: whatever is forgotten elsewhere, a run of a routine presses and writes nothing.
+        let acts = method.starts_with("Input.") || method == "DOM.setFileInputFiles";
+        if acts && self.shared.board().nobody.is_some() {
+            self.shared
+                .note(|board| board.answers.insert(call, Err("Nobody sits here, so nothing is pressed.".into())));
+            return call;
+        }
         let (page, run) = (self.shared.page, self.run);
         self.shared.jobs().push(Job::Call { page, run, call, session: session.into(), method, params });
         call

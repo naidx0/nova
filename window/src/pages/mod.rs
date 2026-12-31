@@ -665,6 +665,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
         let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
         let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
+        let run = nova.desk.thing(thing).is_some_and(|it| nova.desk.by_itself(it));
         let web = web(nova);
         let page = web.open.entry(thing).or_insert_with(|| Page::new(address));
         page.mine = profile == Profile::Mine && whole.is_none();
@@ -679,6 +680,9 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
                 (None, None) => pages.open(profile, &at),
             };
             page.id = Some(id);
+            if run {
+                pages.only_reads(id);
+            }
             if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
                 pages.zoom(id, zoom);
             }

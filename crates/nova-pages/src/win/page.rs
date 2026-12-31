@@ -1226,8 +1226,10 @@ impl Page {
                 if let Some(args) = args {
                     let address = read(|p| args.Uri(p));
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
+                    // Only what hands something over says of which kind that is.
+                    let posts = ask(|p| args.RequestHeaders()?.Contains(w!("Content-Type"), p)).as_bool();
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
-                    if !(was_there || page.beside(&address)) || !page.may_go(&address) {
+                    if !(was_there || page.beside(&address)) || !page.may_go(&address, posts) {
                         return args.SetCancel(true);
                     }
                     *page.folder.borrow_mut() = folder(&address);
@@ -1591,6 +1593,9 @@ impl Page {
         // SAFETY: the engine passes live objects on this thread.
         unsafe {
             let download = args.DownloadOperation()?;
+            if !self.may_keep(&read(|p| download.Uri(p))) {
+                return args.SetCancel(true);
+            }
             // The engine takes a broken one up again by itself, as a new one. The old one goes on for ever, with a reason.
             let uri = read(|p| download.Uri(p));
             let broke = |(it, _): &File| ask(|r| it.InterruptReason(r)).0 != 0 && read(|p| it.Uri(p)) == uri;

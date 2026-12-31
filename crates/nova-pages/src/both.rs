@@ -566,7 +566,9 @@ impl Pages {
     }
 
     /// A run of a routine opened it, and nobody sits there. So already its first address goes nowhere on where something is done.
-    pub fn only_reads(&self, _: PageId) {}
+    pub fn only_reads(&self, id: PageId) {
+        self.with(id, |page| page.shared.note(|board| board.nobody = Some(crate::Alone::default())));
+    }
 
     /// The person is done: agents may go on.
     pub fn give_back(&self, id: PageId) {
@@ -667,7 +669,8 @@ impl Inner {
         let new = self.add(page.profile, None);
         new.as_person.set(page.as_person.get());
         new.theirs.set(page.theirs.get());
-        new.shared.note(|board| board.paced = new.as_person.get());
+        let nobody = page.shared.board().nobody.clone();
+        new.shared.note(|board| (board.paced, board.nobody) = (new.as_person.get(), nobody));
         new.by.set(page.by.get());
         new.person.set(page.person.get());
         new.opener_is.set(Some(page.id));
@@ -683,7 +686,10 @@ impl Inner {
     }
 
     pub fn hold(self: &Rc<Self>, page: &Rc<Page>, holder: Holder) {
-        let before = page.shared.note(|board| std::mem::replace(&mut board.holder, holder));
+        let before = page.shared.note(|board| {
+            board.nobody = None;
+            std::mem::replace(&mut board.holder, holder)
+        });
         if holder == Holder::Person {
             self.finish(page, End::Taken);
             if before != holder {
@@ -735,12 +741,16 @@ impl Inner {
         let run = self.runs.get();
         self.runs.set(run + 1);
         page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
-        if let Some(only) = ask.alone.as_mut().and_then(|it| it.only.as_mut()) {
-            only.extend(self.sites.borrow().open_to(page.who()));
+        if let Some(alone) = ask.alone.as_mut() {
+            alone.only.as_mut().unwrap_or(&mut alone.then).extend(self.sites.borrow().open_to(page.who()));
         }
         let fresh = page.shared.note(|board| {
+            // It was held back from an address while no program ran, so this one ends with that.
+            let left = board.left.take().filter(|_| ask.alone.is_some());
             let fresh = board.begin(run, Holder::Agent(ask.by));
             board.nobody.clone_from(&ask.alone);
+            board.cut = left.is_some().then_some(End::Left);
+            board.left = left;
             fresh
         });
         *page.asked.borrow_mut() = Some((run, done));

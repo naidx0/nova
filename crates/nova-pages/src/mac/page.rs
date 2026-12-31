@@ -1024,8 +1024,11 @@ impl Page {
             // SAFETY: as above. Without a frame it is for a new window.
             let whole = unsafe { to.targetFrame().map(|frame| frame.isMainFrame()) };
             let address = url.absoluteString().map(|address| address.to_string()).unwrap_or_default();
+            // SAFETY: as above.
+            let how_sent = unsafe { to.request().HTTPMethod() };
+            let posts = how_sent.is_some_and(|how| !how.to_string().eq_ignore_ascii_case("GET"));
             let may = match whole {
-                Some(true) => self.may_go(&address),
+                Some(true) => self.may_go(&address, posts),
                 Some(false) => self.may_hold(&address),
                 None => true,
             };
@@ -1043,9 +1046,7 @@ impl Page {
                 }
                 self.keeps_out(&address, how);
                 *self.meant.borrow_mut() = address;
-                // SAFETY: as above.
-                let how = unsafe { to.request().HTTPMethod() };
-                self.sent.set(how.is_some_and(|how| !how.to_string().eq_ignore_ascii_case("GET")));
+                self.sent.set(posts);
             }
             // SAFETY: as above.
             let keeps = unsafe { to.shouldPerformDownload() };
@@ -1062,7 +1063,8 @@ impl Page {
     }
 
     pub fn opens(&self, how: &WKWebViewConfiguration, to: &WKNavigationAction) -> Option<Retained<WKWebView>> {
-        let inner = self.up.upgrade()?;
+        // Nobody sits there who asked for a window.
+        let inner = self.up.upgrade().filter(|_| !self.shared.board().only_reads())?;
         // SAFETY: the engine passes a live object.
         let address = unsafe { to.request().URL() }.and_then(|url| url.absoluteString());
         let address = address.map(|a| a.to_string()).unwrap_or_default();

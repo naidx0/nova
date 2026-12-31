@@ -104,8 +104,8 @@ const OLDER: &str = "The window with this page is one of an older Nova, where no
 const NOBODY: &str =
     "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.";
 const LEFT: &str = "Nobody sits here, so this address was left out, and Nova tells the person so by itself. Once you read what \
-                    others wrote, you open by yourself only sites that the routine names, or that you opened before. Where the \
-                    person is signed in, go there with goto on a page that you have. Links on a page you can press.";
+                    others wrote, you open only sites that the routine names, or that you opened before. Where the person is \
+                    signed in, go there with goto on a page that you have.";
 pub const TURNED_OFF: &str = "The person turned this off for the routine. End your turn now, and say what you have.";
 /// How to work on a page, told once to each run that reads one.
 pub const GUIDE: &str = include_str!("page.md");
@@ -2251,7 +2251,7 @@ impl Host {
             }
             let person = Self::has_person(w, thing)?;
             let alone = routines::as_you(w, thing)?;
-            let alone = if alone { Some(nova_model::Alone { person, only: routines::only(w, thing)? }) } else { None };
+            let alone = if alone { Some(routines::where_to(w, thing, person)?) } else { None };
             Ok((turn, wake, person && alone.is_none(), alone))
         })?;
         let limit = self.limits.page.min(self.patience(&turn.agent));
@@ -2882,7 +2882,7 @@ impl Host {
             return refuse(NoCode::Missing, NO_WINDOW_YET);
         }
         let may = self.write(Keep::Disk, |w| {
-            let alone = nova_model::Alone { person: true, only: routines::only(w, thing)? };
+            let alone = routines::where_to(w, thing, true)?;
             if nova_model::harmless::only_opens(url) && alone.reaches(url) && !routines::was_given(w, thing, url)? {
                 return routines::opens(w, thing, url).map(|()| true);
             }
