@@ -134,7 +134,7 @@ impl Desk {
     }
 
     fn tidy(&self) -> Option<Tidy> {
-        self.own_novas().filter_map(|(_, it)| it.tidy).max_by_key(|it| it.at)
+        self.own_novas().filter_map(|(_, it)| it.tidy).chain(self.taste.tidy).max_by_key(|it| it.at)
     }
 
     pub fn settle_after(&mut self, hours: u32) {
@@ -154,17 +154,19 @@ impl Desk {
         self.taste.knows_tidy = true;
         self.show(crate::Show::Tidied);
         let at = self.now.max(self.tidy().map_or(0, |it| it.at + 1));
+        let tidy = Tidy { hours, tabs: Some(tabs), at };
+        self.taste.tidy = Some(tidy);
         for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
-            self.act(id.0, Act::Tidy { id, tidy: Tidy { hours, tabs: Some(tabs), at } });
+            self.act(id.0, Act::Tidy { id, tidy });
         }
     }
 
-    /// The same for a computer that was away then.
+    /// The same for a computer that was away then, or whose engine was too old. That one is asked again once it is another.
     pub(crate) fn carry_tidy(&mut self) {
         let Some(tidy) = self.tidy() else { return };
         let old = |it: &Thing| it.tidy.is_none_or(|old| old.at < tidy.at);
-        let lacks: Vec<_> =
-            self.own_novas().filter(|(h, it)| self.hosts[*h].listed() && old(it)).map(|(_, it)| it.id).collect();
+        let asks = |h: usize| self.hosts[h].listed() && !self.hosts[h].no_tidy;
+        let lacks: Vec<_> = self.own_novas().filter(|(h, it)| asks(*h) && old(it)).map(|(_, it)| it.id).collect();
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Tidy { id, tidy }));
     }
 

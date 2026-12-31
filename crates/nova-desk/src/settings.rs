@@ -259,7 +259,7 @@ impl Desk {
             };
             let (tabs, sessions) = (self.closes_tabs_after(), self.settles_after());
             let (from, now) = (after(&Tidy::TABS, tabs), tabs.to_string());
-            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", "", Way::Menu, from, now));
+            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", &about, Way::Menu, from, now));
             let (from, now) = (after(&Tidy::SESSIONS, sessions), sessions.to_string());
             all.insert(6, one(SESSIONS, "Look", "Settle sessions I have not used for", &about, Way::Menu, from, now));
         }

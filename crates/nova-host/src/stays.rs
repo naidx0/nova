@@ -147,11 +147,17 @@ pub fn stays(w: &Write, around: &Around, id: ThingId) -> Option<Stays> {
 
 fn looks(w: &Write, around: &Around, id: ThingId) -> Result<Option<Stays>> {
     let Some(own) = w.thing(id)? else { return Ok(Some(Stays::Other)) };
-    // A helper goes with its session. One that Nova started for the person is one of theirs, and so is one that they began
-    // from a page.
+    // A helper goes with its session, also when that is on another computer. One that Nova started for the person is one of
+    // theirs, and so is one that they began from a page.
     let helps = own.from.filter(|from| *from != around.nova).map(|from| w.thing(from)).transpose()?.flatten();
     let helps = helps.filter(Thing::is_thread);
-    if id == around.nova || own.settled || own.inside || !own.is_thread() || helps.is_some() {
+    if id == around.nova
+        || own.settled
+        || own.inside
+        || !own.is_thread()
+        || helps.is_some()
+        || crate::tools::afar::is_owned(w, id)?
+    {
         return Ok(Some(Stays::Other));
     }
     let piece = Piece::of(w, id)?;

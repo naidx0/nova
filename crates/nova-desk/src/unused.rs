@@ -125,7 +125,8 @@ impl Desk {
             _ if !it.is_thread() || self.is_nova(it.id) => false,
             _ => {
                 let runs = |it: &&Job| it.state == JobState::Runs;
-                let later = it.waits() || it.again.is_some() || self.helpers(it.id) > 0;
+                let helped = self.helpers(it.id) > 0 || self.helper_asks(it.id);
+                let later = it.waits() || it.again.is_some() || helped;
                 !it.busy() && it.mark != Mark::Fresh && !later && self.jobs_of(it.id).iter().all(|it| !runs(it))
             }
         }
@@ -157,8 +158,9 @@ impl Desk {
         }
     }
 
-    /// It is there again, whoever brought it back, and its tab is where it stood.
+    /// It is there again, whoever brought it back, and its tab is where it stood. Whoever does that wants it, so it is as new.
     pub(crate) fn is_there_again(&mut self, id: ThingId) {
+        self.uses_at_once(id);
         self.places.goes.remove(&id);
         if self.places.tab_of(View::Thing(id)).is_none() {
             self.places.puts_back(View::Thing(id));
@@ -179,12 +181,13 @@ impl Desk {
         self.show(crate::Show::Tidied);
         if self.places.goes.is_empty() {
             let tabs: Vec<_> = self.tabs_go().filter(|it| it.1 <= self.now).map(|it| it.0).take(FEW).collect();
-            return tabs.into_iter().for_each(|it| self.places.puts_by(it, self.now, true));
+            return tabs.into_iter().for_each(|it| self.places.puts_by(it, self.now, true, true));
         }
         for id in self.places.goes.iter().copied().take(FEW).collect::<Vec<_>>() {
             self.places.goes.remove(&id);
             if let Some(tab) = self.may_go(id) {
-                self.places.puts_by(tab, self.now, self.thing(id).is_some_and(|it| it.tidied));
+                let (tidied, by_itself) = self.thing(id).map_or((false, false), |it| (it.tidied, it.by_itself));
+                self.places.puts_by(tab, self.now, tidied, by_itself);
             }
         }
     }
@@ -274,15 +277,20 @@ impl Desk {
         }
     }
 
-    /// What was closed in this window and is open nowhere in it, the last one first.
+    /// What was closed in this window and is open nowhere in it, the last one first. Of what went by itself only the last
+    /// ones: a list has to be read, and the line about them brings back all.
     pub fn closed_tabs(&self) -> Vec<Closed<'_>> {
         let there = |it: &View| match it {
             View::New(id) => self.slips.get(&id.0).is_some_and(crate::Slip::has_words),
             _ => it.thing().is_none_or(|id| self.thing(id).is_some()),
         };
-        let mut seen = HashSet::new();
+        let (mut seen, mut went) = (HashSet::new(), 0);
         let mut all = vec![];
         for tab in self.places.all_closed().rev() {
+            went += usize::from(tab.by_itself);
+            if tab.by_itself && went > crate::places::CLOSED {
+                continue;
+            }
             let views = tab.views();
             let mut can = views.iter().filter(|it| there(it) && !self.has_tab(**it) && !seen.contains(*it));
             let Some(first) = can.next().copied() else { continue };
@@ -336,12 +344,12 @@ impl Desk {
 
 impl crate::places::Places {
     /// It goes and can be opened again as every tab that was closed. `tidied`: until the person has heard of it, it also comes
-    /// back by itself with its session.
-    fn puts_by(&mut self, id: TabId, now: Ms, tidied: bool) {
-        self.close(id, Some(now));
-        if let Some(tab) = self.closed_mut().find(|it| it.id == id) {
-            (tab.tidied, tab.by_itself) = (tidied, tidied);
+    /// back by itself with its session. `by_itself`: nobody closed it, also when they heard of that elsewhere.
+    fn puts_by(&mut self, id: TabId, now: Ms, tidied: bool, by_itself: bool) {
+        if let Some(tab) = self.tabs.iter_mut().find(|it| it.id == id) {
+            (tab.tidied, tab.by_itself) = (tidied, tidied || by_itself);
         }
+        self.close(id, Some(now));
     }
 
     /// The person knows that it went. Its tab is a closed one as every other.

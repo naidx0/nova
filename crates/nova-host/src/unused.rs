@@ -8,7 +8,7 @@ use crate::{
     acts::perform,
     loops,
     stays::{Around, Links, Piece, Programs, stays},
-    uses,
+    tools, uses,
 };
 use nova_agents::runs;
 use nova_model::{Act, Ms, Thing, ThingId, Tidy, Who};
@@ -113,6 +113,10 @@ fn look(w: &mut Write, around: &Around, all: &[Thing], long: Ms, behind: Option<
     for it in all.iter().filter(|it| it.id != around.nova && behind.is_none_or(|id| it.id > id)) {
         let mut due = it.touched + long;
         if due <= w.now {
+            // Its session is on another computer, and that one says when it goes.
+            if tools::afar::is_owned(w, it.id)? {
+                continue;
+            }
             if asked == ASKED || found.may.len() == FEW {
                 return Ok(found);
             }
@@ -448,6 +452,40 @@ mod tests {
         w.puts(begun, Some(page), Kind::Thread { pick: None });
         w.ahead = 38 * HOUR;
         assert_eq!(w.goes(), [begun]);
+    }
+
+    /// The press may come before or after what the window tells, or alone.
+    #[test]
+    fn whoever_brings_it_back_has_used_it() {
+        let mut w = World::new();
+        let one = w.session();
+        w.ahead = 13 * HOUR;
+        assert_eq!(w.goes(), [one]);
+        w.ahead += HOUR;
+        let (nova, press) = (w.nova, Act::Settle { id: one, settled: false, at: None });
+        w.write(|w| perform(w, &press, Who::Me, nova, true, |_| true));
+        assert_eq!((w.goes(), w.row(one).settled), (vec![], false));
+        w.ahead += 13 * HOUR;
+        assert_eq!(w.goes(), [one], "and then it is as any other");
+    }
+
+    /// Its session is on that computer, so it is not known here whether anybody uses that. It goes when that one says so.
+    #[test]
+    fn who_works_here_for_another_computer_does_not_go_by_itself() {
+        let mut w = World::new();
+        let (theirs, own) = (w.session(), w.session());
+        let from = ThingId::new();
+        w.write(|w| w.change_thing(theirs, |it| it.from = Some(from)));
+        w.write(|w| {
+            let owner = serde_json::json!({
+                "host": nova_model::HostId::new(), "computer": "Mac", "by": from, "rights": nova_model::Rights::Reads,
+                "names": {}
+            });
+            w.keep("afar owner", theirs.0, Some(&owner))
+        });
+        w.ahead = 13 * HOUR;
+        assert_eq!(w.looks(None).may, [own]);
+        assert_eq!(w.with_around(|w, around| put_away(w, around, 12 * HOUR, &[theirs, own])), [own]);
     }
 
     #[test]

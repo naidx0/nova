@@ -286,6 +286,10 @@ pub fn perform(
         }
         Act::Settle { id, settled, at } => {
             let mut row = thing_of(w, *id)?;
+            if row.settled && !*settled {
+                // Whoever brings it back wants it. Else it would go again with the next look.
+                crate::uses::used_now(w, *id)?;
+            }
             row.pressed(*settled, Thing::pressed_at(*at, w.now));
             row.shut = *settled && row.from.is_some() && !row.is_thread();
             w.put_thing(row)?;
