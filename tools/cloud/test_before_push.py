@@ -68,6 +68,31 @@ class Pushes(unittest.TestCase):
     def test_a_filter_of_tests_that_wait_to_be_asked(self): self.refused("fix: a\n\nTest: linux:engine:test(it_draws)", "`Look:` line")
     def test_a_filter_that_cannot_be_read(self): self.refused("fix: a\n\nTest: linux:engine:test(it_adds", "cannot be read")
     def test_a_system_that_nobody_knows(self): self.refused("fix: a\n\nTest: lunix:engine:test(it_adds)", "not a test that can run")
+    def test_which_tests_are_there_and_which_are_guards(self):
+        self.write("crates/nova-a/src/more.rs", "#[cfg(test)]\n#[path = \"far.rs\"]\nmod deep;\n")
+        self.write("crates/nova-a/src/far.rs", """fn files() -> String {
+    env!("CARGO_MANIFEST_DIR").to_owned() + "/src"
+}
+#[test]
+fn no_file_says_it_twice() {
+    files();
+}
+fn opens() -> World {
+    World::new()
+}
+#[test]
+fn what_opens_a_window_is_no_guard() {
+    files();
+    opens();
+}
+#[tokio::test]
+async fn it_waits() {}
+""")
+        says = "import importlib.util as u, sys; s = u.spec_from_file_location('bp', sys.argv[1]); bp = u.module_from_spec(s); s.loader.exec_module(bp); " \
+               "all = bp.there.tests('.', 'engine', 'linux'); print([it.name for it in bp.there.chosen(sys.argv[2], all)], [it.name for it in bp.guards('engine', all)])"
+        said = subprocess.run([sys.executable, "-c", says, os.path.join(self.at, TOOL), "test(/^more::/) and not test(#*_guard) - test(=more::deep::it_waits)"], cwd=self.at, capture_output=True, text=True)
+        self.assertEqual(said.stdout.strip(), "['more::deep::no_file_says_it_twice'] ['more::deep::no_file_says_it_twice']", said.stderr)
+
     def test_a_key(self): self.refused("fix: a", "looks like a key", a="ghp_" + "aB3" * 12)
     def test_a_clash_that_was_not_mended(self): self.refused("fix: a", "left of a clash", a="<<<<<<< HEAD\na\n")
     def test_a_folder_of_a_person(self): self.refused("fix: a\n\nSeen in /Users/" + "jdoe/dev", "folder of a person")
