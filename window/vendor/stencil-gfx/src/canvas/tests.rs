@@ -1687,6 +1687,19 @@ fn an_idle_window_lets_go_of_spare_targets_and_images() {
 	assert!(held.root.total() > 0, "what the window shows stays");
 }
 
+/// Nova: a host asks for the first time [`Renderer::REST`] after a frame.
+/// That was five seconds, so in a window that drew one picture the second
+/// surface and what is [`LARGE`] stayed four seconds longer than they had to.
+#[test]
+fn after_one_picture_a_host_asks_as_soon_as_what_is_large_may_go() {
+	assert_eq!(Renderer::REST, LARGE_AGE);
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	frame(&mut renderer, &gpu, &layered(0.5));
+	let left = renderer.trim_pools(Instant::now() + Renderer::REST);
+	assert!(left.is_some_and(|left| left <= SPARE_AGE - LARGE_AGE), "and once more for what is small");
+}
+
 /// A half transparent layer, whose target returns to the root's pool.
 fn layered(opacity: f32) -> Scene {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);

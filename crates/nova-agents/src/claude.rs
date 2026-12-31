@@ -1520,7 +1520,8 @@ fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
         if matches!(name, "Agent" | "Task") { words::kind(text(&input["subagent_type"])) } else { String::new() };
     let call = begun(what(name, input, desk));
     let why = if call.tool == Tool::Run { words::one_line(text(&input["description"]), 120) } else { String::new() };
-    Call { kind, why, ..call }
+    let skill = if name == "Skill" { text(&input["skill"]).into() } else { String::new() };
+    Call { kind, why, skill, ..call }
 }
 
 /// The tool, and what it was used on.
@@ -1814,6 +1815,18 @@ mod tests {
         assert_eq!(came("Read", &input, &words, &Value::Null, &desk).saw, "", "it gave none");
         let given = came("mcp__cupshop__draw", &json!({}), &block, &Value::Null, &desk);
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
+
+    /// Which skill it took only its own tool says. The words of its row stay as they are.
+    #[test]
+    fn a_skill_that_it_calls_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(Path::new("/work")));
+        let input = json!({"skill": "nova:notes", "args": "of today"});
+        let block = json!({"type": "tool_result", "tool_use_id": "c1", "content": "Launching skill: nova:notes"});
+        let call = came("Skill", &input, &block, &Value::Null, &desk);
+        assert_eq!((&call.tool, &*call.target), (&Tool::Other("Skill".into()), ""));
+        assert_eq!(call.skill, "nova:notes");
+        assert_eq!(call_of("mcp__cupshop__pour", &input, &desk).skill, "", "a server can take a word of that name");
     }
 
     /// A file is written for a minute; its name is there after a second.

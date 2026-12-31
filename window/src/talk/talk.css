@@ -383,6 +383,7 @@
 .told-now .told-lit { color: transparent; --calm: var(--words2); --light: var(--words); }
 .told-change { margin: 4px 0 8px; border-radius: var(--r-row); background: var(--under-output); overflow: hidden; }
 .told-file { height: 32px; padding: 4px 12px 0; font: var(--second); color: var(--words); }
+.told-change > p { margin: 0; padding: 4px 12px 0; font: var(--output-type); color: var(--words3); }
 .told-code { padding: 4px 0 9px; }
 .told-code.open { max-height: 320px; }
 .told-code pre { min-height: 19px; padding: 0 12px; font: var(--output-type); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--output); user-select: text; }
@@ -769,6 +770,9 @@
 .step-now { display: flex; align-items: center; gap: 10px; flex: 0 100 auto; min-width: 96px; height: 28px; color: var(--words3); }
 .step-now .fades { margin-right: -8px; }
 .step-now:hover { color: var(--words); }
+/* Of a plan that was put away only the way to it is left. */
+.plan-off { min-width: 0; flex: none; gap: 8px; }
+.plan-off .plan-is { color: inherit; }
 .step-gone { margin-left: -8px; color: var(--words3); }
 /* With nothing before it, it begins where the line does. */
 .talk-now:not(:has(.talk-does)) :is(.step-now, .plan-starts) { order: -1; }
@@ -1225,7 +1229,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
 .answers .pill { position: relative; background: var(--rests); transition: opacity var(--changes) var(--lands); }
 .answers > .act.pill.main { color: var(--words); }
-.answers > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
+.answers:not(.plan-starts) > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
 .answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
 .answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
 .answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }

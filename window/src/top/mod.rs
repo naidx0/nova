@@ -455,7 +455,7 @@ impl Area for Top {
 
 /// The Inbox and Find.
 pub fn places(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let waits = nova.desk.needs_me();
+    let (waits, sign) = (nova.desk.needs_me(), nova.desk.sign_of_all());
     let control = match waits {
         0 => words::CONTROL.into(),
         1 => format!("{}, 1 needs you", words::CONTROL),
@@ -464,8 +464,9 @@ pub fn places(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="places">
             if nova.narrow {
-                <button id="fold" class="place" aria-haspopup="dialog" title={left::OVER} aria-label={left::OVER} on:click={press(left::come)}>
+                <button id="fold" class="place" aria-haspopup="dialog" title={left::OVER} aria-label={marks::listed(&[left::OVER, words::sign(sign)])} on:click={press(left::come)}>
                     <i:sidebar/>
+                    if sign != Sign::None { <span class="fold-sign">{|doc: &mut Document, at| marks::draw(doc, at, sign, Icon::Cell)}</span> }
                 </button>
             }
             <button id="control" class="place" class:on={nova.desk.front() == View::Control} title={control.clone()} aria-label={control}
