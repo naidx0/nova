@@ -36,12 +36,6 @@ from PIL import Image, ImageChops
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control, Window, user
-if "--help" in sys.argv:
-    sys.stdout = sys.stderr
-    os.environ.setdefault("STARTS_OUT", str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "starts"))
-    import afar
-    afar.main([])
-    sys.exit("only a try")
 
 MARKS = ["main", "card", "driver", "gpu", "gpu_warm", "boot", "window", "gpu_joined", "renderer", "attached", "hooks", "frame", "interactive", "called", "greeted", "answered", "met", "asked", "read"]
 # From the call for the engine to its words in the picture: they came to the program, and the thread that draws read them.
