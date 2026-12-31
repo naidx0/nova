@@ -173,6 +173,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// So many rows back a list is looked for that stands at the side of its talk.
+const LIST_BACK: usize = 2_000;
 /// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
 const FAR: u32 = 500;
 /// And when the page before was light: it holds up nothing that comes behind it for longer than a usual one.
@@ -2391,6 +2393,27 @@ impl Desk {
     /// The last turn there left a list with something still to do, and it has no place yet.
     pub fn left_list(&self, thing: ThingId) -> bool {
         self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
+    }
+
+    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that.
+    pub fn list_comes(&self, thing: ThingId) -> bool {
+        let more = |it: &Chat| !it.loaded() || it.older() && it.newest().count() < LIST_BACK;
+        self.thing(thing).is_some() && self.list_of(thing).is_none() && self.chat(thing).is_none_or(more)
+    }
+
+    /// Whether the page before what is here was not asked for yet.
+    pub fn seeks_list(&self, thing: ThingId) -> bool {
+        let asks = |it: &Chat| it.loaded() && !it.coming() && !it.paging && it.sought != it.from();
+        self.list_comes(thing) && self.chat(thing).is_some_and(asks)
+    }
+
+    /// One page further back.
+    pub fn seek_list(&mut self, thing: ThingId) {
+        if self.ask_older(thing, PAGE)
+            && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing)
+        {
+            chat.sought = chat.from();
+        }
     }
 
     fn has_no_side(&self, thing: ThingId) -> bool {
