@@ -523,7 +523,7 @@ const SLIDES: [(&str, usize, &str); 23] = [
     (
         "shown/card.rs",
         3,
-        "the open question goes past the lines between and they to their place, and once it is sent or put away its edge goes up with all that is under it: goes, draws_up",
+        "the open question goes past the lines between and they to their place, and once it is sent or gone its edge goes up with all that is under it: goes, draws_up",
     ),
     ("talk/activity.rs", 1, "the bubble with what Nova does now is as wide as its words: ends"),
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),

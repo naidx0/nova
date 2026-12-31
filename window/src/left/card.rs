@@ -92,9 +92,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let waits = nova.desk.waits_for(it.id);
                         let does = waits.map_or(&*it.line, |it| it.text);
                         let gone = it.absent.as_ref().filter(|it| !it.engine);
+                        // Its last line says that whole.
                         let does = if gone.is_some() && does == words::AWAY { "" } else { does };
                         // It says how it stands before what is in it, as the row does: "not just an icon".
                         let stands = if matches!(it.sign, Sign::Works(_)) { "" } else { it.stands(it.sign) };
+                        let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
                         let does = if stands.is_empty() && does.is_empty() { words::sign(it.sign) } else { does };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
