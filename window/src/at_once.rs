@@ -188,20 +188,19 @@ fn one_failed() -> Screen {
     s
 }
 
+/// "Explore" is a word of one maker's program (LEAD, #747). It may stand on the page of that helper, and in no list.
 #[test]
-fn the_name_of_a_helper_stands_apart_from_its_kind() {
+fn what_its_program_calls_a_helper_stands_in_no_list() {
     let mut s = one_failed();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(300.0);
     s.watch();
-    // In its card over the box, and in the talk, where one that ended is a step of the work.
-    // Who was sent has one line while one of them is at work, and it opens into them.
+    // Who was sent has one line in the talk while one of them is at work, and it opens into them.
     s.press(".helpers-sent");
     s.run(300.0);
-    for at in [".helps.broke", ".helped.broke"] {
-        let [name, kind] = [".helper-name .fades", ".helper-role"].map(|it| s.rect(s.one(&format!("{at} {it}"))));
-        // The last 14 of a name are the room in which it would fade.
-        assert!(kind[2] > 0.0 && kind[0] - name[0] - (name[2] - 14.0) >= 7.0, "{at}: {name:?} and {kind:?}");
+    for at in [".helps", ".helped"] {
+        let all = s.each(at);
+        assert!(!all.is_empty() && !all.concat().contains("Explore") && !all.concat().contains("reviewer"), "{all:?}");
     }
 }
 

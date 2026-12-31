@@ -7176,7 +7176,7 @@ fn helpers_and_plan_open_centered_over_their_own_box() {
             s.shot(&format!("{}-{width}", if plan { "plan" } else { "helpers" }));
             if !plan {
                 let roles = s.each(".crew-glass .helper-now");
-                assert_eq!(roles, ["Explore"; 3], "repeat the role only once per helper");
+                assert_eq!(roles, ["At work"; 3], "what its program calls a helper nobody else knows");
             }
             let [x, y, w, _] = s.rect(s.one(".box"));
             let [a, top, b, h] = s.rect(s.one(panel));
