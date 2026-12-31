@@ -1398,8 +1398,14 @@ impl Brain {
     }
 
     /// Each kind is counted as if nothing of it were chosen, so that one sees what else there is. All of it in one walk:
-    /// there can be a hundred thousand of them.
-    fn sifts(&self, look: &Look, hits: Option<&Hits>, ways: &str, given: &[Value]) -> Result<Sifts> {
+    /// there can be a hundred thousand of them. `shown`: with a common word that walk also says which ones the list has.
+    fn sifts(
+        &self,
+        look: &Look,
+        hits: Option<&Hits>,
+        (ways, given): (&str, &[Value]),
+        shown: &mut Option<Vec<(Ms, i64)>>,
+    ) -> Result<Sifts> {
         let mut sum = Sifts { days: vec![0; look.days.len()], ..Sifts::default() };
         if look.days.is_empty() {
             return Ok(sum);
@@ -1414,6 +1420,7 @@ impl Brain {
         let (mut not_who, mut not_feeds) = (HashMap::new(), HashMap::new());
         let common = hits.filter(|it| it.mine.is_none()).and_then(|it| it.common.as_ref());
         let hits = hits.filter(|_| common.is_none());
+        *shown = common.map(|_| vec![]);
         let (with, from) = hits.map_or_else(|| (String::new(), "talks t"), |it| (it.all(), HITS));
         let sql = format!(
             "{with} SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits, t.id FROM {from} CROSS JOIN feeds f ON f.key = t.feed \
@@ -1423,13 +1430,14 @@ impl Brain {
         let words = hits.map(|it| Value::from(it.words.clone()));
         let mut rows = asks.query(params_from_iter(words.into_iter().chain(given.iter().cloned())))?;
         while let Some(row) = rows.next()? {
-            if let Some(it) = common
-                && !it.talks.has(row.get(5)?)
-            {
+            let id: i64 = row.get(5)?;
+            if common.is_some_and(|it| !it.talks.has(id)) {
                 continue;
             }
             let (name, feed) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
             let (at, unread, waits): (Ms, bool, bool) = (row.get(2)?, row.get(3)?, row.get(4)?);
+            let mut shows = |it: bool| shown.iter_mut().filter(|_| it).for_each(|all| all.push((at, id)));
+            let keeps = look.keep == Some(id);
             if !waits {
                 let hides = [has(&sift.not_who, name), has(&sift.not_feeds, feed)];
                 if hides[0] {
@@ -1439,6 +1447,7 @@ impl Brain {
                     adds(&mut not_feeds, feed);
                 }
                 if hides.contains(&true) {
+                    shows(keeps);
                     continue;
                 }
             }
@@ -1457,6 +1466,7 @@ impl Brain {
             }
             sum.unread += u32::from(of && from && since && unread);
             sum.all += u32::from(of && from && since && new);
+            shows(keeps || of && from && since && new);
         }
         let most = |all: HashMap<String, u32>| {
             let mut all: Vec<_> = all.into_iter().collect();
@@ -1545,6 +1555,8 @@ impl Brain {
         let hits = self.hits(look)?;
         let order = if hits.is_some() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
         let order = if look.way == Some(MailWay::NoAnswer) { "t.at, t.id" } else { order };
+        let mut shown = None;
+        let sums = self.sifts(look, hits.as_ref(), (&ways, &given), &mut shown)?;
         let (fits, sifts) = sifted(&look.sift);
         let filter = format!("{ways} AND ({fits} OR t.id = ?)");
         let fit: Vec<Value> = given.iter().cloned().chain(sifts).chain([Value::from(look.keep.unwrap_or(0))]).collect();
@@ -1569,22 +1581,33 @@ impl Brain {
         let mut talks = match &hits {
             None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
             Some(Hits { common: Some(common), mine, .. }) => {
-                let sql = format!(
-                    "SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
-                     WHERE {filter} ORDER BY {order}"
-                );
-                let mut asks = self.db.prepare_cached(&sql)?;
-                let mut rows = asks.query(params_from_iter(fit))?;
                 let from = format!("{who} FROM entries h CROSS JOIN talks t ON t.id = h.talk");
                 let one = format!("{} WHERE h.id = ?", TALK.replace(" FROM talks t", &from));
                 let mut talks = vec![];
-                while let Some(row) = rows.next()? {
-                    let talk = row.get(0)?;
+                let mut full = |talk: i64| -> Result<bool> {
                     if common.talks.has(talk)
                         && let Some(id) = self.newest(talk, common, *mine)?
                     {
                         talks.extend(ask(&one, vec![id.into()])?);
-                        if talks.len() > count {
+                    }
+                    Ok(talks.len() > count)
+                };
+                if let Some(mut all) = shown {
+                    all.sort_unstable_by(|a, b| b.cmp(a));
+                    for (_, talk) in all {
+                        if full(talk)? {
+                            break;
+                        }
+                    }
+                } else {
+                    let sql = format!(
+                        "SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
+                         WHERE {filter} ORDER BY {order}"
+                    );
+                    let mut asks = self.db.prepare_cached(&sql)?;
+                    let mut rows = asks.query(params_from_iter(fit))?;
+                    while let Some(row) = rows.next()? {
+                        if full(row.get(0)?)? {
                             break;
                         }
                     }
@@ -1610,7 +1633,7 @@ impl Brain {
             dream: self.dreamt()?,
             sorted: self.sorted(now - DAY)?,
             habits: self.habits(now)?,
-            sifts: Some(self.sifts(look, hits.as_ref(), &ways, &given)?),
+            sifts: Some(sums),
             now,
             ..Stream::default()
         };
