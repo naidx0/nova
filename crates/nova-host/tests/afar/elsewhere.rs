@@ -515,3 +515,21 @@ async fn a_project_there_in_which_an_agent_works_or_that_is_a_part_is_left_alone
     assert_eq!(till(Path::new(&folder)), "two\n");
     git(Path::new(&folder), &["fsck", "--strict"]);
 }
+
+/// Nova was ended while it unpacked: what is half there goes, and what lies beside it stays.
+#[tokio::test]
+async fn what_was_half_unpacked_goes_when_nova_begins_again() {
+    let (mut it, _near, _far) = Two::new().await;
+    it.ends(1);
+    let all = it.folders[1].path().join("brought");
+    let (half, whole) = (all.join(".0a1b.half"), all.join("shop"));
+    [&half, &whole].map(|it| std::fs::create_dir_all(it).unwrap());
+    std::fs::write(half.join("till.txt"), "one\n").unwrap();
+    it.starts(1);
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while half.exists() {
+        assert!(std::time::Instant::now() < end, "it is still there");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(whole.exists());
+}
