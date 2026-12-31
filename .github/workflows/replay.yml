@@ -1,0 +1,23 @@
+# For one proof, and gone again after it: the check before a push against commits that GitHub has judged already.
+name: replay
+on: { push: { branches: ["naid/check-before-push"], paths: ["tools/cloud/replay.json"] } }
+permissions: { contents: read }
+concurrency: { group: replay, cancel-in-progress: true }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, GIT_LFS_SKIP_SMUDGE: "1" }
+jobs:
+  r:
+    strategy: { fail-fast: false, max-parallel: 6, matrix: { part: [0, 1, 2, 3, 4, 5] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0, path: tool }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-color-emoji
+          curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/linux | tar zxf - -C ~/.cargo/bin
+          python3 tool/tools/cloud/replay.py ${{ matrix.part }} 6
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "replay-${{ matrix.part }}", path: replay-out, retention-days: 7 }
