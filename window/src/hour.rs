@@ -217,9 +217,10 @@ fn hour(wide: f32, high: f32) {
     h.shot("helpers-escape");
     // "See all" beside it, where there is room for both. In a small window its page would lie over the talk.
     if wide > 1000.0 {
+        if h.s.all("#crew-see").is_empty() {
+            h.press("[id^=\"crew-\"]");
+        }
         h.press("#crew-see");
-    } else {
-        h.press("[id^=\"crew-\"]:not(#crew-see)");
     }
     h.new();
     h.s.say(REFUND);
