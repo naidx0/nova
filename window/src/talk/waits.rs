@@ -1,7 +1,7 @@
 //! Pending messages share the conversation scroll and keep their place in delivery order.
 
 use nova_desk::{Waits, words};
-use nova_model::{ItemId, ThingId, first_line, waiting::Words};
+use nova_model::{ItemId, ThingId, first_line, parts::Back, waiting::Words};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBlock, ui};
@@ -135,6 +135,10 @@ fn pulls(doc: &mut Document, ev: &Event) {
 
 /// The person presses it, and writes in it.
 fn edit(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    // What was given to a card is changed in the card, and that one asks again as soon as this waits no more.
+    if nova.desk.said_waiting(thing).iter().any(|it| it.item == item && it.changes && Back::read(it.text).is_some()) {
+        return removes(nova, thing, item);
+    }
     if nova.act(|d| d.edit(thing, item)) {
         writes(nova, thing);
     } else if nova.desk.edits(thing).is_none() {
@@ -289,6 +293,7 @@ fn noted(doc: &mut Document, at: NodeId, it: &Waits) -> NodeId {
 
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, moves: bool) -> NodeId {
     let (item, says) = (it.item, says(nova, it.text, it.files));
+    let back = Back::read(it.text);
     let changes = it.changes;
     let many = it.files.len();
     ui!(retain doc, at =>
@@ -309,7 +314,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                         hand(doc, move |n| removes(n, thing, item));
                     }
                 }}
-                on:click={press(move |n| edit(n, thing, item))}><span class="waits-words">{if it.text.trim().is_empty() { says.as_str() } else { it.text }}</span></button>
+                on:click={press(move |n| edit(n, thing, item))}>
+                if let Some(back) = &back { {|doc: &mut Document, at| crate::shown::card::bubble(doc, at, back)} }
+                else { <span class="waits-words">{if it.text.trim().is_empty() { says.as_str() } else { it.text }}</span> }
+            </button>
             <div class="waits-under">
                 if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
                 if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }

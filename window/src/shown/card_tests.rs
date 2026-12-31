@@ -541,11 +541,21 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     s.run(400.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty(), "nobody sends it twice");
     assert_eq!(lines(&s)[0], "Which boxes?: Small");
-    assert_eq!(s.each(".waits-says"), ["Before I begin"]);
+    let given = "Which boxes?SmallThe rest as you guessed";
+    assert_eq!(s.each(".waits-says"), [given], "it looks as it will once it is sent");
     let waits = s.one(".waits-says");
     s.window.ui.focus(waits);
     s.key(Key::Backspace, PLAIN);
     s.until("it asks again", |s| !s.all(SEND).is_empty());
+    assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
+
+    // To change it is the same: the card has the questions, and no field with its lines.
+    s.press(SEND);
+    s.until("it waits again", |s| s.each(".waits-says") == [given]);
+    s.run(400.0);
+    s.press(".waits-says");
+    s.until("it asks a third time", |s| !s.all(SEND).is_empty());
+    assert!(s.all(".waits-edit").is_empty() && s.all(".waits-line").is_empty());
     assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
 }
 
