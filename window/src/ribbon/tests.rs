@@ -435,6 +435,62 @@ fn what_a_ribbon_takes() {
     }
 }
 
+/// Not a test: how long the settings wait for their first ribbon, once the window is there. `setup` is what a person has: on a Mac
+/// setup ran `nova-window shaders`, and on Windows the program brings the finished ones. A Mac has two controls: `new` finds
+/// nothing, and `again` only what the system kept of its own accord. `Look: mac:window:test(what_the_first_ribbon_takes)`.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+#[ignore = "it only measures"]
+fn what_the_first_ribbon_takes() {
+    // The folder of the kit can be named once in a program, so each is a program of its own.
+    const DOES: &str = "NOVA_TEST_FIRST_RIBBON";
+    if let Ok(does) = std::env::var(DOES) {
+        let (does, dir) = does.split_once(' ').unwrap();
+        let dir = std::path::Path::new(dir).join("this");
+        #[cfg(windows)]
+        assert!(std::fs::create_dir_all(&dir).is_ok() && crate::shaders::give(&dir));
+        stencil_ui::gfx::set_shader_cache(dir);
+        let wishes = stencil_ui::gfx::GpuOptions { never_msaa: true, ..Default::default() };
+        if does == "makes" {
+            return crate::shaders::make(wishes, true).unwrap();
+        }
+        let gpu = Gpu::with_options(wishes).unwrap();
+        gpu.warm();
+        gpu.warm_background();
+        let mut draws = Renderer::new(&gpu);
+        let mut fonts = Document::new().fonts;
+        for n in 0..3 {
+            draws.render_to_image(&gpu, &Scene::new(Rgba8([n, 0, 0, 255])), &mut fonts, 764, 148, 1.0, Rgba::BLACK);
+        }
+        let begins = std::time::Instant::now();
+        let its = super::numbers::member("looks").unwrap();
+        lies((&gpu, &mut draws), its, [764.0, 148.0], 2.0, Words::Beside, 0.0);
+        return println!("took {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0);
+    }
+    let [new, setup, again] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
+    let runs = |does: &str, dir: &tempfile::TempDir| {
+        let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+        me.args(["--exact", "ribbon::tests::what_the_first_ribbon_takes", "--ignored", "--nocapture"]);
+        let said = me.env(DOES, format!("{does} {}", dir.path().display())).output().unwrap();
+        let words = String::from_utf8_lossy(&said.stdout).into_owned();
+        assert!(said.status.success(), "{words}{}", String::from_utf8_lossy(&said.stderr));
+        words.lines().find_map(|it| it.split_once("took ").map(|it| it.1.to_owned())).unwrap_or_default()
+    };
+    let mut told = String::new();
+    if cfg!(target_os = "macos") {
+        told += &format!("new: {}\n", runs("draws", &new));
+        runs("makes", &setup);
+    }
+    told += &format!("setup: {}\nsetup, the second time: {}\n", runs("draws", &setup), runs("draws", &setup));
+    if cfg!(target_os = "macos") {
+        told += &format!("again: {}\n", runs("draws", &again));
+    }
+    println!("{told}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::write(std::path::Path::new(&folder).join("what-the-first-ribbon-takes.txt"), told).unwrap();
+    }
+}
+
 /// The head of the settings, as it stands in the window: in all four looks, narrow and wide, its words and its cross.
 #[test]
 fn the_head_of_the_settings_can_be_read_in_every_look() {

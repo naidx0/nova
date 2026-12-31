@@ -30,7 +30,7 @@ const NARROW: (f64, f64) = (520.0, 64.0);
 /// A window that is pulled larger draws it anew for each size. So long after the last one it is drawn finely, in ms.
 const RESTS: f64 = 200.0;
 
-/// The program for the graphics card. The kit builds it when it is made known, and that takes time: see [`Ribbon::register`].
+/// The program for the graphics card. The kit builds it when it is made known, and that takes time: see `Ribbon::register`.
 static KIND: LazyLock<gfx::PaintKind> = LazyLock::new(|| {
     gfx::register_paint(gfx::PaintDesc {
         label: "nova ribbon",
@@ -54,11 +54,8 @@ impl Plugin for Ribbon {
         ONCE.call_once(|| {
             stencil_ui::register_paint_source("ribbon", paint);
         });
-        // On Windows the kit builds beside the first window what is known by then, and leaves a ribbon out until it is ready. A
-        // Mac would build it for the first picture of every start, so there the first ribbon makes it known.
-        if cfg!(windows) {
-            knows();
-        }
+        // Its program is made known by the first ribbon and not here. A Mac would build it for the first picture of every start,
+        // and Windows beside that picture, which then came 7 to 15 ms later (`window/tests/starts.py`).
     }
 
     fn install(_: &mut Document) {}
