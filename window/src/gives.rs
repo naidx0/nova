@@ -746,7 +746,8 @@ pub fn holds(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     let more = new.count();
     let name = if more > 0 { format!("{} and {more} more", first.says) } else { first.says };
     asks(nova, thing, name, move |n| {
-        says_yes(n, thing);
+        let all = letters(n, thing);
+        says_yes(n, thing, &all);
         crate::talk::send_as(n, thing, None, how);
     });
     true
@@ -766,16 +767,16 @@ fn shares(nova: &mut Nova, hold: Hold, room: ThingId) {
     nova.tell(format!("Shared with {names}."));
 }
 
-fn says_yes(nova: &mut Nova, thing: ThingId) {
+/// For these, and for nothing else that lies there.
+fn says_yes(nova: &mut Nova, thing: ThingId, all: &[Letter]) {
     let of = others(nova, thing);
-    let all = letters(nova, thing);
-    nova.my::<Shown>().0.extend(all.into_iter().map(|it| ((thing, it.about), of.clone())));
+    nova.my::<Shown>().0.extend(all.iter().map(|it| ((thing, it.about.clone()), of.clone())));
 }
 
 fn puts(nova: &mut Nova, given: &Given, thing: ThingId, goes: bool, began: Option<Began>) {
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_letters(thing, &given.letters));
-    says_yes(nova, thing);
+    says_yes(nova, thing, &given.letters);
     lies_there(nova, thing, had, goes, began);
 }
 
