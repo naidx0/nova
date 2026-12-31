@@ -203,6 +203,25 @@ fn all_of_the_first_minute_is_there_in_the_least_window() {
     }
 }
 
+/// The question about the bookmarks too, with the one that comes under it.
+#[test]
+fn all_of_the_next_question_is_there_in_a_small_window() {
+    let (mut s, go) = while_it_downloads();
+    is_through(&mut s, &go);
+    for (wide, high) in [(480.0, 700.0), (480.0, 400.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        let pane = s.window.ui.closest(s.one(".minute"), ".pane").unwrap();
+        let [left, top, wide, high] = s.rect(pane);
+        for it in s.all(".minute .fresh-asks, .minute button, .minute-line, .kind") {
+            let [x, y, w, h] = s.rect(it);
+            let says = s.window.ui.text_content(it);
+            assert!(y >= top && y + h <= top + high, "{says} at {y} in {top} {high}");
+            assert!(x >= left && x + w <= left + wide, "{says} at {x} in {left} {wide}");
+        }
+    }
+}
+
 /// Nova's own talk is the first line of the list, so somebody new presses it before anybody can answer. It says so there, and
 /// what to press.
 #[test]
@@ -1351,6 +1370,25 @@ fn pictures_of_one_thing_at_a_time() {
     s.press("#could-codex");
     s.run(500.0);
     shows(&mut s, "comes");
+    let (mut s, go) = while_it_downloads();
+    shows(&mut s, "next");
+    is_through(&mut s, &go);
+    shows(&mut s, "next-waits");
+    s.press("#next-all");
+    s.until("they came", |s| crate::pages::set_up_tests::marked(s, "https://work.example/"));
+    shows(&mut s, "next-after");
+    let (mut s, go) = while_it_downloads();
+    ends(&go, "curl: (6) Could not resolve host: maker.example\n");
+    s.until("why", |s| s.says(".minute-line .minute-line-says") == "You are offline");
+    shows(&mut s, "next-failed");
+    let mut s = nobody();
+    s.key(stencil_ui::Key::Escape, Default::default());
+    s.run(400.0);
+    shows(&mut s, "left");
+    presses_the_idea_on_its_card(&mut s);
+    s.press("#could-codex");
+    s.run(500.0);
+    shows(&mut s, "idea-waits");
 }
 
 /// Each first thing of somebody who has never seen Nova, in the order in which it comes.
@@ -1632,8 +1670,11 @@ fn who_left_is_asked_again_when_something_is_to_go() {
 fn while_it_downloads() -> (Screen, std::path::PathBuf) {
     use crate::pages::set_up_tests::{at_home, browser};
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
+    // An installer is pretended once for a whole program.
+    static PLACE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let go = PLACE.get_or_init(|| tempfile::tempdir().unwrap()).path().join("go");
+    _ = std::fs::remove_file(&go);
     let mut s = nobody();
-    let go = s.folder().join("go");
     nova_desk::known::pretend(&format!("until [ -f '{}' ]; do sleep 0.1; done; cat '{}'", go.display(), go.display()));
     at_home(&mut s, |home| {
         browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
@@ -1646,6 +1687,12 @@ fn while_it_downloads() -> (Screen, std::path::PathBuf) {
     (s, go)
 }
 
+/// The last words of the installer, whole at once.
+fn ends(go: &Path, says: &str) {
+    std::fs::write(go.with_extension("new"), says).unwrap();
+    std::fs::rename(go.with_extension("new"), go).unwrap();
+}
+
 /// Its installer is through and nobody is signed in. Whatever Nova would do then, it has done.
 fn is_through(s: &mut Screen, go: &Path) {
     let folder = s.folder().to_owned();
@@ -1653,6 +1700,11 @@ fn is_through(s: &mut Screen, go: &Path) {
     std::fs::write(go, "").unwrap();
     s.jump(super::AGAIN);
     s.until("it is seen", |s| is_here(s, "codex"));
+    let through = |s: &Screen| {
+        let mut all = s.window.nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+        all.all(|it| it.settled || crate::terminal::rests(&s.window.nova, it.id))
+    };
+    s.until("its installer is through", through);
     s.jump(20.0);
     s.run(500.0);
 }
@@ -1727,7 +1779,7 @@ fn not_now_goes_on_and_later_leaves() {
 #[test]
 fn what_went_wrong_waits_under_the_question_too() {
     let (mut s, go) = while_it_downloads();
-    std::fs::write(&go, "curl: (6) Could not resolve host: maker.example\n").unwrap();
+    ends(&go, "curl: (6) Could not resolve host: maker.example\n");
     s.until("why", |s| s.says(".minute-line .minute-line-says") == "You are offline");
     assert_eq!(s.says("#minute-signs"), "Try again");
     assert_eq!(s.says(".minute .fresh-asks"), "Bring your bookmarks and sites?");

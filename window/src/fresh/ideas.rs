@@ -40,8 +40,19 @@ pub fn draw(doc: &mut Document, at: NodeId) -> NodeId {
 
 fn takes(nova: &mut Nova, words: &str) {
     let thing = first::page(nova);
+    if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() {
+        // Nobody can answer on that other computer, and only here Nova can bring somebody.
+        nova.act(|d| d.stays_here(thing));
+    }
     nova.act(|d| d.typed(thing, words));
-    // Not a search in the web, whatever they look like.
-    *nova.my::<Meant>() = Meant(Some((thing, Way::Ask)), false);
+    if first::holds_idea(nova, thing) {
+        return;
+    }
+    asks_an_agent(nova, thing);
     talk::send(nova, thing, None);
+}
+
+/// Not a search in the web, whatever the words look like.
+pub fn asks_an_agent(nova: &mut Nova, thing: ThingId) {
+    *nova.my::<Meant>() = Meant(Some((thing, Way::Ask)), false);
 }

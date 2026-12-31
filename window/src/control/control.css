@@ -21,6 +21,7 @@
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }
+.cards-next { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
 .card-wide { padding: 18px; border-radius: var(--r-pane); background: var(--soft); animation: appears var(--slides) var(--lands); }
 .card-head { padding: 0 10px 10px; font: var(--finds); }
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 44px; padding: 0 10px; }

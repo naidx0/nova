@@ -375,20 +375,23 @@ fn not_now_holds_until_something_new_happens() {
     s.run(400.0);
     assert_ne!(s.says(".card-wide .card-head"), "Sign in to Codex");
     assert_eq!(s.says("#card-agent .act"), "Sign in", "the card stays");
-    for _ in 0..2 {
+    for _ in 0..3 {
         s.press("#card-later");
         s.run(400.0);
     }
     assert_eq!((mark(&s), s.says(".set-head h2")), ("", "All set".into()));
     let file = s.window.nova.data.join("window/taste");
-    s.until("it is written down", |_| std::fs::read_to_string(&file).unwrap_or_default().contains("agent"));
+    s.until("it is written down", |_| std::fs::read_to_string(&file).unwrap_or_default().contains("\"work\""));
     let mut s = knows(s.again());
     assert_eq!(mark(&s), "", "also at the next start");
     let data = s.window.nova.data.clone();
     for (signed_in, is) in [(true, ""), (false, "blue")] {
         write(&data, &codex(signed_in));
         s.window.nova.act(nova_desk::Desk::look_again);
-        s.until("it is known", |s| s.window.nova.desk.agents_at(0).unwrap()[0].signed_in == Some(signed_in));
+        s.until("it is known", |s| {
+            let all = s.window.nova.desk.agents_at(0).unwrap();
+            all.iter().any(|it| it.name == "codex" && it.signed_in == Some(signed_in))
+        });
         s.run(400.0);
         assert_eq!(mark(&s), is, "{signed_in}");
     }
@@ -470,7 +473,7 @@ fn a_sign_in_from_a_card_is_one_of_this_computer() {
         laptop.press("#list-set-up");
         laptop.run(400.0);
     }
-    laptop.press("#card-do");
+    laptop.press("#card-agent .act");
     laptop.until("its sign-in, over the box", |s| s.says(".minute .fresh-asks").contains("Sign in to Codex"));
     let front = laptop.window.nova.here().unwrap();
     assert_ne!(front, page, "the other one stays as it was");

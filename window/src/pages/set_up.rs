@@ -86,7 +86,7 @@ impl Many {
     fn says(&self) -> String {
         let all = [(self.marked.len(), "bookmarks"), (self.sites.len(), "sites")];
         let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
-        all.join(", ")
+        if all.is_empty() { "Nothing there".into() } else { all.join(", ") }
     }
 }
 
@@ -214,12 +214,38 @@ pub fn has_signs(nova: &Nova) -> bool {
     its(nova).browsers.iter().any(|it| matches!(it.sign, Some(Some(_))))
 }
 
-/// Why it did not come, and out of which.
-pub fn wrong(nova: &Nova) -> Option<(&'static str, &str)> {
-    its(nova)
-        .browsers
-        .iter()
-        .find_map(|it| if let Is::Wrong(why) = &it.is { Some((it.other.name, &**why)) } else { None })
+/// How it went with this one, since Nova began.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Went<'a> {
+    Nothing,
+    Came,
+    Wrong(&'a str),
+}
+
+pub fn went<'a>(nova: &'a Nova, name: &str) -> Went<'a> {
+    match its(nova).browsers.iter().find(|it| it.other.name == name).map(|it| &it.is) {
+        Some(Is::Came(_)) => Went::Came,
+        Some(Is::Wrong(why)) => Went::Wrong(why),
+        _ => Went::Nothing,
+    }
+}
+
+/// Every browser that is here gave what it has, and be it nothing.
+pub fn has_all(nova: &Nova) -> bool {
+    its(nova).came().is_some() && here(nova).next().is_some()
+}
+
+/// What comes over, in a few words: that it does, or what came.
+pub fn sum(nova: &Nova) -> Option<String> {
+    let all = &its(nova).browsers;
+    if its(nova).reads() {
+        return Some("Bookmarks come over".into());
+    }
+    if let Some(it) = all.iter().find(|it| matches!(it.is, Is::Wrong(_))) {
+        return Some(format!("{} did not come over", it.other.name));
+    }
+    let came = all.iter().filter_map(|it| if let Is::Came(many) = &it.is { Some(many) } else { None });
+    Some(came.cloned().reduce(|all, it| all.and(&it))?.says())
 }
 
 pub fn sign_at(doc: &mut Document, at: NodeId, nova: &Nova, name: &str) -> NodeId {
@@ -319,7 +345,7 @@ impl SetUp {
 }
 
 /// A press on the line of a browser: it reads what is there and keeps it, also when the glass is closed meanwhile.
-fn takes(nova: &mut Nova, name: &'static str) {
+pub fn takes(nova: &mut Nova, name: &'static str) {
     let Some(it) = mine(nova).of(name) else { return };
     if matches!(std::mem::replace(&mut it.is, Is::Reads), Is::Reads) {
         return;
@@ -335,6 +361,7 @@ fn takes(nova: &mut Nova, name: &'static str) {
             if let Some(it) = mine(n).of(name) {
                 it.is = is;
             }
+            brings::misses(n, name, pages.is_none());
             if let Some(pages) = pages {
                 brings::pages(n, pages);
             }
