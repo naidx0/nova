@@ -386,7 +386,10 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
     // Until then only what happens can change it, and that brings a picture of its own.
     let judged = |it: &One| Some(it.over? + long(&it.want)).filter(|at| *at > nova.clock);
     let again = nova.see::<Round>().ones.iter().filter_map(judged).reduce(f64::min);
-    match nova.see::<Round>().done.as_ref().map(|it| it.1.max(rests_at(nova))) {
+    // After the last one nothing comes up, so nobody has to rest for it.
+    let its = nova.see::<Round>();
+    let rests = if its.left.is_empty() { f64::NEG_INFINITY } else { rests_at(nova) };
+    match its.done.as_ref().map(|it| it.1.max(rests)) {
         Some(until) if nova.clock >= until => {
             next(nova, By::Itself);
             Some(nova.clock)
@@ -427,7 +430,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let its = nova.see::<Round>();
     let now = its.ones.iter().find(|it| it.all);
     let shows_it = now.and_then(|it| match &it.want {
-        Want::Agent(name) if it.seen.is_none() && it.terminal.is_some() => Some(name.clone()),
+        Want::Agent(name) if it.seen.is_none() && it.terminal.is_some() => Some(Some(name.clone())),
+        Want::GitHub if super::github_is_behind(nova) => Some(None),
         _ => None,
     });
     let (words, last) = (says(nova), its.at >= its.many);
@@ -436,7 +440,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if matches!(its.done, Some((Some(_), _))) { <i class="round-done"><i:check/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
             <span class="round-says">{&words}</span>
             <span class="round-many digits">{if its.many > 1 { format!("{} of {}", its.at, its.many) } else { String::new() }}</span>
-            if let Some(name) = shows_it { <button id="round-shows" class="act bare" on:click={press(move |n| shows(n, &name))}>"Show it"</button> }
+            if let Some(agent) = shows_it { <button id="round-shows" class="act bare" on:click={press(move |n| match &agent {
+                Some(name) => shows(n, name),
+                None => super::shows_github(n),
+            })}>"Show it"</button> }
             if !last && now.is_some() { <button id="round-skip" class="act bare" on:click={press(skip)}>"Skip"</button> }
             <button id="round-stop" class="act bare" on:click={press(stop)}>"Stop"</button>
         </div>
