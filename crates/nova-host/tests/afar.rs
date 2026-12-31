@@ -523,6 +523,11 @@ fn answers(seat: &Seat) -> String {
     seat.items().into_iter().filter_map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// The file that the branches differ in. Git writes the ends of its lines as it is set there, and on Windows that is often `\r\n`.
+fn till(shop: &Path) -> String {
+    std::fs::read_to_string(shop.join("till.txt")).unwrap().replace("\r\n", "\n")
+}
+
 fn git(folder: &Path, args: &[&str]) {
     let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
     // The same words make the same commit on both computers.
@@ -796,7 +801,7 @@ async fn a_branch_is_brought_when_that_computer_does_not_have_it() {
     until_row(&mut near, there.id, "done", |it| !it.busy()).await;
     until(&mut near, "what stayed here is said", |s| answers(s).contains("What is in no commit here did not")).await;
     let shop = it.folders[1].path().join("brought/shop");
-    assert_eq!(std::fs::read_to_string(shop.join("till.txt")).unwrap(), "one\n");
+    assert_eq!(till(&shop), "one\n");
     assert!(shop.join("new.txt").exists() && !shop.join("open.txt").exists());
     let from = Command::new("git").current_dir(&shop).args(["remote", "get-url", "origin"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&from.stdout).trim(), "https://example.com/acme/shop.git");
@@ -1223,9 +1228,9 @@ async fn an_older_state_of_the_branch_is_said_or_brought() {
     asks(&mut near, it.boss, &tool("start", what)).await;
     let id = helper(&mut far, it.boss, "New").await.id;
     until(&mut near, "it went there", |s| answers(s).contains("The branch went there.")).await;
-    assert_eq!(std::fs::read_to_string(it.shop(1).join("till.txt")).unwrap(), "one\n", "that one stays as it is");
+    assert_eq!(till(&it.shop(1)), "one\n", "that one stays as it is");
     let own = it.folders[1].path().join("brought/shop");
-    assert_eq!(std::fs::read_to_string(own.join("till.txt")).unwrap(), "two\n");
+    assert_eq!(till(&own), "two\n");
     let works = rows(&far)[&id].workspace;
     let folder = spaces(&far).into_iter().find(|it| it.id == works).and_then(|it| it.folder).unwrap();
     assert_eq!(Path::new(&folder), own, "it works in the newer one");
