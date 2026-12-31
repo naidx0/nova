@@ -2583,6 +2583,8 @@ impl Worker {
             match next {
                 Next::Aside(at, event) => _ = self.aside_says(at, event),
                 Next::Event(event) => {
+                    #[cfg(feature = "pretend")]
+                    crate::HEARD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     // One that was told to stop, or did not begin, gets no more time for talking.
                     if t.runs != Runs::Nothing && t.stopped.is_none() {
                         t.heard = Instant::now();

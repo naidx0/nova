@@ -70,6 +70,7 @@ mod skills_gone;
 mod soon;
 mod sources;
 mod speed;
+mod straight;
 mod swap;
 mod swarm;
 mod terminal;
