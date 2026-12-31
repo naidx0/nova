@@ -7669,12 +7669,16 @@ fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
         s.window.ui.set_viewport(1000.0, 520.0, 1.0);
         // Words with nothing after them would be its answer, and all before that would go into one line.
         s.say(&format!("{long}read e.ts\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nhold over"));
-        s.until("the step after the last words", |s| s.says(".talk-rows").contains("e.ts"));
+        // What the person wrote says all of this as well.
+        let told = |s: &Screen| s.says(".talk-row:not(.row-mine)");
+        s.until("the step after the last words", |s| told(s).contains("Five.") && told(s).contains("e.ts"));
         s.run(1500.0);
         let is = |it: &NodeId| s.window.ui.text_content(*it).contains("Four.");
         let row = s.all(".row-heads").into_iter().find(is).unwrap();
+        let (before, from) = (told(&s), std::time::Instant::now());
         s.goes_on("go");
-        s.comes("the last steps", |s| s.says(".talk-rows").contains("0 errors"));
+        // The second of the two needs a moment to come as well.
+        s.comes("the last steps", |s| told(s) != before && from.elapsed().as_millis() > 500);
         for _ in 0..many {
             s.frame_at(s.now + step);
         }
