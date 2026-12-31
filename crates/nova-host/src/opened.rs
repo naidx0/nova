@@ -2,8 +2,8 @@
 //! the agent brings it back by naming it. Away is only settled: its row, its address and its place in the talk stay.
 
 use crate::{
-    Core, Host,
-    tools::{Me, did, plain, refuse},
+    Core, Host, routines,
+    tools::{Me, TURNED_OFF, did, plain, refuse},
 };
 use nova_model::{
     Down, Kind, Ms, NoCode, Profile, Thing, ThingId, What,
@@ -128,6 +128,10 @@ impl Host {
     pub fn uses(&self, w: &mut Write, needed: &Needed, thing: ThingId, it: &mut Thing) -> Result<()> {
         if it.from != Some(thing) || it.is_thread() {
             return Ok(());
+        }
+        // One of a run is only there as long as the person lets it read as them.
+        if routines::alone(w, thing)? && !routines::as_you(w, thing)? {
+            return refuse(NoCode::Forbidden, TURNED_OFF);
         }
         self.now_used(it.id, w.now);
         if it.settled {

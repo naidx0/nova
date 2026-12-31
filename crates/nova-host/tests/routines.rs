@@ -824,7 +824,7 @@ async fn a_routine_opens_no_page_before_i_let_it() {
         done(&mut w, id, count).await;
         assert!(!w.things.values().any(|t| matches!(t.kind, Kind::Page { .. })), "it opened a page");
         assert!(w.pages.is_empty(), "{:?}", w.pages);
-        let refused = told(at).iter().filter(|it| it.contains("refused Nobody sits here")).count();
+        let refused = told(at).iter().filter(|it| it.contains(" refused ") && it.contains("Nobody sits here")).count();
         assert_eq!(refused, 2 * count, "{:#?}", told(at));
         for on in [true, false] {
             w.ok(Act::Routine(DoRoutine::AsYou { id, on })).await;
@@ -850,8 +850,12 @@ async fn turning_it_off_in_the_middle_of_a_run_ends_its_pages() {
     let pages: Vec<_> = w.things.values().filter(|t| t.from == Some(run)).collect();
     assert!(pages.len() == 1 && pages[0].settled, "{pages:?}");
     let log = told(at);
-    assert!(log.iter().any(|it| it.starts_with("tool run refused The person turned this off")), "{log:#?}");
-    assert!(log.iter().any(|it| it.starts_with("tool open refused Nobody sits here")), "{log:#?}");
+    let refused = |tool: &str, why: &str| {
+        log.iter().any(|it| it.starts_with(&format!("tool {tool} refused ")) && it.contains(why))
+    };
+    let off = "The person turned this off";
+    assert!(refused("run", off) && refused("read", off) && refused("open", "Nobody sits here"), "{log:#?}");
+    assert_eq!((w.pages.len(), w.cuts.len()), (1, 1), "the window hears that it is over");
 }
 
 /// The run that is at it now has its page in this window.

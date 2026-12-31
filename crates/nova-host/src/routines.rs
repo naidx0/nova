@@ -3,8 +3,8 @@
 //! does not matter when the host dies: the next look goes on from what is there.
 //!
 //! A run may read. What goes further is asked of the person first, by the agent's own program (`guarded`) and here, by
-//! the tools that a run and its helpers do not have. See `alone`. On a page of the web it works as they do, and leaves out
-//! what is not known to be harmless: its result names that, whatever its agent says. See `leaves_out`.
+//! the tools that a run and its helpers do not have. See `alone`. Where the person lets it, it reads pages of the web as they do,
+//! and leaves out all else there: its result names that, whatever its agent says. See `as_you` and `leaves_out`.
 
 mod clock;
 
@@ -67,6 +67,8 @@ const CANNOT: &str = "could not do it";
 /// Before the id of its thread, in what a run is told about itself.
 pub const RUN: &str = "This run is session ";
 pub const TEXT: &str = include_str!("routines/routine.md");
+/// The same goes on with this where the person lets it read pages as them.
+pub const AS_YOU: &str = include_str!("routines/as-you.md");
 
 /// What only the host knows about a run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,6 +225,11 @@ pub fn alone(w: &Write, thing: ThingId) -> Result<bool> {
     Ok(run_of(w, thing)?.is_some())
 }
 
+/// One of those that reads pages of the web as the person. They say so for each routine.
+pub fn as_you(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(routine_of(w, thing)?.is_some_and(|it| it.as_you))
+}
+
 /// The run that this thread is, or that it helps.
 fn run_of(w: &Write, thing: ThingId) -> Result<Option<ThingId>> {
     let mut at = thing;
@@ -356,7 +363,15 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
             (it.pick, it.chosen) = (pick.clone(), pick.is_some());
             w.put_routine(it)?;
         }
-        DoRoutine::AsYou { id, .. } => _ = found(w, *id)?,
+        DoRoutine::AsYou { id, on } => {
+            let mut it = found(w, *id)?;
+            it.as_you = *on;
+            let run = runs(&it).filter(|_| !on);
+            w.put_routine(it)?;
+            if let Some(run) = run {
+                return ends_pages(w, run, nova);
+            }
+        }
         DoRoutine::Now { id } => {
             let it = found(w, *id)?;
             if runs(&it).is_some() {
@@ -379,6 +394,18 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
         }
     }
     Ok(None)
+}
+
+/// What the run and its helpers have open goes at once.
+fn ends_pages(w: &mut Write, run: ThingId, nova: ThingId) -> Result<Then> {
+    let mut then = None;
+    for one in crate::jobs::with_helpers(w, run)? {
+        for page in w.started_by(one)?.into_iter().filter(|it| matches!(it.kind, Kind::Page { .. }) && !it.settled) {
+            let act = Act::Settle { id: page.id, settled: true, at: None };
+            then = then.or(acts::perform(w, &act, Who::Me, nova, true, |_| true)?);
+        }
+    }
+    Ok(then)
 }
 
 /// Makes a routine, or changes what it does and when.

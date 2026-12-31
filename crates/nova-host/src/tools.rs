@@ -106,6 +106,7 @@ const NOBODY: &str =
 const LEFT: &str = "Nobody sits here, so this address was left out, and Nova tells the person so by itself. Once you read what \
                     others wrote, you open by yourself only sites that the routine names, or that you opened before. Where the \
                     person is signed in, go there with goto on a page that you have. Links on a page you can press.";
+pub const TURNED_OFF: &str = "The person turned this off for the routine. End your turn now, and say what you have.";
 /// How to work on a page, told once to each run that reads one.
 pub const GUIDE: &str = include_str!("page.md");
 /// How to draw on a canvas, once.
@@ -608,12 +609,14 @@ impl Host {
     /// What it is told by: an agent does not hear of a tool that would only refuse it.
     fn who(&self, w: &Write, thing: ThingId) -> Result<Vec<&'static str>> {
         let (room, alone) = (rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?);
+        let as_you = alone && routines::as_you(w, thing)?;
         let program = door::behind(w, thing)?.is_some();
         let reads = health::rights_of(w, thing)? == Rights::Reads;
         let has = [
             (self.is_nova(thing), nova_mcp::NOVA),
             (room, nova_mcp::ROOM),
-            (alone, nova_mcp::ALONE),
+            (alone && !as_you, nova_mcp::ALONE),
+            (as_you, nova_mcp::AS_YOU),
             (program, nova_mcp::PROGRAM),
             (reads, nova_mcp::READS),
         ];
@@ -834,7 +837,7 @@ impl Host {
         }
         let (tried, proof, since) = (tried(&it.want), it.proof.clone(), now());
         let speaks = matches!(it.want, Want::TellPerson { .. });
-        let (room, alone, reads, started) = self
+        let (room, (alone, as_you), reads, started) = self
             .write(Keep::Soon, |w| {
                 let reads = health::rights_of(w, thing)? == Rights::Reads;
                 // Bind requests to this turn before dispatch. A pass can span several turns.
@@ -846,7 +849,8 @@ impl Host {
                     | Want::Say { take: false, .. } => run(w, thing)?,
                     _ => None,
                 };
-                Ok((rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?, reads, started))
+                let alone = (routines::alone(w, thing)?, routines::as_you(w, thing)?);
+                Ok((rooms::table(w, thing)?.is_some(), alone, reads, started))
             })
             .map_err(crate::failed)?;
         // What its program read right before this comes over another line, and that decides whether it counts.
@@ -900,6 +904,8 @@ impl Host {
             {
                 refuse(NoCode::Forbidden, NOBODY)
             }
+            // They read as the person only where they say so.
+            Want::Run { .. } | Want::Open { .. } if alone && !as_you => refuse(NoCode::Forbidden, NOBODY),
             // Its own program knows nothing of what these do.
             Want::Run { .. }
             | Want::Draw { .. }
@@ -969,8 +975,8 @@ impl Host {
             // A yes to that would change nothing: the page leaves out what goes further all the same.
             Want::Run { ask: Some(_), .. } if alone => refuse(
                 NoCode::Forbidden,
-                "Nobody sits here, so nobody is asked before a program. Run it without ask: what goes further than reading and \
-                 filling in is left out by itself, and Nova tells the person.",
+                "Nobody sits here, so nobody is asked before a program. Run it without ask: what goes further than reading is \
+                 left out by itself, and Nova tells the person.",
             ),
             Want::Run { page, ask: Some(ask), .. }
                 if let Some(no) = self.lets(thing, it.id, &page, ask.clone()).await.transpose() =>
@@ -2134,9 +2140,10 @@ impl Host {
     }
 
     /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
-    /// be one for them too, and not where another program would read what is there.
+    /// be one for them too, not where another program would read what is there, and not in a run before they say so.
     fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
-        Ok(rooms::table(w, thing)?.is_none() && door::behind(w, thing)?.is_none())
+        let nobody = routines::alone(w, thing)? && !routines::as_you(w, thing)?;
+        Ok(!nobody && rooms::table(w, thing)?.is_none() && door::behind(w, thing)?.is_none())
     }
 
     /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows
@@ -2243,7 +2250,7 @@ impl Host {
                 return refuse(NoCode::Failed, "Your turn has ended.");
             }
             let person = Self::has_person(w, thing)?;
-            let alone = routines::alone(w, thing)?;
+            let alone = routines::as_you(w, thing)?;
             let alone = if alone { Some(nova_model::Alone { person, only: routines::only(w, thing)? }) } else { None };
             Ok((turn, wake, person && alone.is_none(), alone))
         })?;
@@ -2316,7 +2323,21 @@ impl Host {
             timeout_at(there, come).await.unwrap_or_else(|_| refuse(NoCode::Missing, nobody))?;
         let words = "The window with this page was closed in the middle. Read the page before you go on.";
         let answer = (window, &line, answer);
-        let done = self.by_hand((thing, proof, id), Some((call, started)), answer, limit + MORE_TIME, words).await?;
+        let done = self.by_hand((thing, proof, id), Some((call, started)), answer, limit + MORE_TIME, words);
+        // Turned off in the middle: what is at it there hears that by its page, which is gone.
+        let off = || {
+            let on = self.write(Keep::Soon, |w| routines::as_you(w, thing));
+            (alone.is_some() && !on.unwrap_or(false)).then_some(())
+        };
+        let done = tokio::select! {
+            biased;
+            () = self.once(off) => {
+                self.hands.all().remove(&id);
+                crate::say(&line, &Down::PageCut { id });
+                return refuse(NoCode::Forbidden, TURNED_OFF);
+            }
+            done = done => done?,
+        };
         if let Some(left) = &done.left {
             let left = nova_model::left(left);
             self.write(Keep::Disk, |w| routines::leaves_out(w, thing, left, true))?;
@@ -3625,7 +3646,7 @@ fn site_said(answer: &Answer) -> SiteMay {
 
 /// With Bypass agents have the sign-ins without a question. So has a run, which leaves out what goes further by itself.
 fn signs_freely(w: &mut Write, thing: ThingId) -> Result<bool> {
-    let run = routines::alone(w, thing)? && rooms::table(w, thing)?.is_none();
+    let run = routines::as_you(w, thing)? && rooms::table(w, thing)?.is_none();
     Ok(crate::turn::is_free(w, thing, None)? || run && health::rights_of(w, thing)? == Rights::All)
 }
 
@@ -5448,7 +5469,8 @@ pub fn about(
         text = format!("{}\n\n{place}", text.trim_end());
     }
     if me.thing.routine.is_some() {
-        text += &format!("\n\n{}\n{}{}.", routines::TEXT.trim_end(), routines::RUN, short(thing.0));
+        let more = if who.contains(&nova_mcp::AS_YOU) { routines::AS_YOU } else { "" };
+        text += &format!("\n\n{}\n{more}{}{}.", routines::TEXT.trim_end(), routines::RUN, short(thing.0));
     }
     if let Some(room) = rooms::room(w, thing)?.filter(|_| me.room) {
         text += &format!("\n\n{}", rooms::about(&room));

@@ -40,11 +40,11 @@ pub fn goes(
     let who = if away.who.is_empty() { tool.clone() } else { Tool::Other(away.who.clone()) };
     let rights = health::rights_with(w, thing, Some(agent))?;
     let room = rooms::table(w, thing)?.is_some();
-    if !room && routines::alone(w, thing)? {
+    if !room && routines::as_you(w, thing)? {
         // Nobody sits there to say yes to another one, whatever they set for themselves.
         return Ok(Goes::Here);
     }
-    if room || rights == Rights::Reads {
+    if room || rights == Rights::Reads || routines::alone(w, thing)? {
         return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks });
     }
     Ok(match set {
