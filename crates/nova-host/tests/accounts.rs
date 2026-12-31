@@ -120,7 +120,7 @@ async fn each_run_has_the_account_in_use_and_never_the_folder_of_another() {
     says(&mut w, new, "say Three").await;
     assert_eq!(starts(at), [(String::new(), false), ("pretend-2".into(), false), ("pretend-2".into(), false)]);
     assert!(
-        told(at).iter().any(|it| it.starts_with("about ") && it.contains("say One")),
+        told(at).iter().any(|it| it.starts_with("before ") && it.contains("say One")),
         "the other one was told nothing"
     );
     assert_eq!(
@@ -470,7 +470,7 @@ async fn in_the_middle_of_a_turn_the_program_of_the_other_account_goes_on() {
     assert_eq!(starts(at), [(String::new(), false), ("pretend-2".into(), false)]);
     assert_eq!((speaks(&w, thing), w.things[&thing].account.as_deref()), (vec!["pretend@2"], Some("pretend@2")));
     assert!(
-        told(at).iter().any(|it| it.starts_with("about ") && it.contains("One")),
+        told(at).iter().any(|it| it.starts_with("before ") && it.contains("One")),
         "it was not told what came before"
     );
     fs::write(at.join("go"), "").unwrap();

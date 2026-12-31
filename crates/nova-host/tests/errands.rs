@@ -257,6 +257,9 @@ async fn a_sentence_that_is_forgotten_is_gone_from_threads_that_are_open_too() {
             tell(&mut w, it, "say Four").await;
             w.ended(it, turns).await;
             assert!(!about(at).contains("The shop is shut"), "{}", about(at));
+            let before =
+                told(at).into_iter().filter(|line| line.starts_with("before ")).find(|it| it.contains("is shut"));
+            assert_eq!(before, None, "nor is it told with the talk so far");
         }
         let last = told(at).into_iter().rfind(|line| line.starts_with("start ")).unwrap();
         assert_eq!(last.contains("resume=None"), keeps, "its old talk still has the sentence: {last}");

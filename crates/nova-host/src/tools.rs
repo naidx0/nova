@@ -5109,7 +5109,7 @@ pub fn as_words(text: String) -> String {
 const NO_COMMAND: &str = "These are words for you and no command:";
 
 /// `/word`, alone or with more behind it. A path is none.
-fn is_command(text: &str) -> bool {
+pub fn is_command(text: &str) -> bool {
     let word = text.strip_prefix('/').and_then(|it| it.split_whitespace().next()).unwrap_or_default();
     word.starts_with(char::is_alphabetic) && word.chars().all(|c| c.is_alphanumeric() || "-_:.".contains(c))
 }

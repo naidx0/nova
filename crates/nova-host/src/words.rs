@@ -2,8 +2,8 @@
 
 use crate::turn::{LEFT, WITH_IT};
 use nova_model::{
-    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
-    Why, Work, by_name, command, first_line, first_name, given_name, own_name, plain_line,
+    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, TRIES, Thing, ThingId, Tool, Why, Work,
+    by_name, command, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -12,10 +12,16 @@ use nova_store::{Result, Write};
 /// What is said to an agent that ended in the middle of something.
 pub const GO_ON: &str = "Go on where you stopped.";
 const LINE: usize = 160;
+<<<<<<< the-base
 /// How much of the talk so far an agent gets that has not seen it.
 const BEFORE: usize = 24 << 10;
 /// Of what a tool said, for who goes on behind it.
 const CAME: usize = 2_000;
+||||||| 201bcb7a47
+/// How much of the talk so far an agent gets that has not seen it.
+const BEFORE: usize = 24 << 10;
+=======
+>>>>>>> as-it-was
 
 pub fn name(said: &str, files: &[String]) -> String {
     first_name(said, files).unwrap_or_else(|| NEW.into())
@@ -148,6 +154,7 @@ pub fn plan(plan: &nova_model::Plan) -> String {
     format!("Plan: {}", steps.map(|s| format!("{} {}", sign(s), s.text)).collect::<Vec<_>>().join("  "))
 }
 
+<<<<<<< the-base
 /// The talk after place `after`, for an agent that comes into it.
 pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
     let (talk, _) = talk(thing, w.newest(thing, after, 300)?);
@@ -240,6 +247,52 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool)
     (parts.join("\n\n"), news)
 }
 
+||||||| 201bcb7a47
+/// The talk after place `after`, for an agent that did not hear it.
+pub fn before(w: &Write, thing: ThingId, after: u64) -> Result<String> {
+    let mut parts = vec![];
+    let mut room = BEFORE;
+    let mut planned = false;
+    for item in w.newest(thing, after, 300)? {
+        let itself = by_itself(&item);
+        let part = match item.body {
+            Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {
+                Who::Me => format!("Person: {text}{}", crate::tools::along(&files)),
+                Who::Person(by) => crate::rooms::quoted(&by.name, &text),
+                Who::Agent(by) if by == thing => format!("What the agent waited for: {text}"),
+                Who::Agent(_) => format!("Another agent: {text}"),
+            },
+            Body::Words { text, .. } => format!("Agent: {text}"),
+            Body::Call(call) if call.state != CallState::Running => format!("Agent did: {}", doing(&call).1),
+            // The newest one says it all.
+            Body::Plan(it) if !planned => {
+                planned = true;
+                plan(&it)
+            }
+            Body::Ask(ask) => format!("Agent asked the person: {} ({})", ask.text, crate::tools::asked(&ask)),
+            Body::Note(text) => format!("Nova: {text}"),
+            _ if itself.is_some() => itself.unwrap_or_default(),
+            _ => continue,
+        };
+        if part.len() > room {
+            // Its end says more than its beginning.
+            parts.push(format!("…{}", &part[part.ceil_char_boundary(part.len() - room)..]));
+            break;
+        }
+        room -= part.len();
+        parts.push(part);
+    }
+    parts.reverse();
+    let talk = parts.join("\n\n");
+    Ok(if talk.is_empty() {
+        talk
+    } else {
+        format!("This is what was said in this session before you came in.\n\n{talk}")
+    })
+}
+
+=======
+>>>>>>> as-it-was
 /// About how many bytes an item takes in a frame.
 pub fn size(item: &Item) -> usize {
     500 + text_size(&item.body)

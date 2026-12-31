@@ -867,6 +867,7 @@ impl Log {
         }
     }
 
+<<<<<<< the-base
     /// A message without what it missed before it.
     fn now(&self, text: String) -> String {
         let Some((missed, now)) = text.split_once(FOR_NOW) else { return text };
@@ -874,6 +875,16 @@ impl Log {
         now.into()
     }
 
+||||||| 201bcb7a47
+=======
+    /// What it is told in front of a message.
+    fn before(&self, told: &str) {
+        if !told.is_empty() {
+            self.note(&format!("before {}", nova_model::explained(told.into())));
+        }
+    }
+
+>>>>>>> as-it-was
     fn given(&self, files: &[PathBuf]) {
         files.iter().for_each(|it| self.note(&format!("given {}", it.display())));
     }
@@ -1033,7 +1044,8 @@ impl Talk {
         loop {
             let (key, text) = if self.waits.is_empty() {
                 match self.told.recv().await {
-                    Some(Tell::Say { key, text, files, .. }) => {
+                    Some(Tell::Say { key, before, text, files, .. }) => {
+                        self.log.before(&before);
                         self.log.given(&files);
                         (key, self.log.now(text))
                     }
@@ -1897,7 +1909,8 @@ impl Talk {
                 self.log.note(&format!("instead {key} {words}"));
                 Ok(Some((key, Answer::Words(words))))
             }
-            Tell::Say { key, text, files, .. } => {
+            Tell::Say { key, before, text, files, .. } => {
+                self.log.before(&before);
                 self.log.given(&files);
                 self.waits.push((key, self.log.now(text)));
                 Ok(None)

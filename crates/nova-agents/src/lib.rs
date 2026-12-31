@@ -306,6 +306,8 @@ pub enum Tell {
     /// `Ended` name the prompt by it.
     Say {
         key: String,
+        /// What Nova tells in front of it: what was said before this agent came in. Mostly nothing.
+        before: String,
         text: String,
         files: Vec<PathBuf>,
         pick: Pick,

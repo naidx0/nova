@@ -37,7 +37,7 @@ async fn run() {
         offers: false,
     };
     let mut session = agent.start(start).await;
-    let say = Tell::Say { key: "1".into(), text: task.clone(), files: vec![], pick };
+    let say = Tell::Say { key: "1".into(), before: String::new(), text: task.clone(), files: vec![], pick };
     // One that is gone already says why below.
     _ = session.tell.send(say).await;
     let mut said = String::new();

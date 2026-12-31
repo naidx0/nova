@@ -35,9 +35,9 @@ struct Talk {
 
 impl Talk {
     async fn begins(&mut self) {
-        let Tell::Say { key, text, .. } = self.p.hear().await else { panic!("not a message") };
+        let Tell::Say { key, before, text, .. } = self.p.hear().await else { panic!("not a message") };
         self.p.tell(Event::Began(Some(key.clone()))).await;
-        (self.key, self.heard) = (key, text);
+        (self.key, self.heard) = (key, before + &text);
     }
 }
 

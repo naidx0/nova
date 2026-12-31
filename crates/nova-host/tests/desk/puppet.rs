@@ -20,6 +20,8 @@ use tokio::{
 /// One program that was started. The test is the program.
 pub struct Program {
     pub about: String,
+    /// What stood in front of the message that it heard last.
+    pub before: String,
     /// What it proves itself with when it uses Nova's own tools.
     pub proof: String,
     /// What the host says about it to the program of those tools.
@@ -39,6 +41,9 @@ impl Program {
         loop {
             let told =
                 timeout(LONG_ENOUGH, self.told.recv()).await.expect("it was told nothing").expect("it was let go");
+            if let Tell::Say { before, .. } = &told {
+                self.before.clone_from(before);
+            }
             if !matches!(told, Tell::Name(_)) {
                 return told;
             }
@@ -254,8 +259,15 @@ impl Agent for Puppet {
                 let who = start.tools.as_ref().map(|it| it.args.iter().skip(1).cloned().collect()).unwrap_or_default();
                 let proof =
                     start.tools.and_then(|it| it.env.into_iter().next()).map(|(_, proof)| proof).unwrap_or_default();
-                let _ =
-                    self.started.send(Program { about: start.about, proof, who, resume: start.resume, told, events });
+                let _ = self.started.send(Program {
+                    about: start.about,
+                    before: String::new(),
+                    proof,
+                    who,
+                    resume: start.resume,
+                    told,
+                    events,
+                });
             }
             Session { tell, events: heard }
         })

@@ -107,10 +107,10 @@ async fn another_one_goes_on_with_the_task_and_nothing_looks_stopped() {
     assert!(matches!(t.a.hear().await, Tell::Stop));
     t.a.end(t.first, Why::Stopped).await;
     let mut p = t.of_b.next().await;
-    for had in ["Person: build it", "Agent: I begin with the door.", "Agent did: Ran npm test"] {
-        assert!(p.about.contains(had), "{had}: {}", p.about);
-    }
     let (key, text, pick) = prompt(&mut p).await;
+    for had in ["Person: build it", "Agent: I begin with the door.", "Agent did: Ran npm test"] {
+        assert!(p.before.contains(had), "{had}: {}", p.before);
+    }
     assert_eq!((&*text, &pick), (TAKES_OVER, &b));
     w.until("who has it", |w| w.thing(thing).at_it == Some(b.clone())).await;
     assert!(w.busy(thing));
@@ -281,8 +281,8 @@ async fn at_its_limit_another_one_goes_on_with_the_task() {
     })
     .await;
     let mut p = t.of_b.next().await;
-    assert!(p.about.contains("Person: build it") && p.about.contains("Agent did: Ran npm test"), "{}", p.about);
     let (key, text, pick) = prompt(&mut p).await;
+    assert!(p.before.contains("Person: build it") && p.before.contains("Agent did: Ran npm test"), "{}", p.before);
     assert_eq!((&*text, &pick), (TAKES_OVER, &b));
     p.words("w", "Now the window.").await;
     p.end(key, Why::Done).await;
@@ -529,8 +529,12 @@ async fn back_with_the_one_before_its_program_hears_what_was_said_meanwhile() {
     let (_, act) = say_as(thing, "and now?", &of("a", "opus"), How::Next);
     w.ok(act).await;
     let (key, text, _) = prompt(&mut t.a).await;
-    assert!(text.contains("paint it blue") && text.contains("Blue it is.") && text.ends_with("and now?"), "{text}");
-    assert!(!text.contains("I begin with the door."), "it knows that: {text}");
+    let before = &t.a.before;
+    assert!(
+        before.contains("paint it blue") && before.contains("Blue it is.") && text == "and now?",
+        "{before} {text}"
+    );
+    assert!(!before.contains("I begin with the door."), "it knows that: {before}");
     t.a.end(key, Why::Done).await;
     w.ended(thing, 3).await;
     assert!(t.of_a.none());

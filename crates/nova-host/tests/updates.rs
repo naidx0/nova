@@ -56,7 +56,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", async (
   if (method === "initialize") say({ id, result: { protocolVersion: 1, agentInfo: { version: how === "odd" ? how : version }, agentCapabilities: {} } });
   if (method === "session/new") say({ id, result: { sessionId: "s", configOptions: [{ id: "mode", category: "mode", currentValue: its.includes("devin") ? "accept-edits" : "default", options: [] }] } });
   if (method !== "session/prompt") return;
-  const text = params.prompt.at(-1).text, [does, file] = text.split(" "), run = [process.execPath, "-e", runs, file];
+  // What Nova tells in front of a message is not answered here.
+  const text = params.prompt.at(-1).text.split("The message to you now:\n\n").at(-1), [does, file] = text.split(" "), run = [process.execPath, "-e", runs, file];
   heard += 1;
   if (how === "old" && !text.startsWith("hold ")) return say({ id, error: { code: 1, message: "The 'x' model requires a newer version of Made. Please upgrade to the latest version and try again." } });
   if (does === "runs") require("child_process").spawn(run[0], run.slice(1), { detached: true, stdio: "ignore", windowsHide: true }).unref();

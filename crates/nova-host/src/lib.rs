@@ -8,6 +8,7 @@ mod acts;
 mod app;
 mod awake;
 mod brain;
+mod brief;
 mod browser;
 mod can;
 mod changes;

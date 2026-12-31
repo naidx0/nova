@@ -124,8 +124,15 @@ async fn an_agent_that_could_not_start_is_told_later_what_it_missed() {
     w.ok(Act::SendAgain { item: again }).await;
     let mut p = of_b.next().await;
     assert_eq!(p.resume.as_deref(), Some("b-talk"));
+<<<<<<< the-base
     let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
     assert!(text.contains("we use the blue design") && !text.contains("b is here"), "{text:?}");
+||||||| 201bcb7a47
+    assert!(p.about.contains("we use the blue design") && !p.about.contains("b is here"), "{:?}", p.about);
+=======
+    p.begin().await;
+    assert!(p.before.contains("we use the blue design") && !p.before.contains("b is here"), "{:?}", p.before);
+>>>>>>> as-it-was
 }
 
 #[tokio::test]
@@ -136,11 +143,15 @@ async fn an_agent_that_takes_over_hears_the_end_of_a_long_answer() {
     let mut w = Window::open(folder.path());
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "write the plan").await;
-    of_a.next().await.answer(&format!("{} ends in żółć", "a long plan ".repeat(2_200))).await;
+    of_a.next().await.answer(&format!("{} ends in żółć", "a long plan ".repeat(5_000))).await;
     w.ended(thing, 1).await;
     w.say_to(thing, "build it", "b").await;
-    let about = of_b.next().await.about;
-    assert!(about.ends_with("ends in żółć") && (24_000..26_000).contains(&about.len()), "{} bytes", about.len());
+    let mut p = of_b.next().await;
+    p.begin().await;
+    // It used to be 24 KB, and with less room the beginning of a long session fell away.
+    let (told, end) = p.before.rsplit_once("\n\n").unwrap();
+    assert!(end.starts_with("So far what Nova tells you."), "{end}");
+    assert!(told.ends_with("ends in żółć") && (47_000..50_000).contains(&told.len()), "{} bytes", told.len());
 }
 
 fn soon_idle() -> Limits {
@@ -203,8 +214,17 @@ async fn a_program_with_work_left_running_is_not_idle() {
     assert!(w.thing(thing).background.is_none());
     // And the agent hears of it when it goes on.
     w.say(thing, "well?").await;
+<<<<<<< the-base
     let Tell::Say { text, .. } = programs.next().await.hear().await else { panic!("not a message") };
     assert!(text.contains("what it had left running") && text.ends_with("well?"), "{text:?}");
+||||||| 201bcb7a47
+    let about = programs.next().await.about;
+    assert!(about.contains("what it had left running"), "{about:?}");
+=======
+    let mut p = programs.next().await;
+    p.begin().await;
+    assert!(p.before.contains("what it had left running"), "{:?}", p.before);
+>>>>>>> as-it-was
 }
 
 /// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a
@@ -1348,6 +1368,7 @@ pub(crate) mod start_stop {
                 }
                 let program = Program {
                     about: start.about,
+                    before: String::new(),
                     proof: String::new(),
                     who: vec![],
                     resume: start.resume,

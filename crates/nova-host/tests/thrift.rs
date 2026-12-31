@@ -146,9 +146,9 @@ impl Place {
         let mut p = self.programs.next().await;
         let mut tools = Tools::of(self.folder.path(), &p.proof, &p.who).await;
         let list = letters(&tools.list().await);
-        let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+        let Tell::Say { key, before, text, .. } = p.hear().await else { panic!("not a message") };
         p.tell(Event::Began(Some(key.clone()))).await;
-        let holds = list + p.about.len() + text.len();
+        let holds = list + p.about.len() + before.len() + text.len();
         Talk {
             thing,
             p,
@@ -176,11 +176,11 @@ impl Place {
     }
 
     async fn hears(&mut self, talk: &mut Talk) -> String {
-        let Tell::Say { key, text, .. } = talk.p.hear().await else { panic!("not a message") };
+        let Tell::Say { key, before, text, .. } = talk.p.hear().await else { panic!("not a message") };
         talk.p.tell(Event::Began(Some(key.clone()))).await;
         talk.key = key;
         talk.turns += 1;
-        talk.goes(text.len());
+        talk.goes(before.len() + text.len());
         text
     }
 

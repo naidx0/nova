@@ -1061,7 +1061,8 @@ async fn speak_with(
             () = into.closed() => return process.tree.clone(),
             tell = tells.recv() => match tell {
                 None => return process.tree.clone(),
-                Some(Tell::Say { key, text, files, pick }) => {
+                Some(Tell::Say { key, before, text, files, pick }) => {
+                    let text = if before.is_empty() { text } else { format!("{before}\n\n{text}") };
                     waiting.push_back((key, Some((nova_model::explained(text), files, pick))))
                 }
                 Some(Tell::Shorten { key }) => waiting.push_back((key, None)),

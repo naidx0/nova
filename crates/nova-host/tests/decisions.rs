@@ -1225,6 +1225,7 @@ mod late_look {
                 let (events, heard) = mpsc::channel(8);
                 let program = Program {
                     about: start.about,
+                    before: String::new(),
                     proof: String::new(),
                     who: vec![],
                     resume: start.resume,

@@ -333,6 +333,15 @@ impl Write<'_> {
         self.items(sql, [key * PLACES + after as i64, key * PLACES + before, i64::from(count)])
     }
 
+    /// The newest `count` items after place `after` that hold one of these `signs`, newest first. A sign is a piece of the
+    /// item as it is written in the file, with its quotes: what somebody says there has other ones.
+    pub fn newest_with(&self, thing: ThingId, after: u64, signs: &[&str], count: u32) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        let signs = signs.iter().map(|it| format!("instr(json, '{it}')")).collect::<Vec<_>>().join(" OR ");
+        let sql = format!("SELECT json FROM items WHERE key > ? AND key < ? AND ({signs}) ORDER BY key DESC LIMIT ?");
+        self.items(&sql, [key * PLACES + after as i64, (key + 1) * PLACES, i64::from(count)])
+    }
+
     /// Those that changed after this change, wherever they stand, newest first.
     pub fn changed(&self, thing: ThingId, since: Rev) -> Result<Vec<Item>> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };

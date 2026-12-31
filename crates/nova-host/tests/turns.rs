@@ -579,12 +579,12 @@ async fn an_agent_that_lost_the_talk_is_told_what_was_said() {
     w.ended(thing, 2).await;
     assert_eq!(w.words(thing), ["the first answer", "the second"]);
     let starts: Vec<String> = told(folder.path()).into_iter().filter(|l| l.starts_with("start")).collect();
-    let about = |line: &str, start: &str| line.strip_prefix(start).unwrap().parse::<usize>().unwrap();
-    // What everybody is told about Nova.
-    let nova = about(&starts[0], "start fine resume=None about=");
-    // It knew all of it when it had its talk, and got it in words when it had not.
-    assert_eq!(about(&starts[1], "start lost resume=Some(\"talk-1\") about="), nova);
-    assert!(about(&starts[2], "start lost resume=None about=") > nova + "the first answer".len(), "{starts:?}");
+    let begins = ["fine resume=None", "lost resume=Some(\"talk-1\")", "lost resume=None"];
+    assert!(starts.len() == 3 && starts.iter().zip(begins).all(|(it, how)| it[6..].starts_with(how)), "{starts:?}");
+    // It had no talk any more, so it got that in words, once and in front of the message.
+    let before = told(folder.path()).iter().filter(|it| it.starts_with("before Session: ")).count();
+    assert_eq!((before, times_told(folder.path(), "say Nova tells")), (1, 0));
+    assert!(told(folder.path()).iter().any(|it| it.contains("Agent: the first answer")), "{starts:?}");
     assert_eq!(times_told(folder.path(), "say the second"), 1);
 }
 

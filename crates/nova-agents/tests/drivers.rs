@@ -202,7 +202,7 @@ impl Talk {
 
     async fn say_to(&self, text: &str, pick: Pick) {
         let key = (self.said.fetch_add(1, SeqCst) + 1).to_string();
-        self.tell(Tell::Say { key, text: text.into(), files: vec![], pick }).await;
+        self.tell(Tell::Say { key, before: String::new(), text: text.into(), files: vec![], pick }).await;
     }
 
     async fn shorten(&self) {
@@ -1906,6 +1906,18 @@ async fn a_helper_that_outlives_its_turn_goes_on_behind_it() {
     assert_eq!(lines, ["job Agent Pear CutOff (behind)", "left 0"]);
 }
 
+/// Whoever goes on with a session is told in front of the first message what was said there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_before_stands_in_front_of_the_message() {
+    every!(talk {
+        let key = (talk.said.fetch_add(1, SeqCst) + 1).to_string();
+        let (before, text) = ("Build a shop for tulips.".into(), "Go on".into());
+        talk.tell(Tell::Say { key, before, text, files: vec![], pick: pick(talk.name) }).await;
+        let lines = told(talk.turn().await);
+        assert!(lines.contains(&"words you said Build a shop for tulips.\n\nGo on".into()), "{}: {lines:?}", talk.name);
+    });
+}
+
 /// What it does behind `/` counts only where the prompt begins, so what Nova tells a new talk waits for the next one. And
 /// no word lets it do more than was chosen.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2771,7 +2783,13 @@ async fn a_claude_that_does_not_know_how_to_ask_does_not_work() {
     let folder = Folder::new();
     fs::write(folder.0.join("start"), "knows neither").unwrap();
     let mut session = it.start(Start { rights: Rights::Asks, ..plain("claude", &folder.0) }).await;
-    let say = Tell::Say { key: "1".into(), text: "say Hello".into(), files: vec![], pick: pick("claude") };
+    let say = Tell::Say {
+        key: "1".into(),
+        before: String::new(),
+        text: "say Hello".into(),
+        files: vec![],
+        pick: pick("claude"),
+    };
     _ = session.tell.send(say).await;
     let mut all = vec![];
     while let Some(event) = session.events.recv().await {

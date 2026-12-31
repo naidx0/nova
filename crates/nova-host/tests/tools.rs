@@ -202,7 +202,7 @@ async fn what_an_agent_says_and_is_called_puts_no_file_into_another_talk() {
     // Another program takes over and hears what was said.
     p.w.say_to(other, "say I am new", "other").await;
     p.w.ended(other, 2).await;
-    let it = hears(&p, "This is what was said");
+    let it = hears(&p, "Nova tells you what was said");
     assert!(it.contains(&at) && loads(&it).is_empty(), "{it}");
     assert_eq!(it.matches("stand for the plain at sign").count(), 1, "it is told what the wide one is: {it}");
     // What the person types themselves does it still, whatever stands behind it.

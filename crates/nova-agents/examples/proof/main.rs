@@ -576,7 +576,8 @@ impl Proof {
                 fs::write(&path, if self.broken { &[] } else { RED }).map_err(|error| error.to_string())?;
                 let text =
                     "Which colour fills the attached picture? Reply with one word, without opening any file.".into();
-                talk.tell(Tell::Say { key: key(), text, files: vec![path], pick: self.pick() }).await;
+                talk.tell(Tell::Say { key: key(), before: String::new(), text, files: vec![path], pick: self.pick() })
+                    .await;
                 let turn = talk.turn().await?;
                 need(turn.words().to_lowercase().contains("red"), || format!("{:?}, {:?}", turn.words(), turn.ended))?;
                 Ok(format!("{:?}", turn.words()))
@@ -723,7 +724,14 @@ impl Turn {
 
 impl Talk {
     async fn say(&self, text: &str) {
-        self.tell(Tell::Say { key: key(), text: text.into(), files: vec![], pick: self.pick.clone() }).await;
+        self.tell(Tell::Say {
+            key: key(),
+            before: String::new(),
+            text: text.into(),
+            files: vec![],
+            pick: self.pick.clone(),
+        })
+        .await;
     }
 
     async fn tell(&self, tell: Tell) {
