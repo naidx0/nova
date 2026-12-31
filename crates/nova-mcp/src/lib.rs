@@ -286,7 +286,7 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 /// is a way to show.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
-    for its in ["goal", "change"] {
+    for its in ["goal", "change", "bring"] {
         if name == "use_tool" && given["tool"] == its {
             return (its, given["arguments"].take());
         }
@@ -428,6 +428,8 @@ mod tests {
         assert_eq!(command, "exit 0");
         let sorts = call("use_tool", json!({"tool": "change", "arguments": {"do": "done", "talks": [3]}}));
         assert!(matches!(sorts, Want::Change { does, talks, .. } if does == "done" && talks == [3]));
+        let brings = call("use_tool", json!({"tool": "bring", "arguments": {"find": "checkout"}}));
+        assert_eq!(brings, Want::Bring { find: "checkout".into() });
         let asks = Want::Query { sql: "help".into(), words: "plums".into() };
         assert_eq!(call("find", json!({"sql": "help", "words": "plums"})), asks);
         assert_eq!(call("find", json!({"sql": " ", "words": "plums"})), Want::Find { words: "plums".into() });

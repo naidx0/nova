@@ -591,6 +591,9 @@ pub fn perform(
             if long || !just_this && !answer.fits(&asked.kind) {
                 return refuse(NoCode::Invalid, "This does not answer the question.");
             }
+            if asked.wants == nova_model::Wants::Sessions && matches!(answer, Answer::Picked(it) if it[..] == [0]) {
+                bring::some_came(w, ItemId(ask.0))?;
+            }
             // Where none for always was offered, it is one for once.
             let answer = match (&asked.kind, answer) {
                 (AskKind::Permission { always: false, .. }, Answer::AllowAlways) => &Answer::Allow,
