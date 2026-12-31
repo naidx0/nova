@@ -528,6 +528,8 @@ pub fn waits(
 ) -> NodeId {
     let (on, open, title) = button(nova, thing);
     let (needs, mut lit) = (all.iter().any(|it| it.asks), None);
+    // One stopped the session, and these work on.
+    let stops = nova.desk.help_to_stop(thing);
     let node = ui!(retain doc, at =>
         <div class="talk-does" class:calls-you={needs} role="status" aria-label={says}>
             <button id={if alone { switch(thing) } else { format!("waits-{thing}") }} class="talk-runs" class:crew-switch={alone} aria-expanded={open.to_string()} aria-pressed={on.to_string()} title={title}
@@ -538,6 +540,10 @@ pub fn waits(
                 <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                 if needs { <span class="talk-says fades">{says}</span> } else { <span ref={&mut lit} class="talk-says brief fades">{says}</span> }
             </button>
+            if !stops.is_empty() { <button class="act bare stops-them" on:click={{
+                let stops = stops.clone();
+                press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))
+            }}>{words::stop_them(stops.len())}</button> }
         </div>
     );
     clock::shine(doc, lit, clock::Light::Words);

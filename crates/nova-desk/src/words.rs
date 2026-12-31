@@ -1493,6 +1493,20 @@ pub fn waits_for_help(all: &[Helper]) -> String {
     }
 }
 
+/// Who helps a session that was stopped: nobody waits for them.
+pub fn help_goes_on(all: &[Helper]) -> String {
+    match all {
+        _ if all.iter().any(|it| it.asks) => waits_for_help(all),
+        [one] => format!("{} goes on", one.does),
+        _ => format!("{} helpers go on", all.len()),
+    }
+}
+
+/// Ends them.
+pub fn stop_them(many: usize) -> &'static str {
+    if many == 1 { "Stop it" } else { "Stop them" }
+}
+
 pub fn waits_for_it(it: &str) -> String {
     format!("Waits for {it}")
 }

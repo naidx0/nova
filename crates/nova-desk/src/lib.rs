@@ -3945,7 +3945,17 @@ impl Desk {
     /// It has nothing in hand itself, and those it asked are at work: how many, and since when the first of them.
     fn helped(&self, thing: ThingId, chat: &Chat) -> Option<(Ms, String)> {
         let all = self.waits_for_all(thing, chat);
-        Some((all.iter().map(|it| it.since).min()?, words::waits_for_help(&all)))
+        let says = if chat.was_stopped() { words::help_goes_on(&all) } else { words::waits_for_help(&all) };
+        Some((all.iter().map(|it| it.since).min()?, says))
+    }
+
+    /// Those that go on although the person stopped their session, and that can be ended from here.
+    pub fn help_to_stop(&self, thing: ThingId) -> Vec<ThingId> {
+        if !self.chat(thing).is_some_and(Chat::was_stopped) {
+            return vec![];
+        }
+        let all = self.waits_for_help(thing);
+        all.iter().filter_map(|it| it.thing).filter(|it| self.can_stop(*it)).collect()
     }
 
     /// Those at work while the session itself has nothing to do but wait for them, who needs the person first.

@@ -3223,6 +3223,12 @@ impl Chat {
         self.newest().find(|i| is_end(i)).map(|i| i.id)
     }
 
+    /// The person stopped its last turn, and nothing began since.
+    pub fn was_stopped(&self) -> bool {
+        let last = self.newest().find(|i| is_end(i) || matches!(&i.body, Body::Said(it) if it.by == Who::Me));
+        last.is_some_and(|i| matches!(&i.body, Body::Ended(it) if it.why == Why::Stopped))
+    }
+
     /// The turn that runs, its newest first.
     fn turn(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().rev().take_while(|i| !is_end(i))
