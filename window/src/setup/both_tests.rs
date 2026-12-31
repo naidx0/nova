@@ -10,7 +10,7 @@ use nova_link::{Ear, Follows, Later, Line as Wire, Out, Road, Stands, Stream, fo
 use nova_model::{Down, Get, Got, Host, HostId, HowFar, HowNew, Newest, PROTOCOL, StartId, ThingId, Up};
 use nova_road::Control;
 use nova_setup::Version;
-use stencil_ui::ScrollBlock;
+use stencil_ui::{Key, Modifiers, ScrollBlock};
 
 use super::both::{Behind, FILE, PRESSED, both, offer, tells};
 use super::engine::Runs;
@@ -149,6 +149,17 @@ fn presses(s: &mut Screen, what: &str) {
     s.press(what);
 }
 
+/// Nobody touches it any more, and the last time was so long ago.
+fn rests(s: &mut Screen, ms: nova_model::Ms) {
+    s.window.nova.hand = crate::nova::now() - ms;
+    s.run(300.0);
+}
+
+/// In a test it has nothing to change over to and says so, which shows when it went.
+fn went(s: &Screen) -> bool {
+    s.window.nova.note().is_some_and(|it| it.contains("could not change over"))
+}
+
 fn lines(s: &Screen) -> Vec<String> {
     s.each(".update-one")
 }
@@ -257,17 +268,96 @@ fn this_computer_goes_last() {
     mini.hears();
     air.hears();
     s.until("its own line", |s| s.each(".update-last") == ["This computerGoes last"]);
-    // In this test it has nothing to change over to and says so, which shows when it went.
-    let went = |s: &Screen| s.window.nova.note().is_some_and(|it| it.contains("could not change over"));
+    s.press("#settings-close");
     mini.says(HowNew::Newest);
     air.says(waits(&["Prices"], 0));
-    s.until("that the other one waits", |s| lines(s).iter().any(|it| it.contains("Waits for Prices")));
     s.run(300.0);
-    assert!(!went(&s) && kept(&s).unwrap()["this"] == true);
+    rests(&mut s, 60_000);
+    assert!(!went(&s) && kept(&s).unwrap()["this"] == true, "the other one still waits for its work");
     air.says(HowNew::Newest);
     s.until("that this one goes", went);
     // The window that opens next does not go again.
     assert_eq!(kept(&s), None);
+}
+
+/// It can be hours after the press, and then the window would close in the middle of a word.
+#[test]
+fn this_computer_goes_only_when_nobody_typed_or_pressed_for_ten_seconds() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    s.window.nova.my::<Said>().line = Line::Ready(NEXT);
+    s.run(48.0);
+    presses(&mut s, "#update-all");
+    mini.hears();
+    s.press("#settings-close");
+    s.press(".pane.on .field");
+    mini.says(HowNew::Newest);
+    let over = |s: &mut Screen| s.until("that the other one is done", |_| both().others_rest());
+    over(&mut s);
+    rests(&mut s, 9_000);
+    assert!(!went(&s) && kept(&s).unwrap()["this"] == true, "nine seconds are not enough");
+    rests(&mut s, 9_990);
+    s.types("a");
+    s.run(300.0);
+    assert!(!went(&s), "somebody types");
+    rests(&mut s, 9_990);
+    s.press(".pane.on .field");
+    s.run(300.0);
+    assert!(!went(&s), "somebody presses");
+    rests(&mut s, 10_000);
+    s.until("that this one goes", went);
+    assert_eq!(kept(&s), None);
+}
+
+/// Without a picture nothing looks, and nobody has to come back for it.
+#[test]
+fn this_computer_goes_by_itself_once_the_ten_seconds_are_over() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    s.window.nova.my::<Said>().line = Line::Ready(NEXT);
+    s.run(48.0);
+    presses(&mut s, "#update-all");
+    mini.hears();
+    s.press("#settings-close");
+    s.window.nova.hand = crate::nova::now() - 9_000;
+    mini.says(HowNew::Newest);
+    s.until("that the other one is done", |_| both().others_rest());
+    // From here on there is no picture and no key, only what another thread says to the window.
+    let until = Instant::now() + Duration::from_secs(5);
+    while !went(&s) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+        s.window.nova.listen();
+    }
+    assert!(went(&s));
+}
+
+#[test]
+fn this_computer_does_not_go_while_something_is_open_over_the_talk() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    s.window.nova.my::<Said>().line = Line::Ready(NEXT);
+    s.run(48.0);
+    presses(&mut s, "#update-all");
+    mini.hears();
+    mini.says(HowNew::Newest);
+    s.until("that the other one is done", |_| both().others_rest());
+    rests(&mut s, 60_000);
+    assert!(!went(&s), "the settings are open");
+    assert_eq!(s.each(".update-last"), ["This computerGoes last"]);
+    // The same with what one looks for, and with a question.
+    s.press("#settings-close");
+    s.press("#find");
+    rests(&mut s, 60_000);
+    assert!(!went(&s), "the search is open");
+    s.key(Key::Escape, Modifiers::default());
+    rests(&mut s, 60_000);
+    s.until("that this one goes", went);
 }
 
 #[test]
@@ -282,7 +372,9 @@ fn one_that_is_away_gets_it_when_it_is_back_also_from_the_next_window() {
     presses(&mut s, "#update-all");
     s.until("what is to come", |s| lines(s) == ["Mac miniGets it when it is backCancel"]);
     // Nobody waits days for it: this one goes.
-    s.until("that this one goes", |s| s.window.nova.note().is_some_and(|it| it.contains("could not change over")));
+    s.press("#settings-close");
+    rests(&mut s, 60_000);
+    s.until("that this one goes", went);
     let kept_here = kept(&s).unwrap();
     assert_eq!((&kept_here["others"][0], &kept_here["this"]), (&mini.road.as_str().into(), &false.into()));
     // As in a new program.

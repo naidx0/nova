@@ -101,6 +101,12 @@ impl Both {
         (self.wish, self.runs) = (None, vec![]);
     }
 
+    /// Nothing moves at the others any more.
+    #[cfg(test)]
+    pub fn others_rest(&self) -> bool {
+        self.runs.iter().all(Run::rests)
+    }
+
     /// Changes what is still to come, and keeps it.
     fn wishes(&mut self, data: &Path, change: impl FnOnce(&mut Wish)) {
         let had = self.wish.get_or_insert_with(|| Wish::read(data));

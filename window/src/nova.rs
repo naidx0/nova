@@ -106,6 +106,8 @@ pub struct Nova {
     pub down: f64,
     /// When somebody last typed, wherever in the window.
     pub typed: f64,
+    /// When somebody last pressed or typed here, by the time of day: `clock` stands while nobody sees the window.
+    pub hand: Ms,
     /// The second of two quick presses is a 2. The first may have done what one wanted, and another button is there now.
     pub presses: u32,
     /// It was pressed where one of the same kind was pressed before, and the pointer lay still between the two.
@@ -292,6 +294,7 @@ impl Nova {
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
             typed: f64::NEG_INFINITY,
+            hand: now(),
             down: f64::NEG_INFINITY,
             presses: 1,
             again: false,
