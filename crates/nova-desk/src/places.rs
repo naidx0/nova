@@ -1363,22 +1363,14 @@ impl Places {
         self.tabs.insert(to, tab);
     }
 
-    /// The empty page is that thing now, and a tab that was only this page stands where such things do.
+    /// The empty page is that thing now, and a tab that was only this page is on the side of such things. It stands between
+    /// the two sides, so it stays where it is.
     pub fn begun(&mut self, thing: ThingId, strip: Option<Strip>) {
         let new = View::New(thing);
-        let mut last = None;
-        for tab in self.every().filter(|t| t.tree.any(&|v| v == new)) {
-            if let Some(strip) = strip.filter(|_| tab.is_only(new)) {
-                if strip == Strip::Browser && tab.strip != strip {
-                    last = Some(tab.id);
-                }
-                tab.strip = strip;
-            }
+        if let Some(strip) = strip {
+            self.every().filter(|tab| tab.is_only(new)).for_each(|tab| tab.strip = strip);
         }
         self.becomes(new, View::Thing(thing));
-        if let Some(id) = last {
-            self.reorder(id, None);
-        }
     }
 
     /// Where this one stands is that one now.
