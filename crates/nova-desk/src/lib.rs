@@ -2940,7 +2940,7 @@ impl Desk {
             chat.sets_aside(&aside);
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
-            chat.hears(chat::Hears { can, after });
+            chat.hears(chat::Hears { works, can, after });
             let waiting = self.thing(self.chats[at].thing).map(|it| it.waiting.clone()).unwrap_or_default();
             if self.chats[at].waits(&waiting) {
                 self.show(Show::Box(self.chats[at].thing));

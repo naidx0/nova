@@ -333,6 +333,8 @@ pub(crate) enum State {
 /// How what is said to one that works gets to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Hears {
+    /// The session works even when its program's abilities are not known yet.
+    pub works: bool,
     /// What the program can do that is at work there. Nothing: none is, or nobody has said so yet.
     pub can: Option<Can>,
     /// The command that has not made way for it.
@@ -1973,7 +1975,9 @@ impl Chat {
             let (whole, _, runs) = self.latecomers(0);
             debug_assert_eq!((&late, starting), (&whole, runs), "who came late");
         }
-        let runs = starting || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
+        // On reopening, the message that started this turn can be on an older page.
+        let runs =
+            starting || self.older() && self.hears.works || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
         let goes = if runs { None } else { self.goes_out() };
         let listed = self.lists(runs, goes);
         self.relisted |= !listed.is_empty() || !self.listed.is_empty();
