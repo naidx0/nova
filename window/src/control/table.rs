@@ -465,11 +465,13 @@ fn way_of(d: &Desk, page: &Page) -> u64 {
     of.finish()
 }
 
-/// What stands in the first of them and not in the other.
+/// What stands in the first of them and not in the other. A list that was empty only gets its lines: before them there was
+/// nothing to press.
 fn came_into(d: &Desk, now: &Lines, had: &Lines) -> Option<Held> {
     let (had_all, asks) = (by_both(d, &had.talks, &shown_asks(had.all.iter())), shown_asks(now.all.iter()));
     let new = Held { talks: &now.talks - &had_all.talks, asks: &asks - &had_all.asks };
-    (now.way == had.way && !(new.talks.is_empty() && new.asks.is_empty())).then_some(new)
+    let filled = had_all.talks.is_empty() && had_all.asks.is_empty();
+    (now.way == had.way && !filled && !(new.talks.is_empty() && new.asks.is_empty())).then_some(new)
 }
 
 /// All that says which lines there are and how they stand.
