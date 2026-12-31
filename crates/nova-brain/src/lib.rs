@@ -329,6 +329,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         topic: row.get(14)?,
         worth: row.get(15)?,
         why: row.get(16)?,
+        met: None,
         asks: row.get::<_, Option<String>>(20)?.and_then(|it| rules::question(&it)).unwrap_or_default(),
     })
 }
