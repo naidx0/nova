@@ -34,6 +34,10 @@ pub struct Rests {
     on: Option<(ThingId, String)>,
     due: f64,
     said: bool,
+    /// The keyboard brought it, so it goes with that.
+    keyed: bool,
+    /// The person put it away by key. It comes again with another one.
+    hushed: Option<ThingId>,
 }
 
 pub fn over(nova: &mut Nova, id: ThingId, line: String) {
@@ -44,7 +48,29 @@ pub fn over(nova: &mut Nova, id: ThingId, line: String) {
     let clock = nova.clock;
     let it = nova.my::<Rests>();
     it.said = it.said && (it.on.is_some() || clock - it.due < NEXT);
-    (it.on, it.due) = (Some((id, line)), clock + AFTER);
+    (it.on, it.due, it.keyed) = (Some((id, line)), clock + AFTER, false);
+}
+
+/// The keyboard is at this session, on its line or on what one can do with it. Who goes through them by key means each.
+pub fn by_key(nova: &mut Nova, id: ThingId, line: String) {
+    let it = nova.see::<Rests>();
+    if it.hushed != Some(id) && it.on.as_ref().is_none_or(|(on, _)| *on != id) {
+        *nova.my::<Rests>() = Rests { on: Some((id, line)), due: 0.0, said: true, keyed: true, hushed: None };
+    }
+}
+
+/// The keyboard leaves it, maybe only for the next one.
+pub fn leaves(nova: &mut Nova) {
+    if nova.see::<Rests>().keyed {
+        let it = nova.my::<Rests>();
+        (it.on, it.said, it.keyed) = (None, false, false);
+    }
+}
+
+/// The person has seen it: opened, or put away by key.
+pub fn hush(nova: &mut Nova) {
+    let hushed = nova.see::<Rests>().on.as_ref().map(|(id, _)| *id);
+    *nova.my::<Rests>() = Rests { hushed, ..Rests::default() };
 }
 
 /// It moves on the same one. That draws nothing.

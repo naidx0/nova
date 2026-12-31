@@ -674,6 +674,10 @@ const LINES: &str = ".what, .head.group, #default, .opened-go, .rest-more .head"
 
 /// Up and down go from line to line, right to what can be done with one, and left back to it. Shift+F10 opens its menu.
 fn keys(doc: &mut Document, ev: &mut Event) {
+    if ev.key == Some(Key::Escape) && doc.get_element_by_id("about").is_some() {
+        taken(ev);
+        return soon(doc, card::hush);
+    }
     let line = doc.closest(ev.target, ".session, .opened");
     let own = |doc: &Document, what: &str| line.and_then(|it| doc.query_all_in(it, what).ok()).unwrap_or_default();
     let (own, acts) = (own(doc, ".what, .opened-go"), own(doc, ".can button, .opened-shut"));
@@ -814,7 +818,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         words::SETTLE
     };
     let pin = if pinned { "Unpin" } else { "Pin" };
-    let (of, called, held) = (key.clone(), entry.name.to_string(), !settled && !naming);
+    let (of, by_key, called, held) = (key.clone(), key.clone(), entry.name.to_string(), !settled && !naming);
     let (begins, ends) = nova.desk.name_and_end(id, entry.name);
     let (mut whole, mut part, mut button) = (None, None, NodeId::default());
     // The time alone, or since when it is that it waits for. How it stands says the sign at the left.
@@ -846,7 +850,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             }}
             on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, card::moved)}
             on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| card::out(n, id))}
-            on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::away)}>
+            on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::away)}
+            on:focusin={move |doc: &mut Document, ev: &mut Event| if doc.matches(ev.target, ":focus-visible") {
+                let on = by_key.clone();
+                soon(doc, move |n| card::by_key(n, id, on));
+            }}
+            on:focusout={|doc: &mut Document, _: &mut Event| soon(doc, card::leaves)}>
             <button id={key.clone()} ref={&mut button} class="what" tabindex="-1" aria-current={here.then_some("page")}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::F(10)) && ev.mods.shift {
                     taken(ev);
@@ -856,6 +865,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 on:click={move |doc: &mut Document, ev: &mut Event| {
                     // Twice: another name.
                     let twice = own && ev.clicks == 2;
+                    soon(doc, card::hush);
                     open(doc, move |n| if twice {
                         n.act(|d| d.keep_tab(View::Thing(id)));
                         change::name(n, Named::Session(id));

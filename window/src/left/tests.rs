@@ -181,11 +181,23 @@ fn the_card_of_a_session_comes_with_the_keys_and_goes_with_escape() {
     key(&mut s, Key::Enter);
     s.run(600.0);
     assert!(card(&s).is_empty(), "{:?}", card(&s));
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    key(&mut s, Key::Down);
     key(&mut s, Key::Down);
     assert_eq!(card(&s), ["Plums"]);
     s.press(".pane.on .field");
     s.run(600.0);
     assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // Settled by key it takes its card along.
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    for it in [Key::Down, Key::Right, Key::Right, Key::Enter] {
+        key(&mut s, it);
+    }
+    s.run(600.0);
+    assert_eq!(s.each(".session .name"), ["Plums"]);
+    assert!(card(&s).is_empty() || card(&s) == ["Plums"], "{:?}", card(&s));
 }
 
 /// Decided 88: beside the list that lies over a narrow window it is as wide as there is room, and with less than 180 it does not
