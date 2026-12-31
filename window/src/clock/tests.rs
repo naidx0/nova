@@ -180,14 +180,14 @@ fn a_window_wakes_for_a_time_only_when_one_changes_and_once_for_those_beside_eac
 
 /// Each picture there takes 90 MB for a moment.
 #[test]
-fn a_window_at_rest_wakes_twice_a_minute_for_all_its_times() {
+fn a_window_at_rest_wakes_once_a_minute_for_all_its_times() {
     let list = || (0..40).map(|n: Ms| n * MINUTE + n * 7_300 % MINUTE);
     let mut s = Screen::new();
     assert!(wakes_in(&mut s, TOGETHER, list(), 10 * MINUTE) > 30, "somebody was here a moment ago");
     let mut s = Screen::new();
     s.run(31_000.0);
     let times = wakes_in(&mut s, AT_REST, list(), 10 * MINUTE);
-    assert!(times <= 21, "{times} times in ten minutes");
+    assert!(times <= 11, "{times} times in ten minutes");
 }
 
 /// The engine says something, or the foot looks how busy the computer is: that wakes a window and draws nothing.
