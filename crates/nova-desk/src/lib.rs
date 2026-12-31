@@ -35,6 +35,7 @@ mod given;
 pub mod goals;
 mod groups;
 mod habits;
+mod halves;
 mod health;
 mod held;
 mod here;
@@ -59,6 +60,7 @@ mod names;
 pub mod notice;
 mod numbered;
 mod own;
+pub use own::is_code;
 mod places;
 mod plans;
 mod proof;
@@ -114,6 +116,7 @@ pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
 pub use groups::{Group, Left, Lines, SIZES};
+pub use halves::CanCome;
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
@@ -162,7 +165,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -753,6 +756,8 @@ pub struct Desk {
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
     /// What the engine said to who signs out, until the window has heard it.
     signed_out: Vec<(ActId, Result<(), String>)>,
+    /// What the person wrote to be remembered and an engine did not take. The window gives them their words back.
+    not_known: Vec<(MemoryId, String)>,
     /// This device, for life, and its name when it is no computer.
     me: Uuid,
     called: Option<String>,
@@ -1143,6 +1148,7 @@ impl Desk {
             | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
+            | Down::Passwords(_)
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
             Down::Here(it) => {
@@ -1772,6 +1778,10 @@ impl Desk {
 
     /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        if it.check_sign_in {
+            self.ask(h, Asked::Agents, Get::Agents);
+            return;
+        }
         let mut agents = self.hosts[h].agents.clone();
         let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
         if !it.models.is_empty() && agent.models != it.models {
@@ -2359,6 +2369,50 @@ impl Desk {
         }
     }
 
+    /// The plan of this session, or the list that its agent keeps, stands at the right side of its talk now, and the next one comes
+    /// there by itself until the person closes it. The keyboard stays with the talk.
+    pub fn plan_beside(&mut self, thing: ThingId) {
+        self.stale = true;
+        self.places.plans = true;
+        self.stands_plan(thing, true);
+        self.places.find(View::Thing(thing));
+    }
+
+    /// The person has a plan beside its talk, so the next one comes there too.
+    pub fn plans_follow(&self) -> bool {
+        self.places.plans
+    }
+
+    /// Something goes on by a plan there that has no place yet. One that waits for Start stands at the box.
+    pub fn wants_plan(&self, thing: ThingId) -> bool {
+        self.has_no_side(thing) && self.doing(thing).is_some() && !self.plan(thing).is_some_and(|it| it.waits())
+    }
+
+    /// The last turn there left a list with something still to do, and it has no place yet.
+    pub fn left_list(&self, thing: ThingId) -> bool {
+        self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
+    }
+
+    fn has_no_side(&self, thing: ThingId) -> bool {
+        self.places.plans && self.places.tab_of(View::Plan(thing)).is_none()
+    }
+
+    /// It comes by itself, and pushes nothing aside: behind a page it waits in its tab.
+    pub fn plan_follows(&mut self, thing: ThingId) {
+        if self.wants_plan(thing) || self.left_list(thing) {
+            self.stale = true;
+            self.stands_plan(thing, false);
+        }
+    }
+
+    fn stands_plan(&mut self, thing: ThingId, by_person: bool) {
+        let view = View::Plan(thing);
+        if !by_person || !self.places.find(view) {
+            self.stand_beside(thing, view, by_person);
+            self.places.narrow(view);
+        }
+    }
+
     /// The panes of the side of this session, also while it is hidden. One stands there, or halves that the person made.
     fn side_of(&self, tab: &Tab, its: View) -> Vec<PaneId> {
         tab.side(its, &|v| self.talk_in(v).is_some())
@@ -2510,6 +2564,8 @@ impl Desk {
     /// The person is done with this tool of a session. What stood there for itself goes on in the list.
     pub fn shut_tool(&mut self, view: View) {
         self.stale = true;
+        // Whoever closes a plan wants none there.
+        self.places.plans &= !matches!(view, View::Plan(_));
         self.can_reopen(view);
         self.tells_going_on(self.runs_in(view));
         if let View::Thing(thing) = view
@@ -3697,15 +3753,6 @@ impl Desk {
         })
     }
 
-    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
-    /// open. Nothing: this answer does not say where it comes from.
-    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
-        let chat = self.chat(thing)?;
-        let (end, it) = chat.ended_with(row)?;
-        let id = RowId { item: end.id, part: Part::Read };
-        Some((chat::read_for(it)?, id, chat.is_open(id)))
-    }
-
     /// What proves the work on code that ends with this row.
     pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
         self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
@@ -3716,6 +3763,18 @@ impl Desk {
             chat::Made::Files(_, proof) => proof.as_deref(),
             _ => None,
         }
+    }
+
+    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
+    /// open. Nothing: this answer does not say where it comes from, or it ends work on code, and what proves that stands there.
+    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
+        let chat = self.chat(thing)?;
+        if self.proof(thing, row).is_some() {
+            return None;
+        }
+        let (end, it) = chat.ended_with(row)?;
+        let id = RowId { item: end.id, part: Part::Read };
+        Some((chat::read_for(it)?, id, chat.is_open(id)))
     }
 
     /// The files that stand as made under the turn that ends here.
@@ -4050,6 +4109,14 @@ impl Desk {
 
     pub fn sort_made(&mut self, by: table::MadeBy) {
         self.places.made_by = by;
+    }
+
+    pub fn memory_as(&self) -> table::MemoryAs {
+        self.places.memory_as
+    }
+
+    pub fn show_memory_as(&mut self, it: table::MemoryAs) {
+        self.places.memory_as = it;
     }
 
     pub fn show_library(&mut self, library: bool) {

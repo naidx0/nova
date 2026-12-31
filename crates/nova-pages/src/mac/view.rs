@@ -645,7 +645,11 @@ define_class!(
 
         #[unsafe(method(webViewDidClose:))]
         fn closes(&self, _: &WKWebView) {
-            hears(self.page(), |page| page.tell(crate::News::WantsClose));
+            hears(self.page(), |page| {
+                if !page.answers_to_go(true) {
+                    page.tell(crate::News::WantsClose);
+                }
+            });
         }
     }
 );

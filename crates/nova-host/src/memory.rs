@@ -20,10 +20,10 @@ use std::{
 };
 use uuid::Uuid;
 
-/// What a thread is told of it at its start, in bytes.
+/// What a thread is told of it at its start, in letters.
 const MEMORY: usize = 1 << 10;
-const SENTENCE: usize = 300;
-/// So many go with a message, of so many bytes: the longest one has room.
+const SENTENCE: usize = nova_model::tools::SENTENCE_LETTERS;
+/// So many go with a message, of so many letters: the longest one has room.
 const FITS: usize = 3;
 const FIT: usize = SENTENCE + 20;
 /// So many a search finds, and none that fits so many times worse than the best.
@@ -414,8 +414,8 @@ fn tells(
     let (mut lines, mut new, mut given) = (vec![], HashSet::new(), vec![]);
     for memory in all {
         let line = format!("- {} ({})", plain(&memory.text), short(memory.id.0));
-        let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + file.len() } else { 0 };
-        let size = line.len() + doubt + 1;
+        let doubt = if let Came::Found { file, .. } = &memory.came { DOUBT.len() + letters(file) } else { 0 };
+        let size = letters(&line) + doubt + 1;
         if size > room || lines.len() >= most {
             continue;
         }
@@ -547,10 +547,14 @@ pub fn folder(folder: &str) -> String {
     key(Path::new(folder))
 }
 
+fn letters(text: &str) -> usize {
+    text.chars().count()
+}
+
 /// One plain sentence.
 pub fn one_line(text: &str) -> Result<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.is_empty() || text.len() > SENTENCE {
+    if text.is_empty() || nova_model::tools::sentence_letters(&text) > SENTENCE {
         return refuse(NoCode::Invalid, "One plain sentence, please, of at most 300 letters.");
     }
     Ok(text)
