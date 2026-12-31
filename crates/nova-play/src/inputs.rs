@@ -249,6 +249,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
         Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
         // Nobody gave this thread a goal, so there is no question about its check.
@@ -292,6 +293,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
         GetRunning => return send(get(Get::Running), None),
+        GetHolds => return send(get(Get::Holds), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
             return send(get(Get::Bring { id, name, at: 0, piece, last: true }), None);
