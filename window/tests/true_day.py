@@ -15,6 +15,8 @@ helpers, pages, rooms, stream.
 `store=large`: on what some weeks of work leave behind (`large_store.py`), with its longest talk in front, and twelve of its talks are
 opened besides. `paste=160`: a person also pastes a log of so many KB.
 
+`alone=120`: at the end all tabs but one are closed, and after so many seconds it looks again.
+
 Nobody sees the window and it takes no keyboard (`unseen.py`). The agent pretends, and the pages come from this computer. Exit code 1
 when something of the day did not happen.
 """
@@ -28,7 +30,7 @@ import unseen
 from unseen import Nova, until
 from long_day import FENCE, SAID, Site, Walk, diagram, footprint, png, says
 
-many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": "", "paste": 0}
+many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": "", "paste": 0, "alone": 0}
 many |= {k: v if k in ("size", "out", "only", "store") else int(v) for k, v in (it.split("=", 1) for it in asked if "=" in it and not it.startswith("env:"))}
 callers = "callers" in asked
 CODE = {"rust": "window/src/**/*.rs", "python": "window/tests/*.py", "css": "window/src/*.css", "js": "**/press.mjs", "toml": "crates/*/Cargo.toml", "markdown": "*.md"}
@@ -183,6 +185,10 @@ def main():
             tells("an agent wrote")
         time.sleep(min(60, many["rest"])); tells("a minute of rest")
         time.sleep(max(0, many["rest"] - 70)); tells(f"{many['rest'] / 60:g} minutes of rest", True)
+        if many["alone"]:
+            # What the tabs hold goes with them, and what is still there then belongs to nobody.
+            leaves(1); time.sleep(20); tells("all tabs but one closed")
+            time.sleep(many["alone"]); tells(f"and {many['alone'] / 60:g} minutes later", True)
         (out / "vmmap.txt").write_text(says("vmmap", "--summary", str(n.run.pid)))
     (out / "day.json").write_text(json.dumps({"program": exe.name, "size": many["size"], "callers": callers, "asked": many, "rows": rows}, indent=1))
     print(f"the day left {rows[-1]['average'] - rows[0]['average']:.0f} MB more than there was after the start. Kept in {out}")
