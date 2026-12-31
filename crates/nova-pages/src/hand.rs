@@ -86,6 +86,8 @@ struct Spot {
     /// The same place in each frame from the thing's own outwards, with the element that holds the next one in.
     chain: Vec<(usize, f64, f64)>,
     room: Value,
+    /// All that can be reached of it is a page of its own.
+    framed: bool,
 }
 
 impl Hand {
@@ -362,7 +364,11 @@ impl Hand {
         loop {
             let before = rolled();
             match self.press_held(&held, button, times, settles) {
-                Err(No::Why(why)) if why.contains(NOTHING) && (rolled() != before || Instant::now() < until) => {
+                Err(No::Why(why))
+                    if why.contains(NOTHING)
+                        && !why.contains(FRAMED)
+                        && (rolled() != before || Instant::now() < until) =>
+                {
                     sent |= why.contains(UNFELT);
                 }
                 Err(No::Why(why)) if why.contains(ELSEWHERE) && sent => {
@@ -766,7 +772,7 @@ impl Hand {
             }
             chain.push((*parent, x, y));
         }
-        Ok(Ok(Spot { x, y, chain, room }))
+        Ok(Ok(Spot { x, y, chain, room, framed: spot["framed"] == true }))
     }
 
     // Touching.
@@ -830,6 +836,9 @@ impl Hand {
                 return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
             }
         }
+        if let Some(why) = self.framed(held, &spot)? {
+            return Err(No::Why(format!("{NOTHING}: {why} Name the thing in the frame.")));
+        }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
         // Another page is on its way since it was found, and could stand there when the press comes. That one is waited for.
@@ -850,9 +859,41 @@ impl Hand {
         match landed {
             Landed::Right => {}
             Landed::Wrong => return Err(moved()),
+            // It can have come between, and then it was pressed.
+            Landed::Unfelt if frames(&self.line)?.iter().any(|it| it.parent.is_some()) => {
+                return Err(No::Why(format!("{} {UNFELT}, but a frame may have. Look again.", capital(&held.words))));
+            }
             Landed::Unfelt => return Err(No::Why(format!("{NOTHING}: {} {UNFELT}. Look again.", held.words))),
         }
         if settles && self.line.shared.board().dialog.is_none() { self.settle(begun).map(drop) } else { Ok(()) }
+    }
+
+    /// Why nothing is pressed there: a page of its own is what would feel it. Of one in a closed part of the page only the
+    /// frame itself can tell, and also of one that has just come over it.
+    fn framed(&self, held: &Held, spot: &Spot) -> Step<Option<&'static str>> {
+        if spot.framed {
+            return Ok(Some(FRAMED));
+        }
+        let (_, x, y) = spot.chain[0];
+        for at in (0..held.frames.len()).filter(|at| held.frames[*at].parent == Some(held.at)) {
+            // One that has gone since lies nowhere.
+            let over = match self.holder(&held.frames, at) {
+                Ok(Some((_, object))) => self.on(
+                    &held.frame().session,
+                    &object,
+                    "function(x, y) { return this.isConnected ? nova.over(this, x, y) : \"\" }",
+                    json!([x, y]),
+                ),
+                Ok(None) => continue,
+                Err(no) => Err(no),
+            };
+            match over {
+                Ok(Value::Null) => return Ok(Some("a frame lies over it.")),
+                Err(No::Over) => return Err(No::Over),
+                _ => {}
+            }
+        }
+        Ok(None)
     }
 
     /// From here on everything on the way of a press watches where it lands.
@@ -927,6 +968,9 @@ impl Hand {
             }
         }
         let from = self.ready(&held, true)?;
+        if let Some(why) = self.framed(&held, &from)? {
+            return Err(No::Why(format!("Nothing was moved: {why} Name the thing in the frame.")));
+        }
         self.mouse("mouseMoved", &from, "none", 0)?;
         self.mouse("mousePressed", &from, "left", 1)?;
         // Many pages take only what moves in steps, and the place itself can move once something is held.
@@ -1490,6 +1534,7 @@ const NOTHING: &str = "Nothing was pressed";
 const GONE: &str = "is gone. Look again.";
 const ELSEWHERE: &str = "The page changed before the press on";
 const UNFELT: &str = "did not feel it";
+const FRAMED: &str = "a frame lies there.";
 const FEELS: Duration = Duration::from_millis(400);
 /// What can be pressed and has no words that somebody typed.
 const PRESSED: [&str; 7] = ["button", "link", "checkbox", "radio", "switch", "tab", "menu item"];
