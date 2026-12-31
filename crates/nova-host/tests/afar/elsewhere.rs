@@ -115,7 +115,9 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     let told = it.told(1);
     assert!(told.contains("Honey is sold out") && told.contains("Stayed there: .env."), "{told}");
 
-    // Here nobody writes any more, and one can put it away.
+    // Here nobody writes any more, nothing is left in the box, and one can put it away.
+    let gone = |it: &Down| matches!(it, Down::Rows { rows, .. } if rows.iter().any(|it| matches!(it, Row::Gone(Gone::Draft(_)))));
+    assert!(near.heard.iter().any(gone));
     let Outcome::No(no) = near.says(it.boss, "say Too late").await else { panic!("it was taken") };
     assert_eq!(no.words, "This went on at Desk.");
     near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
@@ -194,6 +196,7 @@ async fn one_at_work_goes_when_its_turn_is_over_and_what_waits_goes_along() {
     near.open(it.boss);
     asks(&mut near, it.boss, "hold\nsay The first is done").await;
     until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    until_told(&it, 0, "hold").await;
     let new = ThingId::new();
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
     until_row(&mut near, it.boss, "it goes later", |it| way(it) == Some(Leaving::Waits) && it.busy()).await;
@@ -206,6 +209,11 @@ async fn one_at_work_goes_when_its_turn_is_over_and_what_waits_goes_along() {
     far.until_said("The second is done").await;
     assert!(far.talk().iter().any(|it| it.1 == "The first is done"));
     assert!(!it.told(0).contains("The second is done"));
+    let sent = |s: &Seat| {
+        let said = |it: Item| if let Body::Said(it) = it.body { Some((it.text, it.sent)) } else { None };
+        s.items().into_iter().filter_map(said).find(|it| it.0 == "say The second is done").map(|it| it.1)
+    };
+    assert_eq!(sent(&near), Some(Sent::TakenBack), "it waits there and not here");
     assert!(!near.talk().iter().any(|it| it.0.is_none() && it.1 == "The second is done"));
 }
 
@@ -221,6 +229,7 @@ async fn it_can_stay_here_after_all_and_stop_makes_it_go_now() {
     near.open(it.boss);
     asks(&mut near, it.boss, "hold\nsay The first is done").await;
     until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    until_told(&it, 0, "hold").await;
     let new = ThingId::new();
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
     asks(&mut near, it.boss, "say The second is done").await;
@@ -235,6 +244,7 @@ async fn it_can_stay_here_after_all_and_stop_makes_it_go_now() {
     std::fs::remove_file(go).unwrap();
     asks(&mut near, it.boss, "hold\nsay Never").await;
     until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    until_told(&it, 0, "Never").await;
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
     near.does(Act::Stop { thing: it.boss }).await;
     gone(&mut near, &mut far, (it.boss, new)).await;
@@ -294,6 +304,7 @@ async fn whatever_breaks_one_of_them_goes_on_and_never_both() {
         wrote(&it, 0, "till.txt", "two\n");
         asks(&mut near, it.boss, "hold\nsay The first").await;
         until_row(&mut near, it.boss, "it works", Thing::busy).await;
+        until_told(&it, 0, "hold").await;
         let new = ThingId::new();
         near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
         asks(&mut near, it.boss, "say The second").await;
@@ -465,4 +476,42 @@ async fn a_line_that_breaks_when_it_is_handed_over_leaves_nobody_or_one() {
         until_row(&mut far, new, "it goes on there", |it| it.line == "Mine now").await;
     }
     println!("{closed} times it was closed here and not yet open there");
+}
+
+/// Nothing is laid under the hands of an agent, and on a project with a part of its history nothing can build.
+#[tokio::test]
+async fn a_project_there_in_which_an_agent_works_or_that_is_a_part_is_left_alone() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, "say One").await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "One").await;
+    wrote(&it, 0, "till.txt", "two\n");
+    let host = desk(&mut near, it.boss).await.host;
+    let theirs = it.shop(1).display().to_string();
+    let space = spaces(&far).into_iter().find(|it| it.folder.as_deref() == Some(&*theirs)).unwrap().id;
+    let own = ThingId::new();
+    let kind = Kind::Thread { pick: Some(Pick { agent: "pretend".into(), model: None, effort: None }) };
+    far.does(Act::Make { id: own, workspace: space, kind, name: None }).await;
+    asks(&mut far, own, "hold\nsay Mine").await;
+    until_row(&mut far, own, "it works", Thing::busy).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    let there = gone(&mut near, &mut far, (it.boss, new)).await;
+    assert!(there.workspace != space && till(&it.shop(1)) == "one\n");
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    until_row(&mut far, own, "its own is done", |it| !it.busy() && it.line == "Mine").await;
+
+    // Only its last commit lies there.
+    let head = Command::new("git").current_dir(it.shop(1)).args(["rev-parse", "HEAD"]).output().unwrap();
+    std::fs::write(it.shop(1).join(".git/shallow"), head.stdout).unwrap();
+    let old = ThingId::new();
+    let kind = Kind::Thread { pick: Some(Pick { agent: "pretend".into(), model: None, effort: None }) };
+    near.does(Act::Make { id: old, workspace: it.space, kind, name: None }).await;
+    asks(&mut near, old, "say Two").await;
+    until_row(&mut near, old, "it rests", |it| !it.busy() && it.line == "Two").await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: old, new, on: Some(host) }).await;
+    let there = gone(&mut near, &mut far, (old, new)).await;
+    let folder = spaces(&far).into_iter().find(|it| it.id == there.workspace).unwrap().folder.unwrap();
+    assert_eq!(till(Path::new(&folder)), "two\n");
+    git(Path::new(&folder), &["fsck", "--strict"]);
 }

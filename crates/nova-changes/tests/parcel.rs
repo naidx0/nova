@@ -489,6 +489,29 @@ fn a_project_there_is_as_it_was_when_one_file_cannot_be_written() {
     assert_eq!((lies(&theirs), status(&theirs)), (before, vec![]));
 }
 
+/// Windows gives nobody else a file that a program holds.
+#[test]
+#[cfg(windows)]
+fn a_project_there_is_as_it_was_when_a_program_holds_one_of_its_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let it = Two::with(World::new());
+    it.w.write("z.txt", "z\n");
+    it.w.git(&["add", "-A"]);
+    it.w.git(&["commit", "-qm", "Second"]);
+    let theirs = cloned(&it);
+    let all: [(&str, &str, &[u8]); 3] =
+        [("100644", "a.txt", b"other\n"), ("100644", "b/new.txt", b"new\n"), ("100644", "z.txt", b"other\n")];
+    let packed = made(&it.w, &it.file(), &all);
+    let before = lies(&theirs);
+    // Others may read it, and nobody can take it away.
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(theirs.join("z.txt")).unwrap();
+    assert!(!it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    drop(held);
+    assert_eq!((lies(&theirs), status(&theirs)), (before, vec![]));
+    assert!(it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    assert_eq!(fs::read(theirs.join("z.txt")).unwrap(), b"other\n");
+}
+
 /// What git leaves out there is somebody's, too.
 #[test]
 fn nothing_that_git_leaves_out_there_gives_way() {

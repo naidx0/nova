@@ -2304,7 +2304,13 @@ impl Host {
             Some(repo) => self.lies_in(repo).await.ok().flatten(),
             None => None,
         };
-        let (branch, commit) = place.map(|it| (it.branch, it.commit)).unzip();
+        // On a project with only a part of its history nothing can build that comes.
+        let space = place.as_ref().filter(|_| takes.is_some()).map(|it| it.space);
+        let folder = space.and_then(|it| self.write(Keep::Soon, |w| w.workspace(it)).ok()??.folder);
+        let shelf = self.changes.shelf.clone();
+        let is_whole = move || folder.is_none_or(|it| shelf.is_whole(Path::new(&it)));
+        let is_whole = spawn_blocking(is_whole).await.unwrap_or(false);
+        let (branch, commit) = place.map(|it| (it.branch, it.commit.filter(|_| is_whole))).unzip();
         let nick = self.write(Keep::Soon, |w| self.nick(w)).ok().flatten();
         let says = if stands { self.how_it_is().await } else { String::new() };
         let room = self.has_room_for(room_for.as_deref()).await;

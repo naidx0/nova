@@ -143,8 +143,17 @@ pub fn takes_away(home: &Path, folder: &Path) -> bool {
 
 /// What was left of those when Nova ended in the middle.
 pub fn sweeps(home: &Path) {
+    clears(home, AWAY);
+}
+
+/// What `Shelf::unpacks` left when Nova was ended in the middle. Only while nobody unpacks.
+pub fn sweeps_halves(home: &Path) {
+    clears(home, ".half");
+}
+
+fn clears(home: &Path, end: &str) {
     let Ok(all) = std::fs::read_dir(home.join("brought")) else { return };
-    for it in all.flatten().filter(|it| it.file_name().to_string_lossy().ends_with(AWAY)) {
+    for it in all.flatten().filter(|it| it.file_name().to_string_lossy().ends_with(end)) {
         let _ = std::fs::remove_dir_all(it.path());
     }
 }

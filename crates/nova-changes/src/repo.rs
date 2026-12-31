@@ -390,11 +390,15 @@ impl Repo {
             .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
     }
 
-    /// The same from the one tree to the other, when nothing in the folder stands in the way of that. False: nothing was written.
+    /// The same from the one tree to the other. False: a part of it can be written, and `turns` to the first one brings the
+    /// files back that both have.
     pub fn lays(&self, old: &str, new: &str) -> Result<bool> {
         // Git looks at all of it before it writes the first file.
         let said = self.mine.say(&["read-tree", "-m", "-u", old, new], b"", Duration::from_secs(1_800))?;
-        let _ = fs::remove_file(self.own.join(INDEX.as_path()));
+        // Else it still says how all of it was, for the way back.
+        if said.status.success() {
+            let _ = fs::remove_file(self.own.join(INDEX.as_path()));
+        }
         Ok(said.status.success())
     }
 
@@ -568,6 +572,10 @@ impl Repo {
             !held
         });
         take(paths).map(drop)
+    }
+
+    pub fn set_to(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.set.settings()?.and_then(|it| it.get(name).map(|it| it.trim().to_owned())))
     }
 
     pub fn converts(&mut self) -> Result<bool> {

@@ -28,6 +28,8 @@ const GOES: &str = "goes elsewhere";
 const COMES: &str = "comes from elsewhere";
 /// Nobody has asked for it any more. If somebody does all the same it goes on where it was.
 const FORGOTTEN: Ms = 24 * 60 * 60 * 1_000;
+/// A folder can be this large, for a small file can hold a large one.
+const LARGEST: u64 = 16 << 30;
 const PIECE: usize = 1 << 20;
 const DIAL: Duration = Duration::from_secs(10);
 /// That computer puts a large folder where it belongs before it says that it has it.
@@ -133,6 +135,20 @@ pub fn wants(
     stands(w, thing, &Goes { to, new, now: false, is: Leaving::Waits })?;
     host.moves.news.notify_one();
     Ok(vec![])
+}
+
+/// What waited here and what stands in its box waits there now.
+fn empties(w: &mut Write, thing: ThingId) -> Result<()> {
+    for mut it in w.unfinished(thing)?.into_iter().filter(crate::waiting::is_waiting) {
+        if let Body::Said(said) = &mut it.body {
+            said.sent = Sent::TakenBack;
+            w.put_item(it)?;
+        }
+    }
+    for it in w.drafts(thing)? {
+        w.delete_draft(it.id)?;
+    }
+    w.change_thing(thing, |it| it.waiting = Default::default())
 }
 
 /// It is here as it was.
@@ -292,6 +308,8 @@ pub struct Moves {
 
 /// Sends each one that is to go, as soon as it rests.
 pub async fn keep(host: Arc<Host>) {
+    let home = host.folder.clone();
+    let _ = spawn_blocking(move || repo::sweeps_halves(&home)).await;
     host.forgets_what_came().await;
     let (mut all, mut at_it) = (JoinSet::new(), HashMap::new());
     let (mut looks, mut missed) = (true, false);
@@ -369,7 +387,10 @@ impl Host {
         for tries in 0.. {
             match self.tells_there(&it, Arrives::Yours(it.new)).await {
                 Ok(()) => {
-                    let _ = self.write(Keep::Disk, |w| stands(w, thing, &Goes { is: Leaving::Went, ..it.clone() }));
+                    let _ = self.write(Keep::Disk, |w| {
+                        stands(w, thing, &Goes { is: Leaving::Went, ..it.clone() })?;
+                        empties(w, thing)
+                    });
                     return;
                 }
                 // It has nothing of it and never began, so nobody else writes: it goes on here.
@@ -391,7 +412,7 @@ impl Host {
                 return Ok(((), vec![]));
             }
             stays(w, thing)?;
-            w.add(thing, ItemId::new(), None, Body::Note(format!("It stayed here. {why}")))?;
+            w.add(thing, ItemId::new(), None, Body::Note(format!("It stayed here. {}", sentence(why))))?;
             Ok(((), vec![(thing, Order::Look)]))
         });
     }
@@ -451,6 +472,7 @@ impl Host {
     }
 
     async fn packs(self: &Arc<Self>, thing: ThingId, it: &Goes, taken: Taken) -> Result<(Taken, Packs)> {
+        let agent = old_agent(&taken.thing.kind).to_owned();
         let (more, folder) = self.write(Keep::Soon, |w| {
             let space = w.workspace(taken.thing.workspace)?;
             let name = space.as_ref().map(|it| it.name.clone()).unwrap_or_default();
@@ -473,7 +495,8 @@ impl Host {
             Some((_, folder)) => spawn_blocking(move || repo::of(&folder)).await.unwrap_or_default(),
             None => None,
         };
-        let (peer, there) = self.is_there(&it.to, Look { repo: repo.clone(), ..Look::default() }).await?;
+        let (peer, there) =
+            self.is_there(&it.to, Look { repo: repo.clone(), takes: Some(agent), ..Look::default() }).await?;
         let has = there.commit;
         let (shelf, home, new) = (self.changes.shelf.clone(), self.folder.clone(), it.new);
         spawn_blocking(move || {
@@ -709,14 +732,14 @@ impl Host {
             };
             w.keep(COMES, thing.0, Some(&Came { folder: Some(folder.clone()), ..it }))
         })?;
-        let shelf = self.changes.shelf.clone();
+        let (shelf, most) = (self.changes.shelf.clone(), self.most());
         let from = room.join(it.parts.iter().position(|it| it.0 == Load::Folder).unwrap_or(0).to_string());
         let unpacks = move || {
             let _one = one;
             if let Some(all) = folder.parent() {
                 std::fs::create_dir_all(all)?;
             }
-            shelf.unpacks(&from, &project.packed, known.as_deref(), &folder, repo::MOST)?;
+            shelf.unpacks(&from, &project.packed, known.as_deref(), &folder, most)?;
             project.repo.map_or(Ok(()), |it| repo::came_from(&folder, &it))
         };
         spawn_blocking(unpacks).await.unwrap_or_else(|_| odd())
@@ -734,7 +757,7 @@ impl Host {
         let room = it.room.clone();
         let mut moved = spawn_blocking(move || moved(&room, thing)).await.unwrap_or_else(|_| odd())?;
         // A project that lies here just so, and in which nothing is unsaved, takes it. Else it has a folder of its own.
-        let mut place = None;
+        let (mut place, mut half) = (None, None);
         if let Some(project) = &moved.project
             && let Some(repo) = project.repo.clone()
             && let Some(lies) = self.lies_in(repo).await?
@@ -744,12 +767,21 @@ impl Host {
             let (shelf, packed) = (self.changes.shelf.clone(), project.packed.clone());
             let parts = moved.parts.iter().position(|it| it.0 == Load::Folder).unwrap_or(0);
             let from = it.room.join(parts.to_string());
-            let laid = move || shelf.lays_in(&from, &packed, Path::new(&at), repo::MOST).unwrap_or(false);
-            place = spawn_blocking(laid).await.unwrap_or(false).then_some(space);
+            let most = self.most();
+            // No turn begins in it meanwhile, and one that is at work there is left alone.
+            if let Ok(_still) = self.reserve_folder(Path::new(&at)) {
+                let laid = move || shelf.lays_in(&from, &packed, Path::new(&at), most);
+                match spawn_blocking(laid).await {
+                    Ok(Ok(true)) => place = Some(space),
+                    // Then the person has to know of it.
+                    Ok(Err(no)) => half = Some((space.name, no.words)),
+                    _ => {}
+                }
+            }
         }
         self.puts_files(&it.room, &mut moved)?;
         let (laid, folder) = (place.is_some(), it.folder.clone());
-        self.change(|w| self.begins_here(w, thing, &it, moved, place))?;
+        self.change(|w| self.begins_here(w, thing, &it, moved, (place, half)))?;
         let gone = folder.filter(|_| laid);
         let room = it.room;
         let _ = spawn_blocking(move || {
@@ -801,7 +833,7 @@ impl Host {
         thing: ThingId,
         came: &Came,
         it: MovedHere,
-        place: Option<Workspace>,
+        (place, half): (Option<Workspace>, Option<(String, String)>),
     ) -> Result<((), Vec<(ThingId, Order)>)> {
         let MovedHere { moved, given, old, .. } = it;
         let old_row = moved.thing;
@@ -843,6 +875,9 @@ impl Host {
                 (space, None)
             }
         };
+        if let Some((name, why)) = half {
+            note += &format!(" Look at the project {} here. {why}", plain(&name));
+        }
         if !stayed.is_empty() {
             note += &format!(" {} there: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
         }
@@ -929,6 +964,12 @@ impl Host {
         Ok(((), vec![(thing, Order::Look)]))
     }
 
+    /// So large may lie here what comes.
+    fn most(&self) -> u64 {
+        let free = health::free(&self.folder).unwrap_or(u64::MAX);
+        free.saturating_sub(self.limits.room / 10).min(LARGEST)
+    }
+
     /// What came and is not of this computer goes again. Nobody else puts one here meanwhile.
     async fn throws(self: &Arc<Self>, thing: ThingId) {
         let Ok(Some(it)) = self.write(Keep::Soon, |w| w.kept::<Came>(COMES, thing.0)) else { return };
@@ -993,6 +1034,12 @@ fn moved(room: &Path, thing: ThingId) -> Result<MovedHere> {
         return odd();
     }
     Ok(MovedHere { moved, parts, given: vec![], old: None })
+}
+
+fn sentence(it: &str) -> String {
+    let mut all = it.chars();
+    let first = all.next().map(|it| it.to_uppercase().to_string()).unwrap_or_default();
+    format!("{first}{}.", all.as_str().trim_end_matches('.'))
 }
 
 fn old_agent(kind: &Kind) -> &str {

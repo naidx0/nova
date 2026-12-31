@@ -74,6 +74,13 @@ impl Known {
         self.all.contains_key(name)
     }
 
+    /// Some of what git has is fetched only when somebody asks for it.
+    pub fn is_part(&self) -> bool {
+        self.all
+            .iter()
+            .any(|(name, is)| name.starts_with("remote.") && name.ends_with(".promisor") && is.trim() != "false")
+    }
+
     /// Every place that something is set for, as `git remote` lists them.
     pub fn remotes(&self) -> Vec<&str> {
         let all = self.all.keys().filter_map(|it| Some(it.strip_prefix("remote.")?.rsplit_once('.')?.0));
