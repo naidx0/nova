@@ -1223,7 +1223,12 @@ impl Host {
         // of a mailbox that was only just connected that would come last, after three months.
         let mut reads: [Read; 2] = serde_json::from_str(&had).unwrap_or_default();
         let parts = [(1, false, true), (0, true, false), (1, false, false)];
+        let mut left = true;
         for (n, sent, newest) in parts.into_iter().skip(usize::from(!for_agent)) {
+            // The newest were all that is new there, so the mailbox is not asked for them twice.
+            if n == 1 && !left {
+                break;
+            }
             if reads[n].marks < MARKS {
                 reads[n].last = 0;
             }
@@ -1247,6 +1252,9 @@ impl Host {
                 let cursor = serde_json::to_string(&reads).map_err(|e| e.to_string())?;
                 let to = feed.clone();
                 self.files(move |b| b.put(&to, &all, Some(&cursor), now())).await.map_err(why)?;
+                if newest {
+                    left = more;
+                }
                 if newest || !more {
                     break;
                 }
