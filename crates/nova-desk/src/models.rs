@@ -188,12 +188,12 @@ pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
     starting_with(agent, agent.models.first())
 }
 
-fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
+pub(crate) fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
     let effort = model.and_then(|m| m.efforts.get(m.efforts.len() / 2)).cloned();
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
 }
 
-fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> {
+pub(crate) fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> {
     agent.models.iter().filter(move |m| !agent.retires.iter().any(|r| r.model == m.id && r.at <= now))
 }
 
@@ -583,7 +583,7 @@ impl Desk {
     }
 
     /// Who answers in a new session on this computer.
-    fn pick_for_new(&self, h: usize) -> Option<Pick> {
+    pub(crate) fn pick_for_new(&self, h: usize) -> Option<Pick> {
         if let Some(pick) = self.last_pick(h) {
             if self.is_from_settings(h)
                 && let Some(id) = &pick.model
@@ -888,7 +888,7 @@ impl Desk {
 
     /// Who got the last messages of the person on this computer, each once with its last effort. What was written down here
     /// comes together with what its sessions have now: an older Nova and a phone write only there.
-    fn used_lately(&self, h: usize) -> Vec<Pick> {
+    pub(crate) fn used_lately(&self, h: usize) -> Vec<Pick> {
         let Some(id) = self.hosts.get(h).and_then(|it| it.id) else { return vec![] };
         let of = |(it, at): (&Thing, usize)| {
             let Kind::Thread { pick: Some(pick) } = &it.kind else { return None };
@@ -910,6 +910,9 @@ impl Desk {
         all.insert(0, (self.now, pick.clone()));
         all.truncate(KEPT);
         self.stale = true;
+        if let Some(h) = self.models_on(thing) {
+            self.then_with(h, pick);
+        }
     }
 
     /// Opens the models inside the box. What is typed stays.

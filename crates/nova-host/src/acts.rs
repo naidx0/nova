@@ -721,7 +721,9 @@ pub fn perform(
             if w.memory(it.id)?.is_none() {
                 decisions::both(w, it)?;
                 // One for everything was never gone when only a project had it otherwise.
-                if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
+                let there = w.memories()?.into_iter().find(|one| one.text == it.text && one.folder == it.folder);
+                decisions::back(w, it, there.as_ref().map_or(it.id, |one| one.id))?;
+                if there.is_none() {
                     decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
                 }
             }

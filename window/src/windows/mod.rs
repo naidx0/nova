@@ -3,6 +3,7 @@
 //! person sees and presses in Nova.
 
 mod choose;
+mod opening;
 mod picture;
 mod tab;
 #[cfg(test)]
@@ -27,7 +28,7 @@ use crate::start::FACES;
 use crate::talk::sees;
 use picture::{Picture, Stage};
 
-pub use choose::{NAME, answers, choose, meant, offers, whole};
+pub use choose::{NAME, answers, choose, is_opening, meant, offers, opens_first, whole};
 pub use tab::{carry, forget, knows};
 pub use view::{Pane, SHEET, chips, lines};
 
@@ -40,6 +41,7 @@ pub struct Lending {
     /// The window that a yes to a question lends. None when it is not clear.
     fits: HashMap<AskId, Option<Open>>,
     fits_at: f64,
+    opening: opening::Opening,
     /// When a question that stood there began to mean another window.
     turned: HashMap<AskId, f64>,
     /// What agents wait for, and in which window.
@@ -88,6 +90,8 @@ struct One {
     /// The person lends every window of its program to this thread. It stands with each of them and nowhere else, so it is
     /// over with the last one, with the session and with this Nova.
     whole: bool,
+    /// Those of them that were open already, for what is new comes along by itself.
+    there: HashSet<nova_windows::WindowId>,
     held: Holder,
     /// Returns whose already posted tab news has yet to drain.
     returning: usize,
@@ -120,6 +124,7 @@ impl One {
             program: program.into(),
             of: None,
             whole: false,
+            there: HashSet::new(),
             held: Holder::Nobody,
             returning: 0,
             works: false,
@@ -368,8 +373,13 @@ fn lend_as(nova: &mut Nova, window: &Open, to: ThingId, ask: Option<AskId>, whol
         Ok(id) => id,
         Err(why) => return nova.tell(why),
     };
-    if whole {
-        its_program(nova, to, window.of, |one| one.whole = true);
+    if whole && !is_whole(nova, to, window.of) {
+        let there: HashSet<_> = open(nova).iter().filter(|it| it.of == window.of).map(|it| it.id).collect();
+        its_program(nova, to, window.of, |one| (one.whole, one.there) = (true, there.clone()));
+        let mut one = made(nova, id, window, to, true);
+        one.there = there;
+        lent_now(nova, one, ask);
+        return nova.focus_box();
     }
     let one = made(nova, id, window, to, whole);
     lent_now(nova, one, ask);
@@ -402,12 +412,13 @@ fn take_program(nova: &mut Nova, to: ThingId, of: Program) {
     all.into_iter().for_each(|id| end(nova, id));
 }
 
-/// Whoever stops lending one window does not have it asked away again by the yes for its program.
+/// The one way to end it. Of a program that is lent whole all windows go.
 fn stop(nova: &mut Nova, id: LentId) {
-    if let Some((to, of)) = seen(nova).lent.iter().find(|it| it.id == id).map(|it| (it.to, it.of)) {
-        its_program(nova, to, of, |one| one.whole = false);
+    let whole = seen(nova).lent.iter().find(|it| it.id == id && it.whole);
+    match whole.and_then(|it| Some((it.to, it.of?))) {
+        Some((to, of)) => take_program(nova, to, of),
+        None => end(nova, id),
     }
-    end(nova, id);
 }
 
 /// An agent wants another window of a program that is lent whole.
@@ -421,8 +432,31 @@ fn takes(nova: &mut Nova, to: ThingId, words: &str) -> bool {
     let mut all = open(nova);
     all.retain(|it| seen(nova).lent.iter().all(|one| one.window() != Some(it.id)));
     let fits = nova_windows::meant(&all, words).filter(|it| is_whole(nova, to, it.of));
+    fits.is_some_and(|it| takes_one(nova, to, it))
+}
+
+/// What a program opened of its own while an agent worked in it goes with the others.
+fn comes_along(nova: &mut Nova, id: LentId) {
+    let one = seen(nova).lent.iter().find(|it| it.id == id && it.whole);
+    let Some((to, of)) = one.map(|it| (it.to, it.of)) else { return };
+    let mut all = open(nova);
+    all.retain(|it| it.of == of);
+    let known = |nova: &Nova, it: &Open| {
+        windows_of(nova, to).any(|one| one.window() == Some(it.id) || one.of == of && one.there.contains(&it.id))
+    };
+    let new: Vec<_> = all.iter().filter(|it| it.no.is_none() && !known(nova, it)).collect();
+    for it in new {
+        takes_one(nova, to, it);
+    }
+    let there: HashSet<_> = all.iter().map(|it| it.id).collect();
+    its_program(nova, to, of, |one| one.there.clone_from(&there));
+}
+
+fn takes_one(nova: &mut Nova, to: ThingId, window: &Open) -> bool {
     let many = seen(nova).lent.iter().filter(|it| it.window().is_some()).count();
-    let Some(window) = fits.filter(|_| many < nova_windows::MOST) else { return false };
+    if many >= nova_windows::MOST {
+        return false;
+    }
     let Ok(id) = begin(nova, window.id) else { return false };
     // Nobody chose this one by hand, so what it sends or deletes for good waits a moment for the person.
     #[cfg(test)]
@@ -607,6 +641,8 @@ pub fn asked(nova: &mut Nova, road: &str, ask: WindowAsk) {
             if lending(n).asked.remove(&id).is_some() {
                 sees::does(n, to, String::new());
             }
+            // Before the answer: the engine says it with that.
+            comes_along(n, lent);
             n.ask(to, Up::Paged { id, answer });
         });
     };
@@ -797,5 +833,6 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if seen(nova).choice.is_some() && !nova.is_open(choose::NAME) {
         lending(nova).choice = None;
     }
-    choose::look(nova)
+    let (next, opens) = (choose::look(nova), opening::turn(nova));
+    [next, opens].into_iter().flatten().reduce(f64::min)
 }
