@@ -283,6 +283,8 @@ impl Here {
                 idle: ms(60_000),
                 hold: ms(60_000),
                 page: ms(60_000),
+                // A test moves the clock as a computer that slept: that is found out within this.
+                tick: ms(1_000),
                 ..Limits::default()
             },
         )

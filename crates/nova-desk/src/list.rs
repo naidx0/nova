@@ -830,11 +830,12 @@ impl Desk {
     }
 
     /// For how long a thread that works has said nothing at all, when that is too long. One whose helpers are at work
-    /// waits for them.
+    /// waits for them, and one that waits for its place or its plan goes by itself.
     pub fn still(&self, id: ThingId) -> Option<Ms> {
         let it = self.thing(id)?;
         let away = self.host_of(id.0).is_some_and(|h| self.nobody_hears(it, h));
-        let works = matches!(it.mark, Mark::Working { .. }) && !away && !self.list.helpers.contains_key(&id);
+        let works =
+            matches!(it.mark, Mark::Working { .. }) && !it.waits && !away && !self.list.helpers.contains_key(&id);
         // An older host does not say when it heard something.
         Some(self.now - it.times.heard).filter(|quiet| works && it.times.heard > 0 && *quiet > STILL)
     }

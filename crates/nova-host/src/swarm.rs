@@ -10,7 +10,7 @@ use crate::{
     waiting, words,
 };
 use nova_model::{
-    AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId,
+    AtLimit, Body, Item, ItemId, Ms, Pick, Thing, ThingId,
     health::{Span, Used},
 };
 use nova_store::{Keep, Result, Write, now};
@@ -43,8 +43,8 @@ pub struct Swarm {
     all: Mutex<All>,
     /// For whom results are gathered for a moment.
     gathers: Mutex<HashSet<ThingId>>,
-    /// Somebody left a place, or came into the line.
-    moves: Notify,
+    /// Somebody left a place, or came into the line, or something new was said of a plan.
+    pub moves: Arc<Notify>,
 }
 
 #[derive(Default)]
@@ -129,8 +129,16 @@ impl All {
     }
 
     /// When it is looked at once more. Nothing: nobody waits.
-    fn next_look(&self, _plans: &[Used]) -> Option<Duration> {
-        (!self.line.is_empty() || !self.own.is_empty()).then_some(if self.unknown { SOON } else { EVERY })
+    fn next_look(&self, plans: &[Used]) -> Option<Duration> {
+        let line = self.line.values().map(|(_, pick)| self.full(pick, plans));
+        let own = self.own.values().map(|pick| self.met(pick).map(|met| met.tries));
+        // Who waits for room, or can go now, is looked at soon. A plan is not open before it is tried again.
+        let soonest = line.chain(own).map(|at| at.unwrap_or(0)).min()?;
+        Some(match soonest {
+            0 if self.unknown => SOON,
+            0 => EVERY,
+            at => Duration::from_millis((at - now()).max(0) as u64),
+        })
     }
 
     /// Gives places as long as there is room. `given`: who has one now, with which message.
@@ -189,13 +197,13 @@ fn next_of(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
     next.map(|pick| accounts::resolve(w, thing, &pick)).transpose()
 }
 
-/// The message that a helper waits with. Nothing: it is none, or it waits for nothing.
+/// The message that one waits with: the first in the order of the person. Nothing: it is none, or it waits for nothing.
 fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
     let first = |item: Item| match item.body {
-        Body::Said(said) if said.sent == Sent::Waiting => said.pick.map(|pick| (item.id, pick)),
+        Body::Said(said) => said.pick.map(|pick| (item.id, pick)),
         _ => None,
     };
-    Ok(w.unfinished(thing)?.into_iter().find_map(first))
+    Ok(waiting::in_order(w, thing)?.into_iter().find_map(first))
 }
 
 /// Whoever was told to begin before this one by the same session, never did yet, and may not have asked for a place. The person
@@ -421,8 +429,10 @@ impl Host {
                     let mut all = self.swarm.all();
                     all.hears(plans);
                     let until = next.as_ref().and_then(|pick| all.met(pick)).map(|met| met.until);
-                    if until.is_none() {
-                        over.extend(all.own.remove(&thing).map(|pick| (thing, pick)));
+                    match &next {
+                        // It can be for another one than before.
+                        Some(pick) if until.is_some() => _ = all.own.insert(thing, pick.clone()),
+                        _ => over.extend(all.own.remove(&thing).map(|pick| (thing, pick))),
                     }
                     until
                 };
@@ -503,16 +513,23 @@ impl Host {
     }
 }
 
-/// Looks when one ends, and once in a while as long as somebody waits. It sleeps for good when nobody does.
+/// Looks when one ends, when its maker says something new of a plan, and once in a while as long as somebody waits for room. Who
+/// waits for a plan is looked at when that is tried again. It sleeps for good when nobody waits.
 pub async fn keep(host: Arc<Host>) {
-    loop {
+    let next = || {
         let plans = host.core().plans.clone();
-        let next = host.swarm.all().next_look(&plans);
-        tokio::select! {
-            () = host.swarm.moves.notified() => {}
-            () = sleep(next.unwrap_or(EVERY)), if next.is_some() => {}
+        host.swarm.all().next_look(&plans)
+    };
+    loop {
+        let at = next();
+        let woken = tokio::select! {
+            () = host.swarm.moves.notified() => true,
+            // A computer that slept has another clock than its timers, so never for long. Then only the time is looked at.
+            () = sleep(at.unwrap_or(EVERY).min(host.limits.tick)), if at.is_some() => false,
+        };
+        if woken || next().is_some_and(|at| at <= EVERY) {
+            host.gives_places();
         }
-        host.gives_places();
     }
 }
 

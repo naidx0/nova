@@ -432,6 +432,8 @@ struct Core {
     devices: Vec<Device>,
     /// What is used of the plans, as the agents said it last.
     plans: Vec<Used>,
+    /// Hears when something new is said of one: who waits for it may go now.
+    plans_move: Arc<Notify>,
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
@@ -555,6 +557,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     let nova = nova_of(&mut store, !private || folder.join("first-start").exists()).map_err(|e| e.to_string())?;
     let far = store.write(Keep::Soon, |w| tools::afar::all(w)).map_err(|e| e.to_string())?.0;
     let mut door = Local::of(&folder).and_then(|l| l.listen()).map_err(cannot)?;
+    let swarm = swarm::Swarm::default();
+    let moves = swarm.moves.clone();
 
     let is_open = store.write(Keep::Soon, |w| door::is_open(w)).map_err(|e| e.to_string())?.0;
     let (tasks, mut wanted) = mpsc::unbounded_channel();
@@ -584,7 +588,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         limits,
         starts: Semaphore::new(STARTS),
         gates: Mutex::default(),
-        swarm: swarm::Swarm::default(),
+        swarm,
         finder: Mutex::new(store.finder().map_err(|e| e.to_string())?),
         models: Mutex::default(),
         versions: Mutex::default(),
@@ -614,6 +618,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             yours: HashMap::new(),
             devices: vec![],
             plans: vec![],
+            plans_move: moves,
             plans_asked: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
