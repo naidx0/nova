@@ -637,6 +637,8 @@ pub struct Desk {
     removed: Vec<(ThingId, ItemId, waits::Undo)>,
     /// The message whose late words went last.
     late: HashMap<ThingId, ItemId>,
+    /// Plans whose offer was put away in this version, which their computer cannot keep: see `take_off_only_here`.
+    off_only_here: Vec<(ThingId, Uuid)>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -1579,7 +1581,7 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if a.again != b.again {
+                if (a.again, a.plan_off) != (b.again, b.plan_off) {
                     self.show(Show::Box(thing));
                 }
                 if a.nick != b.nick {
