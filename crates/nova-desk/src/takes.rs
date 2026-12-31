@@ -64,12 +64,6 @@ pub(crate) fn is_said(it: &Takes) -> bool {
     !small(it.size, 1000.0).starts_with("0 ")
 }
 
-/// Why builds stand still, while they do.
-fn waits(all: &[Takes]) -> Option<Meter> {
-    let many = all.iter().find_map(|it| if let By::Waits(many) = it.by { Some(many) } else { None })?;
-    Some(line("Wait for memory", if many == 1 { "1 compiler".into() } else { format!("{many} compilers") }))
-}
-
 impl Desk {
     /// Which kinds of folders lay there last time: they have their places before the computer has answered.
     fn last_folders(&self, road: &str) -> Option<&Vec<By>> {
@@ -113,6 +107,7 @@ impl Desk {
             By::Session(thing) | By::Job { thing, .. } => self.look(View::Thing(*thing)).name.into(),
             By::Other(name) if name.is_empty() => "Other programs".into(),
             By::Other(name) => words::capital(name),
+            // They have no line of their own yet.
             By::Waits(_) | By::Unknown(_) => return None,
         })
     }
@@ -121,10 +116,7 @@ impl Desk {
     pub fn activity_meters(&self, road: &str, fact: Fact, load: &Load, minute: Option<[f32; 2]>) -> Vec<Meter> {
         match fact {
             Fact::Processor => vec![line("Processor", format!("{} of {} cores", percent(load.busy), load.cores))],
-            Fact::Memory => {
-                let whole = line("Memory", format!("{} of {:.0} GB", size(load.used), load.all));
-                [whole].into_iter().chain(self.takes_at(road, false).and_then(waits)).collect()
-            }
+            Fact::Memory => vec![line("Memory", format!("{} of {:.0} GB", size(load.used), load.all))],
             _ => self.foot_card(road, fact, load, minute),
         }
     }
@@ -161,12 +153,7 @@ impl Desk {
                 let parts = parts.into_iter().chain([("Everything else", rest)]).map(|(name, it)| line(name, says(it)));
                 let whole = line("Memory", format!("{} of {:.0} GB", size(load.used), load.all));
                 // One from before this says none of it.
-                let waits = takes.filter(|_| !old).and_then(waits);
-                [whole]
-                    .into_iter()
-                    .chain(waits)
-                    .chain(parts.filter(|_| takes.is_none_or(|it| !it.is_empty())))
-                    .collect()
+                [whole].into_iter().chain(parts.filter(|_| takes.is_none_or(|it| !it.is_empty()))).collect()
             }
             Fact::Disk => {
                 let free = load.disk.map(|[free, all]| line("Free", format!("{} of {}", size(free), size(all))));

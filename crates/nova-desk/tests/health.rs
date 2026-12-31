@@ -1138,35 +1138,6 @@ fn a_card_says_who_takes_the_computer_and_an_older_engine_leaves_that_out() {
     assert_eq!(says(&w, Fact::Disk, None), own(&[("Free", "212 GB of 494 GB")]));
 }
 
-/// Builds that stand still look like builds that hang. So the card says why, once, and only while it is so.
-#[test]
-fn a_card_over_the_memory_says_that_compilers_wait_for_it() {
-    let mut w = World::new();
-    w.rest();
-    let load = Load { busy: 0.41, cores: 8, used: 15.0, all: 16.0, net: [0.0; 2], disk: None };
-    let mut hear = |waits: Option<u32>| {
-        let mut all = vec![Takes { by: By::Nova, busy: 0.0, size: 0.25 }];
-        all.extend(waits.map(|it| Takes { by: By::Waits(it), busy: 0.0, size: 0.0 }));
-        w.app.desk.ask_takes(&road(0), false);
-        let asked = w.app.desk.take();
-        let id = asked.iter().find_map(|it| match it {
-            nova_desk::Out::Say { up: Up::Get { id, get: Get::Takes { disk: false } }, .. } => Some(*id),
-            _ => None,
-        });
-        w.app.desk.hear(&road(0), Down::Got { id: id.unwrap(), got: Ok(Got::Takes(all)) });
-        let says = |all: Vec<nova_desk::Meter>| all.into_iter().map(|it| (it.name, it.words)).collect::<Vec<_>>();
-        let desk = &w.app.desk;
-        let open = says(desk.activity_meters(&road(0), Fact::Memory, &load, None));
-        (says(desk.foot_card(&road(0), Fact::Memory, &load, None)), open)
-    };
-    let line = |words: &str| ("Wait for memory".to_owned(), words.to_owned());
-    let (card, open) = hear(Some(3));
-    assert_eq!((&card[1], open.last()), (&line("3 compilers"), Some(&line("3 compilers"))), "{card:?}");
-    assert_eq!(hear(Some(1)).0[1], line("1 compiler"));
-    let (card, open) = hear(None);
-    assert!(!card.iter().chain(&open).any(|it| it.0 == line("").0), "{card:?}");
-}
-
 /// "Choose which ones you want": and in which order.
 #[test]
 fn the_line_at_the_bottom_stands_in_the_order_that_was_given_to_it() {
