@@ -6747,7 +6747,9 @@ fn helpers_on_a_computer_that_went_away_say_so() {
     s.watch();
     s.until("their lines", |s| s.all(".helps").len() == 2);
     s.run(300.0);
-    assert_eq!(s.each(".helper-now .gone"), ["Tower"; 2]);
+    // Its sign alone, and one hears who it is.
+    assert_eq!(s.each(".helper-now .gone"), [""; 2]);
+    assert!(s.heard(".helper-now .gone-in").contains("Tower is away"), "{}", s.heard(".helper-now .gone-in"));
     assert!(
         s.all(".helps :is(.shines, .step-lit), .helper-stop").is_empty()
             && s.all(".helps .helper-time .clock").len() == 2,
@@ -6763,7 +6765,7 @@ fn helpers_on_a_computer_that_went_away_say_so() {
 #[test]
 fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     let mut s = tower_goes(&[]);
-    s.until("it says so", |s| s.says(".talk-gone .gone") == "Tower");
+    s.until("it says so", |s| s.heard(".talk-gone .gone-in").contains("Tower is away"));
     s.run(300.0);
     assert!(
         s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty()

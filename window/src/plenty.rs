@@ -292,8 +292,11 @@ fn many_plans_have_one_number_each_and_one_name_for_each_maker() {
     s.until("the computer was looked at", |s| !s.all("#says-memory").is_empty());
     plans(&mut s);
     let numbers = "[id^=\"says-plan-\"]";
-    let says: Vec<_> = s.each(numbers).iter().map(|it| it.trim().to_owned()).collect();
-    assert_eq!(says, ["5 h48%", "Week61%", "Week71%", "Week9%"], "the fullest of each");
+    // Each is a ring of its fullest stretch. None is nearly used up, so none says a number by itself.
+    let full: Vec<_> = s.window.nova.desk.numbers(None).iter().filter_map(|it| it.part).collect();
+    assert_eq!(full, [48, 61, 71, 9], "the fullest of each");
+    let rings = s.all(&format!("{numbers} > .full-ring")).len();
+    assert_eq!((rings, s.each(numbers).concat().trim()), (4, ""), "one ring each and no words");
     let heard = s.window.ui.attr(s.one("#says-plan-claude"), "aria-label").unwrap().text().unwrap().into_owned();
     assert_eq!(heard, "Claude Code, 34% of 5 hours used, 61% of week used");
     for at in &SIZES[..2] {
