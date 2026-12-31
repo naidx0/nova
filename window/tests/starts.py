@@ -24,11 +24,13 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--day`: a whole day (`whole_day.py`), what the window holds in each part of it by owner, and red when more than 30 MB of it stay.
+ With `--why` only the first program, and who asked Windows for what is still there at the end.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
+`--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
@@ -456,13 +458,15 @@ def holds(program, kind, rounds=3, many=10):
     finally: ends(win.at)
 
 
-def day(program, rest):
+def day(program, rest, why=None):
     """The day of `whole_day.py` in the real window, and what is left of it. In MB, by the system's count of what is its own."""
     import whole_day
     win = program.start("day")
     whole_day.begun(whole_day.Line(win.port), win.at / "data", lambda: (win.end(), ends(win.at)))
     win = program.start("day")
     run, line = psutil.Process(win.pid), whole_day.Line(win.port)
+    # From the first rest on, so that only what the day adds is told.
+    asks = lambda *words: subprocess.run(["wpr", *map(str, words)], check=True, stdout=subprocess.DEVNULL)
 
     def tells(when):
         own, it, tabs = run.memory_info().private / 1e6, line("stats"), len(line.tabs())
@@ -470,8 +474,16 @@ def day(program, rest):
         print(f"DAY {program.name}, {when}: {own:.0f} MB; {it.get('nodes')} nodes, {it.get('images')} pictures, {tabs} tabs")
         print(whole_day.card(it))
         print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
+        if why and not began: began.append(asks("-start", "VirtualAllocation", "-filemode"))
         return own
-    try: first, last = whole_day.lives(line, win.at / "data", tells, rest)
+    began = []
+    try:
+        first, last = whole_day.lives(line, win.at / "data", tells, rest)
+        if why:
+            asks("-stop", win.at / "asked.etl")
+            print(f"what Windows wrote down: {(win.at / 'asked.etl').stat().st_size / 1e6:.0f} MB", flush=True)
+            import draws_hold
+            draws_hold.keeps(win.at / "asked.etl", win.pid, why / "day.txt.gz")
     finally: ends(win.at)
     print(f"THE DAY LEFT {last - first:.0f} MB in {program.name}, of at most {MORE}", flush=True)
     return last - first
@@ -534,6 +546,7 @@ def main():
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--draws", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -552,6 +565,10 @@ def main():
     os.environ["STARTS_OUT"] = str(out)
     room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
     if ask.proof: ask.exes = ask.exes[:1] * 2
+    if ask.draws:
+        # A program of its own: this one stands on a desktop that nobody sees.
+        it = subprocess.run([sys.executable, "-B", str(pathlib.Path(__file__).with_name("draws_hold.py")), *(str(it.resolve()) for it in ask.exes), *["--why"] * ask.why])
+        raise SystemExit(it.returncode)
     kinds, names = ask.kinds.split(","), ["this", "before", "third"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
@@ -564,6 +581,7 @@ def main():
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
         if ask.day:
+            if ask.why: day(programs[0], 60, out); return
             left = [day(it, 300) for it in programs]
             if left[0] > MORE: raise SystemExit(f"THE DAY LEFT {left[0]:.0f} MB, and {MORE} are the most")
             return
