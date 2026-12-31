@@ -129,7 +129,9 @@ impl Models {
         if self.seen.is_none() || self.charts || self.high.0 != doc.viewport.h || !self.is_whole(doc, nova.larger()) {
             return;
         }
-        let high = doc.box_size(self.list).h / nova.larger();
+        // "Add" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
+        let add = drawn(doc, ".models-adds").map_or(0.0, |it| doc.box_size(it).h / nova.larger() - 2.0);
+        let high = doc.box_size(self.list).h / nova.larger() + add;
         if high > self.high.1 + 0.5 {
             self.high.1 = high;
             doc.set_style(self.list, format!("min-height: {high:.1}px"));
@@ -180,6 +182,8 @@ impl Area for Models {
                 }
             }
         }
+        // "Add" does not scroll with them: it stands under the list as soon as that opens.
+        let add = all.pop_if(|it| it.0 == InList::Add);
         let index = nova.desk.uses_index();
         let dots = if index || self.charts { nova.desk.chart() } else { vec![] };
         let mut scores = vec![None; c.all.len()];
@@ -223,7 +227,7 @@ impl Area for Models {
                 <div ref={&mut self.list} class="models-all scrolls" role="listbox" aria-label="Models"
                     // Who opens a provider goes on typing.
                     on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
-                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted)) {
+                    if all.iter().all(|it| matches!(it.0, InList::Head(_) | InList::Unlisted)) && add.is_none() {
                         <p class="models-none" role="status">{if let Some(lacks) = &c.lacks {
                             lacks.clone()
                         } else if c.waits_for_list || c.find.is_empty() && nova.here().is_some_and(|it| nova.desk.looks_for_agents(it)) {
@@ -250,10 +254,19 @@ impl Area for Models {
                                     </div>
                                 ))}
                             }
-                            if *row == InList::Add { {|doc: &mut Document, at| more(doc, at, its)} }
                         </div>
                     }
                 </div>
+                if let Some((row, its)) = &add {
+                    <div class="models-adds">
+                        {|doc: &mut Document, at| one(doc, at, *row)}
+                        {|doc: &mut Document, at| rolls(doc, at, !its.is_empty(), |doc, at| ui!(retain doc, at =>
+                            <div class="models-others scrolls" class:alone={all.is_empty()} on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
+                                for row in its.iter(), key = *row { <div>{|doc: &mut Document, at| one(doc, at, *row)}</div> }
+                            </div>
+                        ))}
+                    </div>
+                }
                 if c.chosen.is_some() { {|doc: &mut Document, at| slider::draw(doc, at, c.efforts(), c.effort)} }
                 </div>
                 if self.charts { {|doc: &mut Document, at| chart::draw(doc, at, nova, c, &dots, self.room, &mut self.dots_in)} }
@@ -288,13 +301,14 @@ impl Area for Models {
         let lit = c.at();
         if self.seen != Some(lit) {
             let first = self.seen.replace(lit).is_none();
-            if let Some(row) = drawn(doc, ".models-all .row.on") {
+            if let Some(row) = drawn(doc, ".models-others .row.on") {
+                if let Some(place) = doc.closest(row, ".models-others") {
+                    doc.scroll_into_view_within(row, place, ScrollBlock::Nearest);
+                }
+            } else if let Some(row) = drawn(doc, ".models-all .row.on") {
                 let block = if first { ScrollBlock::Center } else { ScrollBlock::Nearest };
                 // One that was opened comes with what it offers, and is on top when that is more than there is room for.
-                let opened = lit.filter(|it| match it {
-                    InList::Provider(n) => c.is_open(*n) && c.find.is_empty(),
-                    it => *it == InList::Add && c.adds,
-                });
+                let opened = lit.filter(|it| matches!(it, InList::Provider(n) if c.is_open(*n) && c.find.is_empty()));
                 if matches!(lit, Some(InList::More(_))) {
                     // What was over it goes, and it stays in sight.
                     crate::unroll::keeps(doc, row);
@@ -306,8 +320,7 @@ impl Area for Models {
                         let room = doc.box_size(self.list).h / nova.larger();
                         let its = c.rows().into_iter().skip_while(|it| *it != line).skip(1);
                         let its = its.take_while(|it| !matches!(it, InList::Provider(_) | InList::Add)).count();
-                        let fits =
-                            LINE + its as f32 * (if line == InList::Add { LINE } else { EACH }) < room - 2.0 * LINE;
+                        let fits = LINE + its as f32 * EACH < room - 2.0 * LINE;
                         crate::unroll::keeps_at(
                             doc,
                             part,
@@ -317,6 +330,12 @@ impl Area for Models {
                     None => doc.scroll_into_view_within(row, self.list, block),
                 }
             }
+        }
+        // Where more comes under the last line it fades out there.
+        let (list, last) = (doc.rect(self.list).raw(), doc.children(self.list).last().copied());
+        let more = last.map(|it| doc.rect(it).raw()).is_some_and(|it| it.y + it.h > list.y + list.h + 1.0);
+        if doc.has_class(self.list, "models-longer") != more {
+            doc.toggle_class(self.list, "models-longer", more);
         }
         // The line of a provider stays on top while one is among its models. It lies on the glass itself, so they fade out
         // before they come under it.

@@ -884,7 +884,10 @@ fn choosing(desk: &Desk) -> Option<Value> {
             }
             // Nobody signs in from the phone. What is in the way stands there when there is nothing else.
             InList::Add => return None,
-            InList::Other(n) => json!({"head":format!("{}, {}", it.others[n].label, it.others[n].says)}),
+            InList::Other(n) => {
+                let (name, says) = (&it.others[n].label, &it.others[n].says);
+                json!({"head":if says.is_empty() { name.clone() } else { format!("{name}, {says}") }})
+            }
             InList::Last(n) => {
                 let effort = it
                     .effort_of_last(n)
