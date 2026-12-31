@@ -17,6 +17,9 @@ pub enum Missed {
     Unknown,
 }
 
+/// One try. It can hang on a line that is dead already, and the next one takes another.
+const TRY: Duration = Duration::from_secs(10);
+
 /// Whether it is certain now that the computer there is away.
 pub async fn is_gone(road: &(impl Road + ?Sized)) -> bool {
     tokio::select! {
@@ -37,7 +40,7 @@ pub async fn until_known<T, F: Future<Output = Option<T>>>(
     let thrice = Notify::new();
     let asks = async {
         for tries in 1u32.. {
-            if let Some(it) = once().await {
+            if let Ok(Some(it)) = timeout(TRY, once()).await {
                 return it;
             }
             if tries == 3 {
