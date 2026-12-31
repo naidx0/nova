@@ -3229,7 +3229,7 @@ impl Desk {
         };
         self.filled(&mut it);
         it.away = self.gone_from(id).filter(|_| it.took.is_none());
-        it.elsewhere = self.can_go_on(id);
+        it.elsewhere = self.goes_on_with(id);
         Some(it)
     }
 

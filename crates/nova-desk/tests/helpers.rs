@@ -324,7 +324,7 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
-    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere));
+    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some()));
 
     copy.relay.to = Some(next);
     copy.settled = true;

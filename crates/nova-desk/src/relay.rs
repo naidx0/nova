@@ -1,9 +1,7 @@
 //! How far a helper is with the parts of its work, and who goes on with that where: when it was stopped, or its computer is
 //! away.
 
-use nova_model::{
-    Act, Body, CallState, Fares, Get, Got, HostId, Mark, Ms, No, Place, Relay, Thing, ThingId, Tool, computer,
-};
+use nova_model::{Act, Body, CallState, Fares, Get, Got, HostId, Ms, No, Place, Relay, Thing, ThingId, Tool, computer};
 
 use crate::{Asked, Desk, Reach, Said, Show, View};
 
@@ -21,8 +19,6 @@ pub struct Stands {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// It is at it.
-    Works,
     /// Another one can do what is missing.
     Elsewhere,
     /// Another one does that already. Nothing: it is not here yet, or was deleted.
@@ -100,7 +96,7 @@ impl Desk {
         self.computer_for(id).map(|it| it.name.to_owned()).unwrap_or_default()
     }
 
-    /// On which computer it runs and what comes next, or who goes on with it.
+    /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
     pub fn stands_at(&self, id: ThingId) -> Option<Stands> {
         let it = self.thing(id).filter(|it| it.is_thread() && !it.inside && it.from.is_some())?;
         let (_, relay, _) = self.sent(it)?;
@@ -125,16 +121,18 @@ impl Desk {
             let gone = gone.then(|| format!("{} is away", self.works_at(id)));
             let head = self.gone_from(id).map(|it| it.0).or(gone).unwrap_or_else(|| stands.into());
             let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
+            // There is no press then, so the line says why.
+            let says = match &self.places_for(id)[..] {
+                [Place { name, why: Some(why), .. }] => format!("{says}. {name}: {why}"),
+                _ => says,
+            };
             return Some(Stands { head, says, made: self.made_like(id), next: Next::Elsewhere });
         }
         if let Some((at, asks)) = self.yes_at(id) {
             let head = format!("Waits for a yes at {at}");
             return Some(Stands { head, says: asks.into(), made: self.made_like(id), next: Next::Waits });
         }
-        let works = it.busy() || it.mark == Mark::Asks || it.stands(Ms::MIN) == Fares::Waits;
-        let shown = works && !far.is_empty() && (relay.from.is_some() || self.sent_far.contains_key(&id));
-        let head = format!("On {}", self.works_at(id));
-        shown.then(|| Stands { head, says: far, made: self.made_like(id), next: Next::Works })
+        None
     }
 
     /// It was sent to a computer at which this window does not stand.
@@ -176,6 +174,20 @@ impl Desk {
         let mut all = all.unwrap_or_else(|| self.own_computers().into_iter().filter_map(known).collect());
         all.retain(|it| Some(it.host) != on);
         all
+    }
+
+    /// What the press says that lets it go on, and where it does. Nothing for where: there are several, and one is chosen.
+    /// Nothing at all: there is only one, and something stands in its way.
+    pub fn goes_on_with(&self, id: ThingId) -> Option<(String, Option<HostId>)> {
+        if !self.can_go_on(id) {
+            return None;
+        }
+        match &self.places_for(id)[..] {
+            [] | [Place { why: Some(_), .. }] => None,
+            [it] if Some(it.host) == self.hosts[self.home()].id => Some(("Go on here".into(), Some(it.host))),
+            [it] => Some((format!("Go on at {}", it.name), Some(it.host))),
+            _ => Some((ELSEWHERE.into(), None)),
+        }
     }
 
     /// Another one does there what this one did not.
@@ -221,6 +233,10 @@ impl Desk {
         if let (Ok(Got::Places(all)), Some(it)) = (got, self.goes_to.get_mut(&id)) {
             it.1 = Some(all);
             self.show(Show::Box(id));
+            // Its card there has the same press.
+            if let Some(of) = self.thing(id).and_then(|it| it.from) {
+                self.show(Show::Thing(of));
+            }
         }
     }
 

@@ -60,7 +60,8 @@ pub enum Under {
     Window,
     /// Where, its own look says, by the name of what opens it.
     Face(&'static str),
-    /// Above this place, so wide, and both end at the same right edge. The second one is what was pressed.
+    /// Above this place, so wide, and both end at the same right edge. The second one is what was pressed. A menu is as wide
+    /// as its lines.
     Above {
         place: String,
         pressed: String,
@@ -184,7 +185,14 @@ impl Nova {
                 let (it, set) = (doc.rect(it).raw(), doc.rect(set).raw());
                 (is.x + size.w > set.x + set.w).then(|| (it.x + it.w - size.w).max(set.x))
             });
-            let upwards = is.y + size.h > doc.viewport.h - nova.see::<Hangs>().1;
+            // Over this place, and both end at the same right edge.
+            let above = match &under {
+                Under::Above { place, .. } => doc.get_element_by_id(place).map(|it| doc.rect(it).raw()),
+                _ => None,
+            };
+            let (within, over) =
+                above.map_or((within, over), |it| (Some((it.x + it.w - size.w).max(0.0)), it.y - 4.0 * nova.larger()));
+            let upwards = above.is_some() || is.y + size.h > doc.viewport.h - nova.see::<Hangs>().1;
             if upwards || within.is_some() {
                 let top = if upwards { (over - size.h).max(0.0) } else { is.y };
                 stencil_kit::components::place_at(doc, menu.root, within.unwrap_or(left), top);
