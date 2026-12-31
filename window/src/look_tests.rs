@@ -1784,7 +1784,11 @@ fn how_a_helper_ran() {
         let all = NAMES.into_iter().zip(more);
         let all = all.map(|(name, more)| and(s.window.nova.desk.thing(named(&s, name)).unwrap(), &more)).collect();
         rows(&mut s, all);
-        let one = named(&s, NAMES[0]);
+        s
+    };
+    // What it said in both runs. Its computer tells the talk anew when somebody opens it, so it is heard behind that.
+    let tells = |s: &mut Screen| {
+        let one = named(s, NAMES[0]);
         let asked = "Find every place that rounds a price, and let all of them ask the same one.";
         let first = "`receipt.ts` rounds every line, and `till.ts` rounds the sum. Both ask `total` in `money.ts` now.";
         let items = talk(one, 60, crate::nova::now() - 18 * MINUTE, asked, first);
@@ -1808,7 +1812,6 @@ fn how_a_helper_ran() {
         }));
         s.window.nova.act(|d| d.hear(HERE, Down::Items { thing: one, rev: 60, items, older: Some(false), anew: true }));
         s.run(400.0);
-        s
     };
     each("20-helper", makes, |it| {
         let of = it.s.window.nova.here().unwrap();
@@ -1829,6 +1832,10 @@ fn how_a_helper_ran() {
             }
             it.s.press_with(one, PointerButton::Primary);
             it.leaves();
+            if moment == "3-ran-twice" {
+                it.s.run(400.0);
+                tells(&mut it.s);
+            }
             it.shot(moment);
             assert!(it.press(&[".helpers-back"]));
             it.s.run(400.0);

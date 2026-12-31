@@ -349,6 +349,40 @@ fn after_a_switch_both_models_stand_there_in_order() {
     );
 }
 
+/// In a narrow window the computer stands there too where it fits: beside names as long as these and a model.
+#[test]
+fn in_a_narrow_window_the_computer_has_its_name_where_it_fits() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    let names = ["Mends the rounding", "Watches the release", "Writes the letter"];
+    for ((n, id), name) in who.iter().enumerate().zip(names) {
+        turns(&mut s, &[*id], 700 + n as u64, |it| {
+            done(it);
+            (it.name, it.ran) = (name.into(), vec![ran("Office PC", "claude-sonnet-5-6")]);
+            (it.answers, it.cloud) = (Some(it.ran[0].pick.clone()), n == 2);
+        });
+    }
+    away(&mut s);
+    s.run(600.0);
+    s.still("narrow-computers");
+    assert_eq!(s.each(".helpers-on"), ["Desktop", "Desktop", "Cloud"]);
+    for line in s.all(".helpers-line") {
+        let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
+        let [name, cell, model, on, called, end] =
+            [".helpers-name", ".helpers-model", ".model-words", ".helpers-on", ".computer-name", ".helpers-end"]
+                .map(|it| part(&s, it));
+        assert!(!cut(&mut s, name), "{}", s.window.ui.text_content(name));
+        let [cell, model, on, called, end] = [cell, model, on, called, end].map(|it| s.rect(it));
+        assert!(model[1] < cell[1] + cell[3] && model[0] + model[2] <= on[0], "the model is whole: {model:?} {on:?}");
+        assert!(
+            on[2] > 0.0 && called[0] + called[2] <= on[0] + on[2] + 0.6,
+            "its computer is whole: {called:?} in {on:?}"
+        );
+        assert!(on[0] + on[2] <= end[0], "{on:?} before {end:?}");
+    }
+}
+
 /// The name comes first. Each is whole while anything beside it can still give way: first the names of the computers go, all of
 /// them at once, then the words of the models.
 #[test]

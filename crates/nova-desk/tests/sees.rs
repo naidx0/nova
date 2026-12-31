@@ -9634,6 +9634,35 @@ fn a_helper_stands_in_settled_by_itself_only_once_its_session_is_gone() {
     assert_eq!((all, many), (vec![helper, own], 2), "nobody could bring it back from anywhere else");
 }
 
+/// A room of somebody else has no session of this person's helpers, and one that lets nobody in never says what it has. Nobody
+/// waits for either: a settled helper whose session was deleted stood nowhere until then.
+#[test]
+fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
+    let closed = "This room is not open to you. Ask its owner for a new invitation.";
+    for (room, bye) in [(true, None), (true, Some(closed)), (false, Some(nova_model::NO_ENTRY))] {
+        let (mut w, _) = two(room);
+        let helper = w.thread(0, "helper");
+        w.all[0].change(helper, |it| (it.from, it.settled) = (Some(ThingId::new()), true));
+        close_all(&mut w);
+        assert_eq!(w.app.desk.put_by(), [helper]);
+        begins_without_lists(&mut w);
+        hears_only(&mut w, 0);
+        assert_eq!(w.app.desk.put_by(), [], "nothing is known of the other one");
+        match bye {
+            Some(words) => w.app.desk.hear(&road(1), Down::Bye { words: words.into() }),
+            // It said who it is, and its list is still on the way.
+            None => {
+                while !w.app.desk.computers()[1].room {
+                    assert!(w.app.step(&mut w.all, 1, &mut w.rng));
+                    w.act();
+                }
+            }
+        }
+        w.act();
+        assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![helper], 1), "{room} {bye:?}");
+    }
+}
+
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
 #[test]
 fn of_hundreds_of_helpers_none_stands_in_settled_by_itself() {
