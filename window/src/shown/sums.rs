@@ -408,25 +408,29 @@ fn tiles(doc: &mut Document, at: NodeId, look: &Look<'_>, all: &[&Row]) -> NodeI
     // One that has a small line gives its room to the others in the row, so that all of them stand on one ground.
     let lines = all.iter().any(|it| !it.was.is_empty());
     ui!(retain doc, at =>
-        <div class="part-numbers">
-            for (n, it, free) in all.iter().enumerate().map(|(n, it)| (n, it, look.kept(it))), key = n {
-                <div class="part-number" class:star={it.star} class:is-free={free.is_some()} data-id={free.map(|it| it.0.to_string())}>
-                    <span class="part-name fades">{&it.name}</span>
-                    if let Some((id, all)) = free.filter(|_| look.live) {
-                        {|doc: &mut Document, at| amount::field(doc, at, all, (&it.name, &look.shown(id, all), Some(look.now[id])), true, types)}
-                        if !it.note.is_empty() { <span class="part-note digits">{&it.note}</span> }
-                        {|doc: &mut Document, at| amount::rail(doc, at, all, Some(look.now[id]), pulls)}
-                    } else {
-                        // While it cannot be changed yet it has the same room.
-                        <b class="digits fades">{it.cells.first().map(|it| look.says(it))}</b>
-                        if free.is_none() || !it.note.is_empty() { <span class="part-note digits">{&it.note}</span> }
-                        if free.is_some() { <div class="sum-room"/> }
-                        else if lines { <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">if !it.was.is_empty() { <path d={line(&it.was)}/> }</svg> }
-                    }
-                </div>
-            }
-        </div>
-    )
+           <div class="part-numbers">
+               for (n, it, free) in all.iter().enumerate().map(|(n, it)| (n, it, look.kept(it))), key = n {
+                   <div class="part-number" class:sum-star={it.star} class:sum-free={free.is_some()} data-id={free.map(|it| it.0.to_string())}>
+                       <span class="part-name fades">{&it.name}</span>
+                       if let Some((id, all)) = free.filter(|_| look.live) {
+                           {|doc: &mut Document, at| amount::field(doc, at, all, (&it.name, &look.shown(id, all), Some(look.now[id])), true, types)}
+                           if !it.note.is_empty() { <span class="part-note digits">{&it.note}</span> }
+                           {|doc: &mut Document, at| {
+    let rail = amount::rail(doc, at, all, Some(look.now[id]), pulls);
+    doc.add_class(rail, "sum-pull");
+    rail
+    }}
+                       } else {
+                           // While it cannot be changed yet it has the same room.
+                           <b class="digits fades">{it.cells.first().map(|it| look.says(it))}</b>
+                           if free.is_none() || !it.note.is_empty() { <span class="part-note digits">{&it.note}</span> }
+                           if free.is_some() { <div class="sum-room"/> }
+                           else if lines { <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">if !it.was.is_empty() { <path d={line(&it.was)}/> }</svg> }
+                       }
+                   </div>
+               }
+           </div>
+       )
 }
 
 /// `With 24 guests at €45 each it is €1,400.`
@@ -507,10 +511,10 @@ fn bars(
         format!("--from: {:.5}; --far: {:.5}", is.min(naught), (is - naught).abs())
     };
     ui!(retain doc, at =>
-        <div class="sum-bars" class:lies={all} class:lies-narrow={narrow}>
+        <div class="sum-bars" class:sum-lies={all} class:sum-lies-narrow={narrow}>
             if many > 1 {
                 <div class="sum-keys">
-                    for (n, head) in heads.iter().skip(1).enumerate(), key = n { <span class:star={head.star} class:past={n != main}><i></i>{&head.name}</span> }
+                    for (n, head) in heads.iter().skip(1).enumerate(), key = n { <span class:sum-star={head.star} class:sum-past={n != main}><i></i>{&head.name}</span> }
                 </div>
             }
             <div class="sum-field">
@@ -518,7 +522,7 @@ fn bars(
                     <div class="sum-col">
                         <div class="sum-track"><div class="sum-way">
                             for (n, id, free) in row.cells.iter().enumerate().filter_map(|(n, it)| number_in(it).map(|id| (n, id, look.free(id)))), key = n {
-                                <div class="sum-bar" class:star={star(row, n)} class:past={n != main} class:below={look.now[id] < 0.0} class:is-free={free.is_some()} data-id={id.to_string()} style={bar(id)}
+                                <div class="sum-bar" class:sum-star={star(row, n)} class:sum-past={n != main} class:sum-below={look.now[id] < 0.0} class:sum-free={free.is_some()} data-id={id.to_string()} style={bar(id)}
                                     role={free.map(|_| "slider")} tabindex={free.map(|_| "0")} aria-label={free.map(|_| look.tries.sums.name(id))}
                                     aria-valuemin={free.map(|it| it.low.to_string())} aria-valuemax={free.map(|it| it.high.to_string())}
                                     aria-valuenow={free.map(|_| look.now[id].to_string())} aria-valuetext={free.map(|it| it.says(look.now[id]))}

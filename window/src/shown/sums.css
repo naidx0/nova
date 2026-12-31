@@ -1,17 +1,23 @@
 /* Numbers of an answer that a person may change, and what hangs on them. Blue is what counts and what one can pull in a
    sentence, all else is a grey by its lightness. A bar has its height by layout, so it is as high as its number in every
    picture, and nothing here moves by itself. */
-.part-number.star b { color: var(--ask); }
-.part-number.is-free { position: relative; }
-.is-free .ask-of { align-items: center; align-self: flex-start; max-width: 100%; gap: 0; margin: 4px 0 2px; padding: 0; background: none; color: var(--words); font: var(--hello); }
-.is-free .ask-of > span { flex: none; }
-.is-free .ask-of > input + span { margin-left: 6px; color: var(--words2); font: var(--interface); }
-.is-free .ask-number { flex: none; width: var(--wide); max-width: 100%; height: 32px; border-radius: var(--r-strip); }
-.is-free .ask-number:hover { background: var(--under); }
-.is-free .ask-number:focus { background: var(--soft); }
-.part-number.is-free .part-note { min-height: 0; margin: 0; }
-.is-free .ask-pull { flex: none; margin-top: 6px; }
-.is-free .ask-ends { gap: 8px; white-space: nowrap; }
+.part-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: var(--part-gap); }
+.part-number { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
+.part-number b { margin: 4px 0 2px; font: var(--hello); }
+.part-number .part-note { min-height: 16px; margin-bottom: 10px; color: var(--words2); overflow-wrap: anywhere; }
+.part-number svg { width: 100%; height: var(--curve-high); margin-top: auto; overflow: visible; }
+.part-number path { fill: none; stroke: var(--gauge); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.part-number.sum-star b { color: var(--ask); }
+.part-number.sum-free { position: relative; }
+.sum-free .sum-of { align-items: center; align-self: flex-start; max-width: 100%; gap: 0; margin: 4px 0 2px; padding: 0; background: none; color: var(--words); font: var(--hello); }
+.sum-free .sum-of > span { flex: none; }
+.sum-free .sum-of > input + span { margin-left: 6px; color: var(--words2); font: var(--interface); }
+.sum-free .sum-number { flex: none; width: var(--wide); max-width: 100%; height: 32px; border-radius: var(--r-strip); }
+.sum-free .sum-number:hover { background: var(--under); }
+.sum-free .sum-number:focus { background: var(--soft); }
+.part-number.sum-free .part-note { min-height: 0; margin: 0; }
+.sum-free .sum-pull { flex: none; margin-top: 6px; }
+.sum-free .sum-pull > :last-child { gap: 8px; white-space: nowrap; }
 .sum-room { height: 50px; }
 
 .sum-block + .sum-block { margin-top: 14px; }
@@ -21,9 +27,9 @@
 /* As high as its line, whatever stands in it. */
 .sum-chip { position: relative; display: inline-flex; align-items: center; height: 24px; margin: 1px 0; padding: 0 6px; border-radius: var(--r-strip); background: var(--under); color: var(--ask); font: var(--asked); vertical-align: top; cursor: ew-resize; }
 .sum-chip:hover, .sum-chip:focus-within { background: var(--soft-on); }
-.sum-chip .ask-of { align-items: center; height: 24px; gap: 0; padding: 0; background: none; color: var(--ask); font: var(--asked); }
-.sum-chip .ask-of > input + span { margin-left: 3px; }
-.sum-chip .ask-number { width: var(--wide); height: 24px; color: var(--ask); font: var(--asked); caret-color: var(--ask); cursor: ew-resize; }
+.sum-chip .sum-of { align-items: center; height: 24px; gap: 0; padding: 0; background: none; color: var(--ask); font: var(--asked); }
+.sum-chip .sum-of > input + span { margin-left: 3px; }
+.sum-chip .sum-number { width: var(--wide); height: 24px; color: var(--ask); font: var(--asked); caret-color: var(--ask); cursor: ew-resize; }
 .sum-thread { position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; overflow: hidden; border-radius: 1px; background: var(--soft-on); }
 .sum-thread i { display: block; height: 100%; background: var(--ask); transform: translateX(calc((var(--at) - 1) * 100%)); }
 
@@ -42,16 +48,16 @@
 .sum-track { height: var(--field-high); padding-top: 28px; }
 .sum-way { display: flex; justify-content: center; gap: 2px; height: 100%; }
 .sum-bar { position: relative; flex: none; align-self: flex-end; bottom: calc(var(--from) * 100%); width: var(--bar-wide); height: calc(var(--far) * 100%); min-height: 2px; border-radius: var(--bar-corner) var(--bar-corner) 0 0; background: var(--gauge); }
-.sum-bar.below { border-radius: 0 0 var(--bar-corner) var(--bar-corner); }
-.sum-bar.past { width: 14px; background: var(--grip); }
-.sum-keys .past i { background: var(--grip); }
-.sum-bar.star, .sum-keys .star i { background: var(--ask); }
+.sum-bar.sum-below { border-radius: 0 0 var(--bar-corner) var(--bar-corner); }
+.sum-bar.sum-past { width: 14px; background: var(--grip); }
+.sum-keys .sum-past i { background: var(--grip); }
+.sum-bar.sum-star, .sum-keys .sum-star i { background: var(--ask); }
 .sum-cap { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); color: var(--words); font: var(--second); white-space: nowrap; pointer-events: none; }
-.below > .sum-cap { top: calc(100% + 3px); bottom: auto; }
+.sum-below > .sum-cap { top: calc(100% + 3px); bottom: auto; }
 .sum-name { display: block; padding: 6px 4px 0; color: var(--words3); font: var(--second); text-align: center; white-space: nowrap; }
 /* One that can be pulled has a grip at its end, and more room for a hand than it is wide. */
-.sum-bar.is-free { cursor: ns-resize; }
-.sum-bar.is-free::after { content: ''; position: absolute; left: -10px; right: -10px; top: -10px; bottom: 0; min-height: 24px; }
+.sum-bar.sum-free { cursor: ns-resize; }
+.sum-bar.sum-free::after { content: ''; position: absolute; left: -10px; right: -10px; top: -10px; bottom: 0; min-height: 24px; }
 .sum-bar:focus-visible { outline-offset: 2px; }
 .sum-grip { position: absolute; left: 6px; right: 6px; top: 5px; height: 2px; border-radius: 1px; background: var(--on-white); opacity: 0.55; }
 
@@ -60,27 +66,27 @@
 .sum-only { text-align: right; }
 
 /* Names that have no room beside each other lie below each other, and the bars with them. */
-.lies .sum-field { flex-direction: column; }
-.lies .sum-field::before { display: none; }
-.lies .sum-col { flex: none; display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; min-height: var(--row-high); }
-.lies .sum-track { flex: 1; min-width: 0; height: auto; padding: 5px 72px 5px 0; }
-.lies .sum-way { flex-direction: column; justify-content: flex-start; height: auto; }
-.lies .sum-bar { align-self: flex-start; bottom: auto; left: calc(var(--from) * 100%); width: calc(var(--far) * 100%); min-width: 2px; height: 16px; min-height: 0; border-radius: 0 var(--bar-corner) var(--bar-corner) 0; }
-.lies .sum-bar.past { height: 8px; }
-.lies .sum-bar.is-free { cursor: ew-resize; }
-.lies .sum-cap { left: calc(100% + 8px); top: 0; bottom: auto; transform: none; }
-.lies .sum-name { flex: none; width: min(34%, 200px); padding: 0; color: var(--now); font: var(--interface); text-align: left; white-space: normal; overflow-wrap: anywhere; }
-.lies .sum-grip { left: auto; right: 5px; top: 4px; bottom: 4px; width: 2px; height: auto; }
+.sum-lies .sum-field { flex-direction: column; }
+.sum-lies .sum-field::before { display: none; }
+.sum-lies .sum-col { flex: none; display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; min-height: var(--row-high); }
+.sum-lies .sum-track { flex: 1; min-width: 0; height: auto; padding: 5px 72px 5px 0; }
+.sum-lies .sum-way { flex-direction: column; justify-content: flex-start; height: auto; }
+.sum-lies .sum-bar { align-self: flex-start; bottom: auto; left: calc(var(--from) * 100%); width: calc(var(--far) * 100%); min-width: 2px; height: 16px; min-height: 0; border-radius: 0 var(--bar-corner) var(--bar-corner) 0; }
+.sum-lies .sum-bar.sum-past { height: 8px; }
+.sum-lies .sum-bar.sum-free { cursor: ew-resize; }
+.sum-lies .sum-cap { left: calc(100% + 8px); top: 0; bottom: auto; transform: none; }
+.sum-lies .sum-name { flex: none; width: min(34%, 200px); padding: 0; color: var(--now); font: var(--interface); text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.sum-lies .sum-grip { left: auto; right: 5px; top: 4px; bottom: 4px; width: 2px; height: auto; }
 @container pane (max-width: 620px) {
-  .lies-narrow .sum-field { flex-direction: column; }
-  .lies-narrow .sum-field::before { display: none; }
-  .lies-narrow .sum-col { flex: none; display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; min-height: var(--row-high); }
-  .lies-narrow .sum-track { flex: 1; min-width: 0; height: auto; padding: 5px 72px 5px 0; }
-  .lies-narrow .sum-way { flex-direction: column; justify-content: flex-start; height: auto; }
-  .lies-narrow .sum-bar { align-self: flex-start; bottom: auto; left: calc(var(--from) * 100%); width: calc(var(--far) * 100%); min-width: 2px; height: 16px; min-height: 0; border-radius: 0 var(--bar-corner) var(--bar-corner) 0; }
-  .lies-narrow .sum-bar.past { height: 8px; }
-  .lies-narrow .sum-bar.is-free { cursor: ew-resize; }
-  .lies-narrow .sum-cap { left: calc(100% + 8px); top: 0; bottom: auto; transform: none; }
-  .lies-narrow .sum-name { flex: none; width: min(34%, 200px); padding: 0; color: var(--now); font: var(--interface); text-align: left; white-space: normal; overflow-wrap: anywhere; }
-  .lies-narrow .sum-grip { left: auto; right: 5px; top: 4px; bottom: 4px; width: 2px; height: auto; }
+  .sum-lies-narrow .sum-field { flex-direction: column; }
+  .sum-lies-narrow .sum-field::before { display: none; }
+  .sum-lies-narrow .sum-col { flex: none; display: flex; flex-direction: row-reverse; align-items: center; gap: 12px; min-height: var(--row-high); }
+  .sum-lies-narrow .sum-track { flex: 1; min-width: 0; height: auto; padding: 5px 72px 5px 0; }
+  .sum-lies-narrow .sum-way { flex-direction: column; justify-content: flex-start; height: auto; }
+  .sum-lies-narrow .sum-bar { align-self: flex-start; bottom: auto; left: calc(var(--from) * 100%); width: calc(var(--far) * 100%); min-width: 2px; height: 16px; min-height: 0; border-radius: 0 var(--bar-corner) var(--bar-corner) 0; }
+  .sum-lies-narrow .sum-bar.sum-past { height: 8px; }
+  .sum-lies-narrow .sum-bar.sum-free { cursor: ew-resize; }
+  .sum-lies-narrow .sum-cap { left: calc(100% + 8px); top: 0; bottom: auto; transform: none; }
+  .sum-lies-narrow .sum-name { flex: none; width: min(34%, 200px); padding: 0; color: var(--now); font: var(--interface); text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .sum-lies-narrow .sum-grip { left: auto; right: 5px; top: 4px; bottom: 4px; width: 2px; height: auto; }
 }

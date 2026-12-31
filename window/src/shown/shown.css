@@ -82,12 +82,6 @@
 .md:not(.plain-md) .part { margin: 0 0 var(--part-under); color: var(--words3); font: var(--second); cursor: default; }
 .md:not(.plain-md) .part .part-title { margin: 0 0 10px; color: var(--words); font: var(--name); }
 .part b { font: var(--name); color: var(--words); }
-.part-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: var(--part-gap); }
-.part-number { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
-.part-number b { margin: 4px 0 2px; font: var(--hello); }
-.part-number .part-note { min-height: 16px; margin-bottom: 10px; color: var(--words2); overflow-wrap: anywhere; }
-.part-number svg { width: 100%; height: var(--curve-high); margin-top: auto; overflow: visible; }
-.part-number path { fill: none; stroke: var(--gauge); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .md:not(.plain-md) .part-steps { margin: 0; padding: 8px 16px; border-radius: var(--r-pane); background: var(--kind); list-style: none; }
 .md:not(.plain-md) .part-step { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 8px 0; color: var(--words2); font: var(--interface); }
 .part-sign { flex: none; display: grid; place-items: center; width: 16px; height: 18px; color: var(--words3); }

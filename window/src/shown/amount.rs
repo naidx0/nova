@@ -24,7 +24,7 @@ pub fn far(all: &Number, is: f64) -> f32 {
 }
 
 /// `shown`: what stands in it, and `is` the number that this is, when it is one. `slides`: it is heard as a slider, and is as
-/// wide as what stands in it, because its unit stands close behind.
+/// wide as what stands in it, because its unit stands close behind. In an answer it looks as `sums.css` says.
 pub fn field(
     doc: &mut Document,
     at: NodeId,
@@ -36,8 +36,8 @@ pub fn field(
     let long = [all.low, all.high].iter().map(|it| bare(all, *it).chars().count()).max().unwrap_or(1).max(3);
     let mut field = NodeId::default();
     let node = ui!(retain doc, at =>
-        <label class="ask-of">if !all.before.is_empty() { <span>{&all.before}</span> }
-            <input ref={&mut field} class="ask-number digits" inputmode="decimal" role={if slides { "slider" } else { "spinbutton" }} aria-label={name} aria-valuemin={all.low.to_string()} aria-valuemax={all.high.to_string()}
+        <label class="ask-of" class:sum-of={slides}>if !all.before.is_empty() { <span>{&all.before}</span> }
+            <input ref={&mut field} class="ask-number digits" class:sum-number={slides} inputmode="decimal" role={if slides { "slider" } else { "spinbutton" }} aria-label={name} aria-valuemin={all.low.to_string()} aria-valuemax={all.high.to_string()}
                 on:input={move |doc: &mut Document, ev: &mut Event| types(doc, ev)}/>
         if !all.after.is_empty() { <span>{&all.after}</span> }</label>
     );
