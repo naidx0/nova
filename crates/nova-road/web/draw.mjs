@@ -142,7 +142,7 @@ function header(view, screen, thread, own) {
     else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
         : !view.owner && isCut(view.reach) ? view.status || "Waiting to reconnect to this room."
-        : isCut(view.reach) ? view.trouble ? view.trouble + " What you send waits here." : WAITS + "." : ""
+        : isCut(view.reach) ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
         view.room === "read" ? "You can read here" :
         view.room === "write" ? "Write to everybody here" :
