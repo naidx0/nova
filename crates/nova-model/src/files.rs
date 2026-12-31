@@ -268,6 +268,21 @@ pub fn is_code(url: &str) -> bool {
     FileKind::of(&path) == FileKind::Text && end.is_some_and(|end| CODE.contains(&end))
 }
 
+/// Something that a person reads, by the name of its file: a text, a table, a page, a picture. All else is work on code, also a
+/// list in a text file that only programs read.
+pub fn is_document(path: &str) -> bool {
+    const TEXT: &str = " txt text rtf doc docx odt xls xlsx ods ppt pptx odp epub ";
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+    match FileKind::of(path) {
+        FileKind::Page | FileKind::Markdown | FileKind::Picture | FileKind::Pdf | FileKind::Table => true,
+        FileKind::Text => {
+            let read_by_programs = ["requirements", "constraints", "cmakelists"].iter().any(|it| name.starts_with(it));
+            !read_by_programs && name.rsplit_once('.').is_some_and(|it| TEXT.contains(&format!(" {} ", it.1)))
+        }
+        _ => false,
+    }
+}
+
 /// The file at this address.
 pub fn file_path(url: &str) -> Option<String> {
     let path = plain(url.strip_prefix("file://")?.split(['?', '#']).next()?);
@@ -508,6 +523,20 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_person_reads_is_a_document_and_what_a_program_reads_is_not() {
+        for yes in
+            ["report.md", "docs/Prices of May.DOCX", "C:\\work\\a.txt", "a.pdf", "a.csv", "page.html", "chart.png"]
+        {
+            assert!(is_document(yes), "{yes}");
+        }
+        let no =
+            ["a.rs", "page.js", "style.css", "a.json", "Makefile", ".gitignore", "requirements-dev.txt", "2 files", ""];
+        for no in no.into_iter().chain(["CMakeLists.txt", "a.md/pay.rs", "a.stx"]) {
+            assert!(!is_document(no), "{no}");
+        }
+    }
 
     #[test]
     fn a_path_comes_back_from_its_address() {

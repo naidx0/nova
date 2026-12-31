@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use nova_desk::words;
+use nova_desk::{sources, words};
 use nova_model::files::{FileKind, file_path, local};
 use nova_model::{Kind, Profile, ThingId, does};
 use stencil_ui::{Document, EventKind, NodeId, PointerButton, ui};
@@ -117,6 +117,9 @@ pub fn signed(doc: &mut Document, at: NodeId) {
         doc.set_copy_text(at, Some(to.clone().into()));
     }
     let (site, path) = leads(&to);
+    if site.is_some() && path.is_none() && sources::number(&doc.text_content(at)).is_some() {
+        return doc.add_class(at, "cites");
+    }
     let icon = path.map_or(Icon::Globe, |it| if it.ends_with('/') { Icon::Folder } else { files::icon_of(&it) });
     let sign =
         ui!(retain doc, at => <span class="link-sign" aria-hidden="true"><i class="link-pic"><i:{icon}/></i></span>);
