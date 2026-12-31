@@ -291,6 +291,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetPlans => return send(get(Get::Plans), None),
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
+        GetRunning => return send(get(Get::Running), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
             return send(get(Get::Bring { id, name, at: 0, piece, last: true }), None);

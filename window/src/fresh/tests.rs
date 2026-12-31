@@ -206,7 +206,8 @@ fn what_a_new_tab_can_be_stands_in_the_middle_under_its_box() {
             );
             let gaps: Vec<_> = all.windows(2).map(|it| it[1][0] - it[0][0] - it[0][2]).collect();
             assert!(gaps.iter().all(|it| (it - gaps[0]).abs() < 0.1), "{gaps:?}");
-            let lists: Vec<_> = s.all(".lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
+            let lists: Vec<_> =
+                s.all(".now-on, .lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
             assert_eq!(lists, [[under[0], under[2]]; 2], "the lists are as wide as the box");
             for it in gone {
                 let it = s.one(it);
@@ -234,20 +235,21 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
         s.until(words, |s| !s.all(".answer, .question").is_empty());
     }
     let asks = s.window.nova.here().unwrap();
-    let rows = |s: &Screen| s.each(".lasts .goes-first");
+    let rows = |s: &Screen| s.each(".others .goes-first");
     fresh(&mut s);
     // Two of the three stand in a tab, and are there already.
     s.until("only one", |s| rows(s).len() == 1);
     closes_all_but(&mut s, &[]);
     s.run(200.0);
     fresh(&mut s);
-    assert_eq!(s.each(".lasts h3"), ["Needs you", "Go on with"]);
+    assert_eq!((s.each(".now-on .goes-first").len(), s.each(".others h3")), (1, vec!["Go on with".to_owned()]));
     let names = rows(&s);
     assert_eq!(names.len(), 3, "{}", s.text());
-    let ends: Vec<_> = s.all(".lasts .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
-    let row = s.rect(s.all(".lasts .goes")[0]);
-    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other");
-    let two = s.each(".lasts .goes").iter().position(|it| it.contains("Two")).expect("the talk about two");
+    let ends: Vec<_> = s.all(".others .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+    let row = s.rect(s.all(".others .goes")[0]);
+    let all: Vec<_> = s.all(".others .goes").into_iter().map(|it| s.rect(it)).collect();
+    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other: {all:?}");
+    let two = s.each(".others .goes").iter().position(|it| it.contains("Two")).expect("the talk about two");
     // Down goes into them, and up out of the first one back into the box.
     let has = |s: &Screen| s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
     s.key(Key::Down, PLAIN);
@@ -266,7 +268,7 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     assert!(s.says(".answer").contains("Two"), "{}", s.text());
     let tabs = s.window.nova.desk.tabs().len();
     fresh(&mut s);
-    s.window.ui.focus(s.all(".lasts .goes")[0]);
+    s.window.ui.focus(s.all(".now-on .goes")[0]);
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(

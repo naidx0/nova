@@ -210,7 +210,7 @@ fn sign(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
 }
 
 /// The new tab was only the way there.
-fn goes(new: ThingId, to: View) -> Press {
+pub(super) fn goes(new: ThingId, to: View) -> Press {
     opens(move |n| {
         n.act_then_type(|d| {
             d.leaves(new);
@@ -268,7 +268,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
 
 /// `does`: whether that starts it again, else it stops it.
 #[allow(clippy::too_many_arguments)]
-fn drawn(
+pub(super) fn drawn(
     doc: &mut Document,
     at: NodeId,
     (title, over): (&str, bool),
