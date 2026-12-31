@@ -10,5 +10,6 @@
 .term-find { position: absolute; top: 0; right: 12px; display: flex; align-items: center; gap: 8px; width: min(300px, calc(100% - 12px)); height: 36px; padding: 0 12px; border-radius: var(--r-row); font: var(--interface); cursor: default; }
 .term-find input { flex: 1; min-width: 0; color: var(--words); }
 .term-find input::placeholder { color: var(--words3); }
+.term-lacks { position: absolute; left: 0; bottom: 8px; padding: 8px 12px; border-radius: var(--r-row); color: var(--words2); font: var(--interface); pointer-events: none; }
 .term-count { color: var(--words3); white-space: nowrap; }
 .term-ended { padding-top: 8px; color: var(--words2); font: var(--second); }

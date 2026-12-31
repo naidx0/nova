@@ -267,6 +267,10 @@ pub struct Thing {
     /// It goes on with the work of another one, or another one with its. An older version passes over it.
     #[serde(default, skip_serializing_if = "Relay::is_empty")]
     pub relay: Relay,
+    /// The version of its plan that the person put away: `Plan::version`. An engine from before 0.0.12 does not say it, and
+    /// then each window keeps it for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_off: Option<uuid::Uuid>,
 }
 
 /// How far a helper is with the parts of its work, and who goes on with whose.
@@ -558,6 +562,7 @@ impl Thing {
             only: None,
             waiting: Waiting::default(),
             relay: Relay::default(),
+            plan_off: None,
         }
     }
 
