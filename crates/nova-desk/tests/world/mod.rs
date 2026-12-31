@@ -722,6 +722,7 @@ impl Engine {
                         let feeds = self.feeds.iter().map(|key| brain::Feed {
                             key: key.clone(),
                             name: key.clone(),
+                            kind: if key == "meetings" { brain::Kind::Meeting } else { brain::Kind::default() },
                             open: self.came.iter().filter(is).filter(|it| it.feed == *key).count() as u32,
                             site: self.sites.iter().find(|it| it.0 == *key).map(|it| it.1.clone()).unwrap_or_default(),
                             ..Default::default()
@@ -1213,6 +1214,18 @@ impl Engine {
                 let lines = one.into_iter().flat_map(|it| &mut it.did);
                 lines.filter(|it| line.is_none_or(|n| n == it.n)).for_each(|it| it.back = !again);
                 Outcome::Ok
+            }
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.room => no(NoCode::Forbidden),
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.old => no(NoCode::Invalid),
+            Act::Plan(plans::DoPlan::PutOff { thing: home, version, away }) => {
+                match (row(&self.file, PlanId::of(home).0), thing(&self.file, home)) {
+                    (Some(Fact::Plan(plan)), Some(mut home)) => {
+                        plan.puts_off(&mut home, version, away);
+                        self.put(home);
+                        Outcome::Ok
+                    }
+                    _ => no(NoCode::Missing),
+                }
             }
             Act::Plan(it) => {
                 let mut plan = match row(&self.file, PlanId::of(it.thing()).0) {

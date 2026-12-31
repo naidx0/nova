@@ -543,7 +543,7 @@ impl Desk {
     }
 
     /// Each computer on which that session could be has said once what it has.
-    fn each_said(&self) -> bool {
+    pub(crate) fn each_said(&self) -> bool {
         self.hosts.iter().all(|it| it.said_all() || !it.may_say())
     }
 

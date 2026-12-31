@@ -60,6 +60,10 @@ mod ports;
 mod set_up;
 #[cfg(test)]
 mod set_up_tests;
+#[cfg(target_os = "macos")]
+mod sign_ins;
+#[cfg(all(test, target_os = "macos"))]
+mod sign_ins_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]
@@ -382,6 +386,12 @@ fn web(nova: &mut Nova) -> &mut Web {
 /// The own sign of a site, when it is known.
 pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> bool {
     seen(nova).known.icon(url).map(|it| icon::shows(doc, at, it)).is_some()
+}
+
+/// The site that one was at has this sign.
+#[cfg(test)]
+pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
+    web(nova).known.has_icon(url, png);
 }
 
 pub fn has_sign(nova: &Nova, url: &str) -> bool {

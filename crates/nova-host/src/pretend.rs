@@ -50,7 +50,7 @@
 //! had begun.
 //!
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
-//! so that a picture shows what people say and not the script behind it.
+//! so that a picture shows what people say and not the script behind it. Said into its turn, it says what a `say` there has.
 //!
 //! Anything else is answered with a small show. The model `broken` cannot start, `lost` cannot open an old talk, and `slow`
 //! waits for a file `go` beside the log. A file `signed-out` or `absent` beside it makes it look that way; one signs in by
@@ -1279,6 +1279,12 @@ impl Talk {
                     self.parts += 1;
                     self.tell(Event::Call { part: format!("serve-{}", self.parts), call }).await?;
                 }
+                "skill" => {
+                    self.parts += 1;
+                    let (tool, state) = (Tool::Other("Skill".into()), CallState::Done);
+                    let call = Call { tool, state, skill: rest.into(), ..Call::default() };
+                    self.tell(Event::Call { part: format!("skill-{}", self.parts), call }).await?;
+                }
                 "read" | "search" => {
                     let (tool, result, out) = if step == "read" {
                         (Tool::Read, "9 lines", "Lines 20 to 28")
@@ -1906,7 +1912,8 @@ impl Talk {
             return self.tell(Event::LeftOut(key)).await;
         }
         self.tell(Event::Steered { key, taken: true }).await?;
-        self.words(&format!("And: {text}")).await
+        let says = self.log.plays(text).and_then(|it| it.strip_prefix("say ").map(str::to_owned));
+        self.words(&says.unwrap_or_else(|| format!("And: {text}"))).await
     }
 
     /// Lets time pass (forever for `None`), but hears what it is told.

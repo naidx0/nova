@@ -28,6 +28,8 @@ all! {
     a_session_that_a_site_renews_lasts_when_nova_closes,
     a_session_that_a_site_renews_lasts_when_its_tab_closes,
     a_session_that_a_site_renews_is_there_after_a_restart,
+    sign_ins_of_another_browser_are_there_after_a_restart,
+    where_the_person_is_signed_in_already_nothing_comes_in,
     the_address_is_that_of_the_page_one_sees,
     in_a_light_system_the_glass_stays_dark_and_a_page_hears_light,
     a_page_that_does_not_come_says_why_and_the_one_before_is_still_there,
@@ -3142,6 +3144,178 @@ fn a_session_that_a_site_renews_is_there_after_a_restart() {
         let then = run("looks");
         assert!(then.contains("there true"), "{does}: {first} {then}");
     }
+}
+
+fn cookie_of(host: &str, name: &str, value: &str) -> signins::Cookie {
+    signins::Cookie {
+        host: host.into(),
+        path: "/".into(),
+        name: name.into(),
+        value: Secret::new(value.into()),
+        ends: Some(4_102_444_800),
+        secure: false,
+        http_only: true,
+        same_site: Some(signins::SameSite::Lax),
+    }
+}
+
+fn takes_in(w: &World, new: Vec<signins::Cookie>) -> signins::Took {
+    let there: Rc<RefCell<Option<Result<signins::Took, String>>>> = Rc::default();
+    let into = there.clone();
+    w.pages.takes_in(new, move |took| *into.borrow_mut() = Some(took));
+    w.until("the engine to have them", || there.borrow().is_some());
+    there.take().expect("an answer").expect("a store")
+}
+
+/// All cookies of the person's store, each in one line.
+fn all_cookies(w: &World, store: &objc2_web_kit::WKWebsiteDataStore) -> Vec<String> {
+    let there: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
+    let into = there.clone();
+    let block = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+        // SAFETY: the engine hands over a live list.
+        let all = unsafe { all.as_ref() };
+        let line = |it: Retained<NSHTTPCookie>| {
+            let (ends, how) = (it.expiresDate().map(|it| it.timeIntervalSince1970() as i64), it.sameSitePolicy());
+            let flags = [it.isSecure(), it.isHTTPOnly()];
+            format!("{} {} {}={} {ends:?} {flags:?} {how:?}", it.domain(), it.path(), it.name(), it.value())
+        };
+        *into.borrow_mut() = Some(all.iter().map(line).collect());
+    });
+    // SAFETY: on the main thread.
+    unsafe { store.httpCookieStore().getAllCookies(&block) };
+    w.until("the cookies", || there.borrow().is_some());
+    let mut all = there.take().expect("a list");
+    all.sort();
+    all
+}
+
+/// Two thousand of them, as in a browser that was used for years, and then Nova ends without a word.
+fn sign_ins_of_another_browser_are_there_after_a_restart() {
+    const MANY: usize = 2000;
+    if let Some(data) = std::env::var_os(RENEWS) {
+        let w = World::new(std::path::Path::new(&data));
+        let takes = std::env::var("NOVA_TEST_DOES").expect("what") == "takes";
+        let ends = std::env::var("NOVA_TEST_ENDS").expect("when").parse().ok();
+        if takes {
+            let mut new: Vec<_> = (1..MANY)
+                .map(|n| signins::Cookie {
+                    ends,
+                    secure: n % 2 == 0,
+                    http_only: n % 3 == 0,
+                    same_site: [None, Some(signins::SameSite::None), Some(signins::SameSite::Strict)][n % 3],
+                    // Below its name too, or for this one host.
+                    ..cookie_of(
+                        &format!("{}s{}.example", ["", "."][n % 2], n % 400),
+                        &format!("c{n}"),
+                        &format!("v {n}=\"\u{e4}"),
+                    )
+                })
+                .collect();
+            new.push(cookie_of("127.0.0.1", "auth_token", "ada"));
+            let took = takes_in(&w, new);
+            println!("took {} missing {} kept {}", took.sites.len(), took.missing, took.kept.len());
+            let own = took.sites.iter().find(|it| it.site == "127.0.0.1");
+            println!("marks {:?}", own.map(|it| &it.marks));
+        }
+        let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+        let page = w.open_as(Profile::Mine, "/me");
+        w.pages.place(page, room.place());
+        w.hears(page, &News::Loaded { ok: true });
+        println!("who {}", w.js(&room, "who.textContent"));
+        // SAFETY: a live view on its own thread.
+        let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
+        let all = all_cookies(&w, &store);
+        println!("there {}", all.len());
+        all.iter().filter(|it| ["c1=", "c2=", "c3="].iter().any(|n| it.contains(n))).for_each(|it| println!("{it}"));
+        if takes {
+            w.wait(Duration::from_secs(8));
+            std::process::abort();
+        }
+        return;
+    }
+    let data = Data::new();
+    // The engine keeps none for longer than 400 days, and neither does Chrome.
+    let ends = (std::time::UNIX_EPOCH.elapsed().expect("a clock") + Duration::from_secs(300 * 86400)).as_secs();
+    let run = |does: &str| {
+        let next = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "sign_ins_of_another_browser_are_there_after_a_restart"])
+            .envs([(RENEWS, data.path().as_os_str()), ("NOVA_TEST_DOES", does.as_ref())])
+            .env("NOVA_TEST_ENDS", ends.to_string())
+            .output();
+        let next = next.expect("its words");
+        String::from_utf8_lossy(&[next.stdout, next.stderr].concat()).into_owned()
+    };
+    let first = run("takes");
+    // The sites of the numbers, and the one on this computer.
+    assert!(first.contains("took 401 missing 0 kept 0") && first.contains("marks Some([\"auth_token\"])"), "{first}");
+    let then = run("looks");
+    for said in [&first, &then] {
+        assert!(said.contains("who auth_token=ada") && said.contains(&format!("there {MANY}")), "{first} {then}");
+        for line in [
+            format!(".s1.example / c1=v 1=\"\u{e4} Some({ends}) [false, false] None"),
+            format!("s2.example / c2=v 2=\"\u{e4} Some({ends}) [true, false] Some(\"strict\")"),
+            format!(".s3.example / c3=v 3=\"\u{e4} Some({ends}) [false, true] None"),
+        ] {
+            assert!(said.contains(&line), "{line}: {first} {then}");
+        }
+    }
+}
+
+/// What the person has here wins over the other browser. A visit without a sign-in is none, so one from there comes in over
+/// it. What would take the place of something that is here, and says of itself no more than that does, stays out.
+fn where_the_person_is_signed_in_already_nothing_comes_in() {
+    let (_data, w) = world();
+    let own = [(".bread.example", "auth_token"), ("park.example", "seen"), ("shop.example", "seen")];
+    let own = takes_in(&w, own.map(|(host, name)| cookie_of(host, name, "here")).to_vec());
+    assert_eq!(own.missing, 0);
+    w.pages.sites(vec![("mail.example".into(), true)]);
+    let new = [
+        ("www.bread.example", "auth_token"),
+        ("bread.example", "more"),
+        ("mail.example", "sid"),
+        ("park.example", "seen"),
+        ("shop.example", "seen"),
+        ("shop.example", "auth_token"),
+    ];
+    let second = takes_in(&w, new.map(|(host, name)| cookie_of(host, name, "there")).to_vec());
+    let kept = ["bread.example", "mail.example", "park.example"].map(String::from);
+    assert_eq!((&*second.kept, second.missing), (&kept[..], 0));
+    let of = |it: &signins::Came| (it.site.clone(), it.marks.len());
+    assert_eq!(second.sites.iter().map(of).collect::<Vec<_>>(), [("shop.example".to_owned(), 1)]);
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    w.pages.place(w.open_as(Profile::Mine, "/me"), room.place());
+    // SAFETY: a live view on its own thread.
+    let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
+    let all = all_cookies(&w, &store);
+    let names: Vec<_> = all.iter().map(|it| it.split(' ').step_by(2).take(2).collect::<Vec<_>>().join(" ")).collect();
+    let there = [
+        ".bread.example auth_token=here",
+        "park.example seen=here",
+        "shop.example auth_token=there",
+        "shop.example seen=there",
+    ];
+    assert_eq!(names, there);
+    // A sign-in can count at one of its hosts alone, and it can be taken out again.
+    let new =
+        [("app.plan.example", "auth_token"), (".plan.example", "remember_me"), ("other.plan.example", "auth_other")];
+    let took = takes_in(&w, new.map(|(host, name)| cookie_of(host, name, "there")).to_vec());
+    let plan = &took.sites[0];
+    assert_eq!((&*plan.site, &*plan.address), ("plan.example", "https://app.plan.example"));
+    assert_eq!(plan.marks, ["auth_token", "remember_me"]);
+    assert_eq!(all_cookies(&w, &store).len(), 7);
+    let takes_out = |took: signins::Took| {
+        let left: Rc<RefCell<Option<Vec<signins::Named>>>> = Rc::default();
+        let into = left.clone();
+        w.pages.takes_out(took.cookies, took.before, move |it| *into.borrow_mut() = Some(it));
+        w.until("they are out", || left.borrow().is_some());
+        assert!(left.take().expect("an answer").is_empty(), "nothing of it is left");
+    };
+    takes_out(took);
+    assert_eq!(all_cookies(&w, &store), all);
+    // And what one of them took the place of is back.
+    takes_out(second);
+    let all = all_cookies(&w, &store);
+    assert!(all.len() == 3 && all.iter().all(|it| it.contains("=here ")), "{all:?}");
 }
 
 /// A page sends the window to a site that never answers, and stays what one sees.

@@ -73,6 +73,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
@@ -424,6 +425,8 @@ pub(crate) struct Host {
     library_again: Option<own::Last>,
     /// An older Nova is there. It has more, and cannot say what.
     library_short: bool,
+    /// How often agents used the services there, once somebody asked.
+    server_uses: Option<nova_model::ServerUses>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -507,6 +510,7 @@ enum Asked {
     Plugins,
     /// Those of another computer.
     TheirPlugins,
+    ServerUses,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -639,6 +643,8 @@ pub struct Desk {
     removed: Vec<(ThingId, ItemId, waits::Undo)>,
     /// The message whose late words went last.
     late: HashMap<ThingId, ItemId>,
+    /// Plans whose offer was put away in this version, which their computer cannot keep: see `take_off_only_here`.
+    off_only_here: Vec<(ThingId, Uuid)>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -1200,6 +1206,13 @@ impl Desk {
                     chat.take(items);
                 }
                 chat.list_heard(self.hosts[h].since);
+                // What was filled in for a question goes with it, wherever it was answered.
+                let over = |id| matches!(chat.item(id).map(|it| &it.body), Some(Body::Ask(ask)) if ask.state != AskState::Open);
+                let filled = self.slips.get_mut(&thing.0).is_some_and(|slip| {
+                    let had = slip.cards.len();
+                    slip.cards.retain(|it| !over(it.0));
+                    slip.cards.len() < had
+                });
                 let back: Vec<_> = self.wants_back.iter().filter_map(|id| chat.item(*id)).cloned().collect();
                 if opened {
                     let rows = &self.rows;
@@ -1222,6 +1235,9 @@ impl Desk {
                     self.show(Show::Says(thing));
                 }
                 self.came_back(back);
+                if filled {
+                    self.keep_slip(thing.0, true);
+                }
                 // A helper that failed counts since the last wish of the person, which is in there.
                 self.stale |= (said || anew) && self.rows.kin(thing).next().is_some();
                 if said {
@@ -1585,7 +1601,7 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if a.again != b.again {
+                if (a.again, a.plan_off) != (b.again, b.plan_off) {
                     self.show(Show::Box(thing));
                 }
                 if a.nick != b.nick {
@@ -1798,6 +1814,7 @@ impl Desk {
             }
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
+            (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;
@@ -3024,11 +3041,41 @@ impl Desk {
         })
     }
 
+    /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
+    /// that answer. Whether it was answered stands `below` it.
+    pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
+        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+    }
+
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {
         let all = self.asks_here(thing).filter(|_| !self.stopping(thing));
         all.map(|(_, ask)| row::question(ask, false)).collect()
+    }
+
+    /// Several things that an agent wants to know at once, in the order in which it asked, each with the place of the answer that
+    /// it would take itself. They stand on one card, so none of them gives a right: that has one of its own. Empty when one
+    /// stands there alone, or when one of another kind comes first. The last one that is left of several stays there when
+    /// something is filled in for it.
+    pub fn several(&self, thing: ThingId) -> Vec<(Question<'_>, Option<usize>)> {
+        let plain = |ask: &nova_model::Ask| {
+            ask.is_for_a_room() && !ask.is_given_there() && self.begins(thing, ask.id).is_none()
+        };
+        let all: Vec<_> = self.asks_here(thing).map(|it| it.1).collect();
+        let first = all.first().filter(|it| plain(it) && !self.stopping(thing) && !self.is_nova(thing));
+        let Some(by) = first.map(|it| it.helper) else { return vec![] };
+        let all = all.into_iter().filter(|it| it.helper == by && plain(it));
+        let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
+        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).next().is_some();
+        if all.len() > 1 || all.iter().any(|it| filled(&it.0)) { all } else { vec![] }
+    }
+
+    /// The answer that it says it would take. With Nova's own tool, whose questions belong to no turn, that is the first.
+    fn would_take(&self, thing: ThingId, ask: &nova_model::Ask) -> Option<usize> {
+        let nova_model::AskKind::Choice { options, .. } = &ask.kind else { return None };
+        let own = self.chat(thing)?.item(ItemId(ask.id.0))?.run.is_none() && !options.is_empty();
+        options.iter().position(|it| words::advised(&it.label).is_some()).or(own.then_some(0))
     }
 
     /// The person has answered all it asked, and its computer has not said yet that it knows.
@@ -3609,6 +3656,15 @@ impl Desk {
         })
     }
 
+    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
+    /// open. Nothing: this answer does not say where it comes from.
+    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
+        let chat = self.chat(thing)?;
+        let (end, it) = chat.ended_with(row)?;
+        let id = RowId { item: end.id, part: Part::Read };
+        Some((chat::read_for(it)?, id, chat.is_open(id)))
+    }
+
     /// The files that stand as made under the turn that ends here.
     pub fn made_files(&self, thing: ThingId, end: ItemId) -> Vec<String> {
         let Some(Body::Ended(ended)) = self.chat(thing).and_then(|it| it.item(end)).map(|it| &it.body) else {
@@ -3656,14 +3712,16 @@ impl Desk {
     /// The same in words, and whether they are on their way.
     pub fn lacks_lines(&self, thing: ThingId, row: RowId) -> Option<(String, bool)> {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
+        let away = self.comes_when(thing);
+        let comes = away.is_none() && !no;
+        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
+    }
+
+    /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
+    pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        let here = host.reach == Reach::Here;
-        let why = match (here, no) {
-            (false, _) => format!("come when {} is back", host.called()),
-            (true, true) => "could not be read".into(),
-            (true, false) => "are on their way".into(),
-        };
-        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), here && !no))
+        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
@@ -4191,7 +4249,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if (self.less || self.chats[at].is_cut && sight.contains(&thing))
                 && let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
-                && let Some((before, count)) = self.chats[at].wants_whole()
+                && let Some((before, count)) = self.chats[at].wants_whole(self.less)
             {
                 self.ask(h, Asked::Whole(thing), Get::Older { thing, before, count, light: false });
             }
