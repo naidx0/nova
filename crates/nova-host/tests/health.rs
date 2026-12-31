@@ -550,6 +550,37 @@ async fn looks_at_plans(w: &mut crate::desk::Window, sees: Option<u8>) {
     w.until("what is known of that", |w| percent(w) == sees).await;
 }
 
+/// Its talk says what is used until that has the mark of its account. By then Nova has found who is signed in there.
+async fn says_whose_it_is(w: &mut crate::desk::Window, program: &crate::desk::puppet::Program, mark: u16) {
+    for new in (20..90).cycle() {
+        program.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
+        w.until("what its talk says", |w| percent(w) == Some(new)).await;
+        if w.used[0].of == Some(mark) {
+            return;
+        }
+    }
+}
+
+/// No newer program can come while the one that is there is asked something. Eleven tests of updates were red because the first
+/// talk of an account had its plan asked, of which nobody had ever seen anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_has_no_plan_asked_of_which_nothing_was_known() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    says_whose_it_is(&mut w, &program, 71).await;
+    assert_eq!(a.plan_asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
 /// Two who read that change, 31 December: whoever only looked at the limits was never compared with who was in before, for
 /// only the start of a talk did that. What nobody wrote an owner beside, as before that change, counted as that of the next.
 #[tokio::test(flavor = "multi_thread")]
@@ -701,12 +732,8 @@ async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_i
             let mut program = programs.next().await;
             program.answer("Done").await;
             w.ended(thing, 1).await;
-            // Once it was found there its own numbers have its mark.
-            let mut says = (20..90).cycle();
-            while !told && w.used.first().is_none_or(|it| it.of != Some(72)) {
-                let new = says.next().unwrap();
-                program.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
-                w.until("what its talk says", |w| percent(w) == Some(new)).await;
+            if !told {
+                says_whose_it_is(&mut w, &program, 72).await;
             }
         }
         if !told {
