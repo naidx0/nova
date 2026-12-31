@@ -6523,7 +6523,8 @@ fn a_helpers_answer_survives_stopping_and_dismissing_its_neighbors() {
 fn what_several_were_told_comes_back_to_their_session() {
     let mut s = talk(&format!("{}help h1 done Fine.\nwait", many(5).1));
     s.watch();
-    s.until("they are there", |s| !s.all("#crew-see").is_empty() && s.all(".crew-over").len() == 1);
+    // Who is done has no line there (decided 118).
+    s.until("they are there", |s| !s.all("#crew-see").is_empty() && s.all(".helps").len() == 4);
     assert!(s.all("#crew-tell").is_empty());
     let home = thing(&s);
     let works = |s: &Screen| {

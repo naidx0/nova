@@ -516,7 +516,7 @@ const SLIDES: [(&str, usize, &str); 23] = [
     ("float/mod.rs", 1, "a menu holds its size while it goes"),
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
     ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
-    ("glide.rs", 7, "the pieces themselves"),
+    ("glide.rs", 8, "the pieces themselves, and the new words of a line that grew: how clear they are"),
     ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 2, "what nobody took goes back to its line, its place among the tabs or in the list: goes"),
