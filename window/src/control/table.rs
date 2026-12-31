@@ -1504,7 +1504,7 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
         if over {
             <button class="act" data-does="again" title="Open again" aria-label="Open again" on:click={press(move |n| if !line || !too_early(n, is) { does(n, is, DoTalk::New, "Open again") })}>{|doc: &mut Document, at| says(doc, at, Icon::Undo, "Open again")}</button>
         } else {
-            <button class="act" data-does="settle" title="Clear, E" aria-label={CLEAR} on:click={press(move |n| if !line || !too_early(n, is) { clears(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::Check, CLEAR)}if here { <kbd>"E"</kbd> }</button>
+            <button class="act" data-does="settle" title="Clear, E" aria-label={CLEAR} on:click={press(move |n| if !line || n.again && !turned(n) || !too_early(n, is) { clears(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::Check, CLEAR)}if here { <kbd>"E"</kbd> }</button>
         }
         <button id={more.clone()} class="icon" data-does="more" title="More" aria-label="More" aria-haspopup="menu" on:click={{ let under = more.clone(); press(move |n| others(n, is, answered || to, Under::Node(under.clone()))) }}><i:more-horizontal/></button>
     </div>)

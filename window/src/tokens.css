@@ -81,6 +81,8 @@
   /* What fades with the edge of a row is drawn until that says it is over (`fades` in glide.rs): longer than any of it takes. */
   --lives: 60s;
 }
+/* The next one of the same kind came under a pointer that stays where it pressed (`listen` in press.rs). */
+:root.goes-on { --seen: 0ms; }
 /* What a key does is there with the next picture (`listen` in press.rs). */
 :root:is(.by-key, .afar) { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; --lets-go: 0ms; }
 /* Until the next press the window counts as led by keys. A list with the pointer on it is led by the hand. */
