@@ -278,6 +278,11 @@ impl Client {
         Ok(answer)
     }
 
+    /// Whether it may keep something from one call to the next, so that no other session may use it.
+    pub fn alone(&self) -> bool {
+        true
+    }
+
     /// For good, also for those who wait for an answer.
     pub fn end(&self) {
         self.ended.send_replace(true);
