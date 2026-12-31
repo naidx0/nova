@@ -293,10 +293,11 @@ impl Tree {
         }
     }
 
-    /// Every column is as wide as the others.
+    /// Every column is as wide as the others, but for a plan beside its talk.
     fn even(&mut self, added: Option<PaneId>) {
+        let plan = self.is_plan();
         if let Self::Split { id, down, share, before_even, parts } = self {
-            if !*down {
+            if !*down && !plan {
                 let [first, second] = [columns(&parts[0]), columns(&parts[1])];
                 if added.is_some_and(|new| new != *id) {
                     before_even.get_or_insert(*share);
@@ -413,7 +414,7 @@ impl Tab {
 
     /// The pane with the session whose tools stand in this one. In an older tab the last before it that has none, else the
     /// first.
-    fn owner(&self, pane: PaneId) -> Option<PaneId> {
+    pub fn owner(&self, pane: PaneId) -> Option<PaneId> {
         if let Some(of) = self.said(pane) {
             return self.pane_of(of);
         }
@@ -957,13 +958,14 @@ impl Places {
     }
 
     fn graft(&mut self, tab: TabId, part: PaneId, side: Side, new: Tree) {
+        let plan = matches!(new, Tree::Pane { view: View::Plan(_), .. });
         let id = self.id();
         let Some(old) = self.tab_mut(tab).and_then(|t| t.tree.part(part)) else { return };
         let parts = if matches!(side, Side::Left | Side::Up) { [new, old.clone()] } else { [old.clone(), new] };
         let down = matches!(side, Side::Up | Side::Down);
         *old = Tree::Split { id, down, share: 0.5, before_even: None, parts: Box::new(parts) };
-        // One more column takes from all of them, not half of the one it came to.
-        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && columns(&t.tree) > 2.0) {
+        // One more column takes from all of them, not half of the one it came to. A plan takes only from its talk.
+        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && !plan && columns(&t.tree) > 2.0) {
             tab.tree.even(Some(id));
         }
     }

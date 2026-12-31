@@ -450,8 +450,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
     // At the side it is all there, and only the person starts it.
-    let doing =
-        doing.filter(|it| !plans::beside(nova, thing) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
+    let doing = doing
+        .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
     let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
