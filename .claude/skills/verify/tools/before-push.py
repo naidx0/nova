@@ -153,11 +153,19 @@ def cargo(words, at, limit=None, env=None):
     with open(log, encoding="utf8", errors="replace") as said: return done, said.read()
 
 
+def not_for_linux(file):
+    """An example that uses a crate which Linux does not have. GitHub builds no examples there."""
+    if SYSTEM != "linux" or "/examples/" not in file: return False
+    with open(os.path.join(ROOT, file), encoding="utf8", errors="replace") as text: return bool(re.search("|".join(NOT_ON_LINUX).replace("-", "_"), text.read()))
+
+
 def compiles(what, words, at, mend):
     begun = time.time()
     done, said = cargo(words, at)
-    if done:
-        why = re.search(r"^.*?: error.*$", said, re.M) or re.search(r"^error.*(?:\n.*){0,3}", said, re.M)
+    faults = re.findall(r"^(\S+?):\d+:\d+: error.*$", said, re.M)
+    if done and faults and all(map(not_for_linux, faults)): left_out.append(f"{', '.join(sorted(set(faults)))}: it does not build on Linux")
+    elif done:
+        why = next((it for it in re.finditer(r"^(\S+?):\d+:\d+: error.*$", said, re.M) if not not_for_linux(it[1])), None) or re.search(r"^error.*(?:\n.*){0,3}", said, re.M)
         raise Red(f"{what} does not compile: {why[0].strip() if why else said[-400:]}\n  {mend}")
     says(f"{what} compiles ({time.time() - begun:.0f} s)")
     return said
@@ -167,7 +175,7 @@ def the_types(change):
     """All that uses what was changed, tests and examples too: what broke at GitHub was nearly always a user of it elsewhere."""
     own = [f"--exclude={it}" for it in NOT_ON_LINUX] if SYSTEM == "linux" else []
     if any(not it.endswith((".md", ".txt")) for it in change.engine()):
-        words = [CARGO, "check", "--locked", "--workspace", *own, "--lib", "--bins", "--tests", "--examples", "--message-format=short"]
+        words = [CARGO, "check", "--locked", "--workspace", *own, "--lib", "--bins", "--tests", "--examples", "--keep-going", "--message-format=short"]
         said = compiles("the engine", words, ".", " ".join(["cargo", *words[1:-1]]))
         ours = {it for it in re.findall(r"^(\S+?):\d+:\d+: warning", said, re.M) if it.replace("\\", "/") in change.files}
         if ours: left_out.append(f"warnings in what you changed: {', '.join(sorted(ours)[:4])}")
@@ -274,8 +282,8 @@ def the_tests(change):
             near = near[:MOST[part]]
         crates = sorted({it.package for it in watch + near})
         if not crates: continue
-        words = [CARGO, "nextest", "run", "--locked", *(f"-p={it}" for it in crates if part == "engine")]
-        compiles(f"the tests of the {part}", [*words, "--no-run"], at, f"cd {at} && cargo nextest run --locked --no-run")
+        words = [CARGO, "nextest", "run", "--locked", "--tests", *(f"-p={it}" for it in crates if part == "engine")]
+        compiles(f"the tests of the {part}", [*words, "--no-run"], at, f"cd {at} && cargo nextest run --locked --tests --no-run")
         for what, those in (("guards", watch), ("near tests", near)):
             if those: green(change, part, at, what, those, words, known, {it.name for it in new})
 

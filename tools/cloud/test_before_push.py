@@ -94,6 +94,19 @@ async fn it_waits() {}
         said = subprocess.run([sys.executable, "-c", says, os.path.join(self.at, TOOL), "test(/^more::/) and not test(#*_guard) - test(=more::deep::it_waits)"], cwd=self.at, capture_output=True, text=True)
         self.assertEqual(said.stdout.strip(), "['more::deep::no_file_says_it_twice'] ['more::deep::no_file_says_it_twice']", said.stderr)
 
+    def test_an_example_that_linux_cannot_have_is_no_fault(self):
+        self.write("crates/nova-a/examples/window.rs", "use nova_windows::Ask;\n")
+        self.write("crates/nova-a/examples/held.rs", "use nova_a::gone;\n")
+        says = "import importlib.util as u, sys; s = u.spec_from_file_location('bp', sys.argv[1]); bp = u.module_from_spec(s); s.loader.exec_module(bp); bp.SYSTEM = 'linux'\n" \
+               "try: bp.compiles('it', [sys.executable, '-c', 'import sys; print(sys.argv[1]); sys.exit(101)', sys.argv[2]], '.', 'mend')\n" \
+               "except bp.Red as why: print('RED', why)\n" \
+               "print(bp.left_out)"
+        for files, words in ((["window"], "['crates/nova-a/examples/window.rs: it does not build on Linux']"), (["window", "held"], "RED it does not compile: crates/nova-a/examples/held.rs:1:5: error: gone")):
+            errors = "\n".join(f"crates/nova-a/examples/{it}.rs:1:5: error: gone" for it in files)
+            said = subprocess.run([sys.executable, "-c", says, os.path.join(self.at, TOOL), errors], cwd=self.at, capture_output=True, text=True)
+            self.assertIn(words, said.stdout, said.stderr)
+            self.assertEqual("RED" in said.stdout, len(files) > 1)
+
     def test_a_key(self): self.refused("fix: a", "looks like a key", a="ghp_" + "aB3" * 12)
     def test_a_clash_that_was_not_mended(self): self.refused("fix: a", "left of a clash", a="<<<<<<< HEAD\na\n")
     def test_a_folder_of_a_person(self): self.refused("fix: a\n\nSeen in /Users/" + "jdoe/dev", "folder of a person")
