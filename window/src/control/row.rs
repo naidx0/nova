@@ -287,7 +287,9 @@ pub fn groups(
 ) -> NodeId {
     let mut all: Vec<(String, Vec<Result<At, &Gone>>)> =
         page.groups(&nova.desk).into_iter().map(|(name, rows)| (name, rows.into_iter().map(Ok).collect())).collect();
-    for it in page.gone.iter().filter(|it| it.list == page.list && matches!(it.what, What::Settled(_) | What::Forgot(..))) {
+    for it in
+        page.gone.iter().filter(|it| it.list == page.list && matches!(it.what, What::Settled(_) | What::Forgot(..)))
+    {
         match all.iter_mut().find(|(name, _)| *name == it.group) {
             Some((_, rows)) => rows.insert(it.above.min(rows.len()), Err(it)),
             // It was the last one there, and its place stays where it was.
