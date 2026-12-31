@@ -5,10 +5,12 @@
 use std::collections::HashMap;
 
 use nova_model::rooms::{Shared, SharedIs};
+use nova_model::sources::{Page, Read};
 use nova_model::tools::{Did, What};
 use nova_model::{
-    Ask, AskId, AskKind, AskState, Body, Call, CallState, Changes, Choice, Ended, ItemId, Person, PersonId, Phase,
-    Plan, RunId, Said, Sent, Step, StepState, ThingId, Tool, Wants, Who, Why,
+    AgentInfo, Ask, AskId, AskKind, AskState, Body, Call, CallState, Changes, Choice, DoAccount, Down, Ended, Get, Got,
+    ItemId, Kind, ModelInfo, Person, PersonId, Phase, Pick, Plan, Row, RunId, Said, Sent, Step, StepState, ThingId,
+    Tool, Up, Wants, Who, Why,
 };
 use stencil_ui::css::Property;
 use stencil_ui::{NodeId, TextPos};
@@ -28,14 +30,23 @@ fn both(a: Ink, b: Ink) -> Ink {
 
 /// All that is seen under this node: its words, its signs, and whatever has a ground of its own as a whole.
 fn inks(s: &mut Screen, from: NodeId, but: &str) -> Vec<Ink> {
-    let (mut all, mut next) = (vec![], vec![from]);
-    while let Some(node) = next.pop() {
+    // What is longer than its line is cut there, and no letter of it is seen beyond.
+    let (mut all, mut next) =
+        (vec![], vec![(from, [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY])]);
+    while let Some((node, mut cut)) = next.pop() {
         let ui = &mut s.window.ui;
         if ui.node(node).is_text() {
             let says = ui.text_content(node);
             if !says.trim().is_empty() {
                 let [a, b] = [0, says.len()].map(|at| TextPos::new(ui, node, at));
-                all.extend(ui.text_rects(a, b).iter().map(|it| [it.x, it.y, it.x + it.w, it.y + it.h]));
+                // Its letters, and not its line: that is higher in an answer than in a step.
+                let size = ui.node(ui.parent(node).unwrap()).style().computed.font_size();
+                let rects = ui.text_rects(a, b).into_iter().map(|it| {
+                    let (mid, half) = (it.y + it.h / 2.0, size * 0.65);
+                    [it.x, mid - half, it.x + it.w, mid + half]
+                });
+                let cuts = |it: Ink| [it[0].max(cut[0]), it[1].max(cut[1]), it[2].min(cut[2]), it[3].min(cut[3])];
+                all.extend(rects.map(cuts).filter(|it| it[2] > it[0] && it[3] > it[1]));
             }
             continue;
         }
@@ -52,12 +63,15 @@ fn inks(s: &mut Screen, from: NodeId, but: &str) -> Vec<Ink> {
             all.push([it.x, it.y, it.x + it.w, it.y + it.h]);
             continue;
         }
-        let children: Vec<_> = ui.children(node).iter().copied().collect();
+        if ui.matches(node, ".fades, .hop-line, .rolls, .scrolls") {
+            cut = [it.x.max(cut[0]), it.y.max(cut[1]), (it.x + it.w).min(cut[2]), (it.y + it.h).min(cut[3])];
+        }
+        let children: Vec<_> = ui.children(node).to_vec();
         // A sign that is painted has nothing under it.
         if children.is_empty() && (8.0..40.0).contains(&it.w) && (8.0..40.0).contains(&it.h) {
             all.push([it.x, it.y, it.x + it.w, it.y + it.h]);
         }
-        next.extend(children);
+        next.extend(children.into_iter().map(|it| (it, cut)));
     }
     all
 }
@@ -71,7 +85,7 @@ struct Line {
 }
 
 /// What each kind is called for a person, by the class of its row.
-const KINDS: [(&str, &str); 25] = [
+const KINDS: [(&str, &str); 26] = [
     ("row-mine", "Your message"),
     ("row-said", "Message of somebody else"),
     ("row-answer", "Words of the agent"),
@@ -90,6 +104,7 @@ const KINDS: [(&str, &str); 25] = [
     ("row-made", "What came out"),
     ("row-saw", "Pictures that it saw"),
     ("row-files", "Files of a turn"),
+    ("row-read", "Pages it read"),
     ("row-plan", "Its list"),
     ("row-asked", "Answered question"),
     ("row-shared", "Put into the room"),
@@ -98,6 +113,38 @@ const KINDS: [(&str, &str); 25] = [
     ("waits-box", "Message that waits"),
     ("row-", "Other"),
 ];
+
+/// An answer with a table, under which its time stays, one without, and the newest. Each was looked up.
+fn looked_up() -> Screen {
+    let mut it = Told::new();
+    let page = |n: u32, site: &str, title: &str| Page {
+        n,
+        address: format!("https://{site}/ferry"),
+        title: title.into(),
+        ..Page::default()
+    };
+    let pages = vec![page(1, "harbour.example", "The ferry to the island"), page(2, "town.example", "What it costs")];
+    let read = Read { pages, stands: true, ..Read::default() };
+    for (asks, says) in [
+        (
+            "What does the ferry cost?",
+            "Both say another price.\n\n| Who | Price |\n|---|---|\n| Harbour | 4 euros |\n| Town | 6 euros |",
+        ),
+        ("When does it go?", "Every 20 minutes from the old pier."),
+        ("And on Sundays?", "The last one goes at eight in the evening."),
+    ] {
+        it.run = Some(RunId::new());
+        it.puts(mine(asks, Sent::Taken), 9_000);
+        it.puts(words(says), 8_000);
+        it.puts(
+            Body::Ended(Ended { why: Why::Done, took: 3_000, read: Some(Box::new(read.clone())), ..Ended::default() }),
+            8_000,
+        );
+    }
+    it.works(false);
+    later(&mut it.s);
+    it.s
+}
 
 /// The first words of a row, by which one finds it. No number: some of them are a time.
 fn begins(s: &Screen, row: NodeId) -> String {
@@ -159,7 +206,7 @@ fn lines(s: &mut Screen) -> ([f32; 2], Vec<Line>) {
         }
         for told in s.window.ui.query_all_in(row, ".told").unwrap_or_default().into_iter().filter(|_| !ended) {
             if let Some(ink) = self::inks(s, told, "").into_iter().reduce(both) {
-                all.push(Line { what: UNDER.into(), mine: false, ink });
+                all.push(Line { what: "Line under an answer".into(), mine: false, ink });
             }
         }
     }
@@ -177,7 +224,7 @@ fn call(tool: Tool, target: &str, result: &str) -> Call {
     Call { tool, target, result, state: CallState::Done, took: Some(1_200), ..Call::default() }
 }
 
-fn mine(text: &str, sent: Sent) -> Body {
+pub(super) fn mine(text: &str, sent: Sent) -> Body {
     said(Who::Me, text, sent)
 }
 
@@ -332,41 +379,37 @@ fn others(out: &mut String) -> Told {
 
 /// It stands where the box does, and no distance to the talk is its own.
 const OVER: &str = "Line over the box";
-const UNDER: &str = "Line under an answer";
 
 /// The rows of the table for one state: left edge from the column, then the distance to what stands above it and below it.
-fn measured(s: &mut Screen) -> Vec<(String, [Option<f32>; 3])> {
+fn measured(s: &mut Screen) -> Vec<(String, [Option<f32>; 4])> {
     let ([column, right], all) = lines(s);
     // What it says at the end of a line ends where the words do. Prose ends where its last word does.
     let prose = ["Words", "Thought", "Line", "Answered", "Under it", "Message of"];
-    for it in all.iter().filter(|it| !it.mine && it.what != OVER) {
+    let ends = |it: &Line| {
         let far = it.ink[2] - right;
-        let short = (-30.0..-1.0).contains(&far) && !prose.iter().any(|of| it.what.starts_with(of));
-        assert!(!short && far <= 1.0, "{} ends {far} from the edge of the words", it.what);
-    }
-    // It lies in the room between an answer and what comes after it, and takes none of its own.
-    let under = |it: &Line| it.what == UNDER;
+        let is_prose = prose.iter().any(|of| it.what.starts_with(of));
+        Some(far).filter(|_| !it.mine && it.what != OVER && (far > 1.0 || far > -30.0 && !is_prose))
+    };
     let gap = |a: usize, b: usize| Some(all[b].ink[1] - all[a].ink[3]).filter(|_| all[b].what != OVER);
     (0..all.len())
         .map(|n| {
-            let above = (0..n).rev().find(|it| !under(&all[*it])).and_then(|it| gap(it, n));
-            let below = (n + 1..all.len()).find(|it| !under(&all[*it])).filter(|_| !under(&all[n]));
-            let below = below.and_then(|it| gap(n, it));
-            (all[n].what.clone(), [Some(all[n].ink[0] - column).filter(|_| !all[n].mine), above, below])
+            let above = n.checked_sub(1).and_then(|it| gap(it, n));
+            let below = (n + 1 < all.len()).then(|| gap(n, n + 1)).flatten();
+            (all[n].what.clone(), [Some(all[n].ink[0] - column).filter(|_| !all[n].mine), above, below, ends(&all[n])])
         })
         .collect()
 }
 
 /// Three widths beside each other, one number where all are the same.
-fn table(all: &[Vec<(String, [Option<f32>; 3])>; 3]) -> String {
-    let mut out = String::from("| Line | Left edge | Above | Below |\n|---|---|---|---|\n");
+fn table(all: &[Vec<(String, [Option<f32>; 4])>; 3]) -> String {
+    let mut out = String::from("| Line | Left edge | Above | Below | Right edge |\n|---|---|---|---|---|\n");
     let one = |it: Option<f32>| it.map_or("".into(), |it| format!("{}", (it * 2.0).round() / 2.0));
     for n in 0..all[0].len() {
         let cell = |at: usize| {
             let each = all.each_ref().map(|it| it.get(n).map_or("gone".into(), |it| one(it.1[at])));
             if each.iter().all(|it| *it == each[0]) { each[0].clone() } else { each.join(" / ") }
         };
-        out += &format!("| {} | {} | {} | {} |\n", all[0][n].0, cell(0), cell(1), cell(2));
+        out += &format!("| {} | {} | {} | {} | {} |\n", all[0][n].0, cell(0), cell(1), cell(2), cell(3));
     }
     out
 }
@@ -420,6 +463,16 @@ fn every_line_of_a_talk_begins_and_stands_where_the_table_says() {
     opens_work(&mut it.s);
     out += "\n## The same, opened\n\n";
     out += &at_all(&mut it.s, "64-others-opened");
+    let mut s = looked_up();
+    out += "\n## Answers from the web\n\n";
+    out += &at_all(&mut s, "64-web");
+    for at in 0..2 {
+        let node = s.all(".read-pages")[at];
+        s.window.ui.click(node);
+        s.run(600.0);
+    }
+    out += "\n## The same, with their pages\n\n";
+    out += &at_all(&mut s, "64-web-opened");
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
         std::fs::write(std::path::Path::new(&folder).join("beat.md"), &out).unwrap();
     }
@@ -453,7 +506,7 @@ fn a_talk_has_one_left_edge_and_three_distances() {
     let (mut wrong, mut last, mut pairs) = (vec![], None::<String>, HashMap::<_, String>::new());
     for line in table.lines() {
         let cells: Vec<_> = line.split('|').map(str::trim).collect();
-        let [_, what, left, above, ..] = cells[..] else {
+        let [_, what, left, above, _, ends, ..] = cells[..] else {
             last = None;
             continue;
         };
@@ -466,8 +519,14 @@ fn a_talk_has_one_left_edge_and_three_distances() {
                     .split('/')
                     .all(|it| it.trim().parse::<f32>().is_ok_and(|n| of.iter().any(|it| (it - n).abs() <= 1.0)))
         };
-        if !is_one(left, &[0.0]) || !is_one(above, &[6.0, 12.0, 24.0]) {
-            wrong.push(format!("{what}: begins at {left}, {above} under what stands before it"));
+        if !is_one(left, &[0.0]) || !is_one(ends, &[0.0]) || !is_one(above, &[6.0, 12.0, 24.0]) {
+            wrong.push(format!("{what}: begins at {left}, ends at {ends}, {above} under what stands before it"));
+        }
+        // Only where somebody says something to the agent, and where a turn begins by itself behind the line of an answer.
+        let says = |it: &str| ["Your message", "Message of", "Message that"].iter().any(|of| it.starts_with(of));
+        let turns = says(what) || last.as_deref().is_some_and(says);
+        if !above.is_empty() && !what.starts_with("Under it") && turns != is_one(above, &[24.0]) {
+            wrong.push(format!("{what}: {above} under {last:?}"));
         }
         if let Some(last) = last.take().filter(|_| !above.is_empty()) {
             let was = pairs.entry((last.clone(), what.to_owned())).or_insert_with(|| above.into());
@@ -475,9 +534,178 @@ fn a_talk_has_one_left_edge_and_three_distances() {
                 wrong.push(format!("{what} after {last}: {was}, and {above} at another time"));
             }
         }
-        if what != UNDER {
-            last = Some(what.into());
-        }
+        last = Some(what.into());
     }
     assert!(wrong.is_empty(), "{} lines\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The line over the box has the beat of the talk (63 and 64): what one reads ends as far over it as it stands over the box.
+#[test]
+fn the_line_over_the_box_stands_a_step_from_the_talk_and_from_the_box() {
+    let mut it = long();
+    let last = Body::Words { text: "The receipt and the till now show".into(), done: false };
+    for words in [false, true] {
+        if words {
+            it.puts(last.clone(), 0);
+        }
+        for (wide, _) in WIDE {
+            let s = &mut it.s;
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(900.0);
+            let row = *s.all(".talk-row").iter().rfind(|it| s.rect(**it)[3] > 1.0).unwrap();
+            let [row, line] =
+                [row, s.one(".talk-now")].map(|node| inks(s, node, ".told").into_iter().reduce(both).unwrap());
+            let over = s.rect(s.one(".box"))[1];
+            let far = [line[1] - row[3], over - line[3]];
+            assert!(far.iter().all(|it| (it - 12.0).abs() <= 1.0), "{wide}, words {words}: {far:?}");
+        }
+    }
+}
+
+/// Its last words stay where they are when a turn is over: Copy and the time come where the line over the box was. Also when all
+/// that it did goes into one line then.
+#[test]
+fn nothing_moves_when_a_turn_is_over() {
+    for ((wide, _), steps) in WIDE.into_iter().flat_map(|it| [(it, false), (it, true)]) {
+        let mut it = Told::new();
+        it.s.window.ui.set_viewport(wide, 900.0, 1.0);
+        for n in 0..12 {
+            it.run = Some(RunId::new());
+            it.puts(mine("How far is it?", Sent::Taken), 90_000);
+            it.puts(words(&format!("It is {n} miles from here.")), 80_000);
+            it.puts(ended(Why::Done), 80_000);
+        }
+        it.run = Some(RunId::new());
+        it.puts(mine("The receipt is one cent less than the till. Find out why.", Sent::Taken), 30_000);
+        if steps {
+            it.puts(Body::Call(call(Tool::Read, "src/till.ts", "80 lines")), 20_000);
+            it.puts(Body::Call(call(Tool::Run, "npm test", "14 passed")), 10_000);
+        }
+        let text = "The receipt and the till now show the same total.";
+        let (id, n) = it.puts(Body::Words { text: text.into(), done: false }, 0);
+        it.s.run(1_500.0);
+        let words = |s: &mut Screen| {
+            let node = *s.all(".row-answer").last().unwrap();
+            inks(s, node, ".told").into_iter().reduce(both).unwrap()[3]
+        };
+        let was = words(&mut it.s);
+        it.says(id, n, self::words(text), 0);
+        it.puts(ended(Why::Done), 0);
+        it.works(false);
+        for _ in 0..150 {
+            it.s.frame();
+            let now = words(&mut it.s);
+            assert!((now - was).abs() <= 1.0, "{wide}, steps {steps}: {was}, {now}");
+        }
+        assert!(it.s.all(".talk-now").is_empty());
+        let told = *it.s.all(".told").last().unwrap();
+        let told = inks(&mut it.s, told, "").into_iter().reduce(both).unwrap();
+        let over = it.s.rect(it.s.one(".box"))[1];
+        assert!((18.0..26.0).contains(&(over - told[3])), "{wide}: Copy and the time at {told:?} over {over}");
+    }
+}
+
+/// A message that waits is one of the person: 24 before it, and 24 from it to the line over the box.
+#[test]
+fn a_message_that_waits_has_the_room_of_a_message() {
+    let mut it = long();
+    it.puts(mine("And look at the letters, too.", Sent::Waiting), 0);
+    for (wide, _) in WIDE {
+        let s = &mut it.s;
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(900.0);
+        let [waits, line] =
+            [".waits-box", ".talk-now"].map(|it| inks(s, s.one(it), "").into_iter().reduce(both).unwrap());
+        assert!((line[1] - waits[3] - 24.0).abs() <= 1.0, "{wide}: {waits:?}, {line:?}");
+    }
+}
+
+/// The same as a person has it: a turn that works and the same when it is over. `NOVA_SEEN=<folder>` has `receipt.png`, the page
+/// that the agent looks at. It is drawn outside and never comes into this repository.
+#[test]
+#[ignore = "makes pictures for the owner"]
+fn pictures_of_work_as_a_person_has_it() {
+    let Some(folder) = std::env::var_os("NOVA_SEEN").map(std::path::PathBuf::from) else { return };
+    crate::nova::WALL.set(Some(60_000));
+    let mut it = Told::new();
+    let thing = super::tests::thing(&it.s);
+    let shot = it.s.window.nova.data.join("receipt.png");
+    std::fs::copy(folder.join("receipt.png"), &shot).unwrap();
+    let pick = Pick { agent: "codex".into(), model: Some("gpt-6.3-astra".into()), effort: Some("high".into()) };
+    let mut row = it.s.window.nova.desk.thing(thing).unwrap().clone();
+    it.rev += 1;
+    (row.rev, row.name, row.kind) = (it.rev, "Receipt one cent short".into(), Kind::Thread { pick: Some(pick) });
+    let label = "GPT-6.3 Astra".into();
+    let model = ModelInfo { id: "gpt-6.3-astra".into(), label, efforts: vec!["high".into()], usual: None, is: None };
+    let codex = AgentInfo {
+        name: "codex".into(),
+        label: "Codex".into(),
+        version: Some("1.0".into()),
+        signed_in: Some(true),
+        models: vec![model],
+        ..AgentInfo::default()
+    };
+    let desk = &mut it.s.window.nova.desk;
+    desk.do_account(0, DoAccount::Use { agent: "pretend".into(), account: String::new() });
+    let asked = desk.take().into_iter().find_map(|out| match out {
+        nova_desk::Out::Say { up: Up::Get { id, get: Get::Agents }, .. } => Some(id),
+        _ => None,
+    });
+    desk.hear(nova_desk::HERE, Down::Got { id: asked.unwrap(), got: Ok(Got::Agents(vec![codex])) });
+    let rows = vec![Row::Thing(row)];
+    it.s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: it.rev, rows, anew: false }));
+
+    it.run = Some(RunId::new());
+    it.puts(mine("Which file prints the receipt?", Sent::Taken), 400_000);
+    it.puts(words("`src/receipt.ts`. It is called as soon as an order is paid."), 395_000);
+    it.puts(Body::Ended(Ended { why: Why::Done, took: 5_000, ..Ended::default() }), 395_000);
+    it.run = Some(RunId::new());
+    let failed = Call {
+        state: CallState::Failed,
+        out: "FAIL  test/receipt.test.ts\nexpected 52.10, received 52.09".into(),
+        ..call(Tool::Run, "npm test receipt", "1 failed")
+    };
+    let out = "@@ Line 24\n   for (const line of order.lines) {\n-    total += round(line.price * line.count)\n+    total += line.price * line.count\n   }\n+  total = round(total)";
+    let changes = Some(Changes { files: 1, added: 2, removed: 1 });
+    let running = Call { state: CallState::Running, took: None, ..call(Tool::Run, "npm test", "") };
+    for body in [
+        mine(
+            "The receipt for order 1042 is one cent less than the till. Can you find out why and fix it?",
+            Sent::Taken,
+        ),
+        words("I'll compare how the receipt and the till add up."),
+        Body::Call(call(Tool::Read, "src/receipt.ts", "64 lines")),
+        Body::Call(call(Tool::Search, "round(", "14 lines")),
+        Body::Call(failed),
+        words("The receipt rounds every line, the till only once at the end. I change the receipt."),
+        Body::Call(Call { changes, out: out.into(), ..call(Tool::Write, "src/receipt.ts", "") }),
+        words("I open the receipt for that order."),
+        looked("Receipt for order 1042", shot.to_string_lossy().into_owned()),
+    ] {
+        it.puts(body, 45_000);
+    }
+    let (id, n) = it.puts(Body::Call(running), 8_000);
+    let shots = |s: &mut Screen, name: &str| {
+        for look in nova_desk::Ground::ALL {
+            s.over_nothing();
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.shots(&format!("64-{name}-{look:?}"), &[(1440.0, 1000.0)], 700.0);
+        }
+    };
+    shots(&mut it.s, "works");
+    it.says(id, n, Body::Call(call(Tool::Run, "npm test", "86 passed")), 2_000);
+    it.puts(
+        words(
+            "The receipt for order 1042 now says 52.10, as the till does.\n\nIt rounded each line and lost a cent that way. \
+             Now it adds the lines up first and rounds once at the end. All 86 tests pass.",
+        ),
+        0,
+    );
+    it.puts(Body::Ended(Ended { why: Why::Done, took: 74_000, ..Ended::default() }), 0);
+    it.works(false);
+    later(&mut it.s);
+    shots(&mut it.s, "over");
+    opens_work(&mut it.s);
+    shots(&mut it.s, "opened");
+    crate::nova::WALL.set(None);
 }

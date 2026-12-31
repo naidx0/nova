@@ -355,9 +355,8 @@ fn nothing_jumps_when_its_agent_goes_on() {
         let at = |s: &Screen| {
             let card =
                 s.all(OVER).first().copied().or_else(|| s.all(".ask-card:not(.is-away)").first().copied()).unwrap();
-            // Its foot, for a long one gets lower on its way.
-            let foot = s.window.ui.rect_now(card).raw();
-            [s.window.ui.rect_now(last(s)).raw().y, foot.y + foot.h]
+            let card = s.window.ui.rect_now(card).raw();
+            [s.window.ui.rect_now(last(s)).raw().y, card.y, card.y + card.h]
         };
         let was = at(&s);
         s.goes_on("go");
@@ -370,14 +369,15 @@ fn nothing_jumps_when_its_agent_goes_on() {
             }
         }
         assert!(!s.all(OVER).is_empty(), "{size:?}: it stands in the talk");
-        no_jump(&way, &format!("{size:?}"));
+        // A long one gets lower at its foot as it leaves the talk, and it is its head that one follows with the eye.
+        no_jump(&way.iter().map(|it| [it[0], it[1]]).collect::<Vec<_>>(), &format!("{size:?}"));
         assert!(way.windows(2).all(|it| it[1][0] <= it[0][0] + 0.6), "{size:?}: the words come down: {way:?}");
         let end = way.last().unwrap();
         assert!(
-            end[1] >= was[1] - 0.6 && end[1] - was[1] < 80.0,
+            end[2] >= was[2] - 0.6 && end[2] - was[2] < 80.0,
             "{size:?}: its foot was at {} and is at {}",
-            was[1],
-            end[1]
+            was[2],
+            end[2]
         );
     }
 }
