@@ -328,8 +328,9 @@ impl Logins {
     }
 
     /// Somebody signed in there with this, and the site took it. `None`: nothing is offered, as it is kept already. Neither is
-    /// what is sealed until Hello opens it: it is kept, and nobody can say yet whether it is another. Else it can be kept, and
-    /// `true` where that name has another password until now.
+    /// what is sealed for this very origin until Hello opens it: it is kept, and nobody can say yet whether it is another. One
+    /// from before the lock that is still sealed is asked about all the same, or a new password would be lost. Else it can be
+    /// kept, and `true` where that name has another password until now.
     pub(crate) fn can_keep(&self, origin: &str, name: &str, secret: &Secret) -> Option<bool> {
         let kept = match self.own(origin, name) {
             Ok(None) => before_its_lock(origin).and_then(|before| self.own(&before, name).ok()?),
