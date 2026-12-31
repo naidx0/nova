@@ -955,7 +955,9 @@ fn undoes_last(nova: &mut Nova) -> bool {
         let page = nova.see::<Mine>().0.borrow();
         let asks = page.through.undoes().filter(|_| page.asks_here());
         let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.until - UNDO);
-        nova.desk.undoes_came().max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
+        // Elsewhere, as among the skills, the key is for what one sees there.
+        let came = nova.desk.undoes_came().filter(|_| page.list == List::Inbox);
+        came.max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
     };
     last.into_iter().for_each(|at| undoes(nova, at));
     last.is_some()
