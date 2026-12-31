@@ -9,6 +9,7 @@ mod ear;
 mod extends;
 mod far;
 mod hello;
+mod idle;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
