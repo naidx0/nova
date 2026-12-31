@@ -589,6 +589,32 @@ fn two_windows() -> Screen {
     s
 }
 
+/// 101: a program is lent, used and taken back.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_program_is_lent_and_taken_back() {
+    let makes = || {
+        let mut s = two_windows();
+        let mut all = vec![window(1, "Order form", None), window(3, "Stock list", None)];
+        all.iter_mut().for_each(|it| it.program = "Excel".into());
+        lies_open(&mut s, all);
+        s
+    };
+    each("101-program", makes, |it| {
+        it.s.say(JARS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.shot("1-question");
+        assert!(it.press(&[".question .pill:nth-child(2)"]));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.s.run(1100.0);
+        it.shot("2-lent");
+        assert!(it.press(&[".lent-program .act"]));
+        it.s.run(1100.0);
+        it.shot("3-taken-back");
+    });
+}
+
 /// 35: an agent needs two windows of one program.
 #[test]
 #[ignore = "pictures to look at"]
@@ -1269,8 +1295,8 @@ fn a_helper_that_goes_on_elsewhere() {
         let ask = json!({"ask": {
             "id": uuid::Uuid::from_u128(77),
             "kind": {"choice": {"options": [
-                {"label": "Lend it", "note": ""},
-                {"label": "Do not lend it", "note": ""},
+                {"label": "Lend this window", "note": ""},
+                {"label": "Not now", "note": ""},
             ], "many": false, "free": false}},
             "text": "May I use the window \"Invoices\"?",
             "why": "The numbers of last week are only in there.",
