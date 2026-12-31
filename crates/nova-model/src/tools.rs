@@ -835,6 +835,9 @@ pub struct Memory {
     /// Both could not be true, and this one had to go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<Box<Memory>>,
+    /// The person took back that this one was forgotten. What was counted of it is counted of the new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<MemoryId>,
 }
 
 /// How often sessions were given what is remembered, in the last four weeks. Of what was forgotten nothing is said.
@@ -876,7 +879,22 @@ pub enum Came {
 impl Memory {
     pub fn new(id: MemoryId, text: String, folder: Option<String>, from: Option<ThingId>, now: Ms) -> Self {
         let (by, said, over, learned, came) = (None, None, None, false, Came::Here);
-        Self { id, rev: 0, text, folder, from, made: now, changed: now, used: now, by, said, learned, came, over }
+        Self {
+            id,
+            rev: 0,
+            text,
+            folder,
+            from,
+            made: now,
+            changed: now,
+            used: now,
+            by,
+            said,
+            learned,
+            came,
+            over,
+            was: None,
+        }
     }
 
     /// Only the writer advances past the word they saw, even on a stopped clock.

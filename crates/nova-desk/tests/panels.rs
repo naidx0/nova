@@ -163,7 +163,8 @@ fn the_agents_that_were_given_it_count_together_and_most_comes_first() {
     assert_eq!(says, [("Claude Code".to_owned(), 6), ("Codex".to_owned(), 3), ("later".to_owned(), 1)]);
 }
 
-/// "Use says plainly from when it counts": the first day on any of the computers, and nothing where that is before these weeks.
+/// "It goes by the one that began last among those that are counted, and one that is away is left out in silence" (#731). When
+/// one of them counts since yesterday, an empty wave of last week can be work that went on there.
 #[test]
 fn use_knows_from_when_it_counts() {
     let mut w = world(2);
@@ -173,7 +174,13 @@ fn use_knows_from_when_it_counts() {
     w.all[0].times = Some(Given { days: vec![day(today)], since: Some(today - 3), ..Given::default() });
     w.all[1].times = Some(Given { days: vec![day(today - 7), day(today)], ..Given::default() });
     asks(&mut w);
-    assert_eq!(w.app.desk.counted_since(), Some(today - 7));
+    assert_eq!(w.app.desk.counted_since(), Some(today - 3));
+    let mut w = world(3);
+    w.all[0].times = Some(Given { days: vec![day(today)], since: Some(0), ..Given::default() });
+    w.all[1].times = Some(Given { days: vec![day(today)], since: Some(today - 1), ..Given::default() });
+    w.all[2].times = None;
+    asks(&mut w);
+    assert_eq!(w.app.desk.counted_since(), Some(today - 1), "for months on the other one says nothing of this one");
     let mut w = world(1);
     w.all[0].times = Some(Given { days: vec![day(today)], since: Some(0), ..Given::default() });
     asks(&mut w);
