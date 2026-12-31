@@ -186,7 +186,7 @@ def state(branch, head):
     jobs = {j["name"]: j for j in json.loads(github(f"actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]}; jobs = {it: jobs.get(it) for it in asked}
     if run["status"] != "completed": return State("still running", {}, jobs, f"{sum(bool(j) and j['status'] == 'completed' for j in jobs.values())} of {len(asked)} jobs are done, {run['html_url']}", run["id"], 1)
     bad = {it: j for it, j in jobs.items() if not j or j["conclusion"] != "success"}
-    how = "red" if bad or not asked else "green" if run["conclusion"] == "success" else "green in all its tests, only its last step, the comment, failed"
+    how = "stopped" if run["conclusion"] == "cancelled" else "red" if bad or not asked else "green" if run["conclusion"] == "success" else "green in all its tests, only its last step, the comment, failed"
     return State(how, bad, jobs, run["html_url"], run["id"], run.get("run_attempt", 1))
 
 
@@ -217,11 +217,13 @@ def went(jobs):
         for it in tells.went(log_of(job)): print(f"  came and went: {name} {it}")
 
 
+STOPPED = "ask who stopped it and why, then "
 def look(a):
     fetch(); there = heads(); it = landing(a.n, there); name = it.name; now = state(name, it.head); print(f"{name} at {it.head[:9]} is {now.how}. {now.more}")
     if now.how == "green": went(now.jobs); return next_is(f"{ME} move {a.n} --move-the-base")
     rerun = lambda run: f"gh run rerun {run} -R {repo()} --failed"
     if now.how.startswith("green"): return next_is(rerun(now.run))
+    if now.how == "stopped": return next_is(STOPPED + rerun(now.run))
     if now.how != "red": return next_is(f"{ME} look {a.n}, a little later")
     went(now.jobs); (red, broke) = reds(now.bad); parts = collections.defaultdict(list)
     for part, test in sorted(red): print(f"  {part} {test}"); parts[part] += [test] if test != BUILD else []
@@ -243,6 +245,7 @@ def look(a):
         one = f"{name}-{k}"
         if one not in there: continue
         then = state(one, there[one])
+        if then.how == "stopped": print(f"{one} is stopped. {then.more}"); return next_is(STOPPED + rerun(then.run))
         if then.how not in ("green", "red"): print(f"{one} is {then.how}. {then.more}"); return next_is(f"{ME} look {a.n}, a little later")
         alone[k], broke = reds(then.bad, alone=True)
         if broke: print(f"{one}: {', '.join(off(job, then.jobs) for job in broke)}"); return next_is(rerun(then.run) if then.tries < 2 else f"read its log, it broke off twice: {then.more}")
