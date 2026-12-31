@@ -220,14 +220,14 @@ fn one_that_asks_in_its_terminal_shows_it_and_leads_back() {
 fn one_that_is_not_here_comes_first_and_is_signed_in_to_with_the_same_press() {
     let (mut a, mut b, makers) = two(&[("codex", "Codex")], &[("codex", "Codex", Is::None)], None);
     let whole = b.says("#whole");
-    assert!(whole.contains("Sign in here: 1") && whole.contains("Codex is installed first"), "{whole}");
+    assert!(whole.contains("1 needs a sign-in") && whole.contains("Codex is installed first"), "{whole}");
     let id = row(&b, "Codex");
     presses(&mut b, &format!("#{id} [data-does=\"does\"]"));
     waits(&mut b, "its program", |_| makers.has("codex.came"));
     waits(&mut b, "its sign-in", |_| makers.has("codex.began"));
     makers.yes("codex");
     waits(&mut b, "it is up", |s| under(s, HERE).contains(&"Codex".to_owned()));
-    assert!(b.says("#whole").contains("Works here: 2"), "{}", b.says("#whole"));
+    assert!(b.says("#whole").contains("2 work here"), "{}", b.says("#whole"));
     a.run(16.0);
 }
 
@@ -238,7 +238,9 @@ fn all_are_signed_in_to_one_after_the_other_with_one_press() {
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&[("codex", "Codex")], &here, Some(&site));
     let whole = b.says("#whole");
-    assert!(whole.contains("Works here: 1") && whole.contains("Sign in here: 3"), "{whole}");
+    assert!(whole.contains("1 works here, 3 need a sign-in"), "{whole}");
+    // The head over them and the button of each have said it.
+    assert!(!b.says(".plug-places").contains("Not signed in"), "{}", b.says(".plug-places"));
     let went = b.window.nova.went.len();
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("codex.began"));
@@ -258,7 +260,7 @@ fn all_are_signed_in_to_one_after_the_other_with_one_press() {
     allow(&b.window.nova.went[went]);
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && under(s, HERE).len() == 4);
     let whole = b.says("#whole");
-    assert!(whole.contains("Works here: 4") && !whole.contains("Sign in here"), "{whole}");
+    assert!(whole.contains("4 work here") && !whole.contains("a sign-in"), "{whole}");
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);
 }
@@ -267,13 +269,13 @@ fn all_are_signed_in_to_one_after_the_other_with_one_press() {
 #[test]
 fn github_is_one_of_them() {
     let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
-    b.until("GitHub of the Desk", |s| s.says("#whole").contains("Sign in here: 2"));
+    b.until("GitHub of the Desk", |s| s.says("#whole").contains("2 need a sign-in"));
     assert!(b.says("#whole").contains("GitHub is installed first"), "{}", b.says("#whole"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     makers.yes("grok");
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && under(s, HERE).contains(&"GitHub".to_owned()));
-    assert!(makers.has("github.came") && !b.says("#whole").contains("Sign in here"), "{}", b.says("#whole"));
+    assert!(makers.has("github.came") && !b.says("#whole").contains("a sign-in"), "{}", b.says("#whole"));
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);
 }
@@ -318,7 +320,7 @@ fn one_is_skipped_and_the_rest_goes_on_and_with_stop_what_was_done_stays_done() 
     assert_eq!(under(&b, SIGN_IN), ["Claude Code", "Grok Build"]);
     assert!(b.window.nova.note().is_none(), "who skips knows that: {:?}", b.window.nova.note());
     // Late words of a browser that was left open change nothing by themselves.
-    assert!(b.says("#whole").contains("Sign in here: 2") && !b.all(ALL).is_empty());
+    assert!(b.says("#whole").contains("2 need a sign-in") && !b.all(ALL).is_empty());
     a.run(16.0);
 }
 
@@ -388,7 +390,7 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     b.press("#settings-close");
     b.run(400.0);
     let says = b.says("#whole-card");
-    assert!(says.contains("Works here: 1") && says.contains("Sign in here: 2"), "{says}");
+    assert!(says.contains("1 works here") && says.contains("2 need a sign-in"), "{says}");
     a.press("#settings-close");
     a.run(400.0);
     assert!(a.all("#whole-card").is_empty(), "{}", a.text());
@@ -400,7 +402,7 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     makers.yes("codex");
     waits(&mut b, "the second one", |_| makers.has("grok.began"));
     makers.yes("grok");
-    waits(&mut b, "the end", |s| s.says("#whole-card").contains("Works here: 3"));
+    waits(&mut b, "the end", |s| s.says("#whole-card").contains("3 work here"));
     b.press("#whole-close");
     b.run(400.0);
     assert!(b.all("#whole-card").is_empty());
@@ -420,11 +422,11 @@ fn the_card_knows_of_github_also_before_the_list_was_opened() {
     b.press("#settings-close");
     b.run(1_000.0);
     let mut b = b.again();
-    waits(&mut b, "both", |s| s.says("#whole-card").contains("Sign in here: 2"));
+    waits(&mut b, "both", |s| s.says("#whole-card").contains("2 need a sign-in"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     makers.yes("grok");
-    waits(&mut b, "GitHub", |s| makers.has("github.came") && !s.says("#whole-card").contains("Sign in here"));
+    waits(&mut b, "GitHub", |s| makers.has("github.came") && !s.says("#whole-card").contains("a sign-in"));
     a.run(16.0);
 }
 

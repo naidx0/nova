@@ -734,6 +734,15 @@ fn lacks(two: &Two) -> Vec<(String, bool)> {
     sum.lacks.into_iter().map(|it| (it.title, it.comes)).collect()
 }
 
+#[test]
+fn how_a_computer_stands_is_said_in_one_line() {
+    let says = |here, missing| works::Sum { here, missing, through: vec![], lacks: vec![] }.says();
+    assert_eq!(says(1, 4), "1 works here, 4 need a sign-in");
+    assert_eq!(says(9, 1), "9 work here, 1 needs a sign-in");
+    assert_eq!(says(3, 0), "3 work here");
+    assert_eq!(says(0, 2), "Nothing works here yet, 2 need a sign-in");
+}
+
 /// A plan stays with its computer: signed out here it is missing, also where the other one has it. Where even its program is
 /// not here that comes first, but only for a plan that the person uses over there.
 #[test]
