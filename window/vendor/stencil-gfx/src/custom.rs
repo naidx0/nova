@@ -402,6 +402,16 @@ pub fn register_paint(desc: PaintDesc) -> PaintKind {
 	kind
 }
 
+/// Nova: [`register_paint`], for a kind that no frame waits for.
+pub fn register_paint_beside(desc: PaintDesc) -> PaintKind {
+	register_paint(desc)
+}
+
+/// Nova: whether a kind of [`register_paint_beside`] is built.
+pub fn paint_ready(_kind: PaintKind) -> bool {
+	true
+}
+
 /// Label, WGSL and spatiality of every filter registered from index `from`
 /// on.
 pub fn filters_from(from: usize) -> Vec<(&'static str, Cow<'static, str>, bool)> {

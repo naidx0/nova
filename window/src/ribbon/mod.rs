@@ -77,6 +77,12 @@ pub fn drawn_by(card: &gfx::GpuInfo) {
     SLOW.store(card.software, Relaxed);
 }
 
+/// Lays the ribbon of a member into `at`, which is as large as it is to be.
+#[allow(dead_code, reason = "what writes the finished shaders has no page")]
+pub fn lies(doc: &mut Document, at: NodeId, member: &str) {
+    stencil_ui::ui!(retain doc, at => <div class="pull" style={format!("position: absolute; inset: 0; {}", head(member))}></div>);
+}
+
 /// The style of `.ribbon` under a head, whose words stand at its left.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
 pub fn head(member: &str) -> String {

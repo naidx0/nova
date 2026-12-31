@@ -57,12 +57,39 @@ impl Alone {
     fn new() -> Self {
         let gpu = crate::tests::gpu();
         <Ribbon as Plugin>::register();
-        // None of these is the first of all, which waits.
-        super::knows();
+        let mut draws = Renderer::new(&gpu);
+        made(&gpu, &mut draws);
         let mut ui = Document::new();
         let body = ui.body();
         ui.set_style(body, "margin: 0; background: #000");
-        Self { ui, draws: Renderer::new(&gpu), gpu }
+        Self { ui, draws, gpu }
+    }
+
+    /// A place of this size in a sheet that has come so far, with a ribbon in it as the window lays it there.
+    fn sheet(&mut self, [wide, high]: [u32; 2], scale: f64) -> NodeId {
+        let sheet = match self.ui.query_all(".sheet").unwrap()[..] {
+            [] => {
+                let (sheet, place, body) = (self.ui.create(Tag::Div), self.ui.create(Tag::Div), self.ui.body());
+                self.ui.toggle_class(sheet, "sheet", true);
+                self.ui.append(body, sheet);
+                self.ui.append(sheet, place);
+                super::lies(&mut self.ui, place, "looks");
+                sheet
+            }
+            [sheet, ..] => sheet,
+        };
+        let place = self.ui.children(sheet)[0];
+        self.ui
+            .set_style(sheet, format!("position: absolute; inset: 0 auto auto 0; transform: scale({scale})").as_str());
+        self.ui.set_style(place, format!("position: relative; width: {wide}px; height: {high}px").as_str());
+        self.ui.children(place)[0]
+    }
+
+    /// Whether the processor draws, as the kit says it.
+    fn slow(&self, software: bool) {
+        let mut card = (*self.gpu.info).clone();
+        card.software = software;
+        drawn_by(&card);
     }
 
     fn lays(&mut self, member: &str, words: &str, size: [u32; 2]) -> NodeId {
@@ -105,6 +132,27 @@ impl Alone {
         let it = self.draws.memory(0);
         (it.shown.count + it.hidden.count, it.shown.total() + it.hidden.total())
     }
+}
+
+/// Its program is made beside the window. This waits until this card has it.
+pub fn made(gpu: &Gpu, draws: &mut Renderer) {
+    super::knows();
+    let its = super::numbers::member("looks").unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let image = lies((gpu, draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
+        if coloured(&image) > 500 {
+            return;
+        }
+        assert!(std::time::Instant::now() < end, "its program never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// How many dots are no grey.
+fn coloured(image: &Image) -> usize {
+    let far = |it: [u8; 3]| it.iter().max().unwrap() - it.iter().min().unwrap();
+    image.pixels.iter().filter(|it| far(it.rgb().0) > 40).count()
 }
 
 /// The mean of each eight by eight dots.
@@ -169,9 +217,10 @@ fn keeps(name: &str, image: &Image) {
 #[cfg_attr(not(windows), expect(dead_code, reason = "for the test of the finished shaders"))]
 pub fn has_its_colours() {
     <Ribbon as Plugin>::register();
-    super::knows();
     let gpu = Gpu::new().unwrap();
-    let mut it = Alone { ui: Document::new(), draws: Renderer::new(&gpu), gpu };
+    let mut draws = Renderer::new(&gpu);
+    made(&gpu, &mut draws);
+    let mut it = Alone { ui: Document::new(), draws, gpu };
     it.lays("files", "", [96, 96]);
     let image = it.drawn([96, 96], 1.0);
     let green = image.pixels.iter().filter(|it| it.rgb().0[1] > it.rgb().0[0].saturating_add(40)).count();
@@ -263,25 +312,52 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
     assert_eq!(it.ui.next_timer_due(), None, "nor for one later");
 }
 
-/// The first ribbon of all has its program made, and the window stands still for that. So it lets its sheet come first, and its
-/// place has its plain ground until then. A second place begins to wait anew, and once it is made nobody waits.
+/// The settings open for the first time, and nothing that makes a program has its turn yet: each picture comes without it, and
+/// the head has its plain ground. Then the ribbon comes over that ground, slowly, and at once for who wants less motion.
 #[test]
-fn the_first_ribbon_of_all_waits_until_its_sheet_has_come() {
-    let gpu = crate::tests::gpu();
-    <Ribbon as Plugin>::register();
-    let mut it = Alone { ui: Document::new(), draws: Renderer::new(&gpu), gpu };
-    it.ui.set_viewport(1000.0, 400.0, 1.0);
-    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
-    for now in [0.0, 16.0, 100.0, 180.0] {
-        assert_eq!(it.goes_on(now).1.canvases, 0, "it was made in the picture at {now}");
+fn no_picture_waits_for_the_first_ribbon() {
+    let pool = stencil_thread::pool(stencil_thread::Qos::User);
+    let (open, gate) = std::sync::mpsc::sync_channel::<()>(0);
+    let gate = std::sync::Arc::new(std::sync::Mutex::new(gate));
+    let less = std::env::var_os("NOVA_TEST_LESS").is_some();
+    let mut s = crate::tests::Screen::new();
+    s.image();
+    for _ in 0..pool.current_num_threads() {
+        let gate = gate.clone();
+        pool.spawn(move || drop(gate.lock().map(|it| it.recv())));
     }
-    it.ui.remove(ribbon);
-    it.lays("looks", "\"beside\"", [764, 148]);
-    assert_eq!(it.goes_on(5_000.0).1.canvases, 0, "closed too soon and opened again it waits again");
-    assert_eq!(it.ui.next_timer_due(), Some(5_000.0 + RESTS), "nobody has to touch anything for it");
-    assert_eq!(it.goes_on(5_000.0 + RESTS).1.canvases, 1);
-    it.lays("files", "\"beside\"", [700, 148]);
-    assert_eq!(it.goes_on(5_300.0).1.canvases, 1, "the next one comes at once");
+    s.window.ui.set_reduced_motion(less);
+    s.press("#settings");
+    let head = |s: &mut crate::tests::Screen| {
+        let [x, y, wide, high] = s.rect(s.one(".set-head > .ribbon")).map(|it| it as u32);
+        let image = s.image();
+        // Without its edge, and without the cross.
+        let all = (y + 40..y + high - 4).flat_map(|y| (x + wide / 2..x + wide - 4).map(move |x| (x, y)));
+        all.map(|(x, y)| image.pixel(x, y).rgb().0).collect::<Vec<_>>()
+    };
+    let far =
+        |all: &[[u8; 3]]| all.iter().filter(|it| it.iter().max().unwrap() - it.iter().min().unwrap() > 40).count();
+    for n in 0..40 {
+        s.frame();
+        assert_eq!(far(&head(&mut s)), 0, "picture {n} made it");
+    }
+    assert!(head(&mut s).iter().all(|it| *it == [0x0b, 0x0b, 0x0c]), "it has not its plain ground");
+    drop(open);
+    let mut seen = vec![];
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while seen.len() < 20 {
+        assert!(std::time::Instant::now() < end, "it never came");
+        s.frame();
+        let light = head(&mut s).iter().map(|it| u64::from(it[0])).sum::<u64>();
+        if !seen.is_empty() || light > 0x0b * head(&mut s).len() as u64 {
+            seen.push(light);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    println!("{seen:?}");
+    assert!(far(&head(&mut s)) > 2_000);
+    assert_eq!(seen[0] == seen[19], less, "slowly, and at once for who wants less motion: {seen:?}");
 }
 
 /// It has a node of its own, and what is kept goes with that: also when what it lay in stays.
@@ -323,16 +399,59 @@ fn while_it_is_pulled_larger_it_is_drawn_less_finely() {
         finely += it.goes_on(due + 1.0).1.canvases;
     }
     assert_eq!(finely, 1, "once it rests, and never again");
-    // Where the processor draws it has one sample for each dot from the first on, and so nothing to mend.
-    let mut card = (*it.gpu.info).clone();
-    card.software = true;
-    drawn_by(&card);
-    it.stands(ribbon, 0, "web", "", [500, 148]);
-    let coarsely = it.goes_on(20_000.0).1.canvases;
-    let later = it.ui.next_timer_due();
-    card.software = false;
-    drawn_by(&card);
-    assert_eq!((coarsely, later), (1, None));
+}
+
+/// Without a graphics card, and seen over Remote Desktop, each drawing takes long or has to be sent. While the window is pulled it
+/// keeps the picture that it has, as large as its place is, and is drawn once when that is over.
+#[test]
+fn without_a_card_it_keeps_its_picture_while_it_is_pulled() {
+    for (what, software) in [("no card", true), ("from afar", false)] {
+        let mut it = Alone::new();
+        it.slow(software);
+        it.ui.set_reduced_transparency(!software);
+        it.ui.set_viewport(1000.0, 400.0, 1.0);
+        let ribbon = it.sheet([700, 148], 1.0);
+        assert_eq!(it.goes_on(0.0).1.canvases, 1);
+        let mut now = 16.0;
+        it.goes_on(now);
+        for (n, wide) in (710..=800).step_by(10).chain((640..=790).rev().step_by(10)).enumerate() {
+            now += 16.0;
+            it.sheet([wide, 140 + n as u32], 1.0);
+            assert_eq!(it.goes_on(now).1.canvases, 0, "{what}: drawn at {wide}");
+            let at = it.ui.rect(ribbon).raw();
+            let off = (at.w - wide as f32).abs() + (at.h - 140.0 - n as f32).abs() + at.x.abs() + at.y.abs();
+            assert!(off < 0.1, "{what}: {at:?} at {wide}");
+        }
+        let mut once = 0;
+        while let Some(due) = it.ui.next_timer_due() {
+            assert!(due < now + 2.0 * RESTS, "{what}: it asks and asks");
+            once += it.goes_on(due + 1.0).1.canvases;
+        }
+        assert_eq!(once, 1, "{what}: once it rests, and never again");
+        let size = it.ui.box_size(ribbon);
+        assert_eq!([size.w, size.h], [650.0, 165.0], "{what}: drawn for the size that it has now");
+        assert_eq!(it.goes_on(now + 5_000.0).1.canvases, 0);
+    }
+}
+
+/// A sheet that is opened by the pointer grows by a hair until it is there. The ribbon in it is drawn for the size that it ends at,
+/// once.
+#[test]
+fn a_ribbon_in_a_sheet_that_opens_is_drawn_once() {
+    for software in [true, false] {
+        let mut it = Alone::new();
+        it.slow(software);
+        it.ui.set_viewport(1000.0, 400.0, 1.0);
+        let mut drawn = vec![];
+        for (n, scale) in [0.997, 0.998, 0.9987, 0.9994, 0.9999, 1.0, 1.0].into_iter().enumerate() {
+            it.sheet([733, 148], scale);
+            drawn.push(it.goes_on(n as f64 * 16.0).1.canvases);
+        }
+        while let Some(due) = it.ui.next_timer_due() {
+            drawn.push(it.goes_on(due + 1.0).1.canvases);
+        }
+        assert_eq!(drawn.iter().sum::<u32>(), 1, "without a card {software}: {drawn:?}");
+    }
 }
 
 /// White words, and the grey ones of a second line in a head and on a card.

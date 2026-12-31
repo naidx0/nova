@@ -5885,6 +5885,82 @@ mod tests {
 		assert!(!renderer.pipelines_landed(), "a window redraws for nothing");
 	}
 
+	/// Nova: two windows are open when a paint becomes known. No frame of either waits for it, it is built once, and both hear
+	/// of it. Until then neither asks for frame after frame.
+	#[cfg(native)]
+	#[test]
+	fn a_paint_known_later_is_built_once_beside_the_frames_of_every_window() {
+		const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+		let gpu = Gpu::new().unwrap();
+		if !gpu.device.caps().parallel_pipelines {
+			return;
+		}
+		let mut windows = [(); 2].map(|()| {
+			let renderer = Renderer::new(&gpu);
+			let (wake, woken) = flume::unbounded();
+			renderer.on_pipeline_ready(move || {
+				let _ = wake.send(());
+			});
+			(renderer, woken)
+		});
+		let draw = |renderer: &mut Renderer, scene: &Scene| {
+			let target = renderer.offscreen_target(&gpu.device, [8, 8], TARGET_FORMAT);
+			renderer.draw_frame(
+				&gpu,
+				Placement { size: [8, 8], origin: None, format: TARGET_FORMAT, opaque: Some(true) },
+				scene,
+				&mut NoGlyphs,
+				1.0,
+				Rgba::BLACK,
+				Compose::Present,
+				Encoding::Here,
+			);
+			let drawn = renderer.drawn.take().expect("the frame drew");
+			renderer.submit_frame(&gpu, &target, drawn, None, None);
+			renderer.end_window_frame();
+			gpu.device.read_texture(&target, [3, 3, 1, 1])
+		};
+		let empty = Scene::new(Rgba8::TRANSPARENT);
+		windows.each_mut().map(|it| draw(&mut it.0, &empty));
+
+		// Nothing is built while every thread that could waits at the gate.
+		let pool = stencil_thread::pool(stencil_thread::Qos::User);
+		let (open, gate) = flume::bounded::<()>(0);
+		for _ in 0..pool.current_num_threads() {
+			let gate = gate.clone();
+			pool.spawn(move || {
+				let _ = gate.recv();
+			});
+		}
+		let kind = crate::register_paint_beside(PaintDesc {
+			label:  "known later",
+			wgsl:   "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(1.0); }"
+				.into(),
+			encode: None,
+		});
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let paint = Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO };
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &paint);
+		for (renderer, woken) in &mut windows {
+			assert_eq!(draw(renderer, &scene), [0, 0, 0, 255], "a frame built it");
+			assert!(woken.is_empty() && !renderer.pipelines_landed(), "it asks for frame after frame");
+		}
+		assert!(!crate::paint_ready(kind));
+
+		drop(open);
+		let mut built = Vec::new();
+		for (renderer, woken) in &mut windows {
+			woken.recv_timeout(PATIENCE).unwrap();
+			assert!(crate::paint_ready(kind) && renderer.pipelines_landed());
+			assert_eq!(draw(renderer, &scene), [255; 4]);
+			assert!(!renderer.pipelines_landed(), "a window redraws for nothing");
+			built.push(renderer.sh.pipes.base.paints[kind.slot()].as_ref().unwrap().serial);
+		}
+		assert_eq!(built[0], built[1], "each window built its own");
+		// One that opens later has it from its first frame on.
+		assert_eq!(draw(&mut Renderer::new(&gpu), &scene), [255; 4]);
+	}
+
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_frames_reuse_the_workers_pipelines_at_every_sample_count() {

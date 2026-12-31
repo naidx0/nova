@@ -6005,3 +6005,29 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let done = s.window.nova.desk.done_lately();
     assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
 }
+
+/// In a low window the head on its ribbon is a third of the sheet. The wheel moves the page also there, by ticks and by fingers.
+#[test]
+fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
+    s.press("#settings");
+    s.run(600.0);
+    let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
+    let turns = |s: &mut Screen, dy: f32, precise: bool| {
+        let (x, y) = s.middle(s.one(".set-head"));
+        let (phase, momentum, mods) = Default::default();
+        s.does(stencil_ui::InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
+    };
+    turns(&mut s, 60.0, true);
+    s.frame();
+    assert_eq!(at(&s), 60.0, "by fingers it goes with the hand");
+    // Two ticks before the first has arrived go as far as two.
+    turns(&mut s, 40.0, false);
+    turns(&mut s, 40.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 140.0);
+    turns(&mut s, -9_000.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 0.0);
+}
