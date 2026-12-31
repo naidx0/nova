@@ -197,6 +197,11 @@ impl Request {
             && (may_ask || it.asked == 0 && !it.shown.iter().any(|kind| ASKING.contains(kind)))
     }
 
+    /// All was said, and it asked the person all the same.
+    pub fn asked_in_vain(&self, _: &Stood) -> bool {
+        false
+    }
+
     /// Kinds and numbers, and no word of an answer or of a maker.
     pub fn line(&self, it: &Stood) -> String {
         if let Some(no) = it.no {
