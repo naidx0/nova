@@ -144,10 +144,13 @@ impl Afar {
     /// Gives all that is asked for, until nothing is. How many that were, and at most how many at once.
     fn gives_all(&mut self) -> (usize, usize) {
         let (mut many, mut most, mut quiet) = (0, 0, 0);
+        let began = std::time::Instant::now();
         while quiet < 40 {
+            assert!(began.elapsed().as_secs() < 60, "{many} were given, and it asks on");
             let asked = far::asked(&self.s.window.nova);
             (many, most) = (many + asked.len(), most.max(asked.len()));
-            quiet = if asked.is_empty() { quiet + 1 } else { 0 };
+            // What was given is made small beside the window, and on a full computer that takes longer than all these pictures.
+            quiet = if asked.is_empty() && !sees::makes_small(&self.s.window.nova) { quiet + 1 } else { 0 };
             for (id, _) in asked {
                 let it = png(480, 300);
                 self.gives(id, 0, it.len() as u64, &it);
