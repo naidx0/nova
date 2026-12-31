@@ -2107,6 +2107,7 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(all.of, [(shop, 2), (ids[0], 6)]);
     let days: Vec<_> = all.days.iter().map(|it| (it.folder.as_deref(), it.day, it.times)).collect();
     assert_eq!(days, [(None, today - 27, 1), (None, today - 1, 1), (None, today, 4), (Some("/shop"), today, 2)]);
+    assert_eq!(all.agents, [("a".to_owned(), 7), ("b".to_owned(), 1)], "and which agents had it");
     // A folder's sentence leaves no row behind, and so no numbers either.
     let id = MemoryId::new();
     store
