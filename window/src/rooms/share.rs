@@ -127,6 +127,17 @@ pub fn share_front(nova: &mut Nova) {
     if is_in(nova, view, room) {
         return nova.tell(format!("Shared with {who} already."));
     }
+    asks(nova, view, room, what);
+}
+
+/// From the sign in the head of a pane, whose words are seen only under the pointer.
+pub fn share_beside(nova: &mut Nova, view: View) {
+    if let Some((room, what)) = beside(nova, view) {
+        asks(nova, view, room, what);
+    }
+}
+
+fn asks(nova: &mut Nova, view: View, room: ThingId, what: Share) {
     let name = crate::panes::called(nova, view).into_owned();
     gives::asks(nova, room, name, move |n| {
         if !mine(n, room) || share_of(n, view, room).is_none() {
@@ -136,7 +147,7 @@ pub fn share_front(nova: &mut Nova) {
         n.act(|d| d.put_in(room, what.clone()));
         n.tell(format!("Shared with {who}."));
     });
-    // Who came by the key answers by it, also out of a terminal, which would keep Enter and Escape.
+    // One answers by the keys, also out of a terminal, which would keep Enter and Escape.
     nova.later(|doc, _| {
         if let Some(yes) = doc.get_element_by_id("gives-yes") {
             doc.focus(yes);

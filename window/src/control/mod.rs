@@ -12,6 +12,11 @@ pub mod beside;
 #[cfg(test)]
 mod beside_tests;
 pub mod came;
+pub mod cards;
+#[cfg(test)]
+mod cards_tests;
+#[cfg(test)]
+mod carries_tests;
 pub mod connect;
 pub mod connected;
 pub mod goes;
@@ -86,6 +91,8 @@ pub enum List {
     Inbox,
     /// What stands beside its talk.
     Nova,
+    /// What is not set up yet.
+    SetUp,
     General,
     Connected,
     Keys,
@@ -95,6 +102,7 @@ pub enum List {
 
 /// Each with its name for the code, and for the person.
 const SETTINGS: &[(List, &str, &str)] = &[
+    (List::SetUp, "set-up", "Set up"),
     (List::General, "general", "General"),
     (List::Connected, "connected", "Connections"),
     (List::Keys, "keys", "Keys"),
@@ -257,6 +265,8 @@ pub struct Page {
     own: own::Own,
     library: library::Library,
     connected: Connected,
+    /// The settings open at what is not set up.
+    begins_new: bool,
     /// The server whose tools are named.
     tools: Option<ServerId>,
     plugs: connect::Plugs,
@@ -288,7 +298,7 @@ impl Page {
         if d.over() != Over::Settings {
             self.show(Self::rests(d));
         } else if matches!(self.list, List::Inbox | List::Nova) {
-            self.show(List::General);
+            self.show(if self.begins_new { List::SetUp } else { List::General });
         }
         self.hides(d, clock);
         let Self { through, begun, .. } = self;
@@ -433,8 +443,8 @@ impl Page {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
-        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
-        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
+        let Self { list, through, gone, count, connected, drops, begun, begins_new, .. } = std::mem::take(self);
+        let kept = Self { list, through, gone, count, connected, drops, begun, begins_new, ..Self::default() };
         *self = Self { plugs, skills, own, left: true, ..kept };
     }
 
@@ -1245,7 +1255,8 @@ pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
 /// The gear and the plug in the foot: the settings come, or their connections, and with the same press again they go.
 pub fn come(nova: &mut Nova, plug: bool) {
     let there = nova.desk.over() == Over::Settings && connected::in_front(nova) == plug;
-    if there { nova.shut() } else { open(nova, if plug { List::Connected } else { List::General }) }
+    let first = if cards::first(nova) { List::SetUp } else { List::General };
+    if there { nova.shut() } else { open(nova, if plug { List::Connected } else { first }) }
 }
 
 /// Memory or Library, when one of them is in front.
@@ -1283,6 +1294,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         change(nova, |_, _| ());
     }
     let rights = crate::over::rights::turn(nova, nova.desk.over() == Over::Settings && list == List::Mac);
+    let cards = cards::turn(nova);
+    nova.see::<Mine>().0.borrow_mut().begins_new = cards::first(nova);
     if (reach::sees_does(nova) && nova.desk.at_library()
         || only == Some(Only::Library) && nova.desk.front() == View::Control)
     {
@@ -1329,6 +1342,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let gone = nova.see::<Mine>().0.borrow().gone.iter().filter(|it| it.what.is_drop()).map(|it| it.until).min();
     next.into_iter()
         .chain(rights)
+        .chain(cards)
         .chain(came)
         .chain(gone.map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0))
         .reduce(f64::min)
@@ -1497,6 +1511,7 @@ impl Area for Control {
             && !news.own::<crate::over::Asks>()
             && !news.own::<crate::first::round::Round>()
             && !news.own::<crate::over::rights::Page>()
+            && !(self.is == Is::Settings && (news.own::<cards::Cards>() || crate::first::changed(news)))
         {
             return;
         }
@@ -1609,17 +1624,19 @@ impl Area for Control {
 fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let (now, _, name) = SETTINGS.iter().copied().find(|it| it.0 == page.list).unwrap_or(SETTINGS[0]);
     let comes = settings_in(doc, at).is_none();
+    let left = cards::steps(nova).open();
     let checking = now == List::Connected && nova_desk::connected::checking(&nova.desk);
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
                 for (list, key, name) in SETTINGS.iter().copied(), key = key {
                     <button id={format!("list-{key}")} class="row set-list" class:on={now == list} role="tab"
-                        aria-selected={(now == list).to_string()} on:click={press(move |n| open(n, list))}>{name}</button>
+                        aria-selected={(now == list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
+                        if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
                 }
             </div>
             <div class="set-page">
-                <div class="set-head"><h2>{name}</h2>
+                <div class="set-head"><h2>{if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
                     if now == List::Connected {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>
@@ -1634,6 +1651,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                             List::Connected => connected::draw(doc, at, nova, page),
                             List::Keys => settings::keys(doc, at, nova),
                             List::Mac => crate::over::rights::draw(doc, at, nova),
+                            List::SetUp => cards::draw(doc, at, nova),
                             _ => settings::general(doc, at, nova, page),
                         }}</div>
                     </div>

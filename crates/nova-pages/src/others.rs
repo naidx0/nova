@@ -143,15 +143,17 @@ impl Other {
         all
     }
 
-    /// And whether something of it could not be read now. Reads for a while, so never where the window draws.
+    /// And whether something of it could not be read now. Whoever has nothing there has lost nothing. Reads for a while, so
+    /// never where the window draws.
     pub fn brings(&self) -> Result<(Vec<Page>, bool), String> {
-        let (mut all, mut missed) = (vec![], false);
+        let denied = std::fs::read_dir(&self.folder).is_err_and(|why| why.kind() != std::io::ErrorKind::NotFound);
+        let (mut all, mut missed) = (vec![], denied);
         for profile in self.profiles() {
             let marked = profile.join(FILES[0]);
             match reads(&marked).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
                 Some(it) => marks(&it, &mut all),
                 // Who never marked anything has no such file.
-                None => missed |= marked.exists(),
+                None => missed |= marked.try_exists().unwrap_or(true),
             }
             let (its, whole) = used(&profile.join(FILES[1]));
             all.extend(its);
@@ -163,7 +165,7 @@ impl Other {
             pins(&it, &mut all);
         }
         let all = once(all);
-        if all.is_empty() {
+        if all.is_empty() && missed {
             Err(format!("Nova could not read any bookmarks of {}.", self.name))
         } else {
             Ok((all, missed))

@@ -678,6 +678,7 @@ pub fn runs(s: &mut Screen, talk: ThingId, all: &[(&str, u16, Option<&str>)]) ->
             since: crate::nova::now() - 180_000 + n as i64,
             state: JobState::Runs,
             settled: false,
+            idle: None,
         })
         .collect();
     let ids = jobs.iter().map(|it| it.id).collect();
@@ -804,6 +805,7 @@ fn a_press_on_a_terminal_counts_also_when_it_turns_out_what_runs_there_meanwhile
         since: crate::nova::now(),
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![job])));
     s.frame();
@@ -838,6 +840,7 @@ fn what_begins_while_one_points_comes_last_whatever_it_runs_in() {
         since: crate::nova::now() + n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     let server = job(1, "npm run dev", Some(5173), Some(id));
     let command = job(2, "cargo watch -x test", None, None);
@@ -893,6 +896,7 @@ fn a_terminal_keeps_its_place_under_the_hand_when_it_turns_out_what_runs_there()
         since: crate::nova::now(),
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server])));
     s.run(100.0);
@@ -1123,4 +1127,49 @@ fn to_be_in_no_project_is_nothing_that_the_box_says() {
     s.types("make it blue");
     assert_eq!(its(&s), (0, 1), "only the quiet sign");
     assert!(!s.says(".ways").is_empty() && !s.says(".ways").contains("No project"), "{}", s.says(".ways"));
+}
+
+const IDEAS: [&str; 4] = [
+    "Find out where to see the northern lights",
+    "Make a page with a tea timer",
+    "Plan three dinners and the shopping list",
+    "Say what lies in Downloads",
+];
+
+/// Who is new here has an empty box and no idea what to write into it. The words that stand there are the words that go, also
+/// where they could be meant for a search in the web, and with the first work the lines are gone.
+#[test]
+fn four_ideas_stand_under_the_box_until_a_first_work_was_begun() {
+    for (n, words) in IDEAS.into_iter().enumerate() {
+        let mut s = Screen::new();
+        s.until("who answers", |s| !s.all(".now-ready").is_empty());
+        assert_eq!(s.each(".idea"), IDEAS);
+        s.press(&format!("#idea-{n}"));
+        s.until("it goes", |s| !s.all(".said").is_empty());
+        // Until its agent took it, "Reads it after this step" stands under it.
+        assert!(s.says(".said").starts_with(words), "{}", s.says(".said"));
+        s.until("it is heard", |s| s.log().contains(words));
+        assert_eq!(s.log().matches(words).count(), 1, "once");
+        fresh(&mut s);
+        assert!(s.all(".idea").is_empty(), "one knows now how it goes");
+    }
+}
+
+/// They stand under an empty box alone: not beside a talk, not where an address is typed, not while one writes.
+#[test]
+fn the_ideas_give_way_for_what_one_types_and_are_reached_with_the_keys() {
+    let mut s = Screen::new();
+    s.until("who answers", |s| s.all(".idea").len() == 4);
+    let thing = s.window.nova.here().unwrap();
+    s.types("Hello");
+    assert!(s.all(".idea").is_empty(), "{}", s.text());
+    s.window.nova.act(|d| d.typed(thing, ""));
+    s.run(200.0);
+    assert_eq!(s.all(".idea").len(), 4);
+    s.key(Key::Down, PLAIN);
+    s.run(100.0);
+    assert_eq!(s.window.ui.focused(), Some(s.all(".idea")[0]));
+    s.key(Key::Down, PLAIN);
+    s.key(Key::Enter, PLAIN);
+    s.until("the second goes", |s| s.says(".said").starts_with(IDEAS[1]));
 }

@@ -2075,11 +2075,8 @@ fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
-                    <span class="sign">match step.state {
-                        StepState::Done => <i:check/>,
-                        StepState::Now => <i:arrow-right/>,
-                        StepState::Todo => <i></i>,
-                    }</span>
+                    // While it works this list stands over the box, with the Comb at its step. Here nobody is at one.
+                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
                     <span>{&step.text}</span>
                 </p>
             }
