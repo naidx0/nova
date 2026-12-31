@@ -93,6 +93,8 @@ Those who help a session have one flat list beside its talk, without a head or g
 
 Behind a sign in a menu, in Connections and at the head of a group in Settings lies a small box of 28, with corners of 8 and the sign of 16 in white (`signs::boxed`). Its colour goes over into a darker one and says what kind of thing it is, the same everywhere: blue for the web and services, teal for files, amber for passwords and sign-ins, slate for computers, coral for agents, violet for memory, pink for looks, green for letters and messages. The kind decides and never the row, so a list of one kind has one colour. What is somebody else's stands on a quiet grey box with its own sign. The list of sessions has no boxes.
 
+"Set up this computer" is one sheet that stays open while things come. Each line says at its end what it has, what it brings or what came. The first press on a browser counts, the second brings, and there is no question in between. The sheet stays on its side while it grows, so nothing moves under the pointer, and what has no room rolls.
+
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
 
 ## Pages in an answer

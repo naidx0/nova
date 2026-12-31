@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use nova_desk::Strip;
 use stencil_ui::{InputEvent, Key, Modifiers};
 
+use super::look_tests::Film;
 use super::tests::page;
 use super::{brings, seen, set_up, signed, web};
 use crate::tests::Screen;
@@ -424,23 +425,83 @@ fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
     s.until("pair while importing", |s| !s.all("#join-link").is_empty());
 }
 
-/// `NOVA_PICTURES=<folder>`, run with `--ignored`. The two signs are made up: a square of one colour.
-#[test]
-#[ignore = "takes pictures"]
-fn pictures_of_setting_up_this_computer() {
+/// Somebody with much in two browsers. Their signs are made up: a square of one colour.
+fn with_much() -> (Screen, PathBuf) {
     let many = |what: &str, n: usize| (0..n).map(|n| format!("https://{what}{n}.example/")).collect::<Vec<_>>();
     let (marked, used, more) = (many("mark", 214), many("site", 90), many("work", 31));
     fn all(of: &[String]) -> Vec<&str> {
         of.iter().map(String::as_str).collect()
     }
+    begins(|home| {
+        browser(home, "Chrome", &["Default"], &all(&marked), &all(&used));
+        browser(home, "Edge", &["Default"], &all(&marked[..12]), &all(&more));
+        std::fs::write(home.join("programs/Chrome"), [201, 128, 60, 255].repeat(48 * 48)).unwrap();
+        std::fs::write(home.join("programs/Edge"), [63, 143, 158, 255].repeat(48 * 48)).unwrap();
+    })
+}
+
+/// What Chrome saves, where one downloads.
+fn saves_187(home: &Path) {
+    let words: String = (0..187).map(|n| format!("s,https://site{n}.example/,ada,word-{n},\n")).collect();
+    std::fs::write(home.join("Downloads/Chrome Passwords.csv"), format!("{HEAD}{words}")).unwrap();
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the whole way in one film.
+#[test]
+#[ignore = "a film"]
+fn film_of_setting_up_this_computer() {
+    for (look, size) in [("night", (1440, 900)), ("night", (480, 800)), ("black", (1440, 900)), ("black", (480, 800))] {
+        let (s, home) = with_much();
+        let mut film = Film::of(&format!("set-up-film-{look}-{}", size.0), s, look, size);
+        // It works beside the window for a moment, and then the film goes on.
+        fn waits(film: &mut Film, so: impl Fn(&Screen) -> bool) {
+            for _ in 0..200 {
+                if so(&film.s) {
+                    return;
+                }
+                film.rolls(50.0);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("never: {}", film.s.text());
+        }
+        fn taps(film: &mut Film, what: &str) {
+            let it = film.s.one(what);
+            film.taps(it);
+        }
+        film.rolls(700.0);
+        taps(&mut film, "#bring-first");
+        waits(&mut film, |s| s.all(".boxed.theirs .site-mark").len() == 2);
+        film.rolls(1100.0);
+        taps(&mut film, "#set-all");
+        waits(&mut film, |s| s.says("#set-all").contains("Bring over"));
+        film.rolls(1300.0);
+        taps(&mut film, "#set-all");
+        waits(&mut film, |s| s.all(".set-tick").len() == 3);
+        film.rolls(1300.0);
+        taps(&mut film, "#set-passwords");
+        waits(&mut film, |s| !s.all("#set-passwords-part").is_empty());
+        film.rolls(2000.0);
+        saves_187(&home);
+        waits(&mut film, |s| !s.all("#set-bring").is_empty());
+        film.rolls(1100.0);
+        taps(&mut film, "#set-bring");
+        waits(&mut film, |s| !s.all("#set-throw").is_empty());
+        film.rolls(1500.0);
+        taps(&mut film, "#set-throw");
+        film.rolls(1200.0);
+        film.s.key(Key::Escape, PLAIN);
+        film.rolls(1000.0);
+        film.is_whole();
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_setting_up_this_computer() {
     for frame in ["night", "black"] {
         for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
-            let (mut s, home) = begins(|home| {
-                browser(home, "Chrome", &["Default"], &all(&marked), &all(&used));
-                browser(home, "Edge", &["Default"], &all(&marked[..12]), &all(&more));
-                std::fs::write(home.join("programs/Chrome"), [201, 128, 60, 255].repeat(48 * 48)).unwrap();
-                std::fs::write(home.join("programs/Edge"), [63, 143, 158, 255].repeat(48 * 48)).unwrap();
-            });
+            let (mut s, home) = with_much();
             s.window.ui.set_viewport(wide, high, 2.0);
             s.window.nova.act(|d| _ = d.set("frame", frame));
             s.run(600.0);
@@ -459,8 +520,7 @@ fn pictures_of_setting_up_this_computer() {
             shot(&mut s, "3-came");
             asked(&mut s);
             shot(&mut s, "4-passwords");
-            let words: String = (0..187).map(|n| format!("s,https://site{n}.example/,ada,word-{n},\n")).collect();
-            std::fs::write(home.join("Downloads/Chrome Passwords.csv"), format!("{HEAD}{words}")).unwrap();
+            saves_187(&home);
             s.until("Nova saw it", |s| !s.all("#set-bring").is_empty());
             shot(&mut s, "5-seen");
             s.press("#set-bring");
