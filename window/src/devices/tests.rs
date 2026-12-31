@@ -139,7 +139,7 @@ fn runs(
     });
 }
 
-fn connected(s: &mut Screen) {
+pub fn connected(s: &mut Screen) {
     if s.all("#join").is_empty() {
         s.press("#settings");
         s.press("#list-connected");
