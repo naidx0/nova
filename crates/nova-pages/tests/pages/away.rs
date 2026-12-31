@@ -141,6 +141,29 @@ fn the_three_used_last_are_three_of_all_windows() {
     assert!(!w.pages.is_away(last) && there.iter().all(|it| !other.pages.is_away(*it)));
 }
 
+/// The site knows them by what it keeps, and that is the profile's and not the page's. Nova may end while a page goes.
+#[cfg_attr(windows, test)]
+fn nobody_signs_in_again_also_not_when_nova_ends_in_the_middle() {
+    let (data, w) = crate::world();
+    begins(&w);
+    let page = left(&w, "/single", "");
+    let ask = r#"return read("css=#who")"#;
+    let who = w.does(page, ask);
+    assert!(who.contains("sid=ada"), "{who}");
+    w.pages.give_back(page);
+    three(&w);
+    goes(&w, page, "the one they signed in to");
+    assert_eq!(w.does(page, ask), who, "when they come back");
+    w.pages.give_back(page);
+    three(&w);
+    goes(&w, page, "the same one, again");
+    drop(w);
+    let next = World::new(data.path());
+    // The next one has another site of ours, at another port, and a cookie asks for no port.
+    let page = next.open_as(Profile::Mine, "/home");
+    assert_eq!(next.does(page, ask), who, "after the restart");
+}
+
 /// What stands in the window is in sight, however long nobody touches it. Two pages can stand there.
 #[cfg(windows)]
 #[test]
@@ -169,5 +192,9 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
     ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
+    (
+        "nobody_signs_in_again_also_not_when_nova_ends_in_the_middle",
+        nobody_signs_in_again_also_not_when_nova_ends_in_the_middle,
+    ),
     ("the_three_used_last_are_three_of_all_windows", the_three_used_last_are_three_of_all_windows),
 ];
