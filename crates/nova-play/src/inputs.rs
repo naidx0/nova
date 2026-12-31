@@ -201,6 +201,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         AccountNew => desk.do_account(home, DoAccount::New { agent: "pretend".into(), account: "2".into() }),
         AccountName => desk.do_account(home, DoAccount::Name { agent: "pretend".into(), account: String::new(), name }),
         AccountUse => desk.do_account(home, DoAccount::Use { agent: "pretend".into(), account: "2".into() }),
+        AccountThen => desk.do_account(home, DoAccount::Then { agent: "pretend".into(), to: None }),
         AccountRemove => {
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);

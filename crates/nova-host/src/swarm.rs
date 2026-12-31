@@ -226,7 +226,7 @@ fn next_of(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
 }
 
 /// The message that one waits with: the first in the order of the person. Nothing: it is none, or it waits for nothing.
-fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
+pub(crate) fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
     let first = |item: Item| match item.body {
         Body::Said(said) => said.pick.map(|pick| (item.id, pick)),
         _ => None,
@@ -340,6 +340,11 @@ impl Swarm {
         }
     }
 
+    /// What waits for a plan is for another one than a moment ago.
+    pub fn looks(&self) {
+        self.moves.notify_one();
+    }
+
     /// Who worked for it broke. When it goes on it asks again.
     pub fn broke(&self, thing: ThingId) {
         let mut all = self.all();
@@ -418,6 +423,11 @@ impl Swarm {
 }
 
 impl Host {
+    /// The person chose who goes on each time this plan is used up, and that one has something left: it is for that one now.
+    pub fn goes_on_alone(&self, w: &mut Write, thing: ThingId, plans: &[Used]) -> Result<bool> {
+        turn::goes_on_alone(w, thing, |pick| self.swarm.full(pick, plans).is_some(), |agent| self.label_of(agent))
+    }
+
     /// Whether a helper without a program may begin with this message now. If not it stands in line, and hears of it.
     pub fn takes_place(self: &Arc<Self>, thing: ThingId, item: ItemId, pick: &Pick) -> bool {
         loops::held(self, "places", || {
@@ -526,6 +536,10 @@ impl Host {
                 };
                 if next.is_some() {
                     w.change_thing(thing, |it| shows(it, until))?;
+                    if until.is_some() && self.goes_on_alone(w, thing, plans)? {
+                        self.swarm.all().own.remove(&thing);
+                        goes.push((thing, Order::Look));
+                    }
                     goes.extend(until.is_none().then_some((thing, Order::Look)));
                 }
             }
@@ -582,6 +596,7 @@ impl Host {
         let kept = self.change(|w| {
             // Whoever waits for its plan is passed by, so it is before nobody.
             let mut before = 0;
+            let mut alone = vec![];
             for (item, thing, until) in waits {
                 let is = w.thing(thing)?.filter(Thing::busy);
                 // Somebody stopped it, or took its message back.
@@ -598,6 +613,10 @@ impl Host {
                     it.lacks = until.is_none().then_some(lacks);
                     it.line = until.map_or_else(|| words::waits_for(lacks, before), |_| words::WAITS_LIMIT.into());
                 })?;
+                if until.is_some() && self.goes_on_alone(w, thing, &plans)? {
+                    self.swarm.all().line.remove(&item);
+                    alone.push(thing);
+                }
                 before += usize::from(until.is_none());
             }
             for thing in &given {
@@ -607,7 +626,7 @@ impl Host {
                     }
                 })?;
             }
-            Ok(((), given.iter().map(|thing| (*thing, Order::Look)).collect()))
+            Ok(((), given.iter().chain(&alone).map(|thing| (*thing, Order::Look)).collect()))
         });
         if kept.is_err() {
             return vec![];

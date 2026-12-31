@@ -961,6 +961,9 @@ pub struct AgentInfo {
     /// All else here is of the one that is in use. Nothing: it can have only one sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::Accounts>,
+    /// Who goes on by itself each time its plan is used up, as the person chose it. Nothing: nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Pick>,
     /// Since when it has the version that it has, where Nova saw it change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renewed: Option<Ms>,

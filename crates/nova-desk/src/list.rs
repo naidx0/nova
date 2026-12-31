@@ -306,13 +306,12 @@ impl Desk {
                 .any(|it| it.percent >= 100 && it.model.is_empty() != model)
         };
         let agent = self.pick_of(thing.id).map(|it| it.agent).unwrap_or_default();
-        let uses = |agent: &str| self.host_of(thing.id.0).map_or(agent.to_owned(), |h| self.in_use(h, agent));
-        let now = uses(&agent);
+        let now = self.host_of(thing.id.0).map_or(agent.clone(), |h| self.in_use(h, &agent));
         limit.until.is_some_and(|until| until <= self.now)
             || full(&now, true) && !full(&now, false)
             // The person has another account in use since.
             || thing.account.as_ref().is_some_and(|it| *it != now) && !full(&now, false)
-            || self.agents_for(thing.id).iter().any(|it| it.name != agent && it.signed_in == Some(true) && !full(&uses(&it.name), false))
+            || !self.others_at(thing.id).is_empty()
     }
 
     /// Why nothing comes from there.
