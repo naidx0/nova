@@ -104,6 +104,8 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         "letter"
     } else if all(Came::Message) {
         "message"
+    } else if all(Came::Meeting) {
+        "meeting"
     } else {
         ""
     }

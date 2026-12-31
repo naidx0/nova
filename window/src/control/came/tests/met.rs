@@ -124,3 +124,44 @@ fn pictures_of_a_meeting() {
     s.until("its words", |s| s.all(".mail-open .mail-word").len() == 3);
     both_looks(&mut s, "meeting-broke", &sizes[..1]);
 }
+
+/// A meeting ends while one reads the Inbox, and is pulled onto a session that knows then what it is about:
+/// `NOVA_PICTURES=<folder>`, and `ffmpeg -framerate 60 -i meeting-film-%04d.png -pix_fmt yuv420p meeting-film.mp4`.
+#[test]
+#[ignore = "a film"]
+fn film_of_a_meeting_that_ends() {
+    let Some(mut film) = pulled::Film::new("meeting-film-", (1440.0, 900.0), 2) else { return };
+    let mut s = beside_a_session();
+    fs::create_dir_all(s.folder().join("notes")).unwrap();
+    is_written(&mut s, "Too short.txt", "");
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    s.until("the place", |s| s.window.nova.desk.came().feed("meetings").is_some());
+    film.begins(&mut s, "A meeting ends");
+    film.runs(&mut s, 60);
+    fs::write(s.folder().join("notes/The_harvest.vtt"), HARVEST).unwrap();
+    for _ in 0..2_000 {
+        film.runs(&mut s, 1);
+        if s.all(".mail-one").len() == 4 {
+            break;
+        }
+    }
+    film.runs(&mut s, 120);
+    let row = row_of(&s, "The harvest");
+    film.takes(&mut s, row);
+    let line = s.one(".session .what");
+    let to = middle(&mut s, line);
+    film.moves(&mut s, to, 70);
+    film.runs(&mut s, 60);
+    film.lets_go(&mut s, 80);
+    s.press_with(line, PointerButton::Primary);
+    film.runs(&mut s, 90);
+    assert_eq!(s.says(".chip-letter"), "The harvest");
+    for letter in "say We need forty boxes and two more hands.".chars() {
+        s.types(&letter.to_string());
+        film.runs(&mut s, 4);
+    }
+    film.runs(&mut s, 30);
+    plain(&mut s, Key::Enter);
+    film.runs(&mut s, 160);
+    assert!(s.log().contains(nova_model::FROM_INBOX));
+}

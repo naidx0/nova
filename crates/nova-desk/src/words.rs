@@ -1,6 +1,7 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
 use crate::{Shape, Sign, chat::Helper, row::End};
+use nova_model::brain::Met;
 use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
@@ -1221,6 +1222,36 @@ pub fn counts(ms: Ms) -> String {
         s @ 60..3_600 => format!("{} min", s / 60),
         s if s % 3_600 < 60 => format!("{} h", s / 3_600),
         s => format!("{} h {} min", s / 3_600, s / 60 % 60),
+    }
+}
+
+/// Who met, for the narrow place in a line, and of all of them for a sentence.
+pub fn met_short(who: &[String]) -> Option<String> {
+    Some(match who {
+        [] => return None,
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, rest @ ..] => format!("{one} and {} more", rest.len()),
+    })
+}
+
+/// So many names a sentence has.
+const NAMES: usize = 8;
+
+pub fn met(who: &[String]) -> String {
+    let mut all: Vec<_> = who.iter().take(NAMES).cloned().collect();
+    if who.len() > NAMES {
+        all.push(format!("{} more", who.len() - NAMES));
+    }
+    and(all)
+}
+
+/// How long a meeting took, or how far it came. Nothing: nobody wrote that down.
+pub fn took_a_meeting(it: &Met) -> Option<String> {
+    match (it.broke, it.long.and_then(took)) {
+        (false, long) => long,
+        (true, None) => Some("Broke off".into()),
+        (true, Some(long)) => Some(format!("Broke off after {long}")),
     }
 }
 

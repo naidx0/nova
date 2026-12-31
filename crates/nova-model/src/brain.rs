@@ -123,6 +123,9 @@ pub struct Talk {
     pub met: Option<Box<Met>>,
 }
 
+/// The place of what was said in meetings.
+pub const MEETINGS: &str = "meetings";
+
 /// What one knows of a meeting beside its words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
