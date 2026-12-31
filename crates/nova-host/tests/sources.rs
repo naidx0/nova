@@ -184,29 +184,13 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let mut p = Place::of(agent).await;
     let talk = p.says("What does the ferry cost?").await;
     let [first, copy, other, gone, closed] = site();
-    let heard = p.reads(&talk, &first, FERRY).await;
-    assert!(heard.contains("source s1, of 2026-05-14"), "{agent}: {heard}");
-    assert!(heard.contains("[s1 vs s"), "how to write it is said with the first one: {heard}");
-    let heard = p.reads(&talk, &copy, FERRY).await;
-    assert!(heard.contains("same text as source s1") && !heard.contains(" vs "), "{agent}: {heard}");
-    let heard = p.reads(&talk, &other, OTHER).await;
-    assert!(heard.contains("source s3, of 2026-09-02"), "a price is another: {heard}");
-    let heard = p.reads(&talk, &gone, GONE).await;
-    assert!(heard.contains("s4 is no source. Not there (404)"), "{agent}: {heard}");
-    let heard = p.reads(&talk, &closed, "Sign in to go on").await;
-    assert!(heard.contains("s5 is no source. Needs a sign-in"), "{agent}: {heard}");
-
-    let all = p.does(&talk, json!({"read": {"what": "sources"}})).await;
-    for it in [
-        "s1 2026-05-14",
-        "s2 same text as s1",
-        "s3 2026-09-02",
-        "s4 no source, Not there (404)",
-        "s5 no source, Needs a sign-in",
-    ] {
-        assert!(all.contains(it), "{it} in {all}");
+    // What is written down costs the agent no word: it hears the page, and nothing about it.
+    for (seen, text) in [(&first, FERRY), (&copy, FERRY), (&other, OTHER), (&gone, GONE), (&closed, "Sign in to go on")]
+    {
+        let heard = p.reads(&talk, seen, text).await;
+        assert!(heard.contains(text), "{agent}: {heard}");
+        assert!(!heard.contains("source") && !heard.contains("[s"), "{agent}: {heard}");
     }
-    assert!(!all.contains("only-for-this-boat"), "{all}");
 
     let words = "It runs every 20 minutes [s2]. One site says 4 euros, the other one 6 [s1 vs s3]. An old page is gone [s4], and a mark is made up [s9].";
     let read = p.answers(&talk, words).await.unwrap_or_else(|| panic!("{agent}: nothing was written down"));
@@ -228,12 +212,8 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let names = names.into_iter().chain(steps).collect::<Vec<_>>();
     assert!(names.iter().any(|it| it == "town.example/old/ferry"), "{names:?}");
     assert!(!names.iter().any(|it| it.contains("only-for-this-boat")), "{agent}: {names:?}");
-    // The step says it too, and not that all went well.
-    let no = p.w.all(talk.thing).filter_map(|it| match &it.body {
-        Body::Did(it) => it.no.clone(),
-        _ => None,
-    });
-    assert_eq!(no.collect::<Vec<_>>(), ["Not there", "Needs a sign-in"], "{agent}");
+    // Nor does a person see any of it, not even at the step.
+    assert!(p.w.all(talk.thing).all(|it| !matches!(&it.body, Body::Did(it) if it.no.is_some())), "{agent}");
 
     p.w.close().await;
     drop(p.host.take());

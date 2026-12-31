@@ -4118,7 +4118,6 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
         model: Some("Sonnet 5.6".into()),
         newest: true,
         folded: false,
-        pages: None,
         end: Some(Close { is: End::Done, says: "Done in 42 s".into(), tests: String::new() }),
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
@@ -5285,9 +5284,9 @@ fn one_that_has_not_begun_says_on_its_page_what_the_list_says() {
     assert_eq!(w.app.desk.at_work(t).map(|it| it.1).as_deref(), Some(busy));
 }
 
-/// In Nova the list says it. In another program one hears only of work that one had a reason to go away from.
+/// One hears in another program only of work that one had a reason to go away from.
 #[test]
-fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
+fn what_is_done_comes_over_another_program_only_when_it_took_long() {
     use nova_desk::notice::About;
     let mut w = World::new(1);
     w.app.die();
@@ -5298,13 +5297,13 @@ fn what_is_done_reaches_only_who_is_away_and_only_when_it_took_long() {
             it.times.last = vec![times::Stretch { from: 1_000, until: Some(1_000 + took), waits: false }];
         });
         w.rest();
-        [false, true].map(|away| w.app.desk.comes_over(About::Done(t), away))
+        w.app.desk.comes_over(About::Done(t))
     };
-    assert_eq!(reaches(&mut w, 20_000), [false, false]);
-    assert_eq!(reaches(&mut w, 90_000), [false, true]);
-    assert_eq!([false, true].map(|away| w.app.desk.comes_over(About::Need(Need::Asks(t)), away)), [true, true]);
+    assert!(!reaches(&mut w, 20_000));
+    assert!(reaches(&mut w, 90_000));
+    assert!(w.app.desk.comes_over(About::Need(Need::Asks(t))));
     w.app.desk.call_for_all_or_not();
-    assert_eq!(reaches(&mut w, 20_000), [true, true]);
+    assert!(reaches(&mut w, 20_000));
 }
 
 /// Most programs read it only when their command has ended. So the line names that one, once it is clear that it does not
@@ -8122,6 +8121,34 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
 }
 
+/// Each kind asks where the person is, once, and says whether that is in Nova.
+#[test]
+fn whatever_calls_asks_first_where_the_person_is() {
+    let mut w = World::new(2);
+    let both = [w.thread(1, "The letter"), w.thread(0, "The till")];
+    w.app = App::here(2, 0);
+    w.rest();
+    assert_eq!((w.app.desk.came_unasked(), w.app.desk.asks_who_tells(0, true)), (false, None), "nothing came");
+    for (t, on) in both.into_iter().zip([1, 0]) {
+        w.all[on].change(t, |it| it.mark = Mark::Asks);
+        w.rest();
+        let of = nova_desk::notice::About::Need(nova_desk::Need::Asks(t));
+        let it = w.app.desk.tells().into_iter().find(|it| it.0 == of).unwrap();
+        assert_eq!((w.app.desk.tells_here(it), w.app.desk.came_unasked()), (None, true));
+        w.app.desk.take();
+        w.app.desk.asks_who_tells(7, true);
+        let asked = |out: &Out| match out {
+            Out::Say {
+                up: Up::Get { get: Get::Inbox(nova_model::brain::AskBrain::Tells { idle, front, .. }), .. },
+                ..
+            } => Some((*idle, *front)),
+            _ => None,
+        };
+        assert_eq!(w.app.desk.take().iter().filter_map(asked).collect::<Vec<_>>(), [(7, true)]);
+        assert!(!w.app.desk.came_unasked());
+    }
+}
+
 /// Who only reads in a room of somebody else sends nothing, so nothing of theirs waits.
 #[test]
 fn who_only_reads_in_a_room_is_not_told_that_something_waits() {
@@ -8804,7 +8831,11 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
+    assert!(
+        matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."),
+        "{:?}",
+        w.rows(t)
+    );
     assert_eq!(w.app.desk.due(), None);
 }
 
@@ -13485,6 +13516,37 @@ fn one_that_waits_for_its_helpers_or_is_out_of_reach_does_not_stand_still() {
     );
     w.away(1);
     assert_eq!(still(&w), [true, false, true, false]);
+}
+
+/// It goes by itself once its plan is open, which can take days. Nothing of it is stuck, and it does not go on either.
+#[test]
+fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
+    const HOUR: Ms = 3_600_000;
+    use nova_model::AtLimit;
+    let mut w = World::new(1);
+    let [waits, works] = ["waits", "works"].map(|name| w.thread(0, name));
+    for id in [waits, works] {
+        w.all[0].change(id, |t| (t.mark, t.times.heard) = (Mark::Working { work: Work::Think }, t.touched));
+    }
+    let until = w.app.now + 72 * HOUR;
+    w.all[0].change(waits, |t| {
+        (t.waits, t.limit) = (true, Some(AtLimit { until: Some(until) }));
+        t.line = "Waits for the limit of its plan".into();
+    });
+    w.rest();
+    let goes = |w: &World| {
+        let all = w.app.desk.goes_on_without();
+        all.iter().map(|it| it.says(w.app.desk.now() - it.time.unwrap_or(0))).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(goes(&w), "1 agent goes on without you.");
+    w.app.now += 3 * HOUR;
+    w.act();
+    assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);
+    assert_eq!(w.app.desk.does_now(waits), "Waits for the limit of its plan");
+    assert!(!goes(&w).contains("waits has said nothing"), "{}", goes(&w));
+    w.all[0].change(works, |t| t.mark = Mark::Fresh);
+    w.rest();
+    assert_eq!(goes(&w), "", "nobody is at work");
 }
 
 #[test]

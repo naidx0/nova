@@ -503,8 +503,7 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
 }
 
 /// What slides by `glide.rs`, or by an animation of its own: so many calls in this file, and what they are for.
-const SLIDES: [(&str, usize, &str); 23] = [
-    ("calls.rs", 1, "a card of a call: transform"),
+const SLIDES: [(&str, usize, &str); 22] = [
     ("canvas/bar.rs", 1, "the bar of the canvas goes to the side with the least under it: goes"),
     ("chart/mod.rs", 1, "the line of the chart: transform"),
     ("control/places.rs", 1, "the row that somebody just signed in to goes up to what works here: goes"),
@@ -523,7 +522,7 @@ const SLIDES: [(&str, usize, &str); 23] = [
     (
         "shown/card.rs",
         3,
-        "the open question goes past the lines between and they to their place, and once it is sent or put away its edge goes up with all that is under it: goes, draws_up",
+        "the open question goes past the lines between and they to their place, and once it is sent or gone its edge goes up with all that is under it: goes, draws_up",
     ),
     ("talk/activity.rs", 1, "the bubble with what Nova does now is as wide as its words: ends"),
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),

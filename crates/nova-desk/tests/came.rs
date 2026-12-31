@@ -560,7 +560,10 @@ fn what_is_done_with_the_same_thing_reaches_the_one_that_was_away_too() {
 /// One letter calls on one computer. Whoever cannot be asked, or is alone, calls as before.
 #[test]
 fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
-    let tells = |w: &World, id: Id| w.app.desk.tells_here(id);
+    let tells = |w: &World, id: Id| {
+        let it = w.app.desk.tells().into_iter().find(|it| it.0 == About::Talk(id)).unwrap();
+        w.app.desk.tells_here(it)
+    };
     let mut alone = World::new(1);
     alone.all[0].came[0].waits = true;
     alone.says_who_waits();
@@ -575,8 +578,9 @@ fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (Some(true), false), "no letter calls at all");
         w.app.desk.call_for_all_or_not();
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (None, true));
-        w.app.desk.asks_who_tells(0);
+        assert!(w.app.desk.asks_who_tells(0, false).is_some());
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (None, false), "it is asked once");
+        assert_eq!(w.app.desk.asks_who_tells(0, false), None);
         w.rest();
         tells(&w, id)
     };
@@ -587,7 +591,19 @@ fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
     w.says_who_waits();
     w.app.desk.call_for_all_or_not();
     let id = w.app.desk.waiting().next().unwrap().id;
-    w.app.desk.asks_who_tells(0);
+    let asked = w.app.desk.asks_who_tells(0, false).unwrap();
+    // It has its time, and a question that came later has its own.
+    w.app.desk.nobody_told(asked - 1);
+    assert_eq!(tells(&w, id), None);
+    let mut slow = w;
+    slow.app.desk.nobody_told(asked);
+    assert_eq!(tells(&slow, id), Some(true), "asleep, and nobody has noticed");
+
+    let mut w = World::both_have_linear();
+    w.says_who_waits();
+    w.app.desk.call_for_all_or_not();
+    let id = w.app.desk.waiting().next().unwrap().id;
+    w.app.desk.asks_who_tells(0, false);
     w.cut(0);
     w.cut(1);
     assert_eq!(tells(&w, id), Some(true));

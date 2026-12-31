@@ -269,11 +269,6 @@ pub fn is_held(nova: &Nova) -> bool {
     nova.see::<Offered>().0.is_some() || nova.see::<Mine>().0.is_some()
 }
 
-/// Whether this is in the hand.
-pub fn has_in_hand(nova: &Nova, of: About) -> bool {
-    nova.see::<Offered>().0.as_ref().is_some_and(|it| it.given.is(of))
-}
-
 fn takes(doc: &mut Document, ev: &Event, node: NodeId, hold: Holds, name: &str) {
     let arm = Arm::new(Vec2::new(ev.x, ev.y), FAR, Axis::Both);
     let tab = doc.closest(ev.target, ".tab").map(|it| doc.rect(it).raw());

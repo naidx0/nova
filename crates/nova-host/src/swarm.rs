@@ -10,7 +10,7 @@ use crate::{
     waiting, words,
 };
 use nova_model::{
-    AtLimit, Body, Item, ItemId, Ms, Pick, Sent, Thing, ThingId,
+    AtLimit, Body, Item, ItemId, Ms, Pick, Thing, ThingId,
     health::{Span, Used},
 };
 use nova_store::{Keep, Result, Write, now};
@@ -43,8 +43,8 @@ pub struct Swarm {
     all: Mutex<All>,
     /// For whom results are gathered for a moment.
     gathers: Mutex<HashSet<ThingId>>,
-    /// Somebody left a place, or came into the line.
-    moves: Notify,
+    /// Somebody left a place, or came into the line, or something new was said of a plan.
+    pub moves: Arc<Notify>,
 }
 
 #[derive(Default)]
@@ -128,6 +128,19 @@ impl All {
         });
     }
 
+    /// When it is looked at once more. Nothing: nobody waits.
+    fn next_look(&self, plans: &[Used]) -> Option<Duration> {
+        let line = self.line.values().map(|(_, pick)| self.full(pick, plans));
+        let own = self.own.values().map(|pick| self.met(pick).map(|met| met.tries));
+        // Who waits for room, or can go now, is looked at soon. A plan is not open before it is tried again.
+        let soonest = line.chain(own).map(|at| at.unwrap_or(0)).min()?;
+        Some(match soonest {
+            0 if self.unknown => SOON,
+            0 => EVERY,
+            at => Duration::from_millis((at - now()).max(0) as u64),
+        })
+    }
+
     /// Gives places as long as there is room. `given`: who has one now, with which message.
     fn gives(&mut self, plans: &[Used], fits: fn(&mut Room, usize) -> Option<usize>, given: &mut Vec<Place>) {
         let ready = |(id, (thing, pick)): (&ItemId, &(ThingId, Pick))| {
@@ -184,13 +197,13 @@ fn next_of(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
     next.map(|pick| accounts::resolve(w, thing, &pick)).transpose()
 }
 
-/// The message that a helper waits with. Nothing: it is none, or it waits for nothing.
+/// The message that one waits with: the first in the order of the person. Nothing: it is none, or it waits for nothing.
 fn begins_with(w: &Write, thing: ThingId) -> Result<Option<(ItemId, Pick)>> {
     let first = |item: Item| match item.body {
-        Body::Said(said) if said.sent == Sent::Waiting => said.pick.map(|pick| (item.id, pick)),
+        Body::Said(said) => said.pick.map(|pick| (item.id, pick)),
         _ => None,
     };
-    Ok(w.unfinished(thing)?.into_iter().find_map(first))
+    Ok(waiting::in_order(w, thing)?.into_iter().find_map(first))
 }
 
 /// Whoever was told to begin before this one by the same session, never did yet, and may not have asked for a place. The person
@@ -416,8 +429,10 @@ impl Host {
                     let mut all = self.swarm.all();
                     all.hears(plans);
                     let until = next.as_ref().and_then(|pick| all.met(pick)).map(|met| met.until);
-                    if until.is_none() {
-                        over.extend(all.own.remove(&thing).map(|pick| (thing, pick)));
+                    match &next {
+                        // It can be for another one than before.
+                        Some(pick) if until.is_some() => _ = all.own.insert(thing, pick.clone()),
+                        _ => over.extend(all.own.remove(&thing).map(|pick| (thing, pick))),
                     }
                     until
                 };
@@ -498,18 +513,23 @@ impl Host {
     }
 }
 
-/// Looks when one ends, and once in a while as long as somebody waits. It sleeps for good when nobody does.
+/// Looks when one ends, when its maker says something new of a plan, and once in a while as long as somebody waits for room. Who
+/// waits for a plan is looked at when that is tried again. It sleeps for good when nobody waits.
 pub async fn keep(host: Arc<Host>) {
+    let next = || {
+        let plans = host.core().plans.clone();
+        host.swarm.all().next_look(&plans)
+    };
     loop {
-        let next = {
-            let all = host.swarm.all();
-            (!all.line.is_empty() || !all.own.is_empty()).then_some(if all.unknown { SOON } else { EVERY })
+        let at = next();
+        let woken = tokio::select! {
+            () = host.swarm.moves.notified() => true,
+            // A computer that slept has another clock than its timers, so never for long. Then only the time is looked at.
+            () = sleep(at.unwrap_or(EVERY).min(host.limits.tick)), if at.is_some() => false,
         };
-        tokio::select! {
-            () = host.swarm.moves.notified() => {}
-            () = sleep(next.unwrap_or(EVERY)), if next.is_some() => {}
+        if woken || next().is_some_and(|at| at <= EVERY) {
+            host.gives_places();
         }
-        host.gives_places();
     }
 }
 
@@ -528,4 +548,30 @@ fn whoever_was_never_told_of_its_place_stands_in_line_again() {
     drop(told);
     let all = swarm.all();
     assert_eq!((&all.line, all.works.len()), (&before, 0));
+}
+
+/// A plan can be used up for days. Until it is tried again there is nothing to look at.
+#[test]
+fn who_only_waits_for_a_plan_is_looked_at_when_that_is_tried_again() {
+    const HOUR: Ms = 60 * MINUTE;
+    let pick = |agent: &str| Pick { agent: agent.into(), model: None, effort: None };
+    let hours = |it: Duration| (it.as_secs_f64() / 3_600.0 * 10.0).round() / 10.0;
+    let (mut all, start) = (All::default(), now());
+    assert_eq!(all.next_look(&[]), None);
+    let met = |tries| Met { until: start, tries, late: 0, at: start, since: start, said: false };
+    all.full.insert(("a".into(), None), met(start + 9 * HOUR));
+    all.full.insert(("b".into(), None), met(start + 5 * HOUR));
+    all.own.insert(ThingId::new(), pick("a"));
+    assert_eq!(all.next_look(&[]).map(hours), Some(9.0));
+    all.own.insert(ThingId::new(), pick("b"));
+    assert_eq!(all.next_look(&[]).map(hours), Some(5.0), "the soonest");
+    // Of a helper it may be only what the maker of its agent says.
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(start + 2 * HOUR) };
+    let said = [Used { agent: "c".into(), at: start, spans: vec![span], ..Used::default() }];
+    all.line.insert(ItemId::new(), (ThingId::new(), pick("c")));
+    assert_eq!(all.next_look(&said).map(hours), Some(2.0));
+    // One that waits for room, and one whose plan is open.
+    assert_eq!(all.next_look(&[]), Some(EVERY));
+    all.unknown = true;
+    assert_eq!(all.next_look(&[]), Some(SOON));
 }

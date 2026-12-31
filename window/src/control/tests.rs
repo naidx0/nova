@@ -3005,33 +3005,32 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
 }
 
-/// Only its state is another one: the sign and the name of it stay in their columns.
+/// Only its state is another one: the name of it stays in its column. It has no sign.
 #[test]
-fn a_skill_that_is_gone_keeps_the_place_of_its_sign() {
+fn a_skill_that_is_gone_keeps_the_place_of_its_name() {
     let (mut s, _) = shop(2);
     s.until("all", |s| s.all(".skill").len() == 3);
-    let row = skill_row(&s, "hours-00");
-    let [sign, name] = [".boxed", ".plug-what > b"].map(|it| s.seen(s.part(row, it)));
+    let name = s.part(skill_row(&s, "hours-00"), ".plug-what > b");
+    let name = s.seen(name)[0];
     opened(&mut s, "hours-00");
     s.until("what one can do", |s| s.all(REMOVES).len() == 1);
     s.run(400.0);
     s.press(REMOVES);
     s.until("it is gone", |s| s.says(".need-chose") == "Removed");
     s.run(400.0);
-    let line = s.seen(s.one(".need-just"));
-    assert_eq!(s.all(".skill-went .boxed").len(), 1, "its sign went with it");
-    let [left, was] = [".skill-went .boxed", ".need-was"].map(|it| s.seen(s.one(it)));
-    assert_eq!((left[0], left[2]), (sign[0], sign[2]));
-    assert!((left[1] + left[3] / 2.0 - line[1] - line[3] / 2.0).abs() < 1.0, "beside its name: {left:?} {line:?}");
-    assert!((was[0] - name[0]).abs() < 0.5, "{was:?} {name:?}");
+    let stands = |s: &Screen| {
+        let was = s.seen(s.one(".skill-went .need-was"));
+        assert!((was[0] - name).abs() < 0.5, "{was:?} {name}");
+        assert!(s.all(".skill-went .plug-mark").is_empty());
+    };
+    stands(&s);
     // Those that went earlier too.
     list(&mut s, "general");
     list(&mut s, "connected");
     s.until("at the end", |s| s.all("#skills-gone").len() == 1);
     s.press("#skills-gone");
     s.run(400.0);
-    let earlier = s.seen(s.one(".skill-went .boxed"));
-    assert_eq!((earlier[0], earlier[2]), (sign[0], sign[2]), "whole, and in the same column");
+    stands(&s);
 }
 
 /// Neither what it does nor where it counts.
@@ -5104,48 +5103,61 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     }
 }
 
-/// The kinds of what is in small boxes. Nothing: it is somebody else's.
-fn kinds(s: &Screen, all: &str) -> Vec<String> {
-    let kind = |it| s.window.ui.attr(it, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-    s.all(all).into_iter().map(kind).collect()
-}
-
+/// "These colored icon things look horrid": every sign stands by itself, 18 wide, and that of a computer 16.
 #[test]
-fn every_row_of_the_connections_has_its_sign_in_a_box_before_its_words() {
-    let mut s = Screen::new();
-    connected(&mut s);
+fn no_sign_of_a_service_a_skill_an_agent_or_a_computer_stands_in_a_box() {
+    let (mut s, _) = shop(1);
+    s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+    s.until("both skills", |s| s.all(".skill").len() == 2);
+    s.over_nothing();
     s.run(600.0);
-    let rows = s.all(".set .plug-row .plug-entry");
+    let edge = s.one(".set-head h2");
+    let edge = s.rect(edge)[0];
+    let rows = s.all(".set .plug-row:not(.skill) .plug-entry");
     assert!(rows.len() > 1, "{}", s.text());
-    let head = s.one(".set-head h2");
-    let edge = s.rect(head)[0];
     for row in rows {
-        let [sign, words] = [".boxed", ".plug-what"].map(|it| {
-            let it = s.part(row, it);
-            s.rect(it)
-        });
-        assert_eq!([sign[2], sign[3]], [28.0, 28.0]);
-        assert_eq!((sign[0] + 40.0, words[0]), (edge, edge), "{}", s.window.ui.text_content(row));
+        let (sign, words) = (s.bare_sign(row), s.part(row, ".plug-what"));
+        let side = if sign[2] < 18.0 { 16.0 } else { 18.0 };
+        let says = s.window.ui.text_content(row);
+        assert_eq!([sign[2], sign[3]], [side, side], "{says}");
+        assert_eq!((sign[0] + 28.0 - (18.0 - side) / 2.0, s.rect(words)[0]), (edge, edge), "{says}");
     }
-    assert_eq!(kinds(&s, "[id^=\"program-\"] .boxed")[0], "", "an agent has the sign of its maker");
-    assert!(kinds(&s, ".set .plug-row .boxed").contains(&"computers".to_owned()), "{}", s.text());
 }
 
+/// All in that list are of one kind, so a sign says nothing. The words stay on the edge of the others, also in the row that is
+/// open.
 #[test]
-fn each_group_of_the_settings_has_one_box_at_its_head_and_none_at_its_lines() {
+fn a_skill_and_a_plugin_have_no_sign_at_all() {
+    let (mut s, _) = shop(1);
+    s.until("both skills", |s| s.all(".skill").len() == 2);
+    let edge = s.one(".set-head h2");
+    let edge = s.rect(edge)[0];
+    let bare = |s: &mut Screen, what: &str| {
+        for row in s.all(what) {
+            let says = s.window.ui.text_content(row);
+            let words = s.part(row, ".plug-what");
+            assert!((s.rect(words)[0] - edge).abs() < 0.5, "{says}");
+            let signs = s.window.ui.query_all_in(row, ".plug-entry .ico, .plug-entry svg").unwrap();
+            assert!(signs.is_empty(), "{says}");
+        }
+    };
+    bare(&mut s, ".skill");
+    let one = s.all(".skill .entry")[0];
+    s.press_with(one, PointerButton::Primary);
+    s.run(600.0);
+    bare(&mut s, ".skill.open");
+}
+
+/// The head of a group is a word, as it was.
+#[test]
+fn no_group_of_the_settings_has_a_sign_at_its_head() {
     let mut s = Screen::new();
     settings(&mut s, "general");
     s.run(300.0);
     let heads = s.all(".set .centre-head");
     assert!(heads.len() > 4, "{}", s.text());
-    assert_eq!(s.all(".set .centre-head > .boxed").len(), heads.len());
-    assert!(s.all(".set .settings-line .boxed").is_empty());
-    let kinds = heads.iter().map(|it| s.window.ui.text_content(*it)).zip(kinds(&s, ".set .centre-head > .boxed"));
-    let kinds: std::collections::BTreeMap<_, _> = kinds.collect();
-    for (head, kind) in
-        [("Look", "looks"), ("Pages", "web"), ("Notifications", "letters"), ("While you write", "memory")]
-    {
-        assert_eq!(kinds[head], kind, "{kinds:?}");
+    for head in heads {
+        assert!(s.window.ui.query_all_in(head, ".ico, i").unwrap().is_empty(), "{}", s.window.ui.text_content(head));
     }
 }
 
@@ -5289,16 +5301,16 @@ fn preview_a_plugin_and_cancel() {
     s.until("in Connections after restart", |s| s.all("[id^=plugin-row-] .entry").len() == 1);
     s.press("[id^=plugin-row-] .entry");
     assert_eq!(s.each(".plug-more code"), ["Command /pour", "Skill /cup"]);
-    // As every row of Connections: a sign, its words on the edge of the others, no card in a card, one kind of button.
+    // As every row of Connections: its words on the edge of the others, no card in a card, one kind of button. It has no sign.
     assert_eq!(
-        (s.all("[id^=plugin-row-] .plug-mark .ico").len(), s.all("[id^=plugin-row-] .plug-looked").len()),
-        (1, 0)
+        (s.all("[id^=plugin-row-] .plug-entry .ico").len(), s.all("[id^=plugin-row-] .plug-looked").len()),
+        (0, 0)
     );
     let left = |s: &mut Screen, what: &str| {
         let it = s.all(what)[0];
         s.rect(it)[0]
     };
-    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-mark"), left(&mut s, ".plug-one .ico"));
+    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, ".set-head h2"));
     assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, "[id^=plugin-row-] code"));
     assert_eq!(left(&mut s, "#remove-plugin"), left(&mut s, "[id^=plugin-row-] code"));
     assert!(!s.says(".plug-more").contains("Startup"), "it has none");
@@ -5984,4 +5996,63 @@ fn setup_here_keeps_the_project_of_a_listed_service() {
     assert!(b.window.nova.desk.servers().iter().all(|it| it.reach == reach));
     b.run(400.);
     assert!(!b.says(&row).contains("Sign in here too"));
+}
+
+/// A question whose answer the computer refused: it knows nothing of it. One is in another talk when that comes back.
+fn refused(s: &mut Screen) {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Down, Item, ItemId, Mark, Row, Thing, Wants};
+    s.press("#new-tab");
+    s.say("say One");
+    s.until("an answer", |s| s.says(".answer").contains("One"));
+    let there = s.window.nova.here().unwrap();
+    s.until("one has seen it done", |s| s.window.nova.desk.thing(there).is_some_and(|it| it.mark == Mark::Seen));
+    s.press("#new-tab");
+    s.say("say Here");
+    s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+    let hears = |s: &mut Screen, it: Down| s.window.nova.act(|d| d.hear(nova_desk::HERE, it));
+    let it = Thing { mark: Mark::Asks, ..s.window.nova.desk.thing(there).unwrap().clone() };
+    hears(s, Down::Rows { rev: 0, rows: vec![Row::Thing(it)], anew: false });
+    let id = AskId(uuid::Uuid::from_u128(7));
+    let one = |it: &str| Choice { label: it.into(), note: String::new() };
+    let kind = AskKind::Choice { options: vec![one("The giver"), one("Who returns it")], many: false, free: true };
+    let text = "Who gets the money back when a gift is returned?".into();
+    let (why, state) = (String::new(), AskState::Open);
+    let ask =
+        Ask { id, kind, text, why, window: None, needs: None, would: None, helper: None, wants: Wants::Word, state };
+    let at = s.window.nova.desk.now();
+    let body = Body::Ask(ask);
+    let item = Item { id: ItemId(id.0), thing: there, n: 900, rev: 900, at, run: None, stands: None, body };
+    hears(s, Down::Items { thing: there, rev: 900, items: vec![item], older: None, anew: false });
+    let of = nova_desk::notice::About::Need(nova_desk::Need::Asks(there));
+    s.until("its words", |s| s.window.nova.desk.notice(of).is_some_and(|it| it.answers.len() > 1));
+    let it = s.window.nova.desk.notice(of).unwrap();
+    super::inbox::replies(&mut s.window.nova, of, it.leads, &it.answers[0]);
+    s.until("it was refused", |s| {
+        s.window.nova.desk.card(nova_desk::Need::Asks(there), None).is_some_and(|it| !it.came.is_empty())
+    });
+    s.run(700.0);
+}
+
+/// Its line in the Inbox says why it is there again, and what one opens from there says it in its place.
+#[test]
+fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
+    let mut s = Screen::new();
+    refused(&mut s);
+    let says = nova_desk::words::CHOOSE_AGAIN;
+    let whole = |s: &Screen| s.says(".window");
+    assert!(!whole(&s).contains("did not arrive"), "nothing lies over the work: {}", whole(&s));
+    // The Inbox is a table now: its line says it, and what one opens from there says it in its place.
+    s.press("#control");
+    s.run(500.0);
+    assert_eq!(s.says(".mail-waits .mail-about"), says, "{}", s.says(".mail-list"));
+    assert_eq!(whole(&s).matches(says).count(), 1, "{}", whole(&s));
+    s.press(".mail-waits");
+    s.run(500.0);
+    assert_eq!(s.says(".need-came"), says);
+    assert_eq!(whole(&s).matches("did not arrive").count(), 1, "{}", whole(&s));
+    assert!(s.all(".need-undo").is_empty(), "nothing says that it is answered: {}", whole(&s));
+    let asks = s.window.nova.desk.needs()[0];
+    let asks = s.window.nova.desk.session_of(asks).unwrap().id;
+    let done = s.window.nova.desk.done_lately();
+    assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
 }

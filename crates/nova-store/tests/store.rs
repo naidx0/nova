@@ -1562,7 +1562,7 @@ fn deleting_a_thread_preserves_a_plan_correction_with_the_same_uuid() {
 }
 
 /// What the host keeps by the id of an item, besides corrections.
-const OF_ITEMS: [&str; 3] = ["again", "continued", "sent-again"];
+const OF_ITEMS: [&str; 5] = ["again", "continued", "sent-again", "refused-by-plan", "moved"];
 
 #[test]
 fn plan_corrections_leave_with_each_batch_of_items_across_restart() {

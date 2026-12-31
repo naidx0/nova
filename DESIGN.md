@@ -105,15 +105,13 @@ Some yeses only who sits at that computer can give: to lend one of its windows, 
 
 A press on a step of the work leads to the very place. A file, also one of another computer, opens beside the talk. A page on which one has to sign in, a page of that computer alone and a lent window come in front on the computer that has them, and one line says so: "In front on Desk now". Nobody works in it for that, and no picture of it comes here. When there is no way there, the line says what to do: "Desk is away", "It is not lent any more", "It is on Barn. Open it there". A guest brings nothing in front.
 
-Behind a sign in a menu, in Connections and at the head of a group in Settings lies a small box of 28, with corners of 8 and the sign of 16 in white (`signs::boxed`). Its colour goes over into a darker one and says what kind of thing it is, the same everywhere: blue for the web and services, teal for files, amber for passwords and sign-ins, slate for computers, coral for agents, violet for memory, pink for looks, green for letters and messages. The kind decides and never the row, so a list of one kind has one colour. What is somebody else's stands on a quiet grey box with its own sign. The list of sessions has no boxes.
+A sign stands by itself, with nothing behind it: 16 in a menu, 18 in Connections, and none at the head of a group in Settings. Each place says what kind of thing its sign is (`signs::boxed`), and today nobody sees that. A browser shows the sign that its program on this computer has. Where there is none, its name stands alone, and nothing stands in for it, also not in a picture.
 
 "Set up this computer" is one sheet that stays open while things come. Each line says at its end what it has, what it brings or what came. The first press on a browser counts, the second brings, and there is no question in between. The sheet stays on its side while it grows, so nothing moves under the pointer, and what has no room rolls.
 
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
 
-A computer is its sign: what it is, 16 wide, and with a small moon when it is away. While all work is on the one where the person sits, nothing says so. From the first session on another one on both have their sign. A name stands beside it only where two look the same, and then what the person calls it, or the part of the name that differs. The whole name is under the pointer, comes beside the sign with the keys, and is what one hears. `Desk::machine_of` decides all of that, and `signs::computer` draws it.
-
-How full something is is a ring of 14 with a line of 2, clockwise from its top. The sign of what it counts stands before it, as a ring by itself says nothing. Its number is under the pointer and stands behind it only when it matters: that of the context from 70 % on. At the foot stand each plan, with the ring of its fullest stretch, the processor, the memory and the disk. A plan says its number from 90 % on, the disk when less than a tenth of it is free. The processor and the memory never do, because they go up and down all day and would push what stands beside them. The network has no end to be full of, so it stays a number.
+The foot of the window and the line under the box are words and numbers: the computer and the folder by name, "Context 16%", "5 h 48%", and "Studio is away" in words. No ring stands for a number anywhere in Nova (decided 50 and 51).
 
 ## Memory
 
@@ -128,20 +126,6 @@ A page has the ground of the talk, no frame, and no place of its own that scroll
 A chart says only what is true. A bar is as high as the number on it, whether that is `1.2k`, `(50)` or `12,5 %`. Numbers of more than one kind have no height in common, so they stand there as a small table. A gap stays a gap. A line has its lowest and highest value at its side. Where something is cut, one quiet line below says so: `400 of 1000`. Sides are `inline-start` and `inline-end`, so a page from right to left needs no rule of its own.
 
 Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `NOVA_PICTURES=<folder>` and the tests `the_twelve_pages` write each in all four looks at 400, 860 and 1440. New parts belong into one of them, and into `crates/nova-host/src/page-kit.md`, which an agent reads when it asks `show` for a page.
-
-## An answer with its sources
-
-An agent writes `[s3]` behind what it has from the third page that was read, and `[s1 vs s3]` where two say the opposite. **In the answer one sees nothing of that.** It is as high as the same answer without a source, and stands the same.
-
-In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `3 pages`. When two of them say the opposite: `3 pages, 2 disagree`. As quiet as the rest of that line. A page with the text of another one counts with that.
-
-**A statement shows its number while one points at it**, or while the number has the keys: small, raised, quiet, without a ground. It has no room of its own, so it lies over the line and nothing moves for it. A press opens that page. A number that is no source leads nowhere and says why under the pointer, `Not there`, or `Not read by Nova` when there is no such page. Never a wrong page.
-
-**One press on `3 pages`** lists them under the line: sign, title, site, a line each. The numbers stand in the words as long. Two that disagree stand next to each other and say so, each with the day that the page gives itself, for Nova does not know which is right. What could not be read, and what an agent looked up with a tool of its own, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap in place of the pointer.
-
-Who hears the window hears of each number which page that is, with nothing opened.
-
-Nova writes all of this down itself ([sources.rs](crates/nova-model/src/sources.rs)). An address is shown without what could be a key in it, and neither an address nor a word of a page goes into a log or an error. The pictures: `pictures_of_an_answer_with_its_sources` in `window/src/talk/sources_tests.rs`.
 
 ## Questions in an answer
 

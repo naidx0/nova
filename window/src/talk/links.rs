@@ -2,13 +2,10 @@
 
 use std::rc::Rc;
 
-use nova_desk::{
-    sources::{self, Named},
-    words,
-};
+use nova_desk::words;
 use nova_model::files::{FileKind, file_path, local};
 use nova_model::{Kind, Profile, ThingId, does};
-use stencil_ui::{Document, EventKind, Key, NodeId, PointerButton, ui};
+use stencil_ui::{Document, EventKind, NodeId, PointerButton, ui};
 
 use crate::files::{self, kept};
 use crate::float::{self, Under};
@@ -84,9 +81,6 @@ pub fn signed(doc: &mut Document, at: NodeId) {
         doc.remove(sign);
     }
     doc.toggle_class(at, "link-comes", to == COMES);
-    if let Some(it) = sources::named(&to) {
-        return cites(doc, at, it);
-    }
     let first = doc.children(at).first().copied();
     if let Some(what) = to.strip_prefix(words::DID) {
         // It says what was done. Nothing opens, so nobody can press it.
@@ -139,31 +133,8 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     }
 }
 
-/// The small number of a source: see `sources::stand`. One that leads nowhere says why, and nobody can press it.
-fn cites(doc: &mut Document, at: NodeId, it: Named) {
-    let n = doc.text_content(at);
-    doc.add_class(at, "cites");
-    // It is drawn and no word: neither who chooses words nor a table that is sorted by them has it.
-    doc.set_attr(at, "data-n", n.clone());
-    doc.children(at).to_vec().into_iter().for_each(|it| doc.remove(it));
-    let Named::No(why) = it else { return doc.set_attr(at, "tabindex", "0") };
-    doc.add_class(at, "cites-not");
-    doc.set_attr(at, "aria-label", format!("Source {n}, {why}"));
-    doc.set_attr(at, "title", why);
-    ["data-href", "href", "data-go"].into_iter().for_each(|it| doc.remove_attr(at, it));
-}
-
-/// Where a link leads: the number of a source to its page.
-fn whole(nova: &Nova, thing: ThingId, link: String) -> String {
-    let Some(Named::Source(n)) = sources::named(&link) else { return link };
-    nova.desk.source(thing, n).map_or(link, |it| it.address.clone())
-}
-
 /// What the card of a link says: where a file lies and how it begins.
 fn card(nova: &Nova, thing: ThingId, to: &str) -> Option<String> {
-    if let Some(Named::Source(n)) = sources::named(to) {
-        return super::sources::card(nova, thing, n);
-    }
     let path = leads(to).1?;
     let there = files::find(nova, thing, &path);
     let begins = there
@@ -179,20 +150,6 @@ struct Told;
 struct Pointed(Option<NodeId>);
 
 pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
-    super::sources::listen(doc, scroll);
-    // The kit presses only what is a button.
-    doc.on_event(scroll, EventKind::KeyDown, move |doc, ev| {
-        if ev.key == Some(Key::Enter)
-            && doc.has_class(ev.target, "cites")
-            && let Some(link) = link(doc, ev.target)
-        {
-            taken(ev);
-            open(doc, move |n| {
-                let link = whole(n, thing, link);
-                follow(n, thing, &link)
-            });
-        }
-    });
     doc.on_capture_event(scroll, EventKind::Click, move |doc, ev| {
         if crate::press::wants_tab(doc)
             && let Some(file) = doc.closest(ev.target, "[data-tab-file]")
@@ -202,10 +159,7 @@ pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
             open(doc, move |n| open_file(n, thing, &path, false));
         } else if let Some(link) = link(doc, ev.target) {
             taken(ev);
-            open(doc, move |n| {
-                let link = whole(n, thing, link);
-                follow(n, thing, &link)
-            });
+            open(doc, move |n| follow(n, thing, &link));
         }
     });
     // What one can read has no tip that says it again: only words that are cut, and what is not to be seen.
@@ -265,10 +219,7 @@ pub fn listen(doc: &mut Document, scroll: NodeId, thing: ThingId) {
             let name = doc
                 .closest(ev.target, "[data-name]")
                 .and_then(|it| Some(doc.attr(it, "data-name")?.text()?.into_owned()));
-            hand(doc, move |n| {
-                let link = whole(n, thing, link);
-                menu(n, thing, at, link, name)
-            });
+            hand(doc, move |n| menu(n, thing, at, link, name));
         }
     });
 }

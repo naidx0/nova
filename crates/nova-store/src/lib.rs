@@ -41,7 +41,8 @@ use write::missing;
 /// Kept by message id until the message is cleared.
 pub const PLAN_CORRECTION: &str = "plan-correction";
 /// What is kept by the id of an item. It goes with the item, and never with a thing that has the same id.
-const OF_ITEMS: [&str; 5] = [drafts::KEEP_DRAFT, PLAN_CORRECTION, "again", "continued", "sent-again"];
+const OF_ITEMS: [&str; 7] =
+    [drafts::KEEP_DRAFT, PLAN_CORRECTION, "again", "continued", "sent-again", "refused-by-plan", "moved"];
 
 /// Raised when an older Nova could not read the file any more.
 const VERSION: i64 = 1;

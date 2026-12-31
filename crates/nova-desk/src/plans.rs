@@ -1,6 +1,6 @@
 //! What is to be done in a thread, step by step, as the person changes it and starts it.
 
-use crate::{Desk, Reach, words};
+use crate::{Desk, words};
 use nova_model::{
     Act, Body, ItemId, Kind, Ms, Pick, PlanId, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
     plans::{By, DoPlan, Holds, Plan, Set, State, Step, Then, What, Wish},

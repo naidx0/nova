@@ -235,8 +235,6 @@ pub(crate) struct FarOn<'a> {
     pub laptop: bool,
     pub made: computer::Kind,
     pub nick: String,
-    /// What stands beside its sign.
-    pub beside: String,
 }
 
 impl List {
@@ -553,13 +551,15 @@ impl Desk {
         // As this window calls it, when it knows it too.
         if let Some(h) = self.hosts.iter().position(|it| it.id == Some(on.host.id)) {
             let Computer { name, laptop, made, .. } = self.computer(h);
-            return Some(FarOn { name, laptop, made, nick: self.nick(h), beside: self.beside(h) });
+            return Some(FarOn { name, laptop, made, nick: self.nick(h) });
         }
         let nova_model::Host { name, system, laptop, made, .. } = &on.host;
-        let made = made.unwrap_or_else(|| computer::kind(name, *laptop));
-        let nick = on.nick.clone().unwrap_or_else(|| computer::word(name, system, *laptop));
-        let beside = self.tells_from_others(None, name, made, &nick, on.nick.is_some());
-        Some(FarOn { name, laptop: *laptop, made, nick, beside })
+        Some(FarOn {
+            name,
+            laptop: *laptop,
+            made: made.unwrap_or_else(|| computer::kind(name, *laptop)),
+            nick: on.nick.clone().unwrap_or_else(|| computer::word(name, system, *laptop)),
+        })
     }
 
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
@@ -599,9 +599,9 @@ impl Desk {
             None => words::sign(sign).into(),
         });
         let Computer { name, laptop, made, .. } = self.computer(h);
-        let its = || (name, laptop, made, self.nick(h));
+        let its = || FarOn { name, laptop, made, nick: self.nick(h) };
         let seen = thing.on.as_ref().and_then(|it| it.away).unwrap_or(self.hosts[h].seen);
-        let (on, laptop, made, nick) = far.map_or_else(its, |it| (it.name, it.laptop, it.made, it.nick));
+        let FarOn { name: on, laptop, made, nick } = far.unwrap_or_else(its);
         let name = &*thing.name;
         Some(Entry {
             id,
@@ -736,7 +736,7 @@ impl Desk {
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
-        let made = h.made();
+        let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
     }
 
@@ -831,11 +831,12 @@ impl Desk {
     }
 
     /// For how long a thread that works has said nothing at all, when that is too long. One whose helpers are at work
-    /// waits for them.
+    /// waits for them, and one that waits for its place or its plan goes by itself.
     pub fn still(&self, id: ThingId) -> Option<Ms> {
         let it = self.thing(id)?;
         let away = self.host_of(id.0).is_some_and(|h| self.nobody_hears(it, h));
-        let works = matches!(it.mark, Mark::Working { .. }) && !away && !self.list.helpers.contains_key(&id);
+        let works =
+            matches!(it.mark, Mark::Working { .. }) && !it.waits && !away && !self.list.helpers.contains_key(&id);
         // An older host does not say when it heard something.
         Some(self.now - it.times.heard).filter(|quiet| works && it.times.heard > 0 && *quiet > STILL)
     }

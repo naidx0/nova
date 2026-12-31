@@ -6,13 +6,13 @@ use crate::{desk, house::House};
 use desk::*;
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::{
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, How, LETTERS, Look, Same, Stream, Which},
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, How, LETTERS, Look, Same, Stand, Stream, Which},
     rooms::{May, See},
     servers::{AskServer, DoServer, Reach, Works},
     *,
 };
 use serde_json::json;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use uuid::Uuid;
 
 const LETTER: &str = "From: The printer <p@example.com>\nSubject: Paper\n\nIs 300 g right?\n";
@@ -543,6 +543,146 @@ async fn a_look_reads_no_card_again_that_did_not_change() {
     let review = s.w.decisions.iter().find(|it| it.source == "github").unwrap().id;
     let GotBrain::Pull(it) = s.asked(AskBrain::Pull(review)).await else { panic!("no pull request") };
     assert_eq!(it.state, "open");
+}
+
+fn cards(w: &Window) -> usize {
+    w.decisions.iter().filter(|it| it.state == Decided::Open).count()
+}
+
+/// From a server that is no mailbox, so each is there as a card and as a talk.
+async fn two_letters(s: &mut Post, from: &Path) -> Vec<i64> {
+    let letter = |n: usize| json!({"id": format!("m{n}"), "from": "Ada <ada@example.com>", "subject": format!("Plums {n}"), "text": "They are ripe."});
+    std::fs::write(from.join("mail.json"), json!([letter(1), letter(2)]).to_string()).unwrap();
+    let args = json!(["pretend-server", from, "mail"]);
+    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
+    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
+    s.w.until("two letters", |w| cards(w) == 2).await;
+    s.asked(AskBrain::Now).await;
+    let talks: Vec<_> = s.stream(Which::Open).await.talks.iter().map(|it| it.id).collect();
+    assert_eq!(talks.len(), 2);
+    talks
+}
+
+/// A look had read which cards stand open, and closed after "Bring back" what was not among them.
+#[tokio::test]
+async fn letters_taken_back_while_nova_looks_stay_there() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let talks = two_letters(&mut s, other.path()).await;
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
+    let GotBrain::Did(batch) = s.asked(done).await else { panic!("nothing was done") };
+    s.w.until("their cards are done, too", |w| cards(w) == 0).await;
+
+    std::fs::write(at.join("holds-inbox"), "cards").unwrap();
+    let mut looks = Post::open(at);
+    let look = tokio::spawn(async move { looks.asked(AskBrain::Now).await });
+    s.w.until("it has read the cards", |_| at.join("held-inbox").exists()).await;
+    s.asked(AskBrain::Undo(batch)).await;
+    std::fs::remove_file(at.join("holds-inbox")).unwrap();
+    look.await.unwrap();
+    for _ in 0..2 {
+        let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.len(), 2, "{seen:?}");
+        s.asked(AskBrain::Now).await;
+    }
+}
+
+/// The same between two windows: one is still telling of what was done when the other takes it back. The letters are new as before.
+#[tokio::test]
+async fn letters_taken_back_while_they_are_cleared_are_as_new_as_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let other = tempfile::tempdir().unwrap();
+    let mut s = Post::open(at);
+    let talks = two_letters(&mut s, other.path()).await;
+
+    std::fs::write(at.join("holds-letters"), "0 open").unwrap();
+    let mut clears = Post::open(at);
+    let key = Uuid::now_v7();
+    let how = How { key: Some(key), ..How::default() };
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how };
+    let clears = tokio::spawn(async move { clears.asked(done).await });
+    s.w.until("it has read that no card is open", |_| at.join("held-letters").exists()).await;
+    let mut other = Post::open(at);
+    let mut back = tokio::spawn(async move { other.asked(AskBrain::Back(key)).await });
+    // In between if it can, and else right after that.
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut back).await;
+    std::fs::remove_file(at.join("holds-letters")).unwrap();
+    clears.await.unwrap();
+    if !back.is_finished() {
+        back.await.unwrap();
+    }
+    for _ in 0..2 {
+        let seen = s.stream(Which::Open).await;
+        assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.stand == Stand::New), "{seen:?}");
+        s.asked(AskBrain::Now).await;
+    }
+}
+
+/// First came the cards back and then the letters. Whoever looked in between opened them as read.
+#[tokio::test]
+async fn letters_are_as_new_as_before_when_somebody_looks_while_they_come_back() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let talks = two_letters(&mut s, other.path()).await;
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
+    let GotBrain::Did(batch) = s.asked(done).await else { panic!("nothing was done") };
+
+    std::fs::write(at.join("holds-undo"), "cards").unwrap();
+    let (mut takes, mut looks) = (Post::open(at), Post::open(at));
+    let takes = tokio::spawn(async move { takes.asked(AskBrain::Undo(batch)).await });
+    s.w.until("the cards are back", |_| at.join("held-undo").exists()).await;
+    let mut looks = tokio::spawn(async move { looks.stream(Which::Open).await });
+    // In between if it can, and else right after that.
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut looks).await;
+    std::fs::remove_file(at.join("holds-undo")).unwrap();
+    takes.await.unwrap();
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.stand == Stand::New), "{seen:?}");
+}
+
+/// What was decided as a card is done in the Inbox, too, and it is open there again when the card is, whoever looked meanwhile.
+#[tokio::test]
+async fn a_review_taken_back_while_nova_looks_stays_in_the_inbox() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let made = chrono::DateTime::from_timestamp_millis(nova_store::now() - 3_600_000).unwrap().to_rfc3339();
+    let pull = json!({"id": "P7", "url": "https://github.com/small/shop/pull/7", "number": 7, "title": "Search fix",
+        "body": "It looks in both lists.", "state": "OPEN", "createdAt": made, "author": {"login": "bo"},
+        "headRefOid": "sha7", "repository": {"name": "shop"}, "comments": {"nodes": []}});
+    let all = json!({"data": {"asked": {"nodes": [pull]}, "mine": {"nodes": []}}, "involves": [pull]});
+    std::fs::write(at.join("gh.json"), all.to_string()).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    s.w.until("a review", |w| cards(w) == 1).await;
+    s.asked(AskBrain::Now).await;
+    assert_eq!(s.stream(Which::Open).await.talks.len(), 1);
+    // The next one who looks reads the cards, too.
+    s.w.wait(3_100).await;
+
+    let card = s.w.decisions.iter().find(|it| it.state == Decided::Open).unwrap().clone();
+    let leave = card.choices.iter().position(|it| it.does == Does::Back).unwrap();
+    std::fs::write(at.join("holds-services"), "0 open").unwrap();
+    s.w.ok(card.press(leave as u32).unwrap()).await;
+    let mut first = Post::open(at);
+    let first = tokio::spawn(async move { first.asked(AskBrain::Now).await });
+    s.w.until("it has read that no card is open", |_| at.join("held-services").exists()).await;
+    s.w.ok(Act::Undo { decision: card.id }).await;
+    let mut second = Post::open(at);
+    let mut second = tokio::spawn(async move { second.stream(Which::Open).await });
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut second).await;
+    std::fs::remove_file(at.join("holds-services")).unwrap();
+    first.await.unwrap();
+    for _ in 0..2 {
+        s.asked(AskBrain::Now).await;
+        let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.len(), 1, "{seen:?}");
+    }
 }
 
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.
@@ -1323,10 +1463,47 @@ async fn all_windows_hear_the_same_computer_to_call_at() {
     let _host = Engine::start(folder.path());
     let (mut one, mut two) = (Post::open(folder.path()), Post::open(folder.path()));
     let (far, near) = (HostId::new(), HostId::new());
-    let asks = |on, idle| AskBrain::Tells { on, idle };
+    let asks = |on, idle| AskBrain::Tells { on, idle, front: false };
     let both = tokio::join!(one.asked(asks(far, 600_000)), two.asked(asks(near, 1_000)));
     assert_eq!(both, (GotBrain::Tells(near), GotBrain::Tells(near)));
     assert_eq!(one.asked(asks(far, 0)).await, GotBrain::Tells(near), "it was said there already");
+}
+
+/// Nova is in front of the person on one computer, so none of them says it: that one says nothing by itself, and the others
+/// hear that it is that one. Also when they touched the other one last, in another program.
+#[tokio::test]
+async fn where_nova_is_in_front_comes_before_what_was_touched_last() {
+    let minute = 60_000;
+    let ask = async |all: &[(HostId, i64, bool)]| {
+        let folder = tempfile::tempdir().unwrap();
+        let _host = Engine::start(folder.path());
+        let mut said = vec![];
+        for (on, idle, front) in all {
+            let mut post = Post::open(folder.path());
+            let (on, idle, front) = (*on, *idle, *front);
+            said.push(tokio::spawn(async move { post.asked(AskBrain::Tells { on, idle, front }).await }));
+        }
+        let mut got = vec![];
+        for it in said {
+            got.push(it.await.unwrap());
+        }
+        got
+    };
+    let (nova, other) = (HostId::new(), HostId::new());
+    let is = |on| vec![GotBrain::Tells(on), GotBrain::Tells(on)];
+    assert_eq!(ask(&[(nova, minute, true), (other, 0, false)]).await, is(nova));
+    assert_eq!(ask(&[(nova, 60 * minute, true), (other, 0, false)]).await, is(other), "they left it an hour ago");
+
+    // It holds at once, also when the other one was told a moment ago. And no longer than it is so.
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut post = Post::open(folder.path());
+    let asks = |on, idle, front| AskBrain::Tells { on, idle, front };
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(other));
+    assert_eq!(post.asked(asks(nova, 0, true)).await, GotBrain::Tells(nova));
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(nova));
+    tokio::time::sleep(std::time::Duration::from_millis(10_300)).await;
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(other));
 }
 
 /// An agent of another computer put it away there. Here it is done as well, no line tells of it a second time, and with

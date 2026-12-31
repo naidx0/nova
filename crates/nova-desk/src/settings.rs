@@ -294,7 +294,7 @@ impl Desk {
             all.insert(at, one(BROWSER, "Pages", "Agents use", "", Way::Several, ways, now.into()));
             all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
         }
-        all.push(switch(CALLS, "Notifications", "Say when something needs you", "", self.calls()));
+        all.push(switch(CALLS, "Notifications", "In other programs, say when something needs you", "", self.calls()));
         let about = "";
         all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();

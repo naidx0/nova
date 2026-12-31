@@ -4,7 +4,7 @@
 
 use crate::{Host, tools, words};
 use nova_model::{
-    Body, CallState, Ended, Item, ItemId, Ms, RunId, Thing, ThingId, Tool, Who,
+    Body, CallState, Ended, Item, Ms, RunId, Thing, ThingId, Tool, Who,
     sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
 };
 use nova_store::{Keep, Result, Turn, Write};
@@ -16,14 +16,10 @@ use std::{
 
 /// Under this name the store keeps it.
 const SOURCES: &str = "sources";
-/// How an answer names them, once for each run.
-const GUIDE: &str = include_str!("sources.md").trim_ascii_end();
 /// Of what an agent looked up by itself so much is named.
 const OWN: usize = 20;
 /// So far back the end of a turn looks for what was in it.
 pub const BACK: u32 = 500;
-/// So many are listed for an agent at once, the last ones.
-const LISTED: usize = 200;
 
 pub fn kept(w: &Write, thing: ThingId) -> Result<Kept> {
     let all: Kept = w.kept(SOURCES, thing.0)?.unwrap_or_default();
@@ -47,94 +43,17 @@ fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -
     Ok(done)
 }
 
-/// By which number it goes, or why it is no source.
-fn says(page: &Page, all: &Kept) -> String {
-    let Some(no) = page.no else {
-        let day = page.day().map(|it| format!(", of {it}")).unwrap_or_default();
-        return match page.same.filter(|n| all.page(*n).is_some()) {
-            Some(of) => format!("is source s{}{day}. It has the same text as source s{of}, so both count once", page.n),
-            None => format!("is source s{}{day}", page.n),
-        };
-    };
-    let status = page.status.map(|it| format!(" ({it})")).unwrap_or_default();
-    format!("s{} is no source. {}{status}", page.n, no.words())
-}
-
-/// One line for each of them.
-fn list(pages: &[&Page], all: &Kept) -> String {
-    let line = |it: &&Page| {
-        let from = format!(
-            "{}{}",
-            words::clip(&words::line(&it.title), 80),
-            it.on.iter().map(|on| format!(", read on {on}")).collect::<String>()
-        );
-        let is = match (it.no, it.same.filter(|n| all.page(*n).is_some())) {
-            (Some(no), _) => {
-                format!(
-                    "s{} no source, {}{}",
-                    it.n,
-                    no.words(),
-                    it.status.map(|it| format!(" ({it})")).unwrap_or_default()
-                )
-            }
-            (None, Some(of)) => format!("s{} same text as s{of}", it.n),
-            (None, None) => format!("s{} {}", it.n, it.day().unwrap_or("without a date")),
-        };
-        format!("{is}: {} {from}", it.address)
-    };
-    pages.iter().map(line).collect::<Vec<_>>().join("\n")
-}
-
 impl Host {
-    /// Writes down what a window says that an agent read there. Gives what the agent hears of it behind the words of the page.
-    pub(crate) fn read_there(self: &Arc<Self>, thing: ThingId, proof: &str, step: ItemId, seen: &[Seen]) -> String {
+    /// Writes down what a window says that an agent read there. The agent hears nothing of it, so it costs no word.
+    pub(crate) fn read_there(self: &Arc<Self>, thing: ThingId, seen: &[Seen]) {
         let seen: Vec<_> = seen.iter().filter(|it| is_far(&it.address)).collect();
-        if seen.is_empty() {
-            return String::new();
+        if !seen.is_empty() {
+            // Who reads a page gets it all the same when this cannot be kept.
+            _ = self.write(Keep::Soon, |w| {
+                let pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
+                change(w, thing, |all| pages.into_iter().for_each(|page| _ = all.takes(page)))
+            });
         }
-        let done = self.write(Keep::Soon, |w| {
-            let mut pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
-            let all = change(w, thing, |all| {
-                for page in &mut pages {
-                    let at = all.takes(page.clone());
-                    // What it hears is of now, also where an older look went well.
-                    (page.n, page.same) = (all.pages[at].n, all.pages[at].same);
-                }
-                all.clone()
-            })?;
-            // The step says it too: who looks at it sees that nothing was read.
-            if let Some(no) = pages.last().and_then(|it| it.no)
-                && let Some(mut item) = w.item(step)?
-                && let Body::Did(did) = &mut item.body
-            {
-                did.no = Some(no.words().into());
-                w.put_item(item)?;
-            }
-            Ok((all, pages))
-        });
-        let Ok((all, pages)) = done else { return String::new() };
-        let text = match &*pages {
-            [page] => format!("This page {}.", says(page, &all)),
-            pages => tools::data("the pages that it read", &list(&pages.iter().collect::<Vec<_>>(), &all)),
-        };
-        self.passes.guided(proof, format!("\n{text}"), GUIDE)
-    }
-
-    /// All that was read for this session, for its agent. Nothing: nothing was.
-    pub(crate) fn sources(self: &Arc<Self>, thing: ThingId) -> Result<Option<String>> {
-        let all = self.write(Keep::Soon, |w| kept(w, thing))?;
-        if all.pages.is_empty() {
-            return Ok(None);
-        }
-        let more = all.pages.len().saturating_sub(LISTED);
-        let mut text = list(&all.pages.iter().skip(more).collect::<Vec<_>>(), &all);
-        if more > 0 {
-            text = format!("({more} older ones are not in this list)\n{text}");
-        }
-        for it in &all.against {
-            text += &format!("\ns{} says the opposite of s{}", it.two[0], it.two[1]);
-        }
-        Ok(Some(tools::data("the pages that were read for this session", &text)))
     }
 }
 

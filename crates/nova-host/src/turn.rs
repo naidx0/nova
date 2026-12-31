@@ -618,7 +618,7 @@ fn left_ended(w: &mut Write, thing: ThingId) -> Result<()> {
     }
     w.add(thing, ItemId::new(), None, Body::Note(LEFT.into()))?;
     // It stands there with a message that waits for its plan, and that goes all the same.
-    if w.thing(thing)?.is_some_and(|it| it.waits && it.limit.is_some()) {
+    if w.thing(thing)?.is_some_and(|it| it.waits_for_plan()) {
         return Ok(());
     }
     show(w, thing, Mark::Stopped, Some(words::line(LEFT)))
@@ -2537,7 +2537,12 @@ impl Worker {
                 if other {
                     it.fill = None;
                 }
+                let account = it.account.clone();
                 accounts::begins(w, &mut it, &turn.agent)?;
+                if it.account != account {
+                    // Its helpers that wait for the plan of the one before have this one now.
+                    host.swarm.moves.notify_one();
+                }
                 let lies = tools::lies(w, &it)?;
                 if let Some(pick) = it.at_it.clone() {
                     // What its program said since the last turn counts for this one. What was known before may be of another.
