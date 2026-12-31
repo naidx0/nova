@@ -157,6 +157,20 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/shows" => page(
             r#"<style>* { caret-color: transparent } #p { position: fixed; left: 320px; top: 160px; width: 160px; height: 32px; box-sizing: border-box }</style><label>Name <input></label><label>Password <input id=p type=password></label><button onclick="p.type='text'">Show</button>"#,
         ),
+        "/keeps-much" => page(&format!("<h1>Much</h1><script src=/much?{query}></script>")),
+        // No two are the same, and none gets smaller by being packed.
+        "/much" => {
+            let mut at = query.parse::<u64>().unwrap_or_default() + 1;
+            let mut words = String::with_capacity(4 << 20);
+            while words.len() < 4 << 20 {
+                at = at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                words.push_str(&format!("{at:016x}"));
+            }
+            (
+                "Cache-Control: max-age=2592000\r\nContent-Type: text/javascript\r\n".into(),
+                format!("window.much=\"{words}\""),
+            )
+        }
         "/form" => page(
             r#"<h1>Order</h1><form method=post action=/sent>
             <label>Name <input name=name></label><label for=mail>Mail</label><input id=mail name=mail type=email required>

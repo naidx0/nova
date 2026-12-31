@@ -12,6 +12,18 @@ use crate::world::{ACCOUNT, World};
 #[cfg(target_os = "macos")]
 pub const ALL: &[(&str, fn())] = &[
     (
+        "a_page_an_agent_pressed_in_only_sleeps_while_its_turn_runs",
+        a_page_an_agent_pressed_in_only_sleeps_while_its_turn_runs,
+    ),
+    (
+        "when_memory_is_really_short_a_page_ends_all_the_same_and_its_agent_hears_it_once",
+        when_memory_is_really_short_a_page_ends_all_the_same_and_its_agent_hears_it_once,
+    ),
+    (
+        "the_page_an_agent_used_last_sleeps_too_when_it_wants_nothing_there_for_long",
+        the_page_an_agent_used_last_sleeps_too_when_it_wants_nothing_there_for_long,
+    ),
+    (
         "an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent",
         an_agent_hears_what_broke_in_a_page_and_no_word_that_was_sent,
     ),
@@ -1449,15 +1461,70 @@ fn pages_that_an_agent_has_and_does_not_use_sleep_and_are_as_it_left_them() {
     sleeps(&w, last);
 }
 
+/// Ten agents with one page each kept all ten awake for as long as their turns went.
+#[cfg_attr(windows, test)]
+fn the_page_an_agent_used_last_sleeps_too_when_it_wants_nothing_there_for_long() {
+    let (_data, w) = world();
+    let page = w.open("/count");
+    w.does(page, r#"press("Add")"#);
+    w.wait(Duration::from_secs(90));
+    assert!(!w.heard(page, |n| *n == News::Asleep(true)), "it is at hand for a while");
+    sleeps(&w, page);
+    assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "2", "as it left it");
+}
+
 #[cfg_attr(windows, test)]
 fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     let (_data, w) = world();
+<<<<<<< the-base
     w.pages.has_memory(crate::world::full);
+||||||| 847d916c49
+    w.pages.has_room(|| false);
+=======
+    w.pages.has_room(|| false);
+    // A card that the site moves itself is moved without a press of the mouse, and that counts too.
+    let board = w.open("/board");
+    w.does(board, r#"drag("Paint the fence", "Closed")"#);
+>>>>>>> as-it-was
     let pages: Vec<_> = (0..9).map(|_| w.open("/count")).collect();
-    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    // Only read: one in which the agent did something stays as it is for as long as its turn runs.
+    pages[..6].iter().for_each(|page| _ = w.does(*page, r#"return read("css=#n")"#));
+    pages[6..].iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    sleeps(&w, board);
     pages[..7].iter().for_each(|page| sleeps(&w, *page));
     w.news.borrow_mut().clear();
     assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
+    let columns = w.does(board, r#"return readAll(".col").join()"#);
+    assert!(columns.find("Closed") < columns.find("Paint the fence"), "{columns}");
+}
+
+/// What it pressed there stands in no address, so it was gone and nobody said so.
+#[cfg_attr(windows, test)]
+fn a_page_an_agent_pressed_in_only_sleeps_while_its_turn_runs() {
+    let (_data, w) = world();
+    w.pages.has_room(|| false);
+    w.pages.is_short(|| false);
+    let pages: Vec<_> = (0..9).map(|_| w.open("/count")).collect();
+    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    pages[..7].iter().for_each(|page| sleeps(&w, *page));
+    w.wait(Duration::from_secs(1));
+    w.news.borrow_mut().clear();
+    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "1", "as it left it");
+    assert!(!w.heard(pages[0], |n| *n == News::Loading));
+}
+
+#[cfg_attr(windows, test)]
+fn when_memory_is_really_short_a_page_ends_all_the_same_and_its_agent_hears_it_once() {
+    let (_data, w) = world();
+    w.pages.has_room(|| false);
+    w.pages.is_short(|| true);
+    let pages: Vec<_> = (0..9).map(|_| w.open("/count")).collect();
+    pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
+    pages[..7].iter().for_each(|page| sleeps(&w, *page));
+    w.wait(Duration::from_secs(1));
+    let said = w.does(pages[0], r#"return read("css=#n")"#);
+    assert!(said.contains("What you did on it is gone") && said.ends_with('0'), "{said}");
+    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "once is enough");
 }

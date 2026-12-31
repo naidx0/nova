@@ -343,6 +343,7 @@ impl Page {
     }
 
     fn died(self: &Rc<Self>, words: &str) {
+        self.loses();
         self.shared.note(|board| {
             board.sessions.clear();
             board.document += 1;
@@ -600,6 +601,7 @@ impl Page {
 
     pub fn put_away(self: &Rc<Self>) {
         if self.may_be_put_away() {
+            self.loses();
             self.ends();
         }
     }
@@ -1156,6 +1158,7 @@ impl Page {
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
                 page.typed.set((false, page.typed.get().0));
+                page.did.set(false);
                 page.forgets_files();
                 page.no_form();
                 page.forgets_wishes();

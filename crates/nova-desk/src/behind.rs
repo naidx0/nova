@@ -85,6 +85,44 @@ impl Desk {
         }
     }
 
+    /// The pages in tabs whose agent is done with them, and that the person neither has in front of them nor ever took. A
+    /// session that waits for a helper, for an answer or for its next message is not done.
+    pub fn done_with(&self) -> Vec<ThingId> {
+        let front = self.places.in_front();
+        let goes = |it: &Thing| {
+            let placed = it.pinned || it.group.is_some() || it.with.is_some_and(|with| Some(with) != it.from);
+            let by = it.from.and_then(|by| self.thing(by));
+            !placed && !it.wanted && works_in(it) && !by.is_some_and(Thing::busy) && !self.agent_page_at_work(it)
+        };
+        let all = self.places.lent.iter().copied().filter(|it| !front.contains(&View::Thing(*it)));
+        all.filter(|it| self.places.tab_of(View::Thing(*it)).is_some() && self.thing(*it).is_some_and(goes)).collect()
+    }
+
+    /// The work is over, so these leave their tabs. Their rows stay and open them again, and the next ones of the session come
+    /// as these did.
+    pub fn done_working(&mut self, pages: &[ThingId]) {
+        self.stale = true;
+        let was = self.places.now;
+        self.places.take_out(pages, false);
+        self.begin_anew(was);
+        for page in pages {
+            self.places.lent.remove(page);
+            self.places.behind.insert(*page);
+        }
+    }
+
+    /// It came by itself, for its agent to work in. Its session may stand in no tab yet, and brings it along later.
+    pub(crate) fn lends(&mut self, page: ThingId) {
+        if !self.places.behind.contains(&page) && self.thing(page).is_some_and(works_in) {
+            self.places.lent.insert(page);
+        }
+    }
+
+    /// The person did something with it, so it stays until they close it.
+    pub fn takes_hold(&mut self, page: ThingId) {
+        self.places.lent.remove(&page);
+    }
+
     /// The person wants to see it: it stands in the side of its session, and so do the next ones that its agent works in.
     pub fn watch(&mut self, tool: ThingId) {
         self.places.behind.remove(&tool);
@@ -98,6 +136,7 @@ impl Desk {
         let was = self.places.now;
         self.places.take_out(&[tool], false);
         self.begin_anew(was);
+        self.places.lent.remove(&tool);
         self.places.behind.insert(tool);
         self.watches(tool, false);
     }

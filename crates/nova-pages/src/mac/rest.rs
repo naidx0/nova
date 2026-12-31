@@ -27,6 +27,7 @@ const SETTLES: u32 = 250;
 const LOOKS: Duration = Duration::from_secs(1);
 const AGAIN: u8 = 5;
 
+<<<<<<< the-base
 const STOPPED: &str = "This page stopped.";
 
 /// How much the computer has, and how much of it is free. What nobody can say counts as little.
@@ -46,6 +47,37 @@ pub fn memory() -> Memory {
         _ => Free::Little,
     };
     Memory { all: says::<u64>(c"hw.memsize").unwrap_or_default(), free }
+||||||| 847d916c49
+/// Whether a quarter of the memory is free and the system asks nobody for some.
+pub fn has_room() -> bool {
+    let says = |what: &std::ffi::CStr| {
+        let (mut is, mut size) = (0i32, size_of::<i32>());
+        // SAFETY: a name that ends, and room for the one number that both of these are.
+        let told =
+            unsafe { libc::sysctlbyname(what.as_ptr(), (&raw mut is).cast(), &mut size, std::ptr::null_mut(), 0) };
+        (told == 0).then_some(is)
+    };
+    says(c"kern.memorystatus_vm_pressure_level") == Some(1)
+        && says(c"kern.memorystatus_level").is_some_and(|free| free >= 25)
+=======
+/// One number that the system has under this name.
+fn says(what: &std::ffi::CStr) -> Option<i32> {
+    let (mut is, mut size) = (0i32, size_of::<i32>());
+    // SAFETY: a name that ends, and room for the one number that each of these is.
+    let told = unsafe { libc::sysctlbyname(what.as_ptr(), (&raw mut is).cast(), &mut size, std::ptr::null_mut(), 0) };
+    (told == 0).then_some(is)
+}
+
+/// Whether the system is about to end programs for their memory.
+pub fn is_short() -> bool {
+    says(c"kern.memorystatus_vm_pressure_level") == Some(4)
+}
+
+/// Whether a quarter of the memory is free and the system asks nobody for some.
+pub fn has_room() -> bool {
+    says(c"kern.memorystatus_vm_pressure_level") == Some(1)
+        && says(c"kern.memorystatus_level").is_some_and(|free| free >= 25)
+>>>>>>> as-it-was
 }
 
 /// Whether the engine has its clock of the screen run, for any page. That has a thread, and nothing else here has one of its
@@ -207,8 +239,27 @@ impl Page {
 
     /// Ends the program that draws it. It stays where it is and loads again when someone wants it.
     pub fn put_away(&self) {
+<<<<<<< the-base
         if self.may_be_put_away() {
             self.leaves_its_view();
+||||||| 847d916c49
+        if self.may_be_put_away()
+            && let Some(view) = self.view()
+        {
+            // SAFETY: as above.
+            *self.state.borrow_mut() = unsafe { view.interactionState() };
+            self.away.set(true);
+            self.shut();
+=======
+        if self.may_be_put_away()
+            && let Some(view) = self.view()
+        {
+            // SAFETY: as above.
+            *self.state.borrow_mut() = unsafe { view.interactionState() };
+            self.loses();
+            self.away.set(true);
+            self.shut();
+>>>>>>> as-it-was
         }
     }
 
@@ -220,6 +271,7 @@ impl Page {
     }
 
     pub fn died(self: &Rc<Self>) {
+        self.loses();
         self.answer(false, None);
         self.no_places();
         self.shared.note(|board| board.document += 1);
@@ -231,9 +283,18 @@ impl Page {
             }
             inner.finish(self, End::Gone);
         }
+<<<<<<< the-base
         if self.asleep.get().is_some() {
             // The system took back the memory of a page that slept. For the engine such a view sleeps for good: it wakes
             // none without a program, and throws for whatever else it is told. So the next one who wants it gets a new view.
+||||||| 847d916c49
+        if !self.awake() && self.asleep.get().is_some() && self.loads_again() {
+            // The system took back the memory of a page that slept.
+=======
+        if !self.awake() && self.asleep.get().is_some() && self.loads_again() {
+            // The system took back the memory of a page that slept.
+            self.did.set(false);
+>>>>>>> as-it-was
             self.typed.set((false, false));
             self.leaves_its_view();
             if self.awake() {

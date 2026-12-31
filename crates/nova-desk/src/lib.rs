@@ -1382,6 +1382,7 @@ impl Desk {
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
+                        self.places.lent.remove(&thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
                     }
@@ -1985,6 +1986,7 @@ impl Desk {
         self.stale = true;
         // Also when it is in front already, but behind that.
         self.put_over(Over::Nothing);
+        view.thing().into_iter().for_each(|it| self.takes_hold(it));
         match view {
             View::Control => self.places.control(),
             View::Thing(_) if self.apart.is_some() => self.go_in_a_tab(view),
@@ -2245,6 +2247,7 @@ impl Desk {
     /// The person chose a tool by its tab.
     pub fn choose_tool(&mut self, view: View) {
         self.stale = true;
+        view.thing().into_iter().for_each(|it| self.takes_hold(it));
         self.places.find(view);
     }
 
@@ -2352,6 +2355,7 @@ impl Desk {
                 self.places.behind.insert(id);
             }
             self.back_beside(from, id);
+            self.lends(id);
             return self.shows_asked(id);
         }
         if self.goes_behind(from, id) {
@@ -2359,6 +2363,7 @@ impl Desk {
             return;
         }
         self.places.open(view, self.strip(view), None, false);
+        self.lends(id);
     }
 
     /// Its agent opened an address that it has already. The page stands where it stood.
@@ -2661,7 +2666,10 @@ impl Desk {
             (_, Onto::Tab(id)) | (Hold::Tab(id), _) => self.places.tab(id).map(Tab::front),
             _ => None,
         };
-        [Some(view), onto_tab].into_iter().flatten().for_each(|it| self.keep_tab(it));
+        [Some(view), onto_tab].into_iter().flatten().for_each(|it| {
+            it.thing().into_iter().for_each(|it| self.takes_hold(it));
+            self.keep_tab(it);
+        });
         if let Some((tool, talk)) = self.into_side(held, onto) {
             self.places.take_out(&[tool], false);
             self.stand_beside(talk, View::Thing(tool), true);

@@ -5390,6 +5390,7 @@ fn after_a_sign_in_one_is_where_one_wanted_to_and_not_at_the_start() {
     says(&mut s, News::Address("https://mail.example.com/mail/u/0/#inbox".into()));
     assert_eq!(went(&s, other), 0);
 }
+<<<<<<< the-base
 
 #[test]
 fn setup_here_finds_saved_passwords_and_pairs_a_computer_from_a_new_tab() {
@@ -5472,3 +5473,69 @@ fn setup_here_explains_what_stays_in_chrome_before_reading_any_profile() {
     says_yes(&mut s);
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
+||||||| 847d916c49
+=======
+
+/// It went on a moment before the work was over, and its row leads to where it was last.
+#[test]
+fn a_page_that_loads_when_the_work_is_over_goes_when_it_is_there_and_its_row_leads_there() {
+    let mut s = Screen::new();
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let its = works_on(
+        &mut s,
+        talk,
+        &[("https://shop.example", "Shop", "Compares"), ("https://bank.example/a", "Bank", "Reads")],
+    );
+    let there = |s: &Screen| super::page(&s.window.nova, its[1]).is_some();
+    let says = |s: &mut Screen, news| super::hear(&mut s.window.nova, PageId(FIRST + 2), news);
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://bank.example/b".into()));
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| rests(s, talk));
+    s.run(64.0);
+    assert!(there(&s), "it is on its way");
+    says(&mut s, News::Loaded { ok: true });
+    s.run(64.0);
+    assert!(!there(&s));
+    // The engine of this test never made the page, so what its row says is taken back again.
+    let last = super::did(&s.window.nova).iter().rfind(|it| it.0 == its[1] && it.1.starts_with("went "));
+    assert_eq!(last, Some(&(its[1], "went https://bank.example/b".into())));
+}
+
+/// The first stands in front beside its session, the second behind it. Both came by themselves while their agent worked.
+#[test]
+fn a_page_its_agent_is_done_with_closes_unless_i_see_it_or_it_plays() {
+    let mut s = Screen::new();
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let its = works_on(
+        &mut s,
+        talk,
+        &[
+            ("https://shop.example", "Shop", "Compares"),
+            ("https://bank.example", "Bank", "Reads"),
+            ("https://tea.example", "Tea", "Reads"),
+        ],
+    );
+    let there = |s: &Screen| its.iter().map(|it| super::page(&s.window.nova, *it).is_some()).collect::<Vec<_>>();
+    let sound = |s: &mut Screen, plays| {
+        super::hear(&mut s.window.nova, PageId(FIRST + 3), News::Sound { plays, silent: false });
+        s.run(64.0);
+    };
+    sound(&mut s, true);
+    assert_eq!(there(&s), [true; 3], "their agent is at work");
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| rests(s, talk));
+    s.run(64.0);
+    assert_eq!(there(&s), [true, false, true], "one is in front of me, and one plays");
+    sound(&mut s, false);
+    assert_eq!(there(&s), [true, false, false], "it goes when that is over");
+    assert!(its.iter().all(|it| s.window.nova.desk.thing(*it).is_some_and(|it| !it.settled)), "their rows stay");
+    // I press in the last one, so it is mine to close.
+    super::hear(&mut s.window.nova, PageId(FIRST + 1), News::Focus(true));
+    s.press("#new-tab");
+    s.run(64.0);
+    assert_eq!(there(&s), [true, false, false]);
+}
+>>>>>>> as-it-was

@@ -893,3 +893,108 @@ fn what_is_closed_is_gone_and_what_an_agent_has_in_its_hand_goes_on() {
     s.rest();
     assert!(s.app.desk.thing(s.shop).unwrap().busy());
 }
+
+/// The person watches this session's agent, so what it works in comes beside by itself.
+fn watched() -> (Stage, ThingId) {
+    let mut s = stage();
+    let first = s.agent(s.shop, site("first.example"), "first.example", true);
+    s.desk().watch(first);
+    s.rest();
+    let page = s.agent(s.shop, site("a.example"), "a.example", true);
+    assert_eq!(s.stands(), "*[Shop !(>first.example a.example)]");
+    (s, page)
+}
+
+fn rests(s: &mut Stage, mark: Mark) {
+    let shop = s.shop;
+    s.pc[0].change(shop, |t| t.mark = mark);
+    s.rest();
+}
+
+#[test]
+fn a_page_its_agent_worked_in_leaves_its_tab_when_the_work_is_over_and_its_row_opens_it_again() {
+    let (mut s, page) = watched();
+    let shown = s.agent(s.shop, site("b.example"), "b.example", false);
+    let asked = s.asked("c.example");
+    s.pc[0].change(shown, |t| t.wanted = false);
+    assert_eq!(s.app.desk.done_with(), [], "its agent is at work");
+    rests(&mut s, Mark::Asks);
+    assert_eq!(s.app.desk.done_with(), [], "it waits for the person, and goes on then");
+    rests(&mut s, Mark::Fresh);
+    assert_eq!(s.app.desk.done_with(), [page], "not what they watched themselves, nor what was opened to be seen");
+    s.desk().done_working(&[page]);
+    s.rest();
+    assert!(!s.app.desk.needs_page(page) && s.app.desk.needs_page(shown) && s.app.desk.needs_page(asked));
+    assert!(!s.app.desk.thing(page).unwrap().settled, "its row stays as it was");
+    // It is not there by itself with its session again, only when the person wants it, and then it stays.
+    let (taxes, shop) = (s.taxes, s.shop);
+    s.desk().go(View::Thing(taxes));
+    s.desk().go(View::Thing(shop));
+    s.rest();
+    assert!(!s.app.desk.needs_page(page));
+    s.desk().go(View::Thing(page));
+    s.desk().go(View::Thing(taxes));
+    s.rest();
+    assert!(s.app.desk.needs_page(page));
+    assert_eq!(s.app.desk.done_with(), []);
+}
+
+/// The session stood in no tab when its agent opened the page, and brought it along when the person looked at it.
+#[test]
+fn a_page_that_came_beside_its_session_later_goes_as_well() {
+    let (mut s, _) = watched();
+    let tab = s.app.desk.tab().unwrap().id;
+    s.desk().close_tab(tab);
+    s.rest();
+    let (taxes, shop) = (s.taxes, s.shop);
+    let page = s.agent(shop, site("b.example"), "b.example", true);
+    assert!(!s.stands().contains("example"), "{}", s.stands());
+    s.desk().go(View::Thing(shop));
+    s.rest();
+    assert!(s.stands().contains("b.example"), "{}", s.stands());
+    rests(&mut s, Mark::Fresh);
+    s.desk().go(View::Thing(taxes));
+    s.rest();
+    assert!(s.app.desk.done_with().contains(&page));
+}
+
+#[test]
+fn a_page_of_an_agent_stays_when_the_person_has_it_or_did_something_with_it() {
+    type Does = fn(&mut Stage, ThingId);
+    let all: [(&str, Does); 6] = [
+        ("pressed in it", |s, it| s.desk().takes_hold(it)),
+        ("chose its tab", |s, it| s.desk().choose_tool(View::Thing(it))),
+        ("went to it", |s, it| s.desk().go(View::Thing(it))),
+        ("pulled it into the row", |s, it| s.desk().put_down(Hold::Thing(it), Onto::Strip(None))),
+        ("pinned it", |s, it| s.pc[0].change(it, |t| t.pinned = true)),
+        ("put it into a group", |s, it| s.pc[0].change(it, |t| t.group = Some("Prices".into()))),
+    ];
+    for (did, does) in all {
+        let (mut s, page) = watched();
+        does(&mut s, page);
+        let taxes = s.taxes;
+        s.desk().go(View::Thing(taxes));
+        rests(&mut s, Mark::Fresh);
+        assert_eq!(s.app.desk.done_with(), [], "{did}");
+        assert!(s.app.desk.needs_page(page), "{did}");
+    }
+}
+
+#[test]
+fn a_page_that_stands_in_front_stays_until_the_person_goes_elsewhere_also_after_a_new_start() {
+    let mut s = stage();
+    let first = s.agent(s.shop, site("first.example"), "first.example", true);
+    s.desk().watch(first);
+    s.desk().settle(first, true);
+    s.rest();
+    let page = s.agent(s.shop, site("a.example"), "a.example", true);
+    assert_eq!(s.stands(), "*[!Shop (>a.example)]");
+    rests(&mut s, Mark::Fresh);
+    assert_eq!(s.app.desk.done_with(), []);
+    s.app.close_and_open(&mut s.pc);
+    s.rest();
+    assert_eq!(s.app.desk.done_with(), []);
+    let taxes = s.taxes;
+    s.desk().go(View::Thing(taxes));
+    assert_eq!(s.app.desk.done_with(), [page]);
+}

@@ -923,6 +923,7 @@ impl Hand {
             if took == false {
                 return Err(No::Why(format!("{} does not take it, so nothing was moved.", capital(&to.words))));
             } else if took == true {
+                self.line.job(|page, run| Job::Did { page, run });
                 return self.settle(begun);
             }
         }

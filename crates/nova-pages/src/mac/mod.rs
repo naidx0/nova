@@ -89,7 +89,14 @@ struct Inner {
     downloads: RefCell<Option<PathBuf>>,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
+<<<<<<< the-base
     memory: Cell<fn() -> crate::Memory>,
+||||||| 847d916c49
+    room: Cell<fn() -> bool>,
+=======
+    room: Cell<fn() -> bool>,
+    short: Cell<fn() -> bool>,
+>>>>>>> as-it-was
     /// Nobody sees the window.
     covered: Cell<bool>,
     /// It has the keyboard of the person.
@@ -161,7 +168,14 @@ impl Pages {
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
             spare: Cell::new(None),
+<<<<<<< the-base
             memory: Cell::new(rest::memory),
+||||||| 847d916c49
+            room: Cell::new(rest::has_room),
+=======
+            room: Cell::new(rest::has_room),
+            short: Cell::new(rest::is_short),
+>>>>>>> as-it-was
             covered: Cell::new(false),
             front: Cell::new(false),
             timers: RefCell::default(),

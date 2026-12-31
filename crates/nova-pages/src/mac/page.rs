@@ -80,7 +80,7 @@ pub struct Own {
     /// Where Nova sent it, as the engine writes it, until something came of that. Only this runs ahead of what one sees.
     chosen: RefCell<Option<String>>,
     /// When the person last pressed or typed in it.
-    used: Cell<Option<Instant>>,
+    pub used: Cell<Option<Instant>>,
     /// The time on the last key. One that the page had no use for comes a second time, and is no new one.
     last_key: Cell<f64>,
     pub hand: Tools,
@@ -870,6 +870,7 @@ impl Page {
         self.up.upgrade().iter().for_each(|inner| inner.at_the_door(self));
         self.typed.set((false, self.typed.get().0 && self.sent.get()));
         self.typed_inside.set(false);
+        self.did.set(false);
         self.forgets_files();
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();

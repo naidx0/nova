@@ -600,6 +600,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let clock = nova.clock;
     signed::follows(nova);
     arrives(nova);
+    lets_go(nova);
     tiny::rests(nova);
     brings::tells(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
@@ -873,17 +874,23 @@ fn remember(nova: &mut Nova) -> Option<f64> {
             next = earlier(next, Some(at));
             continue;
         }
-        let web = web(nova);
-        let Some(page) = web.open.get_mut(&thing) else { continue };
-        page.told = (page.address.clone(), page.title.clone());
-        page.tell_at = clock + AGAIN;
-        let (url, title) = page.told.clone();
-        if let Some(known) = page.mine.then(|| web.known.called(&url, &title)).flatten() {
-            known.into_iter().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
-        }
-        nova.act(|d| d.went(thing, &url, &title));
+        tells_where(nova, thing);
     }
     next
+}
+
+fn tells_where(nova: &mut Nova, thing: ThingId) {
+    let (clock, web) = (nova.clock, web(nova));
+    let Some(page) = web.open.get_mut(&thing) else { return };
+    page.told = (page.address.clone(), page.title.clone());
+    page.tell_at = clock + AGAIN;
+    let (url, title) = page.told.clone();
+    if let Some(known) = page.mine.then(|| web.known.called(&url, &title)).flatten() {
+        known.into_iter().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
+    }
+    #[cfg(test)]
+    self::web(nova).did(thing, format_args!("went {url}"));
+    nova.act(|d| d.went(thing, &url, &title));
 }
 
 /// The window keeps the keyboard while tabbing through its buttons, including after Escape closes a menu.
@@ -1068,9 +1075,16 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+<<<<<<< the-base
     if whole::hear(nova, thing, &says) {
         return;
     }
+||||||| 847d916c49
+=======
+    if let Says::Focus(true) | Says::Held(Holder::Person) = says {
+        nova.act(|d| d.takes_hold(thing));
+    }
+>>>>>>> as-it-was
     #[cfg(target_os = "macos")]
     if let Says::Focus(true) = says {
         return webkit_pressed(nova, thing, id);
@@ -1287,18 +1301,44 @@ fn not_here(nova: &mut Nova, thing: ThingId, id: Uuid) {
     nova.ask(thing, Up::Paged { id, answer: PageAnswer { ok: false, text, pictures: vec![], ..Default::default() } });
 }
 
+/// It plays, listens, brings something down or sends it, or words stand in it that were not sent.
+fn in_the_middle(nova: &Nova, page: &Page) -> bool {
+    let there = seen(nova).pages.as_ref().zip(page.id);
+    page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
+}
+
+/// The pages that agents worked in go when the work is over. One that is in the middle of something goes after that.
+fn lets_go(nova: &mut Nova) {
+    let stays = |it: &ThingId| {
+        page(nova, *it).is_some_and(|page| {
+            let asks = page.asks.is_some() || page.wish.is_some() || page.starts.is_some() || page.offer.is_some();
+            // On a Mac the engine tells of no key that the person presses.
+            #[cfg(target_os = "macos")]
+            let asks = asks || seen(nova).pages.as_ref().zip(page.id).is_some_and(|(pages, id)| pages.was_touched(id));
+            asks || page.loading || hand::waits(page) || in_the_middle(nova, page)
+        })
+    };
+    let mut done = nova.desk.done_with();
+    done.retain(|it| !stays(it));
+    if !done.is_empty() {
+        // Its row opens it where it was last, also when it came there a moment ago.
+        for it in &done {
+            let far = files::far::lies(nova, *it).is_some();
+            if page(nova, *it).is_some_and(|page| !far && !page.address.is_empty() && page.told.0 != page.address) {
+                tells_where(nova, *it);
+            }
+        }
+        nova.act(|d| d.done_working(&done));
+    }
+}
+
 /// What of this computer may not go away by itself now: what stands in a pane in front, and pages in the middle of something.
 fn keeps(nova: &Nova) -> Vec<ThingId> {
     let in_front = nova.desk.tab().map_or(vec![], |tab| tab.panes()).into_iter().filter_map(|pane| pane.view.thing());
     let is_tool = |it: &ThingId| {
         nova.desk.thing(*it).is_some_and(|it| matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. }))
     };
-    let web = seen(nova);
-    let in_the_middle = |page: &Page| {
-        let there = web.pages.as_ref().zip(page.id);
-        page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
-    };
-    let pages = web.open.iter().filter(|(_, page)| in_the_middle(page)).map(|(thing, _)| *thing);
+    let pages = seen(nova).open.iter().filter(|(_, page)| in_the_middle(nova, page)).map(|(thing, _)| *thing);
     let mut all: Vec<_> = in_front.filter(is_tool).chain(pages).collect();
     all.retain(|&it| nova.road_for(it) == Some(HERE));
     all.sort();

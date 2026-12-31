@@ -746,6 +746,19 @@ fn a_page_that_dies_comes_back() {
     w.until("its return", || loads() > before);
 }
 
+/// It typed there and thinks, or works elsewhere, when the program of the page ends.
+#[test]
+fn an_agent_hears_that_what_it_typed_is_gone_with_the_program_of_the_page() {
+    let (_data, w) = world();
+    let page = w.open("/count");
+    w.does(page, r#"type("Note", "kept nowhere")"#);
+    w.clear();
+    w.crash(page);
+    w.until("its return", || w.heard(page, |n| *n == News::Loaded { ok: true }));
+    assert!(w.does(page, r#"return read("Note")"#).contains("What you did on it is gone"));
+    assert_eq!(w.does(page, r#"return read("Note")"#), "", "once is enough");
+}
+
 #[test]
 fn all_pages_come_back_when_the_engine_dies() {
     let (_data, w) = world();

@@ -155,7 +155,14 @@ struct Inner {
     spare: Cell<Option<PageId>>,
     /// The sites that the person signed out of while there was no page to do it with.
     leaves: RefCell<Vec<String>>,
+<<<<<<< the-base
     memory: Cell<fn() -> crate::Memory>,
+||||||| 847d916c49
+    room: Cell<fn() -> bool>,
+=======
+    room: Cell<fn() -> bool>,
+    short: Cell<fn() -> bool>,
+>>>>>>> as-it-was
     /// The place of the pages that are shut in was made ready for the engine.
     shut_began: Cell<bool>,
     /// Where names and passwords of the person lie.
@@ -188,11 +195,30 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
     Some(does())
 }
 
+<<<<<<< the-base
 /// How much the computer has, and how much of it is free. What nobody can say counts as little.
 fn memory() -> Memory {
+||||||| 847d916c49
+/// Whether a quarter of the memory is free.
+fn has_room() -> bool {
+=======
+/// Whether a quarter of the memory is free.
+fn has_room() -> bool {
+    load().is_some_and(|it| it <= 75)
+}
+
+/// Whether hardly any is.
+fn is_short() -> bool {
+    load().is_some_and(|it| it >= 95)
+}
+
+/// How much of the memory is in use, of a hundred.
+fn load() -> Option<u32> {
+>>>>>>> as-it-was
     use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     let mut is = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
     // SAFETY: it lives until the call returns, and says how large it is.
+<<<<<<< the-base
     let said = unsafe { GlobalMemoryStatusEx(&mut is) }.is_ok();
     let free = match (runs_out(), said && is.dwMemoryLoad <= 75) {
         (true, _) => Free::Critical,
@@ -217,6 +243,11 @@ fn runs_out() -> bool {
     LOW.with(|it| {
         it.is_some_and(|it| unsafe { QueryMemoryResourceNotification(it, &mut low) }.is_ok()) && low.as_bool()
     })
+||||||| 847d916c49
+    unsafe { GlobalMemoryStatusEx(&mut is) }.is_ok() && is.dwMemoryLoad <= 75
+=======
+    unsafe { GlobalMemoryStatusEx(&mut is) }.ok().map(|()| is.dwMemoryLoad)
+>>>>>>> as-it-was
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
@@ -321,7 +352,14 @@ impl Pages {
             downloads: RefCell::default(),
             before_screen: screen::Before::default(),
             spare: Cell::new(None),
+<<<<<<< the-base
             memory: Cell::new(memory),
+||||||| 847d916c49
+            room: Cell::new(has_room),
+=======
+            room: Cell::new(has_room),
+            short: Cell::new(is_short),
+>>>>>>> as-it-was
             shut_began: Cell::new(false),
             logins: RefCell::default(),
             allowed: RefCell::default(),
@@ -621,6 +659,7 @@ impl Inner {
                 self.close(page.id);
                 continue;
             }
+            page.loses();
             page.shut();
             self.finish(page, End::Gone);
             self.tell(page.id, News::Died { words: "The browser engine stopped.".into(), back: true });

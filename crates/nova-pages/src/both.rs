@@ -34,6 +34,8 @@ const REST: Duration = Duration::from_secs(15);
 const REST_OF_AN_AGENT: Duration = Duration::from_secs(30);
 /// So many of its pages an agent has at hand, the last ones it used. It goes to and fro between two, as people do.
 const AT_HAND: usize = 2;
+/// And for so long after it did something there. With ten agents at once those were twenty pages that never slept.
+const AT_HAND_FOR: Duration = Duration::from_secs(120);
 /// One in front of a window that nobody sees. People look at another window for a moment and come back.
 const REST_IN_FRONT: Duration = Duration::from_secs(30);
 /// A page of an agent asleep for this long is put away: its program ends, and it loads again when someone wants it. For the
@@ -55,6 +57,8 @@ const WEIGH_WITH_ROOM: u64 = 500 << 20;
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 /// So often a page gives a small picture of itself.
 const GLANCES: Duration = Duration::from_millis(950);
+/// What an agent hears of a page whose program had to end in the middle of its turn.
+const LOST: &str = "The page's program ended, so the page was loaded again. What you did on it is gone: look again.";
 /// When the engine threw something instead of doing it.
 const STUCK: &str = "The page does not answer. Close it and open it again.";
 /// A page that dies more often than this within a minute stays down until someone loads it again.
@@ -270,6 +274,11 @@ impl Pages {
             let since = page.aside.get().unwrap_or_else(Instant::now);
             page.aside.set((how == Stands::Aside).then_some(since));
         }
+    }
+
+    /// Who says whether it has hardly any left, instead of the system.
+    pub fn is_short(&self, says: fn() -> bool) {
+        self.0.short.set(says);
     }
 
     /// The window has another ground, and so have the pages that are there.
@@ -543,6 +552,12 @@ impl Pages {
         self.0.page(id).is_some_and(|page| page.typed.get().0 || page.brings() || page.sends().is_some())
     }
 
+    /// Whether the person ever pressed or wrote there, also in one that no agent has.
+    #[cfg(target_os = "macos")]
+    pub fn was_touched(&self, id: PageId) -> bool {
+        self.0.page(id).is_some_and(|page| page.used.get().is_some())
+    }
+
     /// The person takes the page without touching it.
     pub fn take(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Person));
@@ -711,7 +726,13 @@ impl Inner {
         }
         let run = self.runs.get();
         self.runs.set(run + 1);
-        let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
+        let fresh = page.shared.note(|board| {
+            let fresh = board.begin(run, Holder::Agent(ask.by));
+            if page.lost.take() && !fresh {
+                board.say(LOST.into());
+            }
+            fresh
+        });
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
         // Of no site: nobody can say what of the person stands there, so its agent begins as itself.
@@ -765,6 +786,10 @@ impl Inner {
         match job {
             Job::Call { page, run, call, session, method, params } => {
                 if let Some(page) = self.live(page, run) {
+                    let turns = ["mouseMoved", "mouseWheel"].iter().any(|it| params["type"] == *it);
+                    if method.starts_with("Input.") && !turns {
+                        page.did.set(true);
+                    }
                     if let Some(news) = seen(method, &params) {
                         self.tell(page.id, news);
                     }
@@ -797,6 +822,7 @@ impl Inner {
                     self.your_turn(&page, reason, words);
                 }
             }
+            Job::Did { page, run } => self.live(page, run).iter().for_each(|page| page.did.set(true)),
             Job::Tell { page, run, news } => {
                 if let Some(page) = self.live(page, run) {
                     self.tell(page.id, news);
@@ -1012,6 +1038,10 @@ pub struct Page {
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
+    /// An agent pressed something in this document.
+    pub did: Cell<bool>,
+    /// Its program ended after that, while the agent's turn ran. The agent has to hear it.
+    pub lost: Cell<bool>,
     /// When this document was given a file last, by hand or by an agent.
     given: Cell<Option<Instant>>,
     glanced: Cell<Option<Instant>>,
@@ -1068,6 +1098,8 @@ impl Page {
             tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
+            did: Default::default(),
+            lost: Default::default(),
             given: Default::default(),
             glanced: Default::default(),
             away: Default::default(),
@@ -1117,10 +1149,11 @@ impl Page {
         matches!(self.shared.board().holder, Holder::Agent(_))
     }
 
-    /// An agent works on it, or did so last. The others that it has sleep like those of the person.
+    /// An agent works on it, or did so last and a moment ago. The others that it has sleep like those of the person.
     pub fn at_hand(&self) -> bool {
         self.busy()
             || self.lent()
+                && self.worked.get().is_none_or(|at| at.elapsed() < AT_HAND_FOR)
                 && self
                     .up
                     .upgrade()
@@ -1388,6 +1421,14 @@ impl Page {
                 self.worked.get().filter(|_| self.lent()).map(|at| REST_OF_AN_AGENT.saturating_sub(at.elapsed()));
             let rest = rest.max(idle.unwrap_or_default()).max(self.sends().unwrap_or_default());
             inner.timer(self.id, Timer::Rest, if self.closed.get() { Duration::ZERO } else { rest });
+        } else if self.lent()
+            && !self.busy()
+            && let Some(at) = self.worked.get()
+            && let Some(inner) = self.up.upgrade()
+        {
+            // It is at hand for a while. `sleep` looks whether anybody else needs it then.
+            let left = AT_HAND_FOR.saturating_sub(at.elapsed()) + Duration::from_secs(1);
+            inner.timer(self.id, Timer::Rest, left);
         }
     }
 
@@ -1431,12 +1472,26 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
+    /// Its agent has it still, and pressed something there.
+    fn in_work(&self) -> bool {
+        self.lent() && self.did.get()
+    }
+
+    /// Its program ends, and it loads again when somebody wants it.
+    pub fn loses(&self) {
+        // One that runs a program there hears it at once.
+        let hears = self.asked.borrow().is_some();
+        self.lost.set(!hears && (self.lost.get() || self.lent() && (self.did.get() || self.typed.get().0)));
+    }
+
     pub fn may_be_put_away(&self) -> bool {
         self.loads_again()
             && self.asleep.get().is_some()
             && !self.away.get()
             && self.typed.get() == (false, false)
             && !self.awake()
+            // What its agent did there is gone when it loads again. After the turn nobody goes on with it.
+            && (!self.in_work() || self.up.upgrade().is_some_and(|inner| (inner.short.get())()))
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
     }

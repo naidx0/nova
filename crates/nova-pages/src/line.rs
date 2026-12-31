@@ -53,6 +53,11 @@ pub enum Job {
         reason: Turn,
         words: String,
     },
+    /// The program changed the page with its own scripts and not with keys or presses.
+    Did {
+        page: PageId,
+        run: u64,
+    },
     Tell {
         page: PageId,
         run: u64,
