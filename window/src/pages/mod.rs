@@ -826,6 +826,9 @@ pub fn expects(nova: &mut Nova) {
 /// first, and there is one between its two halves.
 const FIRST: f64 = 0.02;
 
+/// Nobody had a page for so long that the empty one went.
+fn idles(_: &mut Nova) {}
+
 fn warms_in(nova: &mut Nova, time: f64) {
     let at = nova.clock + time;
     let web = web(nova);
