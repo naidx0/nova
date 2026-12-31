@@ -5,6 +5,8 @@ mod comes;
 mod glass;
 mod pull;
 #[cfg(test)]
+mod same_tests;
+#[cfg(test)]
 mod tests;
 mod view;
 
