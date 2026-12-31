@@ -1148,9 +1148,9 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .looks-when { flex: none; font: var(--second); color: var(--words3); }
 .looks-tell { flex: 0 1 auto; min-width: 0; }
 /* The faintest ink in the box must hold over a white picture. */
-/* No outline or shadow. */
-.box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); --words3: var(--writes-quiet); }
-.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 78%, transparent); --pop-filter: var(--writes-filter); }
+/* One thin edge, as even all round, and no shadow: also where it is solid. */
+.box { position: relative; border-radius: var(--r-box); box-shadow: var(--writes-edge); --words2: var(--on-glass); --words3: var(--writes-quiet); }
+.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 62%, transparent); --pop-filter: var(--writes-filter); }
 @media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
 .question-place:not(.glass) { background: var(--page); }
 .talk-now { --calm: var(--on-glass); --words2: var(--on-glass); }
