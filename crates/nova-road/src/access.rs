@@ -19,7 +19,7 @@ use std::{
     },
     time::{Duration, SystemTime},
 };
-use tokio::time::Instant;
+use tokio::{sync::broadcast, time::Instant};
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
@@ -154,6 +154,15 @@ impl Book {
     }
 
     /// The connections to this device that are good, the newest first.
+    /// Any of the lines to it, when none of them goes the way that the kit has chosen. It chooses only once for all of them, and
+    /// after the line with that way was closed it stays with it, as long as there is another one.
+    fn astray(&self, id: EndpointId) -> Option<Connection> {
+        let all = self.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+        let mut all = all.filter(|line| line.remote_id() == id && line.close_reason().is_none()).peekable();
+        let first = all.peek().cloned();
+        first.filter(|_| !all.any(|line| line.paths().iter().any(|path| path.is_selected())))
+    }
+
     fn good(&self, id: EndpointId) -> impl Iterator<Item = Arc<Live>> {
         self.live.iter().rev().filter_map(Weak::upgrade).filter(move |live| {
             live.peer.remote_id() == id && live.check().is_ok() && live.peer.close_reason().is_none()
@@ -168,12 +177,17 @@ pub(crate) enum Change {
     Remove(EndpointId),
 }
 
+/// So long the kit may still go to the address of a line that was just closed.
+pub(crate) const FORGETS: Duration = Duration::from_millis(50);
+
 pub(crate) struct Access {
     store: Arc<dyn KeyStore>,
     removed: Mutex<Option<std::path::PathBuf>>,
     writer: Mutex<()>,
     book: Mutex<Book>,
     pub broke: crate::dial::Broke,
+    /// Who is there anew, or lost its old lines a moment ago. A call to it that is on its way begins once more.
+    pub anew: broadcast::Sender<EndpointId>,
 }
 
 fn locked<T>(lock: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
@@ -215,6 +229,7 @@ impl Access {
             writer: Mutex::new(()),
             book: Mutex::new(book),
             broke: Default::default(),
+            anew: broadcast::channel(64).0,
         })
     }
 
@@ -234,6 +249,19 @@ impl Access {
         // Also one that may not stay any more: it would keep the old address too.
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
         all.filter(|line| line.remote_id() == peer.remote_id()).for_each(|line| line.close(0u32.into(), b""));
+        // Whoever called while the last one was being closed went to its address, too.
+        let (anew, id) = (self.anew.clone(), peer.remote_id());
+        tokio::spawn(async move {
+            tokio::time::sleep(FORGETS).await;
+            let _ = anew.send(id);
+        });
+    }
+
+    /// Whether a call to it would go to an address where it is no more. Then what keeps that address is closed, and the other
+    /// one opens its own line again.
+    pub fn astray(&self, id: EndpointId) -> bool {
+        let line = locked(&self.book).ok().and_then(|book| book.astray(id));
+        line.inspect(|line| self.retire_path(line)).is_some()
     }
 
     /// The relay was gone: what went through it is over, and would pin everything new to the way that is gone.
@@ -244,8 +272,8 @@ impl Access {
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
     }
 
-    /// It says that it is there, so it may be there anew. Each line to it from before has to answer now, or it goes. Also one
-    /// that it had opened itself: nobody reads on that and waits, and it would keep the old address for all that comes.
+    /// It says that it is there, so it may be there anew, at another address. Each line to it from before has to answer now, or
+    /// it goes. Also one that it had opened itself: nobody reads on that and waits.
     pub async fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
         let mut unread = vec![];
         {
@@ -405,6 +433,9 @@ impl Access {
         });
         if !known {
             book.lines.push(peer.weak_handle());
+        }
+        if incoming && book.astray(id).is_some() {
+            let _ = self.anew.send(id);
         }
         let live = Arc::new(Live {
             peer,

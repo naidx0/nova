@@ -416,7 +416,14 @@ impl Service {
     async fn serve(&self, mut local: Box<dyn Stream>) -> io::Result<()> {
         let ask = timeout(WAIT, read(&mut *local)).await.map_err(gone)??;
         let invites = matches!(ask, Ask::Invite);
-        let (reply, remote) = match self.answer(ask).await {
+        let calls = matches!(ask, Ask::Connect(_));
+        let answer = tokio::select! {
+            it = self.answer(ask) => it,
+            // Who calls another computer says nothing until it is there. A call that nobody waits for any more would keep the
+            // address that did not answer, also for the next one.
+            _ = local.read_u8(), if calls => return Ok(()),
+        };
+        let (reply, remote) = match answer {
             Ok(ok) => ok,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (Answer::Refused, None),
             Err(e) if e.to_string() == nova_keys::OLDER => (Answer::Closed, None),

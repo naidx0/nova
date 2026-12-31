@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
-    sync::{broadcast, mpsc},
+    sync::mpsc,
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -45,7 +45,6 @@ pub struct Device {
     relays: RelayMap,
     access: Arc<Access>,
     failed: Arc<Failed>,
-    awake: broadcast::Sender<EndpointId>,
 }
 
 impl Identity {
@@ -65,13 +64,7 @@ impl Identity {
             .bind()
             .await
             .map_err(gone)?;
-        Ok(Device {
-            endpoint,
-            relays: map,
-            access: Access::new(self),
-            failed: Arc::default(),
-            awake: broadcast::channel(64).0,
-        })
+        Ok(Device { endpoint, relays: map, access: Access::new(self), failed: Arc::default() })
     }
 }
 
@@ -281,21 +274,32 @@ impl Device {
     }
 
     async fn reopen(&self, host: EndpointId) -> io::Result<Connection> {
-        let mut awake = self.awake.subscribe();
+        let mut anew = self.access.anew.subscribe();
         let mut network = self.endpoint.watch_addr();
         let before = network.get();
-        let call = || dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
-        let attempt = call();
-        tokio::pin!(attempt);
+        let mut moved = false;
         loop {
-            tokio::select! {
-                biased;
-                result = &mut attempt => return result,
-                Ok(id) = awake.recv() => if id == host { break },
-                Ok(addr) = network.updated() => if addr != before && !addr.addrs.is_empty() { break },
+            if self.access.astray(host) {
+                tokio::time::sleep(crate::access::FORGETS).await;
             }
+            {
+                let attempt = dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
+                tokio::pin!(attempt);
+                loop {
+                    tokio::select! {
+                        biased;
+                        result = &mut attempt => return result,
+                        Ok(id) = anew.recv() => if id == host { break },
+                        Ok(addr) = network.updated(), if !moved => if addr != before && !addr.addrs.is_empty() {
+                            moved = true;
+                            break;
+                        },
+                    }
+                }
+            }
+            // The call that ends here also kept the old address.
+            tokio::time::sleep(crate::access::FORGETS).await;
         }
-        call().await
     }
 
     pub fn door(&self) -> Door {
@@ -442,7 +446,7 @@ impl Device {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
                     self.access.wake_readers(id).await?;
-                    let _ = self.awake.send(id);
+                    let _ = self.access.anew.send(id);
                 }
                 return Err(refused(()));
             }

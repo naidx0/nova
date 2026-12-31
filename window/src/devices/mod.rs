@@ -26,6 +26,9 @@ use crate::start::Icon;
 #[cfg(test)]
 pub mod tests;
 
+#[cfg(test)]
+mod found;
+
 /// While they are shown: how often it is looked whether the other one came.
 const LOOK: f64 = 2.0;
 const LINK: &str = "join-link";
