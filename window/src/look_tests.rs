@@ -608,8 +608,9 @@ fn a_skill_on_two_computers() {
     each("12-skill", makes, |it| {
         opens_skill(it, "letters");
         let there = |s: &Screen| {
-            let all = s.all(".skill.open [data-does=\"remove\"]").into_iter();
-            all.clone().find(|it| s.window.ui.text_content(*it).ends_with("Desk"))
+            let line =
+                s.all(".skill.open .skill-on").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Desk"));
+            line.and_then(|it| s.window.ui.query_all_in(it, "[data-does=\"remove\"]").unwrap().first().copied())
         };
         it.s.run(500.0);
         if let Some(button) = there(&it.s) {
@@ -618,12 +619,12 @@ fn a_skill_on_two_computers() {
         it.shot("8-on-two-open");
         if let Some(button) = there(&it.s) {
             it.s.press_with(button, PointerButton::Primary);
-            it.s.until("it is gone there", |s| s.says(".need-chose") == "Removed from Desk");
+            it.s.until("it is gone there", |s| s.says(".skill.open .need-chose") == "Removed");
         }
         it.s.over_nothing();
         it.shot("8-on-two-removed");
         if it.press(&[".need-undo"]) {
-            it.s.until("it is back", |s| s.all(".need-just").is_empty() && there(s).is_some());
+            it.s.until("it is back", |s| there(s).is_some());
         }
         let road = desks.borrow().last().unwrap().1.clone();
         it.s.window.nova.act(|d| d.hear(&road, Down::Bye { words: nova_model::AWAY.into() }));

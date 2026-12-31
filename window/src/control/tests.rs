@@ -3055,7 +3055,15 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     opened(&mut s, "hours-00");
     s.until("whose it is", |s| s.says(".skill.open .plug-more").ends_with(end));
     let says = opened(&mut s, "notes");
-    assert!(!says.contains("commit") && says.ends_with("It goes for all your projects.Remove"), "{says}");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    // One computer has no name there, and where it lies stands under the pointer.
+    let says = says.replace("Remove", "");
+    assert!(says.ends_with("In Shop"), "no words but the switch and the button: {says}");
+    assert_eq!(s.each(ON_EACH), ["Remove"]);
+    let line = s.one(ON_EACH);
+    assert_eq!(attribute(&s, line, "title"), "In .agents/skills/notes of your home folder");
+    let heard = attribute(&s, line, "aria-label");
+    assert!(heard.contains("your home folder") && heard.contains("It goes for all your projects"), "{heard}");
 }
 
 /// "notes" is in the home folder of both computers: of the Desk, and of the Laptop, whose window comes second.
@@ -3090,19 +3098,31 @@ fn shows_skills(s: &mut Screen) {
     s.run(400.0);
 }
 
-const FROM_BOTH: [&str; 2] = ["Remove from this computer", "Remove from Desk"];
+/// One line for each computer.
+const ON_EACH: &str = ".skill.open .skill-on";
+const FROM_BOTH: [&str; 2] = ["This computerRemove", "DeskRemove"];
+
+fn attribute(s: &Screen, it: NodeId, name: &str) -> String {
+    s.window.ui.attr(it, name).and_then(|it| it.text().map(Into::into)).unwrap_or_default()
+}
 
 fn has_notes(s: &Screen) -> bool {
     s.folder().join(".agents/skills/notes/SKILL.md").exists()
 }
 
-/// With this word on it.
-fn removes(s: &mut Screen, says: &str) {
+/// The line of this computer, and where its button ends.
+fn line_of(s: &mut Screen, computer: &str) -> (NodeId, [f32; 2]) {
     s.run(400.0);
-    let all = s.all(REMOVES);
-    let it = all.into_iter().find(|it| s.window.ui.text_content(*it) == says);
-    let it = it.unwrap_or_else(|| panic!("{says}: {}", s.says(".plugs")));
-    s.press_with(it, PointerButton::Primary);
+    let line = s.all(ON_EACH).into_iter().find(|it| s.window.ui.text_content(*it).starts_with(computer));
+    let line = line.unwrap_or_else(|| panic!("{computer}: {}", s.says(".plugs")));
+    let ([_, y, _, high], button) = (s.rect(line), s.part(line, ".act"));
+    let [left, _, wide, _] = s.rect(button);
+    (line, [y + high / 2.0, left + wide])
+}
+
+fn removes(s: &mut Screen, computer: &str) {
+    let line = line_of(s, computer).0;
+    s.press_with(s.part(line, "[data-does=\"remove\"]"), PointerButton::Primary);
 }
 
 /// One skill has one row, whatever computers have it. Opened, it says each by itself, and one takes it away from one of them.
@@ -3116,20 +3136,25 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     assert_eq!(b.each(".skill .plug-end"), ["In all projects"]);
     skill_words_are_whole(&mut b);
     opened(&mut b, "notes");
-    b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
+    b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
     let says = b.says(".skill.open .plug-more");
-    for it in ["home folder on this computer", "home folder on Desk"] {
-        assert!(says.contains(it), "{it}: {says}");
-    }
+    assert!(!says.contains("folder") && !says.contains("all your projects"), "few words: {says}");
+    let (line, stood) = line_of(&mut b, "Desk");
+    assert_eq!(attribute(&b, line, "title"), "In .agents/skills/notes of your home folder");
+    assert_eq!(attribute(&b, b.part(line, ".act"), "aria-label"), "Remove notes from Desk");
+    assert_eq!(line_of(&mut b, "This computer").1[1], stood[1], "one under the other");
 
-    removes(&mut b, "Remove from Desk");
-    b.until("it is gone there", |s| s.each(".skill.open .need-chose") == ["Removed from Desk"]);
+    removes(&mut b, "Desk");
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
     assert_eq!((has_notes(&a), has_notes(&b)), (false, true));
     assert_eq!(skill_names(&b), ["notes"], "another one still has it");
-    assert_eq!((b.all(".need-just").len(), b.each(REMOVES)), (1, vec![FROM_BOTH[0].into()]), "once, and in the row");
+    let stands = line_of(&mut b, "Desk").1;
+    // A project of the Desk went from the switches above it. The button ends where the other one did.
+    assert!((stands[1] - stood[1]).abs() < 1.0, "{stands:?} and {stood:?}");
+    assert!(b.all(".need-just").is_empty(), "it has no line of its own beside that");
 
     b.press(".skill.open .need-undo");
-    b.until("it is back", |s| s.each(REMOVES) == FROM_BOTH && s.all(".need-just").is_empty());
+    b.until("it is back", |s| s.each(ON_EACH) == FROM_BOTH);
     assert!(has_notes(&a) && has_notes(&b));
 
     // From the one that one sits at first. The row does not jump to another head under the hand.
@@ -3139,30 +3164,29 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     };
     b.run(400.0);
     let before = head(&mut b);
-    removes(&mut b, "Remove from this computer");
-    b.until("it is gone here", |s| s.each(".skill.open .need-chose") == ["Removed from this computer"]);
+    removes(&mut b, "This computer");
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
     b.run(400.0);
     assert!((head(&mut b) - before).abs() < 1.0, "{} and {before}", head(&mut b));
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
     // The last one: now its line stands in place of the row, and both can come back.
-    removes(&mut b, "Remove from Desk");
+    removes(&mut b, "Desk");
     b.until("no row", |s| s.all(".skill").is_empty() && s.each(".need-chose").len() == 2);
     let mut went = b.each(".need-chose");
     went.sort();
     assert_eq!(went, ["Removed from Desk", "Removed from this computer"]);
     letter(&mut b, 'z');
     b.until("the last one is back, and the other one in its row", |s| {
-        skill_names(s) == ["notes"] && s.each(".skill.open .need-chose") == ["Removed from this computer"]
+        skill_names(s) == ["notes"] && s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]
     });
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
     // One saw that line a moment ago, so it is still in sight, and the key brings it back, too.
-    b.until("the key is on it", |s| s.says(".skill.open .need-undo") == "Bring backZ");
     letter(&mut b, 'z');
-    b.until("both", |s| s.each(REMOVES) == FROM_BOTH && has_notes(s));
-    removes(&mut b, "Remove from this computer");
-    b.until("it is gone here", |s| s.each(".skill.open .need-chose") == ["Removed from this computer"]);
+    b.until("both", |s| s.each(ON_EACH) == FROM_BOTH && has_notes(s));
+    removes(&mut b, "This computer");
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
 
     // Left and opened anew, it stands with the earlier ones, and says from which one it went.
     list(&mut b, "general");
@@ -3182,20 +3206,23 @@ fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_s
     for went in [false, true] {
         let (mut a, mut b, road) = notes_on_two();
         opened(&mut b, "notes");
-        b.until("what one can do", |s| s.each(REMOVES) == FROM_BOTH);
+        b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
         if went {
-            removes(&mut b, "Remove from Desk");
-            b.until("it is gone there", |s| s.each(".need-chose") == ["Removed from Desk"]);
+            removes(&mut b, "Desk");
+            b.until("it is gone there", |s| s.each(".skill.open .need-chose") == ["Removed"]);
             assert_eq!(b.all(".need-undo").len(), 1);
         }
         b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
         b.run(100.0);
-        assert_eq!(b.each(REMOVES), FROM_BOTH[..1]);
+        let line = if went { "DeskRemoved" } else { "Desk" };
+        assert_eq!(b.each(ON_EACH), ["This computerRemove", line]);
         let says = b.says(".skill.open .plug-more");
-        assert!(says.contains("Desk is away"), "{says}");
-        assert_eq!(b.all(".skill.open .plug-more .gone-mark").len(), 1, "with its sign, once");
-        assert_eq!(says.contains("Removed from Desk"), went, "{says}");
-        assert!(b.all(".need-undo").is_empty(), "{says}");
+        let line = b.all(ON_EACH)[1];
+        assert!(b.window.ui.text_content(line).starts_with("Desk") && !says.contains("away"), "{says}");
+        assert_eq!(b.window.ui.query_all_in(line, ".gone-mark").unwrap().len(), 1, "its sign says it");
+        let can = if went { "brought back" } else { "removed" };
+        assert_eq!(attribute(&b, line, "title"), format!("Can be {can} when Desk is back"));
+        assert!(attribute(&b, line, "aria-label").contains("Desk is away"));
         letter(&mut b, 'z');
         b.run(100.0);
         assert_eq!(b.says(".skill.open .plug-more"), says, "the key does nothing either");
