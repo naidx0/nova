@@ -708,15 +708,19 @@ fn what_nova_remembers() {
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
 struct Film {
     s: Screen,
-    name: &'static str,
+    name: String,
     n: usize,
     to: Option<std::process::Child>,
 }
 
 impl Film {
-    fn new(name: &'static str, mut s: Screen) -> Self {
-        s.window.nova.act(|d| _ = d.set("frame", "night"));
-        s.window.ui.set_viewport(1200.0, 760.0, 2.0);
+    fn new(name: &'static str, s: Screen) -> Self {
+        Self::of(name.into(), s, "night", (1200.0, 760.0), 2.0)
+    }
+
+    fn of(name: String, mut s: Screen, look: &str, (wide, high): (f32, f32), scale: f32) -> Self {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.window.ui.set_viewport(wide, high, scale);
         s.over_nothing();
         s.run(800.0);
         let mut makes = Command::new("ffmpeg");
@@ -729,7 +733,7 @@ impl Film {
             "-pix_fmt",
             "rgba",
             "-s",
-            "2400x1520",
+            &format!("{}x{}", wide * scale, high * scale),
             "-r",
             "60",
             "-i",
@@ -807,6 +811,62 @@ fn film_of_the_inbox() {
     }
     film.rolls(1600.0);
     film.ends();
+}
+
+/// 11: a panel is taken, the others make room, it is put down, and then Alt and an arrow do the same.
+fn sorting(look: &str) {
+    for size in SIZES {
+        let mut s = starts(|_| ());
+        let given = remembers(&mut s);
+        counted(&mut s, &given);
+        let mut film = Film::of(format!("11-memory-film-{look}-{}", size.0), s, look, size, 1.0);
+        // The first that may be moved, and past its neighbours.
+        let (from, to) = (2, if size.0 > 1000.0 { 4 } else { 3 });
+        // In a narrow window they stand further down.
+        let first = film.s.all(".panel-place")[from];
+        film.s.window.ui.scroll_into_view(first, ScrollBlock::Center);
+        film.rolls(500.0);
+        let middle = |film: &mut Film, at: usize| {
+            let it = film.s.all(".panel-place")[at];
+            let [x, y, w, _] = film.s.rect(it);
+            (x + w / 2.0, y + 30.0)
+        };
+        let ((x, y), to) = (middle(&mut film, from), middle(&mut film, to));
+        let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), PLAIN);
+        film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        film.rolls(200.0);
+        film.s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        for step in 1..=48 {
+            let way = f64::from(step) / 48.0;
+            let way = (way * way * (3.0 - 2.0 * way)) as f32;
+            let (x, y) = (x + (to.0 - x) * way, y + (to.1 - y) * way);
+            film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
+            film.rolls(1000.0 / 60.0);
+        }
+        film.rolls(600.0);
+        film.s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
+        film.rolls(700.0);
+        film.s.over_nothing();
+        // The keys are at the one that was put down.
+        for back in [true, true, false] {
+            let key = if back { Key::Left } else { Key::Right };
+            film.key(key, Modifiers { alt: true, ..PLAIN });
+            film.rolls(500.0);
+        }
+        film.ends();
+    }
+}
+
+#[test]
+#[ignore = "a film"]
+fn film_of_sorting_memory_in_night() {
+    sorting("night");
+}
+
+#[test]
+#[ignore = "a film"]
+fn film_of_sorting_memory_in_black() {
+    sorting("black");
 }
 
 /// 2: the list opens, an agent in it, and one finds a model.
