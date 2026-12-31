@@ -246,6 +246,21 @@ fn a_page_in_a_room_of_somebody_else_gets_no_file() {
     assert!(beside::lies(&s.window.nova, talk, "/home/ada/shop/index.html").is_none(), "and it has no address");
 }
 
+#[test]
+fn what_came_for_a_page_far_away_is_weighed_until_nobody_wanted_it_for_a_while() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>"), ("one.png", &long(300_000))]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let weighs = |s: &Screen| super::weighs(&s.window.nova)[2];
+    let before = weighs(&s).bytes;
+    studio.wants(&mut s, page, "one.png", None);
+    studio.serves(&mut s);
+    assert_eq!(weighs(&s).bytes, before + 300_000);
+    s.jump(crate::lately::STAYS + 60.0);
+    s.jump(1.0);
+    assert!(weighs(&s).bytes < 300_000, "{}", weighs(&s).bytes);
+}
+
 fn goes_away(s: &mut Screen) {
     s.window.nova.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
     s.run(48.0);
@@ -348,11 +363,21 @@ fn a_page_far_away_loads_again_when_it_or_what_lies_beside_it_was_written() {
     assert_eq!(beside::gave(&mut s.window.nova), [(no, Ok(new))]);
     looks(&mut s);
     assert_eq!(again(&s), 1);
+    // It stands there for longer than anything that came is kept.
+    s.jump(crate::lately::STAYS + 60.0);
+    s.jump(crate::lately::STAYS + 60.0);
+    studio.takes();
+    looks(&mut s);
+    assert_eq!(studio.takes(), [("look.css".to_owned(), u64::MAX)], "its bytes went, and it is still looked at");
+    studio.writes("look.css", 9, b"p { color: blue }");
+    looks(&mut s);
+    looks(&mut s);
+    assert_eq!(again(&s), 2);
     // The page itself.
     studio.writes("index.html", 9, b"<h1>Ships</h1>");
     afar::looks(&mut s.window.nova, page);
     studio.reads(&mut s, page);
-    assert_eq!(again(&s), 2);
+    assert_eq!(again(&s), 3);
     let no = studio.wants(&mut s, page, "index.html", None);
     let new = Part { size: 14, at: 0, bytes: b"<h1>Ships</h1>".to_vec() };
     assert_eq!(beside::gave(&mut s.window.nova), [(no, Ok(new))]);

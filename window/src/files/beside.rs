@@ -82,6 +82,12 @@ impl Beside {
     pub fn is_empty(&self) -> bool {
         self.kept.is_empty() && self.waits.is_empty() && self.said.is_empty() && self.wants.is_empty()
     }
+
+    /// Of how many files something is here, and how much that is together.
+    pub fn weighs(&self) -> (usize, usize) {
+        let all = self.kept.values().map(Kept::weighs).filter(|it| *it > 0);
+        (all.clone().count(), all.sum())
+    }
 }
 
 struct Want {
@@ -110,6 +116,8 @@ struct Kept {
     turns: u32,
     /// In seconds of the window.
     used: f64,
+    /// A page has it in it, and is loaded again when somebody writes it.
+    looked: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -400,18 +408,23 @@ fn fits(nova: &mut Nova) {
 pub fn looks(nova: &mut Nova, thing: ThingId) {
     let Some(at) = path(nova, thing).filter(|it| kind(nova, thing, it) == FileKind::Page) else { return };
     let (at, Some(host)) = (far_page::plain(&at.to_string_lossy()), host(nova, thing)) else { return };
-    let (Some((folder, own)), mine) = (parts(&at), &nova.see::<Files>().far.beside) else { return };
+    let (Some((folder, own)), here) = (parts(&at), &nova.see::<Files>().far.beside) else { return };
     let beside = |key: &Key| {
-        let (_, there) = mine.places.get(&key.0).filter(|it| it.0 == host)?;
+        let (_, there) = here.places.get(&key.0).filter(|it| it.0 == host)?;
         let whole = format!("{there}/{}", key.1);
         let (its, name) = whole.rsplit_once('/')?;
         let end = name.rsplit_once('.').map(|it| it.1.to_ascii_lowercase());
         (its == folder && name != own && end.is_some_and(|it| ENDS.contains(&&*it))).then_some(())
     };
-    let mut all: Vec<_> = mine.kept.iter().filter(|it| it.1.sure.is_some() && beside(it.0).is_some()).collect();
+    let mut all: Vec<_> = here.kept.iter().filter(|it| it.1.sure.is_some() && beside(it.0).is_some()).collect();
     all.sort_by(|a, b| b.1.used.total_cmp(&a.1.used).then_with(|| a.0.1.cmp(&b.0.1)));
-    let all: Vec<_> = all.into_iter().take(WATCHES).map(|it| it.0.clone()).collect();
-    all.into_iter().for_each(|key| asks_for(nova, thing, key, u64::MAX, Some(thing)));
+    let all: Vec<_> = all.into_iter().map(|it| it.0.clone()).collect();
+    for (n, key) in all.into_iter().enumerate() {
+        mine(nova).kept.get_mut(&key).into_iter().for_each(|it| it.looked = n < WATCHES);
+        if n < WATCHES {
+            asks_for(nova, thing, key, u64::MAX, Some(thing));
+        }
+    }
 }
 
 /// One that is being written counts when it has stood still for a moment.
@@ -447,10 +460,18 @@ pub fn turn(nova: &mut Nova, there: impl Fn(PageId) -> bool) -> Option<f64> {
     if far.is_empty() {
         return None;
     }
+    let stands = far.pages().next().is_some();
     let beside = mine(nova);
     let waited = beside.wants.len();
     beside.wants.retain(|it| cfg!(test) || there(it.page));
-    beside.kept.retain(|_, it| clock - it.used <= STAYS);
+    beside.kept.retain(|_, it| {
+        let old = clock - it.used > STAYS;
+        if old {
+            it.pieces.clear();
+        }
+        // A page can stand there for hours, and is still loaded again when one of these is written.
+        !old || stands && it.looked
+    });
     // Its computer is back, or a page that went made room.
     if waited > 0 {
         goes_on(nova);

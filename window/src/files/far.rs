@@ -68,8 +68,9 @@ impl Far {
 impl Far {
     /// How many files of other computers are here, and how large they are together.
     pub fn weighs(&self) -> (usize, usize) {
-        let ((many, bytes), open) = (self.seen.weighs(), self.all.values().filter(|it| !it.bytes.is_empty()));
-        (many + open.clone().count(), bytes + open.map(|it| it.bytes.len()).sum::<usize>())
+        let ((many, bytes), (more, theirs)) = (self.seen.weighs(), self.beside.weighs());
+        let open = self.all.values().map(|it| it.bytes.len()).filter(|it| *it > 0);
+        (many + more + open.clone().count(), bytes + theirs + open.sum::<usize>())
     }
 }
 
