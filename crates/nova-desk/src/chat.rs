@@ -2587,6 +2587,9 @@ impl Chat {
         let cut = |id: &RowId| matches!(made.get(id), Some(Made::Before(_))) && heads.iter().all(|it| it.0 != *id);
         new.iter_mut().filter(|it| cut(&it.id)).for_each(|it| it.version = version);
         now_made.extend(heads);
+        // A step that went into a line has no row, and what its row said goes with it. Else it would stay for as long as the talk.
+        let shown: HashSet<_> = new.iter().map(|it| it.id).collect();
+        now_made.retain(|it| it.0.part == Part::Item || shown.contains(&it.0));
         if last == u64::MAX {
             come(&mut new, last);
             let typed = (END..).zip(self.typed.iter().filter(|it| !self.listed.contains(&it.item.id)));
@@ -3010,11 +3013,14 @@ impl Chat {
             };
             let to = if to == 0 { 0 } else { self.folds_to(stood.get(&first).copied().unwrap_or(0), to) };
             stood.insert(first, to);
+            // What somebody opened stays, also when all around it folds. In the line that is open it stands already.
+            let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
+            let shows = self.is_open(past);
             let goes = |places: &std::ops::Range<u64>| {
                 places.start < to
                     && !is(places, &is_live)
                     && !is(places, &crate::story::is_not_let)
-                    && !self.is_read(places.start, places.end, false)
+                    && (shows || !self.is_read(places.start, places.end, false))
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
             let its = |i: &Item| {
@@ -3035,10 +3041,16 @@ impl Chat {
                 }
                 continue;
             }
-            let id = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
-            let (failed, open) = (self.failed(first..until, its), self.is_open(id));
+            let (id, open) = (past, shows);
+            let failed = self.failed(first..until, its);
             let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
-            let says = words::activity(done.into_iter(), false);
+            // One alone says what its own line said.
+            let one = if let [one] = done[..] {
+                crate::deeds::step(one, &self.kept, false, crate::OpenPlace::No, false)
+            } else {
+                None
+            };
+            let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
             let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
             let at = gone[0].0;
             let slot = Slot { id, version: version(id, &line), inside: 2, ..slots[at] };

@@ -326,7 +326,8 @@
 /* What stands open over a chapter has air under it. That of its own would move the line that one presses. */
 .in-story:not(.row-chapter) + .row-chapter { padding-top: 12px; }
 /* What it thinks streams whole. Over, a long one goes to its first six lines, and "more" stands at the end of the last one. */
-.told-thought { position: relative; padding: 3px 0 4px; color: var(--words3); cursor: default; --place: 250ms; }
+/* One line of it is as high as that of a step, which takes its place. */
+.told-thought { position: relative; padding: 4px 0; color: var(--words3); cursor: default; --place: 250ms; }
 .told-thought.no-words { display: none; }
 .told-thinks { overflow: hidden; }
 .told-thought:not(.live, .open) .told-thinks { max-height: 132px; }
