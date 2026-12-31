@@ -7,7 +7,7 @@ use nova_desk::{
     connected::here,
     known::{self as programs, known},
 };
-use nova_model::{Account, DoAccount, ThingId, account_folder, health::Part, of_account};
+use nova_model::{Account, DoAccount, Pick, ThingId, account_folder, health::Part, of_account};
 use std::{path::PathBuf, rc::Rc};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, NodeId, ui};
@@ -28,6 +28,8 @@ pub const SWITCH: &str = "Switch account";
 pub const ANOTHER: &str = "Sign in with another account";
 /// Where another agent goes on, and what stands over several of them.
 pub const GO_ON: &str = "Go on with";
+/// Who goes on then, behind the dots of a plan.
+pub const USED_UP: &str = "When it is used up";
 /// Of an agent whose program keeps one sign-in, everywhere.
 pub const CHANGE: &str = "Change account";
 /// As `.accounts` in control.css.
@@ -38,15 +40,29 @@ const WORDS: &str = "account-name";
 #[derive(Default)]
 struct Names(Option<String>);
 
+/// The person wants it for each time, and has not chosen yet with whom.
+#[derive(Default)]
+struct Each(bool);
+
 /// `at`: the computer. `thing`: pressed at the limit of this session, so its task goes on with the one that is chosen.
 pub fn open(nova: &mut Nova, at: usize, agent: String, under: Under, thing: Option<ThingId>) {
+    shows(nova, at, agent, under, thing, true);
+}
+
+/// The same with the other agents alone.
+pub fn open_others(nova: &mut Nova, at: usize, agent: String, under: Under, thing: Option<ThingId>) {
+    shows(nova, at, agent, under, thing, false);
+}
+
+fn shows(nova: &mut Nova, at: usize, agent: String, under: Under, thing: Option<ThingId>, accounts: bool) {
     nova.my::<Names>().0 = None;
+    nova.my::<Each>().0 = false;
     nova.act(|d| {
         d.wall(super::wall());
         d.look_at_accounts(at, &agent);
     });
-    nova.sheet_over(under, NAME, move |_, node, _| {
-        Box::new(Glass { node, at, agent: agent.clone(), thing, first: true, named: None })
+    nova.sheet_over(under, if accounts { NAME } else { GO_ON }, move |_, node, _| {
+        Box::new(Glass { node, at, agent: agent.clone(), accounts, thing, first: true, named: None })
     });
 }
 
@@ -54,14 +70,16 @@ pub fn open(nova: &mut Nova, at: usize, agent: String, under: Under, thing: Opti
 pub struct Past {
     /// Where, and of which agent.
     accounts: Option<(usize, String)>,
+    stands: Option<(usize, String)>,
     others: Vec<Other>,
 }
 
 impl Past {
     /// Nothing when it stands at none, or nobody else can.
     pub fn of(nova: &Nova, thing: ThingId) -> Option<Self> {
-        let (accounts, others) = (nova.desk.switches_at(thing), nova.desk.others_at(thing));
-        (accounts.is_some() || !others.is_empty()).then_some(Self { accounts, others })
+        let d = &nova.desk;
+        let (accounts, others) = (d.switches_at(thing), d.others_at(thing));
+        (accounts.is_some() || !others.is_empty()).then(|| Self { accounts, stands: d.at_limit_of(thing), others })
     }
 
     /// Nobody else but this one, so there is nothing to choose.
@@ -69,7 +87,7 @@ impl Past {
         if let (None, [it]) = (&self.accounts, &self.others[..]) { Some(it) } else { None }
     }
 
-    pub fn says(&self) -> String {
+    fn says(&self) -> String {
         match self.only() {
             Some(it) => format!("{GO_ON} {}", it.name),
             None if self.accounts.is_some() => SWITCH.into(),
@@ -77,26 +95,54 @@ impl Past {
         }
     }
 
-    /// For the pointer: what the press does not say.
-    pub fn about(&self) -> Option<String> {
-        self.only().and_then(left)
-    }
-
-    /// `under`: what was pressed.
-    pub fn pressed(&self, nova: &mut Nova, thing: ThingId, under: Under) {
+    fn pressed(&self, nova: &mut Nova, thing: ThingId, under: Under) {
         if let Some(it) = self.only() {
             let pick = it.pick.clone();
             return nova.act(|d| d.gives_to(thing, pick));
         }
-        if let Some((at, agent)) = self.accounts.clone() {
-            return open(nova, at, agent, under, Some(thing));
-        }
-        nova.my::<Names>().0 = None;
-        nova.act(|d| d.wall(super::wall()));
-        nova.sheet_over(under, GO_ON, move |_, node, _| {
-            Box::new(Glass { node, at: 0, agent: String::new(), thing: Some(thing), first: true, named: None })
-        });
+        self.opens(nova, thing, under);
     }
+
+    fn opens(&self, nova: &mut Nova, thing: ThingId, under: Under) {
+        match (self.accounts.clone(), self.stands.clone()) {
+            (Some((at, agent)), _) => open(nova, at, agent, under, Some(thing)),
+            (_, Some((at, agent))) => open_others(nova, at, agent, under, Some(thing)),
+            _ => {}
+        }
+    }
+
+    /// The button, and beside one that goes at once a small one for each time. `under`: where the glass opens.
+    pub fn draw(
+        self,
+        doc: &mut Document,
+        node: NodeId,
+        nova: &Nova,
+        thing: ThingId,
+        class: &'static str,
+        under: fn(String) -> Under,
+    ) -> NodeId {
+        let (id, each_id) = (format!("other-account-{thing}"), format!("goes-on-each-{thing}"));
+        let (says, only) = (self.says(), self.only().is_some());
+        // For the pointer: what the press does not say.
+        let about = self.only().and_then(left);
+        let each = self.stands.as_ref().map(|(at, agent)| each_time(nova, *at, agent)).unwrap_or_default();
+        let (it, at) = (Rc::new(self), id.clone());
+        let its = Rc::clone(&it);
+        ui!(retain doc, node =>
+            <span class="past-limit">
+                <button id={id} class={class} title={about} on:click={press(move |n| it.pressed(n, thing, under(at.clone())))}>{says}</button>
+                if only { <button id={each_id.clone()} class="icon small past-more" title={each.clone()} aria-label={each} aria-haspopup="dialog" on:click={{
+                    let (its, each_id) = (Rc::clone(&its), each_id.clone());
+                    press(move |n| its.opens(n, thing, under(each_id.clone())))
+                }}><i:{Icon::ChevronDown12} class="small"/></button> }
+            </span>
+        )
+    }
+}
+
+fn each_time(nova: &Nova, at: usize, agent: &str) -> String {
+    let info = nova.desk.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent));
+    format!("Each time {} is used up", info.map_or(agent, |it| &it.label))
 }
 
 /// "62% left". Nothing where nobody said it.
@@ -104,32 +150,74 @@ fn left(it: &Other) -> Option<String> {
     it.left.map(|it| format!("{it}% left"))
 }
 
-/// The other agents that can go on, under the accounts or alone.
-fn others(doc: &mut Document, node: NodeId, all: &[Other], thing: Option<ThingId>) -> NodeId {
-    ui!(retain doc, node =>
-        <div class="agents-on" role="group" aria-label={GO_ON}>
-            <p class="head accounts-of">{GO_ON}</p>
-            for it in all, key = it.pick.agent.clone() {
-                <button id={format!("go-on-{}", it.pick.agent)} class="row agent-one" aria-label={[Some(it.name.clone()), left(it)].into_iter().flatten().collect::<Vec<_>>().join(", ")} on:click={{
-                    let pick = it.pick.clone();
-                    press(move |n| {
-                        n.shut_over();
-                        thing.into_iter().for_each(|thing| n.act(|d| d.gives_to(thing, pick.clone())));
+/// Whose plan is used up, or may be one day.
+#[derive(Clone)]
+struct Whose {
+    at: usize,
+    agent: String,
+    thing: Option<ThingId>,
+}
+
+impl Whose {
+    fn then(&self, nova: &mut Nova, to: Option<Pick>) {
+        let agent = self.agent.clone();
+        nova.my::<Each>().0 = false;
+        nova.act(|d| d.do_account(self.at, DoAccount::Then { agent, to }));
+    }
+
+    /// A session at its limit goes on with this one now. `each`: and so does all else from now on.
+    fn chooses(&self, nova: &mut Nova, pick: &Pick, each: bool) {
+        if let Some(thing) = self.thing {
+            nova.shut_over();
+            nova.act(|d| d.gives_to(thing, pick.clone()));
+        }
+        if each || self.thing.is_none() {
+            self.then(nova, Some(pick.clone()));
+        }
+    }
+
+    /// The other agents, under the accounts or alone, and the line that makes one of them the usual way.
+    fn draw(&self, doc: &mut Document, node: NodeId, nova: &Nova, all: &[Other]) -> NodeId {
+        let then = nova.desk.then(self.at, &self.agent).map(|it| it.agent.clone());
+        let each = then.is_some() || nova.see::<Each>().0;
+        let head = if each { format!("Each time, {}", GO_ON.to_lowercase()) } else { GO_ON.into() };
+        let only = if let [it] = all { Some(it.pick.clone()) } else { None };
+        ui!(retain doc, node =>
+            <div class="agents-on">
+                <p class="head accounts-of">{head.clone()}</p>
+                <div role="group" aria-label={head}>
+                    for it in all, key = it.pick.agent.clone() {
+                        <button id={format!("go-on-{}", it.pick.agent)} class="row agent-one" aria-label={[Some(it.name.clone()), left(it)].into_iter().flatten().collect::<Vec<_>>().join(", ")}
+                            aria-pressed={(then.as_ref() == Some(&it.pick.agent)).to_string()} on:click={{
+                            let (whose, pick) = (self.clone(), it.pick.clone());
+                            press(move |n| whose.chooses(n, &pick, each))
+                        }}>
+                            <span class="account-tick"><i:{marks::agent(&it.pick.agent)}/></span>
+                            <b class="fades">{&it.name}</b>
+                            if then.as_ref() == Some(&it.pick.agent) { <i:check class="small"/> }
+                            <span class="account-about digits">{left(it).unwrap_or_default()}</span>
+                        </button>
+                    }
+                </div>
+                <button id="each-time" class="row each-time" role="checkbox" aria-checked={each.to_string()} on:click={{
+                    let (whose, only, stored) = (self.clone(), only.clone(), then.is_some());
+                    press(move |n| match &only {
+                        _ if stored => whose.then(n, None),
+                        Some(pick) if !each => whose.chooses(n, pick, true),
+                        _ => n.my::<Each>().0 = !each,
                     })
-                }}>
-                    <span class="account-tick"><i:{marks::agent(&it.pick.agent)}/></span>
-                    <b class="fades">{&it.name}</b>
-                    <span class="account-about digits">{left(it).unwrap_or_default()}</span>
-                </button>
-            }
-        </div>
-    )
+                }}><i class="yes-box">if each { <i:check/> }</i><span class="fades">{each_time(nova, self.at, &self.agent)}</span></button>
+            </div>
+        )
+    }
 }
 
 struct Glass {
     node: NodeId,
     at: usize,
     agent: String,
+    /// Not only the other agents.
+    accounts: bool,
     thing: Option<ThingId>,
     first: bool,
     named: Option<String>,
@@ -185,6 +273,11 @@ pub fn goes_on(nova: &mut Nova, thing: ThingId, command: &str) {
         account.into_iter().for_each(|account| d.do_account(at, DoAccount::Use { agent: agent.clone(), account }));
         d.goes_on_with_account(thing);
     });
+}
+
+/// From now on, for all that comes: what is pressed on its card.
+pub fn uses_from_now(nova: &mut Nova, at: usize, agent: String, it: &Account) {
+    uses(nova, at, agent, it, None);
 }
 
 fn uses(nova: &mut Nova, at: usize, agent: String, it: &Account, thing: Option<ThingId>) {
@@ -317,6 +410,13 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         let (agent, under) = (agent.clone(), under.clone());
         item(Icon::Users, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
     });
+    let goes_on = !d.others_for(at, &agent).is_empty() || d.then(at, &agent).is_some();
+    let then = goes_on.then(|| {
+        let (agent, under) = (agent.clone(), under.clone());
+        item(Icon::ArrowRight, USED_UP, move |n| {
+            open_others(n, at, agent.clone(), Under::Below(under.clone()), None);
+        })
+    });
     let add = accounts.filter(|_| local).map(|it| it.next.clone()).map(|next| {
         let agent = agent.clone();
         item(Icon::Plus, "Add another account", move |n| signs_in(n, at, &agent, &next))
@@ -358,7 +458,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
             asks(under, format!("Remove {name} from Nova"), says, move |n| forgets(n, &agent, &name))
         }),
     };
-    let all = [vec![Some(again), sign_in, out], vec![names, switch, add], vec![update, kept], vec![removes]];
+    let all = [vec![Some(again), sign_in, out], vec![names, switch, then, add], vec![update, kept], vec![removes]];
     nova.menu(Under::Node(button), "More", in_groups(all));
 }
 
@@ -385,18 +485,23 @@ fn forgets(nova: &mut Nova, agent: &str, name: &str) {
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let about = |show: &Show| matches!(show, Show::Control | Show::Computers | Show::Models);
-        if !std::mem::take(&mut self.first) && !news.own::<Names>() && !news.any(about) {
+        let own = news.own::<Names>() || news.own::<Each>();
+        if !std::mem::take(&mut self.first) && !own && !news.any(about) {
             return;
         }
         let (d, at) = (&nova.desk, self.at);
-        let on = self.thing.map_or(vec![], |thing| d.others_at(thing));
-        if self.agent.is_empty() {
+        let stands = self.thing.map_or(Some((at, self.agent.clone())), |thing| d.at_limit_of(thing));
+        let on = self.thing.map_or_else(|| d.others_for(at, &self.agent), |thing| d.others_at(thing));
+        let whose = stands.map(|(at, agent)| Whose { at, agent, thing: self.thing });
+        let then = |it: &Whose| !on.is_empty() || self.thing.is_none() && d.then(it.at, &it.agent).is_some();
+        let whose = whose.filter(then);
+        if !self.accounts {
             // The plan is open again, or the last of them is used up as well.
-            if on.is_empty() {
-                hand(doc, Nova::shut_over);
-            } else {
-                let thing = self.thing;
-                ui!(retain doc, self.node => <div class="accounts">{|doc: &mut Document, node| others(doc, node, &on, thing)}</div>);
+            match whose {
+                None => hand(doc, Nova::shut_over),
+                Some(whose) => {
+                    ui!(retain doc, self.node => <div class="accounts">{|doc: &mut Document, node| whose.draw(doc, node, nova, &on)}</div>);
+                }
             }
             return;
         }
@@ -428,7 +533,7 @@ impl Area for Glass {
                         press(move |n| signs_in(n, at, &agent, &next))
                     }}><i:plus/>"Sign in to another"</button>
                 }
-                if !on.is_empty() { {|doc: &mut Document, node| others(doc, node, &on, self.thing)} }
+                if let Some(whose) = &whose { {|doc: &mut Document, node| whose.draw(doc, node, nova, &on)} }
             </div>
         );
         if self.named != *names {

@@ -432,7 +432,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
-    let past = plan.and_then(|_| control::accounts::Past::of(nova, thing)).map(|it| (it.says(), it.about(), it));
+    let past = plan.and_then(|_| control::accounts::Past::of(nova, thing));
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
         _ if plan.is_some() => (since, says),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
@@ -569,9 +569,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 if stays { {|doc: &mut Document, at| prints::stays(doc, at, thing)} }
                             }
                             // It goes by itself, and at once with another account or another agent.
-                            if let Some((says, about, past)) = past { <button id={format!("other-account-{thing}")} class="act bare goes-over" title={about} on:click={press(move |n| {
-                                past.pressed(n, thing, Under::Node(format!("other-account-{thing}")));
-                            })}>{says}</button> }
+                            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, nova, thing, "act bare goes-over", Under::Node)} }
                         </div>
                     }
                     <span class="with-grows"></span>

@@ -2086,7 +2086,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
-    let past = helps.and_then(|_| control::accounts::Past::of(nova, thing)).map(|it| (it.says(), it.about(), it));
+    let past = helps.and_then(|_| control::accounts::Past::of(nova, thing));
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));
     ui!(retain doc, at =>
@@ -2110,9 +2110,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 let does = way.does.clone();
                 press(move |n| control::inbox::pressed(n, &does))
             }}>{&way.words}</button> }
-            if let Some((says, about, past)) = past { <button id={format!("other-account-{thing}")} class="act" title={about} on:click={press(move |n| {
-                past.pressed(n, thing, crate::float::Under::Below(format!("other-account-{thing}")));
-            })}>{says}</button> }
+            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, nova, thing, "act", crate::float::Under::Below)} }
         </div> }
         if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
             {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}

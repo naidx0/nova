@@ -103,6 +103,7 @@
 .usage-plan-head > b { flex: none; font: var(--name); color: var(--words); }
 .usage-uses { flex: none; margin-right: -4px; color: var(--words2); }
 .usage-about { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--second); color: var(--words3); }
+.usage-use { height: 24px; margin: 0 -4px; }
 .usage-old { flex: none; font: var(--second); color: var(--words3); }
 .usage-plan-head > .icon { color: var(--words3); }
 .usage-plan-head > .icon:hover, .usage-plan-head > .icon:focus-visible { color: var(--words); }
