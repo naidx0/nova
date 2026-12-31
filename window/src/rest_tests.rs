@@ -35,7 +35,7 @@ fn an_engine_apart() {
     if let Some(data) = std::env::var_os("NOVA_ENGINE_AT") {
         let tools = ["--exact", "--ignored", "tests::the_tools_of_an_agent"].map(|word| format!("--first={word}"));
         let folder = data.to_string_lossy().into_owned();
-        nova_host::program([folder, "--pretend".into()].into_iter().chain(tools));
+        _ = nova_host::program([folder, "--pretend".into()].into_iter().chain(tools));
         std::process::exit(0);
     }
 }
