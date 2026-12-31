@@ -129,11 +129,11 @@ fn the_pointer_stays_away() {
     left_out(&w, &[("near", r##"hover("css=#x")"##)], None);
 }
 
-/// The question came by itself. To leave such a page is a yes as well, where the browser asks: it does not on every system.
+/// The question came by itself, and "No" can be what goes further. To leave such a page is a yes as well, where the browser asks: it does not on every system.
 #[test]
-fn a_question_of_the_page_gets_no_yes() {
+fn a_question_of_the_page_gets_no_answer() {
     let (_data, w) = world();
-    left_out(&w, &[("asks", r#"pause(3); answer(true)"#)], None);
+    left_out(&w, &[("asks", r#"pause(3); answer(true)"#), ("asks", r#"pause(3); answer(false)"#)], None);
     let leaves = r#"key("PageDown"); try { goto("HERE/try?there") } catch (e) {} answer(true)"#;
     let answer = tries(&w, "link-that-asks", leaves, None, "").0;
     assert!(answer.end == End::Left || answer.text.contains("The page asks nothing"), "{answer:?}");
