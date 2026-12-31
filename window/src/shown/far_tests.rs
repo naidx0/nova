@@ -122,6 +122,14 @@ impl Afar {
         self.gives(id, 0, bytes.len() as u64, bytes);
     }
 
+    /// Swipes the row to this end of it.
+    fn swipes(&mut self, end: bool) {
+        let row = self.s.one(".part-row");
+        let to = if end { self.s.window.ui.max_scroll(row).x } else { 0.0 };
+        self.s.window.ui.set_scroll(row, to, 0.0);
+        self.s.run(100.0);
+    }
+
     fn stand(&self) -> usize {
         stand(&self.s)
     }
@@ -192,14 +200,10 @@ fn of_forty_pictures_only_those_in_sight_come_two_at_a_time() {
     };
     let first = all(&mut a);
     assert!((2..8).contains(&first.len()) && first.contains(&names[0]), "{first:?}");
-    let row = a.s.one(".part-row");
-    let end = a.s.window.ui.max_scroll(row).x;
-    a.s.window.ui.set_scroll(row, end, 0.0);
-    a.s.run(100.0);
+    a.swipes(true);
     let then = all(&mut a);
     assert!(then.len() < 16 && then.contains(&names[39]) && !then.contains(&names[20]), "{then:?}");
-    a.s.window.ui.set_scroll(row, 0.0, 0.0);
-    a.s.run(100.0);
+    a.swipes(false);
     let last = all(&mut a);
     assert_eq!((last.len(), last.iter().collect::<HashSet<_>>().len()), (then.len(), then.len()), "nothing twice");
 }
@@ -266,6 +270,8 @@ fn only_its_own_computer_says_that_one_is_gone() {
 #[test]
 fn from_a_nova_before_this_question_the_whole_file_comes_and_is_made_small_here() {
     let mut a = afar("```pictures\n/shop/one.png\n/shop/two.png\n/shop/notes.png\n/shop/wall.png\n```\n");
+    // All four are in sight from here.
+    a.swipes(true);
     let whole = png(1_600, 1_000);
     let (one, two) = (a.asked(), a.asks()[1].clone());
     a.no(one.0, NoCode::Invalid);
@@ -332,7 +338,10 @@ fn pictures_of_pictures_from_afar() {
             Some(it) => it,
             // Before this change nobody asks.
             None if left == 6 => break,
-            None => a.asked(),
+            None => {
+                a.swipes(true);
+                a.asked()
+            }
         };
         let Get::Picture { name, dots, .. } = get else { panic!("{get:?}") };
         match name.trim_start_matches("/shop/") {
@@ -342,6 +351,7 @@ fn pictures_of_pictures_from_afar() {
         }
         left -= 1;
     }
+    a.swipes(false);
     a.s.run(600.0);
     a.s.shots("pictures-afar", &[(1440.0, 1000.0), (480.0, 1000.0)], 500.0);
 }
