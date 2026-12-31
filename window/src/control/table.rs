@@ -1199,7 +1199,8 @@ fn too_early(nova: &mut Nova, is: Is) -> bool {
         return true;
     }
     let early = (0.0..BLINK).contains(&(nova.down - nova.see::<Over>().0));
-    if early {
+    // The second press at once was for the line before, which is gone.
+    if early && nova.presses < 2 {
         if let Is::Same(key) = is { unfolds(nova, key) } else { shows_beside(nova, is) }
     }
     early

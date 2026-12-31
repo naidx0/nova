@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
+use stencil_ui::{Atom, Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
 use crate::nova::Nova;
 use crate::start::Icon;
@@ -360,6 +360,12 @@ pub fn listen(doc: &mut Document) {
         let aim =
             button.map(|button| Aim { button, part: ev.target, at: (ev.x, ev.y), same: same_button(doc, button) });
         let root = doc.root();
+        // The second press at once is for what the first one was for, and not for what came there because of that.
+        let now = doc.closest(ev.target, "button").map(|it| (it, kind(doc, it)));
+        let was = doc.take_state::<Pressed>(root).and_then(|it| it.on);
+        let stray = ev.clicks > 1 && was.zip(now.as_ref()).is_some_and(|(was, now)| was.0 != now.0 && was.1 != now.1);
+        doc.set_state(root, Pressed { on: now, stray });
+        let aim = aim.filter(|_| !stray);
         doc.toggle_class(root, "by-key", false);
         if ev.button == PointerButton::Auxiliary {
             doc.set_state(root, Middle(doc.closest(ev.target, TARGET)));
@@ -379,6 +385,9 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
+        if doc.state::<Pressed>(root).is_some_and(|it| it.stray) && ev.clicks > 1 {
+            return taken(ev);
+        }
         if let Some(Released(mods)) = doc.take_state::<Released>(root) {
             ev.mods = mods;
         }
@@ -448,6 +457,21 @@ fn lies_under_nova(doc: &mut Document) -> bool {
 
 /// What leads somewhere in an answer and is no button.
 const LINKS: &str = ".answer [href], .answer [data-href], .answer [data-go]";
+
+/// What was pressed last, and whether that press was for nothing there.
+struct Pressed {
+    on: Option<(NodeId, Kind)>,
+    stray: bool,
+}
+
+/// What two buttons have in common that do the same to two things. How one of them stands is no part of that.
+type Kind = (String, Vec<Atom>);
+
+fn kind(doc: &Document, button: NodeId) -> Kind {
+    let does = doc.attr(button, "data-does").and_then(|it| it.text()).unwrap_or_default().into_owned();
+    let stands = ["on", "open", "main", "unseen"].map(Atom::from);
+    (does, doc.node(button).classes.iter().copied().filter(|it| !stands.contains(it)).collect())
+}
 
 /// How far a hand that wants to press moves at most.
 const STILL: f32 = 4.0;
