@@ -770,7 +770,9 @@ fn settings_over_a_full_answer_keep_the_glass() {
         s.run(100.0);
         let shot = s.image();
         let [_, top, _, h] = s.rect(s.one(".set"));
-        let rows = top as usize + 24..(top + h) as usize - 24;
+        // The head has its ribbon, and nothing shines through that.
+        let [_, head, _, tall] = s.rect(s.one(".set-head"));
+        let rows = (head + tall) as usize + 8..(top + h) as usize - 24;
         // Right of the longest name and left of the widest choice.
         let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
         let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
@@ -2601,8 +2603,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
         s.each(&format!("#itself-{rid} .centre-ways .act")),
-        ["Try it now", "Change"],
-        "two at most, and the rest behind three dots"
+        ["Try it now"],
+        "what it is stands in its form, and the rest behind three dots"
     );
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
     let limit = s.says(".pop:not(.closing) .mi");
@@ -2665,7 +2667,9 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     let about = s.says(&format!("#itself-{rid} .entry-about"));
     assert!(!about.contains("very day") && about.ends_with(" at 8:00"), "it says once when it comes: {about}");
     s.press(&format!("#itself-{rid} .entry"));
-    s.press(&format!("#itself-{rid} [data-does=\"change\"]"));
+    s.run(300.0);
+    s.press("#routine-when");
+    s.instead("Every day at 6");
     s.run(100.0);
     s.window.ui.set_viewport(900.0, 700.0, 1.0);
     s.run(200.0);
@@ -5051,7 +5055,8 @@ fn a_stranger_goes_through() {
         )
     });
     shot(&mut s, "06-ran");
-    s.press(&format!("#itself-{id} [data-does=\"change\"]"));
+    s.press("#routine-when");
+    s.instead("Every day at 7");
     shot(&mut s, "07-changing");
     s.press("[data-does=leave]");
     s.rewrites(&format!("#itself-{id}"), "Every day at 9", "wait");
@@ -6073,6 +6078,32 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;
     let done = s.window.nova.desk.done_lately();
     assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
+}
+
+/// In a low window the head on its ribbon is a third of the sheet. The wheel moves the page also there, by ticks and by fingers.
+#[test]
+fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 700.0, 1.0);
+    s.press("#settings");
+    s.run(600.0);
+    let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
+    let turns = |s: &mut Screen, dy: f32, precise: bool| {
+        let (x, y) = s.middle(s.one(".set-head"));
+        let (phase, momentum, mods) = Default::default();
+        s.does(stencil_ui::InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods });
+    };
+    turns(&mut s, 60.0, true);
+    s.frame();
+    assert_eq!(at(&s), 60.0, "by fingers it goes with the hand");
+    // Two ticks before the first has arrived go as far as two.
+    turns(&mut s, 40.0, false);
+    turns(&mut s, 40.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 140.0);
+    turns(&mut s, -9_000.0, false);
+    s.run(600.0);
+    assert_eq!(at(&s), 0.0);
 }
 
 /// A session that waits for its plan was counted among those at work, with a comb that turned and a clock beside it, while the end

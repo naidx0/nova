@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use nova_model::far_page;
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -87,6 +88,7 @@ pub struct Own {
     weight: Cell<u64>,
     /// The engine was told that it needs less now.
     less: Cell<bool>,
+    pub far: super::brings::Waits,
     /// Windows did not let it sleep the last time.
     stayed: Cell<bool>,
     /// A document came, and nobody has said yet that it is loaded.
@@ -124,6 +126,12 @@ impl Page {
     /// The engine that it lives in.
     pub fn made_by(&self) -> Option<ICoreWebView2Environment10> {
         Some(self.control()?.engine.clone())
+    }
+
+    /// What one sees in it, whatever is on its way.
+    pub fn source(&self) -> String {
+        // SAFETY: a live view on its own thread.
+        self.control().map(|c| read(|p| unsafe { c.view.Source(p) })).unwrap_or_default()
     }
 
     /// It has no control and wants one.
@@ -344,7 +352,8 @@ impl Page {
         self.empties(loading);
         // SAFETY: live objects on their own thread, or ones that say no.
         unsafe {
-            for wait in self.opener.take().map(|o| o.1).into_iter().chain(self.dialog.take().map(|d| d.1)) {
+            let waits = self.opener.take().map(|o| o.1).into_iter().chain(self.dialog.take().map(|d| d.1));
+            for wait in waits.chain(self.far.clear()) {
                 let _ = wait.Complete();
             }
             if let Some(control) = self.control.take() {
@@ -845,6 +854,7 @@ impl Page {
 
     fn navigate(&self, control: &Control, address: &str) {
         *self.folder.borrow_mut() = folder(address);
+        self.far.goes_to(address);
         // SAFETY: a live view on its own thread.
         if let Err(why) = unsafe { control.view.Navigate(&HSTRING::from(address)) } {
             self.shared.note(|board| {
@@ -1227,9 +1237,10 @@ impl Page {
                     let address = read(|p| args.Uri(p));
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
-                    if !(was_there || page.beside(&address)) || !page.may_go(&address) {
+                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address) {
                         return args.SetCancel(true);
                     }
+                    page.far.goes_to(&address);
                     *page.folder.borrow_mut() = folder(&address);
                 }
                 page.said_itself.set(false);
@@ -1238,15 +1249,23 @@ impl Page {
             });
             on!(view, add_FrameNavigationStarting, NavigationStartingEventHandler, |page, _, args| {
                 match args {
-                    Some(args) if !page.may_hold(&read(|p| args.Uri(p))) => args.SetCancel(true),
-                    _ => Ok(()),
+                    Some(args) => {
+                        let address = read(|p| args.Uri(p));
+                        if page.may_hold(&address) && page.far_may(&address) { Ok(()) } else { args.SetCancel(true) }
+                    }
+                    None => Ok(()),
                 }
             });
             // The engine itself lets a file have scripts and pictures from everywhere on this computer.
             view.AddWebResourceRequestedFilter(w!("file://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+            view.AddWebResourceRequestedFilter(&HSTRING::from(far_page::ALL), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
             on!(view, add_WebResourceRequested, WebResourceRequestedEventHandler, |page, view, args| {
                 let (Some(view), Some(args)) = (view, args) else { return Ok(()) };
-                if page.beside(&read(|p| args.Request()?.Uri(p))) {
+                let address = read(|p| args.Request()?.Uri(p));
+                if let Some(far) = far_page::of(&address) {
+                    return page.far_asks(&args, far);
+                }
+                if page.beside(&address) {
                     return Ok(());
                 }
                 let engine = view.cast::<ICoreWebView2_2>()?.Environment()?;
@@ -1317,6 +1336,11 @@ impl Page {
                 }
                 // Nobody asked for it.
                 if !wanted || !page.is_for(&address) {
+                    return Ok(());
+                }
+                // The files of another computer come only to a page that Nova sent there.
+                if far_page::is(&address) {
+                    _ = page.far_may(&address) && page.link(&address, tab != Some(false));
                     return Ok(());
                 }
                 if tab.is_some_and(|front| page.link(&address, front)) {

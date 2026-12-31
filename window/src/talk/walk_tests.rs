@@ -372,7 +372,7 @@ fn pictures_of_what_an_answer_changed() {
         let steps: String =
             files.iter().map(|it| format!("say I mend {it}.\nedit {it} export const cents = 1\n")).collect();
         s.say(&format!("{steps}say Both places round the same way now."));
-        s.until("its files", |s| !s.all(".changed").is_empty() && s.window.nova.desk.running().is_empty());
+        s.until("its files", |s| !s.all(".proof-lines").is_empty() && s.window.nova.desk.running().is_empty());
         s.run(900.0);
         s.shot(&format!("changed-{name}-gray-1440"));
     }

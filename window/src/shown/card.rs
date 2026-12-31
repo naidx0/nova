@@ -541,7 +541,7 @@ pub fn draw(doc: &mut Document, at: NodeId, form: Form, whole: bool) -> NodeId {
 enum Row<'a> {
     Says(&'a str),
     Line(usize, &'a Question),
-    Told(usize, &'a Question, &'a Told),
+    Told(&'a Question, &'a Told),
     /// The open one, whichever that is.
     Slot,
 }
@@ -559,7 +559,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
             let nth = n;
             n += 1;
             match over.and_then(|it| it.lines.get(nth)) {
-                Some(told) => (nth + 1, Row::Told(nth, question, told)),
+                Some(told) => (nth + 1, Row::Told(question, told)),
                 None if nth == card.held.open => (0, Row::Slot),
                 None => (nth + 1, Row::Line(nth, question)),
             }
@@ -588,7 +588,7 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
                             {|doc: &mut Document, at| match row {
                                 Row::Says(words) => ui!(retain doc, at => <div class="ask-says">{*words}</div>),
                                 Row::Line(n, question) => line(doc, at, &card, *n, question),
-                                Row::Told(n, question, told) => record(doc, at, *n, question, told),
+                                Row::Told(question, told) => record(doc, at, question, told),
                                 Row::Slot => slot(doc, at, &card),
                             }}
                         </div>
@@ -610,11 +610,11 @@ fn shows(doc: &mut Document, at: NodeId) -> NodeId {
     node
 }
 
-/// The cell of a question: its number while it waits, a tick once it is answered.
+/// What stands before a question: its number while it waits, a full cell with a tick once something is chosen.
 fn sign(doc: &mut Document, at: NodeId, n: usize, done: bool) -> NodeId {
     ui!(retain doc, at =>
-        <i class="ask-sign" aria-hidden="true"><svg viewBox="0 0 16 16"><path d={CELL}/></svg>
-            if done { <i:{Icon::Check}/> } else { <span class="digits">{(n + 1).to_string()}</span> }
+        <i class="ask-sign" aria-hidden="true">
+            if done { <svg viewBox="0 0 16 16"><path d={CELL}/></svg><i:{Icon::Check}/> } else { <span class="digits">{(n + 1).to_string()}</span> }
         </i>
     )
 }
@@ -632,8 +632,8 @@ fn line(doc: &mut Document, at: NodeId, card: &Card, n: usize, question: &Questi
     )
 }
 
-/// How it was answered, and nothing of it is pressed.
-fn record(doc: &mut Document, at: NodeId, n: usize, question: &Question, told: &Told) -> NodeId {
+/// How it was answered, and nothing of it is pressed. The head has the full cell for all of them, so a line has only its tick.
+fn record(doc: &mut Document, at: NodeId, question: &Question, told: &Told) -> NodeId {
     let open = matches!(told.how, How::Open | How::Never);
     let is = match told.how {
         How::Open => "Left open".into(),
@@ -642,7 +642,7 @@ fn record(doc: &mut Document, at: NodeId, n: usize, question: &Question, told: &
     };
     ui!(retain doc, at =>
         <div class="ask-line" class:is-done={!open} class:is-skipped={open} class:is-own={matches!(told.how, How::Changed | How::Given)}>
-            {|doc: &mut Document, at| sign(doc, at, n, !open)}
+            <i class="ask-sign" aria-hidden="true">if !open { <i:{Icon::Check}/> }</i>
             <b class="fades">{question.name()}</b>
             <span class="ask-is fades" class:is-nothing={open}>{is}</span>
         </div>
