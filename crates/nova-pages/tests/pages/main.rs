@@ -6,7 +6,6 @@ mod asks;
 mod extends;
 mod files;
 mod hangs;
-mod idle;
 mod loads;
 mod makes;
 mod rest;

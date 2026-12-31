@@ -346,25 +346,6 @@ impl World {
         }
     }
 
-    /// Every program of an engine on this computer, with who started it.
-    pub fn all_engines(&self) -> Vec<(u32, u32)> {
-        // SAFETY: a snapshot of what runs, closed at the end.
-        unsafe {
-            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).expect("a list");
-            let mut one = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut found = Vec::new();
-            let mut more = Process32FirstW(all, &mut one).is_ok();
-            while more {
-                if String::from_utf16_lossy(&one.szExeFile).starts_with("msedgewebview2") {
-                    found.push((one.th32ProcessID, one.th32ParentProcessID));
-                }
-                more = Process32NextW(all, &mut one).is_ok();
-            }
-            let _ = CloseHandle(all);
-            found
-        }
-    }
-
     /// Whether the engine of this test was started with that word.
     pub fn engine_says(&self, word: &str) -> bool {
         let which = format!("Name='msedgewebview2.exe' and ParentProcessId={}", std::process::id());

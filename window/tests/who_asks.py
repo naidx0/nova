@@ -35,16 +35,15 @@ class Trace:
 
     def reads(self, text, pid):
         """Each piece that is there at a mark counts for who asked for it."""
-        heads, asked, stacks, seen = {}, [], collections.defaultdict(lambda: collections.defaultdict(list)), collections.Counter()
+        heads, asked, stacks = {}, [], collections.defaultdict(lambda: collections.defaultdict(list))
         with open(text, encoding="utf-8", errors="replace") as all_:
             for line in all_:
                 it = [word.strip() for word in line.rstrip().split(",")]
-                seen[it[0]] += 1
                 if it[0] in ("VirtualAlloc", "VirtualFree", "Stack") and it[0] not in heads: heads[it[0]] = it; continue
                 if it[0] in ("VirtualAlloc", "VirtualFree"):
                     if re.search(rf"\(\s*{pid}\)", it[2]): asked.append(it)
                 elif it[0] == "Stack": stacks[it[1]][it[2]].append(it[-1])
-        print("\nWHO heads", heads, "\nWHO first", asked[:2], len(asked), "asked,", len(stacks), "stacks", seen.most_common(6))
+        print(f"\nWHO asked {len(asked)} times, with {len(stacks)} stacks")
         if not asked: return
         head = [it.lower() for it in heads["VirtualAlloc"]]
         def at(*names): return next(n for n, it in enumerate(head) if any(name in it for name in names))

@@ -603,16 +603,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     tiny::rests(nova);
     brings::tells(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
-    follows_idle(nova);
-    let in_a_tab = nova.desk.has_page_in_a_tab();
-    seen(nova).pages.iter().for_each(|pages| pages.stays_ready(in_a_tab));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {
-        let new = new_tab(nova);
+        let new = panes.iter().find_map(|p| if let View::New(thing) = p.view { Some(thing) } else { None });
         let stood = *nova.quiet::<Web>().stood.get_or_insert(new);
         if new.is_some() && new != stood {
             expects(nova);
-        } else if in_a_tab {
+        } else if nova.desk.has_page_in_a_tab() {
             warms_in(nova, WARM);
         }
     }
@@ -820,7 +817,6 @@ fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 /// Something was pointed at or opened that leads to a page: the engine and one empty page are made before somebody asks for
 /// them, so that a page is there as quickly as any other. Who opens none has neither, and pays no memory for them.
 pub fn expects(nova: &mut Nova) {
-    follows_idle(nova);
     if !seen(nova).warmed {
         warms_in(nova, FIRST);
     }
@@ -829,26 +825,6 @@ pub fn expects(nova: &mut Nova) {
 /// The engine holds the window for more than a tenth of a second when it begins. So the picture that answers the pointer goes
 /// first, and there is one between its two halves.
 const FIRST: f64 = 0.02;
-
-/// Nobody had a page for so long that the empty one went. It comes again when something leads to a page, and not because a new
-/// tab stood there all the time.
-fn idles(nova: &mut Nova) {
-    let new = new_tab(nova);
-    let web = web(nova);
-    (web.warmed, web.warm_at, web.stood) = (false, None, Some(new));
-}
-
-fn follows_idle(nova: &mut Nova) {
-    if seen(nova).pages.as_ref().is_some_and(|pages| pages.went_idle()) {
-        idles(nova);
-    }
-}
-
-/// The new tab that stands in front, or beside what does.
-fn new_tab(nova: &Nova) -> Option<ThingId> {
-    let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
-    panes.iter().find_map(|p| if let View::New(thing) = p.view { Some(thing) } else { None })
-}
 
 fn warms_in(nova: &mut Nova, time: f64) {
     let at = nova.clock + time;
