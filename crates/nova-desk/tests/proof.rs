@@ -3,7 +3,11 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_desk::*;
-use nova_model::{proof::Measured, *};
+use nova_model::{
+    proof::Measured,
+    sources::{Page, Read},
+    *,
+};
 
 use crate::sees::World;
 
@@ -301,6 +305,27 @@ fn a_command_that_only_reads_what_tests_said_ran_none() {
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").ran("npm test | tail -n 5", "2 failed", BAD).ends();
     assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+}
+
+/// "Where a turn changed code and also looked things up, this line stands and the sources line does not": also where the engine,
+/// which knows no tests, took new pages for an answer that was looked up.
+#[test]
+fn under_work_on_code_nothing_says_where_an_answer_comes_from() {
+    let read = || {
+        let page = Page { n: 1, address: "https://sea.example/ferry".into(), ..Page::default() };
+        Some(Box::new(Read { pages: vec![page], stands: true, ..Read::default() }))
+    };
+    let lines = |t: &Turn| t.w.rows(t.t).iter().filter(|it| matches!(it, Is::Read { .. })).count();
+    let mut t = Turn::new();
+    t.ended.read = read();
+    t.wrote("page.html", 30, 0, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!((t.tests(), lines(&t)), (is(Stand::Passed, "48 tests passed"), 0));
+    assert_eq!(t.w.app.desk.looked_up(t.t, t.row()), None);
+    // Without a test it is an answer that was looked up.
+    let mut t = Turn::new();
+    t.ended.read = read();
+    t.wrote("page.html", 30, 0, "").ends();
+    assert_eq!((t.proof(), lines(&t)), (None, 1));
 }
 
 /// What stands in the one line stands in no other.

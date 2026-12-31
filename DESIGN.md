@@ -168,7 +168,7 @@ Look at a change with `pictures_of_the_card`, `pictures_of_a_card_that_is_long` 
 
 ## What proves work on code
 
-**One line at the end of a turn that changed code, with what really ran.** At most three things stand in it, from the left edge of the answer: the tests, the numbers before and after, the lines. Each opens in place with one press or key, one at a time. No word of an agent is read for it, and no agent is asked for anything. Whether a turn is work on code is decided in one place, `Chat::proof` in [proof.rs](crates/nova-desk/src/proof.rs): it changed a file of code, or it changed any file and ran tests or measured something twice. All others keep "Done in 27 s".
+**One line at the end of a turn that changed code, with what really ran.** At most three things stand in it, from the left edge of the answer: the tests, the numbers before and after, the lines. Each opens in place with one press or key, one at a time. No word of an agent is read for it, and no agent is asked for anything. Whether a turn is work on code is decided in one place, `Chat::proof` in [proof.rs](crates/nova-desk/src/proof.rs): it changed a file of code, or it changed any file and ran tests or measured something twice. All others keep "Done in 27 s". Where this line stands, the pages behind the answer do not.
 
 **Tests count when nothing changed after them.** What failed and was not put right stands first and is red. "Changed after the tests", "No tests ran", "The tests did not end" and "The tests ran" are grey, and where nobody can know, nothing stands there. Opened: the command, how long it took, by name what failed before and passes now, and how many more.
 
