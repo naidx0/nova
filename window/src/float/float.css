@@ -18,6 +18,10 @@
 .yes-along:hover { background: var(--under); }
 .yes-box { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--soft-on); color: var(--words); }
 .yes-box .ico { width: 13px; height: 13px; }
+.yes-who { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; max-width: 100%; margin-top: 12px; }
+.yes-one { max-width: 100%; height: 32px; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--r-row); font: var(--interface); color: var(--words2); }
+.yes-one:hover { background: var(--under); }
+.yes-one[aria-checked=true] { background: var(--soft-on); color: var(--words); }
 .yes-ways { display: flex; justify-content: center; gap: 8px; margin-top: 20px; }
 .yes-along + .yes-ways { margin-top: 12px; }
 .yes-done { display: flex; align-items: center; justify-content: center; gap: 8px; font: var(--name); color: var(--words); animation: appears var(--comes) var(--lands); }

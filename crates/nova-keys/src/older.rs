@@ -1,4 +1,4 @@
-//! What an older Nova kept in the keychain of this Mac. The only place that touches it, once for each file of ours, and it
+//! What an older Nova kept in the keychain of this Mac. The only place that talks to it, once for each file of ours, and it
 //! never makes the system ask by itself: an entry there is tied to the very build that wrote it.
 
 use std::ptr::{NonNull, null};
@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 use crate::chip::all;
 
 /// What the system says when there is nothing.
-const NOTHING: i32 = -25300;
+pub const NOTHING: i32 = -25300;
 
 /// Asks the system for what lies below a name, whole or one entry of it.
 fn finds(name: &str, of: Option<&str>, what: &CFString) -> Result<CFRetained<CFType>, i32> {
@@ -48,9 +48,14 @@ fn quiet<T>(asks: bool, does: impl FnOnce() -> T) -> T {
 
 /// One entry. `asks`: the person pressed for it, and the system may ask them.
 pub fn one(name: &str, of: &str, asks: bool) -> Option<Zeroizing<Vec<u8>>> {
+    says(name, of, asks).ok()
+}
+
+/// The same, with the system's own word for a no.
+pub fn says(name: &str, of: &str, asks: bool) -> Result<Zeroizing<Vec<u8>>, i32> {
     // SAFETY: the name of a kind of answer.
-    let found = quiet(asks, || finds(name, Some(of), unsafe { kSecReturnData }));
-    found.ok()?.downcast_ref::<CFData>().map(|bytes| Zeroizing::new(bytes.to_vec()))
+    let found = quiet(asks, || finds(name, Some(of), unsafe { kSecReturnData }))?;
+    found.downcast_ref::<CFData>().map(|bytes| Zeroizing::new(bytes.to_vec())).ok_or(NOTHING)
 }
 
 /// The names of all entries. Nobody has to be asked for those.

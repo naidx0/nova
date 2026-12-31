@@ -1,14 +1,33 @@
-//! No path of Nova reaches the keychain of a Mac but the one that empties it: it would ask the person after each update.
+//! No path of Nova reaches the keychain of a Mac but the one that empties it, which would else ask the person after each
+//! update, and the one that they press for themselves.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Who names one of these talks to the keychain.
+<<<<<<< the-base
 const WAYS: [&str; 6] =
     ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "SecretService::connect"];
 /// The store of Windows, that of Linux, and what takes over from an older Nova without a question.
 const MAY: [&str; 4] =
     ["nova-keys/src/store.rs", "nova-keys/src/linux/service.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
+||||||| 93a52d7d27
+const WAYS: [&str; 5] = ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password"];
+/// The store of the other systems, and what takes over from an older Nova without a question.
+const MAY: [&str; 3] = ["nova-keys/src/store.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
+=======
+const WAYS: [&str; 6] = ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "opens_theirs"];
+/// The store of the other systems, what takes over from an older Nova without a question, and what opens the one entry of
+/// another browser when the person presses for its sign-ins.
+const MAY: [&str; 6] = [
+    "nova-keys/src/store.rs",
+    "nova-keys/src/older.rs",
+    "nova-keys/src/theirs.rs",
+    "nova-keys/src/lib.rs",
+    "nova-keys/Cargo.toml",
+    "nova-pages/src/signins.rs",
+];
+>>>>>>> as-it-was
 
 fn code(line: &str) -> &str {
     line.split("//").next().unwrap_or_default().split(" #").next().unwrap_or_default()

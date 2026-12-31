@@ -2809,6 +2809,199 @@ fn a_new_tab_offers_what_i_have_in_another_browser_until_it_came_or_i_close_the_
     assert!(s.all("#bring-first").is_empty());
 }
 
+/// A made-up Chrome with these people in it, the last one used it last, and the popup about their sign-ins.
+#[cfg(target_os = "macos")]
+fn asks_for_sign_ins(s: &mut Screen, people: &[&str]) {
+    let home = s.window.nova.data.join("home");
+    let chrome = home.join("Library/Application Support/Google/Chrome");
+    let mut names = serde_json::Map::new();
+    for (n, name) in people.iter().enumerate() {
+        std::fs::create_dir_all(chrome.join(format!("Profile {n}"))).unwrap();
+        std::fs::write(chrome.join(format!("Profile {n}/Bookmarks")), "{}").unwrap();
+        names.insert(format!("Profile {n}"), serde_json::json!({ "name": name }));
+    }
+    let last = format!("Profile {}", people.len() - 1);
+    let state = serde_json::json!({ "profile": { "last_used": last, "info_cache": names } });
+    std::fs::write(chrome.join("Local State"), state.to_string()).unwrap();
+    web(&mut s.window.nova).brings.home = Some(home);
+    s.window.nova.act(|d| _ = d.set("brings", "on"));
+    s.press("#connections");
+    s.press("#bring-over");
+    s.run(300.0);
+    s.choose("Chrome");
+    s.until("it asks", |s| s.says(".yes-title") == "Bring your sign-ins from Chrome?");
+    s.run(300.0);
+}
+
+/// What the other browser has, and what Nova's own engine took of it.
+#[cfg(target_os = "macos")]
+fn has_sign_ins(s: &mut Screen, sites: usize, logins: &[(&str, &str)]) {
+    use nova_pages::others::Login;
+    use nova_pages::signins::{Came, SignIns, Took};
+    let logins = logins.iter().map(|(origin, name)| Login {
+        origin: (*origin).into(),
+        name: (*name).into(),
+        secret: Secret::new("made-up-word".into()),
+    });
+    let theirs = SignIns { logins: logins.collect(), ..SignIns::default() };
+    let came = |n: usize| Came {
+        site: format!("site{n}.example"),
+        address: format!("https://site{n}.example"),
+        marks: vec!["auth_token".into()],
+    };
+    // One that was only visited is no sign-in.
+    let seen = Came { site: "seen.example".into(), address: "https://seen.example".into(), marks: vec![] };
+    let sites = (0..sites).map(came).chain([seen]).collect();
+    let signs = &mut web(&mut s.window.nova).brings.signs;
+    signs.theirs = Some(Box::new(|| Ok(theirs)));
+    signs.took = Some(Took { sites, ..Took::default() });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn my_sign_ins_of_another_browser_come_with_one_yes_and_go_with_undo() {
+    let mut s = Screen::new();
+    page(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("own-word".into())).unwrap();
+    asks_for_sign_ins(&mut s, &["Ada", "Work"]);
+    assert_eq!(s.says(".yes-line"), "macOS asks you once. Agents can use them too.");
+    assert_eq!(s.each(".yes-one"), ["Work", "Ada"], "the one who used it last is first");
+    has_sign_ins(&mut s, 3, &[(DOOR, "ada"), (DOOR, "bob"), ("https://site1.example", "ada")]);
+    let second = s.all(".yes-one")[1];
+    s.press_with(second, PointerButton::Primary);
+    says_yes(&mut s);
+    assert_eq!(web(&mut s.window.nova).brings.signs.whose, ["Ada"]);
+    assert_eq!(s.window.nova.note(), Some("Signed in at 3 sites, 2 passwords"));
+    let signed = |s: &Screen| super::signed::open_to(&s.window.nova).into_iter().map(|it| it.0).collect::<Vec<_>>();
+    assert_eq!(signed(&s), ["site0.example", "site1.example", "site2.example"]);
+    let logins = super::signed::logins(&mut s.window.nova);
+    assert_eq!(logins.names(DOOR).unwrap(), ["ada", "bob"]);
+    let (says, undo) = s.window.nova.way().expect("a way back");
+    assert_eq!(says, "Undo");
+    undo(&mut s.window.nova);
+    s.run(48.0);
+    assert!(signed(&s).is_empty());
+    assert_eq!(logins.names(DOOR).unwrap(), ["ada"], "what I had here stays");
+    assert!(logins.names("https://site1.example").unwrap().is_empty());
+    assert!(!s.text().contains("made-up-word"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn one_person_is_not_asked_who_they_are_and_a_no_brings_nothing() {
+    use nova_pages::signins::{No, Why};
+    let mut s = Screen::new();
+    page(&mut s);
+    asks_for_sign_ins(&mut s, &["Ada"]);
+    assert!(s.all(".yes-one").is_empty());
+    web(&mut s.window.nova).brings.signs.theirs = Some(Box::new(|| Err(Why::Key(No::Denied))));
+    s.press("#yes");
+    s.until("it says why", |s| !s.all("#yes-close").is_empty());
+    assert_eq!(s.says(".yes-title"), "You said no, so nothing came.");
+    assert!(super::signed::open_to(&s.window.nova).is_empty() && s.window.nova.way().is_none());
+}
+
+/// The question of the system still stands there, and the answer to it comes when nobody wants it any more.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_i_closed_while_the_system_asks_brings_nothing() {
+    let mut s = Screen::new();
+    page(&mut s);
+    asks_for_sign_ins(&mut s, &["Ada"]);
+    has_sign_ins(&mut s, 3, &[]);
+    let (go, waits) = std::sync::mpsc::channel::<()>();
+    let signs = &mut web(&mut s.window.nova).brings.signs;
+    let theirs = signs.theirs.take().unwrap();
+    signs.theirs = Some(Box::new(move || {
+        waits.recv().unwrap();
+        theirs()
+    }));
+    s.press("#yes");
+    s.run(200.0);
+    s.press("#yes-no");
+    s.run(300.0);
+    go.send(()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.run(300.0);
+    assert!(super::signed::open_to(&s.window.nova).is_empty() && s.window.nova.note().is_none());
+    assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
+}
+
+/// Off until the person turns it on, and never offered by itself.
+#[cfg(target_os = "macos")]
+#[test]
+fn without_the_switch_nobody_speaks_of_sign_ins() {
+    let mut s = Screen::new();
+    page(&mut s);
+    assert!(!s.window.nova.desk.brings_sign_ins());
+    asks_for_sign_ins(&mut s, &["Ada"]);
+    s.press("#yes-no");
+    s.run(300.0);
+    s.window.nova.act(|d| _ = d.set("brings", "off"));
+    s.press("#bring-over");
+    s.run(300.0);
+    s.choose("Chrome");
+    s.until("it answers", |s| !s.all(ASKS).is_empty());
+    s.run(300.0);
+    assert!(!s.says(ASKS).contains("sign-ins"), "{}", s.says(ASKS));
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_sign_ins_from_another_browser() {
+    use nova_pages::signins::{No, Why};
+    for frame in ["night", "black"] {
+        let shots = |s: &mut Screen, name: &str| {
+            for (wide, high) in [(480.0, 800.0), (1440.0, 900.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.run(600.0);
+                s.shot(&format!("sign-ins-{name}-{wide}-{frame}"));
+            }
+        };
+        let begins = |people: &[&str]| {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.window.nova.act(|d| _ = d.set("frame", frame));
+            page(&mut s);
+            asks_for_sign_ins(&mut s, people);
+            s
+        };
+        let mut s = begins(&["Ada"]);
+        shots(&mut s, "one");
+        let (go, waits) = std::sync::mpsc::channel::<()>();
+        has_sign_ins(&mut s, 41, &[("https://site1.example", "ada"), ("https://site2.example", "ada")]);
+        let theirs = web(&mut s.window.nova).brings.signs.theirs.take().unwrap();
+        web(&mut s.window.nova).brings.signs.theirs = Some(Box::new(move || {
+            waits.recv().unwrap();
+            theirs()
+        }));
+        s.press("#yes");
+        shots(&mut s, "busy");
+        go.send(()).unwrap();
+        s.until("the tick", |s| !s.all(".yes-done").is_empty());
+        s.run(200.0);
+        s.shot(&format!("sign-ins-done-1440-{frame}"));
+        s.run(1_500.0);
+        shots(&mut s, "after");
+        let mut s = begins(&["Ada", "Work", "A long name of somebody else"]);
+        shots(&mut s, "three");
+        for (name, why) in [("denied", No::Denied), ("locked", No::Shut)] {
+            let mut s = begins(&["Ada"]);
+            web(&mut s.window.nova).brings.signs.theirs = Some(Box::new(move || Err(Why::Key(why))));
+            s.press("#yes");
+            s.until("it says why", |s| !s.all("#yes-close").is_empty());
+            shots(&mut s, name);
+        }
+        let mut s = begins(&["Ada"]);
+        has_sign_ins(&mut s, 0, &[]);
+        s.press("#yes");
+        s.until("it says why", |s| !s.all("#yes-close").is_empty());
+        shots(&mut s, "nothing");
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.
 #[test]
 #[ignore = "takes pictures"]

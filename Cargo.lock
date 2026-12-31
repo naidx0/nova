@@ -2998,10 +2998,13 @@ dependencies = [
 name = "nova-pages"
 version = "0.0.10"
 dependencies = [
+ "aes",
  "base64 0.22.1",
  "block2",
+ "cbc",
  "dispatch2",
  "flate2",
+ "hmac",
  "libc",
  "nova-first",
  "nova-keys",
@@ -3016,6 +3019,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
  "uuid",

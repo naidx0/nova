@@ -41,6 +41,8 @@ pub(super) struct Brings {
     /// It lies there that agents may look up where the person was.
     shown: bool,
     done: bool,
+    #[cfg(target_os = "macos")]
+    pub signs: super::sign_ins::SignsIn,
     /// Whose browsers these are, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
@@ -49,7 +51,7 @@ pub(super) struct Brings {
 /// The engine looks whether this is there: see `visits.rs` of `nova-host`.
 const MAY: &str = "agents-see-visits";
 
-fn mine(nova: &mut Nova) -> &mut Brings {
+pub(super) fn mine(nova: &mut Nova) -> &mut Brings {
     &mut web(nova).brings
 }
 
@@ -167,8 +169,20 @@ fn chrome(nova: &mut Nova, from: Other) {
 
 fn browser(nova: &mut Nova, from: Other) {
     let name = from.name;
+    let title = format!("Bring over from {name}?");
+    #[cfg(target_os = "macos")]
+    if nova.desk.brings_sign_ins() {
+        let of = from.clone();
+        let get = move || Ok(Brought { pages: from.brings().unwrap_or_default(), ..Brought::default() });
+        return reads(nova, Icon::Globe, get, move |n, it| {
+            if it.pages.is_empty() {
+                return super::sign_ins::asks(n, of, None);
+            }
+            asks_then(n, title, name.into(), None, it, move |n, yes| super::sign_ins::asks(n, of, Some(yes)));
+        });
+    }
     let get = move || from.brings().map(|pages| Brought { pages, ..Brought::default() });
-    reads(nova, Icon::Globe, get, move |n, it| asks(n, format!("Bring over from {name}?"), name.into(), None, it));
+    reads(nova, Icon::Globe, get, move |n, it| asks(n, title, name.into(), None, it));
 }
 
 fn chooses(nova: &mut Nova) {
@@ -208,6 +222,18 @@ fn count(many: usize, what: &str) -> String {
 
 /// Nothing of it is kept before the person says so.
 pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<PathBuf>, it: Brought) {
+    asks_then(nova, title, from, file, it, |n, yes| yes.ends(n, Ok(())));
+}
+
+/// `then`: what comes after the pages, in the same place.
+fn asks_then(
+    nova: &mut Nova,
+    title: String,
+    from: String,
+    file: Option<PathBuf>,
+    it: Brought,
+    then: impl FnOnce(&mut Nova, Yes) + 'static,
+) {
     let marked = it.pages.iter().filter(|it| it.folder.is_some()).count();
     let (new, left) = it.logins.as_ref().map_or((0, 0), |(all, left)| (all.len(), *left));
     let comes = [(new, "passwords"), (marked, "bookmarks"), (it.pages.len() - marked, "pages")];
@@ -230,16 +256,22 @@ pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<Pa
         line,
         along: it.logins.is_some().then_some(concat!("Move the file to the ", bin!())),
         yes: if file.is_some() { "Bring in" } else { "Bring over" },
-        does: Box::new(move |n, yes| comes_in(n, file, it, yes)),
+        does: Box::new(move |n, yes| comes_in(n, file, it, yes, then)),
         ..Ask::default()
     });
 }
 
 /// Passwords straight into the key store, and before the pages: when that does not open, nothing came.
-fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
+fn comes_in(
+    nova: &mut Nova,
+    file: Option<PathBuf>,
+    it: Brought,
+    yes: Yes,
+    then: impl FnOnce(&mut Nova, Yes) + 'static,
+) {
     let Some((all, _)) = it.logins else {
         pages(nova, it.pages);
-        return yes.ends(nova, Ok(()));
+        return then(nova, yes);
     };
     signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
@@ -321,14 +353,17 @@ pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let known = &seen(nova).known;
     let (many, gone) = (known.imported(), known.has_forgotten());
-    ui!(retain doc, at =>
+    let line = ui!(retain doc, at =>
         <div>if many > 0 || gone {
             <div class="settings-line"><span>"Imported history"</span>
                 if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
                 else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
             </div>
         }</div>
-    )
+    );
+    #[cfg(target_os = "macos")]
+    super::sign_ins::undo(doc, at, nova);
+    line
 }
 
 fn remembers(nova: &mut Nova) {

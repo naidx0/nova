@@ -57,6 +57,8 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
+#[cfg(target_os = "macos")]
+mod sign_ins;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]

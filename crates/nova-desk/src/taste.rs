@@ -144,6 +144,8 @@ pub(crate) struct Taste {
     pub no_opens: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
+    /// Nova offers to bring the sign-ins of another browser of this Mac too.
+    pub brings_sign_ins: bool,
     /// Whether agents work with the sign-ins of the person.
     pub sign_ins: SignIns,
     /// The sites for which the person said it otherwise: open to agents, or closed.
@@ -326,7 +328,7 @@ mod tests {
             "groups": ["Release"], "bundled": {}, "lines": "three", "quiet": ["branch"], "also": ["network"], "no_disk": true,
             "foot": ["memory", "processor"], "no_help": ["slips"], "no_number": true, "looked": 7, "not_now": [], "github": true,
             "pick": null, "picks": {}, "named": ["@pay.ts"], "search": "https://find.example/?q=%s", "silent": true,
-            "size": 120, "pages_beside": true, "shows_visits": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
+            "size": 120, "pages_beside": true, "shows_visits": true, "brings_sign_ins": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
             "table": crate::table::Table { together: crate::table::Together::State, reads: Some(400), ..Default::default() },
         })
     }

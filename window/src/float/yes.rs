@@ -33,6 +33,8 @@ pub struct Ask {
     pub writes: Option<Writes>,
     /// Where one finds what is to be written.
     pub aside: Option<(String, Rc<dyn Fn(&mut Nova)>)>,
+    /// Of several people, by their names, the one whose things these are. The first one is chosen.
+    pub people: Vec<String>,
     /// What goes along with the yes. It is ticked, and one can take the tick away.
     pub along: Option<&'static str>,
     pub yes: &'static str,
@@ -51,6 +53,7 @@ impl Default for Ask {
             code: None,
             writes: None,
             aside: None,
+            people: vec![],
             along: None,
             yes: "",
             by_itself: false,
@@ -69,6 +72,8 @@ pub struct Writes {
 pub struct Yes {
     id: u64,
     pub along: bool,
+    /// Which of `people`.
+    pub which: usize,
     /// What was written there, if something was to be.
     pub words: String,
 }
@@ -82,6 +87,7 @@ impl Yes {
     pub fn asks(self, nova: &mut Nova, ask: Ask) {
         if let Some(it) = nova.my::<Asked>().all.iter_mut().find(|it| it.id == self.id) {
             (it.along, it.ask, it.stands, it.typed) = (ask.along.is_some(), ask, Stands::Asks, false);
+            it.which = 0;
             it.turn += 1;
         }
     }
@@ -127,6 +133,7 @@ struct One {
     id: u64,
     ask: Ask,
     along: bool,
+    which: usize,
     stands: Stands,
     /// Something stands in its field.
     typed: bool,
@@ -178,7 +185,7 @@ fn asks(nova: &mut Nova, ask: Ask, stands: Stands) -> u64 {
     let its = nova.my::<Asked>();
     its.last += 1;
     let id = its.last;
-    its.all.push_back(One { id, along: ask.along.is_some(), ask, stands, typed: false, turn: 0 });
+    its.all.push_back(One { id, along: ask.along.is_some(), which: 0, ask, stands, typed: false, turn: 0 });
     shows(nova);
     id
 }
@@ -218,7 +225,7 @@ fn yes(nova: &mut Nova, words: String) {
         return;
     }
     it.stands = Stands::Works;
-    let word = Yes { id: it.id, along: it.along, words };
+    let word = Yes { id: it.id, along: it.along, which: it.which, words };
     let does = std::mem::replace(&mut it.ask.does, Box::new(|_, _| {}));
     does(nova, word);
 }
@@ -291,6 +298,15 @@ impl Area for Glass {
                         }
                         if let Some((words, does)) = &ask.aside {
                             <button id="yes-aside" class="act bare" disabled={still} on:click={press({ let does = Rc::clone(does); move |n| does(n) })}>{words}</button>
+                        }
+                        if !ask.people.is_empty() {
+                            <div class="yes-who" role="radiogroup" aria-label="Whose">
+                                for (n, name) in ask.people.iter().enumerate(), key = n {
+                                    <button class="yes-one" role="radio" aria-checked={(it.which == n).to_string()} disabled={works || done} on:click={press(move |nova| {
+                                        if let Some(it) = nova.my::<Asked>().all.front_mut() { it.which = n; }
+                                    })}>{name}</button>
+                                }
+                            </div>
                         }
                         if let Some(words) = ask.along {
                             <button id="yes-along" class="yes-along" role="checkbox" aria-checked={it.along.to_string()} disabled={works || done} on:click={press(|n| {
