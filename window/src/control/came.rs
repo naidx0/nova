@@ -685,7 +685,8 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     let card = card.and_then(|at| Some((at, page.through.card(&nova.desk, at)?)));
     // The letter stands here whole already, and what makes it done above it. Its answer is what is left.
     let card = card.map(|(at, card)| if it.kind == Kind::Mail { (at, answers_of(card)) } else { (at, card) });
-    let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty());
+    // In Important all are important, so none of them says why.
+    let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty() && !(it.worth && came.look.worth));
     let why = why.map(|why| because(it.worth, why));
     let met = it.met.as_deref().map(|met| [words::met(&met.who), nova.desk.how_long(it).unwrap_or_default()]);
     let met = met.map(|all| all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". "));
@@ -712,7 +713,8 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
             <div class="mail-ask">{|doc: &mut Document, at| begun(doc, at, page, (ASK, "Ask Nova about it", id.to_string()), move |n, text| asks_nova(n, id, text))}</div>
-        } else if !may && !away && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
+        // Only where an agent has the letter and can read no further.
+        } else if !may && !away && nova.desk.stands_with(About::Talk(id)).is_some() && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
             <div class="centre-ways">{|doc: &mut Document, at| { let key = it.feed.clone(); can(doc, at, "let-read", &format!("Let agents read {name}"), move |n| { let key = key.clone(); looks(n, |it| it.feed = Some(key)); }) }}</div>
         }
         // Under everything else: they come after the letter that one reads, and nothing of it moves for them.

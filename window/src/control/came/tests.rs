@@ -2692,7 +2692,10 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
         it
     };
     assert!(s.all(".mail-rest").is_empty() && judged(&mut s));
-    assert!(s.says(".mail-open").contains("Let agents read"));
+    // It is offered as soon as an agent has the letter.
+    let of = nova_desk::notice::About::Talk(nova_desk::came::Id { on: far.on, n: 1 });
+    s.window.nova.act(|d| _ = d.send_to_agent(&[of], None));
+    s.until("the offer", |s| s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
     assert_eq!(s.says(".mail-rest .gone"), "Studio");
     assert_eq!(s.says(".mail-rest"), "StudioThis is not all of this letter");
