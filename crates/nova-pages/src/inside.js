@@ -817,6 +817,13 @@
       for (let next; (next = [...at.children].find(has)); ) at = next;
       return [at];
     },
+    // Whether these words stand nowhere outside of `el`, in whatever letters. What only listens has no name for the engine.
+    alone(el, wanted) {
+      const plain = (it) => (it ?? "").replace(/\s+/g, " ").trim().toLowerCase(), want = plain(wanted);
+      const says = (it) => [...it.childNodes].some((n) => n.nodeType === 3 && plain(n.data) === want) ||
+        ["aria-label", "title", "alt", "value", "placeholder"].some((name) => it.hasAttribute(name) && plain(it.getAttribute(name)) === want);
+      return !everywhere("*").some((it) => !el?.contains(it) && !SILENT.test(it.localName) && says(it));
+    },
     // A path can ask how the value of a field begins, so the secret ones have none meanwhile.
     css(path) {
       secrets();

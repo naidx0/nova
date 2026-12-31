@@ -31,6 +31,7 @@ A Mac lacks `idle` too.
 - What an extension shows in a page is not read, not pictured and not pressed, and no key goes into it:
   `what_an_extension_shows_in_a_page_is_not_there_for_an_agent`. The engine tells nothing of such a frame, so Nova looks for it
   in the snapshot of the page. What an extension draws without a frame looks like a part of the site and is not known as its own.
+- In a page of an agent's own nothing of an extension loads, so such a frame stays empty there. What stands above holds besides.
 - No page of an extension opens for an agent: `an_agent_never_comes_to_a_page_of_an_extension_or_of_the_engine`.
 - On a Mac the pages of agents have no extension. On Windows an extension belongs to a whole profile, and so do the sign-ins. So
   a page in which an agent may use the sign-ins of the person has the extensions too.
