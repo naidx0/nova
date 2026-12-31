@@ -1,4 +1,9 @@
-use super::numbers::{Ask, MEMBERS, Words, record};
+use stencil_ui::color::{Rgb8, Rgba, Rgba8};
+use stencil_ui::gfx::{FrameTimings, Gpu, Image, Radii, Rect, Renderer, Scene};
+use stencil_ui::{Document, NodeId, Plugin, Tag};
+
+use super::numbers::{Ask, Hand, MEMBERS, Member, Words, record};
+use super::{GROUND, RESTS, Ribbon, drawn_by, filled};
 
 /// Sixty rows that the drawing wrote down: every member as a sign, a card, a head, and with a name of its own.
 #[test]
@@ -36,4 +41,385 @@ fn the_numbers_are_those_of_the_drawing() {
         }
     }
     assert_eq!(seen, 60);
+}
+
+/// The three kinds of place, as the drawing has pictures of them: what the sheet says, and how large.
+const PLACES: [(&str, [u32; 2]); 3] = [("\"beside\"", [764, 148]), ("52", [232, 148]), ("", [96, 96])];
+
+struct Alone {
+    ui: Document,
+    gpu: Gpu,
+    draws: Renderer,
+}
+
+impl Alone {
+    fn new() -> Self {
+        let gpu = crate::tests::gpu();
+        <Ribbon as Plugin>::register();
+        let mut ui = Document::new();
+        let body = ui.body();
+        ui.set_style(body, "margin: 0; background: #000");
+        Self { ui, draws: Renderer::new(&gpu), gpu }
+    }
+
+    fn lays(&mut self, member: &str, words: &str, size: [u32; 2]) -> NodeId {
+        let (it, body) = (self.ui.create(Tag::Div), self.ui.body());
+        self.stands(it, 0, member, words, size);
+        self.ui.append(body, it);
+        it
+    }
+
+    fn stands(&mut self, it: NodeId, top: usize, member: &str, words: &str, [wide, high]: [u32; 2]) {
+        let words = if words.is_empty() { String::new() } else { format!(", {words}") };
+        let style = format!(
+            "position: absolute; left: 0; top: {top}px; width: {wide}px; height: {high}px; \
+             background: #0b0b0c paint(ribbon, \"{member}\"{words})"
+        );
+        self.ui.set_style(it, style.as_str());
+    }
+
+    fn drawn(&mut self, [wide, high]: [u32; 2], scale: f32) -> Image {
+        self.ui.set_viewport(wide as f32, high as f32, scale);
+        self.ui.update(0.0);
+        crate::tests::drawn(&mut self.ui, &self.gpu, &mut self.draws)
+    }
+}
+
+impl Alone {
+    /// One picture as a window makes it, at this time in ms. Whether it asks for another one, and what was drawn for it.
+    fn goes_on(&mut self, now: f64) -> (bool, FrameTimings) {
+        let more = self.ui.update(now);
+        self.ui.scene(&self.gpu, &mut self.draws);
+        let (size, scale, ground) = (self.ui.viewport, self.ui.scale, self.ui.canvas_color());
+        let (scene, fonts) = self.ui.last_frame();
+        let [w, h] = [size.w, size.h].map(|it| (it * scale) as u32);
+        self.draws.render_offscreen(&self.gpu, scene, fonts, w, h, scale, ground);
+        (more || self.ui.animating(), self.draws.frame_timings())
+    }
+
+    /// How many ribbons are kept, seen or not, and their bytes.
+    fn keeps(&self) -> (u32, u64) {
+        let it = self.draws.memory(0);
+        (it.shown.count + it.hidden.count, it.shown.total() + it.hidden.total())
+    }
+}
+
+/// The mean of each eight by eight dots.
+fn coarse(image: &Image) -> (usize, Vec<[f32; 3]>) {
+    let (wide, high) = (image.width / 8, image.height / 8);
+    let mean = |n: u32| {
+        let dots = (0..64).map(|k| image.pixel(n % wide * 8 + k % 8, n / wide * 8 + k / 8).rgb().0);
+        dots.fold([0.0; 3], |all, it| std::array::from_fn(|c| all[c] + f32::from(it[c]) / 64.0))
+    };
+    (wide as usize, (0..wide * high).map(mean).collect())
+}
+
+/// `members.png` is the 36 pictures of the drawing, each eight by eight dots of them as one: a head, a card and a sign in a
+/// row, and a row for each member. Of the lines each has a beginning and a light of its own from `sin` of something large, and
+/// that is another number on another card. So those may be further away, and still nearer than any other member is.
+#[test]
+fn every_ribbon_is_that_of_the_drawing() {
+    use stencil_image::{Format, Limits, decode};
+    let drawing = decode(Format::Png, include_bytes!("members.png"), Limits::EMBEDDED).unwrap();
+    let mut it = Alone::new();
+    let mut wrong = vec![];
+    for (row, (member, its)) in MEMBERS.iter().enumerate() {
+        let mut left = 0;
+        for (words, size) in PLACES {
+            let node = it.lays(member, words, size);
+            let image = it.drawn(size, 1.0);
+            it.ui.remove(node);
+            keeps(&format!("ribbon-{member}-{}", size[0]), &image);
+            let (wide, is) = coarse(&image);
+            let far = |row: usize| {
+                let far = is.iter().enumerate().map(|(n, is)| {
+                    let at = (row * 18 + n / wide) * drawing.width as usize + left + n % wide;
+                    let wants = drawing.pixels[at].rgb().0;
+                    (0..3).map(|c| (is[c] - f32::from(wants[c])).abs()).fold(0.0, f32::max)
+                });
+                let far: Vec<f32> = far.collect();
+                (far.iter().sum::<f32>() / far.len() as f32, far.iter().copied().fold(0.0, f32::max))
+            };
+            let (mean, most) = far(row);
+            let next = far((row + 1) % MEMBERS.len()).0;
+            let says =
+                format!("{member} {}: {mean:.2} in the mean, {most:.0} at the most, {next:.0} to the next", size[0]);
+            println!("{says}");
+            let may = if its.hand == Hand::Lines { (8.0, 128.0) } else { (1.0, 16.0) };
+            if mean > may.0 || most > may.1 || next < mean * 2.0 {
+                wrong.push(says);
+            }
+            left += wide;
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `NOVA_PICTURES=<folder>`.
+fn keeps(name: &str, image: &Image) {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    stencil_image::write_png(&folder.join(format!("{name}.png")), image.width, image.height, &image.pixels).unwrap();
+}
+
+/// A ribbon comes with its colours, and not the plain ground that stands there while its program is made.
+#[cfg_attr(not(windows), expect(dead_code, reason = "for the test of the finished shaders"))]
+pub fn has_its_colours() {
+    <Ribbon as Plugin>::register();
+    let gpu = Gpu::new().unwrap();
+    let mut it = Alone { ui: Document::new(), draws: Renderer::new(&gpu), gpu };
+    it.lays("files", "", [96, 96]);
+    let image = it.drawn([96, 96], 1.0);
+    let green = image.pixels.iter().filter(|it| it.rgb().0[1] > it.rgb().0[0].saturating_add(40)).count();
+    assert!(green > 500, "{green} dots of its colour");
+}
+
+/// The longest row of dots of one and the same colour, of all rows where the ribbon goes over into the ground.
+fn longest_run(image: &Image, rows: std::ops::Range<u32>) -> u32 {
+    let mut most = 0;
+    for y in rows {
+        let mut run = 1;
+        for x in 1..image.width {
+            run = if image.pixel(x, y) == image.pixel(x - 1, y) { run + 1 } else { 1 };
+            most = most.max(run);
+        }
+    }
+    most
+}
+
+/// The dark looks have few steps between two greys, and a slow change shows each of them as an edge. Grain hides them: no two
+/// steps are far from each other, and none is large. The control is the same ribbon without its grain.
+#[test]
+fn a_ribbon_that_fades_shows_no_steps() {
+    let gpu = crate::tests::gpu();
+    let mut draws = Renderer::new(&gpu);
+    let mut wrong = vec![];
+    for (name, member) in MEMBERS {
+        for scale in [1.0, 2.0] {
+            let mut run = |grain: f64| {
+                let member = Member { grain: member.grain * grain, ..member };
+                let image = lies((&gpu, &mut draws), member, [764.0, 148.0], scale, Words::Beside, 0.0);
+                (longest_run(&image, 0..image.height), image)
+            };
+            let (with, image) = run(1.0);
+            let (without, _) = run(0.0);
+            println!("{name} at {scale}: {with} dots of one colour in a row, {without} without its grain");
+            if with > 24 || without < 100 {
+                wrong.push(format!("{name} at {scale}: {with}, and {without} without its grain"));
+            }
+            // Where words stand the ground is even: no dot is more than so many steps from the one beside it.
+            let step = |x: u32, y: u32| {
+                let (a, b) = (image.pixel(x, y).rgb().0, image.pixel(x + 1, y).rgb().0);
+                a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max().unwrap()
+            };
+            let most = (0..image.height).flat_map(|y| (0..image.width / 6).map(move |x| (x, y)));
+            let most = most.map(|(x, y)| step(x, y)).max().unwrap();
+            if most > 16 {
+                wrong.push(format!("{name} at {scale}: a step of {most} beside another dot where words stand"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What lies on it changes, it moves by whole dots, and time goes by: nothing of it is drawn again, and it asks for nothing.
+#[test]
+fn a_ribbon_is_drawn_once_and_then_kept() {
+    let mut it = Alone::new();
+    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
+    // Not at 0: from there to anywhere else the kit draws it once more, for it tells 0 from -0.
+    it.stands(ribbon, 5, "looks", "\"beside\"", [764, 148]);
+    let (words, body) = (it.ui.create(Tag::Div), it.ui.body());
+    it.ui.append(body, words);
+    let says = |it: &mut Alone, n: usize| {
+        let style = format!("position: absolute; left: {n}px; top: 90px; width: 40px; height: 20px; background: white");
+        it.ui.set_style(words, style.as_str());
+    };
+    says(&mut it, 0);
+    it.ui.set_viewport(1000.0, 400.0, 2.0);
+    let (_, first) = it.goes_on(0.0);
+    assert_eq!(first.canvases, 1, "the ribbon alone has a picture of its own");
+    it.goes_on(16.0);
+    for n in 1..20 {
+        let now = 16.0 + n as f64 * 16.0;
+        says(&mut it, n * 3);
+        if n > 10 {
+            it.stands(ribbon, n, "looks", "\"beside\"", [764, 148]);
+        }
+        let (_, after) = it.goes_on(now);
+        assert_eq!(after.canvases, 0, "picture {n} drew the ribbon again");
+        assert!(after.passes > 0 && !after.unchanged, "picture {n} drew nothing, so it says nothing");
+    }
+    for n in 1..6 {
+        let (more, after) = it.goes_on(1_000.0 * n as f64);
+        assert!(!more, "it asks for another picture");
+        assert_eq!(after.canvases, 0);
+    }
+    assert_eq!(it.ui.next_timer_due(), None, "nor for one later");
+}
+
+/// It has a node of its own, and what is kept goes with that: also when what it lay in stays.
+#[test]
+fn what_is_kept_of_a_ribbon_goes_with_it() {
+    let mut it = Alone::new();
+    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
+    it.ui.set_viewport(1000.0, 400.0, 2.0);
+    it.goes_on(0.0);
+    it.goes_on(16.0);
+    let (many, bytes) = it.keeps();
+    println!("one head at 2 keeps {} KB, {:?}", bytes / 1024, it.draws.memory(4).largest);
+    assert_eq!(many, 1);
+    let dots = 764 * 148 * 4 * 4;
+    assert!(bytes <= dots * 5 / 4, "{bytes} bytes for {dots}");
+    it.ui.remove(ribbon);
+    it.goes_on(32.0);
+    it.goes_on(48.0);
+    assert_eq!(it.keeps(), (0, 0));
+}
+
+/// A window that is pulled larger draws it anew for each size, and not finely before it rests. Then once more, and no more.
+#[test]
+fn while_it_is_pulled_larger_it_is_drawn_less_finely() {
+    let mut it = Alone::new();
+    let ribbon = it.lays("web", "", [400, 148]);
+    it.ui.set_viewport(1000.0, 400.0, 1.0);
+    it.goes_on(0.0);
+    let mut now = 0.0;
+    for wide in [410, 420, 430] {
+        now += 16.0;
+        it.stands(ribbon, 0, "web", "", [wide, 148]);
+        assert_eq!(it.goes_on(now).1.canvases, 1, "at {wide}");
+    }
+    assert_eq!(it.goes_on(now + 16.0).1.canvases, 0);
+    let mut finely = 0;
+    while let Some(due) = it.ui.next_timer_due() {
+        assert!(due < now + 2.0 * RESTS, "it asks and asks");
+        finely += it.goes_on(due + 1.0).1.canvases;
+    }
+    assert_eq!(finely, 1, "once it rests, and never again");
+    // Where the processor draws it has one sample for each dot from the first on, and so nothing to mend.
+    let mut card = (*it.gpu.info).clone();
+    card.software = true;
+    drawn_by(&card);
+    it.stands(ribbon, 0, "web", "", [500, 148]);
+    let coarsely = it.goes_on(20_000.0).1.canvases;
+    let later = it.ui.next_timer_due();
+    card.software = false;
+    drawn_by(&card);
+    assert_eq!((coarsely, later), (1, None));
+}
+
+/// White words, and the grey ones of a second line in a head and on a card.
+const INKS: [(&str, [u8; 3]); 3] = [("white", [0xf5; 3]), ("second", [0xcd; 3]), ("on a card", [0xb4; 3])];
+
+fn against(ink: [u8; 3], paper: Rgba8) -> f64 {
+    Rgb8(ink).contrast(paper.rgb())
+}
+
+/// The worst single dot of a box, in dots: x, y, wide, high.
+fn worst(image: &Image, ink: [u8; 3], [x, y, wide, high]: [f64; 4]) -> f64 {
+    let all = (y as u32..(y + high) as u32).flat_map(|y| (x as u32..(x + wide) as u32).map(move |x| (x, y)));
+    all.map(|(x, y)| against(ink, image.pixel(x, y))).fold(f64::MAX, f64::min)
+}
+
+/// 4.5 to 1 at the worst single dot, at rest and turned under the pointer: at the left of a head and below on a card.
+/// The control: on a card whose ribbon knows of no words it is less. On the plain ground it is 17 and more.
+#[test]
+fn words_can_be_read_on_every_ribbon() {
+    let gpu = crate::tests::gpu();
+    let mut draws = Renderer::new(&gpu);
+    let mut wrong = vec![];
+    let mut nowhere = f64::MAX;
+    for (name, member) in MEMBERS {
+        for turned in [0.0, 1.0] {
+            let mut image = |size: [f64; 2], words| lies((&gpu, &mut draws), member, size, 2.0, words, turned);
+            let head = image([764.0, 148.0], Words::Beside);
+            let narrow = image([440.0, 148.0], Words::Below(64.0));
+            let card = image([232.0, 148.0], Words::Below(52.0));
+            let bare = image([232.0, 148.0], Words::Nowhere);
+            for (what, image, ink, at) in [
+                ("a head", &head, 1, [48.0, 168.0, 560.0, 96.0]),
+                ("a narrow head", &narrow, 1, [48.0, 168.0, 784.0, 96.0]),
+                ("a card", &card, 2, [28.0, 192.0, 408.0, 80.0]),
+            ] {
+                let is = worst(image, INKS[ink].1, at);
+                println!("{name}, {what}, turned {turned}: {is:.2} for the {} words", INKS[ink].0);
+                if is < 4.5 {
+                    wrong.push(format!("{name}, {what}, turned {turned}: {is:.2}"));
+                }
+            }
+            nowhere = nowhere.min(worst(&bare, INKS[2].1, [28.0, 192.0, 408.0, 80.0]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        nowhere < 4.5,
+        "without a place for words they can be read as well ({nowhere:.2}), so this test sees nothing"
+    );
+    assert!(against(INKS[0].1, Rgba8([0x0b, 0x0b, 0x0c, 255])) >= 17.0);
+}
+
+/// One ribbon without a window around it.
+fn lies(
+    (gpu, draws): (&Gpu, &mut Renderer),
+    member: Member,
+    [wide, high]: [f64; 2],
+    scale: f64,
+    words: Words,
+    turned: f64,
+) -> Image {
+    let rows = record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None });
+    let mut scene = Scene::new(Rgba8([0, 0, 0, 255]));
+    scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(&rows));
+    let [w, h] = [wide, high].map(|it| (it * scale) as u32);
+    draws.render_to_image(gpu, &scene, &mut Document::new().fonts, w, h, scale as f32, Rgba::BLACK)
+}
+
+/// Not a test: what a ribbon takes the first time, with one, two and three samples along each edge of a dot, and what the same
+/// picture takes without it. For a look at each system: `Look: windows:window:test(what_a_ribbon_takes)`.
+#[test]
+#[ignore = "it only measures"]
+fn what_a_ribbon_takes() {
+    let gpu = crate::tests::gpu();
+    println!("{} over {}, by the processor: {}", gpu.info.name, gpu.info.backend, gpu.info.software);
+    let mut draws = Renderer::new(&gpu);
+    let mut fonts = Document::new().fonts;
+    for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
+        for scale in [1.0, 2.0] {
+            let mut ms = |fills: Option<[[f32; 4]; 14]>| {
+                let mut all: Vec<f64> = (0..7)
+                    .map(|n| {
+                        let mut scene = Scene::new(Rgba8([n, 0, 0, 255]));
+                        if let Some(rows) = &fills {
+                            scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(rows));
+                        }
+                        let [w, h] = [wide, high].map(|it| (it * scale) as u32);
+                        let begins = std::time::Instant::now();
+                        draws.render_to_image(&gpu, &scene, &mut fonts, w, h, scale as f32, Rgba::BLACK);
+                        begins.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                all.sort_by(f64::total_cmp);
+                all[3]
+            };
+            let without = ms(None);
+            for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
+            {
+                let takes = [1.0, 2.0, 3.0].map(|samples| {
+                    let ask = Ask {
+                        wide,
+                        high,
+                        scale,
+                        ground: GROUND,
+                        words: Words::Beside,
+                        turned: 0.0,
+                        samples,
+                        own: None,
+                    };
+                    ms(Some(record(*its, &ask))) - without
+                });
+                println!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}");
+            }
+        }
+    }
 }
