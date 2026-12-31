@@ -202,7 +202,7 @@ fn pictures() {
     let before = picture(&mut s, "open");
     s.press("[id^=more-]");
     s.run(320.0);
-    // The window's --pop-over-web is 70% ink. Below it the system makes 169 of a white page.
+    // The window's --over-web is 70% ink. Below it the system makes 169 of a white page.
     // Between its edge and its lines, where nothing is lit.
     let [x, y, _, high] = s.rect(s.one(".pop"));
     let at = |image: &stencil_ui::gfx::Image| image.pixel((x * 2.0) as u32 + 5, (y + high / 2.0) as u32 * 2).0;

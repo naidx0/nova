@@ -3,7 +3,7 @@
 //! often for that.
 
 use nova_desk::{Offer, Offered, View, Where, Wish, services};
-use nova_model::{Kind, ServerId, ThingId, does, plugs, rooms::AGENT, tools::NAMED};
+use nova_model::{Kind, ServerId, ThingId, does, plugs, rooms::AGENT, tools, tools::NAMED};
 use stencil_kit::{Atoms, MenuItem};
 use stencil_ui::css::HighlightName;
 use stencil_ui::placement::Side;
@@ -546,17 +546,21 @@ pub fn sent(
     words: &str,
     named: &[(std::ops::Range<usize>, String)],
 ) -> NodeId {
-    let from = |i: usize| i.checked_sub(1).map_or(0, |i| named[i].0.end);
+    let links = tools::links_at(words).filter(|at| named.iter().all(|it| it.0.end <= at.start || at.end <= it.0.start));
+    let mut all: Vec<_> = links.map(|at| (at.clone(), &words[at], "link-to")).collect();
+    all.extend(named.iter().map(|(at, what)| (at.clone(), &**what, "named")));
+    all.sort_by_key(|it| it.0.start);
+    let from = |i: usize| i.checked_sub(1).map_or(0, |i| all[i].0.end);
     let leads = |what: &str| does::chosen(what).is_none() || goes(nova, thing, what).is_some();
     ui!(retain doc, at =>
         <span>
-            for (i, (over, what)) in named.iter().enumerate(), key = i {
+            for (i, (over, what, class)) in all.iter().enumerate(), key = i {
                 <span>
                     {&words[from(i)..over.start]}
-                    if leads(what) { <a class="named" data-go={what.clone()}>{&words[over.clone()]}</a> } else { <span class="named">{&words[over.clone()]}</span> }
+                    if leads(what) { <a class={*class} data-go={what.to_string()}>{&words[over.clone()]}</a> } else { <span class="named">{&words[over.clone()]}</span> }
                 </span>
             }
-            {&words[from(named.len())..]}
+            {&words[from(all.len())..]}
         </span>
     )
 }

@@ -1,7 +1,7 @@
 use crate::{PLACES, Result, column};
 use nova_model::health::{QUARTER, Spending, Tokens};
 use nova_model::prices::Price;
-use nova_model::{Body, Found, Item, Ms, Row, ThingId, plain};
+use nova_model::{Body, Found, Item, Ms, Row, ThingId, plain, tools};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -47,6 +47,12 @@ impl Finder {
         Ok(Self(Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?))
     }
 
+    /// See `Store::rests`.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.0.release_memory();
+    }
+
     /// Every thread that holds all these words (the last one may be half typed), each once: those that have them in their
     /// name, then those in which they were said, what was used last first. How well each fits is not worked out: for the
     /// first letters that took longer than all the rest, and nobody looks for the best of his own talks but for the last.
@@ -68,6 +74,28 @@ impl Finder {
         eligible: impl Fn(ThingId) -> bool,
     ) -> Result<Vec<Found>> {
         self.show(text, &self.search(text, count, after, None, eligible)?)
+    }
+
+    /// What the links lead to that were said in this session, by whomever.
+    pub fn links_in(&self, thing: ThingId) -> Result<Vec<String>> {
+        let key =
+            self.0.prepare_cached("SELECT key FROM rows WHERE id = ?")?.query_row([thing.0], |r| r.get::<_, i64>(0));
+        let Some(key) = key.optional()? else { return Ok(vec![]) };
+        let mut all = self.0.prepare_cached(
+            "SELECT json FROM items WHERE key BETWEEN ? AND ? AND instr(json, 'nova:') > 0 ORDER BY key",
+        )?;
+        let mut all = all.query([key * PLACES, key * PLACES + (PLACES - 1)])?;
+        let mut links = vec![];
+        while let Some(row) = all.next()? {
+            if let Ok(Item { body: Body::Said(nova_model::Said { text, .. }) | Body::Words { text, .. }, .. }) =
+                column(row)
+            {
+                links.extend(tools::links_in(&text));
+            }
+        }
+        links.sort_unstable();
+        links.dedup();
+        Ok(links)
     }
 
     /// Only which they are: `show` reads the words, and thousands can be found where thirty are shown.

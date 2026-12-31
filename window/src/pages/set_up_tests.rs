@@ -10,10 +10,11 @@ use super::tests::page;
 use super::{brings, seen, set_up, signed, web};
 use crate::tests::Screen;
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub(super) const PLAIN: Modifiers =
+    Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const HEAD: &str = "name,url,username,password,note\n";
 
-fn folder_of(home: &Path, browser: &str) -> PathBuf {
+pub(super) fn folder_of(home: &Path, browser: &str) -> PathBuf {
     home.join(match (browser, cfg!(target_os = "macos")) {
         ("Chrome", true) => "Library/Application Support/Google/Chrome",
         ("Edge", true) => "Library/Application Support/Microsoft Edge",
@@ -25,7 +26,7 @@ fn folder_of(home: &Path, browser: &str) -> PathBuf {
 }
 
 /// What it knows lies in the home, and its program stands there too.
-fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
+pub(super) fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]) {
     for one in who {
         let its = folder_of(home, name).join(one);
         std::fs::create_dir_all(&its).unwrap();
@@ -51,7 +52,7 @@ fn browser(home: &Path, name: &str, who: &[&str], marked: &[&str], used: &[&str]
 }
 
 /// A new tab with "Set up this computer", in a home that `makes` fills.
-fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
+pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     let mut s = Screen::new();
     let home = s.window.nova.data.join("home");
     std::fs::create_dir_all(home.join("Downloads")).unwrap();
@@ -63,13 +64,13 @@ fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
     (s, home)
 }
 
-fn opened(s: &mut Screen) {
+pub(super) fn opened(s: &mut Screen) {
     s.press("#bring-first");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
 
-fn marked(s: &Screen, address: &str) -> bool {
+pub(super) fn marked(s: &Screen, address: &str) -> bool {
     seen(&s.window.nova).known.is_marked(address)
 }
 
@@ -192,6 +193,35 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     }
     begin.dedup();
     assert_eq!(begin.len(), 1, "{begin:?}");
+}
+
+/// It has 32 dots, and here each of them is one of the screen. A picture of a site in such dark colours gets a light plate, a
+/// program never.
+#[test]
+fn the_sign_of_a_browser_is_sharp_and_lies_on_nothing() {
+    let dot = |n: i32| match (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) {
+        256.. => [0; 4],
+        _ if n % 2 == 0 => [20, 30, 90, 255],
+        _ => [31, 35, 40, 255],
+    };
+    let (mut s, _) = begins(|home| {
+        browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
+        std::fs::write(home.join("programs/Chrome"), (0..32 * 32).flat_map(dot).collect::<Vec<_>>()).unwrap();
+    });
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    opened(&mut s);
+    s.until("its own", |s| s.all("#set-chrome .site-mark").len() == 1);
+    s.over_nothing();
+    s.run(1000.0);
+    let image = s.image();
+    let [x, y, w, h] = s.rect(s.one("#set-chrome .site-mark")).map(|it| (it * 2.0).round() as usize);
+    assert_eq!((w, h), (32, 32));
+    let seen = |a: usize, b: usize| image.pixels[(y + b) * image.width as usize + x + a].0;
+    let row: Vec<_> = (8..24).map(|a| seen(a, 16)[2]).collect();
+    assert!(row.as_chunks::<2>().0.iter().all(|[a, b]| a.abs_diff(90) < 4 && b.abs_diff(40) < 4), "{row:?}");
+    for (a, b) in [(1, 1), (30, 1), (1, 30), (30, 30)] {
+        assert!(seen(a, b)[..3].iter().all(|it| *it < 90), "nothing light behind it: {:?}", seen(a, b));
+    }
 }
 
 /// Waits until Nova has asked the browser for its page.
@@ -451,6 +481,32 @@ fn with_much() -> (Screen, PathBuf) {
     })
 }
 
+/// The browsers of the computer that this runs on, with the signs that come out of their programs: `NOVA_PICTURES=<folder>`.
+/// The signs are only in the pictures.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_real_signs_of_the_browsers_here() {
+    let folder = PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
+    let (mut s, _) = begins(|home| {
+        for name in ["Chrome", "Edge", "Brave"] {
+            let Some(program) = nova_pages::programs::place(name) else { continue };
+            let sign = nova_pages::programs::sign(&program, 48);
+            println!("{name}: {:?}", sign.as_ref().map(|it| it.side));
+            browser(home, name, &["Default"], &["https://bread.example/"], &[]);
+            std::fs::write(home.join("programs").join(name), sign.map(|it| it.dots).unwrap_or_default()).unwrap();
+        }
+    });
+    for (scale, size) in [(1.0, "1"), (1.5, "1.5"), (2.0, "2"), (6.0, "large")] {
+        s.window.ui.set_viewport(720.0, 640.0, scale);
+        opened(&mut s);
+        s.run(1500.0);
+        s.over_nothing();
+        s.picture(&folder.join(format!("signs-{size}.png")));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(500.0);
+    }
+}
+
 /// What Chrome saves, where one downloads.
 fn saves_187(home: &Path) {
     let words: String = (0..187).map(|n| format!("s,https://site{n}.example/,ada,word-{n},\n")).collect();
@@ -463,7 +519,7 @@ fn saves_187(home: &Path) {
 fn film_of_setting_up_this_computer() {
     for (look, size) in [("night", (1440, 900)), ("night", (480, 800)), ("black", (1440, 900)), ("black", (480, 800))] {
         let (s, home) = with_much();
-        let mut film = Film::of(&format!("set-up-film-{look}-{}", size.0), s, look, size);
+        let mut film = Film::of(&format!("set-up-film-{look}-{}", size.0), s, look, size, 2);
         // It works beside the window for a moment, and then the film goes on.
         fn waits(film: &mut Film, so: impl Fn(&Screen) -> bool) {
             for _ in 0..200 {

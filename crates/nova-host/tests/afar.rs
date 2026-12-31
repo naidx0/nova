@@ -30,6 +30,8 @@ use tokio::{
 /// What of these computers meets the other pieces of Nova.
 mod carries;
 mod folders;
+mod goes_on;
+mod line_ends;
 mod models;
 mod passwords;
 mod people;
@@ -45,8 +47,6 @@ struct Wire {
     up: AtomicBool,
     paired: AtomicBool,
     cuts: watch::Sender<u32>,
-    /// All that went over it, in both directions.
-    heard: Mutex<Vec<u8>>,
     dialed: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
@@ -59,6 +59,8 @@ struct Wire {
     /// It is paired and answers nobody.
     twin_sleeps: AtomicBool,
     twin_dialed: AtomicUsize,
+    /// All that went over it between the first two, in both directions.
+    heard: Mutex<Vec<u8>>,
 }
 
 impl Wire {
@@ -101,21 +103,15 @@ impl Road for Way2 {
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
-                async fn pump(
-                    from: &mut (impl AsyncReadExt + Unpin),
-                    to: &mut (impl AsyncWriteExt + Unpin),
-                    heard: &Mutex<Vec<u8>>,
-                ) {
+                let pump = async {
                     let mut some = [0; 4096];
-                    while let Ok(n) = from.read(&mut some).await
-                        && n > 0
-                    {
-                        heard.lock().unwrap().extend_from_slice(&some[..n]);
-                        if to.write_all(&some[..n]).await.is_err() {
-                            return;
+                    while let Ok(n @ 1..) = a.read(&mut some).await {
+                        wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        if to_b.write_all(&some[..n]).await.is_err() {
+                            break;
                         }
                     }
-                }
+                };
                 // Whole frames, each with its length before it.
                 let back = async {
                     let mut head = [0; 4];
@@ -134,7 +130,7 @@ impl Road for Way2 {
                     }
                 };
                 tokio::select! {
-                    () = pump(&mut a, &mut to_b, &wire.heard) => {}
+                    () = pump => {}
                     () = back => {}
                     _ = cuts.changed() => {}
                 }
@@ -199,7 +195,28 @@ impl Outside for Paired {
     }
 }
 
-struct Gate(mpsc::Receiver<Accepted>, Option<Arc<Wire>>);
+struct Nobody;
+
+impl Outside for Nobody {
+    fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The second one: whether the first one may still come in.
+struct LetsIn(Arc<Wire>);
+
+impl Outside for LetsIn {
+    fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn lets_in(&self, _: &str) -> bool {
+        self.0.paired.load(SeqCst)
+    }
+}
+
+struct Gate(mpsc::Receiver<Accepted>, Arc<dyn Outside>);
 
 impl Door for Gate {
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
@@ -211,7 +228,7 @@ impl Door for Gate {
     }
 
     fn outside(&self) -> Option<Arc<dyn Outside>> {
-        self.1.clone().map(|wire| Arc::new(Paired(wire)) as _)
+        Some(self.1.clone())
     }
 }
 
@@ -253,7 +270,7 @@ fn agents(folder: &Path) -> Vec<Arc<dyn nova_agents::Agent>> {
 fn engine(
     folder: &Path,
     name: &str,
-    wire: Option<Arc<Wire>>,
+    outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
@@ -268,6 +285,9 @@ fn engine(
             gives: Duration::from_secs(4),
             // A copy is made also where the disk is nearly full.
             room: 0,
+            // Both computers are this one, and what else it works on says nothing about them: with all of its processors
+            // busy the sixth helper of a storm did not begin.
+            helpers: |_, _| Some(9),
             ..Limits::default()
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
@@ -275,7 +295,7 @@ fn engine(
         keys: Some(Arc::new(nova_host::PretendKeys { folder: folder.into(), all: Mutex::default() })),
     };
     let (door, take) = mpsc::channel(4);
-    (door, Within::new(options, Some(Box::new(Gate(take, wire)))))
+    (door, Within::new(options, Some(Box::new(Gate(take, outside)))))
 }
 
 struct Two {
@@ -314,7 +334,6 @@ impl Two {
             up: AtomicBool::new(true),
             paired: AtomicBool::new(true),
             cuts: watch::Sender::new(0),
-            heard: Mutex::default(),
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
@@ -322,6 +341,7 @@ impl Two {
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
+            heard: Mutex::default(),
         });
         let mut it = Self {
             folders,
@@ -353,8 +373,9 @@ impl Two {
     }
 
     fn starts(&mut self, which: usize) {
-        let wire = (which == 0).then(|| self.wire.clone());
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], wire, &self.more[which]);
+        let wire = self.wire.clone();
+        let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which]);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -503,6 +524,11 @@ fn answers(seat: &Seat) -> String {
         _ => None,
     };
     seat.items().into_iter().filter_map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// The file that the branches differ in. Git writes the ends of its lines as it is set there, and on Windows that is often `\r\n`.
+fn till(shop: &Path) -> String {
+    std::fs::read_to_string(shop.join("till.txt")).unwrap().replace("\r\n", "\n")
 }
 
 fn git(folder: &Path, args: &[&str]) {
@@ -778,7 +804,7 @@ async fn a_branch_is_brought_when_that_computer_does_not_have_it() {
     until_row(&mut near, there.id, "done", |it| !it.busy()).await;
     until(&mut near, "what stayed here is said", |s| answers(s).contains("What is in no commit here did not")).await;
     let shop = it.folders[1].path().join("brought/shop");
-    assert_eq!(std::fs::read_to_string(shop.join("till.txt")).unwrap(), "one\n");
+    assert_eq!(till(&shop), "one\n");
     assert!(shop.join("new.txt").exists() && !shop.join("open.txt").exists());
     let from = Command::new("git").current_dir(&shop).args(["remote", "get-url", "origin"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&from.stdout).trim(), "https://example.com/acme/shop.git");
@@ -986,7 +1012,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", None, &[]);
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[]);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();
@@ -1205,9 +1231,9 @@ async fn an_older_state_of_the_branch_is_said_or_brought() {
     asks(&mut near, it.boss, &tool("start", what)).await;
     let id = helper(&mut far, it.boss, "New").await.id;
     until(&mut near, "it went there", |s| answers(s).contains("The branch went there.")).await;
-    assert_eq!(std::fs::read_to_string(it.shop(1).join("till.txt")).unwrap(), "one\n", "that one stays as it is");
+    assert_eq!(till(&it.shop(1)), "one\n", "that one stays as it is");
     let own = it.folders[1].path().join("brought/shop");
-    assert_eq!(std::fs::read_to_string(own.join("till.txt")).unwrap(), "two\n");
+    assert_eq!(till(&own), "two\n");
     let works = rows(&far)[&id].workspace;
     let folder = spaces(&far).into_iter().find(|it| it.id == works).and_then(|it| it.folder).unwrap();
     assert_eq!(Path::new(&folder), own, "it works in the newer one");
@@ -1269,7 +1295,8 @@ async fn what_was_brought_goes_with_its_last_helper() {
     assert!(it.shop(1).join("till.txt").exists());
 }
 
-/// The person takes that computer away and gives it back. Its helper stands here again as it does there, and hears more.
+/// The person takes that computer away and gives it back. Its helper was stopped there and does not go on by itself. It stands
+/// here again as it does there, and hears more.
 #[tokio::test]
 async fn a_computer_that_is_paired_again_has_its_helpers_again() {
     let (it, mut near, mut far) = Two::new().await;
@@ -1280,9 +1307,10 @@ async fn a_computer_that_is_paired_again_has_its_helpers_again() {
     it.wire.paired.store(false, SeqCst);
     until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
     it.wire.paired.store(true, SeqCst);
-    until_row(&mut far, id, "done there", |it| !it.busy() && it.line == "Found it").await;
+    let is_stopped = |it: &Thing| matches!(it.stands(0), Fares::Stopped { .. });
+    until_row(&mut far, id, "it is stopped there", is_stopped).await;
     // Nova sees it by itself.
-    until_row(&mut near, id, "done here", |it| !it.on.as_ref().unwrap().lost && it.line == "Found it").await;
+    until_row(&mut near, id, "it is here again", |it| !it.on.as_ref().unwrap().lost && is_stopped(it)).await;
     asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say More"}))).await;
     until_row(&mut near, id, "it goes on", |it| !it.busy() && it.line == "More").await;
 }

@@ -4,7 +4,7 @@
 //! the document changes for that, and at rest nothing is drawn.
 
 pub mod boxed;
-mod cells;
+pub mod cells;
 mod face;
 mod gleam;
 pub mod lent;

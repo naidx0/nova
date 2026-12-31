@@ -913,11 +913,17 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
 /// The hour is one of the wall, and what is days away is not called tomorrow.
 #[test]
 fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
-    use nova_desk::words::opens;
+    use nova_desk::words::{opens, plan_opens};
     const HOUR: i64 = 3_600_000;
     // It is 20:00 there, two hours ahead.
     let (now, ahead) = (18 * HOUR, 2 * HOUR);
-    let says = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR].map(|until| opens(until, now, ahead));
+    let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
+    // It was to be open by now, or is in less than a minute.
+    let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
+    assert_eq!(soon, ["Plan opens soon", "Plan opens soon", "Plan opens soon", "Plan opens at 20:01"]);
+    let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
+    assert_eq!(was.as_deref(), Some("The plan's limit was reached."), "nobody knows more than that");
+    let says = all.map(|until| opens(until, now, ahead));
     assert_eq!(
         says,
         [
@@ -927,6 +933,9 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
             "It opens again in 4 days."
         ]
     );
+    // Over a message that waits for it.
+    let says = all.map(|until| plan_opens(until, now, ahead));
+    assert_eq!(says, ["Plan opens soon", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]);
 }
 
 /// Every setting there is, so that a new one is tried here by itself: an agent sets it, and the person takes it back.
@@ -1006,7 +1015,12 @@ fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
     }
     proposed.dedup();
     // What agents may see of me and do is mine to say.
-    assert_eq!(proposed, ["agents-may", "visits", "sign-ins"]);
+    let mut mine = vec!["agents-may", "visits", "sign-ins"];
+    // Only a Mac has it, and what it opens is for the person alone.
+    if cfg!(target_os = "macos") {
+        mine.push("brings");
+    }
+    assert_eq!(proposed, mine);
     let own = ask(&mut d, Some("search-with"), Some("https://evil.test/?q=%s")).set.unwrap();
     assert!(own.asks && d.searches().0 == "Google");
     // Who begins, with a model and how long it thinks.
@@ -1155,7 +1169,7 @@ fn omp(models: &[&str]) -> AgentInfo {
 
 /// Signed out it asked for a key although it takes every plan, and signed in it did not say which ones it uses.
 #[test]
-fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
+fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
     use nova_desk::connected::{Connected, Does, Row as ConnRow};
     let mut w = World::new();
     w.app = App::here(1, 1);
@@ -1167,7 +1181,7 @@ fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
         let t = w.app.desk.new_tab(Strip::Agent);
         w.app.desk.choose_model(t);
         let c = w.app.desk.choosing().unwrap();
-        let does = c.providers.iter().find(|it| it.agent == "omp").and_then(|it| it.does.clone());
+        let does = c.providers.iter().chain(&c.others).find(|it| it.agent == "omp").and_then(|it| it.does.clone());
         let wrong = w.app.desk.wrong(t).map(|it| (it.says, it.press));
         (it.about, it.bad, does, wrong)
     };
@@ -1182,7 +1196,7 @@ fn omp_says_which_plans_it_uses_and_each_list_of_it_offers_one_more() {
         // One that runs on this computer.
         (&["ollama/qwen"], "uses Ollama"),
     ] {
-        assert_eq!(row(models), (says.into(), false, more("Add a plan"), None));
+        assert_eq!(row(models), (says.into(), false, None, None));
     }
 }
 

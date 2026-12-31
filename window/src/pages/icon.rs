@@ -32,6 +32,8 @@ struct Shown {
     shape: ImageKey,
     /// What it needs on this ground.
     help: Option<(Rgb8, Help)>,
+    /// It is drawn as it is on any ground.
+    free: bool,
 }
 
 /// The colours that are there, without those of an edge that is half see-through.
@@ -60,7 +62,8 @@ impl Painted for Shown {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         // What is under the pointer or chosen is a little lighter. A picture that changes with it would flicker.
         let ground = cx.doc.canvas_color().to_rgba8().rgb();
-        let help = self.help.filter(|it| it.0 == ground).map_or_else(|| help(&self.of, ground), |it| it.1);
+        let known = self.help.filter(|it| it.0 == ground).map(|it| it.1).or(self.free.then_some(Help::None));
+        let help = known.unwrap_or_else(|| help(&self.of, ground));
         self.help = Some((ground, help));
         let (Some(whole), Some(shape)) = (cx.image(self.whole), cx.image(self.shape)) else { return };
         let (mut place, radii) = (cx.content.raw(), cx.radii());
@@ -80,7 +83,16 @@ impl Painted for Shown {
     }
 }
 
-pub fn shows(doc: &mut Document, node: NodeId, Pixels(icon): &Pixels) {
+pub fn shows(doc: &mut Document, node: NodeId, icon: &Pixels) {
+    draws(doc, node, icon, false);
+}
+
+/// The sign of a program, which has nothing behind it.
+pub fn shows_free(doc: &mut Document, node: NodeId, icon: &Pixels) {
+    draws(doc, node, icon, true);
+}
+
+fn draws(doc: &mut Document, node: NodeId, Pixels(icon): &Pixels, free: bool) {
     let was = doc.painted::<Shown>(node).map(|it| (Arc::ptr_eq(&it.of, icon), [it.whole, it.shape]));
     match was {
         Some((true, _)) => return,
@@ -91,7 +103,7 @@ pub fn shows(doc: &mut Document, node: NodeId, Pixels(icon): &Pixels) {
         ImageData { format: ImageFormat::A8, bytes: icon.bytes.iter().skip(3).step_by(4).copied().collect(), ..**icon };
     let (whole, shape) =
         (doc.add_mipmapped_image_for(node, (**icon).clone()), doc.add_mipmapped_image_for(node, shape));
-    doc.set_painted(node, Shown { of: icon.clone(), whole, shape, help: None });
+    doc.set_painted(node, Shown { of: icon.clone(), whole, shape, help: None, free });
 }
 
 /// Its own picture, or the sign of a page where it has none.

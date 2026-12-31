@@ -110,12 +110,16 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+        Act::Tidy { .. } => 69,
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+        Act::GoOn { .. } => 70,
+        Act::Panels { .. } => 71,
+        Act::TakeBackMoment { .. } => 72,
     }
 }
-const ACTS: usize = 69;
+const ACTS: usize = 73;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -240,6 +244,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
+        70 => Act::GoOn { thing, new: ThingId::new(), on: None },
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -251,6 +256,9 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         50 => Act::Nick { id: thing, nick: "Mine".into() },
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
+        69 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, tabs: None, at: 1 } },
+        71 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
+        72 => Act::TakeBackMoment { moment: MomentId(id), line: None, again: false },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -299,7 +307,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Check(_) => 8,
         Get::Names { .. } | Get::Slashes { .. } => 9,
         Get::Skills(_) => 10,
-        Get::SkillWays(_) => 31,
+        Get::SkillWays(_) => 34,
         Get::SkillLinks { .. } => 11,
         Get::Plans => 12,
         Get::Paces => 13,
@@ -319,12 +327,20 @@ fn get_kind(get: &Get) -> usize {
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
-        Get::Renew(_) => 30,
-        Get::Carry(_) => 32,
-        Get::Passwords(_) => 33,
+        Get::Showed { .. } => 30,
+        Get::LibraryAfter(..) => 31,
+        Get::Renew(_) => 32,
+        Get::Given => 33,
+        Get::Running => 35,
+        Get::Places(_) => 36,
+        Get::Show { .. } => 37,
+        Get::Moments(_) => 38,
+        Get::Held => 39,
+        Get::Carry(_) => 40,
+        Get::Passwords(_) => 41,
     }
 }
-const GETS: usize = 34;
+const GETS: usize = 42;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -342,7 +358,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         8 => Get::Check([Part::Here, Part::Agent("pretend".into()), Part::Github, Part::Relay][luck.to(4)].clone()),
         9 => Get::Names { workspace: WorkspaceId(id), thing },
         10 => Get::Skills(WorkspaceId(id)),
-        31 => Get::SkillWays(WorkspaceId(id)),
+        34 => Get::SkillWays(WorkspaceId(id)),
+        39 => Get::Held,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -362,15 +379,22 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             Get::Inbox(brain::AskBrain::Look(brain::Look { words: SECRET.into(), count: 9, ..brain::Look::default() }))
         }
         27 => Get::Logged { since: 0 },
+        31 => Get::LibraryAfter(0, PieceId(id)),
+        30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
-        30 => Get::Renew("pretend".into()),
-        32 => Get::Carry(match luck.to(3) {
+        32 => Get::Renew("pretend".into()),
+        33 => Get::Given,
+        35 => Get::Running,
+        36 => Get::Places(own),
+        37 => Get::Show { thing: own, what: InFront::Page(own) },
+        38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
+        40 => Get::Carry(match luck.to(3) {
             0 => AskCarry::Has(vec![]),
             1 => AskCarry::From { road: "the second".into() },
             _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
         }),
-        33 => Get::Passwords(match luck.to(4) {
+        41 => Get::Passwords(match luck.to(4) {
             0 => AskPasswords::Count { road: "the second".into() },
             1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
             2 => AskPasswords::Leave(id),

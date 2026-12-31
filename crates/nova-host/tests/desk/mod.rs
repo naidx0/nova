@@ -185,6 +185,8 @@ pub struct Window {
     /// What agents want of a page here, and which of it nobody waits for any more.
     pub pages: Vec<PageAsk>,
     pub windows: Vec<WindowAsk>,
+    /// The windows that are to come in front, with the question that waits for it.
+    pub shows: Vec<(uuid::Uuid, LentId)>,
     /// What Nova does here.
     pub heres: Vec<tools::DoHere>,
     pub sets: Vec<tools::SetHere>,
@@ -219,6 +221,22 @@ pub struct Window {
     pub received: Option<usize>,
     /// What came of terminals.
     pub screens: usize,
+    /// What came for the talks, one line each, in its order.
+    pub told: Vec<String>,
+}
+
+/// What one sees of it, without what no two runs have in common.
+fn tells(item: &Item) -> String {
+    let is = match &item.body {
+        Body::Words { text, done } => format!("words {text:?} {done}"),
+        Body::Thought { text, took } => format!("thought {text:?} {}", took.is_some()),
+        Body::Call(it) => format!("call {:?} {} {:?} {}", it.tool, it.target, it.state, it.result),
+        Body::Ask(it) => format!("ask {} {:?}", it.text, it.state),
+        Body::Said(it) => format!("said {} {:?}", it.text, it.sent),
+        Body::Ended(it) => format!("ended {:?}", it.why),
+        _ => "else".into(),
+    };
+    format!("{} {is}", item.n)
 }
 
 impl Window {
@@ -259,6 +277,7 @@ impl Window {
             done: vec![],
             pages: vec![],
             windows: vec![],
+            shows: vec![],
             heres: vec![],
             sets: vec![],
             answered: HashSet::new(),
@@ -281,6 +300,7 @@ impl Window {
             grown: 0,
             received: None,
             screens: 0,
+            told: vec![],
         }
     }
 
@@ -362,6 +382,7 @@ impl Window {
                     all.clear();
                 }
                 for item in items {
+                    self.told.push(tells(&item));
                     let old = all.insert(item.n, item.clone());
                     assert!(old.is_none_or(|o| o.id == item.id), "an item lost its place");
                 }
@@ -373,6 +394,7 @@ impl Window {
                     panic!("words for something without words")
                 };
                 assert_eq!(old.len() as u64, at, "words that do not fit");
+                self.told.push(format!("{} goes on {text:?}", item.n));
                 old.push_str(&text);
                 self.grown += 1;
             }
@@ -390,6 +412,7 @@ impl Window {
             Down::Waits(it) => (self.waits, self.waits_said) = (it, self.waits_said + 1),
             Down::Page(ask) => self.pages.push(ask),
             Down::Window(ask) => self.windows.push(ask),
+            Down::ShowLent { id, lent } => self.shows.push((id, lent)),
             Down::Here(it) => self.heres.push(it),
             Down::Again { page } => self.again.push(page),
             Down::SetHere(it) => self.sets.push(it),
@@ -561,6 +584,14 @@ impl Window {
     }
 
     /// To another agent than the one before.
+    /// What waits for the limit of its plan, and the person sends it all the same.
+    pub async fn say_by_hand(&mut self, thing: ThingId, text: &str) -> ItemId {
+        let item = self.say(thing, text).await;
+        self.until("it waits for its plan", |w| w.thing(thing).waits).await;
+        self.ok(Act::SendNow { item }).await;
+        item
+    }
+
     pub async fn say_to(&mut self, thing: ThingId, text: &str, agent: &str) -> ItemId {
         let (item, mut act) = say(thing, text);
         if let Act::Say { pick, .. } = &mut act {

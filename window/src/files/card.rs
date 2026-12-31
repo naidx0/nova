@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use nova_desk::{CameOut, words};
 use nova_model::files::{self, FileKind};
@@ -24,8 +25,9 @@ use super::rows::cells;
 use super::{Files, icon, kept, small};
 use crate::fresh::runs;
 use crate::news::News;
-use crate::nova::Nova;
+use crate::nova::{Nova, Post};
 use crate::pages;
+use crate::plugs::Plugged;
 use crate::press::{hand, press};
 use crate::start::Icon;
 use crate::talk::{self, rows};
@@ -242,7 +244,8 @@ pub fn lost(url: &str) -> &'static str {
 
 /// The small picture of what this address leads to, in a room with this id. Only the computer that has it can make it.
 pub fn small_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id: String, url: &str) {
-    picture_in(doc, room, nova, here, id, url, ROOM);
+    let points = room_of(&id);
+    picture_in(doc, room, nova, here, id, url, points);
 }
 
 /// Whose picture stands there, and that one: a press opens it, and it is seen until the whole one was read. The same one is not
@@ -258,14 +261,33 @@ pub fn picture_in(doc: &mut Document, room: NodeId, nova: &Nova, here: bool, id:
         doc.state::<Whose>(room).is_some_and(|it| it.0 == id && it.1.is_some() == there)
             && !doc.children(room).is_empty()
     };
-    if got.is_none() && stands(doc, true) {
+    let whole = |it: &Whose| it.0 == id && it.1.as_ref().is_some_and(|it| !it.is_tiny());
+    if got.is_none_or(Got::is_tiny) && doc.state::<Whose>(room).is_some_and(whole) && stands(doc, true) {
         return;
     }
     if !stands(doc, got.is_some()) {
         fill(doc, room, &id, got);
     }
-    if got.is_none() && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
+    if !mine.small.contains_key(&id) && here && mine.asked.borrow_mut().insert(id.clone(), url.into()).is_none() {
         asks(nova, id, url.into(), points, 2);
+    }
+}
+
+/// It waits to be made. When too many wait and nobody comes to it, it can be asked for again.
+struct Waits(Option<(Post, String)>);
+
+impl Waits {
+    /// Somebody makes it now.
+    fn begun(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        if let Some((post, id)) = self.0.take() {
+            post.send(move |n| _ = n.quiet::<Files>().asked.get_mut().remove(&id));
+        }
     }
 }
 
@@ -275,7 +297,9 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
     let path = files::file_path(&url).map(PathBuf::from);
     let kind = path.as_ref().map_or(FileKind::Page, |it| FileKind::of(&it.to_string_lossy()));
     let by_the_system = matches!(kind, FileKind::Video | FileKind::Pdf);
+    let waits = Waits(Some((nova.post(), id.clone())));
     nova.see::<Files>().draws.soon(by_the_system, move |draws| {
+        waits.begun();
         // What Blender makes of its file comes later than the file.
         let kept = match &path {
             _ if kind == FileKind::Blender => None,
@@ -297,6 +321,7 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             kept.iter().for_each(|at| small::write(at, &got));
             Some(got)
         });
+        let got = got.map(Got::with_tiny);
         let size = got
             .as_ref()
             .and_then(|it| if let Got::Picture(it) = it { Some(it.size) } else { None })
@@ -305,8 +330,24 @@ fn asks(nova: &Nova, id: String, url: String, points: [f32; 2], more: u32) {
             if let Some(size) = size {
                 n.my::<Things>().facts.insert(url, format!("{:.0} by {:.0}", size.w, size.h));
             }
-            came(n, id, got);
+            match got {
+                Some(Got::Plug(it)) => plugged(n, id, it, kept),
+                got => came(n, id, got),
+            }
         });
+    });
+}
+
+/// A drawing is drawn where the letters are, beside the pictures of the window.
+fn plugged(nova: &mut Nova, id: String, it: Arc<Plugged>, kept: Option<PathBuf>) {
+    nova.later(move |doc, _| {
+        let then = move |doc: &mut Document, dots| {
+            let got = Got::Picture(Seen { on_light: false, ..Seen::dots(dots) });
+            let copy = got.clone();
+            _ = std::thread::spawn(move || kept.iter().for_each(|at| small::write(at, &copy)));
+            hand(doc, move |n| came(n, id, Some(got)));
+        };
+        (it.by.small)(doc, &*it.it, Box::new(then));
     });
 }
 
@@ -407,19 +448,29 @@ pub fn sized(path: &Path, data: &Path, room: [f32; 2]) -> Option<Got> {
         // Nothing is written in it yet: its sign stays.
         Got::Words(it) if it.trim().is_empty() => None,
         Got::Lines(it) if it.all.trim().is_empty() => None,
-        Got::Table(it) if it.rows.is_empty() => None,
+        Got::Table(it) if it.len() == 0 => None,
         got => Some(got),
+    }
+}
+
+/// Its sign goes while there is more to see. Said by a class: to ask with `:has()` whether anything stands in it goes through
+/// every word of every small picture, with each picture of the window in which one comes.
+fn holds(doc: &mut Document, room: NodeId, shows: bool) {
+    if let Some(picture) = doc.parent(room) {
+        doc.toggle_class(picture, "made-shows", shows);
     }
 }
 
 fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
     doc.set_state(at, Whose(id.into(), got.cloned()));
     doc.children(at).to_vec().into_iter().for_each(|it| doc.remove(it));
+    holds(doc, at, matches!(got, Some(Got::Picture(_) | Got::Words(_) | Got::Lines(_) | Got::Table(_))));
     match got {
         Some(Got::Picture(seen)) => {
             // It fills its room when that costs only its edges. What is much longer is there as a whole.
             let size = seen.size;
-            let (x, y) = (ROOM[0] / size.w.max(1.0), ROOM[1] / size.h.max(1.0));
+            let [w, h] = room_of(id);
+            let (x, y) = (w / size.w.max(1.0), h / size.h.max(1.0));
             let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light}></span>);
             let near = if x.max(y) < x.min(y) * 1.4 { x.max(y) / x.min(y).min(1.0) } else { 1.0 };
             let stage = Stage::new(doc, shot, seen, near);
@@ -436,7 +487,7 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
         Some(Got::Table(table)) => {
             ui!(retain doc, at =>
                 <span class="made-page">
-                    for i in 0..table.rows.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
+                    for i in 0..table.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
                 </span>
             );
         }

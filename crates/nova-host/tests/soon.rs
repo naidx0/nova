@@ -276,6 +276,224 @@ async fn what_changed_while_it_waited_it_knows_all_the_same() {
     assert!(all.iter().any(|line| line == "rights Asks"), "{all:?}");
 }
 
+/// A session that was worked in, whose agent rested out of sight and is gone. Somebody looks at it again.
+async fn rested(w: &mut Window, programs: &mut Programs, agent: &str) -> Soon {
+    let pick = pick_of(agent);
+    let thing = w.thread_with(pick.clone()).await;
+    w.say(thing, "Hello").await;
+    let mut p = programs.next().await;
+    p.answer("Here I am.").await;
+    w.ended(thing, 1).await;
+    w.send(Up::Close { thing });
+    p.gone().await;
+    w.look_at(thing).await;
+    Soon { thing, workspace: w.things[&thing].workspace, pick }
+}
+
+fn rests() -> Limits {
+    Limits { unseen: Duration::from_millis(200), ..limits() }
+}
+
+/// What stands in the talk and in the row of it, to see that nothing came of a program that nobody needed.
+fn stands(w: &Window, thing: ThingId) -> String {
+    format!("{:?} {:?} {:?}", w.things[&thing], w.words(thing), w.notes(thing))
+}
+
+/// In a new tab that was so already. In a session one waited for the start at each message after a rest.
+#[tokio::test]
+async fn whoever_writes_in_a_session_has_its_agent_back_before_they_send() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    // It is in its history already, so that one leaves a trace says nothing here.
+    a.leaves_a_trace.store(true, SeqCst);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    let before = stands(&w, soon.thing);
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"), "it knows what was said");
+    writes(&w, &soon);
+    w.wait(300).await;
+    assert_eq!(stands(&w, soon.thing), before, "nobody said anything yet");
+    w.say(soon.thing, "And now?").await;
+    p.answer("Still here.").await;
+    w.ended(soon.thing, 2).await;
+    assert_eq!(w.words(soon.thing), ["Here I am.", "Still here."]);
+    assert!(programs.none(), "it was started twice");
+}
+
+/// One that takes seconds to begin. The message comes meanwhile, and waits for that one.
+#[tokio::test]
+async fn a_message_waits_for_the_agent_that_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    a.slow.store(800, SeqCst);
+    writes(&w, &soon);
+    sleep(Duration::from_millis(400)).await;
+    let since = Instant::now();
+    w.say(soon.thing, "And now?").await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    assert!(since.elapsed() < Duration::from_millis(700), "it began anew: {:?}", since.elapsed());
+    p.answer("Still here.").await;
+    w.ended(soon.thing, 2).await;
+    assert!(programs.none(), "it was started twice");
+}
+
+/// Somebody typed and went away, or another tab is what they write in now.
+#[tokio::test]
+async fn an_agent_that_came_back_for_nobody_goes_and_leaves_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { soon: Duration::from_millis(600), ..rests() });
+    let mut w = Window::open(folder.path());
+    let first = rested(&mut w, &mut programs, "a").await;
+    let second = rested(&mut w, &mut programs, "a").await;
+    w.look_at(first.thing).await;
+    let before = [&first, &second].map(|it| stands(&w, it.thing));
+    writes(&w, &first);
+    programs.next().await.gone().await;
+    writes(&w, &first);
+    let mut one = programs.next().await;
+    writes(&w, &second);
+    one.gone().await;
+    let mut two = programs.next().await;
+    w.send(Up::Soon(None));
+    two.gone().await;
+    w.wait(200).await;
+    assert_eq!([&first, &second].map(|it| stands(&w, it.thing)), before);
+    assert!(programs.none());
+}
+
+/// Why it cannot start is said to who sends, and not to who types.
+#[tokio::test]
+async fn an_agent_that_cannot_come_back_says_so_at_the_message() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    let before = stands(&w, soon.thing);
+    a.broken.store(true, SeqCst);
+    a.most.store(0, SeqCst);
+    writes(&w, &soon);
+    w.until("it tried", |_| a.most.load(SeqCst) == 1 && a.starts.load(SeqCst) == 0).await;
+    w.wait(400).await;
+    assert_eq!(stands(&w, soon.thing), before);
+    a.broken.store(false, SeqCst);
+    w.say(soon.thing, "And now?").await;
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"), "it lost what it knew");
+    p.answer("Still here.").await;
+    w.ended(soon.thing, 2).await;
+}
+
+/// None begins for a session that works, for another agent than the one of the session, or where there is no room.
+#[tokio::test]
+async fn none_comes_back_where_one_is_or_where_there_is_no_room() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    static ROOM: AtomicBool = AtomicBool::new(false);
+    let _host = Here::with(folder.path(), &[&a, &b], Limits { spare: || ROOM.load(SeqCst), ..rests() });
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut of_a, "a").await;
+    writes(&w, &soon);
+    w.wait(300).await;
+    assert!(of_a.none(), "there is no room");
+    ROOM.store(true, SeqCst);
+    writes(&w, &Soon { pick: pick_of("b"), ..soon.clone() });
+    w.wait(300).await;
+    assert!(of_a.none() && of_b.none(), "that one was never here");
+    w.say(soon.thing, "And now?").await;
+    let mut p = of_a.next().await;
+    let key = p.begin().await;
+    writes(&w, &soon);
+    w.wait(300).await;
+    p.words(&key, "Still here.").await;
+    p.end(key, Why::Done).await;
+    w.ended(soon.thing, 2).await;
+    writes(&w, &soon);
+    w.wait(300).await;
+    assert!(of_a.none() && !p.is_gone(), "one is there");
+}
+
+fn said(w: &Window, thing: ThingId) -> String {
+    format!("{:?} {:?} {:?}", w.words(thing), w.notes(thing), w.things[&thing].mark)
+}
+
+/// The engine is killed while the agent starts for the first letter, and once more right after that.
+#[tokio::test]
+async fn a_kill_while_an_agent_comes_back_loses_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    let before = said(&w, soon.thing);
+    a.slow.store(300, SeqCst);
+    writes(&w, &soon);
+    w.until("it starts", |_| a.starts.load(SeqCst) == 1).await;
+    drop(host);
+    a.slow.store(0, SeqCst);
+    let host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    w.look_at(soon.thing).await;
+    w.until("its row", |w| w.things.contains_key(&soon.thing)).await;
+    assert_eq!(said(&w, soon.thing), before);
+    while !programs.none() {}
+    writes(&w, &soon);
+    assert_eq!(programs.next().await.resume.as_deref(), Some("a-talk"));
+    drop(host);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    w.look_at(soon.thing).await;
+    w.until("its row", |w| w.things.contains_key(&soon.thing)).await;
+    assert_eq!(said(&w, soon.thing), before);
+    w.say(soon.thing, "And now?").await;
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"));
+    p.answer("Still here.").await;
+    w.ended(soon.thing, 2).await;
+}
+
 fn remember(text: &str) -> Act {
     Act::Remember { id: MemoryId::new(), text: text.into(), folder: None, at: None }
+}
+
+/// The plan is used up: the message waits for the next stretch, and so does its program. Where memory is short each has only
+/// what it was asked for.
+#[tokio::test]
+async fn none_comes_back_when_its_plan_is_used_up_or_memory_is_short() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    static SHORT: AtomicBool = AtomicBool::new(false);
+    let _host = Here::with(folder.path(), &[&a], Limits { short: |_| SHORT.load(SeqCst), ..rests() });
+    let mut w = Window::open(folder.path());
+    let soon = rested(&mut w, &mut programs, "a").await;
+    SHORT.store(true, SeqCst);
+    // The engine looks for that every second or so.
+    w.wait(3_000).await;
+    writes(&w, &soon);
+    w.wait(400).await;
+    assert!(programs.none(), "memory is short");
+    SHORT.store(false, SeqCst);
+    w.wait(3_000).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    let span = health::Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(i64::MAX) };
+    p.tell(nova_agents::Event::Used(vec![span], String::new())).await;
+    w.wait(200).await;
+    w.send(Up::Soon(None));
+    p.gone().await;
+    writes(&w, &soon);
+    w.wait(400).await;
+    assert!(programs.none(), "its plan is used up");
+    let new = tab(&mut w, pick_of("a")).await;
+    writes(&w, &new);
+    w.wait(400).await;
+    assert!(programs.none(), "also in a new tab");
 }

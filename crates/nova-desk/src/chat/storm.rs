@@ -411,9 +411,7 @@ impl World {
                 format!("Work {says:?} {bare} {open:?} {:?}", l.last)
             }
             Is::Rest { about, open, .. } => format!("Rest {about} {open}"),
-            Is::Live { lines, .. } => {
-                format!("Live {:?}", lines.iter().map(|it| (&it.who, &it.says, &it.wrong)).collect::<Vec<_>>())
-            }
+            Is::Live { it, .. } => format!("Live {it:?}"),
             Is::Chapter { name, wrong, figure, changes, open, .. } => {
                 format!("Chapter {:?}", (name, wrong, figure, changes, open))
             }
@@ -627,7 +625,7 @@ impl World {
                 let l = &mut Luck(s);
                 let can = (l.to(3) > 0).then(|| Can { steer: l.to(2) == 0, ..Can::default() });
                 self.chat.holds_up(true, 1 << 40);
-                self.chat.hears(Hears { can, after: self.chat.holds.filter(|_| l.to(2) == 0) });
+                self.chat.hears(Hears { claimed: l.to(2) == 0, can, after: self.chat.holds.filter(|_| l.to(2) == 0) });
             }
             Op::Waits(s) => {
                 let l = &mut Luck(s);
@@ -708,10 +706,8 @@ impl World {
         }
         // What is one of the newest things has no row of its own beside that.
         let made = self.chat.slots.iter().filter_map(|it| self.chat.made(it.id));
-        let live =
-            made.filter_map(|it| if let Made::Live { lines, alone } = it { Some((lines, *alone)) } else { None });
-        for (now, alone) in live.flat_map(|(lines, alone)| lines.iter().map(move |it| (it, alone))) {
-            self.lived |= !alone;
+        for now in made.filter_map(|it| if let Made::Live(it) = it { Some(it) } else { None }) {
+            self.lived = true;
             if self.chat.slots.iter().any(|it| it.id == RowId { item: now.id, part: Part::Item }) {
                 return Some(format!("in a line and in a row: {now:?}"));
             }
@@ -815,7 +811,7 @@ fn no_row_stands_twice_in_any_talk() {
     bad.sort();
     assert!(bad.is_empty(), "{} of {talks} talks, the shortest: {}", bad.len(), bad[0].1);
     // Else it would no more go where it is to look.
-    assert!(lived * 5 > talks, "only {lived} of {talks} talks had a line over the newest steps");
+    assert!(lived * 5 > talks, "only {lived} of {talks} talks had a step of a turn that goes on");
     let kinds = ["Change", "Chapter", "Files", "Fold", "Live", "Pictures", "Quiet", "Rest", "Said", "Saw", "Service"];
     let kinds = kinds.into_iter().chain(["Thinks", "Words", "Work"]);
     assert!(stood.iter().eq(kinds), "the phone kept only {stood:?}");

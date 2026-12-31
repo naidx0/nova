@@ -32,8 +32,8 @@ fn saves(s: &mut Screen, all: &[(&str, &str, &str)]) {
         secret: Secret::new((*words).into()),
     };
     let n = &mut s.window.nova;
-    let (doors, _) = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
-    signed::doors(n, doors);
+    let new = signed::logins(n).keep_all(all.iter().map(new).collect()).unwrap();
+    signed::doors(n, &new);
 }
 
 /// The password that is saved there, if one is. Only sealed does one come out.
@@ -380,8 +380,8 @@ fn pictures_of_passwords_from_another_computer() {
 #[ignore = "a film"]
 fn film_of_the_three_presses() {
     let (a, b, makers) = new_computer();
-    let mut a = Film::of("three-presses-there", a, "night", (720, 800));
-    let mut b = Film::of("three-presses-here", b, "night", (720, 800));
+    let mut a = Film::of("three-presses-there", a, "night", (720, 800), 2);
+    let mut b = Film::of("three-presses-here", b, "night", (720, 800), 2);
     fn rolls(a: &mut Film, b: &mut Film, ms: f64) {
         a.rolls(ms);
         b.rolls(ms);

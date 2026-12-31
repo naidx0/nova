@@ -319,7 +319,8 @@ impl Host {
                 Ok((it, old, tools::folder_of(self, w, workspace)?))
             })
             .map_err(crate::failed)?;
-        if opened.is_none() {
+        let mut using = opened.as_ref().and_then(|it| it.line.used());
+        if using.is_none() {
             fs::create_dir_all(&folder).map_err(|_| failed("The service folder could not be opened."))?;
             let ready = self
                 .ready(&it, folder, reads || it.only_reads(), None)
@@ -329,19 +330,18 @@ impl Host {
                 return Err(failed(search::OFF));
             }
             let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-            let client = Client::opening(&ready, renew).await.map_err(|_| failed("The service did not start."))?;
-            if client.tools != ready.tools {
-                self.checked(&it, Ok(&client)).map_err(crate::failed)?;
-            }
-            *opened = Some(Opened { server: it.id, workspace, client });
+            let new = self.one_for(&it, &ready, renew).await.map_err(|_| failed("The service did not start."))?;
+            *opened = Some(Opened { server: it.id, workspace, line: new.line() });
+            using = Some(new);
         }
-        let service = opened.as_ref().ok_or_else(|| failed(GONE))?;
+        let (service, client) = opened.as_ref().zip(using).ok_or_else(|| failed(GONE))?;
         if (service.server, service.workspace) != (it.id, workspace) {
             return Err(failed(search::CHANGED));
         }
         let name = old["name"].as_str().ok_or_else(|| failed(GONE))?;
-        let mut now = service.client.tools.iter().filter(|t| t["name"] == name);
+        let mut now = client.tools.iter().filter(|t| t["name"] == name);
         if now.next() != Some(&old) || now.next().is_some() {
+            service.line.give_up();
             self.look_at_server(it.id);
             return Err(failed(search::CHANGED));
         }
@@ -354,9 +354,12 @@ impl Host {
         })
         .map_err(crate::failed)?;
         let call = async {
-            match service.client.call(name, &arguments).await {
+            match client.call(name, &arguments).await {
                 Ok(result) => Ok(FromService::Answer(nova_model::tools::ToolResult(result))),
-                Err(Fault::Lost(_)) => tools::refuse(NoCode::Failed, LOST),
+                Err(Fault::Lost(_)) => {
+                    service.line.give_up();
+                    tools::refuse(NoCode::Failed, LOST)
+                }
                 Err(Fault::SignIn) => tools::refuse(NoCode::Failed, "Sign in again on the computer with this service."),
                 Err(Fault::Says(_)) => tools::refuse(NoCode::Failed, "The service could not do that."),
             }
@@ -372,7 +375,7 @@ impl Host {
 struct Opened {
     server: ServerId,
     workspace: WorkspaceId,
-    client: Client,
+    line: Arc<once::Line>,
 }
 
 impl Opened {

@@ -19,7 +19,8 @@ mod broke;
 mod brought;
 #[cfg(test)]
 mod busy;
-mod calls;
+#[cfg(test)]
+mod calm_tests;
 mod canvas;
 #[cfg(windows)]
 mod card;
@@ -93,6 +94,8 @@ mod press;
 mod reach;
 #[cfg(feature = "harness")]
 mod replay;
+#[cfg(test)]
+mod rest_tests;
 mod rooms;
 mod rove;
 #[cfg(feature = "harness")]
@@ -109,6 +112,7 @@ mod six;
 mod slides;
 mod start;
 mod stood;
+mod table;
 mod talk;
 mod terminal;
 #[cfg(test)]
@@ -116,6 +120,7 @@ mod tests;
 mod top;
 mod unroll;
 mod usage;
+mod weighs;
 mod windows;
 
 use std::process::ExitCode;

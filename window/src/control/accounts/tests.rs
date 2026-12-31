@@ -196,6 +196,139 @@ fn at_a_limit_another_account_is_a_press_and_never_comes_by_itself() {
     s.shots("accounts-usage", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
 }
 
+fn log(s: &Screen) -> String {
+    std::fs::read_to_string(s.folder().join("pretend.log")).unwrap()
+}
+
+/// A message that waits at the limit has no card, and beside it stands until when, and the way to another account.
+fn waits_with_a_way_on(s: &mut Screen, says: &str) {
+    s.until("it waits", |s| s.says(".pane.on").contains(says));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    assert_eq!(s.each(".pane.on .talk-does [id^=\"other-account-\"]"), ["Switch account"]);
+    assert!(s.all(".pane.on .goes-on").is_empty(), "it goes by itself");
+}
+
+fn plays(s: &Screen, first: &str) {
+    let all = serde_json::json!({"First": first, "Written at it": "say Second went", "Another": "say Third went"});
+    std::fs::write(s.folder().join("plays.json"), all.to_string()).unwrap();
+}
+
+/// With the one that is chosen it goes at once: one that met the limit, one that was written at it, and one of a session that
+/// never asked that plan. In either session one can choose it, and the other one does not wait on.
+#[test]
+fn what_waits_at_a_limit_goes_at_once_with_the_account_that_is_chosen_there() {
+    for (wide, pressed) in [(1440.0, 0), (480.0, 1)] {
+        let mut s = several();
+        s.run(200.0);
+        second(&mut s);
+        // That is tomorrow, which takes the most room.
+        plays(&s, "limit 1430");
+        s.press("#new-tab");
+        s.say("First");
+        waits_with_a_way_on(&mut s, "First");
+        s.say("Written at it");
+        waits_with_a_way_on(&mut s, "Written at it");
+        let one = s.window.nova.here().unwrap();
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say("Another");
+        waits_with_a_way_on(&mut s, "Another");
+        let all = [one, s.window.nova.here().unwrap()];
+        let goes = |s: &mut Screen, at: usize| {
+            s.window.nova.act(|d| d.go(nova_desk::View::Thing(all[at])));
+            s.run(300.0);
+        };
+        goes(&mut s, pressed);
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(400.0);
+        assert!(!log(&s).contains("home pretend-2"), "nobody pressed");
+        assert!(s.all(".pane.on .edge-light").is_empty(), "a light runs for hours while nothing works");
+        let says = s.one(".pane.on .talk-says");
+        assert!(
+            s.window.ui.max_scroll(says).x < 1.0,
+            "the hour is cut at {wide}: {} in {}",
+            s.window.ui.scroll_size(says).w,
+            s.rect(says)[2]
+        );
+        plays(&s, "say First went");
+        s.press(".pane.on .talk-does [id^=\"other-account-\"]");
+        s.run(300.0);
+        s.press("#account-2");
+        for at in [pressed, 1 - pressed] {
+            goes(&mut s, at);
+            let said: &[&str] = if at == 0 { &["First went", "Second went"] } else { &["Third went"] };
+            s.until("they went", |s| {
+                let all = s.each(".pane.on .answer");
+                all.len() == said.len() && all.iter().zip(said).all(|(is, it)| is.contains(it))
+            });
+            assert!(!s.says(".pane.on").contains("Plan opens"));
+        }
+        assert!(log(&s).contains("home pretend-2"));
+    }
+}
+
+/// It can stand there for hours, and nobody works. So its row, its tab and its talk have the sign of a limit, and the window rests.
+#[test]
+fn at_its_limit_nothing_moves() {
+    let mut s = several();
+    s.run(200.0);
+    plays(&s, "limit 1430");
+    s.press("#new-tab");
+    // The second one is the last thing said there, and nothing answers it before the plan opens.
+    for says in ["First", "And a photo of it"] {
+        s.say(says);
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.run(1_000.0);
+        s.still("at-its-limit");
+        assert!(!crate::signs::at_work(&s.window.ui), "{says}: a sign says that somebody works");
+        assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
+        assert_eq!(s.all(".pane.on .send.stops").len(), 1, "{says}: the button takes it back");
+        assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
+        // Nova's face looks about for half a minute after the last news. Then only the line where one types goes on and off,
+        // twice a second. With a sign that turns, or a second that is counted, it never comes to that.
+        let mut all = vec![];
+        while all.last().is_none_or(|it| *it > 22) {
+            assert!(all.len() < 12, "{says}: nobody works, and in each ten seconds so many pictures: {all:?}");
+            all.push(crate::tests::asked(&mut s, 10_000.0));
+        }
+        // Before the pictures that this test asks for itself, one close behind the other.
+        assert!(!s.window.rate.at_work(), "{says}: the window rests");
+        let moves = (0..250).filter(|_| {
+            s.frame();
+            s.window.ui.animating()
+        });
+        assert_eq!(moves.count(), 0, "{says}: of 250 pictures");
+    }
+}
+
+/// Each says it for itself, and with one account nothing is said of accounts.
+#[test]
+fn two_sessions_whose_messages_wait_both_say_until_when() {
+    for both in [true, false] {
+        let mut s = several();
+        s.run(200.0);
+        if both {
+            second(&mut s);
+        }
+        let all = ["limit 95", "say Two"].map(|says| {
+            s.press("#new-tab");
+            s.run(100.0);
+            s.say(says);
+            s.until("it waits", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+            (s.window.nova.here().unwrap(), says)
+        });
+        for (it, says) in all {
+            s.window.nova.act(|d| d.go(nova_desk::View::Thing(it)));
+            s.run(300.0);
+            if both {
+                waits_with_a_way_on(&mut s, says);
+            }
+            s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+            assert_eq!(s.text().contains("ccount"), both);
+        }
+    }
+}
+
 /// The account has no plan for it. To go on with that could only fail again: another sign-in helps, or another plan.
 #[test]
 fn an_account_without_a_plan_offers_another_sign_in_and_another_plan() {
@@ -277,7 +410,8 @@ fn with_one_account_the_limit_and_the_usage_say_nothing_of_accounts() {
     let mut s = several();
     s.run(200.0);
     s.press("#new-tab");
-    s.say("used 300 100 108\nlimit 60");
+    // What was refused before anything came of it waits, and only one that was cut off has a way on.
+    s.say("used 300 100 108\nsay Here is the page.\nlimit 60");
     s.until("at its limit", |s| !s.all(".goes-on").is_empty());
     assert!(s.all("[id^=\"other-account-\"]").is_empty());
     s.press("#usage");

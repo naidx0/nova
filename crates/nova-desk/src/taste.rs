@@ -126,6 +126,10 @@ pub(crate) struct Taste {
     pub pick: Option<Pick>,
     /// A program may offer different models on each computer, even with the same name.
     pub picks: BTreeMap<HostId, Pick>,
+    /// Where it was chosen in Settings. While its model is not there, the default of its agent stands in for it.
+    pub from_settings: BTreeSet<HostId>,
+    /// Who got the last messages of the person on each computer, and when.
+    pub lately: BTreeMap<HostId, Vec<(Ms, Pick)>>,
     /// What was taken last behind `@` and `/`, as it stood in the box.
     pub named: Vec<String>,
     /// With what the web is searched. Nothing is the first way there is.
@@ -144,6 +148,8 @@ pub(crate) struct Taste {
     pub no_opens: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
+    /// Nova offers to bring the sign-ins of another browser of this Mac too.
+    pub brings_sign_ins: bool,
     /// Whether agents work with the sign-ins of the person.
     pub sign_ins: SignIns,
     /// The sites for which the person said it otherwise: open to agents, or closed.
@@ -157,6 +163,12 @@ pub(crate) struct Taste {
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
     pub nova_seen: Ms,
+    /// The person was told once that Nova tidies up by itself, or has chosen when.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub knows_tidy: bool,
+    /// What was chosen last about that. An engine from before the update may still run and refuse it, and the next one gets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<nova_model::Tidy>,
 }
 
 /// What was read of it, and what the window shows of it.
@@ -326,7 +338,7 @@ mod tests {
             "groups": ["Release"], "bundled": {}, "lines": "three", "quiet": ["branch"], "also": ["network"], "no_disk": true,
             "foot": ["memory", "processor"], "no_help": ["slips"], "no_number": true, "looked": 7, "not_now": [], "github": true,
             "pick": null, "picks": {}, "named": ["@pay.ts"], "search": "https://find.example/?q=%s", "silent": true,
-            "size": 120, "pages_beside": true, "shows_visits": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
+            "size": 120, "pages_beside": true, "shows_visits": true, "brings_sign_ins": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
             "table": crate::table::Table { together: crate::table::Together::State, reads: Some(400), ..Default::default() },
         })
     }

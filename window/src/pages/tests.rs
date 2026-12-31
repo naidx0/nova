@@ -97,6 +97,11 @@ pub fn has_keys(s: &Screen) -> bool {
     keyboard(s).is_some() && keyboard(s) == front(s)
 }
 
+/// Its engine still has it.
+pub fn is_there(s: &Screen, thing: ThingId) -> bool {
+    super::page(&s.window.nova, thing).is_some_and(|it| it.id.is_some())
+}
+
 fn front(s: &Screen) -> Option<ThingId> {
     super::front(&s.window.nova)
 }
@@ -983,6 +988,27 @@ fn the_engine_hears_what_may_not_go_away_by_itself() {
     assert_eq!(keeps(&s), []);
     go(&mut s, one);
     assert_eq!(keeps(&s), [one]);
+}
+
+/// Such a one holds no session that was not used for long. One that is awake, heard or in a call does.
+#[test]
+fn the_engine_hears_which_pages_sleep_with_nothing_in_them() {
+    let mut s = Screen::new();
+    let rests = |s: &Screen| seen(&s.window.nova).rests.clone();
+    let one = page(&mut s);
+    new_page(&mut s);
+    assert_eq!(rests(&s), [], "it is awake");
+    hears(&mut s, one, News::Asleep(true));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Sound { plays: true, silent: false });
+    assert_eq!(rests(&s), [], "it is heard");
+    says(&mut s, News::Sound { plays: false, silent: false });
+    says(&mut s, News::Listens(vec![("https://example.test".into(), nova_pages::May::Hear)]));
+    assert_eq!(rests(&s), [], "a call");
+    says(&mut s, News::Listens(vec![]));
+    assert_eq!(rests(&s), [one]);
+    says(&mut s, News::Asleep(false));
+    assert_eq!(rests(&s), []);
 }
 
 #[test]
@@ -3004,7 +3030,7 @@ fn how_long_the_window_is_busy_with_what_comes_over() {
             secret: Secret::new(format!("word-{n}")),
         };
         let logins = std::cell::Cell::new((0..500).map(one).collect::<Vec<_>>());
-        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take()).unwrap().1, 500));
+        let kept = timed(&mut || assert_eq!(all.keep_all(logins.take()).unwrap().len(), 500));
         println!("10,000 addresses {came:.1} ms, 500 passwords {kept:.1} ms");
     }
 }
@@ -4871,6 +4897,9 @@ fn a_terminal_in_the_background_counts_with_the_commands() {
 fn press_closes(s: &mut Screen, node: stencil_ui::NodeId, its: &[ThingId]) {
     use nova_model::{Down, Row, Thing};
     let its: Vec<_> = its.iter().map(|it| s.window.nova.desk.thing(*it).unwrap().clone()).collect();
+    // It comes with the pointer, and one sees it first.
+    s.over(node);
+    s.run(300.0);
     let (x, y) = s.middle(node);
     let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), Modifiers::default());
     s.does(InputEvent::PointerMove { x, y, pointer, mods });
@@ -5248,18 +5277,12 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
         "over-white",
         &format!("over white, which is {white} there: names {names:.2}, quiet words {quiet:.2}"),
     );
-    if cfg!(target_os = "macos") {
-        assert!(quiet >= 4.5, "quiet words over white: {quiet}");
-    }
+    assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        let clear = if cfg!(target_os = "macos") {
-            let y = behind / 255.0;
-            255.0 * (0.035 + 0.965 * (0.045 + 0.295 * y * (1.3 - 0.3 * y)))
-        } else {
-            0.38 * 76.0 + 0.62 * 0.51 * behind
-        };
-        assert!((f32::from(is) - clear).abs() < 3.0, "{ground} comes through as {is}, not as {clear}");
+        // What opens is frosted on both systems (#729), "a bit more transparent" than at first: `--frost-colour`.
+        let frost = 0.62 * 48.0 + 0.38 * 0.42 * behind;
+        assert!((f32::from(is) - frost).abs() < 3.0, "{ground} comes through as {is}, not as {frost}");
     }
 }
 
@@ -5489,4 +5512,37 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
+}
+
+/// The same person on both sides: new here, with two other browsers. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn photos_of_setting_up_this_computer() {
+    let mut s = Screen::new();
+    let home = s.window.nova.data.join("home");
+    let browsers = if cfg!(target_os = "macos") {
+        ["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge"]
+    } else {
+        ["AppData/Local/Google/Chrome/User Data", "AppData/Local/Microsoft/Edge/User Data"]
+    };
+    for it in browsers {
+        std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
+        std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
+    }
+    web(&mut s.window.nova).brings.home = Some(home);
+    s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
+    s.run(600.0);
+    for frame in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", frame));
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(600.0);
+            s.shot(&format!("set-up-{frame}-{wide}"));
+            s.press("#bring-first");
+            s.run(400.0);
+            s.shot(&format!("set-up-{frame}-{wide}-menu"));
+            s.key(Key::Escape, PLAIN);
+            s.run(400.0);
+        }
+    }
 }

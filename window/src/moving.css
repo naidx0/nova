@@ -18,6 +18,8 @@
 .lands.over-row { border-radius: var(--r-row); }
 /* What is given says under its name where it goes. */
 .carried.gives { height: auto; min-height: 44px; min-width: 180px; max-width: 320px; padding: 6px 14px 6px 12px; border-radius: var(--r-row); }
+/* Several lie one behind the other, and two edges are enough to say so. */
+.carried.pile { box-shadow: 4px 4px 0 -1px var(--raised), 4px 4px 0 0 var(--hair), 8px 8px 0 -1px var(--raised), 8px 8px 0 0 var(--hair), var(--pop-shadow); }
 .gives-what { min-width: 0; display: flex; flex-direction: column; }
 .gives-to { min-height: 16px; font: var(--second); color: var(--words3); }
 /* Its line keeps its place while it is in the hand. What nobody took goes back there and fades. */

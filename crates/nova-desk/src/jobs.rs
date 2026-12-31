@@ -22,10 +22,21 @@ impl Desk {
         all
     }
 
+    /// Those of all sessions that run now, as they began. A computer that is away says nothing.
+    pub fn jobs_running(&self) -> Vec<&Job> {
+        let here = self.hosts.iter().filter(|it| it.reach == Reach::Here).flat_map(|it| &it.jobs);
+        let mut all: Vec<_> =
+            here.filter(|it| it.state != JobState::Stopped && self.thing(it.thing).is_some()).collect();
+        all.sort_by_key(|it| (it.since, it.id));
+        all
+    }
+
     /// Ends it with all that it started, or starts it again.
     pub fn turn_job(&mut self, talk: ThingId, job: JobId, on: bool) {
-        if self.stops_here(talk) {
-            self.act(talk.0, Act::Job { thing: talk, job, on });
+        let act = Act::Job { thing: talk, job, on };
+        let goes = if on { self.only_now(talk) } else { self.stops_here(talk) };
+        if goes && !self.waits_already(talk.0, &act) {
+            self.act(talk.0, act);
         }
     }
 

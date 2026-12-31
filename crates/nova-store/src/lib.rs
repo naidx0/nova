@@ -8,6 +8,7 @@ mod hops;
 mod kinds;
 mod library;
 pub mod logs;
+mod moments;
 mod pieces;
 mod plans;
 mod rooms;
@@ -40,7 +41,8 @@ use write::missing;
 /// Kept by message id until the message is cleared.
 pub const PLAN_CORRECTION: &str = "plan-correction";
 /// What is kept by the id of an item. It goes with the item, and never with a thing that has the same id.
-const OF_ITEMS: [&str; 5] = [drafts::KEEP_DRAFT, PLAN_CORRECTION, "again", "continued", "sent-again"];
+const OF_ITEMS: [&str; 7] =
+    [drafts::KEEP_DRAFT, PLAN_CORRECTION, "again", "continued", "sent-again", "refused-by-plan", "moved"];
 
 /// Raised when an older Nova could not read the file any more.
 const VERSION: i64 = 1;
@@ -139,6 +141,12 @@ struct Growing {
     saved: usize,
 }
 
+/// What SQLite holds for every file that this program has open. In bytes.
+pub fn sqlite_holds() -> usize {
+    // SAFETY: it only gives a number.
+    usize::try_from(unsafe { rusqlite::ffi::sqlite3_memory_used() }).unwrap_or(0)
+}
+
 pub struct Store {
     db: Connection,
     file: PathBuf,
@@ -208,7 +216,12 @@ impl Store {
         let no_ends = version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'ends'")?.exists([])?;
         let names = "SELECT count(*) < 2 FROM sqlite_schema WHERE name IN ('sessions', 'talks_named')";
         let no_names: bool = tx.query_row(names, [], |r| r.get(0))?;
+        let no_moments =
+            version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'moments'")?.exists([])?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        if no_moments {
+            moments::begins(&tx)?;
+        }
         if no_names {
             tx.execute("INSERT OR IGNORE INTO sessions SELECT resume, thing FROM talks WHERE resume IS NOT NULL", [])?;
             // A new file misses none.
@@ -266,6 +279,7 @@ impl Store {
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
         kinds::sums_given(&tx, now())?;
+        moments::tidies(&tx, now())?;
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
         tx.commit()?;
@@ -328,6 +342,29 @@ impl Store {
 
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// What it holds in memory: which kind, how many and how many bytes.
+    pub fn holds(&self) -> [(&'static str, usize, usize); 3] {
+        let of = |what| {
+            let (mut now, mut most) = (0, 0);
+            // SAFETY: the connection is open as long as this is, and it only fills in two numbers.
+            unsafe { rusqlite::ffi::sqlite3_db_status(self.db.handle(), what, &raw mut now, &raw mut most, 0) };
+            usize::try_from(now).unwrap_or(0)
+        };
+        let ready = of(rusqlite::ffi::SQLITE_DBSTATUS_STMT_USED) + of(rusqlite::ffi::SQLITE_DBSTATUS_SCHEMA_USED);
+        let words = self.growing.values().map(|it| size_of::<Growing>() + streams(&it.item.body).map_or(0, str::len));
+        [
+            ("pages of the file of all work", 1, of(rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED)),
+            ("questions to that file that stay ready", 1, ready),
+            ("words that stream now", self.growing.len(), words.sum()),
+        ]
+    }
+
+    /// What it has read of its file goes out of memory. The system has it still, so the next question reads it from there.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.db.release_memory();
     }
 
     /// For searching beside the writer, without holding it up.

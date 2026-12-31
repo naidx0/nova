@@ -196,8 +196,8 @@ mod tests {
         here.keep("https://bread.example", "ada", Secret::new("my-own".into())).unwrap();
         let asks = Asking::new().unwrap();
         let (sealed, _) = with_all().gives(asks.wish(), &picked(&[0, 1, 2])).unwrap();
-        let (_, new) = here.keep_all(asks.opens(&sealed).unwrap()).unwrap();
-        assert_eq!(new, 2);
+        let new = here.keep_all(asks.opens(&sealed).unwrap()).unwrap();
+        assert_eq!(new.len(), 2);
         assert_eq!(here.secret("https://bread.example", "ada").unwrap().unwrap().words(), "my-own");
     }
 }

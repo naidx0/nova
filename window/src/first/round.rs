@@ -10,8 +10,8 @@ use nova_desk::connected::{Does, Row, Signs, here};
 use nova_desk::first::did_not_sign_in;
 use nova_desk::works::{self, Lack, Want};
 use nova_desk::{Over, Strip, View, known};
-use nova_model::ThingId;
 use nova_model::health::Part;
+use nova_model::{ServerId, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::{AGAIN, Minute, Runs, back, change, looks};
@@ -19,10 +19,12 @@ use crate::control::{self, connect};
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
-use crate::{signs, terminal};
+use crate::{alerts, signs, terminal};
 
 /// So long one sees that it is done, in seconds, before the next one lies over that.
 const SEEN: f64 = 1.6;
+/// So long nobody may have typed before the next one begins: it can bring up a question, a terminal or the browser.
+pub const WRITES: f64 = 3.0;
 /// Nothing of a service goes on for so long: it was closed, or it said no.
 const QUIET: f64 = 1.5;
 
@@ -38,6 +40,8 @@ struct One {
     seen: Option<(Over, View)>,
     /// One of all.
     all: bool,
+    /// It began at the end of the one before it, and nobody pressed for it.
+    itself: bool,
 }
 
 #[derive(Default)]
@@ -47,8 +51,8 @@ pub struct Round {
     /// How many there are, and which of them it is.
     many: usize,
     at: usize,
-    /// This one was just done, and until when one sees that.
-    done: Option<(String, f64)>,
+    /// The one before is over, by its name if that was just done, and until when one sees it.
+    done: Option<(Option<String>, f64)>,
     /// What did not come about, and why.
     missed: Vec<(String, String)>,
 }
@@ -59,6 +63,17 @@ impl Round {
     }
 }
 
+/// What a sign-in begins with.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// The press in its row.
+    Row,
+    /// The press for all of them.
+    All,
+    /// The end of the one before it.
+    Itself,
+}
+
 pub fn runs(nova: &Nova) -> bool {
     let it = nova.see::<Round>();
     !it.ones.is_empty() || it.of_all()
@@ -67,6 +82,24 @@ pub fn runs(nova: &Nova) -> bool {
 /// All of them are being signed in to.
 pub fn of_all(nova: &Nova) -> bool {
     nova.see::<Round>().of_all()
+}
+
+/// Nobody pressed for the sign-in to this service.
+pub fn began_itself(nova: &Nova, id: ServerId) -> bool {
+    let is = |want: &Want| matches!(want, Want::Server(_)) && connect::is_ours(&nova.desk, want, id);
+    nova.see::<Round>().ones.iter().any(|it| it.itself && is(&it.want))
+}
+
+/// The same of GitHub.
+pub(super) fn github_itself(nova: &Nova) -> bool {
+    nova.see::<Round>().ones.iter().any(|it| it.itself && it.want == Want::GitHub)
+}
+
+/// From when on something may come up by itself. What is typed in a web page no window hears, so while one has the keyboard it
+/// counts when anybody last touched this computer.
+pub fn rests_at(nova: &Nova) -> f64 {
+    let touched = nova.desk.is_in_page().then(|| nova.clock - alerts::idle() as f64 / 1000.0);
+    touched.map_or(nova.typed, |at| at.max(nova.typed)) + WRITES
 }
 
 /// The press in the row of an agent. False: it is none of these, and goes the way it always did.
@@ -80,7 +113,7 @@ pub fn takes(nova: &mut Nova, row: Row, does: &Does) -> bool {
     if it.does != *does {
         return false;
     }
-    begins(nova, &it, false);
+    begins(nova, &it, By::Row);
     true
 }
 
@@ -94,17 +127,17 @@ pub fn all(nova: &mut Nova) {
     it.left = sum.lacks.into_iter().map(|it| it.want).collect();
     (it.many, it.at, it.done) = (it.left.len(), 0, None);
     it.missed.clear();
-    next(nova);
+    next(nova, By::All);
 }
 
-fn next(nova: &mut Nova) {
+fn next(nova: &mut Nova, by: By) {
     nova.my::<Round>().done = None;
     while let Some(want) = nova.my::<Round>().left.pop_front() {
         nova.my::<Round>().at += 1;
         // It may be done by now, or its computer went and nobody can say.
         let it = control::sum(nova).and_then(|sum| sum.lacks.into_iter().find(|it| it.want == want));
         if let Some(it) = it {
-            return begins(nova, &it, true);
+            return begins(nova, &it, by);
         }
         // Somebody pressed it in its row before.
         if let Some(it) = nova.my::<Round>().ones.iter_mut().find(|it| it.want == want) {
@@ -145,16 +178,20 @@ pub(super) fn behind(nova: &mut Nova, command: String, name: &str) -> ThingId {
     terminal
 }
 
-fn begins(nova: &mut Nova, it: &Lack, all: bool) {
-    let one = One { want: it.want.clone(), title: it.title.clone(), terminal: None, over: None, seen: None, all };
+fn begins(nova: &mut Nova, it: &Lack, by: By) {
+    let all = by != By::Row;
+    let itself = by == By::Itself;
+    let one =
+        One { want: it.want.clone(), title: it.title.clone(), terminal: None, over: None, seen: None, all, itself };
     let (Want::Agent(name), Does::Run(command)) = (&it.want, &it.does) else {
         nova.my::<Round>().ones.push(one);
-        return control::connected::act(nova, it.row, &it.does);
+        let does = |nova: &mut Nova| control::connected::act(nova, it.row, &it.does);
+        return if itself { nova.asks_by_itself(does) } else { does(nova) };
     };
     // It changes its account at this moment, which is a sign-in too.
     if change::goes_already(nova, command, None) {
         return if all {
-            next(nova)
+            next(nova, by)
         };
     }
     looks(nova);
@@ -173,9 +210,12 @@ fn begins(nova: &mut Nova, it: &Lack, all: bool) {
     });
     nova.my::<Round>().ones.push(One { terminal: Some(terminal), ..one });
     control::signs(nova, name, Some(if it.comes { Signs::Comes } else { Signs::Browser }));
-    // Its program asks in there.
-    if known::signs_in_itself(name) {
+    // Its program asks in there. Who went somewhere else meanwhile stays there, and the line leads to it.
+    if known::signs_in_itself(name) && !(itself && is_alone(nova)) {
         shows(nova, name);
+        if itself {
+            nova.no_keys();
+        }
     }
 }
 
@@ -232,7 +272,7 @@ pub fn skip(nova: &mut Nova) {
         let it = its.ones.remove(at);
         gives_up(nova, &it);
     }
-    next(nova);
+    next(nova, By::Itself);
 }
 
 pub fn stop(nova: &mut Nova) {
@@ -325,7 +365,7 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
                     nova.system(|host| host.activate_app());
                 }
                 if all {
-                    nova.my::<Round>().done = Some((it.title, nova.clock + SEEN));
+                    nova.my::<Round>().done = Some((Some(it.title), nova.clock + SEEN));
                 }
             }
             Ended::Said => {}
@@ -340,15 +380,18 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
             }
         }
         if all && nova.see::<Round>().done.is_none() {
-            next(nova);
+            nova.my::<Round>().done = Some((None, nova.clock));
         }
     }
     // Until then only what happens can change it, and that brings a picture of its own.
     let judged = |it: &One| Some(it.over? + long(&it.want)).filter(|at| *at > nova.clock);
     let again = nova.see::<Round>().ones.iter().filter_map(judged).reduce(f64::min);
-    match nova.see::<Round>().done.as_ref().map(|it| it.1) {
+    // After the last one nothing comes up, so nobody has to rest for it.
+    let its = nova.see::<Round>();
+    let rests = if its.left.is_empty() { f64::NEG_INFINITY } else { rests_at(nova) };
+    match its.done.as_ref().map(|it| it.1.max(rests)) {
         Some(until) if nova.clock >= until => {
-            next(nova);
+            next(nova, By::Itself);
             Some(nova.clock)
         }
         until => again.into_iter().chain(until).reduce(f64::min),
@@ -358,8 +401,15 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
 /// What one does now, in one line.
 fn says(nova: &Nova) -> String {
     let its = nova.see::<Round>();
-    if let Some((title, _)) = &its.done {
-        return format!("{title} works here now");
+    match &its.done {
+        Some((Some(title), _)) => return format!("{title} works here now"),
+        // Somebody writes, and it begins after that.
+        Some((None, _)) => {
+            let lacks = control::sum(nova).map(|it| it.lacks).unwrap_or_default();
+            let next = lacks.into_iter().find(|it| its.left.front() == Some(&it.want));
+            return next.map_or(String::new(), |it| format!("{} is next", it.title));
+        }
+        None => {}
     }
     let Some(it) = its.ones.iter().find(|it| it.all) else { return String::new() };
     let title = &it.title;
@@ -380,16 +430,20 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let its = nova.see::<Round>();
     let now = its.ones.iter().find(|it| it.all);
     let shows_it = now.and_then(|it| match &it.want {
-        Want::Agent(name) if it.seen.is_none() && it.terminal.is_some() => Some(name.clone()),
+        Want::Agent(name) if it.seen.is_none() && it.terminal.is_some() => Some(Some(name.clone())),
+        Want::GitHub if super::github_is_behind(nova) => Some(None),
         _ => None,
     });
     let (words, last) = (says(nova), its.at >= its.many);
     ui!(retain doc, at =>
         <div id="round" class="round" role="status">
-            if its.done.is_some() { <i class="round-done"><i:check/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
+            if matches!(its.done, Some((Some(_), _))) { <i class="round-done"><i:check/></i> } else { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
             <span class="round-says">{&words}</span>
             <span class="round-many digits">{if its.many > 1 { format!("{} of {}", its.at, its.many) } else { String::new() }}</span>
-            if let Some(name) = shows_it { <button id="round-shows" class="act bare" on:click={press(move |n| shows(n, &name))}>"Show it"</button> }
+            if let Some(agent) = shows_it { <button id="round-shows" class="act bare" on:click={press(move |n| match &agent {
+                Some(name) => shows(n, name),
+                None => super::shows_github(n),
+            })}>"Show it"</button> }
             if !last && now.is_some() { <button id="round-skip" class="act bare" on:click={press(skip)}>"Skip"</button> }
             <button id="round-stop" class="act bare" on:click={press(stop)}>"Stop"</button>
         </div>

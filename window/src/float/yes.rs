@@ -164,6 +164,15 @@ impl Nova {
         asks(self, ask, Stands::Asks)
     }
 
+    /// What is asked in there comes without a press.
+    pub fn asks_by_itself(&mut self, does: impl FnOnce(&mut Self)) {
+        let last = self.see::<Asked>().last;
+        does(self);
+        if self.see::<Asked>().last > last {
+            self.my::<Asked>().all.iter_mut().filter(|it| it.id > last).for_each(|it| it.ask.by_itself = true);
+        }
+    }
+
     /// Nobody said yes or no to it so far.
     pub fn still_asks(&self, id: u64) -> bool {
         self.see::<Asked>().all.iter().any(|it| it.id == id && matches!(it.stands, Stands::Asks))
@@ -337,10 +346,10 @@ impl Area for Glass {
             </div>
         );
         let keyed = match &it.stands {
-            Stands::Asks if ask.writes.is_some() => "#yes-field",
             // Neither answer is to be given by an Enter that was meant for something else.
             Stands::Asks if ask.by_itself && ask.no.is_some() => ".yes-all",
             Stands::Asks if ask.by_itself => "#yes-no",
+            Stands::Asks if ask.writes.is_some() => "#yes-field",
             Stands::Asks => "#yes",
             Stands::Wrong(_) => "#yes-close",
             Stands::Works | Stands::Goes | Stands::Done(_) => ".yes-all",

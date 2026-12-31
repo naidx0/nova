@@ -24,7 +24,7 @@ use crate::nova::Nova;
 use crate::start::Icon;
 
 /// What is asked of the engine here has numbers from here on.
-pub const MINE: u64 = 1 << 46;
+pub const MINE: u64 = 1 << 47;
 /// How many passwords went to which computer, by its public id. No site and no name.
 const GAVE: &str = "gave-passwords";
 const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
@@ -201,10 +201,10 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok((doors, new)) => {
-            signed::doors(nova, doors);
+        Ok(new) => {
+            signed::doors(nova, &new);
             brings::done(nova);
-            Is::Came(new)
+            Is::Came(new.len())
         }
         Err(why) => Is::Wrong(why),
     };

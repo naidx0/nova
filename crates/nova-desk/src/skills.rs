@@ -172,9 +172,14 @@ impl Desk {
         self.show(Show::Control);
     }
 
+    /// While the line to its computer does not stand it is only noted, and asked for once it does, like all that are known.
     pub fn ask_skills(&mut self, project: WorkspaceId) {
         let asks = self.asked.values().any(|(_, a)| matches!(a,Asked::Skills(id) if *id==project));
-        if let Some(h) = self.with_skills(project).filter(|_| !asks) {
+        let Some(h) = self.with_skills(project) else {
+            self.skills.entry(project).or_insert(None);
+            return;
+        };
+        if !asks {
             self.skills.insert(project, None);
             self.ask(h, Asked::Skills(project), Get::Skills(project));
             self.asked.retain(|_, (_, a)| !matches!(a, Asked::SkillWays(id) if *id == project));
@@ -219,21 +224,18 @@ impl Desk {
         self.show(Show::Control);
     }
 
-    pub fn bring_skill(&mut self, project: WorkspaceId, gone: &SkillGone) {
-        let SkillGone { id, skill, name, .. } = gone;
-        match self.skills_went.iter_mut().find(|it| it.id == *id) {
+    /// One that went from here, or one of `skills_gone`.
+    pub fn bring_skill(&mut self, project: WorkspaceId, id: SkillGoneId) {
+        match self.skills_went.iter_mut().find(|it| it.id == id) {
             Some(it) if it.is != Is::Gone => return,
             Some(it) => it.is = Is::Coming,
-            None => self.skills_went.push(Went {
-                id: *id,
-                project,
-                skill: skill.clone(),
-                name: name.clone(),
-                is: Is::Coming,
-                back: false,
-            }),
+            None => {
+                let Some(it) = self.skills_gone(project).iter().find(|it| it.id == id) else { return };
+                let (skill, name) = (it.skill.clone(), it.name.clone());
+                self.skills_went.push(Went { id, project, skill, name, is: Is::Coming, back: false });
+            }
         }
-        self.act(project.0, Act::BringSkill { id: *id, workspace: project });
+        self.act(project.0, Act::BringSkill { id, workspace: project });
         self.show(Show::Control);
     }
 
@@ -242,8 +244,27 @@ impl Desk {
         let Some(at) = self.skills_went.iter().position(|it| it.id == id) else { return };
         match (back, done) {
             (false, false) => _ = self.skills_went.remove(at),
-            (false, true) | (true, false) => self.skills_went[at].is = Is::Gone,
-            (true, true) => self.skills_went[at].back = true,
+            (true, false) => self.skills_went[at].is = Is::Gone,
+            (false, true) => {
+                self.skills_went[at].is = Is::Gone;
+                // Until the new lists are here, no project of that computer shows it any more.
+                let Went { project, skill, .. } = self.skills_went[at].clone();
+                let home = matches!(skill, SkillId::Home(_));
+                let of = self.host_of(project.0);
+                let mut lists = std::mem::take(&mut self.skills);
+                for (it, list) in &mut lists {
+                    if (*it == project || home && self.host_of(it.0) == of)
+                        && let Some(Ok(all)) = list
+                    {
+                        all.retain(|it| it.id != skill);
+                    }
+                }
+                self.skills = lists;
+            }
+            (true, true) => {
+                self.skills_went[at].back = true;
+                self.skill_ways.values_mut().for_each(|it| it.gone.retain(|it| it.id != id));
+            }
         }
     }
 

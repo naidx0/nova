@@ -1,7 +1,7 @@
 //! One steers a working agent from the box, without the pointer: Escape twice stops it, and the arrows go through what the
 //! person said before.
 
-use nova_model::{Body, ItemId, Ms, Sent, ThingId, Who, own_words};
+use nova_model::{Body, ItemId, Ms, Sent, ThingId, Who, own_words, parts::Back};
 
 use crate::acts::is_there;
 use crate::{Desk, Over, Show, words};
@@ -78,7 +78,7 @@ impl Desk {
                 && !said.left_out
                 && !is_there(item)
                 && !matches!(said.sent, Sent::TakenBack | Sent::Waiting);
-            if is && !text.is_empty() && all.last().is_none_or(|it| it.1 != text) {
+            if is && !text.is_empty() && Back::read(text).is_none() && all.last().is_none_or(|it| it.1 != text) {
                 all.push((item.id, text));
             }
         }

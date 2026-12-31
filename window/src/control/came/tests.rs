@@ -2,10 +2,12 @@ use super::*;
 use crate::tests::Screen;
 use nova_brain::{Brain, Came};
 use nova_desk::View;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use stencil_ui::{Modifiers, PointerButton};
 
-mod pulled;
+mod feel;
+pub mod pulled;
+mod put;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
@@ -728,6 +730,21 @@ fn letters_come(s: &mut Screen, post: &Path) -> ServerId {
     s.window.nova.act(|d| d.add_server(&server, true));
     s.until("what came in", |s| is_there(&s.window.nova.desk) && s.window.nova.desk.came_in().len() == 2);
     s.window.nova.desk.servers()[0].id
+}
+
+/// A window with these two, of which none asks. The engine looks for those that do once when it begins, and then not for a
+/// while. On a computer with much to do that first look can come after them, and then it is begun anew.
+fn with_letters(post: &Path) -> Screen {
+    for _ in 0..8 {
+        let mut s = Screen::new();
+        letters_come(&mut s, post);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        s.run(100.0);
+        if s.window.nova.desk.came().talks().all(|it| it.card.is_none()) {
+            return s;
+        }
+    }
+    panic!("they ask each time");
 }
 
 /// The word said 1, and every line under it had the sign.
@@ -2805,6 +2822,36 @@ fn whoever_wants_to_say_something_to_it_has_it_in_the_box_of_a_new_tab() {
     assert!(!s.log().contains("Plums"), "nothing went by itself");
 }
 
+#[test]
+fn hidden_inbox_controls_leave_the_row_pressable() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
+    opens(&mut s);
+    s.until("both rows", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:not(.here):has(.mail-one)")[0];
+    let line = s.part(row, ".mail-one");
+    let tick = s.part(row, ".mail-box");
+    let more = s.part(row, "[data-does=more]");
+    let target = |s: &mut Screen, it| {
+        let [x, y, w, h] = s.rect(it);
+        s.window.ui.hit_test(x + w / 2.0, y + h / 2.0).and_then(|hit| s.window.ui.closest(hit, "button"))
+    };
+    let search = s.one("#find-came");
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.over(line);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(tick), Some(more)]);
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.window.ui.focus(more);
+    s.frame();
+    assert_eq!(s.window.ui.focused(), Some(more));
+    assert_eq!(target(&mut s, more), Some(more));
+    plain(&mut s, Key::Enter);
+    s.until("the focused button opened its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+    assert_eq!(s.all(".mail-one").len(), 2);
+    assert!(s.all(".mail-side, .mail-taken").is_empty());
+}
+
 /// What stands on a line under the pointer, once it was sent, in the menu and when it is open: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -2909,6 +2956,44 @@ fn the_archive_is_filtered_like_the_rest() {
     s.run(400.0);
     s.sifts(&["From", "Cleo2"]);
     s.until("only hers", |s| s.all(".mail-one").len() == 2 && s.each(".sift") == ["From Cleo"]);
+}
+
+#[test]
+fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
+    use nova_model::{Decision, DecisionId, Does, Down, Row, Way};
+
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.until("the letter", |s| s.each(".mail-title") == ["Plums"]);
+    let now = s.window.nova.desk.now();
+    let mut hidden = Decision::new(DecisionId::new(), "notion", "Other news", "An update", now);
+    hidden.from = "Bo".into();
+    hidden.choices = vec![Way::new("Done", Does::Back)];
+    hidden.rev = 10;
+    let mut draft = Decision::new(DecisionId::new(), "notion", "Reply in progress", "An update", now);
+    draft.from = "Cleo".into();
+    draft.draft = "Still writing".into();
+    draft.choices = vec![Way::new("Done", Does::Back)];
+    draft.rev = 10;
+    let (hidden_id, draft_id) = (hidden.id, draft.id);
+    s.window.nova.act(|d| {
+        d.hear(
+            nova_desk::HERE,
+            Down::Rows { rev: 10, rows: vec![Row::Decision(hidden), Row::Decision(draft)], anew: false },
+        );
+        d.make_table(|it| it.sift.who = vec!["Cleo".into()]);
+    });
+    s.until("only Cleo's items", |s| s.all(".mail-one").len() == 2 && !s.says(".mail-list").contains("Other news"));
+    s.until("Clear all is offered", |s| !s.all("#clear-all").is_empty());
+    // What came in this very moment nobody has seen, and it stays.
+    s.run(400.0);
+    s.press("#clear-all");
+    s.until("the letter is cleared", |s| s.each(".mail-title") == ["Reply in progress"]);
+    assert!(s.all("#clear-all").is_empty(), "the remaining visible item has a draft");
+    assert!(s.window.nova.desk.came_in().iter().any(|it| it.id == hidden_id));
+    assert_eq!(s.window.nova.desk.decision(draft_id).unwrap().draft, "Still writing");
+    plain(&mut s, Key::Char('z'));
+    s.until("the letter comes back", |s| s.each(".mail-title").iter().any(|it| it == "Plums"));
 }
 
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.
@@ -3349,7 +3434,7 @@ fn moves_to(s: &mut Screen, (x, y): (f32, f32)) {
 }
 
 /// One session at the left, and the Inbox in front with its three lines.
-fn beside_a_session() -> Screen {
+pub fn beside_a_session() -> Screen {
     let mut s = Screen::with(boat);
     s.say("say The harbour is far");
     s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
@@ -3373,7 +3458,7 @@ fn a_letter_is_pulled_into_a_session_and_goes_with_the_next_words() {
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
     assert!(s.says(".carried.gives").contains("The boat for the week in May"), "{}", s.says(".carries"));
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".gives-to"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".gives-to"));
     lets_go(&mut s, to);
     assert!(s.all(".carried").is_empty() && s.window.nova.desk.front() == View::Control, "one stays where one is");
     assert_eq!((s.all(".mail-one").len(), s.all(".mail-one.unseen").len()), (3, unseen));
@@ -3566,7 +3651,7 @@ fn a_session_over_the_box_of_another_is_a_chip_in_it() {
     let to = middle(&mut s, paper);
     let tabs = s.window.nova.desk.tabs().len();
     s.carries(from, to);
-    assert!(s.says(".lands").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".lands").starts_with("Give to "), "{}", s.says(".carries"));
     lets_go(&mut s, to);
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".pane").len()), (tabs, 1), "it moved nowhere");
     assert!(s.says(".taken .chip").contains("harbour"), "{}", s.says(".pane.on"));
@@ -3661,7 +3746,7 @@ fn held_still_over_a_session_it_opens_and_one_goes_on_pulling() {
     let to = middle(&mut s, pane);
     moves_to(&mut s, to);
     s.until("the light over the chat", |s| s.all(".lands.in-pane").len() == 1);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
     plain(&mut s, Key::Escape);
     lets_go(&mut s, to);
     s.run(300.0);
@@ -3679,7 +3764,7 @@ fn a_letter_stays_in_the_hand_when_its_line_goes() {
     s.until("its line is gone", |s| !s.says(".mail-list").contains("Search finds nothing"));
     moves_to(&mut s, (to.0 + 4.0, to.1));
     s.run(32.0);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.text());
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.text());
     assert_eq!(s.all(".carried .logo-linear").len(), 1, "it keeps its sign too");
     lets_go(&mut s, to);
     s.press(".session .what");
@@ -3699,7 +3784,9 @@ fn several_that_are_chosen_go_together_into_a_new_session() {
     let (row, new) = (row_of(&s, "The boat"), s.one("#new-tab"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, new));
     s.carries(from, to);
-    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session");
+    // They are a letter and a ticket.
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 from the Inbox");
+    assert_eq!(s.says(".gives-to"), "New session with these 2");
     lets_go(&mut s, to);
     s.until("both", |s| s.all(".chip-letter").len() == 2);
     presses(&mut s, ".chip-away");
@@ -3714,7 +3801,7 @@ fn from_the_menu_of_a_line_it_goes_into_a_chat_too() {
     let row = row_of(&s, "Search finds nothing");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("New session");
     s.until("the chip", |s| s.says(".chip-letter").contains("Search finds nothing"));
@@ -3727,7 +3814,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     let row = row_of(&s, "The boat");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("Search sessions");
     s.until("the session", |s| s.all(".hit").len() == 1);
@@ -3736,7 +3823,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     // Nothing else is offered that could not take it: no command, and not to ask Nova for the word.
     assert_eq!(s.all(".hit").len(), 1, "{}", s.says(".hits"));
     plain(&mut s, Key::Enter);
-    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Added to")));
+    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Given to ")));
     assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
     s.window.nova.act(|d| d.run(nova_desk::Command::Find));
@@ -3806,12 +3893,15 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
         s.window.nova.act(|d| d.go(talk));
         s.run(300.0);
         crate::talk::tests::hears(s, [row(words, name), Body::Words { text: "There it is.".into(), done: true }]);
-        if s.all(".work-line").is_empty() {
+        if s.all(".told-does").is_empty() {
             // Shut, one that was opened stands in the line of its work.
             crate::talk::tests::opens_work(s);
         }
-        let line =
-            s.all(".work-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(name)).expect("its row");
+        let line = s
+            .all(".work-line, .told-does")
+            .into_iter()
+            .find(|it| s.window.ui.text_content(*it).contains(name))
+            .expect("its row");
         s.press_with(line, PointerButton::Primary);
     };
     leads(&mut s, "mail:3 Pears 1", "Pears 1");
@@ -3932,9 +4022,9 @@ fn pictures_of_what_an_agent_opened() {
                 Body::Words { text: "Cleo asks when you want the plums. The order waits.".into(), done: true },
             ],
         );
-        s.press(".told-quiet");
+        // "Every step stays" (#730): they stand there without a press.
         s.run(600.0);
-        assert_eq!(s.all(".work-line").len(), 3);
+        assert_eq!(s.all(".told-now").len(), 3, "{}", s.text());
         s.shots(&format!("open-rows-{look}"), &sizes, 600.0);
         crate::control::open(&mut s.window.nova, crate::control::List::General);
         s.run(400.0);
@@ -3947,4 +4037,445 @@ fn pictures_of_what_an_agent_opened() {
             s.shots(&format!("open-switch-{look}"), &[(wide, high)], 300.0);
         }
     }
+}
+
+/// One more letter comes in, while the window is open.
+fn one_comes(s: &mut Screen, post: &Path, title: &str) {
+    let at = post.join("mail.json");
+    let mut all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+    all.push(serde_json::json!({"id": title, "from": "Bo <bo@example.com>", "subject": title, "text": "It was so."}));
+    let part = post.join("mail.part");
+    std::fs::write(&part, serde_json::Value::from(all).to_string()).unwrap();
+    std::fs::rename(part, at).unwrap();
+    s.window.nova.act(|d| d.look_at_came());
+}
+
+/// Nobody can have read what came in this very moment.
+#[test]
+fn clear_all_leaves_what_came_in_that_moment() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2 && !s.all("#clear-all").is_empty());
+    s.run(400.0);
+    one_comes(&mut s, post.path(), "Plums");
+    s.until("it stands there", |s| s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"));
+    let all = s.one("#clear-all");
+    s.press_with(all, PointerButton::Primary);
+    s.run(1_000.0);
+    assert_eq!(s.each(".mail-one .mail-title"), ["Plums"]);
+    // Now it was seen.
+    s.press("#clear-all");
+    s.until("it is cleared too", |s| s.all(".mail-one").is_empty());
+}
+
+/// What fills an empty list is not something that came under the hand. Who opened the Inbox and pressed at once cleared nothing.
+#[test]
+fn clear_all_counts_as_soon_as_the_list_is_there() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    opens(&mut s);
+    s.run(400.0);
+    letters_come(&mut s, post.path());
+    s.until("the letters", |s| s.all(".mail-one").len() == 2 && !s.all("#clear-all").is_empty());
+    s.press("#clear-all");
+    s.until("they are cleared", |s| s.all(".mail-one").is_empty());
+}
+
+/// Z takes back what was done last, a letter or a question. It took the letter back first, also when that was cleared
+/// before the question.
+#[test]
+fn z_takes_back_what_was_cleared_last() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    some(&mut s);
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2 && s.says(".mail-list").contains("rm -r"));
+    s.run(400.0);
+    let (letter, asks) = (".mail-row:has(.mail-one):not(:has(.mail-waits)):has([data-does=settle])", |s: &Screen| {
+        s.window.nova.desk.needs().len()
+    });
+    let row = s.all(letter).into_iter().find(|it| s.window.ui.text_content(*it).contains("Plums")).unwrap();
+    s.over(row);
+    s.run(400.0);
+    s.press_with(s.part(row, "[data-does=settle]"), PointerButton::Primary);
+    s.until("the letter is cleared", |s| {
+        !s.says(".mail-lines").contains("PlumsHey") && s.says(".centre-picked").contains("lear")
+    });
+    while !s.says(".mail-row.here").contains("rm -r") {
+        plain(&mut s, Key::Char('k'));
+    }
+    plain(&mut s, Key::Char('e'));
+    s.until("the question is cleared", |s| asks(s) == 0);
+    plain(&mut s, Key::Char('z'));
+    s.until("the question is back", |s| asks(s) == 1);
+    assert!(!s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"), "{}", s.says(".mail-list"));
+    plain(&mut s, Key::Char('z'));
+    s.until("then the letter", |s| s.each(".mail-one .mail-title").iter().any(|it| it == "Plums"));
+}
+
+/// The letters are read by an agent from now on, and it writes an answer to those that ask for one.
+fn are_read(s: &mut Screen) {
+    let id = s.window.nova.desk.servers()[0].id;
+    s.window.nova.act(|d| d.do_server(nova_model::servers::DoServer::Thinks { id, on: true }));
+}
+
+fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
+    s.all(".mail-row:has(.mail-one)")
+        .into_iter()
+        .find(|it| s.window.ui.text_content(s.part(*it, ".mail-title")) == title)
+}
+
+/// A letter whose answer is ready is the same line. It was built anew under the pointer, and for a blink a press on Clear
+/// opened the letter. Its buttons are other ones then, so they come when the pointer has lain still for a while.
+#[test]
+fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = with_letters(post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    // Only one of them. Two of the same second can change places.
+    let other = says_of(&s, "Your order has shipped").unwrap();
+    assert!(rests(&mut s, other));
+    s.press_with(s.part(other, "[data-does=settle]"), PointerButton::Primary);
+    s.until("one", |s| s.all(".mail-one").len() == 1);
+    let title = "Is the paper 300 g?";
+    let row = says_of(&s, title).unwrap();
+    assert!(rests(&mut s, row));
+    let (x, y) = s.middle(s.part(row, "[data-does=settle]"));
+    let moves = |s: &mut Screen, x: f32| {
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer, mods });
+        s.frame();
+    };
+    are_read(&mut s);
+    let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
+    for n in 0..4_000 {
+        if has(&s) {
+            break;
+        }
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(has(&s), "its answer is there");
+    for n in 0..30 {
+        moves(&mut s, x + (n % 2) as f32);
+        let at = s.window.ui.hit_test(x, y).unwrap();
+        assert!(s.window.ui.closest(at, "[data-does=settle]").is_some(), "Clear stays under the pointer");
+    }
+    // The words of its answer can come a while after that.
+    s.until("it lay still", |s| {
+        let row = says_of(s, title).unwrap();
+        !s.window.ui.query_all_in(row, ".mail-acts .act.main").unwrap().is_empty()
+    });
+    // What came there now is another button, and in this moment nobody means it.
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(100.0);
+    assert!(says_of(&s, title).is_some() && s.all(".mail-open, [role=menu]").is_empty(), "{}", s.says(".mail-list"));
+    s.run(400.0);
+    let now = says_of(&s, title).unwrap();
+    s.press_with(s.part(now, "[data-does=settle]"), PointerButton::Primary);
+    s.run(600.0);
+    assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
+    assert!(says_of(&s, title).is_none(), "{}", s.says(".mail-list"));
+}
+
+/// The second press at once came to the next letter, which had moved there, and opened it. Its own Clear is meant as well.
+#[test]
+fn two_are_cleared_with_two_presses_in_one_place() {
+    // None that asks: such a line says "Cleared" in its place, and then nothing moves there.
+    let mut s = Screen::with(|data| {
+        let (mut brain, now) = (Brain::open(&data.join("brain.db")).unwrap(), crate::nova::now());
+        brain.feed("ada", Kind::Mail, "ada@example.com", "").unwrap();
+        brain.looked("ada", now, "").unwrap();
+        for (n, title) in ["Your order has shipped", "The paper is here"].into_iter().enumerate() {
+            let one = Came {
+                ext: n.to_string(),
+                talk: n.to_string(),
+                title: title.into(),
+                handle: format!("{n}@example.com"),
+                name: "The shop".into(),
+                at: now - 60_000,
+                text: "It lies at the door.".into(),
+                asks: Some(false),
+                ..Came::default()
+            };
+            brain.put("ada", &[one], None, now).unwrap();
+        }
+    });
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:has(.mail-one)")[0];
+    assert!(rests(&mut s, row));
+    let ((x, y), button) = (s.middle(s.part(row, "[data-does=settle]")), PointerButton::Primary);
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    for clicks in 1..=2 {
+        s.does(stencil_ui::InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.frame();
+        s.does(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(200.0);
+    }
+    s.run(600.0);
+    assert!(s.all(".mail-one").is_empty(), "{}", s.says(".mail-list"));
+    assert!(s.all(".mail-open").is_empty(), "and none is opened: {}", s.says(".mail-side"));
+}
+
+/// The line may go to another place while the button is down.
+#[test]
+fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    // The last of them, so that one that comes in moves it.
+    let title = s.each(".mail-one .mail-title").pop().unwrap();
+    let button = |s: &Screen| s.part(says_of(s, &title).unwrap(), "[data-does=settle]");
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    s.over(button(&s));
+    let at = s.middle(button(&s));
+    let was = s.rect(button(&s));
+    let button_is = PointerButton::Primary;
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    s.does(stencil_ui::InputEvent::PointerDown { x: at.0, y: at.1, button: button_is, clicks: 1, pointer, mods });
+    s.frame();
+    are_read(&mut s);
+    one_comes(&mut s, post.path(), "Plums");
+    for _ in 0..400 {
+        if s.rect(button(&s)) != was {
+            break;
+        }
+        s.frame();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_ne!(s.rect(button(&s)), was, "it went elsewhere");
+    s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
+    s.run(600.0);
+    assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+}
+
+/// The list came anew while the button was down, with the same line in the same place, and the press was for nothing. Of
+/// all lines with a "Clear" nobody could say any more which one it was.
+#[test]
+fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let title = s.each(".mail-one .mail-title")[0].clone();
+    let button = |s: &Screen| s.part(says_of(s, &title).unwrap(), "[data-does=settle]");
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    let (at, was) = (s.middle(button(&s)), button(&s));
+    s.over(was);
+    let button_is = PointerButton::Primary;
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    s.does(stencil_ui::InputEvent::PointerDown { x: at.0, y: at.1, button: button_is, clicks: 1, pointer, mods });
+    s.frame();
+    for who in [vec!["Nobody".to_owned()], vec![]] {
+        s.window.nova.act(|d| d.make_table(|it| it.sift.who = who));
+        let some = s.window.nova.desk.table().sift.who.is_empty();
+        s.until("the list came anew", |s| s.all(".mail-one").is_empty() != some);
+    }
+    s.run(400.0);
+    assert_ne!(button(&s), was, "it is another one");
+    let [x, y, w, h] = s.rect(button(&s));
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place");
+    s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
+    s.run(600.0);
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+    assert_eq!(s.all(".mail-one").len(), 1);
+}
+
+/// The number in the title of a letter.
+fn number(title: &str) -> usize {
+    title.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap()
+}
+
+fn numbers(s: &Screen) -> BTreeSet<usize> {
+    s.each(".mail-one .mail-title").iter().map(|it| number(it)).collect()
+}
+
+/// The pointer rests on this line, which stands still under it.
+fn rests(s: &mut Screen, row: NodeId) -> bool {
+    let mut still = 0;
+    for _ in 0..300 {
+        if !s.window.ui.contains(row) {
+            return false;
+        }
+        let was = s.rect(row);
+        if still == 0 {
+            s.over(row);
+        } else {
+            s.frame();
+        }
+        let on = s.window.ui.contains(row) && s.rect(row) == was && s.window.ui.matches(row, ":hover");
+        still = if on { still + 1 } else { 0 };
+        if still == 25 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Two windows clear, clear all and take back by turns while letters come in, some at once and some after a while. What was
+/// cleared never comes back by itself, what came in is never cleared unseen, and both say the same number. `NOVA_SEED`: another
+/// course.
+fn clears_at_random(reads: bool, seed: u64) {
+    let seed = std::env::var("NOVA_SEED").ok().and_then(|it| it.parse().ok()).unwrap_or(seed);
+    let mut luck = crate::pages::storm::Luck(seed);
+    let mut roll = move |n: usize| luck.to(n);
+    let post = tempfile::tempdir().unwrap();
+    let mut said: Vec<serde_json::Value> = vec![];
+    let mut write = || {
+        let n = said.len();
+        let who = ["Cleo", "Bo", "Dan"][n % 3];
+        let (title, text) = if n % 3 == 1 {
+            (format!("Is it {n:02}?"), "Let me know, please.")
+        } else {
+            (format!("About {n:02}"), "It was so.")
+        };
+        let from = format!("{who} {n} <{who}{n}@example.com>");
+        said.push(serde_json::json!({"id": format!("{n}"), "from": from, "subject": title, "text": text}));
+        std::fs::write(post.path().join("mail.part"), serde_json::Value::from(said.clone()).to_string()).unwrap();
+        std::fs::rename(post.path().join("mail.part"), post.path().join("mail.json")).unwrap();
+        n
+    };
+    let mut all: BTreeSet<usize> = (0..5).map(|_| write()).collect();
+    let mut a = Screen::new();
+    a.window.nova.act(|d| d.add_server(&crate::tests::server("post", post.path(), true), true));
+    if reads {
+        a.until("it is there", |s| !s.window.nova.desk.servers().is_empty());
+        are_read(&mut a);
+    }
+    opens(&mut a);
+    a.until("all", |s| numbers(s).len() == 5);
+    let mut b = a.beside();
+    opens(&mut b);
+    b.until("all", |s| numbers(s).len() == 5);
+    let mut gone = BTreeSet::new();
+    let mut last: [BTreeSet<usize>; 2] = Default::default();
+    let mut log = vec![];
+    for step in 0..30 {
+        let w = roll(2);
+        let (what, s) = (roll(10), if w == 0 { &mut a } else { &mut b });
+        match what {
+            0..=3 if !numbers(s).is_empty() => {
+                let rows = s.all(".mail-row:has(.mail-one)");
+                let row = rows[roll(rows.len())];
+                let of = |s: &Screen| number(&s.window.ui.text_content(s.part(row, ".mail-title")));
+                let n = of(s);
+                if !rests(s, row) || of(s) != n {
+                    continue;
+                }
+                let button = s.part(row, "[data-does=settle]");
+                s.press_with(button, PointerButton::Primary);
+                log.push(format!("{step}: {w} clears {n}"));
+                last[w] = [n].into_iter().filter(|it| gone.insert(*it)).collect();
+            }
+            4 | 5 if !s.all("#clear-all").is_empty() => {
+                let (mut had, mut still) = (numbers(s), 0);
+                while still < 25 {
+                    s.frame();
+                    let now = numbers(s);
+                    still = if now == had { still + 1 } else { 0 };
+                    had = now;
+                }
+                if s.all("#clear-all").is_empty() {
+                    continue;
+                }
+                // What waits for an answer stays, and what has one that is ready.
+                for row in s.all(".mail-row:has(.mail-waits), .mail-row:has([data-does^=choice])") {
+                    had.remove(&number(&s.window.ui.text_content(s.part(row, ".mail-title"))));
+                }
+                s.press("#clear-all");
+                log.push(format!("{step}: {w} clears all of {had:?}"));
+                last[w] = had.into_iter().filter(|it| gone.insert(*it)).collect();
+            }
+            6 | 7 if !last[w].is_empty() => {
+                if !s.says(".centre").contains("Undo") && s.window.nova.desk.undoes_came().is_none() {
+                    last[w].clear();
+                    continue;
+                }
+                plain(s, Key::Char('z'));
+                log.push(format!("{step}: {w} takes back {:?}", last[w]));
+                std::mem::take(&mut last[w]).iter().for_each(|it| _ = gone.remove(it));
+            }
+            8 | 9 => {
+                let n = write();
+                all.insert(n);
+                s.window.nova.act(|d| d.look_at_came());
+                log.push(format!("{step}: {n} comes in"));
+            }
+            _ => continue,
+        }
+        let want: BTreeSet<usize> = all.difference(&gone).copied().collect();
+        let (rests, mut well) = (roll(3) > 0, 0);
+        for n in 1..=if rests { 1_200 } else { roll(20) } {
+            if n % 60 == 0 {
+                a.window.nova.act(|d| d.look_at_came());
+            }
+            a.frame();
+            b.frame();
+            well = if numbers(&a) == want && numbers(&b) == want { well + 1 } else { 0 };
+            if well == 30 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if rests {
+            let log = format!("NOVA_SEED={seed}\n{}", log.join("\n"));
+            assert!(well == 30, "{want:?} and not {:?} {:?}\n{log}", numbers(&a), numbers(&b));
+            let needs = |s: &Screen| (s.window.nova.desk.needs_me(), s.all(".mail-one.mail-waits").len());
+            assert_eq!(needs(&a), needs(&b), "{log}");
+            assert_eq!(needs(&a).0, needs(&a).1, "{log}");
+        }
+    }
+}
+
+#[test]
+fn two_windows_clear_and_take_back_while_letters_come() {
+    clears_at_random(false, 7);
+    clears_at_random(false, 41);
+}
+
+#[test]
+fn two_windows_clear_and_take_back_while_an_agent_reads_the_letters() {
+    clears_at_random(true, 23);
+    clears_at_random(true, 40);
+}
+
+/// It comes from elsewhere, so it can only show something of the person's own, and an address in it is no link here.
+#[test]
+fn a_link_in_a_letter_leads_to_a_settled_session() {
+    let mut s = Screen::new();
+    let (till, _) = crate::float::tidied_tests::settled_one(&mut s);
+    let link = format!("nova://{}", nova_model::tools::short(till.0));
+    let mut it = Brain::open(&s.folder().join("brain.db")).unwrap();
+    let now = crate::nova::now();
+    it.feed("ada", Kind::Mail, "ada@example.com", "").unwrap();
+    let text = format!("Hey Ada,\n\nit is in {link}, and at https://shop.example.\n\nCleo");
+    let letter = Came {
+        ext: "1".into(),
+        talk: "1".into(),
+        title: "The till".into(),
+        name: "Cleo".into(),
+        at: now - 60_000,
+        text: text.clone(),
+        ..Came::default()
+    };
+    it.put("ada", &[letter], None, now).unwrap();
+    drop(it);
+    let mut s = s.again();
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 1);
+    let row = row_of(&s, "The till");
+    s.press_with(row, PointerButton::Primary);
+    s.until("the letter", |s| s.says(".mail-open .need-read") == text);
+    assert_eq!(s.each(".mail-open .need-read button"), [link]);
+    let link = s.one(".mail-open .need-read button");
+    crate::float::tidied_tests::leads(&mut s, link, till, "the letter");
 }

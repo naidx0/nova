@@ -38,6 +38,8 @@ pub(crate) struct Works {
     changed: Arc<Notify>,
     /// Now somebody does, and before nobody did.
     pub began: Arc<Notify>,
+    /// The other way round, or something else is over that took room: see `holds`.
+    pub over: Arc<Notify>,
 }
 
 impl Works {
@@ -48,6 +50,8 @@ impl Works {
                 // What runs in a terminal can be a server that never ends.
                 Row::Thing(it)
                     if it.on.is_none()
+                        // It waits for its plan, which can take days.
+                        && !it.waits_for_plan()
                         && matches!(it.mark, Mark::Working { .. })
                         && !matches!(it.kind, Kind::Terminal { .. }) =>
                 {
@@ -60,9 +64,7 @@ impl Works {
         }
         if self.all.is_empty() != none {
             self.changed.notify_one();
-            if none {
-                self.began.notify_one();
-            }
+            if none { self.began.notify_one() } else { self.over.notify_one() }
         }
     }
 }

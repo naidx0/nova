@@ -96,6 +96,10 @@ pub const ALL: &[(&str, fn())] = &[
         "a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it",
         a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it,
     ),
+    (
+        "a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted",
+        a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted,
+    ),
 ];
 
 /// The number a look gives to a thing.
@@ -344,11 +348,11 @@ fn what_an_agent_read_is_known_with_what_the_server_answered() {
     use nova_model::sources::{Print, Seen, Unread};
     let (_data, w) = world();
     let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
-    let page = w.open("/ferry?key=k7Qm2pXw9ZtR4vLs");
+    let page = w.open("/ferry?key=only-for-this-boat");
     let read = |it: Answer| it.read.into_iter().map(|it| (it.status, it.no, it.print.is_empty())).collect::<Vec<_>>();
     let look = w.ask(page, Want::Look { all: false, picture: false });
     let is = Seen {
-        address: w.site.at("/ferry?key=k7Qm2pXw9ZtR4vLs"),
+        address: w.site.at("/ferry?key=only-for-this-boat"),
         title: "/ferry".into(),
         status: Some(200),
         dated: "2026-05-14T10:00:00Z".into(),
@@ -1460,4 +1464,23 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
+}
+
+/// Ten public pages that agents read held 940 MB asleep, for half an hour, though each had said all that it had to say.
+#[cfg_attr(windows, test)]
+fn a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    let [read, worked] = ["/words", "/count"].map(|at| w.open(at));
+    let words = w.look(read, true);
+    w.does(worked, r#"press("Add")"#);
+    w.look(worked, true);
+    sleeps(&w, read);
+    w.wait(Duration::from_secs(1));
+    w.news.borrow_mut().clear();
+    assert_eq!(w.look(read, true), words, "the agent waited until it was there again");
+    assert!(w.heard(read, |n| *n == News::Loading), "its program had ended, also where there is much memory");
+    assert_eq!(w.does(worked, r#"return read("css=#n")"#), "1");
+    let stayed = |n: &News| matches!(n, News::Loading | News::Asleep(_));
+    assert!(!w.heard(worked, stayed), "one that it worked on is at hand as before");
 }

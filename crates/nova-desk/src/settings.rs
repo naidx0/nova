@@ -1,7 +1,9 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
-use crate::{Desk, Fact, Ground, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
-use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
+use crate::{
+    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns, connected::here, models::models, search::WAYS, words,
+};
+use nova_model::{Browser, PageAnswer, Rights, ThingId, Tidy, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
     [(Lines::One, "1", "One"), (Lines::Two, "2", "Two"), (Lines::Three, "3", "Three")];
@@ -51,6 +53,8 @@ pub const AGENTS_MAY: &str = "What agents may do";
 pub const TELLS_NOBODY: &str = "No telemetry. Nova goes online for updates, prices and your own computers.";
 pub const ASKS_WHOM: &str = "GitHub for Nova and the list of prices, the makers, npm and PyPI for your agents. With a phone or another computer, a relay that cannot read it.";
 const VISITS: &str = "visits";
+#[cfg(target_os = "macos")]
+const BRINGS: &str = "brings";
 pub const SIGN_INS: &str = "sign-ins";
 const USES: [(SignIns, &str, &str); 3] = [
     (SignIns::Everywhere, "everywhere", "Everywhere"),
@@ -61,6 +65,29 @@ const USES: [(SignIns, &str, &str); 3] = [
 const BROWSER: &str = "agents-use";
 const BROWSERS: [(&str, &str, Browser); 3] =
     [("nova", "Nova's browser", Browser::Nova), ("ask", "Ask me", Browser::Ask), ("any", "Any browser", Browser::Any)];
+/// After how many hours what nobody used goes.
+const TABS: &str = "tidy-tabs";
+const SESSIONS: &str = "tidy-sessions";
+const AFTER: [(u32, &str); 8] = [
+    (0, "Never"),
+    (6, "6 hours"),
+    (12, "12 hours"),
+    (24, "1 day"),
+    (72, "3 days"),
+    (168, "1 week"),
+    (336, "2 weeks"),
+    (720, "1 month"),
+];
+/// These to choose from, and the one that holds now though it is none of them.
+fn after(hours: &[u32], now: u32) -> Vec<(String, String)> {
+    let all = AFTER.iter().filter(|it| hours.contains(&it.0) || it.0 == now);
+    all.map(|it| (it.0.to_string(), it.1.to_owned())).collect()
+}
+/// In the words of the setting.
+pub(crate) fn tidy_name(hours: u32) -> String {
+    let known = AFTER.iter().find(|it| it.0 == hours);
+    known.map_or_else(|| crate::words::many(hours as usize, "hour", "hours"), |it| it.1.into())
+}
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
 const ON: &str = "on";
@@ -117,6 +144,11 @@ impl Desk {
     /// Agents may look up where the person was on the web.
     pub fn shows_visits(&self) -> bool {
         self.taste.shows_visits
+    }
+
+    /// The sign-ins of another browser come along, on a Mac.
+    pub fn brings_sign_ins(&self) -> bool {
+        self.taste.brings_sign_ins
     }
 
     /// Whether agents work with the sign-ins of the person. A site that they answered for keeps its own.
@@ -214,6 +246,8 @@ impl Desk {
                 WAYS.iter().find(|it| it.1 == way).map_or(way, |it| it.0).into(),
             ),
         ];
+        #[cfg(target_os = "macos")]
+        all.push(switch(BRINGS, "Pages", "Bring sign-ins from other browsers", "On trial", self.brings_sign_ins()));
         // It is kept by Nova on each computer, so there is no such switch before one of them has said a word.
         if self.own_novas().next().is_some() {
             all.insert(
@@ -226,6 +260,17 @@ impl Desk {
                     self.names_sessions(),
                 ),
             );
+            let old = self.cannot_tidy();
+            let about = match old.len() {
+                0 => String::new(),
+                1 => format!("{} needs a newer Nova for it", old[0]),
+                _ => format!("{} need a newer Nova for it", old.join(" and ")),
+            };
+            let (tabs, sessions) = (self.closes_tabs_after(), self.settles_after());
+            let (from, now) = (after(&Tidy::TABS, tabs), tabs.to_string());
+            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", &about, Way::Menu, from, now));
+            let (from, now) = (after(&Tidy::SESSIONS, sessions), sessions.to_string());
+            all.insert(6, one(SESSIONS, "Look", "Settle sessions I have not used for", &about, Way::Menu, from, now));
         }
         if let Some(at) = here(self) {
             let can = self
@@ -237,7 +282,7 @@ impl Desk {
                 all.push(one(
                     BEGINS,
                     "Agents",
-                    "A new session begins with",
+                    "New sessions begin with",
                     "",
                     Way::Menu,
                     can.map(|it| same(&it.label)).collect(),
@@ -252,7 +297,7 @@ impl Desk {
             all.insert(at, one(BROWSER, "Pages", "Agents use", "", Way::Several, ways, now.into()));
             all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
         }
-        all.push(switch(CALLS, "Notifications", "Say when something needs you", "", self.calls()));
+        all.push(switch(CALLS, "Notifications", "In other programs, say when something needs you", "", self.calls()));
         let about = "";
         all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
@@ -311,10 +356,14 @@ impl Desk {
                 self.show(crate::Show::Tabs);
             }
             VISITS => self.taste.shows_visits = to == ON,
+            #[cfg(target_os = "macos")]
+            BRINGS => self.taste.brings_sign_ins = to == ON,
             SIGN_INS => USES.iter().filter(|it| it.1 == to).for_each(|it| self.taste.sign_ins = it.0),
             "slim" => self.make_slim(!self.slim()),
             "number" => self.number_or_not(),
             "names" => self.name_or_not(),
+            TABS => to.parse().into_iter().for_each(|hours| self.close_tabs_after(hours)),
+            SESSIONS => to.parse().into_iter().for_each(|hours| self.settle_after(hours)),
             "renews" => self.renew_or_not(),
             BROWSER => BROWSERS.iter().filter(|it| it.0 == to).for_each(|it| self.browse_with(it.2)),
             CALLS => self.call_or_not(),
@@ -360,7 +409,9 @@ impl Desk {
         if known.is_some_and(|one| one.0 == it.now) {
             return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
         }
-        if matches!(it.key, MAY | VISITS | SIGN_INS | BROWSER | "renews") || it.key == SEARCH && known.is_none() {
+        if matches!(it.key, MAY | VISITS | SIGN_INS | BROWSER | "renews" | "brings")
+            || it.key == SEARCH && known.is_none()
+        {
             let fits = known.is_some()
                 || it.key == SEARCH && to.contains("%s") && words::address(&to.replace("%s", "")).is_some();
             if !fits {
@@ -388,7 +439,7 @@ impl Desk {
         Ok(PageAnswer { set: set(now, false), ..says(text) })
     }
 
-    /// Who answers first: the program alone, or with the model that was chosen.
+    /// Who answers first, as an agent says it: the program alone, or the model that was chosen.
     fn begins_now(&self, at: usize) -> Option<String> {
         let agent = self.begins_with(at)?;
         let agents = self.agents_at(at)?;
@@ -412,7 +463,7 @@ impl Desk {
         let now = self.last_pick(at).cloned();
         let listed = now.as_ref().map(|it| self.as_listed(at, it));
         let Ok(pick) = crate::here::meant(now, listed, &models(agents), to) else { return false };
-        self.remember_pick(at, &pick);
+        self.remember_startup(at, &pick);
         [crate::Show::Control, crate::Show::Tabs].into_iter().for_each(|it| self.show(it));
         self.stale = true;
         true

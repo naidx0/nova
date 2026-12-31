@@ -65,12 +65,14 @@ fn first(it: &Sum) -> Option<String> {
     (!comes.is_empty()).then(|| format!("{} {is} installed first", words::and(comes)))
 }
 
-/// What works through the other computers, in one line.
+/// What works through the other computers, in one line. With one that is away it waits.
 fn through(d: &Desk, it: &Sum) -> Option<String> {
-    let mut all: Vec<_> = it.through.iter().map(|(at, n)| format!("{n} through {}", d.nick(*at))).collect();
-    let first = all.first_mut()?;
-    *first = format!("Works {first}");
-    Some(words::and(all))
+    let one = |&(at, n): &(usize, usize)| {
+        let ends = if n == 1 { "s" } else { "" };
+        let does = if d.absent(at).is_some() { format!("wait{ends} for") } else { format!("work{ends} through") };
+        format!("{n} {does} {}", d.nick(at))
+    };
+    (!it.through.is_empty()).then(|| words::and(it.through.iter().map(one).collect()))
 }
 
 /// What is simply there. Only what the person has.
@@ -129,12 +131,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         <div>
             <div id="whole" class="whole-place">{|doc: &mut Document, at| whole(doc, at, nova, &sum, Some(page))}</div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, page.skills.open(), |doc, at| ui!(retain doc, at => <div id="whole-skills">
-                for skill in page.skills.shown().iter(), key = skill.key {
-                    <div>{|doc: &mut Document, at| skills::one(doc, at, &nova.desk, page, skill)}</div>
+                for skill in page.skills.shown().iter(), key = skill.id() {
+                    <div>{|doc: &mut Document, at| skills::row(doc, at, &nova.desk, page, skill)}</div>
                 }
             </div>))}
             // Also why there are none.
-            if page.skills.open() || page.skills.many() == 0 { <div>{|doc: &mut Document, at| skills::ends(doc, at, page)}</div> }
+            if page.skills.open() || page.skills.many() == 0 { <div>{|doc: &mut Document, at| skills::ends(doc, at, &nova.desk, page)}</div> }
         </div>
     )
 }

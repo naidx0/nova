@@ -87,8 +87,8 @@ impl Shop {
                     );
                 }
                 PlanTake | PlanTitle | PlanWhy | PlanRules | PlanStart | PlanBegin | PlanStop | PlanRemove
-                | PlanKeep | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds
-                | StepBy | StepFolder | StepAfter | StepDone | StepGone | PhonePlan => {
+                | PlanKeep | PlanPutOff | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen
+                | StepNeeds | StepBy | StepFolder | StepAfter | StepDone | StepGone | PhonePlan => {
                     let pick =
                         Some(nova_model::Pick { agent: "pretend".into(), model: Some("fine".into()), effort: None });
                     let thing = make(desk, idea, Kind::Thread { pick }, &name);

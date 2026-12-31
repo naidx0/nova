@@ -376,6 +376,46 @@ fn a_digit_answers_a_question_and_gives_no_right() {
     assert_eq!(told(&mut w), []);
 }
 
+/// "Clear all" takes letters from both of the lists that they stand in. As long as the page offers the way back it leads
+/// back to all of them. In the last second only one half came.
+#[test]
+fn what_one_press_cleared_comes_back_whole_as_long_as_that_is_offered() {
+    let mut w = World::new();
+    w.all[0].came = vec![brain::Talk { id: 1, title: "Plums".into(), at: 9, worth: true, ..brain::Talk::default() }];
+    w.put(MAIL, "Pears", "It was so.", |it| it.choices = vec![Way::new("Done", Does::Back)]);
+    let mut t = Through::default();
+    w.app.desk.look_at_came();
+    w.wait(&mut t, 0);
+    let talk = w.app.desk.came().talks().next().unwrap().id;
+    t.clear(&mut w.app.desk);
+    w.app.desk.do_talks(vec![talk], brain::DoTalk::Done, "1 thing");
+    w.wait(&mut t, 0);
+    let mut offered = 0;
+    while w.app.desk.came().just.is_some() {
+        assert_eq!(t.justs().count(), 1, "after {offered} ms");
+        w.wait(&mut t, 100);
+        w.app.desk.came_turn();
+        offered += 100;
+    }
+    assert!((5_000..8_000).contains(&offered), "{offered}");
+    assert_eq!(t.turn(&w.app.desk), None);
+    assert_eq!(t.justs().count(), 0);
+}
+
+/// A question can be taken back for as long as a letter can: one way back, and one time for it.
+#[test]
+fn a_question_can_be_taken_back_for_as_long_as_a_letter() {
+    let mut w = World::new();
+    w.put(MAIL, "Pears", "It was so.", |it| it.choices = vec![Way::new("Done", Does::Back)]);
+    let mut t = Through::default();
+    w.wait(&mut t, 0);
+    t.clear(&mut w.app.desk);
+    w.wait(&mut t, 5_900);
+    assert_eq!(t.justs().count(), 1);
+    w.wait(&mut t, 200);
+    assert_eq!(t.justs().count(), 0);
+}
+
 /// Where only a yes or a no counts, own words are a no and then what to do instead. They answer every question.
 #[test]
 fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {
@@ -400,6 +440,37 @@ fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {
     let rows = t.rows(&w.app.desk);
     let just = rows.iter().find_map(|it| if let Row::Just(id) = it { t.just(*id) } else { None }).unwrap();
     assert_eq!((&*just.chose, just.undo), ("Only on Monday", false), "what was said is said");
+}
+
+/// An agent asked two things at once. One began own words to the first and then pressed one of its answers: that is no
+/// answer from elsewhere, and the pane goes on to the other question.
+#[test]
+fn an_answer_given_here_is_not_from_elsewhere_also_when_own_words_were_begun() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Refunds");
+    let options = || ["Nine", "All 14"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+    let kind = || AskKind::Choice { options: options(), many: false, free: true };
+    let one = w.asks(thread, kind(), |_| {});
+    let two = w.asks(thread, kind(), |it| it.text = "From when on?".into());
+    let begun = |it: &Press| *it == Press::Own(thread, one);
+    let mut t = Through::default();
+    w.wait(&mut t, 300);
+    t.owns(&w.app.desk, begun);
+    t.press(&mut w.app.desk, &Press::Answer(thread, one, Answer::Picked(vec![1])));
+    // Before each view.
+    t.owns(&w.app.desk, begun);
+    t.turn(&w.app.desk);
+    assert_eq!(w.app.desk.questions(thread).iter().map(|it| it.id).collect::<Vec<_>>(), [two]);
+    assert_eq!(t.own_too_late(&w.app.desk), None, "it was answered here");
+    assert_eq!(t.card(&w.app.desk, At::Need(Need::Asks(thread))).map(|it| it.title), Some("From when on?".into()));
+
+    // Answered elsewhere while one writes, it says so as before.
+    t.owns(&w.app.desk, |it| *it == Press::Own(thread, two));
+    w.app.desk.answer(thread, two, Answer::Words("From May on".into()));
+    t.owns(&w.app.desk, |it| *it == Press::Own(thread, two));
+    t.turn(&w.app.desk);
+    assert_eq!(t.own_too_late(&w.app.desk), Some(thread));
 }
 
 /// What it is for, and the one that helps. To open it is a press on its name, and all else is behind the dots and says what
@@ -811,6 +882,26 @@ fn all_that_needs_no_answer_goes_with_one_press_and_comes_back_with_one() {
     t.clear(&mut w.app.desk);
     w.key(&mut t, Go::TakeBack);
     assert_eq!(open(&w).len(), 5, "all of them again, and a second press with nothing to clear changed nothing");
+}
+
+#[test]
+fn clearing_visible_news_keeps_other_news_and_drafts() {
+    let mut w = World::new();
+    let visible = w.put("linear", "Ada", "Visible news", |it| news(it, "issue 12"));
+    let hidden = w.put("linear", "Bo", "Hidden news", |it| news(it, "issue 13"));
+    let draft = w.put(MAIL, "Grace", "On Tuesday?", |it| it.draft = "Yes, on Tuesday.".into());
+    let mut t = Through::default();
+    w.wait(&mut t, 300);
+    let need = |id| At::Need(Need::Decision(id));
+    let shown = [need(visible), need(draft)].into_iter().collect();
+    assert_eq!(t.clears_in(&w.app.desk, &shown), [visible]);
+    t.clear_in(&mut w.app.desk, &shown);
+    w.wait(&mut t, 1);
+    let open = |w: &World, id| w.app.desk.came_in().iter().any(|it| it.id == id);
+    assert!(!open(&w, visible));
+    assert!(open(&w, hidden) && open(&w, draft));
+    w.key(&mut t, Go::TakeBack);
+    assert!([visible, hidden, draft].into_iter().all(|id| open(&w, id)));
 }
 
 fn left(w: &World) -> Vec<&str> {

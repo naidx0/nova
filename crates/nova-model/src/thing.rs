@@ -229,6 +229,18 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: after how long its computer puts away what nobody used. Nothing: as it came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<Tidy>,
+    /// Nova put it away because nobody used it, and the person has not heard of that or said nothing to it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tidied: bool,
+    /// Nova put it away, and nobody pressed that. It says so for as long as it is settled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_itself: bool,
+    /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panels: Option<Sorted>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -252,6 +264,38 @@ pub struct Thing {
     /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+    /// It goes on with the work of another one, or another one with its. An older version passes over it.
+    #[serde(default, skip_serializing_if = "Relay::is_empty")]
+    pub relay: Relay,
+    /// The version of its plan that the person put away: `Plan::version`. An engine from before 0.0.12 does not say it, and
+    /// then each window keeps it for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_off: Option<uuid::Uuid>,
+}
+
+/// How far a helper is with the parts of its work, and who goes on with whose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    /// This one goes on with the work of that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<ThingId>,
+    /// That one goes on with the work of this one, which was stopped for it. Nothing more comes of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<ThingId>,
+    /// So many parts are finished, with those from before it, of so many. 0 of 0: nobody kept a list.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub of: u32,
+    /// The part that it is at, or that comes next.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+}
+
+impl Relay {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// So many of them a row keeps.
@@ -339,6 +383,63 @@ pub struct Face {
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
+}
+
+/// By what the panels of what is known stand in a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortedBy {
+    /// As the person put them.
+    Hand,
+    Newest,
+    Name,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Used,
+}
+
+/// In which order the person wants those panels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sorted {
+    #[serde(default)]
+    pub by: SortedBy,
+    /// The names of all that stood there when the person put one of them somewhere, also while another order holds. What is
+    /// about the person is the empty one. Empty: nobody ever did.
+    #[serde(default)]
+    pub hand: Vec<String>,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+/// What nobody used for so long goes by itself: sessions settle, and tabs close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tidy {
+    /// The sessions. 0: never.
+    pub hours: u32,
+    /// The tabs of a window. Nothing: it was chosen while there was one choice for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<u32>,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+impl Tidy {
+    /// All there is to choose from. Of sessions whoever chose for both keeps one of `TABS`.
+    pub const TABS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    pub const SESSIONS: [u32; 6] = [0, 24, 72, 168, 336, 720];
+    /// As it came.
+    pub const FIRST: Self = Self { hours: 0, tabs: Some(12), at: 0 };
+
+    pub fn tabs(&self) -> u32 {
+        self.tabs.unwrap_or(self.hours)
+    }
+
+    pub fn is_a_choice(&self) -> bool {
+        Self::TABS.contains(&self.tabs()) && (Self::SESSIONS.contains(&self.hours) || Self::TABS.contains(&self.hours))
+    }
 }
 
 /// So many letters the short name of a computer has at most.
@@ -449,6 +550,10 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            tidy: None,
+            tidied: false,
+            by_itself: false,
+            panels: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -456,6 +561,8 @@ impl Thing {
             before: vec![],
             only: None,
             waiting: Waiting::default(),
+            relay: Relay::default(),
+            plan_off: None,
         }
     }
 
@@ -493,6 +600,9 @@ impl Thing {
         if !self.inside {
             self.settled = settled;
         }
+        // Whoever presses knows of it.
+        self.tidied = false;
+        self.by_itself &= self.settled;
         // Only what has failed can be decided. Who still works may fail later, and nobody knows of that yet.
         self.without = settled && self.halted();
         if !self.settled {
@@ -515,6 +625,8 @@ impl Thing {
             Some(_) => self.settled_at.or(Some(now)),
             None => self.settled_at,
         };
+        self.tidied &= self.settled;
+        self.by_itself &= self.settled;
         // What it does now can fail anew, and one that is back is not left out any more.
         self.without &= !self.busy() && (self.inside || self.settled);
     }
@@ -529,7 +641,7 @@ impl Thing {
         // Of one that was put away before 0.0.10 nobody knows how it stood then.
         let decided =
             if self.inside { self.without } else { self.settled && (self.without || self.settled_at.is_none()) };
-        !decided && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+        !decided && self.relay.to.is_none() && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
     }
 
     /// How one that helps stands in every list, count and sign: what is decided is no failure any more.
@@ -581,6 +693,11 @@ impl Thing {
     /// Something went wrong, and that is no limit, also when it stood at one before.
     pub fn fails(&mut self, line: String) {
         (self.mark, self.line, self.limit) = (Mark::Stopped, line, None);
+    }
+
+    /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
+    pub fn waits_for_plan(&self) -> bool {
+        self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
     }
 
     /// It works, or cannot go on without the person.
@@ -648,6 +765,11 @@ impl Copied {
     /// Something in it waits to be taken over or thrown away.
     pub fn waits(&self) -> bool {
         self.is == Copying::There && (self.changed > 0 || self.stuck.is_some() || !self.left.is_empty())
+    }
+
+    /// Its changes are on their way.
+    pub fn moves(&self) -> bool {
+        matches!(self.is, Copying::Goes(_) | Copying::Returns)
     }
 
     /// All of it is in the project, and one can still take it back.

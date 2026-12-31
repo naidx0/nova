@@ -174,6 +174,11 @@ impl Desk {
         self.shut_allow.contains(&id)
     }
 
+    /// Whose address is the next one.
+    pub fn next_visit(&self) -> Option<ServerId> {
+        self.visits.front().map(|it| it.0)
+    }
+
     /// Only the window that asked receives the one-time address.
     pub fn take_visit(&mut self) -> Option<(ServerId, Visit)> {
         while let Some((id, visit)) = self.visits.pop_front() {

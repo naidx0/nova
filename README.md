@@ -47,6 +47,7 @@ Open **Connections** and choose **Set up**. When you first start Nova, you can a
 - **A plugin** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
 - **Chrome**, **Edge** or another browser that is here: the first press shows how many bookmarks and sites it has, the second brings them. **Bring over everything** does that for all of them. Cookies and active sign-ins stay in your browser, so sites ask you to sign in again. To use a website where you're already signed in, choose **Open in your browser** from the page menu.
 - **Passwords** copies the address of your browser's own export page. Paste it there and download the file. While that line is open Nova looks for the new file in Downloads and offers to bring it in. If Nova may not look there, press **Choose the file**. Anyone who can read the file can read its passwords, so Nova asks to throw it away until you do or press **Keep it**.
+- **On a Mac, sign-ins too.** Turn on **Bring sign-ins from other browsers** in the settings (on trial). The line is then **Passwords and sign-ins**, and both come straight out of the browser you choose. macOS asks you once, and nothing is read before you allow it. You are signed in at the same sites in Nova, and your agents can use that as you set it. Until you close Nova, **Undo** takes it out again, but not what you changed or signed in to yourself since then. Some sites, Google first, may still ask you to sign in.
 
 ## What is in it
 

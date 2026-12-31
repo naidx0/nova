@@ -25,6 +25,7 @@ use nova_terminal::Copy;
 use stencil_ui::Key;
 use stencil_window::Clipboard;
 
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use draw::Cell;
 use keys::{Button, Move, Press};
@@ -89,6 +90,10 @@ struct Pane {
     told: bool,
     /// When it was there first, until it has its first command.
     since: Option<f64>,
+    /// Since when nobody looks at it, until it let go of the rows that nobody comes back to.
+    left: Option<f64>,
+    /// Rows in sight are not here, and why.
+    lacks: Option<String>,
 }
 
 /// A command of Nova, which the engine types and follows.
@@ -122,6 +127,13 @@ impl Pane {
     /// The first row on the screen, how many it has, how many columns, and the oldest row.
     fn edges(&self) -> (u64, u16, u16, u64) {
         self.copy.now.as_ref().map_or((0, 0, 0, 0), |now| (now.top, now.size.rows, now.size.cols, now.first))
+    }
+
+    /// Some of those in sight are not here.
+    fn lacks_rows(&self) -> bool {
+        let (top, rows, _, first) = self.edges();
+        let from = (self.top() as u64).max(first);
+        (from..(from + u64::from(rows)).min(top)).any(|n| self.copy.row(n).is_none())
     }
 
     fn top(&self) -> f64 {
@@ -222,7 +234,7 @@ fn fit(nova: &mut Nova, thing: ThingId, size: [f32; 2], cell: Cell) {
     (pane.size, pane.cell) = (size, cell);
     let mut ups: Vec<_> = pane.copy.resize(cells(size, cell), front).into_iter().collect();
     if !std::mem::replace(&mut pane.open, true) {
-        pane.unsaid = !told;
+        (pane.unsaid, pane.left) = (!told, None);
         ups = if told { vec![pane.copy.open()] } else { vec![] };
     }
     tell(nova, thing, ups);
@@ -326,6 +338,8 @@ pub fn hear(nova: &mut Nova, thing: ThingId, down: TerminalDown) {
     let found = matches!(down, TerminalDown::Found { .. });
     let stood = pane.copy.now.as_ref().map(|it| (it.folder.clone(), it.runs.clone()));
     let mut ups = pane.copy.hear(down);
+    // A server that says something all day would fill the window with it.
+    pane.copy.trim(pane.top() as u64);
     let moved = pane
         .copy
         .now
@@ -467,11 +481,30 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let mut due = |at: f64| next = Some(next.map_or(at, |it: f64| it.min(at)));
     let all: Vec<_> = nova.see::<Terminals>().all.keys().copied().collect();
     for thing in all {
+        let away = nova.desk.comes_when(thing);
+        let lacks = seen(nova, thing).filter(|pane| away.is_some() && shown.contains(&thing) && pane.lacks_rows());
+        let lacks = lacks.and(away.as_ref()).map(|why| format!("More lines {why}"));
+        if seen(nova, thing).is_some_and(|pane| pane.lacks != lacks)
+            && let Some(pane) = pane(nova, thing)
+        {
+            pane.lacks = lacks;
+        }
         let waits = nova.see::<Terminals>().first.contains_key(&thing);
         let Some(was) = seen(nova, thing) else { continue };
         let here = front == Some(thing);
         let looks = was.find.as_ref().is_some_and(|find| find.words != find.asked);
         let shuts = !shown.contains(&thing);
+        if let Some(left) = was.left.filter(|_| shuts) {
+            // Nobody could bring its rows again while its computer is away.
+            if clock > left + STAYS
+                && away.is_none()
+                && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
+            {
+                pane.left = None;
+                pane.copy.rests(pane.top() as u64);
+            }
+            continue;
+        }
         // Looking changes nothing, and what changes is drawn again.
         if !(shuts && was.open || !shuts && (waits || here != was.told || was.pull != 0.0 || looks)) {
             continue;
@@ -479,7 +512,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let state = nova.my::<Terminals>();
         let Some(pane) = state.all.get_mut(&thing) else { continue };
         if shuts {
-            pane.open = false;
+            (pane.open, pane.left) = (false, Some(clock));
             say.push((thing, TerminalUp::Close));
             continue;
         }

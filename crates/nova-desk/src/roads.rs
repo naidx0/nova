@@ -1,6 +1,6 @@
 //! Which computer is at the end of which road.
 
-use nova_model::{Act, Browser, Face, NICK, Thing, ThingId};
+use nova_model::{Act, Browser, Face, NICK, Thing, ThingId, Tidy};
 
 use uuid::Uuid;
 
@@ -22,6 +22,20 @@ impl Desk {
     pub fn road_of(&self, thing: ThingId) -> Option<&str> {
         let h = self.rows.get(&thing.0).map(|r| r.h).or_else(|| self.slips.get(&thing.0).map(|s| s.h))?;
         self.hosts[h].road.as_deref()
+    }
+
+    /// The place of the computer on which it works, and on which its files lie. Of a copy that is another one than the one
+    /// that has the copy, and nothing when this window has no way there.
+    pub(crate) fn lies_on(&self, thing: ThingId) -> Option<usize> {
+        match self.thing(thing).and_then(|it| it.on.as_ref()) {
+            Some(on) => self.hosts.iter().position(|it| it.id == Some(on.host.id) && !it.over),
+            None => self.host_of(thing.0),
+        }
+    }
+
+    /// The road to that computer.
+    pub fn road_to(&self, thing: ThingId) -> Option<&str> {
+        self.hosts[self.lies_on(thing)?].road.as_deref()
     }
 
     /// The computer at the end of this road. Until it answers, its name is the road.
@@ -109,6 +123,58 @@ impl Desk {
         lacks.into_iter().for_each(|id| self.act(id.0, Act::Face { id, face: Some(face.clone()) }));
     }
 
+    /// After how many hours sessions that nobody used settle by themselves. 0: never.
+    pub fn settles_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).hours
+    }
+
+    /// The same for the tabs of this window.
+    pub fn closes_tabs_after(&self) -> u32 {
+        self.tidy().unwrap_or(Tidy::FIRST).tabs()
+    }
+
+    fn tidy(&self) -> Option<Tidy> {
+        self.own_novas().filter_map(|(_, it)| it.tidy).chain(self.taste.tidy).max_by_key(|it| it.at)
+    }
+
+    pub fn settle_after(&mut self, hours: u32) {
+        self.choose_tidy(hours, self.closes_tabs_after());
+    }
+
+    pub fn close_tabs_after(&mut self, hours: u32) {
+        self.choose_tidy(self.settles_after(), hours);
+    }
+
+    /// Nothing goes by itself.
+    pub fn never_tidy(&mut self) {
+        self.choose_tidy(0, 0);
+    }
+
+    fn choose_tidy(&mut self, hours: u32, tabs: u32) {
+        self.taste.knows_tidy = true;
+        self.show(crate::Show::Tidied);
+        let at = self.now.max(self.tidy().map_or(0, |it| it.at + 1));
+        let tidy = Tidy { hours, tabs: Some(tabs), at };
+        self.taste.tidy = Some(tidy);
+        for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
+            self.act(id.0, Act::Tidy { id, tidy });
+        }
+    }
+
+    /// The same for a computer that was away then, or whose engine was too old. That one is asked again once it is another.
+    pub(crate) fn carry_tidy(&mut self) {
+        let Some(tidy) = self.tidy() else { return };
+        let old = |it: &Thing| it.tidy.is_none_or(|old| old.at < tidy.at);
+        let asks = |h: usize| self.hosts[h].listed() && !self.hosts[h].no_tidy;
+        let lacks: Vec<_> = self.own_novas().filter(|(h, it)| asks(*h) && old(it)).map(|(_, it)| it.id).collect();
+        lacks.into_iter().for_each(|id| self.act(id.0, Act::Tidy { id, tidy }));
+    }
+
+    /// The computers that are too old to know it.
+    pub(crate) fn cannot_tidy(&self) -> Vec<&str> {
+        self.own_novas().filter(|(h, _)| self.hosts[*h].no_tidy).map(|(h, _)| self.hosts[h].name.as_str()).collect()
+    }
+
     /// Whether agents name their sessions, on all own computers alike.
     pub fn names_sessions(&self) -> bool {
         self.own_novas().all(|(_, it)| !it.unnamed)
@@ -185,9 +251,10 @@ impl Desk {
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
         let id = host.id.take();
         self.tells_apart();
-        self.offers_no_more(h);
+        self.models_came();
         if let Some(id) = id {
             self.taste.picks.remove(&id);
+            self.taste.from_settings.remove(&id);
             self.forgets_came(id);
             self.forgets_habits_of(id);
             self.outs.push(Out::Keep { name: format!("host-{id}"), bytes: None, now: false });

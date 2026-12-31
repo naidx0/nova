@@ -6,7 +6,7 @@ exclude = ["vendor"]
 [package]
 name = "nova-window"
 description = "Nova's window: it draws what `nova-desk` knows and hands presses over."
-version = "0.0.10"
+version = "0.0.11"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -96,6 +96,10 @@ windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_Security"
 [target.'cfg(not(windows))'.dev-dependencies]
 # There only the tests look at the finished shaders.
 flate2 = "1.1"
+
+# What of the heap is in use (`src/weighs.rs`). It is there already, for others.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Whose home it is, whatever a program was told.
@@ -244,3 +248,5 @@ x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd3
 stencil-text = { path = "vendor/stencil-text" }
 # What draws the window, for a change of ours: `vendor/stencil-gfx/README.md`.
 stencil-gfx = { path = "vendor/stencil-gfx" }
+# What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
+stencil-markdown-view = { path = "vendor/stencil-markdown-view" }

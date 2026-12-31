@@ -92,6 +92,12 @@ impl Road for Engine {
 /// Gets everything that comes, at once, and what came with it. `flow` makes words that stream even.
 pub type Hears = Box<dyn Fn(Arc<tokio::sync::Notify>, Vec<Down>) + Send>;
 
+/// `NOVA_APART=8` in a test: what the engine says comes one by one, so many milliseconds apart, as from another computer.
+#[cfg(test)]
+fn apart() -> Option<Duration> {
+    std::env::var("NOVA_APART").ok()?.parse().ok().map(Duration::from_millis)
+}
+
 /// The talk with one engine, on a thread of its own.
 pub struct Talk {
     up: WindowSender,
@@ -117,6 +123,13 @@ impl Talk {
             nova_first::brings();
             runtime.block_on(async {
                 let mut all = vec![];
+                #[cfg(test)]
+                if let Some(apart) = apart() {
+                    while let Some(one) = down.recv().await {
+                        hear(Arc::clone(&link), vec![one]);
+                        sleep(apart).await;
+                    }
+                }
                 while down.recv_many(&mut all, 256).await > 0 {
                     hear(Arc::clone(&link), std::mem::take(&mut all));
                 }

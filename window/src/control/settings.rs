@@ -3,7 +3,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::door::PROGRAMS;
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
 use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -129,6 +129,9 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                         _ => several(doc, at, name, "several", all, now, does),
                     }
                 }}
+            } else if let Some((model, effort)) = nova.desk.new_sessions_begin_with().filter(|_| key == BEGINS) {
+                // The list of the box itself, and not a menu that looks like it.
+                <button id={&id} class="act" aria-haspopup="dialog" aria-label={format!("{name} {model} {effort}")} on:click={press({ let id = id.clone(); move |n| crate::talk::open_for_new(n, &id) })}>{&model}if !effort.is_empty() { <span class="settings-effort">{&effort}</span> }<i:{Icon::ChevronDown12} class="caret"/></button>
             } else {
                 <button id={&id} class="act" aria-haspopup="menu" aria-label={format!("{name} {says}")} on:click={press({ let (id, on_page) = (id.clone(), within.is_empty()); move |n| choose(n, key, &id, on_page) })}>{&says}<i:{Icon::ChevronDown12} class="caret"/></button>
             }
@@ -144,8 +147,9 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
 
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {
     let Some(it) = nova.desk.setting(key) else { return };
+    let now = &it.now;
     let one = |(to, says): &(String, String)| {
-        let (is, to) = (*to == it.now, to.clone());
+        let (is, to) = (to == now, to.clone());
         choice(says.as_str(), is, move |n| _ = n.act(|d| d.set(key, &to)))
     };
     let mut all: Vec<_> = it.all.iter().map(one).collect();

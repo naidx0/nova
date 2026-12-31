@@ -967,7 +967,85 @@ fn what_is_begun_before_the_engine_is_there_is_there_when_it_comes() {
     let mut s = Screen::before_its_engine();
     s.say("say It is heard.");
     s.engine_comes();
-    s.until("the answer", |s| {
-        s.says(".talk-says").contains("It is heard.") || s.says(".talk-scroll").contains("It is heard.just")
-    });
+    s.until("the answer", |s| s.says(".answer").contains("It is heard."));
+}
+
+/// The engine has all of its rows. A pane that nobody sees keeps those that one comes back to.
+#[test]
+fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
+    use crate::lately::STAYS;
+    let mut s = Screen::new();
+    let id = shell(&mut s);
+    awake(&mut s, id);
+    line(&mut s, "seq -f 'row %g' 900");
+    until(&mut s, id, "the last row", |s| screen(s, id).contains("row 900\n"));
+    let has = |s: &Screen| {
+        let pane = super::seen(&s.window.nova, id).unwrap();
+        (pane.edges().3..pane.edges().0).filter(|n| pane.copy.row(*n).is_some()).count()
+    };
+    // Once at its end, and once further up.
+    for up in [0.0, 40.0] {
+        if up > 0.0 {
+            let place = cell(&s, id, 1, 3);
+            wheel(&mut s, place, -up * 20.0);
+            until(&mut s, id, "what is further up", |s| {
+                !screen(s, id).contains("row 900\n") && screen(s, id).contains("row 8")
+            });
+        }
+        let (was, all) = (screen(&s, id), has(&s));
+        assert!(up == 0.0 || all > 100, "{all}");
+        s.press("#new-tab");
+        s.run(100.0);
+        s.jump(STAYS - 5.0);
+        assert_eq!(has(&s), all, "one was there a moment ago");
+        s.jump(10.0);
+        let rows = usize::from(size(&s, id).0);
+        assert!(has(&s) <= if up > 0.0 { rows + 1 } else { 0 }, "{} of {all}", has(&s));
+        s.window.nova.act(|d| d.go(View::Thing(id)));
+        s.frame();
+        assert_eq!(screen(&s, id), was, "the first picture");
+        s.run(300.0);
+        assert_eq!(screen(&s, id), was, "and a moment later");
+    }
+}
+
+/// Nobody could bring its rows again. Those that went before say why they are not there.
+#[test]
+fn a_terminal_whose_computer_is_away_keeps_its_rows_and_says_which_come_later() {
+    use crate::lately::STAYS;
+    use crate::rest_tests::{apart, goes_away};
+    const LATER: &str = "More lines come when Nova's engine is back";
+    for rests in [false, true] {
+        let (mut s, engine) = apart();
+        let id = shell(&mut s);
+        awake(&mut s, id);
+        line(&mut s, "seq -f 'row %g' 900");
+        until(&mut s, id, "the last row", |s| screen(s, id).contains("row 900\n"));
+        let place = cell(&s, id, 1, 3);
+        let up = |s: &mut Screen| {
+            wheel(s, place, -800.0);
+            s.run(300.0);
+        };
+        up(&mut s);
+        until(&mut s, id, "what is further up", |s| screen(s, id).lines().count() >= usize::from(size(s, id).0));
+        let was = screen(&s, id);
+        assert!(s.all(".term-lacks").is_empty());
+        s.press("#new-tab");
+        s.run(100.0);
+        if rests {
+            s.jump(STAYS + 5.0);
+            goes_away(&mut s, engine);
+        } else {
+            goes_away(&mut s, engine);
+            s.jump(STAYS + 5.0);
+        }
+        s.window.nova.act(|d| d.go(View::Thing(id)));
+        s.run(300.0);
+        assert_eq!((screen(&s, id), s.all(".term-lacks").len()), (was, 0), "what one comes back to is there");
+        up(&mut s);
+        let rows = screen(&s, id).lines().count();
+        assert_eq!(rows < usize::from(size(&s, id).0), rests, "{rows} rows");
+        s.shot(&format!("terminal-away-{rests}"));
+        assert_eq!(s.each(".term-lacks"), if rests { vec![LATER] } else { vec![] });
+    }
 }

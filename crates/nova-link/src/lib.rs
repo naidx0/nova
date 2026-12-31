@@ -76,6 +76,11 @@ pub trait Outside: Send + Sync {
     fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
         Box::pin(async { Ok(vec![]) })
     }
+
+    /// Whether this one of the person's devices, by its public id, may still come in. While nobody knows it may.
+    fn lets_in(&self, _who: &str) -> bool {
+        true
+    }
 }
 
 pub struct Computer {

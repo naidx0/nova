@@ -25,7 +25,6 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{press, soon};
 use crate::rove::several;
-use crate::signs;
 use crate::start::Icon;
 use crate::unroll::rolls;
 

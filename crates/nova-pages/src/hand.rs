@@ -584,7 +584,7 @@ impl Hand {
         for (at, frame) in frames.iter().enumerate() {
             // The engine never answers the short question for a frame that is out of sight. Most are small.
             let answer = if at > 0 {
-                self.line.call(&frame.session, "Accessibility.getFullAXTree", json!({ "frameId": frame.id }))?
+                self.line.call(&frame.session, crate::look::TREE, json!({ "frameId": frame.id }))?
             } else {
                 let document = json!({ "expression": "document", "contextId": frame.context, "objectGroup": "nova" });
                 let document = self.line.call(&frame.session, "Runtime.evaluate", document)?;

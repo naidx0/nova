@@ -171,8 +171,13 @@ pub fn github(nova: &mut Nova, command: &str) {
         nova.act(|d| d.under_all(|d| d.settle(id, true)));
     }
     let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
+    // Whoever went somewhere else meanwhile stays there, and the line leads to it.
+    let alone = round::is_alone(nova);
+    let shown = shown && !alone;
     let terminal = if shown {
         terminal::beside(nova, command.into(), Some(NAME))
+    } else if alone {
+        round::behind(nova, command.into(), NAME)
     } else {
         terminal::under(nova, command.into(), NAME)
     };
@@ -186,6 +191,11 @@ fn gets(nova: &mut Nova, it: Gets) {
     if control::gets(nova) != it {
         control::set_gets(nova, it);
     }
+}
+
+/// Its terminal runs and nobody has seen it.
+fn github_is_behind(nova: &Nova) -> bool {
+    nova.see::<Minute>().github.as_ref().is_some_and(|it| !it.shown)
 }
 
 pub fn shows_github(nova: &mut Nova) {
@@ -212,7 +222,7 @@ fn github_goes_on(nova: &mut Nova) {
     let over = terminal::rests(nova, id).then(|| it.over.unwrap_or(clock));
     let asks = terminal::asks(nova, id).then(|| it.asks.unwrap_or(clock));
     let needs = is == Some(Is::SignedOut) || asks.is_some_and(|at| clock >= at + ASKS);
-    let shows = needs && !it.shown && over.is_none();
+    let shows = needs && !it.shown && over.is_none() && clock >= round::rests_at(nova) && !round::is_alone(nova);
     let closed = nova.desk.thing(id).is_some_and(|it| it.settled);
     let said = terminal::said(nova, id);
     // It was looked at again since, and it is as it was.
@@ -236,6 +246,9 @@ fn github_goes_on(nova: &mut Nova) {
     }
     if shows {
         shows_github(nova);
+        if round::github_itself(nova) {
+            nova.no_keys();
+        }
     }
 }
 
@@ -304,7 +317,7 @@ fn not_installed(nova: &mut Nova) {
         nova.my::<Minute>().signs[at].over = now;
         if was.is_none() {
             looks(nova);
-            back(nova);
+            is_over(nova);
         }
         return;
     }
@@ -712,7 +725,7 @@ fn goes_on(nova: &mut Nova) {
             details(nova);
         }
         if just {
-            back(nova);
+            is_over(nova);
         }
     }
     if let Some(words) = news {
@@ -744,9 +757,18 @@ fn stuck(nova: &Nova) -> bool {
 
 /// The window is in front again, perhaps from a sign-in in the browser or in a terminal.
 pub fn back(nova: &mut Nova) {
+    asks(nova, nova_desk::Desk::check);
+}
+
+/// What was begun is over. An answer that is still to come was asked for before that.
+fn is_over(nova: &mut Nova) {
+    asks(nova, nova_desk::Desk::check_now);
+}
+
+fn asks(nova: &mut Nova, how: fn(&mut nova_desk::Desk, usize, Part)) {
     if let Some(all) = begun(nova) {
         let Some(at) = nova_desk::connected::here(&nova.desk) else { return };
-        nova.act(|d| all.into_iter().for_each(|it| d.check(at, Part::Agent(it))));
+        nova.act(|d| all.into_iter().for_each(|it| how(d, at, Part::Agent(it))));
     } else if stuck(nova) || signing(nova) {
         nova.act(nova_desk::Desk::look_again);
     }

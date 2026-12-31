@@ -7,7 +7,7 @@
   top: calc(50% - min(364px, 50vh - 40px)); height: min(728px, 100vh - 80px);
   border-radius: var(--r-box); overflow: hidden;
 }
-@media (prefers-reduced-transparency: reduce) { .from-foot-ways { --pop-fill: var(--raised); } }
+@media (prefers-reduced-transparency: reduce) { .from-foot-ways { background: var(--raised); } }
 /* On glass, what lies there lets it through as well, and grey words are a step lighter. */
 .centre.set { --side: 10px; --surface: var(--soft); --raised: var(--under); --kind: var(--under); --chosen: var(--soft); --picked: var(--soft-on); --pressed: var(--soft-on); --words3: var(--row-read); flex-direction: row; align-items: stretch; padding: 0; }
 .centre:focus-visible { outline: 0; }
@@ -119,6 +119,8 @@
 .need-shows:empty { display: none; }
 .need-why, .need-read { font: var(--talk); color: var(--words2); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
 .need-read { color: var(--answer); }
+.nova-link { display: inline; font: inherit; color: var(--link); user-select: text; }
+.nova-link:hover { text-decoration: underline; }
 .need-draft { margin-top: 12px; max-height: 9lh; overflow-y: auto; }
 .need-bright { color: var(--words); }
 .need-small, .need-came { font: var(--second); color: var(--words3); }
@@ -126,6 +128,7 @@
 .need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
 .need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
 .need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }
+.need-more .need-over { align-self: center; margin-left: 4px; }
 /* What an agent said that read it: first whether it would take it, then what is not good and what is. */
 .need-checked { display: grid; gap: 6px; font: var(--interface); color: var(--words2); user-select: text; }
 .need-would { display: flex; align-items: center; gap: 8px; font: var(--name); color: var(--words); }
@@ -191,10 +194,10 @@
 .right-now .entry-place { line-height: 36px; }
 .now-end { position: relative; display: flex; align-items: center; height: 36px; }
 .now-since { font: var(--second); color: var(--words3); }
-.now-acts { position: absolute; right: -8px; top: 4px; display: flex; gap: 2px; background: var(--raised); opacity: 0; }
+.now-acts { position: absolute; right: -8px; top: 4px; display: flex; gap: 2px; background: var(--raised); pointer-events: none; opacity: 0; }
 /* The words of the row have faded away before them. */
 .now-acts::before { content: ""; position: absolute; right: 100%; top: 0; bottom: 0; width: 24px; background: linear-gradient(to right, transparent, var(--raised)); pointer-events: none; }
-.now-end:focus-within .now-acts, .row-of:hover .now-acts, .row-of.here .now-acts, .row-of.open .now-acts { opacity: 1; }
+.now-end:focus-within .now-acts, .row-of:hover .now-acts, .row-of.here .now-acts, .row-of.open .now-acts { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .marking .now-acts { display: none; }
 .right-now .row-of.here, .right-now .row-of.open { background: var(--raised); }
 /* The key is for the row the keys are at, not for the one under the pointer. */
@@ -205,6 +208,8 @@
    pictures and words stand on the edge of the column. At the right all ends on its other edge, under the cross of the sheet;
    only the ground of an open row goes on. */
 .plugs { --side: 12px; padding: 8px 10px 0; }
+/* What unrolls there is cut at its edge, and that edge lies outside of the ground of an open row. */
+.plugs .rolls:has(> .rolled > #whole-skills) { margin-left: calc(0px - 28px - var(--hang)); padding-left: calc(28px + var(--hang)); }
 .plug-field { display: flex; align-items: center; gap: 10px; height: 48px; margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); border-radius: var(--r-sheet); background: var(--surface); color: var(--words3); }
 .plug-field > .ico { width: 18px; height: 18px; }
 .plug-field input { flex: 1; min-width: 0; height: 100%; padding-top: 1px; font: var(--typed); color: var(--words); caret-color: var(--words); }
@@ -275,6 +280,18 @@
 .skill-added { flex: none; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; font: var(--interface); color: var(--good); }
 .skills-trouble { padding: 6px 0; font: var(--second); color: var(--words3); }
 #skills-all { margin-left: 24px; }
+/* As high as the row that stood there, so nothing under it moves. */
+.plugs .need-just { min-height: 52px; }
+/* One computer that has it. What one can do there stands at the end, in one place for all of them. */
+.skill-on { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.skill-on > .ico, .skill-on > .gone-is { flex: none; color: var(--words3); }
+.skill-on > .act { flex: none; margin: 0 -10px 0 auto; color: var(--words); }
+.skill-on > .skill-git { flex: 1; min-width: 0; }
+.skill-on > .skill-why { font: var(--second); color: var(--words3); }
+.skill-on > .fades + .skill-why { margin-left: auto; text-align: right; }
+.skill-away { display: flex; align-items: center; white-space: pre; }
+.skills-ends > .centre-ways { margin: 4px 0 0 -10px; }
+.skills-gone > p { padding: 10px 0 0; font: var(--second); color: var(--words3); }
 .connected-when { color: var(--words3); }
 .connected-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
 .connected-line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -313,6 +330,7 @@
 .settings-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; padding: 4px var(--side, 12px); }
 .settings-line > span:first-child { flex: 1 1 150px; min-width: 0; }
 .settings-line > .act.bare { margin-right: -10px; }
+.settings-effort { color: var(--words3); }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .programs .settings-line > span:first-child { overflow-wrap: anywhere; }
@@ -422,8 +440,8 @@
 .side-plate .piece-picture { order: 1; }
 .piece-acts { position: absolute; right: 6px; top: 0; height: 52px; display: flex; align-items: center; gap: 2px; }
 .side-plate .piece-acts { right: 60px; }
-.piece-acts > * { opacity: 0; }
-.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; }
+.piece-acts > * { opacity: 0; pointer-events: none; }
+.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
 .piece:not(.wide):hover .entry-words { padding-right: 32px; }
 /* In the Inbox: what is in it under its name, and at the right where from and when, until one can do something there. */
 .library-head { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
@@ -436,7 +454,7 @@
 .piece-from { max-width: 200px; }
 .piece-when { min-width: 44px; text-align: right; }
 .piece.wide:hover .piece-one > :is(.piece-from, .piece-when), .piece.wide:has([aria-expanded="true"]) .piece-one > :is(.piece-from, .piece-when) { visibility: hidden; }
-.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; }
+.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; pointer-events: auto; }
 .library .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
 .library .entry-words > .fades { margin-right: 0; }
 .library .entry-title { font: var(--row-name); }
@@ -570,8 +588,8 @@
 .mail-finds > .types { height: 36px; padding-right: 36px; }
 .mail-find .act { flex: none; height: 36px; gap: 8px; }
 /* It lies in the end of the search. */
-#came-now { position: absolute; right: 6px; top: 6px; opacity: 0; transition: opacity var(--goes) var(--lands); }
-.mail-top:hover #came-now, #came-now:is(:focus-visible, .shows) { opacity: 1; }
+#came-now { position: absolute; right: 6px; top: 6px; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
+.mail-top:hover #came-now, #came-now:is(:focus-visible, .shows) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 /* What one lets through. */
 .sifts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; }
 .act.sift { flex: none; max-width: 220px; height: 28px; gap: 6px; padding: 0 8px 0 12px; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
@@ -641,6 +659,8 @@
 .mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
 .table-tick { position: relative; height: 26px; }
 .table-tick .icon.mail-box { left: -5px; top: 0; opacity: 1; }
+.mail-row > .mail-box { pointer-events: none; }
+:is(.mail-row:hover, .mail-taken) > .mail-box:not(:disabled), .mail-row > .mail-box:focus-visible:not(:disabled) { pointer-events: auto; }
 .mail-box:disabled { pointer-events: none; }
 .mail-box:disabled::before { opacity: 0.4; }
 .mail-box.whole::before, .mail-box.some::before { background: var(--words); box-shadow: none; }
@@ -650,7 +670,7 @@
 :is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
 /* They lie over the end of the line, so that nothing in it moves when they come. Where it fades before them it is still the
    line that one presses. */
-.mail-acts > * { pointer-events: auto; }
+.mail-row:is(:hover, .here) > .mail-acts > *, .mail-acts:focus-within > * { pointer-events: auto; }
 .mail-acts { pointer-events: none; position: absolute; right: 7px; top: 7px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
 .here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
 :is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }
@@ -744,8 +764,8 @@
 .learned-says .ico { flex: none; margin-top: 1px; color: var(--learned-sign); }
 .learned-from { display: flex; align-items: center; gap: 8px; padding-left: 26px; min-width: 0; max-width: 100%; font: var(--second); color: var(--words3); }
 .learned-all { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; padding-bottom: 14px; }
-.learned-off { position: absolute; top: 8px; right: 8px; opacity: 0; }
-.learned:hover .learned-off, .learned-off:focus-visible { opacity: 1; }
+.learned-off { position: absolute; top: 8px; right: 8px; pointer-events: none; opacity: 0; }
+.learned:hover .learned-off, .learned-off:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 
 /* What an agent did with what is here: quiet, one line, with the way back at its end. */
 .came-sorted { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; font: var(--second); color: var(--words3); }
@@ -778,7 +798,7 @@
 @container pane (max-width: 700px) {
   .centre.inbox { flex-direction: column; }
   .rail-side { width: 100%; }
-  .rail { height: auto; flex-direction: row; gap: 10px; padding: 8px 8px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-timeline-name: --rail; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --rail; }
+  .rail { height: auto; flex-direction: row; gap: 10px; padding: 8px 8px 0; overflow-x: auto; overflow-y: hidden; scroll-padding: 0 28px; scrollbar-width: none; scroll-timeline-name: --rail; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --rail; }
   .rail-part, .rail-part > div { flex: none; flex-direction: row; gap: 2px; }
   .rail-one { width: auto; gap: 7px; }
   .inbox-page { height: auto; min-height: 0; }
@@ -829,10 +849,23 @@
 .small-name { font: var(--name); color: var(--words); }
 .small-many { margin-left: 4px; font: var(--second); color: var(--words3); }
 .act.bare#came-new { flex: none; height: 24px; margin-left: 8px; font: var(--second); color: var(--ask-words); }
-/* The sign of the list, for the other side. */
-.small-place .ico { transform: scaleX(-1); }
+.small-find { flex: 1; min-width: 0; margin-left: -8px; }
+.small-find > .types { height: 32px; }
 .small .mail-in { padding: 0 14px 14px; }
-.small .mail-goes-back { order: -1; }
+.small:not(.aside) .mail-goes-back { order: -1; }
+/* At the side the list stays in sight over what is read, and beside it where both have the room: so one goes from letter to
+   letter. Its lines go by its own room. */
+.aside .mail-reads { flex-direction: column; --cols: 20px minmax(0, 1fr) auto; }
+.aside .mail-reads > .mail-table { display: flex; flex: 0 0 38%; height: auto; min-height: 0; container: pane / inline-size; }
+.aside .mail-side { flex: 1; width: 100%; min-height: 0; height: auto; box-shadow: inset 0 1px var(--under); }
+.aside .mail-in { padding-top: 6px; }
+@starting-style { .aside .mail-side { transform: translateY(100%); } }
+.aside .mail-side.bye { top: 38%; bottom: 0; width: 100%; transform: translateY(100%); }
+@container pane (min-width: 640px) {
+  .aside .mail-reads { flex-direction: row; }
+  .aside .mail-reads > .mail-table { flex: 0 0 280px; height: 100%; }
+  .aside .mail-side { width: auto; min-width: 0; height: 100%; box-shadow: inset 1px 0 var(--under); }
+}
 .small .mail-bar { gap: 6px; }
 .small .mail-list { padding-bottom: 6px; }
 /* Over the box it is as high as what is in it, and at most half of the talk. What is more scrolls, in the lines and in what is read. */

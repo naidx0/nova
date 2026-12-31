@@ -28,6 +28,8 @@ pub mod programs;
 mod reads;
 mod rests;
 mod shut;
+#[cfg(target_os = "macos")]
+pub mod signins;
 mod signs;
 mod starts;
 mod times;
@@ -66,7 +68,7 @@ pub fn fills_the_screen(address: &str) -> String {
 }
 #[cfg(all(windows, debug_assertions))]
 #[doc(hidden)]
-pub use win::TOLD;
+pub use win::{LOSES_THE_END, SAYS_NO, TOLD};
 #[cfg(windows)]
 pub use win::{Pages, Was, extends, hello_goes, hello_there};
 

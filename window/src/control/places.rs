@@ -38,8 +38,8 @@ fn all<'a>(d: &Desk, page: &'a Page, plugins: &'a [Plugged]) -> Vec<Under<'a>> {
 /// Everything the keys can go to there, from top to bottom, before the computers themselves.
 pub fn places(d: &Desk, page: &Page) -> Vec<At> {
     let plugins = works::plugins(d);
-    let skills = page.skills.shown().iter().filter(|_| page.skills.open());
-    let mut places: Vec<_> = skills.map(|it| At::Skill(it.key)).collect();
+    let skills = page.skills.keys().filter(|_| page.skills.open());
+    let mut places: Vec<_> = skills.map(At::Skill).collect();
     for it in all(d, page, &plugins) {
         places.extend(it.rows.iter().copied().map(At::Connected));
         places.extend(it.plugins.iter().map(|it| At::Plugin(it.id)));

@@ -477,6 +477,7 @@ function helper(it, thread, press, open) {
     if (it.role) first.append(node("small", "", it.role))
     end.append(it.stopping ? "Stopping" : it.took || (gone ? ago(gone.seen) : time(it.since, true)))
     what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, says)
+    if (it.ran && !gone) what.append(node("small", "ran clip", it.ran))
     item.append(what)
     if ((it.call || it.turn) && !it.stopping) {
         const stop = button("", () => it.call ? press("stop_call", {thread, call:it.call}) : press("halt", {thread:it.turn}), "halt")
@@ -507,8 +508,11 @@ function lives(view) {
     watched = undefined
 }
 /** All who help, or those of one block in the talk, as they stand now. */
-const crew = (from, press, open) => live(() => "Who helps", "helpers", view => (from ? view.rows.find(row => row.id === from)?.crew : view.helping?.all)
-    ?.map(one => [one.call || one.thread || one.name, one, () => helper(one, view.current, press, open)]))
+const crew = (from, press, open) => live(() => "Who helps", "helpers", view => {
+    const all = from ? view.rows.find(row => row.id === from)?.crew : view.helping?.all, ran = !from && view.helping?.ran
+    return all && [...ran ? [["ran", ran, () => node("small", "ran", ran)]] : [],
+        ...all.map(one => [one.call || one.thread || one.name, one, () => helper(one, view.current, press, open)])]
+})
 
 /** The commands that run, each with what it prints and its own Stop. One that ends stays, because somebody reads it. */
 function running(behind, press) {

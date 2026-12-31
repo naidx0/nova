@@ -2,10 +2,11 @@
 
 use nova_brain::Brain;
 use nova_desk::{HERE, View};
-use nova_model::{Decision, DecisionId, Down, Row, ThingId};
+use nova_model::{Decided, Decision, DecisionId, Down, Row, ThingId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::came::tests::letters;
+use super::came::tests::pulled::Film;
 use crate::nova::box_id;
 use crate::tests::Screen;
 
@@ -15,6 +16,9 @@ const FOUR: [(&str, &str, bool); 4] = [
     ("Cleo", "The lease", true),
     ("Dan", "Paid twice", true),
 ];
+
+/// It may have had an answer there, or have been cleared.
+const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
 
 fn plain(s: &mut Screen, key: Key) {
     s.key(key, Modifiers::default());
@@ -30,6 +34,15 @@ fn asks(s: &mut Screen) {
 fn sized(s: &mut Screen, wide: f32) {
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(500.0);
+}
+
+/// With the room for both it stands at the side, and with less over the box.
+fn stands(s: &mut Screen, side: bool) {
+    sized(s, if side { 1440.0 } else { 900.0 });
+}
+
+fn at(side: bool) -> (usize, usize) {
+    if side { (0, 1) } else { (1, 0) }
 }
 
 /// Only this pane, and all back.
@@ -52,9 +65,13 @@ fn session_of(before: impl FnOnce(&std::path::Path)) -> (Screen, ThingId) {
 
 /// One session asks, and another one is in front.
 fn asked_by_another() -> (Screen, ThingId, ThingId) {
+    asked("free Left, Right")
+}
+
+fn asked(what: &str) -> (Screen, ThingId, ThingId) {
     let mut s = Screen::with(|data| letters(data, &FOUR));
     sized(&mut s, 1440.0);
-    s.say("free Left, Right");
+    s.say(what);
     s.until("a question", |s| !s.all(".question").is_empty());
     let one = s.window.nova.here().unwrap();
     s.press("#new-tab");
@@ -115,10 +132,11 @@ fn asks_for_an_answer(s: &mut Screen) -> DecisionId {
     id
 }
 
-/// The first press of the key: over the box, as high as what is in it, and neither the box nor the talk moves.
+/// Where two have no room the key opens it over the box, as high as what is in it, and neither the box nor the talk moves.
 #[test]
 fn the_key_opens_it_over_the_box_and_the_box_stays_where_it_is() {
     let (mut s, of) = session();
+    stands(&mut s, false);
     let paper = s.one(&format!("[id=\"paper-{of}\"]"));
     let before = s.rect(paper);
     asks(&mut s);
@@ -128,10 +146,14 @@ fn the_key_opens_it_over_the_box_and_the_box_stays_where_it_is() {
     assert_eq!(s.window.nova.desk.front(), View::Thing(of), "the session stays in front");
     assert_eq!(s.rect(paper), before);
     let it = s.rect(over(&s)[0]);
-    assert!(it[1] + it[3] <= before[1] + 1.0 && it[0] > before[0], "it ends at the box: {it:?} over {before:?}");
+    assert!(
+        it[1] + it[3] <= before[1] + 1.0 && [it[0], it[2]] == [before[0], before[2]],
+        "it ends at the box: {it:?} over {before:?}"
+    );
     let last = s.rect(s.all(".small .mail-one")[3]);
     assert!(last[1] + last[3] <= it[1] + it[3] + 0.5, "all four are in sight: {last:?} in {it:?}");
-    assert!(it[3] < 340.0, "and no more room than they need: {it:?}");
+    let under = it[1] + it[3] - last[1] - last[3];
+    assert!(under < 40.0, "and no more room than they need: {it:?}, {last:?}");
     // What the whole Inbox has around its lines is not here, and the sign that leads to it is.
     assert!(s.all(".small .rail, .small #find-came, .small .table-head").is_empty());
     assert_eq!(s.all("#inbox-whole").len(), 1);
@@ -146,6 +168,7 @@ fn the_key_opens_it_over_the_box_and_the_box_stays_where_it_is() {
 fn escape_goes_back_one_step_then_closes_and_the_caret_is_where_it_was() {
     for side in [false, true] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         s.types("one two three");
         let at = field(&s, of);
         s.window.ui.select_input_range(at, 7, 7);
@@ -153,10 +176,6 @@ fn escape_goes_back_one_step_then_closes_and_the_caret_is_where_it_was() {
         assert_eq!(caret(&s), "one two".len());
         asks(&mut s);
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-        if side {
-            s.press("#inbox-place");
-            s.run(500.0);
-        }
         assert_eq!(places(&s), if side { (0, 1) } else { (1, 0) });
         assert!(has_keys(&s, ".small"), "the keys are for it");
         plain(&mut s, Key::Down);
@@ -181,11 +200,9 @@ fn escape_goes_back_one_step_then_closes_and_the_caret_is_where_it_was() {
 fn out_of_an_answer_escape_goes_back_one_step_at_a_time() {
     for side in [false, true] {
         let (mut s, _) = session();
+        stands(&mut s, side);
         asks_for_an_answer(&mut s);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
         plain(&mut s, Key::Char('a'));
         s.until("a field", |s| has_keys(s, "#centre-words"));
@@ -205,10 +222,131 @@ fn out_of_an_answer_escape_goes_back_one_step_at_a_time() {
     }
 }
 
+/// The words of an answer that one began, with the caret in them.
+fn writes_an_answer(s: &mut Screen, side: bool, words: &str) -> DecisionId {
+    let id = asks_for_an_answer(s);
+    stands(s, side);
+    asks(s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
+    plain(s, Key::Char('a'));
+    s.until("a field", |s| has_keys(s, "#centre-words"));
+    s.types(words);
+    id
+}
+
+/// It was answered on the phone, or where it came from.
+fn answered_elsewhere(s: &mut Screen, id: DecisionId, state: Decided) {
+    let mut card = s.window.nova.desk.decision(id).unwrap().clone();
+    (card.state, card.rev) = (state, 11);
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 11, rows: vec![Row::Decision(card)], anew: false }));
+    s.run(400.0);
+}
+
+/// Closed in the middle of an answer the caret is in the box where it was, as it is with a letter that is only read.
+#[test]
+fn closed_in_the_middle_of_an_answer_the_caret_is_where_it_was() {
+    for (side, key) in [(false, true), (false, false), (true, true)] {
+        let (mut s, of) = session();
+        s.types("one two three");
+        let at = field(&s, of);
+        s.window.ui.select_input_range(at, 7, 7);
+        writes_an_answer(&mut s, side, "Tuesday");
+        if key {
+            asks(&mut s)
+        } else {
+            s.press("#inbox-shut")
+        }
+        s.run(400.0);
+        assert_eq!(places(&s), (0, 0), "side {side}, key {key}");
+        assert_eq!(s.window.ui.focused(), Some(field(&s, of)), "side {side}, key {key}");
+        s.types("!");
+        assert_eq!(s.typed(&format!("[id=\"{}\"]", box_id(of))), "one two! three", "side {side}, key {key}");
+    }
+}
+
+/// While one writes an answer the letter is answered elsewhere: the field stays with the words and the caret, one line says
+/// so, and nothing lands in the box of the session. There is nothing left to send, and what is offered closes it.
+#[test]
+fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
+    for (side, state) in [
+        (false, Decided::Chosen { choice: 0, at: 1 }),
+        (true, Decided::Chosen { choice: 0, at: 1 }),
+        (false, Decided::Passed { at: 1 }),
+    ] {
+        let (mut s, of) = session();
+        let id = writes_an_answer(&mut s, side, "Tuesday");
+        s.run(300.0);
+        let words = s.rect(s.one(".small #centre-words"));
+        answered_elsewhere(&mut s, id, state.clone());
+        s.types(" is good");
+        let talk = format!("[id=\"{}\"]", box_id(of));
+        assert_eq!(s.typed(&talk), "", "side {side}, {state:?}");
+        assert_eq!(s.typed(".small #centre-words"), "Tuesday is good", "side {side}, {state:?}");
+        assert_eq!(s.rect(s.one(".small #centre-words")), words, "nor does the letter over them go");
+        assert_eq!(s.says(".small .need-over"), ELSEWHERE);
+        assert!(s.all(".small [data-does=\"send\"]").is_empty(), "no button that does nothing");
+        let (over, open) = (s.rect(s.one(".small [data-does=\"leave\"]")), s.rect(s.one(".small .mail-open")));
+        assert!(over[1] + over[3] <= open[1] + open[3] + 0.5, "side {side}: {over:?} in {open:?}");
+        s.shot(&format!("answered-elsewhere-{}", if side { "side" } else { "over" }));
+        s.key(Key::Enter, Modifiers { primary: true, ..Modifiers::default() });
+        s.run(300.0);
+        assert_eq!((&*s.typed(".small #centre-words"), &*s.typed(&talk)), ("Tuesday is good", ""));
+        stands(&mut s, !side);
+        s.run(600.0);
+        let there = (places(&s), s.typed(".small #centre-words"), s.says(".small .need-over"));
+        assert_eq!(
+            there,
+            (at(side), "Tuesday is good".into(), ELSEWHERE.into()),
+            "while one writes nothing jumps over"
+        );
+        plain(&mut s, Key::Escape);
+        s.run(300.0);
+        assert!(s.all("#centre-words").is_empty(), "side {side}: it is over");
+        assert_eq!(s.all(".small .mail-one").len(), 4, "and its line went");
+        assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
+    }
+}
+
+/// The same with a letter of a mailbox, which stands there as a talk and goes from the lines when it is answered.
+#[test]
+fn words_to_a_letter_of_a_mailbox_that_is_answered_elsewhere_stay_where_they_are() {
+    let post = tempfile::tempdir().unwrap();
+    let (mut s, of) = session_of(|_| {});
+    let letter = serde_json::json!([
+        {"id": "2", "from": "The printer <p@example.com>", "subject": "Paper", "text": "Is 300 g right?"},
+    ]);
+    std::fs::write(post.path().join("mail.json"), letter.to_string()).unwrap();
+    let server = crate::tests::server("post", post.path(), true);
+    s.window.nova.act(|d| d.add_server(&server, true));
+    s.until("the letter", |s| s.window.nova.desk.came_in().len() == 1);
+    let id = s.window.nova.desk.came_in()[0].id;
+    asks(&mut s);
+    // It asks for nothing, so it is only among everything.
+    s.window.nova.act(|d| d.look_for(|it| it.worth = false));
+    s.until("its line", |s| s.all(".small .mail-one").len() == 1 && s.window.nova.desk.letters_as_talks() == [id]);
+    s.press(".small .mail-title");
+    s.until("the letter", |s| s.says(".small .mail-open").contains("300 g"));
+    s.press(".small .mail-open [data-does=\"reply\"]");
+    s.until("a field", |s| has_keys(s, "#centre-words"));
+    s.types("Yes");
+    // Not by its row here, as from the phone.
+    s.window.nova.act(|d| d.decide(id, 0));
+    s.until("its talk is done", |s| s.window.nova.desk.came().many() == 0);
+    s.run(600.0);
+    s.types(", it is");
+    assert_eq!(s.typed(&format!("[id=\"{}\"]", box_id(of))), "");
+    assert_eq!((&*s.typed(".small #centre-words"), &*s.says(".small .need-over")), ("Yes, it is", ELSEWHERE));
+    plain(&mut s, Key::Escape);
+    s.run(300.0);
+    assert!(s.all("#centre-words, .small .mail-open").is_empty() && places(&s) != (0, 0), "back at the lines");
+    assert!(has_keys(&s, ".small"));
+}
+
 /// With the keys in the box Escape closes it too, before it is for the agent.
 #[test]
 fn escape_in_the_box_closes_what_is_open_over_it() {
     let (mut s, of) = session();
+    stands(&mut s, false);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     s.press_with(field(&s, of), PointerButton::Primary);
@@ -219,10 +357,10 @@ fn escape_in_the_box_closes_what_is_open_over_it() {
     assert_eq!(places(&s), (0, 0));
 }
 
-/// Beside the talk and back: the same letter, as far down in it, and the words of an answer with the caret in them.
+/// Beside the talk and back: the same letter, as far down in it, and the words of an answer with the place of the caret in them.
 #[test]
 fn the_other_place_keeps_the_letter_how_far_one_was_and_the_words_begun() {
-    let (mut s, _) = session();
+    let (mut s, of) = session();
     let id = asks_for_an_answer(&mut s);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
@@ -238,13 +376,13 @@ fn the_other_place_keeps_the_letter_how_far_one_was_and_the_words_begun() {
     let down = |s: &Screen| s.window.ui.node(s.one(".small .mail-open")).scroll.y;
     let (caret, was) = ("Tuesday is".len(), down(&s));
     assert!(was > 40.0, "one had to scroll to the field: {was}");
-    for place in [(0, 1), (1, 0), (0, 1)] {
-        s.press("#inbox-place");
-        s.run(600.0);
-        assert_eq!(places(&s), place);
+    // Nothing jumps while one writes there.
+    s.press_with(field(&s, of), PointerButton::Primary);
+    for side in [false, true, false] {
+        stands(&mut s, side);
+        assert_eq!(places(&s), at(side));
         assert_eq!(s.typed(".small #centre-words"), "Tuesday is good");
         let words = s.one(".small #centre-words");
-        assert_eq!(s.window.ui.focused(), Some(words));
         assert_eq!(s.window.ui.node(words).input().caret(), caret);
         assert!(down(&s) > 0.0, "it does not begin at its top again: {}", down(&s));
     }
@@ -254,6 +392,7 @@ fn the_other_place_keeps_the_letter_how_far_one_was_and_the_words_begun() {
 #[test]
 fn the_place_in_a_letter_that_one_reads_goes_along() {
     let (mut s, _) = session();
+    stands(&mut s, false);
     let id = asks_for_an_answer(&mut s);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
@@ -263,27 +402,31 @@ fn the_place_in_a_letter_that_one_reads_goes_along() {
     let open = s.one(".small .mail-open");
     s.window.ui.set_scroll(open, 0.0, 120.0);
     s.run(100.0);
-    s.press("#inbox-place");
-    s.run(600.0);
-    assert_eq!(places(&s), (0, 1));
-    assert_eq!(s.window.ui.node(s.one(".small .mail-open")).scroll.y, 120.0);
+    // From the edge over it to its first line.
+    let down = |s: &mut Screen| {
+        let [from, open] = [".small .need-from", ".small .mail-open"].map(|it| {
+            let it = s.one(it);
+            s.rect(it)[1]
+        });
+        open - from
+    };
+    let was = down(&mut s);
+    assert!(was > 40.0, "{was}");
+    stands(&mut s, true);
+    assert_eq!((places(&s), down(&mut s)), ((0, 1), was));
     assert!(has_keys(&s, ".small"));
 }
 
-/// Its sign says what it does in each place, and who keeps it at the side finds it there the next time, also after a restart.
+/// The key opens it at the side, where one reads with the talk before the eyes, and nothing has to be chosen for that. After a
+/// restart nothing of it opens by itself.
 #[test]
-fn the_choice_is_still_there_after_a_restart() {
+fn the_key_opens_it_at_the_side_where_there_is_room() {
     let (mut s, of) = session();
     asks(&mut s);
-    let sign = |s: &Screen| {
-        s.window.ui.attr(s.one("#inbox-place"), "aria-label").and_then(|it| it.text()).map(|it| it.into_owned())
-    };
-    assert_eq!(sign(&s).as_deref(), Some("Keep at the side"));
-    s.press("#inbox-place");
-    s.run(500.0);
-    assert_eq!((places(&s), sign(&s).as_deref()), ((0, 1), Some("Back over the box")));
+    assert_eq!(places(&s), (0, 1));
+    assert!(s.all("#inbox-place").is_empty(), "there is one place for each room, and nothing to choose");
     // Its tab stands in the side like that of the changes, and has the keys.
-    assert_eq!(s.all(".pane.on .inbox.small").len(), 1);
+    assert_eq!((s.all(".pane.on .inbox.small").len(), has_keys(&s, ".small")), (1, true));
     asks(&mut s);
     assert_eq!(places(&s), (0, 0));
     s.run(1_000.0);
@@ -294,22 +437,117 @@ fn the_choice_is_still_there_after_a_restart() {
     s.run(400.0);
     asks(&mut s);
     assert_eq!(places(&s), (0, 1));
-    s.press("#inbox-place");
-    s.run(500.0);
-    assert_eq!(places(&s), (1, 0));
 }
 
-/// Where the side does not fit it is over the box, and the choice waits for the room.
+/// The list stays in sight while one reads, and the arrows go from letter to letter.
+#[test]
+fn at_the_side_one_goes_letter_by_letter_with_the_list_in_sight() {
+    let (mut s, _) = session();
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    let names = s.each(".small .mail-title");
+    plain(&mut s, Key::Enter);
+    s.until("a letter", |s| !s.all(".small .mail-head").is_empty());
+    for (n, key) in [(0, None), (1, Some(Key::Down)), (2, Some(Key::Down)), (1, Some(Key::Up))] {
+        if let Some(key) = key {
+            plain(&mut s, key);
+        }
+        s.run(300.0);
+        assert_eq!(s.says(".small .mail-head"), names[n]);
+        let [list, open, line] =
+            [".small .mail-list", ".small .mail-open", ".small .mail-row.here"].map(|it| s.rect(s.one(it)));
+        assert!(list[3] > 180.0 && open[3] > list[3], "{n}: the list {list:?} and the letter {open:?}");
+        assert!(list[1] + list[3] <= open[1] + 1.0, "{n}: neither lies over the other: {list:?} {open:?}");
+        let when = s.rect(s.one(".small .mail-row.here .mail-since"));
+        assert!(list[0] + list[2] - when[0] - when[2] < 40.0, "{n}: the time ends at the edge: {when:?} {list:?}");
+        assert!(line[1] >= list[1] - 0.5 && line[1] + line[3] <= list[1] + list[3] + 0.5, "{n}: {line:?} in {list:?}");
+    }
+    // With the room for it they stand beside each other.
+    sized(&mut s, 1440.0);
+    alone(&mut s);
+    let [list, open] = [".small .mail-list", ".small .mail-open"].map(|it| s.rect(s.one(it)));
+    assert!(list[0] + list[2] <= open[0] + 1.0 && (list[1] - open[1]).abs() < 60.0, "{list:?} {open:?}");
+    plain(&mut s, Key::Escape);
+    s.run(400.0);
+    assert!(s.all(".small .mail-open").is_empty() && places(&s) == (0, 1));
+}
+
+/// One looks for something there too: the arrows go from one that was found to the next with the caret in the field, and at the
+/// side each shows itself. Escape leads out of the field to all lines.
+#[test]
+fn one_looks_for_letters_beside_the_session_and_goes_through_them() {
+    for side in [false, true] {
+        let (mut s, _) = session();
+        stands(&mut s, side);
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+        plain(&mut s, Key::Char('/'));
+        let caret = |s: &Screen| s.window.ui.focused() == Some(s.one(".small #find-came"));
+        assert!(caret(&s), "side {side}");
+        s.types("pl");
+        s.until("one is left", |s| s.all(".small .mail-one").len() < 4);
+        let names = s.each(".small .mail-title");
+        plain(&mut s, Key::Down);
+        s.run(300.0);
+        assert!(caret(&s), "one writes on");
+        if side {
+            assert_eq!(s.says(".small .mail-head"), names[0]);
+        } else {
+            assert!(s.all(".small .mail-open").is_empty(), "there it would lie over the list");
+        }
+        s.types("ums");
+        s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
+        plain(&mut s, Key::Escape);
+        s.until("all of them", |s| s.all(".small .mail-one").len() == 4);
+        assert!(s.all(".small #find-came").is_empty() && has_keys(&s, ".small"), "side {side}");
+        assert_ne!(places(&s), (0, 0));
+    }
+}
+
+/// What one looks for is no answer that one writes: with the width it goes to the place that fits, as all of the Inbox, with
+/// its word, its caret and what was found.
+#[test]
+fn while_one_looks_for_letters_the_width_says_where_the_inbox_is_too() {
+    let (mut s, _) = session();
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    plain(&mut s, Key::Char('/'));
+    s.types("p");
+    s.until("those that fit", |s| s.all(".small .mail-one").len() < 4);
+    let caret = |s: &Screen| s.window.ui.focused() == Some(s.one(".small #find-came"));
+    for (wide, is) in [(900.0, (1, 0)), (1440.0, (0, 1)), (900.0, (1, 0))] {
+        sized(&mut s, wide);
+        assert_eq!((places(&s), s.typed(".small #find-came")), (is, "p".into()), "at {wide}");
+        assert!(caret(&s), "at {wide}");
+    }
+    // A letter that one reads there goes on with the line, or the one would not be the other.
+    plain(&mut s, Key::Down);
+    sized(&mut s, 1440.0);
+    plain(&mut s, Key::Down);
+    let read = s.says(".small .mail-head");
+    sized(&mut s, 900.0);
+    plain(&mut s, Key::Down);
+    s.run(300.0);
+    assert!(
+        !read.is_empty() && !s.says(".small .mail-head").is_empty() && s.says(".small .mail-head") != read,
+        "{read}"
+    );
+    s.types("lums");
+    s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
+    // Asked for there it is there too.
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Char('/'));
+    assert!(caret(&s) && places(&s) == (1, 0));
+}
+
+/// Where the side does not fit it is over the box, and at the side again with the room.
 #[test]
 fn with_too_little_room_it_is_over_the_box_and_at_the_side_again_with_more() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.press("#inbox-place");
-    s.run(500.0);
     assert_eq!(places(&s), (0, 1));
     sized(&mut s, 900.0);
     assert_eq!(places(&s), (1, 0), "at 900");
-    assert!(s.all("#inbox-place").is_empty(), "no sign that could do nothing");
     assert!(s.rect(s.one(".left"))[2] > 100.0, "the list is open");
     sized(&mut s, 1440.0);
     assert_eq!(places(&s), (0, 1), "at 1440");
@@ -331,7 +569,6 @@ fn while_one_writes_in_it_a_narrower_window_does_not_move_it() {
     let (mut s, _) = session();
     let id = asks_for_an_answer(&mut s);
     asks(&mut s);
-    s.press("#inbox-place");
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
     s.press_with(s.one(&format!("[id=\"mail-need-{id}\"]")), PointerButton::Primary);
     s.until("the letter", |s| !s.all(".small .mail-open").is_empty());
@@ -357,10 +594,10 @@ fn one_listens_and_hears_one_inbox() {
         let all = s.all(".panes [aria-label=\"Inbox\"]:not([role=\"tab\"])");
         all.into_iter().filter(|it| s.window.ui.closest(*it, ".bye").is_none()).count()
     };
+    stands(&mut s, false);
     asks(&mut s);
     assert_eq!((places(&s), heard(&s)), ((1, 0), 1));
-    s.press("#inbox-place");
-    s.run(500.0);
+    stands(&mut s, true);
     assert_eq!((places(&s), heard(&s)), ((0, 1), 1));
     // In another session it is that one Inbox, too.
     s.press("#new-tab");
@@ -384,11 +621,8 @@ fn one_listens_and_hears_one_inbox() {
 fn a_letter_is_given_to_the_session_beside_it() {
     for side in [false, true] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         let sessions = s.window.nova.desk.tabs().len();
         let about = s.says(".small .mail-row.here .mail-title");
@@ -415,11 +649,8 @@ fn a_letter_is_given_to_the_session_beside_it() {
 fn a_letter_that_is_pulled_into_the_box_has_the_caret_beside_it() {
     for side in [false, true] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         s.run(200.0);
         let (line, paper) = (s.all(".small .mail-one .mail-who")[1], s.one(&format!("[id=\"paper-{of}\"]")));
@@ -431,13 +662,21 @@ fn a_letter_that_is_pulled_into_the_box_has_the_caret_beside_it() {
     }
 }
 
+/// From its four lines into the box. Something new waits from then on, but not before all of the mail was looked at, and a
+/// slow computer needs a moment for that.
+fn goes_to_the_box(s: &mut Screen, of: ThingId) {
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    s.press_with(field(s, of), PointerButton::Primary);
+    s.until("all of it was looked at", |s| s.window.nova.desk.is_all_looked());
+    s.run(100.0);
+}
+
 /// While one writes no line comes in, and one word at the head says how many wait.
 #[test]
 fn while_one_writes_nothing_moves_and_its_head_says_what_is_new() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-    s.press_with(field(&s, of), PointerButton::Primary);
+    goes_to_the_box(&mut s, of);
     s.types("I am");
     s.run(100.0);
     let before = s.each(".small .mail-title");
@@ -453,14 +692,46 @@ fn while_one_writes_nothing_moves_and_its_head_says_what_is_new() {
     assert_eq!(s.all(".small .mail-one").len(), 5);
 }
 
+/// "Clear all" is for what one sees, and not for what waits behind "1 new".
+#[test]
+fn clear_all_leaves_what_is_only_said_to_be_new() {
+    let mut folder = None;
+    let (mut s, of) = session_of(|data| {
+        letters(data, &FOUR);
+        folder = Some(data.join("brain.db"));
+    });
+    asks(&mut s);
+    goes_to_the_box(&mut s, of);
+    s.types("I am");
+    s.run(400.0);
+    let now = crate::nova::now();
+    let one = nova_brain::Came {
+        ext: "new".into(),
+        talk: "new".into(),
+        title: "Plums".into(),
+        handle: "bo@example.com".into(),
+        name: "Bo".into(),
+        at: now,
+        text: "It was so.".into(),
+        important: Some(true),
+        ..Default::default()
+    };
+    nova_brain::Brain::open(&folder.unwrap()).unwrap().put("ada", &[one], None, now).unwrap();
+    s.window.nova.act(|d| d.look_at_came());
+    s.until("one is new", |s| s.each("#came-new") == ["1 new"]);
+    s.press(".small #clear-all");
+    // The press takes the caret out of the box, so it comes in by itself.
+    s.until("what one saw is cleared", |s| s.each(".small .mail-title") == ["Plums"]);
+    s.run(1_000.0);
+    assert_eq!(s.each(".small .mail-title"), ["Plums"]);
+}
+
 /// What waited while one wrote is there in the whole Inbox.
 #[test]
 fn the_whole_inbox_holds_nothing_back() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
-    s.press_with(field(&s, of), PointerButton::Primary);
-    s.run(100.0);
+    goes_to_the_box(&mut s, of);
     asks_for_an_answer(&mut s);
     s.until("one is new", |s| s.each("#came-new") == ["1 new"]);
     s.press("#inbox-whole");
@@ -471,6 +742,7 @@ fn the_whole_inbox_holds_nothing_back() {
 #[test]
 fn a_question_of_the_agent_stands_under_it_and_is_answered_after() {
     let (mut s, of) = session();
+    stands(&mut s, false);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     s.press_with(field(&s, of), PointerButton::Primary);
@@ -515,11 +787,8 @@ fn the_whole_inbox_is_one_press_away_with_the_same_letter() {
 fn escape_closes_it_also_right_after_a_letter_was_cleared() {
     for side in [false, true] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         plain(&mut s, Key::Char('e'));
         s.until("one is cleared", |s| s.all(".small .mail-one").len() == 3);
@@ -539,11 +808,8 @@ fn escape_closes_it_also_right_after_a_letter_was_cleared() {
 fn the_menu_of_a_line_and_of_a_letter_stays_open_until_one_chose() {
     for (side, reads) in [(false, false), (false, true), (true, false), (true, true)] {
         let (mut s, _) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         let mut dots = ".small .mail-row.here [data-does=\"more\"]";
         if reads {
@@ -581,11 +847,8 @@ fn the_right_button_opens_the_menu_of_a_line_in_both_places() {
     let mut closed = vec![];
     for (side, writes) in [(false, false), (false, true), (true, false), (true, true)] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         if writes {
             s.press_with(field(&s, of), PointerButton::Primary);
@@ -614,21 +877,22 @@ fn found_by_its_name_it_has_the_keys_too() {
     assert!(has_keys(&s, ".small"));
 }
 
-/// Own words to a question of an agent go along as those to a letter do, with the caret in them, and are sent from there.
+/// Own words to a question of an agent go along as those to a letter do, and are sent from there.
 #[test]
 fn own_words_to_a_question_go_along_to_the_other_place() {
-    let (mut s, one, _) = asked_by_another();
+    let (mut s, one, other) = asked_by_another();
     asks(&mut s);
     begins(&mut s, one);
-    for place in [(0, 1), (1, 0), (0, 1)] {
-        s.press("#inbox-place");
-        s.run(600.0);
-        assert_eq!((places(&s), s.typed(".small #own-words")), (place, "Neither of them"));
-        assert_eq!(s.window.ui.focused(), Some(s.one(".small #own-words")), "one goes on in them");
+    s.press_with(field(&s, other), PointerButton::Primary);
+    for side in [false, true, false] {
+        stands(&mut s, side);
+        assert_eq!((places(&s), s.typed(".small #own-words")), (at(side), "Neither of them"));
     }
+    let words = s.one(".small #own-words");
+    s.window.ui.focus(words);
     s.types(" one");
     plain(&mut s, Key::Enter);
-    s.until("the agent heard them", |s| s.log().contains("Neither one of them"));
+    s.until("the agent heard them", |s| s.log().contains("Neither of them one"));
 }
 
 /// Words that one began stand there again, wherever one was meanwhile.
@@ -656,10 +920,8 @@ fn own_words_are_there_again_after_all_that_takes_their_field_away() {
     let mut lost = vec![];
     for (way, side, goes) in ways {
         let (mut s, one, other) = asked_by_another();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-        }
         begins(&mut s, one);
         s.press_with(field(&s, other), PointerButton::Primary);
         goes(&mut s, [one, other]);
@@ -681,7 +943,7 @@ fn goes_and_comes(s: &mut Screen, both: [ThingId; 2]) {
 /// What one asks Nova about a letter goes along, too, and Escape leads from there to the letter, not out of all of it.
 #[test]
 fn what_one_asks_nova_goes_along_and_escape_leads_back_to_the_letter() {
-    let (mut s, _) = session_of(|data| {
+    let (mut s, of) = session_of(|data| {
         letters(data, &FOUR);
         Brain::open(&data.join("brain.db")).unwrap().lets_agents("ada", true).unwrap();
     });
@@ -692,10 +954,12 @@ fn what_one_asks_nova_goes_along_and_escape_leads_back_to_the_letter() {
     s.until("where one asks", |s| !s.all(".small #ask-came").is_empty());
     s.press(".small #ask-came");
     s.types("What does");
-    s.press("#inbox-place");
-    s.run(600.0);
-    assert_eq!((places(&s), s.typed(".small #ask-came")), ((0, 1), "What does"));
-    assert_eq!(s.window.ui.focused(), Some(s.one(".small #ask-came")));
+    s.press_with(field(&s, of), PointerButton::Primary);
+    for side in [false, true] {
+        stands(&mut s, side);
+        assert_eq!((places(&s), s.typed(".small #ask-came")), (at(side), "What does"));
+    }
+    s.press(".small #ask-came");
     plain(&mut s, Key::Escape);
     s.run(300.0);
     assert_eq!((places(&s), s.all(".small .mail-open").len()), ((0, 1), 1), "the letter is open still");
@@ -703,10 +967,122 @@ fn what_one_asks_nova_goes_along_and_escape_leads_back_to_the_letter() {
     assert_eq!(s.typed(".small #ask-came"), "What does");
 }
 
+/// The whole Inbox: the list stays in sight, and one goes from letter to letter in it.
+fn reads(s: &mut Screen, line: &str) {
+    s.press_with(s.one(line), PointerButton::Primary);
+    s.run(400.0);
+}
+
+/// One began to ask about a letter, looked at another one and came back: the words are in the field, and typing goes on
+/// behind them. They were kept, but the field stood empty, and the next letter wrote over them.
+#[test]
+fn what_one_asks_about_a_letter_is_there_again_after_another_letter() {
+    let mut s = Screen::with(|data| {
+        letters(data, &FOUR);
+        Brain::open(&data.join("brain.db")).unwrap().lets_agents("ada", true).unwrap();
+    });
+    sized(&mut s, 1440.0);
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("its lines", |s| s.all(".mail-list .mail-one").len() == 4);
+    let line = |s: &Screen, who: &str| {
+        let all = s.all(".mail-list .mail-one").into_iter();
+        let id = all.map(|it| (it, s.window.ui.text_content(it))).find(|it| it.1.contains(who)).unwrap().0;
+        format!("[id=\"{}\"]", s.window.ui.attr(id, "id").and_then(|it| it.text()).unwrap())
+    };
+    let (one, two) = (line(&s, "Ada"), line(&s, "Bo"));
+    reads(&mut s, &one);
+    s.press("#ask-came");
+    s.types("What does");
+    reads(&mut s, &two);
+    assert_eq!(s.typed("#ask-came"), "", "nothing of it stands under another letter");
+    s.press("#ask-came");
+    s.types("Which plums");
+    reads(&mut s, &one);
+    assert_eq!(s.typed("#ask-came"), "What does");
+    s.press("#ask-came");
+    s.key(Key::End, Modifiers::default());
+    s.types(" she want");
+    reads(&mut s, &two);
+    assert_eq!(s.typed("#ask-came"), "Which plums");
+    reads(&mut s, &one);
+    assert_eq!(s.typed("#ask-came"), "What does she want");
+}
+
+/// The same of own words to the questions of two agents.
+#[test]
+fn own_words_to_a_question_are_there_again_after_another_question() {
+    let mut s = Screen::new();
+    sized(&mut s, 1440.0);
+    let asks = |s: &mut Screen, what: &str| {
+        s.say(what);
+        s.until("a question", |s| !s.all(".question").is_empty());
+        let it = s.window.nova.here().unwrap();
+        s.press("#new-tab");
+        format!("[id=\"mail-need-{it}\"]")
+    };
+    let (one, two) = (asks(&mut s, "free Left, Right"), asks(&mut s, "free Up, Down"));
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("both", |s| s.all(".mail-list .mail-one").len() == 2);
+    for (line, words) in [(&one, "Neither"), (&two, "Sideways")] {
+        reads(&mut s, line);
+        assert_eq!(s.typed("#own-words"), "");
+        s.press("#own-words");
+        s.types(words);
+    }
+    for (line, words) in [(&one, "Neither"), (&two, "Sideways")] {
+        reads(&mut s, line);
+        assert_eq!(s.typed("#own-words"), words);
+    }
+}
+
+/// An answer that opens while one writes another one has its own words, and the first one keeps those that one typed.
+#[test]
+fn an_answer_that_opens_beside_another_one_has_its_own_words() {
+    let (mut s, _) = session();
+    let one = asks_for_an_answer(&mut s);
+    let two = asks_for_an_answer(&mut s);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.run(400.0);
+    let writes = |s: &mut Screen, id: DecisionId| {
+        let is = super::table::Is::Asks(nova_desk::through::At::Need(nova_desk::Need::Decision(id)));
+        super::beside::answers(&mut s.window.nova, is);
+        s.run(400.0);
+        s.until("a field", |s| s.all("#centre-words").len() == 1);
+    };
+    for (id, had, words) in [(one, "", "Tuesday"), (two, "", "Monday"), (one, "Tuesday", ""), (two, "Monday", "")] {
+        writes(&mut s, id);
+        assert_eq!(s.typed("#centre-words"), had);
+        s.press("#centre-words");
+        s.types(words);
+    }
+}
+
+/// An agent asked two things at once. One began own words to the first, and then pressed one of its answers: the other
+/// question is there to be read. The pane said that it was answered elsewhere, and had the other one only behind "Close".
+#[test]
+fn after_an_answer_the_next_question_stands_there_also_when_one_had_begun_own_words() {
+    for side in [false, true] {
+        let (mut s, one, _) = asked("also How many? Three, Four\nfree From when on? May, June");
+        s.until("both", |s| s.window.nova.desk.questions(one).len() == 2);
+        stands(&mut s, side);
+        asks(&mut s);
+        begins(&mut s, one);
+        s.press(".small .need-answers [data-does=\"choice-0\"]");
+        // It is there once the engine has the answer to the first.
+        s.until("the next", |s| s.each(".small .mail-whole").iter().any(|it| it.contains("From when on?")));
+        s.run(1000.0);
+        assert!(s.all(".small .need-over").is_empty(), "side {side}, it was answered here: {}", s.says(".small"));
+        assert_eq!(s.typed(".small #own-words"), "", "side {side}");
+        assert!(s.says(".small .mail-whole").contains("From when on?"), "side {side}: {}", s.says(".small"));
+        s.shot(&format!("next-question-{side}"));
+    }
+}
+
 /// The caret and what is marked are counted in letters. In most languages some of them are more than one byte.
 #[test]
 fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {
-    let (mut s, _) = session();
+    let (mut s, of) = session();
     asks_for_an_answer(&mut s);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
@@ -715,10 +1091,13 @@ fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {
     s.types("Für Вторник passt es");
     let words = s.one("#centre-words");
     s.window.ui.select_input_range(words, 4, 11);
-    s.press("#inbox-place");
-    s.run(600.0);
+    let talk = field(&s, of);
+    s.window.ui.focus(talk);
+    stands(&mut s, false);
+    let words = s.one("#centre-words");
+    s.window.ui.focus(words);
     s.types("Dienstag");
-    assert_eq!((places(&s), s.typed("#centre-words")), ((0, 1), "Für Dienstag passt es"));
+    assert_eq!((places(&s), s.typed("#centre-words")), ((1, 0), "Für Dienstag passt es"));
 }
 
 /// It has no sign for what one looked for in the whole Inbox, nor for its other parts. Who comes back from there finds its
@@ -727,11 +1106,8 @@ fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {
 fn back_from_the_whole_inbox_its_own_lines_stand_beside_the_session() {
     for (side, part) in [(false, "#came-memory"), (true, "#came-library"), (false, "#find-came")] {
         let (mut s, of) = session();
+        stands(&mut s, side);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-            s.run(400.0);
-        }
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         s.key(Key::Char('0'), Modifiers { primary: true, ..Modifiers::default() });
         s.run(400.0);
@@ -750,6 +1126,7 @@ fn back_from_the_whole_inbox_its_own_lines_stand_beside_the_session() {
 #[test]
 fn letters_that_are_on_their_way_come_in_also_while_one_writes() {
     let (mut s, of) = session();
+    stands(&mut s, false);
     super::beside::come(&mut s.window.nova);
     s.window.nova.focus_box();
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
@@ -761,8 +1138,6 @@ fn letters_that_are_on_their_way_come_in_also_while_one_writes() {
 fn beside_several_sessions_it_takes_none_of_them_away() {
     let (mut s, _) = session();
     asks(&mut s);
-    s.press("#inbox-place");
-    s.run(400.0);
     asks(&mut s);
     let talks = |s: &Screen| s.all(".pane .dock-in").len();
     let mut gone = vec![];
@@ -796,7 +1171,6 @@ fn beside_nova_and_its_details_it_takes_nothing_away() {
     let mut s = Screen::with(|data| letters(data, &FOUR));
     sized(&mut s, 1800.0);
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.window.nova.act(|d| d.make_table(|it| it.at_side = true));
     s.press("#nova-tile");
     s.run(400.0);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
@@ -817,7 +1191,6 @@ fn beside_nova_and_its_details_it_takes_nothing_away() {
 fn it_fills_the_room_and_goes_back_to_its_place() {
     let (mut s, _) = session();
     asks(&mut s);
-    s.press("#inbox-place");
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     s.run(300.0);
     let wide = |s: &mut Screen| aside(s).first().map_or(0.0, |it| s.rect(*it)[2]);
@@ -840,7 +1213,6 @@ fn more_room_for_what_one_writes_does_not_send_it() {
     let (mut s, _) = session();
     asks_for_an_answer(&mut s);
     asks(&mut s);
-    s.press("#inbox-place");
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
     plain(&mut s, Key::Char('a'));
     s.until("a field", |s| has_keys(s, "#centre-words"));
@@ -852,7 +1224,6 @@ fn more_room_for_what_one_writes_does_not_send_it() {
 
     let (mut s, one, _) = asked_by_another();
     asks(&mut s);
-    s.press("#inbox-place");
     begins(&mut s, one);
     alone(&mut s);
     assert_eq!(s.all(".small #own-words").len(), 1, "a question that is answered has none either");
@@ -864,6 +1235,7 @@ fn more_room_for_what_one_writes_does_not_send_it() {
 #[test]
 fn after_a_key_of_the_window_one_writes_on_in_the_same_words() {
     let (mut s, of) = session();
+    stands(&mut s, false);
     asks_for_an_answer(&mut s);
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
@@ -886,7 +1258,6 @@ fn after_a_key_of_the_window_one_writes_on_in_the_same_words() {
 fn while_the_talk_fills_the_room_it_is_over_the_box() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.press("#inbox-place");
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     s.press_with(field(&s, of), PointerButton::Primary);
     alone(&mut s);
@@ -903,7 +1274,6 @@ fn while_the_talk_fills_the_room_it_is_over_the_box() {
 fn it_takes_the_front_from_no_other_session_when_the_room_changes() {
     let (mut s, of) = session();
     asks(&mut s);
-    s.press("#inbox-place");
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
     sized(&mut s, 1300.0);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
@@ -927,7 +1297,6 @@ fn it_shuts_nothing_that_lies_over_it_when_the_room_changes() {
     for key in [',', 'k'] {
         let (mut s, _) = session();
         asks(&mut s);
-        s.press("#inbox-place");
         s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
         s.key(Key::Char(key), Modifiers { primary: true, ..Modifiers::default() });
         s.run(300.0);
@@ -941,53 +1310,168 @@ fn it_shuts_nothing_that_lies_over_it_when_the_room_changes() {
     }
 }
 
+/// In the whole Inbox too: with the room the letter shows beside the list, and with less only the line moves.
+#[test]
+fn in_the_whole_inbox_the_arrows_go_through_what_was_found() {
+    for wide in [1440.0, 900.0] {
+        let (mut s, _) = session();
+        sized(&mut s, wide);
+        s.key(Key::Char('0'), Modifiers { primary: true, ..Modifiers::default() });
+        s.until("its lines", |s| s.all(".mail-one").len() == 4);
+        plain(&mut s, Key::Char('/'));
+        s.types("words");
+        s.run(600.0);
+        let names = s.each(".mail-title");
+        assert!(names.len() > 2, "{names:?}");
+        for n in 0..2 {
+            plain(&mut s, Key::Down);
+            s.run(300.0);
+            assert_eq!(s.window.ui.focused(), Some(s.one("#find-came")), "{wide}");
+            if wide > 1000.0 {
+                assert_eq!(s.says(".mail-head"), names[n]);
+                assert!(s.rect(s.one(".mail-list"))[2] > 200.0, "the list is in sight");
+            } else {
+                assert!(s.all(".mail-open").is_empty(), "it would lie over the list");
+            }
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: single pictures for a film.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_inbox_beside_a_session() {
+    film((1440.0, 900.0));
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_inbox_beside_a_session_at_480() {
+    film((480.0, 900.0));
+}
+
+fn film(size: (f32, f32)) {
+    let Some(mut film) = Film::new(&format!("27-inbox-beside-{}-", size.0), size, 2) else { return };
+    let mut s = Screen::with(|data| letters(data, &FOUR));
+    sized(&mut s, 1440.0);
+    let first = crate::table::tests::begins(&mut s, "Receipt one cent off");
+    crate::table::tests::begins(&mut s, "Berth in May");
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    let narrow = size.0 < 640.0;
+    film.begins(&mut s, "The Inbox beside a session");
+    let key = |s: &mut Screen, key: Key, primary: bool| s.key(key, Modifiers { primary, ..Modifiers::default() });
+    key(&mut s, Key::Char('i'), true);
+    film.runs(&mut s, 70);
+    if !narrow {
+        key(&mut s, Key::Enter, false);
+        film.runs(&mut s, 60);
+        for _ in 0..3 {
+            key(&mut s, Key::Down, false);
+            film.runs(&mut s, 45);
+        }
+        key(&mut s, Key::Escape, false);
+        film.runs(&mut s, 50);
+    }
+    let line = s.all(".small .mail-one .mail-who")[1];
+    film.takes(&mut s, line);
+    if narrow {
+        film.moves(&mut s, (5.0, 420.0), 80);
+        film.runs(&mut s, 100);
+    }
+    let to = s.middle(crate::table::tests::row_of(&s, first));
+    film.moves(&mut s, to, 90);
+    film.runs(&mut s, 44);
+    film.lets_go(&mut s, 90);
+    film.moves(&mut s, (size.0 * 0.5, size.1 * 0.6), 50);
+    film.runs(&mut s, 40);
+    assert_eq!(s.window.nova.desk.paper(first).files.len(), 1);
+}
+
 /// Both places in all four looks: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_inbox_beside_a_session() {
     let (mut s, of) = session();
     let id = asks_for_an_answer(&mut s);
-    let looks = ["night", "dusk", "black", "ultra"];
-    let sizes = [1440.0, 900.0];
-    let mut each = |s: &mut Screen, name: &str, look: &str, wide: f32| {
-        s.window.nova.act(|d| _ = d.set("frame", look));
-        s.still_at(&format!("beside-{name}-{look}-{wide}"), wide, 900.0);
+    let each = |s: &mut Screen, name: &str| {
+        for (wide, look) in [(1440.0, "night"), (1440.0, "dusk"), (1440.0, "ultra"), (1440.0, "black")]
+            .into_iter()
+            .chain([(2200.0, "black"), (900.0, "black"), (480.0, "black"), (480.0, "night")])
+        {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still_at(&format!("beside-{name}-{look}-{wide}"), wide, 900.0);
+        }
+        sized(s, 1440.0);
     };
-    for side in [false, true] {
-        let place = if side { "side" } else { "over" };
-        sized(&mut s, 1440.0);
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
+    each(&mut s, "list");
+    s.press_with(s.one(&format!("[id=\"mail-need-{id}\"]")), PointerButton::Primary);
+    s.run(500.0);
+    each(&mut s, "letter");
+    plain(&mut s, Key::Char('a'));
+    s.run(300.0);
+    s.types("Tuesday is good");
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    s.still_at("beside-answer-black-1440", 1440.0, 900.0);
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Char('/'));
+    s.types("p");
+    s.run(600.0);
+    plain(&mut s, Key::Down);
+    each(&mut s, "search");
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Char('g'));
+    s.window.nova.act(|d| d.go(View::Thing(of)));
+    s.still_at("beside-given-black-1440", 1440.0, 900.0);
+}
+
+/// The question of an agent is answered on the phone while one writes own words to it: they went with it, and what one typed
+/// next was for the session behind. When the agent had one more question, they stood under that one.
+#[test]
+fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
+    for (side, more) in [(false, false), (true, false), (false, true)] {
+        let (mut s, one, other) = asked(if more { "free Left, Right\nfree Up, Down" } else { "free Left, Right" });
+        stands(&mut s, false);
         asks(&mut s);
-        if side {
-            s.press("#inbox-place");
-        }
-        s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
-        for look in looks {
-            for wide in sizes {
-                each(&mut s, &format!("{place}-list"), look, wide);
-            }
-        }
-        sized(&mut s, 1440.0);
-        s.press_with(s.one(&format!("[id=\"mail-need-{id}\"]")), PointerButton::Primary);
-        s.run(500.0);
-        for look in looks {
-            for wide in sizes {
-                each(&mut s, &format!("{place}-letter"), look, wide);
-            }
-        }
-        sized(&mut s, 1440.0);
-        plain(&mut s, Key::Char('a'));
+        begins(&mut s, one);
+        stands(&mut s, side);
         s.run(300.0);
-        if !side {
-            s.types("Tuesday is good");
+        let was = s.rect(s.one(".small #own-words"));
+        let ask = s.window.nova.desk.questions(one)[0].id;
+        s.window.nova.act(|d| d.answer(one, ask, nova_model::Answer::Picked(vec![0])));
+        s.until("the agent heard it", |s| s.window.nova.desk.questions(one).iter().all(|it| it.id != ask));
+        if more {
+            s.until("its next one", |s| !s.window.nova.desk.questions(one).is_empty());
         }
-        each(&mut s, &format!("{place}-answer"), "night", 1440.0);
+        s.run(400.0);
+        s.types(" one");
+        let talk = format!("[id=\"{}\"]", box_id(other));
+        assert_eq!(s.typed(&talk), "", "side {side}");
+        assert_eq!(s.typed(".small #own-words"), "Neither one of them", "side {side}");
+        assert_eq!(s.rect(s.one(".small #own-words"))[0], was[0]);
+        assert_eq!(s.says(".small .need-over"), ELSEWHERE);
+        assert!(s.all(".small .need-acts").is_empty(), "no button that does nothing");
+        s.shot(&format!("question-answered-elsewhere-{side}-{more}"));
+        plain(&mut s, Key::Enter);
+        assert_eq!((&*s.typed(".small #own-words"), &*s.typed(&talk)), ("Neither one of them", ""));
+        stands(&mut s, !side);
+        s.run(600.0);
+        assert_eq!(
+            (s.typed(".small #own-words"), s.says(".small .need-over")),
+            ("Neither one of them".into(), ELSEWHERE.into())
+        );
         plain(&mut s, Key::Escape);
-        plain(&mut s, Key::Escape);
-        plain(&mut s, Key::Down);
-        plain(&mut s, Key::Char('g'));
-        each(&mut s, &format!("{place}-given"), "night", 1440.0);
-        s.window.nova.act(|d| d.go(View::Thing(of)));
-        s.run(100.0);
-        asks(&mut s);
+        s.run(300.0);
+        // It is over, and a field that stands there now is that of its next question.
+        let fields: Vec<_> =
+            s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
+        assert_eq!(
+            (fields, s.all(".small .need-over").len()),
+            (vec![String::new(); usize::from(more)], 0),
+            "side {side}"
+        );
+        assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
     }
 }

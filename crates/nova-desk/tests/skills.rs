@@ -238,6 +238,36 @@ fn a_changed_project_overtakes_a_skill_list_that_has_not_arrived_yet() {
     assert_eq!(d.skills(id), Some(Ok(std::slice::from_ref(&new))));
 }
 
+/// Nova has just begun, or the computer woke up, and the page is opened before the line to the other one stands. The page asks
+/// once, so what it wanted to know has to be asked when the line is there.
+#[test]
+fn skills_wanted_while_the_line_is_being_made_are_asked_for_once_it_stands() {
+    let mut d = Desk::open([], 1_750_000_000_000, [6; 16]);
+    let host = Host {
+        id: HostId::new(),
+        name: "one".into(),
+        system: "test".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let welcome =
+        || Down::Welcome { protocol: PROTOCOL, host: host.clone(), start: StartId::new(), nova: ThingId::new() };
+    d.link("one");
+    d.hear("one", welcome());
+    let project = d.make_project(0, "Work", None);
+    d.hear("one", Down::Bye { words: AWAY.into() });
+    d.link("one");
+    let asked = |d: &mut Desk| {
+        let is = |out: &Out| matches!(out, Out::Say { up: Up::Get { get: Get::Skills(it), .. }, .. } if *it == project);
+        d.take().iter().filter(|it| is(it)).count()
+    };
+    d.ask_skills(project);
+    assert_eq!(asked(&mut d), 0, "nobody hears it yet");
+    d.hear("one", welcome());
+    assert_eq!(asked(&mut d), 1);
+}
+
 #[test]
 fn one_preview_lets_me_add_several_skills_without_sending_a_pending_choice_twice() {
     let mut d = Desk::open([], 1_750_000_000_000, [5; 16]);
@@ -377,8 +407,8 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     assert_eq!(d.skills_gone(project), &ways.gone[..]);
 
     let gone = ways.gone.remove(0);
-    d.bring_skill(project, &gone);
-    d.bring_skill(project, &gone);
+    d.bring_skill(project, gone.id);
+    d.bring_skill(project, gone.id);
     let all = acted(&mut d);
     let [(road, act, Act::BringSkill { id: back, workspace })] = &all[..] else { panic!("not once: {all:?}") };
     assert_eq!((&**road, back, *workspace), ("two", id, project));
@@ -386,7 +416,7 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     d.hear("two", Down::Done { id: *act, outcome: Outcome::No(no) });
     assert_eq!(is(&d), [(*id, Is::Gone)], "it can be asked for again");
     d.take();
-    d.bring_skill(project, &gone);
+    d.bring_skill(project, gone.id);
     let act = acted(&mut d).remove(0).1;
     d.hear("two", Down::Done { id: act, outcome: Outcome::Ok });
     assert_eq!(is(&d), [(*id, Is::Coming)], "until the list has it");

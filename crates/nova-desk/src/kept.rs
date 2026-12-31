@@ -6,7 +6,7 @@ use crate::{
     command::{self, For, is_whole},
     deeds::{self, Now},
     story::{counted, failed},
-    words,
+    weighs, words,
 };
 use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
 use std::borrow::Cow;
@@ -55,8 +55,8 @@ pub(crate) struct Known {
     began: Ms,
     /// Only what began after that can put it right. Nothing: its program did not say how long it took.
     ended: Option<Ms>,
-    /// Its line while it is new.
-    pub now: Option<Now>,
+    /// Its line while it is new. Nothing after a rest: `deeds::step` works it out again.
+    pub now: Option<Box<Now>>,
     /// "2 failed" or "14 passed", of one that is over.
     pub figure: Option<String>,
 }
@@ -140,7 +140,7 @@ impl Known {
             says: chat::says(item).map(hash),
             aim,
             went,
-            now: deeds::now(item, read.what),
+            now: deeds::now(item, read.what).map(Box::new),
         }
     }
 }
@@ -189,6 +189,18 @@ impl Kept {
     pub(crate) fn lets_go(&mut self, gone: &HashSet<ItemId>) {
         self.0.retain(|id, _| !gone.contains(id));
         self.0.shrink_to_fit();
+    }
+
+    /// Nobody looks at the talk, and the turns of these steps were put away: no row shows the lines that they had.
+    pub(crate) fn rests<'a>(&mut self, away: impl Iterator<Item = &'a Item>) {
+        for item in away {
+            self.0.entry(item.id).and_modify(|it| it.now = None);
+        }
+        self.0.shrink_to_fit();
+    }
+
+    pub(crate) fn weighs(&self) -> usize {
+        weighs::room::<(ItemId, Known)>(self.0.capacity()) + self.0.values().map(weighs::shown).sum::<usize>()
     }
 
     pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {
