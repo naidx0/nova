@@ -20,6 +20,11 @@ const HIGH: u32 = 1000;
 fn evening() -> crate::files::Seen {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("evening.png");
+    evening_in(&path);
+    crate::files::Seen::read(&path, WIDE).unwrap()
+}
+
+fn evening_in(path: &std::path::Path) {
     let mix = |a: [f32; 3], b: [f32; 3], part: f32| [0, 1, 2].map(|n| a[n] + (b[n] - a[n]) * part.clamp(0.0, 1.0));
     let dot = |x: f32, y: f32| {
         let mut ink = mix([36.0, 84.0, 214.0], [255.0, 138.0, 76.0], y * 1.7);
@@ -34,8 +39,7 @@ fn evening() -> crate::files::Seen {
     };
     let dots: Vec<_> =
         (0..WIDE * HIGH).map(|n| dot((n % WIDE) as f32 / WIDE as f32, (n / WIDE) as f32 / HIGH as f32)).collect();
-    stencil_image::write_png(&path, WIDE, HIGH, &dots).unwrap();
-    crate::files::Seen::read(&path, WIDE).unwrap()
+    stencil_image::write_png(path, WIDE, HIGH, &dots).unwrap();
 }
 
 /// The three kinds: small pills, what one writes in and what opens, and where one reads for minutes.
@@ -935,46 +939,65 @@ fn film_of_the_foot_of_the_talk() {
     }
 }
 
-/// The box over words, over code, over a picture and over a white page (decided 53), in the two looks that the owner looks at:
-/// `NOVA_PICTURES=<folder>`. Over a command that runs it is in `film_of_a_long_command_behind_the_box`.
+/// The same talk with words behind the box, and with a picture, a white page and code behind it, as an agent shows them (decided 53),
+/// in the two looks that the owner looks at: `NOVA_PICTURES=<folder>`. `NOVA_PAGE` is a picture of a white page. Over a command
+/// that runs it is in `film_of_a_long_command_behind_the_box`.
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_box_one_sees_through() {
-    let picture = evening();
-    let words = "The till takes the order once now, and a second press while it is on its way does nothing. Whoever presses twice gets the **first receipt** again, and nobody pays for it a second time.\\n\\n## The receipt was one cent off\\n\\n";
+    let part = "The till takes the order once now, and a second press while it is on its way does nothing. Whoever presses twice gets the **first receipt** again, and nobody pays for it a second time.\\n\\n## The receipt was one cent off\\n\\n";
     for (look, key) in [("night", "night"), ("ultra-black", "black")] {
-        for over in ["words", "code", "picture", "white"] {
+        for (over, shows) in [("words", ""), ("picture", "evening.png"), ("white", "page.png"), ("code", RECEIPT)] {
             let mut s = Screen::new();
             s.window.ui.set_viewport(1440.0, 900.0, 2.0);
             s.window.nova.act(|d| _ = d.set("frame", key));
-            s.run(400.0);
-            s.say(&format!("say {}\nhold", if over == "code" { RECEIPT.repeat(9) } else { words.repeat(12) }));
-            s.until("it works", |s| s.says(".answer").len() > 1000 && !s.all(".talk-now").is_empty());
-            s.run(900.0);
+            let work = s.folder().join("shop");
+            std::fs::create_dir_all(&work).unwrap();
+            let work = nova_model::files::real(work).unwrap();
             match over {
-                "picture" => {
-                    let row = *s.all(".answer").last().unwrap();
-                    crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
-                    s.window.ui.add_sheet("over", ".answer > * { visibility: hidden; }");
-                }
-                "white" => {
-                    s.window.ui.add_sheet(
-                        "over",
-                        ".answer, .answer * { background: #fff !important; color: #222 !important; }",
-                    );
-                }
+                "picture" => evening_in(&work.join(shows)),
+                "white" => match std::env::var_os("NOVA_PAGE") {
+                    Some(page) => _ = std::fs::copy(page, work.join(shows)).unwrap(),
+                    None => {
+                        stencil_image::write_png(&work.join(shows), 1200, 750, &vec![Rgba8([255; 4]); 900_000]).unwrap()
+                    }
+                },
                 _ => {}
             }
-            s.wheel(".talk-scroll", -330.0);
+            let folder = work.to_string_lossy().into_owned();
+            let thing = s.window.nova.here().unwrap();
+            s.window.nova.act(|d| {
+                let project = d.make_project(0, "Shop", Some(folder));
+                d.choose_project(thing, project);
+            });
+            s.run(400.0);
+            let said = match over {
+                "words" => part.repeat(8),
+                "code" => format!("{part}{}{part}", shows.repeat(3)),
+                // An agent shows what it changed as large as the talk is wide.
+                _ => format!("{}```compare\\n{shows} | Before\\n{shows} | After\\n```", part.repeat(3)),
+            };
+            s.say(&format!("say {said}"));
+            s.until("the answer", |s| {
+                !s.all(".answer").is_empty()
+                    && s.window.nova.desk.running().is_empty()
+                    && (!shows.ends_with("png") || !s.all(".part-both").is_empty())
+            });
+            s.run(1_500.0);
+            s.say(&format!("say {}\nhold", part.repeat(2)));
+            s.until("it works", |s| !s.all(".talk-now").is_empty());
+            s.run(900.0);
+            // What it shows goes behind the box.
+            let below = |s: &mut Screen, what: &str| {
+                let [it, dock] = [*s.all(what).first().unwrap(), s.one(".dock .box")].map(|it| s.rect(it));
+                (it[1] + it[3] * 0.6) - (dock[1] + dock[3] / 2.0)
+            };
+            let what = if shows.ends_with("png") { ".part-both" } else { ".answer" };
+            let far = below(&mut s, what);
+            s.wheel(".talk-scroll", far);
             s.over_nothing();
             s.run(700.0);
             s.still(&format!("box-{look}-{over}"));
-            if over == "words" {
-                s.types("Take the smaller change first, and say what it costs.");
-                s.over_nothing();
-                s.run(400.0);
-                s.still(&format!("box-{look}-typed"));
-            }
         }
     }
 }
