@@ -432,11 +432,13 @@
             queueMicrotask(() => { asked = false; dress(); });
         };
         new MutationObserver(again).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bars', 'data-lines', 'data-curve'] });
-        new ResizeObserver(() => {
+        const sizes = new ResizeObserver(() => {
             if (room !== root.clientWidth) { room = root.clientWidth; again(); }
             // A frame can stand there before it has a width, and how high its words would be then is no height of theirs.
             if (room) tells({ high: Math.ceil(document.body.getBoundingClientRect().height) });
-        }).observe(document.body);
+        });
+        // One with a width of its own does not change when the frame gets one.
+        for (const it of [root, document.body]) sizes.observe(it);
     });
     addEventListener('wheel', (at) => {
         if (at.defaultPrevented || at.ctrlKey) return;
