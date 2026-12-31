@@ -107,19 +107,26 @@ fn bit([x, y]: [f64; 2], half: f64, edge: Option<[[f64; 2]; 12]>, [wide, high]: 
     all
 }
 
-/// How much of each dot of the room lies in a line with round ends: by how far it is to the nearest part of it.
+/// How much of each dot of the room lies in a line with round ends.
 fn along(points: &[[f64; 2]], half: f64, [wide, high]: [usize; 2]) -> Vec<f64> {
-    let far = |x: f64, y: f64| {
-        let to = |two: &[[f64; 2]]| {
-            let ([ax, ay], [bx, by]) = (two[0], two[1]);
-            let (dx, dy) = (bx - ax, by - ay);
-            let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-            (x - ax - part * dx).powi(2) + (y - ay - part * dy).powi(2)
-        };
-        points.windows(2).map(to).fold(f64::MAX, f64::min).sqrt()
+    let far = |two: &[[f64; 2]], [x, y]: [f64; 2]| {
+        let ([ax, ay], [bx, by]) = (two[0], two[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (x - ax - part * dx).hypot(y - ay - part * dy)
     };
-    let all = (0..wide * high).map(|n| far((n % wide) as f64 + 0.5, (n / wide) as f64 + 0.5));
-    all.map(|far| (half + 0.5 - far).clamp(0.0, 1.0)).collect()
+    // From the middle of a dot to its corner.
+    const CORNER: f64 = 0.71;
+    let of = |n: usize| {
+        let at = [(n % wide) as f64, (n / wide) as f64];
+        let middle = at.map(|it| it + 0.5);
+        let near: Vec<_> = points.windows(2).filter(|it| far(it, middle) < half + CORNER).collect();
+        if near.iter().any(|it| far(it, middle) < half - CORNER) {
+            return 1.0;
+        }
+        covers(at, |dot| near.iter().any(|it| far(it, dot) <= half))
+    };
+    (0..wide * high).map(of).collect()
 }
 
 /// The light along the line of the box: as wide as in talk.css, with its stops.
