@@ -1401,7 +1401,7 @@ pub fn never_sent(w: &mut Write, thing: ThingId, why: &Why) -> Result<()> {
 pub fn is_not_sent(w: &mut Write, item: Item, why: &Why) -> Result<()> {
     let Body::Said(Said { pick: Some(pick), .. }) = &item.body else { return Ok(()) };
     let pick = accounts::resolve(w, item.thing, pick)?;
-    not_sent(w, item, &pick, why)
+    not_sent(w, item, &pick, "", why)
 }
 
 /// Changes the thread's row, if it is still there.
