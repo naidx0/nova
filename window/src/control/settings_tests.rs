@@ -98,6 +98,9 @@ fn typing_finds_a_setting_and_it_can_be_pressed_there() {
     s.run(400.0);
     assert!(s.all("#visits").is_empty() && !s.all("#settings-find").is_empty());
     s.types("no such thing");
+    // The arrows are for the words.
+    s.key(Key::Left, PLAIN);
+    s.key(Key::Right, PLAIN);
     s.run(400.0);
     assert_eq!(s.says(".settings-page"), "Nothing by that name");
     s.key(Key::Escape, PLAIN);
