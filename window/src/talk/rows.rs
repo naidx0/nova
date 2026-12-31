@@ -1785,7 +1785,7 @@ fn picture(nova: &Nova, it: &Line) -> Option<Icon> {
             nova_model::used::used(name).service.map_or(Icon::Plug, crate::control::connect::mark_of)
         }
         None if it.thought => return None,
-        None if matches!(it.to, Some(View::Plan(_))) => Icon::Goal,
+        None if matches!(it.to, Some(View::Plan(_))) => Icon::Plan,
         None if it.sorted.is_some() => Icon::Inbox,
         None if let Some(lead) = it.leads.and_then(Lead::read) => match lead.place() {
             Place::Inbox => Icon::Inbox,

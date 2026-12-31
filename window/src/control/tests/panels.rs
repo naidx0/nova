@@ -603,7 +603,8 @@ fn scrolls(panels: usize, sentences: usize) -> [f64; 2] {
     counted(&mut s, &given);
     // So low that three can be scrolled as well.
     s.window.ui.set_viewport(1440.0, 420.0, 2.0);
-    s.run(1_000.0);
+    // Two seconds after it began Nova looks once whether it is set up. That is not of the scrolling.
+    s.run(3_000.0);
     let page = s.one(".inbox-all.centre-scroll");
     let (x, y) = s.middle(page);
     crate::news::CAME.set(Some(Default::default()));
@@ -1009,7 +1010,7 @@ fn pictures_of_the_page_of_29_december() {
     s.press_with(s.all(".knows [data-does=forget]")[8], PointerButton::Primary);
     s.press("#panel-back");
     each(&mut s, "10-forgot");
-    s.jump(11.0);
+    s.until("what went is over", |s| s.all(".need-undo").is_empty());
     s.press("#memory-words");
     each(&mut s, "4-words");
     s.press("#memory-use");
@@ -1383,6 +1384,29 @@ fn the_blacks_are_those_of_the_drawing() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "Undo" stands on the plate of its row, in the opened panel and in Words: a ground of its own was a square on the page.
+#[test]
+fn the_way_back_lies_on_one_plate_with_the_words_that_went() {
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    super::memory::panel(&mut s, "Tea shop");
+    s.press_with(s.all(".knows [data-does=forget]")[2], PointerButton::Primary);
+    let away = s.one(".rail-side");
+    for words in [false, true] {
+        if words {
+            s.press("#panel-back");
+            s.press("#memory-words");
+        }
+        s.over(away);
+        s.run(400.0);
+        let (row, acts) = (s.rect(s.one(".knows-gone")), s.rect(s.one(".knows-gone .knows-acts")));
+        let (image, scale) = (s.image(), s.window.ui.scale);
+        let dot = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb();
+        let (beside, under) = (dot(acts[0] - 6.0, row[1] + 4.0), dot(acts[0] + 2.0, acts[1] + 4.0));
+        assert_eq!(beside, under, "words: {words}");
+    }
 }
 
 /// "The sentences of an opened panel go out towards the end, the one that is given least is the palest, and still readable."
