@@ -172,9 +172,14 @@ impl Desk {
         self.show(Show::Control);
     }
 
+    /// While the line to its computer does not stand it is only noted, and asked for once it does, like all that are known.
     pub fn ask_skills(&mut self, project: WorkspaceId) {
         let asks = self.asked.values().any(|(_, a)| matches!(a,Asked::Skills(id) if *id==project));
-        if let Some(h) = self.with_skills(project).filter(|_| !asks) {
+        let Some(h) = self.with_skills(project) else {
+            self.skills.entry(project).or_insert(None);
+            return;
+        };
+        if !asks {
             self.skills.insert(project, None);
             self.ask(h, Asked::Skills(project), Get::Skills(project));
             self.asked.retain(|_, (_, a)| !matches!(a, Asked::SkillWays(id) if *id == project));

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
-use nova_desk::{RowId, words};
+use nova_desk::{CameBack, RowId, words};
 use nova_model::parts::{self, Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
 use nova_model::{Body, ItemId, Sent, ThingId, Who, own_name};
@@ -51,6 +51,9 @@ struct Held {
     skipped: BTreeSet<usize>,
     /// They put it away, or opened it again after that.
     away: Option<bool>,
+    /// The desk wrote this down: what was given to it, taken back while nobody drew it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    came: Option<CameBack>,
     /// The Monday in sight, when that is not the week of the day that is chosen.
     #[serde(skip)]
     week: Option<NaiveDate>,
@@ -146,6 +149,9 @@ impl All {
 impl Held {
     /// As it was when this was sent.
     fn before(form: &Form, back: &Back, files: &[String]) -> Self {
+        // In the order of the questions. Two of them can have a file of the same name.
+        let mut files = files.to_vec();
+        let mut file = |name: String| Some(files.remove(files.iter().position(|it| own_name(it) == name)?));
         let given = form.questions().zip(&back.lines).map(|(question, told)| match told.how {
             How::Guessed | How::Never => None,
             How::Open => (!question.field.guess().is_empty()).then(Vec::new),
@@ -153,9 +159,7 @@ impl Held {
                 let given = question.given(&told.is).into_iter();
                 Some(match &question.field {
                     Field::Number(it) => given.map(|is| it.of(&is).map_or(is, |is| bare(it, is))).collect(),
-                    Field::File => {
-                        given.filter_map(|name| files.iter().find(|it| own_name(it) == name).cloned()).collect()
-                    }
+                    Field::File => given.filter_map(&mut file).collect(),
                     _ => given.collect(),
                 })
             }
@@ -1153,7 +1157,9 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
         // The desk has it from before Nova started, or from the window that this tab was in.
         let filled = all.1.remove(&nth);
         let was_filled = filled.is_some();
-        if let Some(it) = filled {
+        // What came back goes over what is here, further down.
+        let came = filled.as_ref().and_then(|it| it.came.clone());
+        if let Some(it) = filled.filter(|it| it.came.is_none()) {
             let Held { week, keys, .. } = held.unwrap_or_default();
             held = Some(Held { week, keys, ..it });
         }
@@ -1173,6 +1179,10 @@ pub fn stands(doc: &mut Document, row: NodeId, (thing, id): (ThingId, RowId), mu
         } else if was_filled && card.over().is_some() {
             // Its agent has read it, so it stands in the talk for good.
             soon(doc, move |n| n.act(|d| d.fills_card(thing, id.item, nth, None)));
+        } else if let Some((back, files)) = came.and_then(|it| Some((Back::read(&it.words)?, it.files))) {
+            card.holds(&back, &files);
+            keeps(doc, &card);
+            notes(doc, &card);
         }
         let keys = card.held.keys.filter(|_| doc.focused().is_none());
         doc.set_state(at, card);

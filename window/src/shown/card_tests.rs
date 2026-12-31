@@ -759,6 +759,99 @@ fn the_very_file_that_was_sent_comes_back() {
     assert_eq!(s.window.nova.desk.said_waiting(talk)[0].files, [new]);
 }
 
+/// Two questions of one card can have a file of the same name each. Taken back where the card was never filled in, each has its
+/// own again: both had the first one, and the second was gone from what is sent.
+#[test]
+fn two_files_of_one_name_go_back_to_their_own_questions() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say("say ```ask\\nThe front | a file\\nThe back | a file\\n```\\n");
+    s.until("it asks", |s| !s.all(".ask-card").is_empty() && s.window.nova.desk.running().is_empty());
+    s.say("hold");
+    s.until("it works", |s| !s.window.nova.desk.running().is_empty());
+    s.run(300.0);
+    let talk = thing(&s);
+    let files = ["front", "back"].map(|folder| {
+        let file = s.window.nova.data.join(folder).join("hare.png");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, folder).unwrap();
+        let choose = s.all("[data-does=choose-file]");
+        let open = choose.into_iter().find(|it| s.window.ui.closest(*it, ".ask-body.is-open").is_some()).unwrap();
+        s.press_with(open, PointerButton::Primary);
+        s.run(200.0);
+        let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
+        then(&mut s.window.nova, vec![file.clone()]);
+        s.run(200.0);
+        if !s.all(NEXT).is_empty() {
+            s.press(NEXT);
+            s.run(200.0);
+        }
+        file.to_string_lossy().into_owned()
+    });
+    s.press(SEND);
+    s.until("its computer has it", |s| {
+        !s.all(".waits-line").is_empty() && s.window.nova.desk.said_waiting(talk)[0].now
+    });
+    assert_eq!(s.window.nova.desk.said_waiting(talk)[0].files, files);
+    let mut b = s.beside();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    b.until("it waits here too", |b| !b.all(".waits-line").is_empty());
+    b.run(400.0);
+    b.press(".waits-says");
+    b.until("it asks again", |b| !b.all(SEND).is_empty() && b.all(".waits-line").is_empty());
+    b.run(400.0);
+    b.press(SEND);
+    b.until("it waits again", |b| !b.all(".waits-line").is_empty());
+    assert_eq!(b.window.nova.desk.said_waiting(talk)[0].files, files);
+}
+
+/// A stop takes back all that waits, also the answer of a card that stands out of sight in a window that never drew it. The card
+/// has it again, on the disk too: what was typed there was in no card and in no box.
+#[test]
+fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
+    for (starts_again, drawn) in [(false, false), (true, false), (false, true)] {
+        let about = format!("starts again: {starts_again}, drawn: {drawn}");
+        let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+        let more = "More.\\n\\n".repeat(if drawn { 0 } else { 90 });
+        s.say(&format!("say {}\nhold\nsay {more}The end.\nhold later", EASTER.replace('\n', "\\n")));
+        s.until("it asks and works", |s| !s.all(SEND).is_empty());
+        s.run(300.0);
+        hit(&mut s, ".ask-body.is-open .ask-one", 1);
+        hit(&mut s, ".ask-line", 2);
+        s.press(".ask-body.is-open .ask-own");
+        s.types("A courier");
+        s.run(100.0);
+        let talk = thing(&s);
+        s.press(SEND);
+        s.until("it waits", |s| !s.all(".waits-line").is_empty());
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+        s.until("its computer has it", |s| s.window.nova.desk.said_waiting(talk)[0].now);
+        let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
+
+        let mut b = s.beside();
+        b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+        b.until("it waits here too", |b| !b.all(".waits-line").is_empty());
+        b.run(600.0);
+        assert_eq!(b.all(".ask-card").is_empty(), !drawn, "{about}");
+        b.window.nova.act(|d| d.stop(talk));
+        b.until("it is over", |b| b.all(".waits-line").is_empty() && b.window.nova.desk.running().is_empty());
+        b.run(600.0);
+        let typed = b.window.nova.desk.unsent(talk).map(|it| it.0.to_owned()).unwrap_or_default();
+        assert_eq!(typed, "", "{about}: it is in the card and not in the box as well");
+        if starts_again {
+            b = b.again();
+            b.until("the talk is there", |b| !b.all(".answer").is_empty());
+            b.run(600.0);
+        }
+        (0..60).for_each(|_| b.wheel(".talk-scroll", -900.0));
+        b.until("the card", |b| !b.all(SEND).is_empty());
+        b.run(300.0);
+        assert!(lines(&b).contains(&"How do they get them?: A courier".into()), "{about}: {:?}", lines(&b));
+        assert_eq!((open(&b), on(&b)), ("Which boxes?".into(), vec!["Small".into()]), "{about}");
+        assert_eq!(said(&mut b, SEND), given, "{about}");
+    }
+}
+
 /// Its card stands on a page of the talk that is not here, or somebody wrote such a line by hand. It is changed as any other
 /// words then: with the press it was gone, and nothing had what it said.
 #[test]
