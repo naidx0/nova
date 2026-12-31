@@ -967,6 +967,42 @@ async fn what_a_helper_of_a_run_left_out_stands_in_its_result() {
     assert!(told_me(&mut w, nova, "Left out").await.ends_with(left));
 }
 
+/// Whoever shuts the window while it is at it has heard that already.
+#[tokio::test]
+async fn a_window_that_goes_again_in_the_middle_brings_no_second_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let nova = nova(&mut w).await;
+    let id = routine(&mut w, &format!("Every hour: {OPENS}\n{READS}\n{READS}\nsay Over")).await;
+    let due = next(&w, id) + 1;
+    drop(w);
+    clock.is(due);
+    let refused = |count: usize| async move {
+        let mut waited = 0;
+        while told(at).iter().filter(|it| it.contains("No window of Nova is open")).count() < count {
+            waited += 1;
+            assert!(waited < 300, "{:#?}", told(at));
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    refused(1).await;
+    let mut w = Window::open(at);
+    w.until("it runs", |w| w.routines.get(&id).is_some_and(|it| it.runs[0].came == Came::Runs)).await;
+    w.look_at(nova).await;
+    assert_eq!(says(&w, nova, "Open Nova"), 1);
+    shows_its_page(&mut w, id, 1).await;
+    w.until("an ask", |w| w.pages.len() == 1).await;
+    drop(w);
+    refused(2).await;
+    let mut w = Window::open(at);
+    w.until("it runs again", |w| w.routines.get(&id).is_some_and(|it| it.runs.len() == 3)).await;
+    w.look_at(nova).await;
+    assert_eq!(says(&w, nova, "Open Nova"), 1, "{:?}", w.words(nova));
+}
+
 /// A window of an older Nova, on another computer say, knows nothing of leaving out: it would press "Send". There a run reads.
 #[tokio::test]
 async fn a_run_does_nothing_in_a_window_that_would_not_leave_it_out() {
