@@ -102,6 +102,9 @@ fn says(parts: &Parts, relay: Relay) -> Relay {
 
 /// Who goes on with the work of this one, for whoever still wants something from it.
 pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    if let Some(why) = moves::is_over(w, thing)? {
+        return Ok(Some(why));
+    }
     let Some(to) = w.thing(thing)?.and_then(|it| it.relay.to) else { return Ok(None) };
     let Some(to) = w.thing(to)? else {
         return Ok(Some("It was stopped, and another one went on with its work.".into()));

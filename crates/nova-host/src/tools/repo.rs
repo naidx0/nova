@@ -122,6 +122,13 @@ pub fn is_as_brought(folder: &Path, commit: &str) -> bool {
     is_alone && none(&["status", "--porcelain", "--untracked-files=all", "--ignored"]) && none(&own)
 }
 
+/// Where one can fetch from it, when that is an address and no command.
+pub fn came_from(folder: &Path, repo: &Repo) -> Result<()> {
+    let Some((is, whole)) = address(&repo.address) else { return Ok(()) };
+    let Some(git) = git(folder).filter(|_| (is, &whole) == (repo.is.clone(), &repo.address)) else { return Ok(()) };
+    git.run(&["remote", "add", "origin", &whole], b"").map(drop).map_err(Into::into)
+}
+
 /// A folder that was brought goes, all at once for whoever looks. False: a program works in it.
 pub fn takes_away(home: &Path, folder: &Path) -> bool {
     let all = home.join("brought");
@@ -144,6 +151,16 @@ pub fn sweeps(home: &Path) {
 
 const AWAY: &str = ".gone";
 
+/// The first folder in this one that is free for a project of this name: `shop`, else `shop-2`.
+pub fn free(all: &Path, name: &str) -> Option<PathBuf> {
+    let letters = |c: char| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
+    let name: String = name.chars().map(letters).take(60).collect();
+    let name = name.trim_matches(['.', '-']);
+    let name = if name.is_empty() { "project" } else { name };
+    let mut names = std::iter::once(name.to_owned()).chain((2..1_000).map(|n| format!("{name}-{n}")));
+    names.find_map(|it| Some(all.join(it)).filter(|at| std::fs::symlink_metadata(at).is_err()))
+}
+
 /// What came lies in a folder of its own from now on. Gives where, and its commit.
 pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, String)> {
     fn no<T>() -> Result<T> {
@@ -159,17 +176,7 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, Stri
     if !repo.address.is_empty() && from_there.as_ref().is_none_or(|it| it.0 != repo.is || it.1 != repo.address) {
         return no();
     }
-    let letters = |c: char| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
-    let name: String = repo.name.chars().map(letters).take(60).collect();
-    let name = name.trim_matches(['.', '-']);
-    let name = if name.is_empty() { "project" } else { name };
-    let all = home.join("brought");
-    let free = |at: &PathBuf| !at.exists();
-    let Some(folder) =
-        std::iter::once(all.join(name)).chain((2..1000).map(|n| all.join(format!("{name}-{n}")))).find(free)
-    else {
-        return no();
-    };
+    let Some(folder) = free(&home.join("brought"), &repo.name) else { return no() };
     let done = (|| {
         std::fs::create_dir_all(&folder)?;
         let there = Program::new(nova_changes::find("git").unwrap_or_default(), &folder);

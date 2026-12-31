@@ -257,7 +257,7 @@ impl Guest {
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     (t.only, t.plan_off) = (None, None);
                     // Which other session of the owner it took over from, and how far its work is.
-                    t.relay = nova_model::Relay::default();
+                    (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // How full it is.

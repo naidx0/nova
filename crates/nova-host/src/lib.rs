@@ -385,6 +385,7 @@ struct Host {
     lends: windows::Lends,
     /// Something came that a call of our tools may wait for.
     answers: Notify,
+    moves: tools::moves::Moves,
     /// Something changed that a helper on another computer may be about.
     afar: Notify,
     /// There is one at all, so what a row says can matter to them.
@@ -688,6 +689,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         accounts: Mutex::default(),
         lends: windows::Lends::default(),
         answers: Notify::new(),
+        moves: tools::moves::Moves::default(),
         afar: Notify::new(),
         has_afar: AtomicBool::new(false),
         may_serve: AtomicBool::new(false),
@@ -750,6 +752,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "tidying", unused::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
     running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
+    running.spawn(loops::keeps(host.clone(), "sessions that go elsewhere", tools::moves::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
@@ -1616,6 +1619,14 @@ impl Host {
                 if let Act::GoOn { thing, new, on } = it.act {
                     return tools::relay::goes_on(w, self, (thing, new, on));
                 }
+                if let Act::GoElsewhere { thing, new, on } = it.act {
+                    return tools::moves::wants(w, self, (thing, new, on));
+                }
+                if let Act::Stop { thing } = it.act
+                    && tools::moves::hurries(w, self, thing)?
+                {
+                    return Ok(vec![]);
+                }
                 if let Act::StartNow { thing, at } = it.act {
                     if let Some(at) = at {
                         return tools::relay::begins_at(w, self, thing, at);
@@ -1982,7 +1993,9 @@ impl Host {
             Get::Places(thing) => self.spawn(async move {
                 give(host.places_for(thing).await.map(Got::Places).map_err(failed));
             }),
-            Get::Elsewhere(_) => give(Ok(Got::Places(vec![]))),
+            Get::Elsewhere(thing) => self.spawn(async move {
+                give(host.elsewhere_for(thing).await.map(Got::Places).map_err(failed));
+            }),
             Get::Show { thing, what } => self.spawn(async move {
                 give(host.shows_there(thing, what).await.map(Got::Shown).map_err(|e| match e {
                     nova_store::Error::No(no) => no,

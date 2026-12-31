@@ -191,7 +191,7 @@ impl Shelf {
     }
 
     /// Lays what is unsaved into this project of the same repository, when it is on the same branch and commit and all in it
-    /// is saved. False: it is not so, and nothing was written in it.
+    /// is saved, or it lies there just so already. False: it is not so, and nothing was written in it.
     pub fn lays_in(&self, from: &Path, it: &Packed, project: &Path) -> Result<bool> {
         is_sound(it)?;
         let book = self.book(project)?;
@@ -204,7 +204,8 @@ impl Shelf {
         let branch = repo.stands.as_ref().and_then(|it| it.1.clone());
         let Some(head) = now.head.clone().filter(|_| branch.is_some() && branch == it.branch) else { return Ok(false) };
         let saved = repo.mine.word(&["rev-parse", &format!("{head}^{{tree}}")])?;
-        let open = now.tree != saved || !now.large.is_empty() || !now.locked.is_empty() || !now.closed.is_empty();
+        let lies = now.tree != saved;
+        let open = !now.large.is_empty() || !now.locked.is_empty() || !now.closed.is_empty();
         if open || repo.head().is_none_or(|it| it != head) {
             return Ok(false);
         }
@@ -213,9 +214,13 @@ impl Shelf {
         if on.as_deref() != Some(&*head) {
             return Ok(false);
         }
+        // It lies there just so already.
+        if now.tree == repo.mine.word(&["rev-parse", &format!("{unsaved}^{{tree}}")])? {
+            return Ok(true);
+        }
         let all = entries(&repo.mine, &unsaved)?;
         sound_names(&all)?;
-        if !leads_out(&repo.mine, &all)?.is_empty() {
+        if lies || !leads_out(&repo.mine, &all)?.is_empty() {
             return Ok(false);
         }
         let news = differs(&repo.mine, &saved, &unsaved)?;

@@ -659,15 +659,24 @@ pub fn starts_now(w: &mut Write, thing: ThingId) -> Result<bool> {
 }
 
 impl Host {
+    /// This agent said lately that nobody is signed in. `first`: it is about the sign-in that its program has by itself.
+    fn says_it_is_out(&self, name: &str, first: bool) -> bool {
+        let known = crate::lock(&self.lately).get(name).map(|it| (it.signed_in, it.info.clone()));
+        known.is_some_and(|(signed_in, info)| info.is_some_and(|it| it.out) || signed_in == Some(false) && first)
+    }
+
+    /// Nobody is signed in with this agent here, by any account.
+    pub fn is_signed_out(self: &Arc<Self>, agent: &str) -> bool {
+        let out = |key: &String| self.says_it_is_out(agent, of_account(key).1.is_empty());
+        self.sign_ins().iter().filter(|it| of_account(it).0 == agent).all(out)
+    }
+
     /// Whether a helper with this agent could begin here now, for another computer of the person.
     pub async fn room_for(self: &Arc<Self>, agent: &str) -> HasRoom {
         let plans = self.core().plans.clone();
         let answers = |key: &String| {
             let (name, account) = of_account(key);
-            let known = crate::lock(&self.lately).get(name).map(|it| (it.signed_in, it.info.clone()));
-            let out = known.is_some_and(|(signed_in, info)| {
-                info.is_some_and(|it| it.out) || signed_in == Some(false) && account.is_empty()
-            });
+            let out = self.says_it_is_out(name, account.is_empty());
             let pick = Pick { agent: key.clone(), model: None, effort: None };
             name == agent && !out && self.swarm.full(&pick, &plans).is_none()
         };

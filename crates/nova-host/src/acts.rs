@@ -970,7 +970,7 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     w.put_thing(thing)
 }
 
-fn starting(thing: &mut Thing) {
+pub fn starting(thing: &mut Thing) {
     if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();
