@@ -83,7 +83,26 @@ after.port1.onmessage = () => {
 const draws = t => { when = t; after.port2.postMessage(0); requestAnimationFrame(draws) }
 requestAnimationFrame(draws)
 const begins = () => { frames = []; wheels = []; tasks = [] }
-const ends = () => JSON.stringify({ frames, wheels, tasks, high: box.clientHeight, wide: box.clientWidth, dots: devicePixelRatio, top: box.scrollTop, agent: navigator.userAgent, seen: document.visibilityState })
+// Middle, 19 of 20, worst.
+const of = all => { all = all.slice().sort((a, b) => a - b); const n = all.length; return n ? [all[n >> 1], all[Math.floor(n * 19 / 20)], all[n - 1]] : [0, 0, 0] }
+const apart = all => all.slice(1).map((it, n) => it - all[n])
+function ends() {
+  const steps = [], behind = []; let went = 0, asked = 0, turn = 0, lost = 0
+  for (let n = 1; n < frames.length; n++) {
+    const old = new Map(frames[n - 1][2]), both = frames[n][2].filter(([i]) => old.has(i)).map(([i, y]) => y - old.get(i)).sort((a, b) => a - b)
+    while (turn < wheels.length && wheels[turn][0] <= frames[n][0]) asked -= wheels[turn++][2]
+    // No line of the picture before is in this one: it went farther than the page is high.
+    if (!both.length) { lost++; continue }
+    const step = both[both.length >> 1]
+    went += step; steps.push(step); behind.push(asked - went)
+  }
+  const gaps = apart(frames.map(it => it[0])), moving = steps.filter(it => Math.abs(it) > 0.5)
+  return JSON.stringify({
+    came: wheels.length, between: of(apart(wheels.map(it => it[0]))), waited: of(wheels.map(it => it[0] - it[1])), asked: -wheels.reduce((sum, it) => sum + it[2], 0),
+    went, pictures: gaps.length, gaps: of(gaps), late: gaps.filter(it => it > 25).length, step: of(steps), uneven: of(apart(moving).map(Math.abs)),
+    back: steps.filter(it => it < -1).length, lost, behind: [Math.min(0, ...behind), Math.max(0, ...behind), behind[behind.length - 1] ?? 0],
+    script: of(tasks.map(it => it[1]))[2], size: [box.clientWidth, box.clientHeight, devicePixelRatio], agent: navigator.userAgent, seen: document.visibilityState })
+}
 // Whoever measures says when.
 if (!location.search.includes('alone')) (async () => {
   for (;;) try {

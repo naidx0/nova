@@ -16,6 +16,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("an_errand_with_and_without_a_kept_sign_in", errand_signed_in),
     ("ten_tabs_and_back", ten_tabs_and_back),
     ("by_hand_beside_the_bare_engine", by_hand),
+    ("how_a_long_page_scrolls", how_a_long_page_scrolls),
     ("ten_errands_hidden_and_seen", hidden_and_seen),
     ("what_three_hidden_pages_cost", three_hidden),
     ("thirty_pages_of_one_agent", thirty),
@@ -280,6 +281,63 @@ fn by_hand() {
                 room.0.removeFromSuperview();
             }
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+/// Up through a long talk on the web, with a wheel and with a touchpad, in Nova's page and in a bare one of the same engine.
+/// What it finds also goes into the folder `NOVA_PICTURES`.
+fn how_a_long_page_scrolls() {
+    use objc2::MainThreadOnly;
+    use objc2_foundation::{NSString, NSURL, NSURLRequest};
+    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+    let data = Data::new();
+    let w = World::with_keyboard(data.path());
+    let (main, mut all) = (main_thread(), String::new());
+    for path in ["/chat?still&alone", "/chat?alone"] {
+        for ours in [true, false] {
+            let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+            let page = if ours {
+                let page = w.pages.open(Profile::Mine, &w.site.at(path));
+                w.pages.place(page, room.place());
+                Some(page)
+            } else {
+                // SAFETY: made on the main thread, with a store that keeps nothing.
+                let view = unsafe {
+                    let how = WKWebViewConfiguration::new(main);
+                    how.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(main));
+                    WKWebView::initWithFrame_configuration(WKWebView::alloc(main), room.0.bounds(), &how)
+                };
+                room.0.addSubview(&view);
+                let url = NSURL::URLWithString(&NSString::from_str(&w.site.at(path))).expect("an address");
+                // SAFETY: a live view on its own thread.
+                unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+                None
+            };
+            w.wait(Duration::from_secs(3));
+            for (hand, by, every, many) in [("wheel", 100, 100, 50), ("touchpad", 12, 8, 500)] {
+                w.js(&room, "(box.scrollTop = 1e9, 1)");
+                w.wait(Duration::from_millis(1500));
+                w.js(&room, "(begins(), 1)");
+                let begins = Instant::now();
+                for n in 0..many {
+                    w.wait((begins + Duration::from_millis(n * every)).saturating_duration_since(Instant::now()));
+                    w.wheel(&room, (500.0, 400.0), by);
+                }
+                w.wait(Duration::from_millis(500));
+                let whose = if ours { "Nova" } else { "bare" };
+                all.push_str(&format!("{hand}, {whose}, {path}: {}\n", w.js(&room, "ends()")));
+            }
+            match page {
+                Some(page) => w.pages.close(page),
+                None => room.0.subviews().iter().for_each(|view| view.removeFromSuperview()),
+            }
+            room.0.removeFromSuperview();
+        }
+    }
+    println!("{all}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("scrolls.txt"), all)).expect("a file");
     }
 }
 

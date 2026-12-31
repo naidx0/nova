@@ -59,41 +59,11 @@ def of(them):
     return (them[len(them) // 2], them[len(them) * 19 // 20], them[-1]) if them else (0, 0, 0)
 
 
-def places(frames, wheels):
-    """For each picture: when, how far the line in the middle went since the one before, and how far it is behind the hand by then."""
-    out, went, turns, asked = [], 0, iter(wheels), 0
-    turn = next(turns, None)
-    for (t0, _, old), (t1, _, new) in zip(frames, frames[1:]):
-        old, new = dict(map(tuple, old)), dict(map(tuple, new))
-        both = sorted(new[i] - old[i] for i in new if i in old)
-        while turn and turn[0] <= t1: asked -= turn[2]; turn = next(turns, None)
-        # No line of the picture before is in it: it went farther than the page is high.
-        way = both[len(both) // 2] if both else None
-        went += way or 0
-        out.append((t1, way, asked - went))
-    return out
-
-
-def tells(got, sent):
-    frames, wheels = got["frames"], got["wheels"]
-    gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
-    ways = places(frames, wheels)
-    steps, behind = [it[1] for it in ways if it[1] is not None], [it[2] for it in ways]
-    # From one picture to the next it goes faster and slower: a hand sees that as a jerk. In a hundredth of the middle step.
-    moving = [it for it in steps if abs(it) > 0.5]
-    uneven = [abs(b - a) for a, b in zip(moving, moving[1:])]
-    return {"came": len(wheels), "sent": sent, "between": of([b[0] - a[0] for a, b in zip(wheels, wheels[1:])]),
-            "asked": -sum(it[2] for it in wheels), "went": sum(steps), "gaps": of(gaps), "late": sum(it > 25 for it in gaps),
-            "pictures": len(gaps), "step": of(steps), "uneven": of(uneven), "back": sum(it < -1 for it in steps),
-            "lost": len(ways) - len(steps), "behind": (min(behind, default=0), max(behind, default=0), behind[-1] if behind else 0),
-            "tasks": of([it[1] for it in got["tasks"]])[2]}
-
-
 def row(name, it):
     f = lambda three: "/".join(f"{x:.0f}" for x in three)
-    return (f"{name:32} wheel {it['came']:>3.0f} of {it['sent']:<3.0f} every {f(it['between']):>10} ms, asked {it['asked']:6.0f} went {it['went']:6.0f} | "
+    return (f"{name:32} wheel {it['came']:>3.0f} of {it['sent']:<3.0f} every {f(it['between']):>10} ms, waited {f(it['waited']):>8}, asked {it['asked']:6.0f} went {it['went']:6.0f} | "
             f"pictures {it['pictures']:>3.0f} every {f(it['gaps']):>10} ms, late {it['late']:>2.0f} | step {f(it['step']):>10}, uneven {f(it['uneven']):>9}, "
-            f"back {it['back']:>2.0f}, lost {it['lost']:.0f}, behind {f(it['behind']):>12} | script {it['tasks']:3.0f} ms"
+            f"back {it['back']:>2.0f}, lost {it['lost']:.0f}, behind {f(it['behind']):>12} | script {it['script']:3.0f} ms"
             + (f" | Nova drew {it['drawn']:.0f}, {f(it['cost'])} ms" if "drawn" in it else ""))
 
 
@@ -131,7 +101,7 @@ def scrolls(programs, rounds, room, out):
                 while (left := begins + n * every - time.perf_counter()) > 0: time.sleep(left if left > 0.002 else 0)
                 user.PostMessageW(win.hwnd, 0x20A, (by & 0xFFFF) << 16, (place.y << 16) | (place.x & 0xFFFF))
             time.sleep(0.4)
-            got = tells(says("ends"), many)
+            got = {**says("ends"), "sent": many}
             if frames: its = drawn()[before:]; got |= {"drawn": len(its), "cost": of([(float(it[4]) - float(it[3])) * 1000 for it in its])}
             all_.setdefault((hand, name), []).append(got)
             print(row(f"{hand}, {name}", got), flush=True)
@@ -174,5 +144,5 @@ def scrolls(programs, rounds, room, out):
             except queue.Empty: print("the page said nothing", flush=True)
     print("\nThe middle one of all rounds")
     for (hand, name), them in sorted(all_.items()):
-        mid = lambda key: tuple(statistics.median(it[key][n] for it in them) for n in range(3)) if isinstance(them[0][key], tuple) else statistics.median(it[key] for it in them)
-        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0]}))
+        mid = lambda key: tuple(statistics.median(it[key][n] for it in them) for n in range(3)) if isinstance(them[0][key], (list, tuple)) else statistics.median(it[key] for it in them)
+        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0] if key not in ('agent', 'seen')}))
