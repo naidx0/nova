@@ -4,12 +4,13 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::panels::{DAYS, Panel};
-use nova_desk::whence::{Known, WAITS_WHY};
-use nova_desk::{Desk, words};
+use nova_desk::whence::{Known, WAITS_WHY, Whence};
+use nova_desk::{Desk, Sentence, words};
 use nova_model::{MemoryId, SortedBy};
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ui};
 
 use super::bar::drop_down;
+use super::moments::{self, Moments};
 use super::{At, Gone, Mine, Page, change, memory};
 use crate::float::Under;
 use crate::moving;
@@ -103,6 +104,9 @@ fn puts(nova: &mut Nova, name: &str, before: Option<&str>) {
     if let Some(of) = known(name) {
         let before = before.and_then(known);
         nova.act(|d| d.put_panel(&of, before.as_ref()));
+        // The keys go on from there, and no longer from the button that the hand was on.
+        change(nova, |page, _| page.at = Some(At::Panel(key(&of))));
+        nova.later(|doc, _| doc.blur());
     }
 }
 
@@ -208,7 +212,7 @@ fn asks(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: 
             for it in it.rows.iter().filter_map(|id| d.sentence_of(*id)), key = it.id.to_string() {
                 <div id={format!("panel-asks-{}", it.id)} class="panel-asks" role="group" aria-label={it.text.clone()}>
                     <p>{&it.text}</p>
-                    <em>{whence(d, it.id)}</em>
+                    <em>for (n, part) in parts(d, &it).iter().enumerate(), key = n { <span>{|doc: &mut Document, at| told(doc, at, nova, page, it.id, part)}</span> }</em>
                     <div class="panel-ways">
                         <button class="act pill" data-does="keep" on:click={{ let (id, text) = (it.id, it.text.clone()); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button>
                         <button class="act bare" data-does="forget" aria-label={format!("Forget: {}", it.text)} on:click={{ let id = it.id; press(move |n| change(n, |page, d| page.forget(d, id))) }}>"Forget"</button>
@@ -235,8 +239,9 @@ pub fn opens(nova: &mut Nova, of: Known) {
     nova.later(move |doc, _| {
         let was = stands(doc);
         crate::press::hand(doc, move |n| {
-            change(n, |page, _| {
+            change(n, |page, d| {
                 page.shuts();
+                page.moments = Moments::begins(d, &of);
                 (page.panel, page.stood) = (Some(of), was.map_or(0.0, |it| it.1));
             });
             goes_to(n, 0.0);
@@ -262,6 +267,7 @@ fn goes_to(nova: &mut Nova, down: f32) {
 pub fn closes(nova: &mut Nova, keys: bool) {
     let stood = change(nova, |page, _| {
         page.shuts();
+        page.moments = Moments::default();
         let was = page.panel.take();
         page.at = was.filter(|_| keys).map(|it| At::Panel(key(&it)));
         std::mem::take(&mut page.stood)
@@ -272,21 +278,37 @@ pub fn closes(nova: &mut Nova, keys: bool) {
 /// Where a new one comes from, without who had it last.
 fn whence(d: &Desk, id: MemoryId) -> String {
     let Some(it) = d.sentence_of(id) else { return String::new() };
+    parts(d, &it).iter().map(|it| it.says(d.now(), super::wall())).collect()
+}
+
+fn parts(d: &Desk, it: &Sentence) -> Vec<Whence> {
     let project = it.folder.as_deref().map(|folder| d.project_name(folder));
-    let line: Vec<_> = d.whence(&it, project).iter().map(|it| it.says(d.now(), super::wall())).collect();
-    line.into_iter().take_while(|it| it != ".").collect()
+    d.whence(it, project).into_iter().take_while(|it| *it != Whence::Words(".".into())).collect()
+}
+
+/// Only an address is pressed here: what leads elsewhere is in the panel itself.
+fn told(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: MemoryId, part: &Whence) -> NodeId {
+    match part {
+        Whence::Place { .. } => memory::tells(doc, at, page, of, part),
+        part => ui!(retain doc, at => <span>{part.says(nova.desk.now(), super::wall())}</span>),
+    }
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Known) -> NodeId {
     let all = nova.desk.panels();
     let nth = all.iter().find(|it| it.of == *of).map_or(0, |it| it.nth);
     let rows = all.iter().find(|it| it.of == *of).map_or(0, |it| it.rows.len());
+    let when = page.moments.stand(&nova.desk);
     ui!(retain doc, at =>
         <section class={format!("panel-open {}", kind(of, nth))} aria-label={of.name().to_owned()}>
-            <button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={press(|n| closes(n, false))}><i:arrow-left/>"All"</button>
-            <div class="knows-page"><div class="panel-top">{|doc: &mut Document, at| sign(doc, at, of)}<h3 class="knows-head fades">{of.name()}</h3><span class="panel-many digits">{rows.to_string()}</span></div>
-                if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
-                {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
+            <div class="panel-bar"><button id="panel-back" class="act bare" aria-label={format!("Back from {}", of.name())} on:click={press(|n| closes(n, false))}><i:arrow-left/>"All"</button>
+                if when { {|doc: &mut Document, at| moments::opens(doc, at, page)} }</div>
+            <div class="panel-in" class:with-moments={when}>
+                if when { {|doc: &mut Document, at| moments::draw(doc, at, &nova.desk, page)} }
+                <div class="knows-page"><div class="panel-top">{|doc: &mut Document, at| sign(doc, at, of)}<h3 class="knows-head fades">{of.name()}</h3><span class="panel-many digits">{rows.to_string()}</span></div>
+                    if *of == Known::Waits { <p class="knows-why">{WAITS_WHY}</p> }
+                    {|doc: &mut Document, at| memory::rows(doc, at, nova, page)}</div>
+            </div>
         </section>
     )
 }

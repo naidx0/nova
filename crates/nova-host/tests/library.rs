@@ -226,10 +226,10 @@ async fn a_guest_sees_none_of_it() {
     let shelve = Get::Shelve { on: HostId::new(), name: "Mac".into(), pieces: vec![] };
     let after = Get::LibraryAfter(0, PieceId::new());
     let showed = Get::Showed { thing: ThingId::new(), id: ItemId::new() };
-    for (n, get) in [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve, showed, after, Get::Given]
-        .into_iter()
-        .enumerate()
-    {
+    let moments = Get::Moments(AskMoments { count: 9, ..AskMoments::default() });
+    let made = Get::Made("tea".into());
+    let all = [Get::Library, made, Get::MadeSince(0), shelve, showed, after, Get::Given, moments];
+    for (n, get) in all.into_iter().enumerate() {
         let ask = 71 + n as u64;
         guest.up(&Up::Get { id: ask, get });
         let got = loop {

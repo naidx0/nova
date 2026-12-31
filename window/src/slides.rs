@@ -503,7 +503,7 @@ fn a_line_goes_over_another_on_a_ground_of_its_own() {
 }
 
 /// What slides by `glide.rs`, or by an animation of its own: so many calls in this file, and what they are for.
-const SLIDES: [(&str, usize, &str); 21] = [
+const SLIDES: [(&str, usize, &str); 22] = [
     ("calls.rs", 1, "a card of a call: transform"),
     ("canvas/bar.rs", 1, "the bar of the canvas goes to the side with the least under it: goes"),
     ("chart/mod.rs", 1, "the line of the chart: transform"),
@@ -516,6 +516,7 @@ const SLIDES: [(&str, usize, &str); 21] = [
     ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 2, "what nobody took goes back to its line, its place among the tabs or in the list: goes"),
+    ("moving/sorts.rs", 2, "those that make room for the one in the hand, and all that change places: goes"),
     ("pages/view.rs", 1, "a page is told its size once"),
     ("panes/mod.rs", 5, "a half opens and closes, the list gets slim, whole or goes: shapes, covered, goes"),
     ("rove.rs", 1, "the plate under one of several: transform"),

@@ -1657,6 +1657,7 @@ impl Host {
                 | Get::Showed { .. }
                 | Get::LibraryAfter(..)
                 | Get::Given
+                | Get::Moments(_)
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
                 | Get::Renew(_)
@@ -1807,6 +1808,11 @@ impl Host {
                     let got = host.finds().and_then(|it| it.given(routines::day_here(nova_store::now())));
                     give(got.map(Got::Given).map_err(failed));
                 });
+            }
+            Get::Moments(it) => {
+                let folder = it.folder.as_deref().map(memory::folder);
+                let got = self.core().store.write(Keep::Soon, |w| w.moments(folder.as_deref(), it.before, it.count));
+                give(got.map(|(all, _)| Got::Moments(all)).map_err(failed));
             }
             Get::Takes { disk } => {
                 let here = self.core().windows.get(&window).is_some_and(|w| w.device.is_none());

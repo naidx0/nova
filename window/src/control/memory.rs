@@ -124,7 +124,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Sentence) 
                 <button class="knows-says" aria-expanded={open.to_string()} on:click={press(move |n| opens(n, id, waits))}>{&it.text}</button>
             }
             <div class="knows-under">
-                <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, part)}</span> }</p>
+                <p class="knows-from">for (n, part) in line.iter().enumerate(), key = n { <span>{|doc: &mut Document, at| tells(doc, at, page, id, part)}</span> }</p>
                 <div class="knows-acts">
                     if waits { <button class="act pill" data-does="keep" on:click={{ let text = it.text.clone(); press(move |n| n.act(|d| d.reword(id, &text))) }}>"Keep"</button> }
                     <button class="act bare" data-does="forget" title="Forget, Delete" aria-label={format!("Forget: {}", it.text)} on:click={press(forget)}>"Forget"</button>
@@ -150,7 +150,7 @@ pub fn opens(nova: &mut Nova, id: MemoryId, waits: bool) {
 }
 
 /// A piece of the line under it. What is a time goes on by itself, and a name leads there.
-fn tells(doc: &mut Document, at: NodeId, part: &Whence) -> NodeId {
+pub fn tells(doc: &mut Document, at: NodeId, page: &Page, of: MemoryId, part: &Whence) -> NodeId {
     match part {
         Whence::Words(words) => ui!(retain doc, at => <span>{words}</span>),
         Whence::Day(then) => {
@@ -166,6 +166,11 @@ fn tells(doc: &mut Document, at: NodeId, part: &Whence) -> NodeId {
         Whence::Session { name, id, item } => {
             let (id, item) = (*id, *item);
             ui!(retain doc, at => <button class="knows-lead" on:click={press::opens(move |n| visit(n, id, item))}>{name}</button>)
+        }
+        Whence::Place { name, whole } => {
+            let shows = if page.whole == Some(of) { whole } else { name };
+            let turns = move |page: &mut Page, _: &mut Desk| page.whole = (page.whole != Some(of)).then_some(of);
+            ui!(retain doc, at => <button class="knows-lead knows-place" title={whole.clone()} on:click={press(move |n| change(n, turns))}>{shows}</button>)
         }
     }
 }

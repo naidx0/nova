@@ -28,6 +28,18 @@ pub enum Whence {
         id: ThingId,
         item: Option<ItemId>,
     },
+    /// Where an address leads that was read, and all of it as the engine kept it. One reads that only when one asks.
+    Place {
+        name: String,
+        whole: String,
+    },
+}
+
+/// The computer in the first address of these words. Who signs in there and what is asked of it are no part of it.
+fn place(what: &str) -> Option<String> {
+    let ends = |c: char| c.is_whitespace() || "/\\?#\"'`,;)<>".contains(c);
+    let host = what.split_once("://")?.1.split(ends).next()?.rsplit('@').next()?;
+    (!host.is_empty()).then(|| host.to_lowercase())
 }
 
 impl Known {
@@ -47,7 +59,7 @@ impl Whence {
             Self::Words(it) => it.clone(),
             Self::Day(at) => words::on_day(*at, now, ahead),
             Self::Ago(at) => words::used_ago(*at, now, ahead),
-            Self::Session { name, .. } => name.clone(),
+            Self::Session { name, .. } | Self::Place { name, .. } => name.clone(),
         }
     }
 }
@@ -90,7 +102,11 @@ impl Desk {
         match &it.came {
             Came::Found { file, .. } => all.push(words(&format!(" from {file}"))),
             Came::Outside { what, .. } => {
-                all.push(words(&format!(", after it had read {what}")));
+                all.push(words(", after it had read "));
+                all.push(match place(what).filter(|name| name != what) {
+                    Some(name) => Whence::Place { name, whole: what.clone() },
+                    None => words(what),
+                });
             }
             Came::Here => {}
         }
@@ -121,7 +137,12 @@ impl Desk {
 
     /// It came in these seven days, of which today is the last.
     pub fn came_lately(&self, it: &Sentence) -> bool {
-        day_of(self.now, self.ahead) - day_of(it.made, self.ahead) < 7
+        self.lately(it.made)
+    }
+
+    /// Within these seven days.
+    pub fn lately(&self, at: Ms) -> bool {
+        day_of(self.now, self.ahead) - day_of(at, self.ahead) < 7
     }
 
     /// The page of the memory from top to bottom, as far as every typed word is in a sentence: what waits for the person's

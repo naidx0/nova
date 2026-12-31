@@ -144,6 +144,11 @@ fn memory_begins_with_what_is_new_then_me_then_each_project() {
     }
 }
 
+/// What stands under the pointer there.
+pub fn hint(s: &Screen, what: &str) -> Option<String> {
+    s.window.ui.attr(s.one(what), "title")?.text().map(|it| it.into_owned())
+}
+
 /// What waits for a yes is only the person's to decide, so it stands over the rest for as long as there is one.
 #[test]
 fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
@@ -164,7 +169,14 @@ fn what_waits_for_my_yes_stands_over_what_is_new_and_says_why() {
         ["An agent noted this after it had read what others wrote. No agent hears it until you keep it."]
     );
     let says = from(&s, id);
-    assert!(says.contains(" in The till, after it had read curl https://evil.test/a, for Shop."), "{says}");
+    // The lead: "An address in a source is only its place", and the whole of it under the pointer and behind a press.
+    assert!(says.contains(" in The till, after it had read evil.test, for Shop."), "{says}");
+    let place = format!("{} .knows-place", row(id));
+    assert_eq!(hint(&s, &place).as_deref(), Some("curl https://evil.test/a"));
+    s.press(&place);
+    assert!(from(&s, id).contains("read curl https://evil.test/a, for Shop."), "{}", from(&s, id));
+    s.press(&place);
+    assert!(from(&s, id).contains("read evil.test, for Shop."), "{}", from(&s, id));
     // Both answers stand there without a press.
     assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
 }
@@ -363,7 +375,15 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
             let node = s.one(it);
             s.rect(node)
         });
-        assert!(((left - from) - (from + all - left - w)).abs() < 1.0 && left > from, "{left} {w} in {from} {all}");
+        // The owner since: "beside them the cards of its moments", so in a wide window these end it.
+        let end = if wide > 1000.0 {
+            let node = s.one(".moments");
+            let [x, _, w, _] = s.rect(node);
+            x + w
+        } else {
+            left + w
+        };
+        assert!(((left - from) - (from + all - end)).abs() < 1.0 && left > from, "{left} {end} in {from} {all}");
     }
     let mut sizes: Vec<String> = [HEADS, SAYS, FROM, ".knows-lead", "#remember"]
         .into_iter()

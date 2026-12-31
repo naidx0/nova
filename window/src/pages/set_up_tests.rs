@@ -452,7 +452,7 @@ fn saves_187(home: &Path) {
 fn film_of_setting_up_this_computer() {
     for (look, size) in [("night", (1440, 900)), ("night", (480, 800)), ("black", (1440, 900)), ("black", (480, 800))] {
         let (s, home) = with_much();
-        let mut film = Film::of(&format!("set-up-film-{look}-{}", size.0), s, look, size);
+        let mut film = Film::of(&format!("set-up-film-{look}-{}", size.0), s, look, size, 2);
         // It works beside the window for a moment, and then the film goes on.
         fn waits(film: &mut Film, so: impl Fn(&Screen) -> bool) {
             for _ in 0..200 {

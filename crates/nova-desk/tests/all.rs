@@ -20,6 +20,7 @@ mod inbox;
 mod learns;
 mod library;
 mod listed;
+mod moments;
 mod names;
 mod notice;
 mod opens;

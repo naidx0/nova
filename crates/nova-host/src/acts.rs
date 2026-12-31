@@ -684,7 +684,23 @@ pub fn perform(
             };
             decisions::keeps_at(w, it, *at)?;
         }
-        Act::Forget { id, at } => w.delete_memory_at(*id, *at)?,
+        Act::Forget { id, at } => {
+            let there = w.memory(*id)?.is_some();
+            if there {
+                w.delete_memory_at(*id, *at)?;
+            }
+            // One that is gone already can still stand in the moment in which it went.
+            if w.memory(*id)?.is_none() && !w.unsays_memory(*id)? && !there {
+                w.delete_memory_at(*id, *at)?;
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: false } => {
+            // The person wants both, so nobody holds one against the other again.
+            for (one, other) in w.take_back_moment(*moment, *line)? {
+                decisions::stay(w, &one, &other)?;
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: true } => w.moment_again(*moment, *line)?,
         Act::Know(it) => decisions::knows(w, (**it).clone())?,
         Act::Recall(it) => {
             if w.memory(it.id)?.is_none() {

@@ -1305,6 +1305,30 @@ pub fn counted(s: &mut Screen, given: &Value) {
     }
 }
 
+/// When what is about the person came: what one session noted within some days as one card. A version that knows of none
+/// goes on without them.
+fn came(s: &mut Screen) {
+    let mut all: Vec<Value> = vec![];
+    let mut known = s.window.nova.desk.memories();
+    known.retain(|it| it.folder.is_none());
+    known.sort_by_key(|it| std::cmp::Reverse(it.made));
+    for it in known {
+        let by = it.from.map_or(json!("person"), |id| json!({"session": id}));
+        let line = |n: usize| json!({"n": n, "change": {"added": {"id": it.id, "text": it.text}}});
+        let near = |one: &&mut Value| one["by"] == by && one["at"].as_i64().is_some_and(|at| at - it.made < 20 * DAY);
+        if let Some(did) = all.iter_mut().find(near).and_then(|one| one["did"].as_array_mut()) {
+            did.push(line(did.len()));
+        } else {
+            let id = nova_model::ItemId::new();
+            all.push(json!({"id": id, "at": it.made, "by": by, "folder": null, "did": [line(0)], "until": null}));
+        }
+    }
+    if let Ok(got) = serde_json::from_value::<nova_model::Got>(json!({"moments": all})) {
+        s.window.nova.act(|d| (1..5_000).for_each(|id| d.hear("studio", Down::Got { id, got: Ok(got.clone()) })));
+        s.run(400.0);
+    }
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn what_nova_remembers() {
@@ -1321,6 +1345,7 @@ fn what_nova_remembers() {
         let you = [".of-you .panel-opens", "[id^=\"knows-\"] button"];
         it.to(&you);
         it.press(&you);
+        came(&mut it.s);
         it.shot("open");
     });
 }
@@ -1336,13 +1361,13 @@ pub(super) struct Film {
 
 impl Film {
     fn new(name: &str, s: Screen) -> Self {
-        Self::of(name, s, "night", (1200, 760))
+        Self::of(name, s, "night", (1200, 760), 2)
     }
 
-    /// In this look, so wide and so high.
-    pub fn of(name: &str, mut s: Screen, look: &str, (wide, high): (u16, u16)) -> Self {
+    /// In this look, so wide and so high, with so many points for one.
+    pub fn of(name: &str, mut s: Screen, look: &str, (wide, high): (u16, u16), scale: u16) -> Self {
         s.window.nova.act(|d| _ = d.set("frame", look));
-        s.window.ui.set_viewport(wide.into(), high.into(), 2.0);
+        s.window.ui.set_viewport(wide.into(), high.into(), scale.into());
         s.over_nothing();
         s.run(800.0);
         let mut makes = Command::new("ffmpeg");
@@ -1355,7 +1380,7 @@ impl Film {
             "-pix_fmt",
             "rgba",
             "-s",
-            &format!("{}x{}", wide * 2, high * 2),
+            &format!("{}x{}", wide * scale, high * scale),
             "-r",
             "60",
             "-i",
@@ -1532,6 +1557,62 @@ fn film_of_the_inbox() {
     }
     film.rolls(1600.0);
     film.ends();
+}
+
+/// 11: a panel is taken, the others make room, it is put down, and then Alt and an arrow do the same.
+fn sorting(look: &str) {
+    for size in SIZES {
+        let mut s = starts(|_| ());
+        let given = remembers(&mut s);
+        counted(&mut s, &given);
+        let mut film = Film::of(&format!("11-memory-film-{look}-{}", size.0), s, look, (size.0 as u16, size.1 as u16), 1);
+        // The first that may be moved, and past its neighbours.
+        let (from, to) = (2, if size.0 > 1000.0 { 4 } else { 3 });
+        // In a narrow window they stand further down.
+        let first = film.s.all(".panel-place")[from];
+        film.s.window.ui.scroll_into_view(first, ScrollBlock::Center);
+        film.rolls(500.0);
+        let middle = |film: &mut Film, at: usize| {
+            let it = film.s.all(".panel-place")[at];
+            let [x, y, w, _] = film.s.rect(it);
+            (x + w / 2.0, y + 30.0)
+        };
+        let ((x, y), to) = (middle(&mut film, from), middle(&mut film, to));
+        let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), PLAIN);
+        film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        film.rolls(200.0);
+        film.s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        for step in 1..=48 {
+            let way = f64::from(step) / 48.0;
+            let way = (way * way * (3.0 - 2.0 * way)) as f32;
+            let (x, y) = (x + (to.0 - x) * way, y + (to.1 - y) * way);
+            film.s.does(InputEvent::PointerMove { x, y, pointer, mods });
+            film.rolls(1000.0 / 60.0);
+        }
+        film.rolls(600.0);
+        film.s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
+        film.rolls(700.0);
+        film.s.over_nothing();
+        // The keys are at the one that was put down.
+        for back in [true, true, false] {
+            let key = if back { Key::Left } else { Key::Right };
+            film.key(key, Modifiers { alt: true, ..PLAIN });
+            film.rolls(500.0);
+        }
+        film.ends();
+    }
+}
+
+#[test]
+#[ignore = "a film"]
+fn film_of_sorting_memory_in_night() {
+    sorting("night");
+}
+
+#[test]
+#[ignore = "a film"]
+fn film_of_sorting_memory_in_black() {
+    sorting("black");
 }
 
 /// 2: the list opens, an agent in it, and one finds a model.
