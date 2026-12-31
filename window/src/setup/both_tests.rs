@@ -7,7 +7,7 @@ use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use nova_link::{Ear, Follows, Later, Line as Wire, Out, Road, Stands, Stream, follow};
-use nova_model::{Down, Host, HostId, HowFar, HowNew, Newest, PROTOCOL, StartId, ThingId};
+use nova_model::{Down, Get, Got, Host, HostId, HowFar, HowNew, Newest, PROTOCOL, StartId, ThingId, Up};
 use nova_road::Control;
 use nova_setup::Version;
 use stencil_ui::ScrollBlock;
@@ -83,6 +83,18 @@ impl Other {
         s.window.nova.act(|d| {
             d.link(&self.road);
             d.hear(&self.road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        });
+    }
+
+    /// All of its list is there, so it is awake.
+    fn lists(&self, s: &mut Screen) {
+        s.window.nova.act(|d| {
+            d.hear(&self.road, Down::Rows { rev: 1, rows: vec![], anew: true });
+            for out in d.take() {
+                if let nova_desk::Out::Say { up: Up::Get { id, get: Get::Older { .. } }, .. } = out {
+                    d.hear(&self.road, Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
+                }
+            }
         });
     }
 
@@ -365,6 +377,49 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
 }
 
+/// A copy that cannot do it, and one that has what the source has while this window is newer still.
+#[test]
+fn a_computer_on_which_a_press_changes_nothing_is_not_offered_again() {
+    for (far, words) in [
+        (HowNew::Cannot, "Mac miniThat copy does not update itself. Get the newest there"),
+        (HowNew::Newest, "Mac miniHas the newest"),
+    ] {
+        let mut s = Screen::new();
+        both().forgets();
+        here_for_a_test(&s);
+        settings(&mut s);
+        let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+        s.run(48.0);
+        presses(&mut s, "#update-all");
+        mini.hears();
+        mini.says(far);
+        s.until(words, |s| lines(s) == [words]);
+        assert!(s.all("#update-all").is_empty(), "a button that does nothing");
+        assert_eq!(kept(&s), None);
+        // Now it is on the version of this one, and nothing is left to say.
+        let here = super::place::built().whole();
+        mini.greets(&mut s, &here);
+        s.run(48.0);
+        assert!(s.all("#update-all").is_empty());
+        if words.ends_with("newest") {
+            assert!(lines(&s).is_empty(), "all is well: {:?}", lines(&s));
+        }
+    }
+}
+
+/// What the engine beside this window says of itself is not said of another computer.
+#[test]
+fn the_foot_says_of_another_computer_that_the_two_do_not_fit() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    let mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    mini.leaves(&mut s, nova_model::STRANGE);
+    s.run(400.0);
+    let text = s.text();
+    assert!(text.contains("The Nova on Mac mini does not fit this one"), "{text}");
+    assert!(!text.contains("close Nova everywhere"), "{text}");
+}
+
 fn each_state() -> Vec<(Stands, &'static str)> {
     let says = |far| Stands::Says(HowFar { host: host("Mac mini", "0.0.1"), far });
     let v = || "9.0.0".to_owned();
@@ -512,4 +567,100 @@ fn pictures_of_the_other_computers() {
     mini.says(HowNew::Bad { version: "9.0.0".into() });
     s.until("that it fell back", |s| s.text().contains("did not open there"));
     shot(&mut s, "06-one-fell-back");
+}
+
+/// What a person sees of the press itself, of every state that another computer can be in, and of Connections.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_every_state() {
+    let v = || "9.0.0".to_owned();
+    let rounds = [
+        vec![
+            HowNew::Looks,
+            HowNew::Getting { version: v(), percent: 72 },
+            waits(&["Fix the login", "Prices"], 1),
+            waits(&[], 0),
+            HowNew::Changes { version: v() },
+            HowNew::Newest,
+        ],
+        vec![
+            HowNew::Bad { version: v() },
+            HowNew::Unread { version: v() },
+            HowNew::NoRoom,
+            HowNew::Away,
+            HowNew::Refused { why: "The signature does not fit.".into() },
+            HowNew::Off,
+            HowNew::Cannot,
+        ],
+    ];
+    let names = ["Mac mini", "MacBook Air", "Studio", "Workshop", "Server", "Laptop", "Reception"];
+    let wide = [(1440.0, 900.0), (860.0, 800.0), (480.0, 900.0)];
+    let shot = |s: &mut Screen, what: &str, name: &str| {
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for (wide, high) in wide {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.run(200.0);
+                s.window.ui.scroll_into_view(s.one(what), ScrollBlock::Center);
+                s.run(700.0);
+                s.still(&format!("both-{name}-{look}-{wide}"));
+            }
+        }
+        s.window.nova.act(|d| _ = d.set("frame", "night"));
+        s.window.ui.set_viewport(1100.0, 900.0, 2.0);
+        s.run(200.0);
+    };
+    for (n, round) in rounds.into_iter().enumerate() {
+        let mut s = Screen::new();
+        both().forgets();
+        here_for_a_test(&s);
+        settings(&mut s);
+        s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+        let mut all: Vec<_> =
+            round.iter().zip(1..).map(|(_, k)| Other::there(&mut s, k, names[k as usize - 1], "0.0.1")).collect();
+        let mut old = (n == 0).then(|| Other::there(&mut s, 9, "Old laptop", "0.0.1"));
+        s.run(48.0);
+        if n == 0 {
+            // The pointer on the button, and the button held down.
+            s.window.ui.scroll_into_view(s.one("#update-all"), ScrollBlock::Center);
+            s.run(700.0);
+            s.over(s.one("#update-all"));
+            s.run(400.0);
+            s.still("both-10-pointer-on-it");
+            s.over_nothing();
+            s.run(400.0);
+        }
+        presses(&mut s, "#update-all");
+        s.still(&format!("both-11-just-pressed-{n}"));
+        for (it, far) in all.iter_mut().zip(round) {
+            it.hears();
+            it.says(far);
+        }
+        if let Some(old) = &mut old {
+            for _ in 0..2 {
+                old.hears();
+                old.hangs_up();
+            }
+        }
+        let last = if n == 0 { "too old to be told" } else { "does not update itself" };
+        s.until("how they stand", |s| s.text().contains(last) && !s.text().contains("Asking"));
+        shot(&mut s, ".update-others", &format!("12-states-{n}"));
+    }
+    // The quiet line in the row of the computer, and the one that no longer fits.
+    let mut s = Screen::new();
+    both().forgets();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    mini.lists(&mut s);
+    let air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
+    air.leaves(&mut s, nova_model::STRANGE);
+    shot(&mut s, "#update-all", "13-does-not-fit");
+    s.press("#connections");
+    s.run(700.0);
+    for (wide, high) in wide {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(700.0);
+        s.still(&format!("both-14-connections-{wide}"));
+    }
 }

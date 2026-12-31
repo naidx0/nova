@@ -89,6 +89,12 @@ impl Wish {
 }
 
 impl Both {
+    /// As after a start of the program.
+    #[cfg(test)]
+    pub fn forgets(&mut self) {
+        (self.wish, self.runs) = (None, vec![]);
+    }
+
     /// Changes what is still to come, and keeps it.
     fn wishes(&mut self, data: &Path, change: impl FnOnce(&mut Wish)) {
         let had = self.wish.get_or_insert_with(|| Wish::read(data));
