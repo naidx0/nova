@@ -6,6 +6,7 @@ mod alone;
 mod alone_tries;
 mod asks;
 mod extends;
+mod far;
 mod files;
 mod hangs;
 mod keys;

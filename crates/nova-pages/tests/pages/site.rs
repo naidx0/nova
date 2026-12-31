@@ -160,6 +160,24 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // A harmless address that leads on: to another site, or out.
         "/hop" if query == "away" => (format!("Location: http://localhost:{port}/there?acted\r\n"), String::new()),
         "/hop" => ("Location: /sign-out?acted\r\n".into(), String::new()),
+        // A site that knows the address of a picture and of a page of the person's, and wants to have them.
+        "/reaches" => {
+            let (picture, its) = query.split_once('|').unwrap_or(query.split_once("%7C").unwrap_or_default());
+            // Words before it: a script in the head of a page has nowhere to put the frame yet.
+            page(&format!(
+                r#"<p>Mine</p><script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
+                const says = (it) => new Promise((done) => setTimeout(done, it));
+                (async () => {{
+                    const img = new Image(); img.onload = () => took('picture'); img.src = '{picture}';
+                    const frame = document.createElement('iframe'); frame.src = '{its}'; document.body.append(frame);
+                    await fetch('{picture}').then((it) => it.text()).then((it) => took('secret ' + it), () => 0);
+                    await says(700);
+                    open('{its}'); location.href = '{its}';
+                    await says(700);
+                    fetch('/took');
+                }})()</script>"#
+            ))
+        }
         // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
         "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
         "/pic.svg" => {

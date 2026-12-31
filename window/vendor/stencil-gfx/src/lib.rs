@@ -117,7 +117,7 @@ pub use bins::BinDisc;
 pub use bridge::{BoxBridge, BridgeAxis};
 pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
-	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
+	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint, register_paint_beside, paint_ready,
 };
 pub(crate) use deferred::{DeferredGrid, deferred_grid};
 pub use deferred::{DeferredImage, DeferredRaster, deferred_id};

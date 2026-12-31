@@ -1965,8 +1965,15 @@ async fn wake_before_message() -> (tempfile::TempDir, puppet::Here, Window, Thin
 async fn a_lent_look_ends_with_its_turn_even_when_a_message_is_already_waiting() {
     let (_folder, _host, mut w, thing, p, key) = wake_before_message().await;
     let name = "Till".to_owned();
-    let it =
-        Lent { id: LentId::new(), to: thing, name: name.clone(), program: "Ledger".into(), tab: true, needs: None };
+    let it = Lent {
+        id: LentId::new(),
+        to: thing,
+        name: name.clone(),
+        program: "Ledger".into(),
+        tab: true,
+        whole: false,
+        needs: None,
+    };
     w.send(Up::Lent(vec![it]));
     let id = uuid::Uuid::now_v7();
     let want = Want::Read { what: name, from: None };
@@ -2039,8 +2046,15 @@ async fn cancel_dispatched_read(lent: bool) {
     let one = p.thread(space, "Clerk").await;
     let what = if lent {
         let name = "Till".to_owned();
-        let it =
-            Lent { id: LentId::new(), to: one, name: name.clone(), program: "Ledger".into(), tab: true, needs: None };
+        let it = Lent {
+            id: LentId::new(),
+            to: one,
+            name: name.clone(),
+            program: "Ledger".into(),
+            tab: true,
+            whole: false,
+            needs: None,
+        };
         p.w.send(Up::Lent(vec![it]));
         name
     } else {

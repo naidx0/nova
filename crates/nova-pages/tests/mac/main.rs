@@ -13,6 +13,9 @@ mod asks;
 #[cfg(target_os = "macos")]
 mod extensions;
 #[cfg(target_os = "macos")]
+#[path = "../pages/far.rs"]
+mod far;
+#[cfg(target_os = "macos")]
 #[path = "../pages/files.rs"]
 mod files;
 #[cfg(target_os = "macos")]
@@ -63,6 +66,7 @@ fn main() -> std::process::ExitCode {
         alone::ALL,
         whose::ALL,
         makes::ALL,
+        far::ALL,
         files::ALL,
         signs::ALL,
         shut::ALL,
