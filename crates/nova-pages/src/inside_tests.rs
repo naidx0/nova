@@ -57,6 +57,42 @@ fn what_waits_is_said_in_its_order() {
     assert_eq!(order.last().map(String::as_str), Some("nova 4711"), "{order:?}");
 }
 
+/// Only a page in which nothing was typed is put away, so Nova hears of the first letter, and when a hand took all of it out.
+#[test]
+fn nova_knows_whether_words_of_a_hand_stand_there() {
+    let writes = r#"name.value = "x"; happens("input", name);"#;
+    let empties = r#"name.value = ""; happens("input", name);"#;
+    let also = r#"key(paper, "a");"#;
+    for (how, does, told) in [
+        ("a letter, and another", format!("{writes}{writes}"), "typed here"),
+        ("taken out by hand", format!("{writes}{empties}"), "typed here|typed none"),
+        ("and written again", format!("{writes}{empties}{writes}"), "typed here|typed none|typed here"),
+        ("another place still has some", format!("{writes}{also}{empties}"), "typed here"),
+        ("emptied by the site", format!(r#"{writes} name.value = ""; passes(9000);"#), "typed here"),
+        ("in a frame", format!("globalThis.top = {{}}; {writes}{empties}"), "typed inside"),
+    ] {
+        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+    }
+}
+
+/// Many an editor takes the key for itself and writes the letter by script. The engine says nothing of an input then.
+#[test]
+fn a_letter_that_the_site_writes_itself_counts_as_typed() {
+    for (how, does, told) in [
+        ("a letter", r#"key(paper, "a")"#, "typed here"),
+        ("one that needs two keys", r#"key(paper, "@", { ctrlKey: true, altKey: true })"#, "typed here"),
+        ("in a field", r#"key(name, "a")"#, "typed here"),
+        ("what was copied", r#"happens("paste", paper)"#, "typed here"),
+        ("copies", r#"key(paper, "c", { ctrlKey: true }); key(paper, "c", { metaKey: true })"#, ""),
+        ("goes down", r#"key(paper, "ArrowDown")"#, ""),
+        ("where nothing is written", r#"key(element({ localName: "p" }), " ")"#, ""),
+        ("on a box to tick", r#"key(element({ localName: "input", type: "checkbox" }), " ")"#, ""),
+        ("by a script", r#"key(paper, "a", { isTrusted: false })"#, ""),
+    ] {
+        assert_eq!(order("", &format!("tells(); {does}")).join("|"), told, "{how}");
+    }
+}
+
 const CARD: &str = "4111111111111111";
 
 /// By what the site calls the field, and a number by itself. Whoever filled it in: a person, a password manager or a site.
