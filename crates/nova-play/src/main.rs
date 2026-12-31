@@ -16,6 +16,7 @@ mod catalog {
         servers::{AskServer, DoServer},
         terminal::TerminalUp,
         waiting::DoWaiting,
+        wrote::DoLetter,
     };
     include!(concat!(env!("OUT_DIR"), "/verbs.rs"));
 }
