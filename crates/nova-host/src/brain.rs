@@ -93,8 +93,9 @@ pub struct Inbox {
     standing: Mutex<(nova_model::Rev, Vec<nova_model::Decision>)>,
     /// How far it was read for letters of servers that are no mailbox, while there was none.
     no_letters: Mutex<String>,
-    /// The open cards of services by the page that they are about, as the last look had them.
-    cards: Mutex<HashMap<String, (DecisionId, String)>>,
+    /// The open cards of services by the page that they are about, as the last look had them, and how far the work file was
+    /// then. Looks go beside each other, and one that saw less than this can be over after it.
+    cards: Mutex<(u64, HashMap<String, (DecisionId, String)>)>,
     /// The open cards of letters by what the letter is called, the oldest first, as the last look had them.
     letters: Mutex<Vec<(String, DecisionId)>>,
     /// What waits for the person, as every window of theirs was told last.
@@ -284,7 +285,7 @@ impl Inbox {
 
     /// The cards of these talks. What stands as a card is answered there.
     fn carded(&self, letters: &HashMap<i64, DecisionId>, talks: &mut [Talk]) {
-        let cards = crate::lock(&self.cards);
+        let cards = &crate::lock(&self.cards).1;
         for talk in talks {
             let service = talk.url.as_deref().filter(|_| matches!(talk.kind, Kind::Service | Kind::Message));
             talk.card =
@@ -296,7 +297,7 @@ impl Inbox {
     fn waiting(&self, b: &Brain, letters: &HashMap<i64, DecisionId>) -> nova_brain::Result<Vec<Talk>> {
         let mut all = b.waiting()?;
         self.carded(letters, &mut all);
-        let cards = crate::lock(&self.cards);
+        let cards = &crate::lock(&self.cards).1;
         let asked = |url: &str| cards.get(page(url)).is_some_and(|it| it.1 == "github");
         all.retain(|it| !it.url.as_deref().is_some_and(asked));
         Ok(all)
@@ -662,7 +663,10 @@ impl Host {
     fn from_services(&self) -> Result<(), String> {
         let why = |no: No| no.words;
         let lost = |e: nova_store::Error| e.to_string();
-        let cards = self.standing(&self.core()).map_err(lost)?;
+        let (seen, cards) = {
+            let core = self.core();
+            (core.store.rev(), self.standing(&core).map_err(lost)?)
+        };
         #[cfg(feature = "pretend")]
         if fs::rename(self.folder.join("slow-cards"), self.folder.join("held-cards")).is_ok() {
             // As on a busy computer: another look is quicker than this one, here until a test says so.
@@ -677,7 +681,11 @@ impl Host {
             .filter(|it| it.source == "github" || SERVICES.iter().any(|s| s.name() == it.source))
             .filter_map(|it| Some((page(it.url.as_deref()?).to_owned(), (it.id, it.source.clone()))))
             .collect();
-        let was = std::mem::replace(&mut *crate::lock(&self.inbox.cards), open.clone());
+        let was = {
+            let mut last = crate::lock(&self.inbox.cards);
+            // What it did not see yet was not answered.
+            if seen < last.0 { HashMap::new() } else { std::mem::replace(&mut *last, (seen, open.clone())).1 }
+        };
         for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
             self.inbox.with(|b| b.decided(source, url)).map_err(why)?;
         }
