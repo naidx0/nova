@@ -179,6 +179,6 @@ fn a_terminal_that_runs_on_stands_first_and_beside_the_five() {
     // It is called after its folder.
     assert_eq!(lines[0], "Shopruns");
     assert!(!lines[1..].iter().any(|it| it.contains("runs")), "{lines:?}");
-    s.press(".all-tabs > .all-go");
+    s.press_with(s.all(".all-tabs > .all-go")[0], PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.desk.front() == View::Thing(shell));
 }
