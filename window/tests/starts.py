@@ -25,6 +25,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
+`--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
@@ -503,6 +504,7 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
+    ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -513,6 +515,9 @@ def main():
         root = pathlib.Path(__file__).resolve().parents[2]
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nova-mcp"], cwd=root, check=True)
         return tools_weigh.main([*(it.resolve() for it in ask.exes), root / "target/release/nova-mcp.exe"])
+    if ask.afar:
+        import afar
+        return afar.main([it.resolve() for it in ask.exes])
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
     os.environ["STARTS_OUT"] = str(out)

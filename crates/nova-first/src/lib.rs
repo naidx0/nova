@@ -60,7 +60,8 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
-/// Whoever sits here sees this computer from another one, by Remote Desktop. A Mac does not tell.
+/// Whoever sits here sees this computer from another one, by Remote Desktop. It can begin and end while a program runs. A
+/// Mac does not tell.
 pub fn remote() -> bool {
     system::remote()
 }

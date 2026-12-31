@@ -435,7 +435,7 @@ pub fn shoots(doc: &Document) -> bool {
 }
 
 fn due(doc: &Document, of: impl Fn(Light) -> bool) -> Option<f64> {
-    if doc.reduced_motion || doc.occluded() {
+    if crate::pace::at_once(doc) || doc.occluded() {
         return None;
     }
     let sweep = doc.state::<Sweep>(doc.root())?;
@@ -549,7 +549,7 @@ pub fn title(doc: &Document, node: NodeId) -> bool {
 /// Whether a light that we draw is on its way over a title or a helper now.
 pub fn crosses(doc: &mut Document) -> bool {
     let root = doc.root();
-    if doc.now % PASSES > CROSSES {
+    if doc.now % PASSES > CROSSES || crate::pace::afar(doc) {
         return false;
     }
     let Some(mut lights) = doc.take_state::<Lights>(root) else { return false };

@@ -139,7 +139,7 @@ impl Painted for Gleam {
         }
         let Some(next) = next.filter(|_| !cx.doc.occluded() && held.is_none()) else { return };
         // In the same pictures as the cells.
-        let step = crate::pace::apart(cx.doc) * 2.0;
+        let step = crate::pace::signs(cx.doc);
         cx.request_frame_at((((cx.now + next + EARLY) / step).floor() + 1.0) * step - EARLY);
     }
 }

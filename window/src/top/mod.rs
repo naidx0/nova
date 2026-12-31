@@ -497,7 +497,7 @@ impl Top {
         }
         // By key nothing sets out, but while the row is on its way all go on together, or some would jump over the others.
         let on = now.keys().any(|it| glide::goes_there(doc, *it));
-        let slides = !doc.reduced_motion
+        let slides = !crate::pace::at_once(doc)
             && !was.is_empty()
             && (goes == Goes::Always || goes == Goes::ByHand && (!by_key || opens || on));
         let inside = |doc: &Document, place: NodeId, what: &str| {

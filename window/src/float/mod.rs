@@ -26,7 +26,7 @@ use crate::press::{hand, press, rests, soon};
 use crate::start::Icon;
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
 mod yes;
 
 pub use yes::{Ask, Writes, Yes};

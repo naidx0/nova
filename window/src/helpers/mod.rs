@@ -272,7 +272,7 @@ impl Page {
             now.push((key.to_string(), it, y));
         }
         let was = std::mem::take(&mut self.lines);
-        if !doc.reduced_motion {
+        if !crate::pace::at_once(doc) {
             glide::passes(doc, &was, &now);
             for (key, node, y) in &now {
                 if let Some((_, _, stood)) = was.iter().find(|it| it.0 == *key).filter(|it| (it.2 - y).abs() > 1.0) {

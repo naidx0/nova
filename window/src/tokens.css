@@ -78,9 +78,11 @@
   --lives: 60s;
 }
 /* What a key does is there with the next picture (`listen` in press.rs). */
-:root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; --lets-go: 0ms; }
+:root:is(.by-key, .afar) { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; --lets-go: 0ms; }
 /* Until the next press the window counts as led by keys. A list with the pointer on it is led by the hand. */
 :root.by-key :is(.glass, .pop):hover { --lets-go: 80ms; }
+/* Seen from another computer each picture on the way had to be sent (pace.rs). */
+:root.afar { --slides: 0ms; --turns: 0ms; --changes: 0ms; --glides: 0ms; }
 
 /* Glass, in three kinds and no fourth, the same on both systems. Small pills are clear: one sees what lies behind. The box and
    what opens are frosted: a colour lies behind them and never a shape. What one reads for minutes is deep, nearly solid. Each has

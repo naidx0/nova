@@ -24,7 +24,10 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Power::{
     GetSystemPowerStatus, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest, SYSTEM_POWER_STATUS,
 };
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
+};
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, AvSetMmThreadCharacteristicsW, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess,
     GetCurrentProcessId, GetCurrentThread, GetThreadPriority, OpenProcess, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
@@ -242,11 +245,6 @@ pub fn saves_power() -> bool {
     }
 }
 
-pub fn remote() -> bool {
-    // SAFETY: it only asks.
-    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
-}
-
 /// A computer that does not know it has no battery.
 pub fn on_power() -> bool {
     // SAFETY: zeros are a valid value, and the system fills it in.
@@ -283,6 +281,39 @@ impl Drop for Awake {
         // SAFETY: what `awake` made, closed once. What was asked with it ends then.
         unsafe { CloseHandle(self.0) };
     }
+}
+
+/// Windows answers the plain question wrongly where the session has a graphics card of its own. There it counts whether the
+/// session is the one that the screen of this computer shows, as Microsoft says it.
+pub fn remote() -> bool {
+    // SAFETY: a plain question.
+    if unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0 {
+        return true;
+    }
+    let (mut ours, mut shown, mut long) = (0u32, 0u32, size_of::<u32>() as u32);
+    let names = [r"SYSTEM\CurrentControlSet\Control\Terminal Server", "GlassSessionId"]
+        .map(|it| it.encode_utf16().chain([0]).collect::<Vec<_>>());
+    let [folder, name] = &names;
+    // SAFETY: both names end with a zero, and the system writes no more than the size it is told.
+    let known = unsafe {
+        let (shown, kind) = ((&raw mut shown).cast(), std::ptr::null_mut());
+        ProcessIdToSessionId(GetCurrentProcessId(), &mut ours) != 0
+            && RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                folder.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_DWORD,
+                kind,
+                shown,
+                &mut long,
+            ) == 0
+    };
+    elsewhere(ours, known.then_some(shown))
+}
+
+/// Whether this session is another than the one on the screen here. The one of the services has no screen at all.
+fn elsewhere(ours: u32, shown: Option<u32>) -> bool {
+    ours != 0 && shown.is_some_and(|shown| ours != shown)
 }
 
 /// What the person chose themselves lies here. What Remote Desktop makes of it for a session lies in a place of its own.
@@ -368,6 +399,14 @@ mod tests {
     /// Both as they lay on a computer on 29 December 2026, while somebody sat at it over Remote Desktop.
     const CHOSEN: [u8; 8] = [0x9e, 0x1e, 0x03, 0x80, 0x12, 0, 0, 0];
     const OF_THE_SESSION: [u8; 8] = [0x90, 0x04, 0x03, 0x80, 0x10, 0, 0, 0];
+
+    #[test]
+    fn a_session_that_the_screen_here_does_not_show_is_seen_from_another_computer() {
+        assert!(elsewhere(2, Some(1)));
+        assert!(!elsewhere(1, Some(1)) && !elsewhere(0, Some(1)) && !elsewhere(1, None));
+        // Whoever runs this one, the question has an answer.
+        remote();
+    }
 
     #[test]
     fn remote_desktop_does_not_choose_less_movement_for_the_person() {

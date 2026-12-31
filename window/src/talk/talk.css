@@ -1075,7 +1075,7 @@ a.named:hover { background: var(--pressed); }
 .edge .edge-light { top: 0; }
 /* The system plays it. Its place stays. */
 .edge-light.edge-played { animation: none; background: none; }
-.edge-light.under-glass { animation: none; }
+.edge-light.under-glass, :root.afar .edge-light { animation: none; }
 @keyframes shoots { from { background-position: -160px 0; animation-timing-function: var(--runs); } 20.8333%, to { background-position: calc(100% + 160px) 0; } }
 .unseen .edge-light { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .edge-light { display: none; } }

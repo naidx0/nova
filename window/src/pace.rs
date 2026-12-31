@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use nova_first::AtWork;
 
+use crate::signs::cells::EARLY;
 use crate::signs::lent::May;
 use stencil_ui::anim::{FramePolicy, Pace};
 use stencil_ui::{Document, EventKind};
@@ -36,6 +37,38 @@ struct Rests;
 
 /// How far the pictures of what only shows life lie apart, in milliseconds.
 struct Apart(f64);
+
+/// Somebody looks at this window from another computer. Each picture is packed and sent there, and what does not fit the line
+/// comes late and in a heap. So nothing fades or glides, no light runs, words are whole when they come, and signs go in
+/// a few steps. Words keep their 30 steps a second: in a real session they came as evenly as 15, and cost the same.
+struct Afar;
+
+/// Milliseconds between two pictures of a sign seen from there.
+const SIGNS_AFAR: f64 = 2000.0 / 15.0;
+
+pub fn afar(doc: &Document) -> bool {
+    doc.state::<Afar>(doc.root()).is_some()
+}
+
+/// Whether what takes another place is there at once: the person wants less motion, or each step on the way had to be sent.
+pub fn at_once(doc: &Document) -> bool {
+    doc.reduced_motion || afar(doc)
+}
+
+/// Milliseconds between two pictures of a sign.
+pub fn signs(doc: &Document) -> f64 {
+    if afar(doc) { SIGNS_AFAR } else { 2.0 * apart(doc) }
+}
+
+/// The clock that signs go by. Seen from afar it stands between two of their pictures: one that comes for something else
+/// has the same sign in it, and it is not sent again.
+pub fn clock(doc: &Document) -> f64 {
+    if !afar(doc) {
+        return doc.now;
+    }
+    let step = signs(doc);
+    ((doc.now + EARLY) / step).floor() * step
+}
 
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.
 pub fn moved(doc: &mut Document) {
@@ -169,6 +202,8 @@ pub struct Rate {
     /// The system can play the small signs in this window.
     pub plays: bool,
     looked: Option<f64>,
+    /// When it asked last whether that is so.
+    asked_far: Option<f64>,
     /// Others lie over all of it.
     pub behind: bool,
     /// So it is, and nothing is drawn, as something would move.
@@ -186,8 +221,8 @@ impl Rate {
             self.asked = Some(ui.now);
             // A test does not go by how this computer is set.
             self.saves = if cfg!(test) { self.saves } else { nova_first::saves_power() };
-            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
+        self.looks_afar(ui);
         let root = ui.root();
         if ui.take_state::<Hand>(root).is_some() {
             self.hand = Some(ui.now);
@@ -246,6 +281,29 @@ impl Rate {
             self.wakes = self.moved + STILL;
             ui.wake_at(self.wakes);
         }
+    }
+
+    /// A session of Remote Desktop begins and ends while Nova runs.
+    fn looks_afar(&mut self, ui: &mut Document) {
+        if self.asked_far.is_none_or(|at| ui.now - at >= LOOKS) {
+            self.asked_far = Some(ui.now);
+            // A test does not go by how somebody looks at this computer.
+            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
+        }
+        let (root, is) = (ui.root(), self.far);
+        if is == afar(ui) {
+            return;
+        }
+        if is {
+            ui.set_state(root, Afar);
+        } else {
+            ui.take_state::<Afar>(root);
+        }
+        ui.toggle_class(root, "afar", is);
+        // A step of the wheel is one picture and not ten.
+        let mut host = *ui.host_config();
+        host.prefs.smooth_scroll = !is;
+        ui.set_host_config(host);
     }
 
     /// Now and then how fast the screen is: a window can go to another one.

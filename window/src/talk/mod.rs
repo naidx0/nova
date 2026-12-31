@@ -60,6 +60,8 @@ pub mod relay;
 mod retired;
 pub mod rows;
 pub mod sees;
+#[cfg(test)]
+mod sent_tests;
 pub mod settled;
 #[cfg(test)]
 mod settled_tests;
@@ -504,7 +506,8 @@ impl Talk {
     }
 
     fn rolled(&mut self, doc: &mut Document, nova: &Nova) {
-        let still = doc.reduced_motion || self.pressed.is_some() || nova.clock - self.at_once.max(nova.pressed) < SOON;
+        let still =
+            crate::pace::at_once(doc) || self.pressed.is_some() || nova.clock - self.at_once.max(nova.pressed) < SOON;
         let list = doc.rect(self.list).raw();
         let one =
             |doc: &Document, what| doc.query_all_in(self.end, what).ok().and_then(|it: Vec<_>| it.last().copied());
@@ -640,7 +643,7 @@ impl Talk {
             && self.all.iter().any(|old| old.0 == first.1)
             && self.eye.follows.get()
             && !pressed
-            && !doc.reduced_motion
+            && !crate::pace::at_once(doc)
         {
             let (room, y) = (first.2 - head.2, doc.node(self.scroll).scroll.y);
             let up = if y < 1.0 { doc.max_scroll(self.scroll).y.min(room) } else { room };
@@ -672,7 +675,7 @@ impl Talk {
         };
         let gone: f32 = was.iter().filter(|it| now.iter().all(|now| now.1 != it.0)).map(|it| it.2).sum();
         let gone = if now[0].1 == line.0 { gone } else { gone - now[0].3 };
-        if gone < 1.0 || doc.reduced_motion {
+        if gone < 1.0 || crate::pace::at_once(doc) {
             return gone >= 1.0;
         }
         let known = |id: RowId, y: f32| Some((was.iter().find(|it| it.0 == id)?.1 - line.1) - (y - now[0].2));
@@ -751,7 +754,7 @@ impl Area for Talk {
         if let Some(line) = looks.and_then(|it| it.1) {
             (self.pressed, self.at_once) = (Some(line), nova.clock);
             self.lines =
-                if doc.reduced_motion || doc.has_class(doc.root(), "by-key") { vec![] } else { self.lines(doc) };
+                if crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") { vec![] } else { self.lines(doc) };
             // Where one sees them, also on their way: a row that changes gets another node.
             for (_, node, y, _) in &mut self.lines {
                 *y = doc.rect(*node).raw().y;
@@ -1067,7 +1070,7 @@ impl Area for Talk {
         let rests = self.eye.follows.get() && opened.is_none() && !self.is_at_work(doc);
         if let Some(from) = nova.desk.ends_from(self.thing).filter(|_| rests) {
             let thing = self.thing;
-            self.lines = if doc.reduced_motion { vec![] } else { self.lines(doc) };
+            self.lines = if crate::pace::at_once(doc) { vec![] } else { self.lines(doc) };
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
         let y = doc.node(self.scroll).scroll.y;
@@ -1099,7 +1102,7 @@ impl Area for Talk {
         let left = (end - y).min(rect.h);
         // A diagram that gets its height is nothing new to go to: who reads the end sees it stand.
         let left = if nova.clock - self.at_once.max(nova.pressed) < SOON
-            || doc.reduced_motion
+            || crate::pace::at_once(doc)
             || rows::draws(doc, self.list)
         {
             0.0

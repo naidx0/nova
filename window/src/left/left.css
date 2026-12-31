@@ -127,6 +127,7 @@
 /* The computer has more to do than it can: a name stands bright then, because a light in few pictures is worse than none. */
 .no-light :is(.busy .name, .busy .name-begins, .shines) { animation: none; background: none; color: var(--words); }
 @media (prefers-reduced-motion: reduce) { :is(.busy .name, .busy .name-begins, .shines) { animation: none; } }
+:root.afar :is(.busy .name, .busy .name-begins, .shines) { animation: none; }
 .shared-with { width: 14px; height: 14px; color: var(--words3); }
 .session .end, .head > span { position: relative; top: var(--half-down); }
 .session { --project: var(--step); --quiet: var(--helps); }

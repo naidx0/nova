@@ -81,7 +81,7 @@ pub fn uncovered(doc: &mut Document) {
 
 /// Glide only the bubbles that move. The talk already follows a send and respects reading further up.
 pub fn moves(doc: &mut Document, list: NodeId, scroll: NodeId) {
-    if doc.reduced_motion {
+    if crate::pace::at_once(doc) {
         doc.take_state::<Stood>(list);
         return;
     }

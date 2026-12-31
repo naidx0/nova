@@ -1624,7 +1624,7 @@ fn twenty_signs(s: &mut Screen) {
 
 /// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
 /// drawn, milliseconds of the processor, and those of them that drawing took, each for one second. `away`: the system itself says that nobody sees it.
-fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
+pub fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
     let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
     let mut draws = 0.0;
     while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
