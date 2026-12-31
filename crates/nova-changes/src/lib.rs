@@ -445,8 +445,15 @@ impl Book {
 
     /// When a file of code that this turn changed, by a step or with one of these, was last another one: its folder knows, also of
     /// what a command wrote. Nothing: there is none, or none of them is there any more.
-    pub fn changed_at(&self, _: RunId, _: &[Wrote]) -> Option<Ms> {
-        None
+    pub fn changed_at(&self, run: RunId, wrote: &[Wrote]) -> Option<Ms> {
+        let it = self.inner();
+        let job = it.state.jobs.iter().rfind(|j| j.run == run);
+        let steps = job.into_iter().flat_map(|j| &j.steps).map(|s| &s.path);
+        let at = |path: &String| {
+            let at = std::fs::symlink_metadata(it.repo.place(path)).ok()?.modified().ok()?;
+            at.duration_since(std::time::UNIX_EPOCH).ok().map(|it| it.as_millis() as Ms)
+        };
+        steps.chain(wrote.iter().map(|it| &it.path)).filter(|it| nova_model::proof::is_code(it)).filter_map(at).max()
     }
 }
 

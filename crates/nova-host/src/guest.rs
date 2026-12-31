@@ -363,6 +363,8 @@ impl Guest {
                     it.agent = nova_model::of_account(&it.agent).0.into();
                     // Where an agent read can be a place of the owner alone.
                     it.read = None;
+                    // They come from what a command printed, with the command.
+                    it.numbers.clear();
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {

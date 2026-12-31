@@ -3592,7 +3592,9 @@ impl Desk {
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
         let done = it.why == nova_model::Why::Done;
-        let ended = Some(end).filter(|end| done && chat.worked(end)).and_then(|end| chat.outcome(end));
+        // What proves its work stands in that line instead.
+        let plain = done && self.proof(thing, row).is_none();
+        let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -3606,8 +3608,15 @@ impl Desk {
     }
 
     /// What proves the work on code that ends with this row.
-    pub fn proof(&self, _: ThingId, _: usize) -> Option<&Proof> {
-        None
+    pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
+        self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
+    }
+
+    pub fn proof_at(&self, thing: ThingId, row: RowId) -> Option<&Proof> {
+        match self.chat(thing)?.made(row)? {
+            chat::Made::Files(_, proof) => proof.as_deref(),
+            _ => None,
+        }
     }
 
     /// The files that stand as made under the turn that ends here.

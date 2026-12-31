@@ -4538,7 +4538,7 @@ fn how_long_200_messages_take() {
 fn an_answer_says_what_it_took_and_the_newest_one_always() {
     let mut s = talk("say It was ## so.");
     s.until("it rests", |s| s.says(".answer").contains("so.") && !s.window.nova.desk.paper(thing(s)).works);
-    s.say("say I look.\nran npm test => ok\nedit src/lib.rs pub fn pay() {}\nsay It is **mended**.\\n\\n- once");
+    s.say("say I look.\nran npm test => ok\nedit src/notes.md What it costs\nsay It is **mended**.\\n\\n- once");
     s.until("it rests", |s| {
         s.all(".told").len() == 2 && !s.all(".changed").is_empty() && !s.window.nova.desk.paper(thing(s)).works
     });
@@ -4566,8 +4566,8 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     let says: Vec<_> = s.window.ui.children(told).to_vec().into_iter().map(|it| s.window.ui.text_content(it)).collect();
     // "Under the answer: Done in 18 s, and what the last run of its tests said" (#730), and nothing of it a second time.
     assert!(says[0].starts_with("Done in ") && says[1] == "The tests passed" && says[3] == "just now", "{says:?}");
-    assert!(says[4].ends_with(" tokens written") && s.all(".took").is_empty(), "{says:?}");
-    let tokens = s.window.ui.children(told)[4];
+    let tokens = s.window.ui.query_all_in(told, ".told-by").unwrap()[0];
+    assert!(s.window.ui.text_content(tokens).ends_with(" tokens written") && s.all(".took").is_empty(), "{says:?}");
     assert_eq!(seen(&s, tokens), 0.0, "what it cost is for who asks");
     s.over(answer);
     s.run(200.0);
@@ -5765,7 +5765,7 @@ fn an_hour_has_one_line_with_one_time() {
     s.window.ui.set_viewport(900.0, 900.0, 1.0);
     hour(&mut s, 0, None);
     assert!(
-        !s.says(".took").contains("1 h") && s.says(".row-newest .told").starts_with("Done in 1 h"),
+        !s.says(".took").contains("1 h") && s.says(".row-newest .told").contains("1 h"),
         "its work is one line, and how long it took stands once, under it: {}",
         s.says(".told")
     );
@@ -5783,19 +5783,16 @@ fn an_hour_has_one_line_with_one_time() {
         "{took:?} {job:?} {answer:?}"
     );
     // The files that stand there as made are not named a second time under it.
-    let changed = s.says(".changed");
+    let changed = s.says(".row-newest .proof-line");
     assert!(
-        changed.contains("pay.ts")
-            && !changed.contains("report.md")
-            && !changed.contains("checkout.html")
-            && changed.contains("more"),
+        changed.contains(" files") && !changed.contains("report.md") && !changed.contains("checkout.html"),
         "{changed}"
     );
     s.press(".took");
     s.run(400.0);
     assert!(s.rect(s.one(".row-job"))[3] > 30.0);
     assert!(
-        !s.says(".took").contains("1 h") && s.says(".row-newest .told").starts_with("Done in 1 h"),
+        !s.says(".took").contains("1 h") && s.says(".row-newest .told").contains("1 h"),
         "{}",
         s.says(".row-newest .told")
     );
@@ -8471,15 +8468,15 @@ fn the_list_opens_over_its_line_and_names_its_parts() {
 
 #[test]
 fn a_job_with_more_files_is_one_quiet_line_with_their_names() {
-    let mut s = talk("edit b.ts one\nedit a.ts one\\ntwo\nsay Done.");
+    let mut s = talk("edit b.md one\nedit a.md one\\ntwo\nsay Done.");
     s.until("its line", |s| !s.all(".changed").is_empty());
-    assert_eq!(s.says(".changed"), "a.ts+2b.ts+1");
+    assert_eq!(s.says(".changed"), "a.md+2b.md+1");
     // More than fit are counted, and one is there however long its name is.
-    let long = "a_name_that_goes_on_and_on_for_longer_than_one_line_has_room_for.ts";
-    let mut s = talk(&format!("edit {long} one\\ntwo\nedit b.ts one\nedit c.ts one\nsay Done."));
+    let long = "a_name_that_goes_on_and_on_for_longer_than_one_line_has_room_for.md";
+    let mut s = talk(&format!("edit {long} one\\ntwo\nedit b.md one\nedit c.md one\nsay Done."));
     s.until("its line", |s| !s.all(".changed").is_empty());
     // What one sees, wide and narrow: every file is a name or counted, none twice, in one line of which nothing hangs out.
-    for (wide, sees) in [(1440.0, format!("{long}+2 b.ts+1 c.ts+1")), (640.0, format!("{long}+2 and 2 more"))] {
+    for (wide, sees) in [(1440.0, format!("{long}+2 b.md+1 c.md+1")), (640.0, format!("{long}+2 and 2 more"))] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(300.0);
         assert_eq!(s.sees(".changed > *").join(" "), sees, "at {wide}");
@@ -8489,7 +8486,7 @@ fn a_job_with_more_files_is_one_quiet_line_with_their_names() {
         assert_eq!(cut, wide < 1000.0, "only where there is no room for it a name gives way");
     }
     let heard = s.window.ui.attr(s.one(".changed"), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert_eq!(heard, Some(format!("3 files changed: {long}, b.ts, c.ts")));
+    assert_eq!(heard, Some(format!("3 files changed: {long}, b.md, c.md")));
 }
 
 /// The words of the talk and those in the box stand on the same two edges, however wide the window is. Between the box and the

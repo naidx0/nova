@@ -19,7 +19,9 @@ use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
     ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
-    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
+    proof::{self, Measured},
+    says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -687,6 +689,19 @@ fn end_turn(
         why if rests => decisions::stopped(w, id, &turn, &why, prompt.map(|(id, _, pick)| (id, pick))),
         _ => Ok(()),
     }
+}
+
+/// So many items of a talk are read for a turn that is longer than others.
+const WHOLE_TURN: u32 = 5_000;
+
+/// What the commands of this turn measured before and after it changed the code. `items`: the newest of its session. Of a turn
+/// that began before those all is read, or the first change could be one from its middle.
+fn measured(w: &Write, thing: ThingId, run: RunId, items: &[Item], ended: &Ended) -> Result<Vec<Measured>> {
+    let of = |items: &[Item]| proof::measured(items.iter().filter(|i| i.run == Some(run)), ended);
+    if items.len() < sources::BACK as usize || items.last().is_some_and(|i| i.run != Some(run)) {
+        return Ok(of(items));
+    }
+    Ok(of(&w.newest(thing, 0, WHOLE_TURN)?))
 }
 
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
@@ -3190,16 +3205,17 @@ impl Worker {
             pieces.ends();
         }
         if let Some(diary) = t.diary.take() {
-            ended.wrote = diary.ends().await;
+            (ended.wrote, ended.changed_at) = diary.ends().await;
         }
         let mut seen: Vec<library::Seen> = vec![];
         let mut rows = None;
         let looks_back = |w: &mut Write| {
             let items = w.newest(self.thing, 0, sources::BACK)?;
-            Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
+            let numbers = measured(w, self.thing, t.run, &items, &ended)?;
+            Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?, numbers))
         };
-        if let Ok((all, mut told)) = host.write(Keep::Soon, looks_back) {
-            rows = Some(all);
+        if let Ok((all, mut told, numbers)) = host.write(Keep::Soon, looks_back) {
+            (rows, ended.numbers) = (Some(all), numbers);
             told.changed |= !ended.wrote.is_empty();
             let looks = move || {
                 let (all, sites) = made::all(&told, &folder, t.at);

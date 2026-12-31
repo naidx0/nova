@@ -1,10 +1,15 @@
-//! What a turn on code can prove, read from what really ran. The tests stand here first, and what they ask for comes next.
+//! What a turn on code can prove, read from what really ran: which files are code, what a command measured before and after the
+//! change, and whether something changed after it. No word of an agent is read here.
 
 use crate::{Body, Call, CallState, Ended, Item, Ms, Tool};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// So many numbers at most, the largest change first.
 pub const MOST: usize = 4;
+/// The clock of the files and that of the engine are not quite the same one.
+const CLOCKS: Ms = 100;
+
 /// A number that the same command printed before the first change and after the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Measured {
@@ -26,35 +31,297 @@ impl Measured {
     pub fn values(&self) -> [f64; 2] {
         [&self.before, &self.after].map(|it| it.replace(',', "").parse().unwrap_or(0.0))
     }
+
+    /// How many times as large the larger one is. Nothing is larger than what was nothing before.
+    fn change(&self) -> f64 {
+        let [a, b] = self.values();
+        let (small, large) = (a.min(b), a.max(b));
+        if small <= 0.0 { f64::INFINITY } else { large / small }
+    }
 }
 
-pub fn largest(_: &mut Vec<Measured>) {}
-
-pub fn is_code(_: &str) -> bool {
-    false
+/// The largest change first, and those that changed alike as they were printed.
+pub fn largest(all: &mut Vec<Measured>) {
+    all.sort_by(|a, b| b.change().total_cmp(&a.change()));
+    all.truncate(MOST);
 }
 
-pub fn is_several(_: &Call) -> bool {
-    false
+/// Whether this file is one of code: a change of it can break something that tests see. What one reads is none, and neither
+/// are pictures and data.
+pub fn is_code(path: &str) -> bool {
+    const NAMES: [&str; 8] =
+        ["dockerfile", "makefile", "gnumakefile", "rakefile", "gemfile", "justfile", "cmakelists.txt", "jenkinsfile"];
+    const ENDS: [&str; 96] = [
+        "rs", "go", "py", "pyi", "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro",
+        "java", "kt", "kts", "scala", "groovy", "gradle", "c", "h", "cc", "cpp", "cxx", "hh", "hpp", "hxx", "inl", "m",
+        "mm", "cs", "fs", "fsx", "vb", "swift", "dart", "php", "rb", "erb", "pl", "pm", "lua", "r", "jl", "ex", "exs",
+        "erl", "hrl", "hs", "clj", "cljs", "cljc", "ml", "mli", "elm", "nim", "zig", "v", "sv", "vhd", "sol", "sh",
+        "bash", "zsh", "fish", "ps1", "psm1", "bat", "cmd", "sql", "css", "scss", "sass", "less", "tf", "hcl", "proto",
+        "graphql", "gql", "wgsl", "glsl", "hlsl", "vert", "frag", "metal", "asm", "s", "cmake", "nix", "awk", "tcl",
+        "ipynb", "gd", "cu",
+    ];
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+    NAMES.contains(&&*name) || name.rsplit_once('.').is_some_and(|(_, end)| ENDS.contains(&end))
 }
 
-pub fn each_file(_: &Call) -> Option<Vec<(&str, Vec<&str>)>> {
-    None
+/// "3 files": of a patch of several Codex says only how many they were.
+pub fn is_several(call: &Call) -> bool {
+    let many = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
+    matches!(call.tool, Tool::Write | Tool::Read) && call.target.strip_suffix(" files").is_some_and(many)
 }
 
-pub fn changes_code(_: &Item) -> bool {
-    false
+/// What one patch did with several files: each path with the lines after it. Nothing where not all of them are there.
+pub fn each_file(call: &Call) -> Option<Vec<(&str, Vec<&str>)>> {
+    let many: usize = call.target.strip_suffix(" files").filter(|_| is_several(call))?.parse().ok()?;
+    let mut all: Vec<(&str, Vec<&str>)> = vec![];
+    if call.cut > 0 {
+        return None;
+    }
+    for line in call.out.lines() {
+        let says = line.strip_prefix("@@");
+        let place = says.is_some_and(|it| {
+            let line = it.trim().strip_prefix("Line ");
+            it.trim().is_empty() || line.is_some_and(|it| it.bytes().all(|b| b.is_ascii_digit()))
+        });
+        match says {
+            Some(" And more") => return None,
+            Some(path) if !place => all.push((path.trim(), vec![])),
+            _ if line == "…" => return None,
+            _ => all.last_mut()?.1.push(line),
+        }
+    }
+    (all.len() == many).then_some(all)
 }
 
-pub fn is_last(_: &Item, _: Option<u64>, _: &Ended) -> bool {
-    false
+/// Whether this step changed a file of code.
+pub fn changes_code(item: &Item) -> bool {
+    let Body::Call(call) = &item.body else { return false };
+    if call.tool != Tool::Write || call.state != CallState::Done {
+        return false;
+    }
+    match each_file(call) {
+        Some(all) => all.iter().any(|it| is_code(it.0)),
+        // Nobody says which they were.
+        None => is_several(call) || is_code(&call.target),
+    }
 }
 
-pub fn measured<'a>(_: impl Iterator<Item = &'a Item>, _: &Ended) -> Vec<Measured> {
-    vec![]
+/// Whether nothing of the code changed after this command began: no step after it, and no file since it ended, which is how
+/// one sees what another command wrote.
+pub fn is_last(run: &Item, last: Option<u64>, ended: &Ended) -> bool {
+    let Body::Call(call) = &run.body else { return false };
+    let end = run.at + call.took.unwrap_or(0);
+    last.is_none_or(|last| last < run.n) && ended.changed_at.is_none_or(|at| at <= end + CLOCKS)
 }
 
-pub fn fill(_: &mut [Item]) {}
+/// What the same command measured before the first change of this turn and after its last one. `items`: all of the turn that
+/// `ended` ends, in any order.
+pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec<Measured> {
+    let mut items: Vec<_> = items.filter(|i| matches!(i.body, Body::Call(_))).collect();
+    items.sort_unstable_by_key(|i| i.n);
+    let changes: Vec<_> = items.iter().filter(|i| changes_code(i)).map(|i| i.n).collect();
+    let ran = |i: &&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Run && it.state != CallState::Refused);
+    let runs: Vec<_> = items.into_iter().filter(ran).collect();
+    let by_command = ended.wrote.iter().any(|it| is_code(&it.path));
+    let first = match (changes.first(), by_command) {
+        (None, false) => return vec![],
+        // Any command from the first one on can have written it.
+        (_, true) => runs.first().map(|i| i.n + 1).into_iter().chain(changes.first().copied()).min().unwrap_or(0),
+        (Some(first), false) => *first,
+    };
+    // By what ran and where, the last run before the change and the last one after it.
+    let mut before: HashMap<(&str, &str), &Item> = HashMap::new();
+    let mut after = before.clone();
+    for run in runs {
+        let Body::Call(call) = &run.body else { continue };
+        let key = (call.target.trim(), &*call.at);
+        if call.state != CallState::Done || call.behind || key.0.is_empty() {
+            continue;
+        }
+        if run.n < first {
+            before.insert(key, run);
+        } else if is_last(run, changes.last().copied(), ended) {
+            after.insert(key, run);
+        }
+    }
+    let mut pairs: Vec<_> = after.into_iter().filter_map(|(key, now)| Some((*before.get(&key)?, now))).collect();
+    pairs.sort_unstable_by_key(|it| it.0.n);
+    let mut all: Vec<_> = pairs.into_iter().flat_map(|(was, now)| differ(was, now)).collect();
+    largest(&mut all);
+    all
+}
+
+/// The numbers of which this can be said, for ends that were kept before there were any: of each turn that is here as a whole.
+/// `items`: the newest first.
+pub fn fill(items: &mut [Item]) {
+    let ends: Vec<_> = (0..items.len()).filter(|at| matches!(items[*at].body, Body::Ended(_))).collect();
+    for (nth, at) in ends.iter().copied().enumerate() {
+        // Before the last of them the turn can begin with something that is not here.
+        let to = match ends.get(nth + 1) {
+            Some(to) => *to,
+            None if items.last().is_some_and(|i| i.n <= 1) => items.len(),
+            None => continue,
+        };
+        let Body::Ended(ended) = &items[at].body else { continue };
+        if !ended.numbers.is_empty() {
+            continue;
+        }
+        let all = measured(items[at + 1..to].iter(), ended);
+        if let Body::Ended(ended) = &mut items[at].body {
+            ended.numbers = all;
+        }
+    }
+}
+
+/// A number with its unit in a line, and where it stands there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Number<'a> {
+    value: &'a str,
+    unit: &'a str,
+    from: usize,
+    to: usize,
+}
+
+const UNITS: [&str; 34] = [
+    "ns", "µs", "μs", "us", "ms", "s", "sec", "secs", "second", "seconds", "min", "minutes", "B", "kB", "KB", "KiB",
+    "MB", "MiB", "GB", "GiB", "TB", "bytes", "byte", "%", "fps", "Hz", "kHz", "MHz", "GHz", "FPS", "tps", "rps", "qps",
+    "x",
+];
+
+/// The unit that these words begin with, and how long it is there: "ms", "MB/s", "requests/sec", "ops per second".
+fn unit_of(rest: &str) -> Option<&str> {
+    let word = |it: &str| it.find(|c: char| !(c.is_alphabetic() || c == '%')).unwrap_or(it.len());
+    let first = word(rest);
+    if first == 0 {
+        return None;
+    }
+    let is_time = |it: &str| ["s", "sec", "second"].contains(&it);
+    let whole = |end: usize| {
+        let more = rest[end..].chars().next();
+        // "3 ms-old" says something else than its beginning.
+        more.is_none_or(|c| !c.is_alphanumeric() && !matches!(c, '/' | '-' | '_' | '%'))
+    };
+    if let Some(per) = rest[first..].strip_prefix('/') {
+        // "requests/s", and "ns/iter" of what has a unit already.
+        let (end, known) = (first + 1 + word(per), UNITS.contains(&&rest[..first]) && word(per) > 0);
+        return ((known || is_time(&per[..word(per)])) && whole(end)).then(|| &rest[..end]);
+    }
+    if let Some(per) = rest[first..].strip_prefix(" per ") {
+        let end = first + 5 + word(per);
+        return (is_time(&per[..word(per)]) && whole(end)).then(|| &rest[..end]);
+    }
+    (UNITS.contains(&&rest[..first]) && whole(first)).then(|| &rest[..first])
+}
+
+/// All numbers of a line that have a unit. Not one of a version, a date, a time of day or an address, and no part of a longer
+/// time: of "1 m 12 s" the seconds are not how long it took.
+fn numbers(line: &str) -> Vec<Number<'_>> {
+    let mut all = vec![];
+    let mut at = 0;
+    while let Some(from) = line[at..].find(|c: char| c.is_ascii_digit()).map(|it| at + it) {
+        let end = line[from..]
+            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+            .map_or(line.len(), |it| from + it);
+        at = end;
+        let value = &line[from..end];
+        let before = line[..from].chars().next_back();
+        let alone = before.is_none_or(|c| {
+            !c.is_alphanumeric() && !matches!(c, '.' | ',' | '-' | '_' | '/' | ':' | '#' | '+' | '±' | '~' | '\\' | '@')
+        });
+        if !alone || !is_number(value) || goes_on(&line[..from]) {
+            continue;
+        }
+        let gap = usize::from(line[end..].starts_with(' '));
+        if let Some(unit) = unit_of(&line[end + gap..]) {
+            all.push(Number { value, unit, from, to: end + gap + unit.len() });
+        }
+    }
+    all
+}
+
+/// "612", "0.04" and "1,204.5". Not "1.2.3", "3,2" or "7.".
+fn is_number(it: &str) -> bool {
+    let (whole, part) = it.split_once('.').map_or((it, None), |(a, b)| (a, Some(b)));
+    let digits = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
+    let mut groups = whole.split(',');
+    let first = groups.next().unwrap_or("");
+    let grouped = !whole.contains(',') || first.len() <= 3;
+    part.is_none_or(digits) && digits(first) && grouped && groups.all(|it| it.len() == 3 && digits(it))
+}
+
+/// These words end with the larger part of a time: "1 m ", "2 hours ".
+fn goes_on(before: &str) -> bool {
+    let words = before.trim_end();
+    let unit = words.len() - words.chars().rev().take_while(|c| c.is_alphabetic()).map(char::len_utf8).sum::<usize>();
+    let long = ["d", "h", "hr", "hrs", "hour", "hours", "m", "min", "mins", "minute", "minutes", "s", "sec"];
+    long.contains(&&words[unit..]) && words[..unit].trim_end().ends_with(|c: char| c.is_ascii_digit())
+}
+
+/// How long a tool says that it took itself, as Cargo and those that run tests do. That is no number of the work.
+fn is_own_clock(line: &str, tests: bool) -> bool {
+    let line = line.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let begins = |all: &[&str]| all.iter().any(|it| line.starts_with(it));
+    begins(&["finished ", "done in ", "built in ", "compiled "])
+        || tests && begins(&["time", "duration", "test result:", "summary", "ran ", "tests ", "start at", "ok "])
+        || tests && [" passed", " failed"].iter().any(|it| line.contains(it))
+}
+
+/// The words around a number, without what only led to it.
+fn named(line: &str, it: &Number) -> String {
+    let trim = |it: &str| {
+        it.trim_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(c, ':' | '=' | '|' | '-' | '.' | ',' | '(' | ')' | '[' | ']' | '>' | '*' | '…')
+        })
+        .to_owned()
+    };
+    let words = [trim(&line[..it.from]), trim(&line[it.to..])];
+    crate::clip(&words.into_iter().find(|it| !it.is_empty()).unwrap_or_default(), 60)
+}
+
+/// A number of a line, and all of that line but the number itself.
+struct Said {
+    around: String,
+    value: String,
+    unit: String,
+    name: String,
+}
+
+/// The lines of both that are the same but for one number with its unit. A line that stands there twice says nothing of which is
+/// which.
+fn differ(was: &Item, now: &Item) -> Vec<Measured> {
+    let (Body::Call(a), Body::Call(b)) = (&was.body, &now.body) else { return vec![] };
+    let read = |call: &Call| {
+        let tests = ["passed", "failed"].iter().any(|it| call.result.ends_with(it));
+        let mut all: Vec<Said> = vec![];
+        for line in call.out.lines().filter(|it| !is_own_clock(it, tests)) {
+            // Tables have as much air before a number as it leaves.
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            for it in numbers(&line) {
+                let around = [&line[..it.from], &line[it.from + it.value.len()..]].join("\u{0}");
+                all.push(Said { around, value: it.value.into(), unit: it.unit.into(), name: named(&line, &it) });
+            }
+        }
+        all
+    };
+    let command = b.target.trim();
+    let (a, b) = (read(a), read(b));
+    let once = |all: &[Said], it: &Said| all.iter().filter(|one| one.around == it.around).count() == 1;
+    let mut all = vec![];
+    for it in a.iter().filter(|it| once(&a, it) && once(&b, it)) {
+        let Some(new) = b.iter().find(|new| new.around == it.around && new.value != it.value) else { continue };
+        all.push(Measured {
+            command: command.into(),
+            name: it.name.clone(),
+            before: it.value.clone(),
+            after: new.value.clone(),
+            unit: it.unit.clone(),
+            runs: [was.n, now.n],
+        });
+    }
+    largest(&mut all);
+    all
+}
 
 #[cfg(test)]
 mod tests {
