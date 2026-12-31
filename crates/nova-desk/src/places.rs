@@ -364,6 +364,9 @@ pub struct Tab {
     /// The same, for as long as it is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) by_itself: bool,
+    /// The tab with the page that opened this one. Only as long as this window lives.
+    #[serde(skip)]
+    from: Option<TabId>,
 }
 
 impl Tab {
@@ -874,6 +877,7 @@ impl Places {
             closed: None,
             tidied: false,
             by_itself: false,
+            from: None,
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
@@ -1045,6 +1049,7 @@ impl Places {
                     closed: None,
                     tidied: false,
                     by_itself: false,
+                    from: None,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1184,6 +1189,7 @@ impl Places {
                 closed,
                 tidied: false,
                 by_itself: false,
+                from: None,
             },
         );
     }
@@ -1361,6 +1367,25 @@ impl Places {
         let tab = self.tabs.remove(at);
         let to = before.and_then(|b| self.tabs.iter().position(|t| t.id == b)).unwrap_or(self.tabs.len());
         self.tabs.insert(to, tab);
+    }
+
+    /// The tab with this page stands right of the one whose page opened it, behind all that came from there before.
+    pub fn stands_beside(&mut self, new: View, opener: View) {
+        let id_of = |it: &Self, view| it.tab_of(view).filter(|t| t.strip == Strip::Browser).map(|t| t.id);
+        let Some((new, opener)) = id_of(self, new).zip(id_of(self, opener)).filter(|(new, opener)| new != opener)
+        else {
+            return;
+        };
+        let mut family = vec![opener];
+        let after = self.tabs.iter().skip_while(|t| t.id != opener).skip(1);
+        let before = after.filter(|t| t.id != new).find(|t| {
+            let is_one = t.from.is_some_and(|it| family.contains(&it));
+            family.extend(is_one.then_some(t.id));
+            !is_one
+        });
+        let before = before.map(|t| t.id);
+        self.reorder(new, before);
+        self.tab_mut(new).into_iter().for_each(|t| t.from = Some(opener));
     }
 
     /// The empty page is that thing now, and a tab that was only this page stands where such things do.
