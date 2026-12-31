@@ -345,7 +345,8 @@ thread_local! { static MERGED: std::cell::Cell<usize> = const { std::cell::Cell:
 /// What the list was made of, and what stands in it.
 #[derive(Default)]
 struct All {
-    of: [Vec<ThingId>; 2],
+    /// The open ones, the settled ones, who works or waits for the person, and what one can go on with.
+    of: [Vec<ThingId>; 4],
     is: Rc<[ThingId]>,
 }
 
@@ -355,7 +356,10 @@ const ROW: f32 = 36.0;
 /// All the others. Only those in sight are made.
 fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let list = ui!(retain doc, at => <div class="further-rows" role="group" aria-label="All sessions"></div>);
-    let of = [nova.desk.threads(), nova.desk.settled()];
+    let (mut busy, lately) = sessions(nova);
+    // Only who is among them counts here, and not in which order.
+    busy.sort_unstable();
+    let of = [nova.desk.threads(), nova.desk.settled(), &*busy, &*lately];
     if doc.state::<All>(list).is_none_or(|was| was.of != of) {
         #[cfg(test)]
         MERGED.set(MERGED.get() + 1);
