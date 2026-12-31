@@ -16,7 +16,9 @@ use std::{
 /// Runs it against a server that has only these files. Gives what it asked for, and what it said when it did not go well.
 fn installs(files: Vec<(&'static str, Vec<u8>)>) -> (Vec<String>, Result<(), String>) {
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
-    let (from, asked) = (format!("http://{}", door.local_addr().unwrap()), Arc::new(Mutex::new(vec![])));
+    // Only what is asked for behind this counts: a Nova that runs here asks every new server for the name of its page.
+    let ours = "/of-this-test";
+    let (from, asked) = (format!("http://{}{ours}", door.local_addr().unwrap()), Arc::new(Mutex::new(vec![])));
     let heard = asked.clone();
     std::thread::spawn(move || {
         for mut to in door.incoming().flatten() {
@@ -25,7 +27,8 @@ fn installs(files: Vec<(&'static str, Vec<u8>)>) -> (Vec<String>, Result<(), Str
                 .map_while(Result::ok)
                 .take_while(|it| !it.is_empty())
                 .collect();
-            let Some(name) = lines.first().and_then(|it| it.split(' ').nth(1)?.strip_prefix('/')) else { continue };
+            let name = lines.first().and_then(|it| it.split(' ').nth(1)?.strip_prefix(ours)?.strip_prefix('/'));
+            let Some(name) = name else { continue };
             heard.lock().unwrap().push(name.to_owned());
             let (says, bytes) =
                 files.iter().find(|it| it.0 == name).map_or(("404 Not Found", &[][..]), |it| ("200 OK", &it.1));
