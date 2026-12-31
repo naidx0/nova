@@ -1295,16 +1295,18 @@ fn what_is_done_does_not_fold_under_a_hand() {
         let mut there = false;
         plays(&mut s, reel, |s, at| {
             let works = s.window.nova.desk.thing(thing).is_some_and(|it| matches!(it.mark, Mark::Working { .. }));
-            if there || works || at < 5_000.0 {
+            if works || at < 5_000.0 {
                 return;
             }
-            there = true;
+            let first = !std::mem::replace(&mut there, true);
             match hand {
+                // It stays at the row, also while the answer comes and that goes up.
                 "pointer" => {
-                    let row = *s.all(".in-story").last().unwrap();
+                    let row = *s.all(".in-story").last().unwrap_or_else(|| panic!("{at:.0} ms: {}", s.text()));
                     s.over(row);
                 }
-                _ => s.wheel(".talk", -300.0),
+                _ if first => s.wheel(".talk", -300.0),
+                _ => {}
             }
         });
         assert!(there);
