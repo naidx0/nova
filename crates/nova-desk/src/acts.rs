@@ -1071,13 +1071,14 @@ impl Desk {
             self.acts.remove(&id);
             let Some(slip) = self.slips.get_mut(&about) else { continue };
             let Some(at) = slip.acts.iter().position(|it| it.id == id) else { continue };
-            let (act, h) = (slip.acts.remove(at).act, slip.h);
-            if let Act::Stop { thing } = &act {
+            let (late, h) = (slip.acts.remove(at), slip.h);
+            if let Act::Stop { thing } = &late.act {
                 self.stopped.remove(thing);
+                self.stays_in_turn(*thing, late.at);
             }
             self.typing.insert(about);
             self.overlay(about);
-            self.touch(ThingId(about), item_of(&act));
+            self.touch(ThingId(about), item_of(&late.act));
             self.show(Show::Box(ThingId(about)));
             let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
             let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
@@ -1086,6 +1087,25 @@ impl Desk {
             }
         }
         says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+    }
+
+    /// Nothing was stopped, so what the same press took back is not taken back either.
+    fn stays_in_turn(&mut self, thing: ThingId, pressed: Ms) {
+        let Some(slip) = self.slips.get_mut(&thing.0) else { return };
+        let mut stays = vec![];
+        slip.acts.retain(|it| {
+            let Act::TakeBack { item } = it.act else { return true };
+            let with = !it.said && it.at == pressed;
+            if with {
+                stays.push((it.id, item));
+            }
+            !with
+        });
+        for (id, item) in stays {
+            self.acts.remove(&id);
+            self.removed.retain(|it| it.1 != item);
+            self.touch(thing, Some(item));
+        }
     }
 
     /// "Send now": what waits for the turn goes into it, or that is stopped for it.
@@ -1136,8 +1156,9 @@ impl Desk {
 
     /// It did not stop: its program ends, and the talk stays.
     pub fn end_now(&mut self, thing: ThingId) {
-        if self.stopping(thing) {
-            self.act(thing.0, Act::End { thing });
+        let act = Act::End { thing };
+        if self.stopping(thing) && !self.waits_already(thing.0, &act) {
+            self.act(thing.0, act);
         }
     }
 
