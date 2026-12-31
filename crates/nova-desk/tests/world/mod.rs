@@ -104,6 +104,10 @@ pub struct Engine {
     pub wrote_did: Vec<wrote::DoLetter>,
     /// Why the mailbox does not take the next one.
     pub wrote_wrong: String,
+    /// That mailbox does not answer, so nobody says whom a letter names.
+    pub mute: bool,
+    /// Nobody gets to this computer now.
+    pub off: bool,
     /// Whom one finds there by a few letters.
     pub known: Vec<String>,
     /// It is from before one kept what another one has.
@@ -240,6 +244,8 @@ impl Engine {
             wrote: None,
             wrote_did: vec![],
             wrote_wrong: String::new(),
+            mute: false,
+            off: false,
             known: vec![],
             came_old: false,
             came_sorting: false,
@@ -825,7 +831,7 @@ impl Engine {
                         }
                         self.wrote_did.push(it.clone());
                         let all = self.wrote.get_or_insert_default();
-                        Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it))
+                        Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute))
                     }
                     Get::Inbox(brain::AskBrain::Names(words)) => {
                         let fits = |it: &&String| it.to_lowercase().contains(&words.to_lowercase());
@@ -941,7 +947,7 @@ impl Engine {
     /// Its answer gets lost.
     pub fn hears_letter(&mut self, it: wrote::DoLetter) -> brain::GotBrain {
         let all = self.wrote.get_or_insert_default();
-        writes_letter(&mut self.now, all, &self.came, &self.given, it)
+        writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute)
     }
 
     pub fn letters_go(&mut self) {
@@ -1714,6 +1720,7 @@ fn writes_letter(
     came: &[brain::Talk],
     given: &HashMap<Uuid, Vec<u8>>,
     it: wrote::DoLetter,
+    mute: bool,
 ) -> brain::GotBrain {
     use wrote::{Begins, DoLetter, Paper, Stage, Wrote};
     *now += 1;
@@ -1724,15 +1731,24 @@ fn writes_letter(
         let of = came.iter().find(|it| Some(it.id) == *talk);
         let mut new = Wrote { id: *id, feed: feed.clone(), begins: *begins, talk: *talk, ..Wrote::default() };
         if let Some(of) = of.filter(|_| *begins != Begins::Forward) {
-            new.says.to = vec![format!("{} <{}@example.com>", of.who, of.who.to_lowercase())];
             new.says.subject = format!("Re: {}", of.title);
+            new.lacks = "proof@example.com".into();
+        } else if mute && *begins == Begins::Forward {
+            (new.says.text, new.lacks) = ("\n\nFrom: Ada".into(), "proof@example.com".into());
         }
         all.push(new);
     }
     let Some(one) = all.iter_mut().find(|it| it.id == id) else { return brain::GotBrain::Well };
     one.at = now;
     match it {
-        DoLetter::Begin { .. } => {}
+        DoLetter::Begin { .. } if mute || one.lacks.is_empty() => {}
+        DoLetter::Begin { .. } => {
+            let who = &came.iter().find(|it| Some(it.id) == one.talk).unwrap().who;
+            if one.begins != Begins::Forward {
+                one.says.to = vec![format!("{who} <{}@example.com>", who.to_lowercase())];
+            }
+            one.lacks.clear();
+        }
         DoLetter::Keep { says, .. } => one.says = says,
         DoLetter::File { path, .. } => {
             let name = path.rsplit('/').next().unwrap().to_owned();
@@ -1961,6 +1977,9 @@ impl App {
             if !link.away {
                 self.cut(computers, at);
                 return true;
+            }
+            if computers[at].off {
+                return false;
             }
             link.at = Some(computers[at].dial());
             return true;

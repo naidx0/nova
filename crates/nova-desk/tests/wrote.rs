@@ -203,6 +203,68 @@ fn a_letter_that_was_there_before_the_line_broke_says_so_when_it_is_back() {
 }
 
 #[test]
+fn a_letter_without_its_names_gets_them_later_and_what_was_written_stands() {
+    let mut w = World::new();
+    w.all[LAPTOP].mute = true;
+    let id = w.begins(Begins::All);
+    w.rest();
+    let it = w.app.desk.letter(id).unwrap();
+    assert!(!it.begins && it.it.says.to.is_empty(), "one can write, and it is kept there");
+    w.types(id, "Dear both");
+    w.after(1_000);
+    w.all[LAPTOP].mute = false;
+    // One goes on writing while it is asked.
+    w.types(id, "Dear both, hello");
+    w.app.desk.begin_again(id);
+    w.rest();
+    w.after(1_000);
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.to, &*it.it.says.text), (&["Ada <ada@example.com>".to_owned()][..], "Dear both, hello"));
+    let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0].says;
+    assert_eq!((there.to.len(), &*there.text), (1, "Dear both, hello"));
+
+    w.all[LAPTOP].mute = true;
+    let on = w.begins(Begins::Forward);
+    w.rest();
+    w.types(on, "Look.\n\nFrom: Ada");
+    w.after(1_000);
+    w.all[LAPTOP].mute = false;
+    w.app.desk.begin_again(on);
+    w.rest();
+    assert_eq!(w.text(on), "Look.\n\nFrom: Ada", "nothing stands there twice");
+}
+
+#[test]
+fn words_for_a_computer_that_is_away_are_still_here_after_a_restart_and_go_there_later() {
+    let mut w = World::new();
+    let old = w.begins(Begins::Answer);
+    w.rest();
+    w.types(old, "Page four is right.");
+    w.after(1_000);
+    // The line breaks before that computer heard of the other one.
+    let new = w.begins(Begins::Forward);
+    w.all[LAPTOP].off = true;
+    w.app.cut(&mut w.all, LAPTOP);
+    w.types(old, "Page five is wrong.");
+    w.types(new, "Look at page four.");
+    w.after(1_000);
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!((w.text(old), w.text(new)), ("Page five is wrong.", "Look at page four."));
+    assert!([old, new].iter().all(|it| w.app.desk.letter(*it).unwrap().is_kept()), "they stand in the list");
+    let here = |w: &World| w.app.disk.values().any(|it| String::from_utf8_lossy(it).contains("Look at page four"));
+    assert!(here(&w));
+
+    w.all[LAPTOP].off = false;
+    w.rest();
+    (0..3).for_each(|_| w.after(6_000));
+    let there: Vec<_> = w.all[LAPTOP].wrote.iter().flatten().map(|it| (it.id, &*it.says.text)).collect();
+    assert_eq!(there, [(old, "Page five is wrong."), (new, "Look at page four.")]);
+    w.app.flush();
+    assert!(!here(&w), "its engine has them now, and nothing stays here");
+}
+
+#[test]
 fn a_draft_is_there_after_the_window_begins_anew_and_at_the_other_window() {
     let mut w = World::new();
     let id = w.begins(Begins::Answer);

@@ -74,7 +74,20 @@ fn quotes(heads: &Heads, who: &str, about: &str, text: &str) -> String {
     if !heads.date.is_empty() {
         all += &format!("Date: {}\n", heads.date);
     }
-    all + &format!("Subject: {about}\nTo: {}\n\n{}", heads.to.join(", "), text.trim_end())
+    all += &format!("Subject: {about}\n");
+    if !heads.to.is_empty() {
+        all += &format!("To: {}\n", heads.to.join(", "));
+    }
+    all + "\n" + text.trim_end()
+}
+
+/// To whom it goes, as the letter before it says.
+fn names(it: &mut Wrote, mine: bool, heads: &Heads, server: &Server) {
+    (it.says.to, it.says.cc) = whom(it.begins, mine, heads, server.reach.mailbox().unwrap_or_default());
+    let (sender, back) = (address_of(&heads.sender), heads.from.first().map(|it| address_of(it)));
+    if !mine && !sender.is_empty() && back.is_some_and(|it| it != sender) {
+        it.elsewhere = sender;
+    }
 }
 
 /// Sends what was held for long enough.
@@ -101,6 +114,10 @@ impl Host {
     fn lost_letters(self: &Arc<Self>) {
         _ = self.inbox.with(|b| {
             for mut it in b.wrote()? {
+                let came = std::mem::take(&mut it.comes);
+                if came {
+                    it.wrong = "The files of this letter are not here: Nova ended while they came.".into();
+                }
                 match it.stage {
                     Stage::Goes => it.stage = Stage::Unknown,
                     Stage::Holds(at) if at < now() - LATE => {
@@ -111,6 +128,7 @@ impl Host {
                         b.drops_letter(&it.id.to_string())?;
                         continue;
                     }
+                    _ if came => {}
                     _ => continue,
                 }
                 b.keeps_letter(&it)?;
@@ -213,6 +231,7 @@ impl Host {
                         check(it)?;
                         it.stage = Stage::Holds(until);
                         it.wrong.clear();
+                        it.lacks.clear();
                         Ok(())
                     }
                     _ => Ok(()),
@@ -306,7 +325,8 @@ impl Host {
     ) -> Result<Wrote, No> {
         let had = crate::lock(&self.letters.begun).get(&id).cloned();
         if let Some(it) = had.map_or_else(|| self.inbox.with(|b| b.writes(&id.to_string())), |it| Ok(Some(it)))? {
-            return Ok(it);
+            let asks = !it.lacks.is_empty() && !it.comes && matches!(it.stage, Stage::Draft | Stage::Unknown);
+            return if asks { self.fills_letter(it).await } else { Ok(it) };
         }
         let mut it = Wrote { id, feed, begins, at: now(), ..Wrote::default() };
         let talk = talk.filter(|_| begins != Begins::New);
@@ -316,32 +336,39 @@ impl Host {
             let last = last.ok_or_else(|| no(NoCode::Missing, "This letter is not there any more."))?;
             it.feed.clone_from(&last.feed);
             let server = self.mailbox_of(&it.feed)?;
-            let own = server.reach.mailbox().unwrap_or_default().to_owned();
-            let asked = timeout(ASKS, self.calls_mailbox(&server, HEADS, &json!({"id": last.ext}))).await;
-            let heads = asked.ok().and_then(Result::ok).and_then(|it| serde_json::from_value::<Heads>(it).ok());
-            let heads = match heads {
-                Some(it) => it,
-                // Whom to answer is known here, too. Whom else it names only its mailbox knows.
-                None if begins == Begins::Answer && !last.mine => {
-                    Heads { from: vec![last.who.clone()], before: vec![last.ext.clone()], ..Heads::default() }
-                }
-                None => return Err(no(NoCode::Failed, "Its mailbox does not answer now. Try it again.")),
-            };
-            let about = if heads.subject.is_empty() { &last.title } else { &heads.subject };
-            (it.says.to, it.says.cc) = whom(begins, last.mine, &heads, &own);
-            let (sender, back) = (address_of(&heads.sender), heads.from.first().map(|it| address_of(it)));
-            if begins != Begins::Forward && !last.mine && !sender.is_empty() && back.is_some_and(|it| it != sender) {
-                it.elsewhere = sender;
+            let heads = self.heads_of(&server, &last.ext).await;
+            if heads.is_none() || begins == Begins::Forward {
+                it.lacks.clone_from(&last.ext);
             }
+            // What is known here is there also without its mailbox, and the person can write.
+            let known = heads.clone().unwrap_or_else(|| Heads {
+                from: if last.mine { vec![] } else { vec![last.who.clone()] },
+                before: vec![last.ext.clone()],
+                ..Heads::default()
+            });
+            let about = if known.subject.is_empty() { &last.title } else { &known.subject };
             it.says.subject = subject(begins, about);
             if begins == Begins::Forward {
-                it.says.text = quotes(&heads, &last.who, about, &last.text);
-                it.comes = true;
-                goes_on = Some((server, last.ext));
+                it.says.text = quotes(&known, &last.who, about, &last.text);
+                it.comes = heads.is_some();
+                goes_on = heads.is_some().then(|| (server, last.ext));
             } else {
                 it.talk = Some(talk);
                 it.says.text = self.drafted(talk);
-                it.before = heads.before;
+                it.before.clone_from(&known.before);
+                if heads.is_some() || begins == Begins::Answer {
+                    names(&mut it, last.mine, &known, &server);
+                }
+            }
+            if heads.is_none() {
+                let what = match begins {
+                    Begins::Forward => ", so the files of this letter are not here.",
+                    _ if it.says.to.is_empty() => ". Say to whom it goes, or try it again.",
+                    _ => {
+                        ". It goes to the address that the letter came from, also when its answers are to go to another one."
+                    }
+                };
+                it.wrong = format!("Its mailbox does not answer now{what}");
             }
         } else {
             self.mailbox_of(&it.feed)?;
@@ -354,6 +381,44 @@ impl Host {
             crate::lock(&self.letters.begun).insert(id, it.clone());
         }
         Ok(it)
+    }
+
+    /// What the letter before it says of whom it is from and to. Nothing: its mailbox does not answer in time.
+    async fn heads_of(self: &Arc<Self>, server: &Server, ext: &str) -> Option<Heads> {
+        let asked = timeout(ASKS, self.calls_mailbox(server, HEADS, &json!({"id": ext}))).await;
+        serde_json::from_value(asked.ok()?.ok()?).ok()
+    }
+
+    /// What its mailbox did not say when it was begun. What the person wrote meanwhile stands.
+    async fn fills_letter(self: &Arc<Self>, it: Wrote) -> Result<Wrote, No> {
+        let server = self.mailbox_of(&it.feed)?;
+        if it.begins == Begins::Forward {
+            let it = self.changes_letter(it.id, |it| {
+                it.comes = true;
+                it.wrong.clear();
+                Ok(it.clone())
+            })?;
+            let (host, id, ext) = (self.clone(), it.id, it.lacks.clone());
+            tokio::spawn(async move { host.brings_files(id, &server, &ext).await });
+            return Ok(it);
+        }
+        let heads = self.heads_of(&server, &it.lacks).await;
+        let heads = heads.ok_or_else(|| no(NoCode::Failed, "Its mailbox does not answer now. Try it again."))?;
+        self.changes_letter(it.id, |it| {
+            let own = address_of(server.reach.mailbox().unwrap_or_default());
+            let from = if heads.sender.is_empty() { heads.from.first() } else { Some(&heads.sender) };
+            let from = from.map(|it| address_of(it)).unwrap_or_default();
+            // Only who wrote it stands there, as long as nobody named another one.
+            let Says { to, cc, bcc, .. } = &mut it.says;
+            if cc.is_empty() && bcc.is_empty() && to.iter().all(|it| address_of(it) == from) {
+                to.clear();
+                names(it, from == own, &heads, &server);
+            }
+            it.before.clone_from(&heads.before);
+            it.lacks.clear();
+            it.wrong.clear();
+            Ok(it.clone())
+        })
     }
 
     /// The answer that Nova wrote to it before anybody asked. It lies in the box, and only the person sends it.
@@ -371,6 +436,7 @@ impl Host {
             it.comes = false;
             match came {
                 Ok(came) => {
+                    it.lacks.clear();
                     it.files.extend(serde_json::from_value::<Vec<Paper>>(came["files"].clone()).unwrap_or_default());
                 }
                 Err(fault) => it.wrong = format!("The files of this letter are not here. {}", fault.words()),

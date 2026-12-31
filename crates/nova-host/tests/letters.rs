@@ -119,7 +119,7 @@ async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_tal
     assert_eq!((stream.writes, stream.letters.len()), (true, 1));
     let it = s.begins(Begins::Answer, Some(talk.id)).await;
     assert_eq!((&*it.says.to, &*it.says.subject), (&["Ada Byron <ada@example.com>".to_owned()][..], "Re: The proof"));
-    assert_eq!((it.talk, it.stage, it.says.cc.len()), (Some(talk.id), Stage::Draft, 0));
+    assert_eq!((it.talk, it.stage, it.says.cc.len(), &*it.lacks), (Some(talk.id), Stage::Draft, 0, ""));
     s.does(DoLetter::Send { id: it.id, says: says(&it, "Page two is wrong, the rest is fine.") }).await.unwrap();
     let held = s.letter(it.id).await.unwrap();
     assert!(matches!(held.stage, Stage::Holds(at) if at > held.at), "{held:?}");
@@ -336,7 +336,7 @@ async fn a_letter_is_begun_also_while_its_mailbox_does_not_answer_and_the_names_
     assert_eq!((&*all.says.cc, &*all.says.text), (&["Cleo Marsh <cleo@example.com>".to_owned()][..], "Dear both"));
     assert_eq!((&*all.wrong, &*all.before), ("", &["proof@example.com".to_owned()][..]));
     let on = s.comes(on.id, |it| !it.files.is_empty()).await;
-    assert_eq!((on.says, &*on.wrong, on.comes), (says, "", false));
+    assert_eq!((on.says, &*on.wrong, on.comes, &*on.lacks), (says, "", false, ""));
 }
 
 #[tokio::test]
@@ -353,7 +353,7 @@ async fn a_forward_whose_files_were_coming_when_nova_ended_says_so_and_can_go() 
     drop(s);
     drop(host);
     // So it lay there as long as they were on their way.
-    let half = Wrote { files: vec![], comes: true, ..it.clone() };
+    let half = Wrote { files: vec![], comes: true, lacks: "proof@example.com".into(), ..it.clone() };
     nova_brain::Brain::open(&folder.path().join("brain.db")).unwrap().keeps_letter(&half).unwrap();
 
     let _host = Engine::quick(folder.path());

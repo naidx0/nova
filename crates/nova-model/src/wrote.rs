@@ -77,6 +77,10 @@ pub struct Wrote {
     /// The files of the letter that goes on are still on their way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub comes: bool,
+    /// The letter before it, by its name in the mailbox, as long as that one did not say yet what it has: whom it names, or
+    /// its files. `DoLetter::Begin` asks for them once more.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lacks: String,
     #[serde(default)]
     pub stage: Stage,
     /// The address that the letter came from, when its answers go to another one.
@@ -93,7 +97,7 @@ pub struct Wrote {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DoLetter {
-    /// Begins one, and gives it as it is then. Asked again with the same `id` it is there once.
+    /// Begins one, and gives it as it is then. Asked again with the same `id` it is there once, and what it `lacks` is asked for.
     Begin {
         id: Uuid,
         feed: String,
