@@ -1,11 +1,11 @@
-//! The small box behind a sign, one kind for all of Nova. Its colour says what kind of thing it is and nothing else, so a list
-//! of one kind has one colour.
+//! The kinds of things that a sign can stand for. Each place says the kind of its sign, and today that changes nothing in how it
+//! looks: the coloured box behind it is gone, and what comes in its place is drawn here, once for all of them.
 
 // `ui!` takes for a sign what is called `Icon` here: that of any set, for a line of a menu knows its own no more by name.
 use stencil_icons::{AnyIcon as Icon, IconSet};
 use stencil_ui::{Document, NodeId, ui};
 
-/// What kind of thing it is. `--of-…` in tokens.css has the colour of each.
+/// What kind of thing it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
     /// Pages, sites and services.
@@ -44,13 +44,16 @@ impl Of {
     }
 }
 
-/// A sign of Nova's own, white on the colour of its kind.
+/// The head of a group is a word alone.
+pub const AT_HEADS: bool = false;
+
+/// A sign of Nova's own.
 pub fn boxed(doc: &mut Document, at: NodeId, of: Of, sign: impl IconSet) -> NodeId {
     let sign = sign.any();
-    ui!(retain doc, at => <i class="boxed" data-of={of.key()} style={format!("--of: var(--of-{})", of.key())} aria-hidden="true"><i:{sign}/></i>)
+    ui!(retain doc, at => <i:{sign} data-of={of.key()}/>)
 }
 
-/// Nova's own sign on the colour of its kind. One without a kind is the sign of somebody else.
+/// Nova's own sign, or without a kind that of somebody else.
 pub fn sign_of(doc: &mut Document, at: NodeId, of: Option<Of>, sign: impl IconSet) -> NodeId {
     let sign = sign.any();
     match of {
@@ -59,9 +62,9 @@ pub fn sign_of(doc: &mut Document, at: NodeId, of: Option<Of>, sign: impl IconSe
     }
 }
 
-/// Room for what is somebody else's: its own sign on a quiet ground. What comes into it is 16 as well.
+/// What is somebody else's: its own sign.
 pub fn theirs(doc: &mut Document, at: NodeId, sign: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
-    ui!(retain doc, at => <i class="boxed theirs" aria-hidden="true">{|doc: &mut Document, at| sign(doc, at)}</i>)
+    sign(doc, at)
 }
 
 #[cfg(test)]

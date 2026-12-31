@@ -167,16 +167,18 @@ p.allow-site:hover { background: none; }
 /* "Set up this computer": a line for each thing that one can bring here. What it says stands behind its name, and under it
    while a press waits to be made. */
 .set-up { display: flex; flex-direction: column; width: min(380px, calc(100vw - 16px)); max-height: var(--room, 100%); min-height: 0; overflow: hidden auto; padding: 6px; }
-.boxed > .site-mark { display: block; width: 16px; height: 16px; }
+/* What has no sign of its own has the room for one, so that all names begin on one edge. */
+.set-sign { flex: none; width: 16px; height: 16px; }
+.set-sign > :is(.ico, .site-mark) { display: block; width: 16px; height: 16px; }
 .set-apart { flex: none; height: 7px; }
-.set-line { flex: none; height: 40px; padding: 0 12px 0 8px; gap: 12px; color: var(--words); text-align: left; }
-.set-line.tall { height: auto; min-height: 60px; padding-top: 9px; padding-bottom: 9px; }
+.set-line { flex: none; height: 32px; padding: 0 10px 0 8px; gap: 8px; color: var(--words); text-align: left; }
+.set-line.tall { height: auto; min-height: 52px; padding-top: 7px; padding-bottom: 7px; }
 .set-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .set-under { color: var(--on-glass); font: var(--second); overflow-wrap: anywhere; }
 .set-says { flex: none; color: var(--on-glass); font: var(--second); }
 .set-next { margin-right: -4px; }
 .set-tick { flex: none; color: var(--good); }
-.set-part { display: flex; flex-direction: column; gap: 10px; padding: 4px 12px 12px 48px; animation: appears var(--comes) var(--lands); }
+.set-part { display: flex; flex-direction: column; gap: 10px; padding: 4px 10px 12px 32px; animation: appears var(--comes) var(--lands); }
 .set-steps { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; list-style: decimal; color: var(--on-glass); font: var(--second); }
 .set-found { display: flex; flex-direction: column; gap: 2px; }
 .set-found b { font: var(--name); color: var(--words); }

@@ -94,11 +94,11 @@ pub fn shows(doc: &mut Document, node: NodeId, Pixels(icon): &Pixels) {
     doc.set_painted(node, Shown { of: icon.clone(), whole, shape, help: None });
 }
 
-/// Its own picture in a small box, or the sign of a page where it has none.
+/// Its own picture, or the sign of a page where it has none.
 pub fn boxes(doc: &mut Document, at: NodeId, icon: Option<&Pixels>) -> NodeId {
     let Some(icon) = icon else { return boxed(doc, at, Of::Web, Icon::Globe) };
     theirs(doc, at, |doc, at| {
-        let node = ui!(retain doc, at => <i class="site-mark"></i>);
+        let node = ui!(retain doc, at => <i class="plug-site-icon"></i>);
         shows(doc, node, icon);
         node
     })

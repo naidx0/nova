@@ -4302,12 +4302,16 @@ fn an_extension_and_a_site_have_their_plain_signs_and_no_boxes() {
     s.over_nothing();
     s.run(600.0);
     let asks = s.all(&format!("{PART} .plug-offer"))[0];
+    s.window.ui.scroll_into_view(asks, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
     let [_, _, w, h] = s.bare_sign(asks);
     assert_eq!([w, h], [18.0, 18.0], "before it is added");
     s.press("[aria-label='Add it, Paper Hat']");
     s.over_nothing();
     s.run(600.0);
     let row = s.one(&format!("{HAT} .plug-entry"));
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
     let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, ".plug-what"));
     assert_eq!(([w, h], s.rect(words)[0]), ([18.0, 18.0], x + 28.0));
 }

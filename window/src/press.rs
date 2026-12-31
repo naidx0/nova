@@ -138,7 +138,7 @@ pub fn item(icon: Icon, name: impl Into<String>, does: impl Fn(&mut Nova) + 'sta
     MenuItem::new(name).lead(icon).on_click(move |doc| does.now(doc))
 }
 
-/// The same line with its sign in the small box of its kind, for a menu that holds things of many kinds.
+/// The same line, and what kind of thing it is, for a menu that holds things of many kinds.
 pub fn in_box(of: Option<Of>, mut line: MenuItem) -> MenuItem {
     if let Some(MenuChild::Icon(icon)) = line.lead {
         line.lead = Some(MenuChild::new(move |doc, at| _ = sign_of(doc, at, of, icon)));

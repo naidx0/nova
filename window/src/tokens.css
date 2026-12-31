@@ -26,8 +26,6 @@
   --under: rgb(255 255 255 / 7%); --soft: rgb(255 255 255 / 9%); --soft-on: rgb(255 255 255 / 16%);
   /* The signs of places that things come from, in the colours that they have everywhere. */
   --gmail-a: #4285f4; --gmail-b: #34a853; --gmail-c: #fbbc04; --gmail-d: #ea4335; --gmail-e: #c5221f; --messages: #34c759; --slack-a: #e01e5a; --slack-b: #36c5f0; --slack-c: #2eb67d; --slack-d: #ecb22e; --linear: #7d87e8; --sentry: #9a86c8; --learned: #211f28; --learned-over: #2a2733; --learned-sign: #c3b4ef;
-  /* What kind of thing something is, behind its sign: see `Of` in boxed.rs. Each means the same everywhere. */
-  --of-web: var(--face-blue); --of-files: #4d9490; --of-keys: var(--face-amber); --of-computers: #74808e; --of-agents: var(--face-coral); --of-memory: var(--face-violet); --of-looks: var(--face-pink); --of-letters: var(--face-green);
   --selection: rgb(250 250 250 / 22%);
   --claude: #d97757; --codex: #c4cede; --gemini: #5c8cff; --grok: #d6d6d6; --xai: #9a8ee6; --google: #57b368; --meta: #4f94f5; --amazon: #f2a33c;
 

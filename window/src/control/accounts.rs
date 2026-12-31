@@ -155,7 +155,7 @@ fn it_is(d: &Desk, at: usize, agent: &str, account: &str) -> String {
 }
 
 fn signs_out(command: String) -> MenuItem {
-    item(Icon::SignOut, "Sign out", move |n| {
+    item(Icon::X, "Sign out", move |n| {
         n.shut_over();
         first::go(n, &command);
     })
@@ -214,7 +214,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
     let sign_in = match &out {
         Some(_) if own.is_none() => {
             let agent = agent.clone();
-            Some(item(Icon::Person, CHANGE, move |n| first::change::asks(n, at, &agent, None)))
+            Some(item(Icon::Users, CHANGE, move |n| first::change::asks(n, at, &agent, None)))
         }
         _ => sign_in,
     };
@@ -222,7 +222,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
         Some(_) => signs_out(command),
         None => {
             let agent = agent.clone();
-            item(Icon::SignOut, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
+            item(Icon::X, "Sign out", move |n| first::change::signs_out(n, at, &agent, &command))
         }
     });
 
@@ -235,7 +235,7 @@ pub fn choices(nova: &mut Nova, at: usize, key: &str, name: &str, under: String)
     });
     let switch = accounts.filter(|it| it.several()).map(|_| {
         let (agent, under) = (agent.clone(), under.clone());
-        item(Icon::Person, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
+        item(Icon::Users, SWITCH, move |n| open(n, at, agent.clone(), Under::Below(under.clone()), None))
     });
     let add = accounts.filter(|_| local).map(|it| it.next.clone()).map(|next| {
         let agent = agent.clone();

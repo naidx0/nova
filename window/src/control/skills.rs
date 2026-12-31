@@ -249,7 +249,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
         At::Skill(it.key),
         "row-of plug-row skill",
         false,
-        Some((Some(Of::Agents), Icon::Zap)),
+        Some((Some(Of::Agents), Icon::FileText)),
         None,
         (name, description, note, note.unwrap_or_default()),
         None,
