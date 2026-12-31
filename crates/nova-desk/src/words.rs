@@ -540,6 +540,8 @@ pub const GONE: &str = "something that is not there";
 /// What came of a look for such a thing.
 pub const MISSING: &str = "not found";
 pub const NOT_ALLOWED: &str = "Not allowed";
+/// A question that was left open.
+pub const SKIPPED: &str = "Skipped";
 /// It wanted another browser, and got the page in Nova.
 pub const KEPT: &str = "Kept in Nova";
 
