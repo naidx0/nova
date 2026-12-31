@@ -2,7 +2,9 @@
 //!
 //!   cargo run --example shaders -- src/shaders.bin
 //!
-//! Once after each change of the kit; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. The kit tells nobody what
+//! Without a Windows of one's own: `Look: windows:window:test(the_finished_shaders_written_anew)` in a commit, see `CLOUD.md`.
+//!
+//! Once after each change of the kit or of the ribbon; tests in `shaders.rs` and `brought.rs` say when it is time. Takes a minute. The kit tells nobody what
 //! it compiles, so here, and only here, the first bytes of the system's `D3DCompile` in this process lead to `listens`.
 
 #![allow(clippy::unwrap_used, reason = "by hand, and it says where it stopped")]
@@ -11,6 +13,10 @@
 #[path = "../src/brought.rs"]
 #[allow(dead_code, reason = "only the window reads them")]
 mod brought;
+#[cfg(windows)]
+#[path = "../src/ribbon/mod.rs"]
+#[allow(dead_code, reason = "only the window draws them")]
+mod ribbon;
 
 #[cfg(not(windows))]
 fn main() {}
@@ -109,6 +115,7 @@ mod hears {
         }
         // As the window does: what rolls the numbers has some of its own.
         <stencil_effects::Effects as stencil_ui::Plugin>::register();
+        super::ribbon::knows();
         gfx::set_shader_cache(room.join("kept"));
         // What a card can do decides some of them. The one that Windows draws without a card stands for the others.
         for choice in [GpuChoice::Auto { avoid: vec![] }, GpuChoice::Cpu] {

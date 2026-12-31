@@ -7,13 +7,14 @@ use std::process::Command;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2_app_kit::NSRunningApplication;
 use objc2_core_foundation::CFArray;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 
 use super::act;
 use crate::canvas::Canvas;
 use crate::line::Step;
-use crate::{Open, Room, Uuid, WindowId};
+use crate::{Open, Program, Room, Uuid, WindowId, one_by_one};
 
 type About = NSDictionary<NSString, AnyObject>;
 
@@ -69,8 +70,24 @@ pub fn open() -> Vec<Open> {
     }
     let size = |it: &Seen| (it.room.wide(), it.room.high());
     all.into_iter()
-        .map(|it| Open { size: size(&it), id: it.id, name: it.name, program: it.program, no: None })
+        .map(|it| Open {
+            size: size(&it),
+            of: runs(it.process),
+            id: it.id,
+            name: it.name,
+            program: it.program,
+            no: None,
+        })
         .collect()
+}
+
+fn runs(process: i32) -> Option<Program> {
+    let it = NSRunningApplication::runningApplicationWithProcessIdentifier(process)?;
+    if it.bundleIdentifier().is_none_or(|it| one_by_one(&it.to_string())) {
+        return None;
+    }
+    let began = it.launchDate()?;
+    Some(Program { process: process as u32, since: began.timeIntervalSince1970().to_bits() })
 }
 
 /// Without the word of the person the system tells no names. Their programs do when Nova may work in them, and else those
