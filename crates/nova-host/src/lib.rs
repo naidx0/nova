@@ -399,6 +399,8 @@ struct Host {
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
     wanted: watch::Sender<bool>,
+    /// How far this computer is on its way to the newest Nova.
+    newest: newest::Bringing,
     /// Whose programs are there without work, the longest first. Told also when a window looks at something else.
     ready: watch::Sender<Vec<ThingId>>,
     /// Memory was short at the last look, see `feels`.
@@ -686,6 +688,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         changes: changes::Changes::new(&folder, private),
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
+        newest: Default::default(),
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
@@ -985,6 +988,10 @@ async fn first(
         if let Ok(nova_model::afar::Between::Helpers(what)) = serde_json::from_slice(&first) {
             return host.serve_helpers(what, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
         }
+        // Before any question of versions, so that two that no longer understand each other still get to the same one.
+        if let Ok(ask) = serde_json::from_slice::<nova_model::Newest>(&first) {
+            return host.asked_for_newest(ask, ear, line, (from.1.as_deref().unwrap_or_default(), active)).await;
+        }
     }
     if let Ok(hello) = serde_json::from_slice(&first) {
         listen(host, id, hello, ear, line, from, active).await;
@@ -1082,6 +1089,9 @@ async fn listen(
         {
             line.end(Out::words(&Down::Bye { words: e.to_string() }).ok());
             return std::future::pending().await;
+        }
+        if watches {
+            host.hands_newest(Some(id));
         }
         line.room().await;
     }
@@ -1516,7 +1526,7 @@ impl Host {
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
             Up::Uses(uses) => self.used_in(id, &uses),
-            Up::Newest(_) => {}
+            Up::Newest(far) => self.heard_newest(id, far),
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }

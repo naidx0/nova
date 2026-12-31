@@ -95,8 +95,14 @@ pub enum Beside {
 }
 
 /// The one answer to it. Numbers count as numbers, and one that cannot be read is older, never the same.
-pub fn beside(_theirs: &str, _here: &str) -> Beside {
-    Beside::Same
+pub fn beside(theirs: &str, here: &str) -> Beside {
+    let read =
+        |it: &str| it.split('.').map(|n| n.parse::<u32>().ok()).collect::<Option<Vec<_>>>().filter(|it| it.len() == 3);
+    match (read(theirs), read(here)) {
+        (Some(theirs), Some(here)) if theirs > here => Beside::Newer,
+        (Some(theirs), Some(here)) if theirs == here => Beside::Same,
+        _ => Beside::Older,
+    }
 }
 
 #[cfg(test)]

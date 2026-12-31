@@ -1,8 +1,19 @@
 //! The newest version where no window is open and nobody may see one: the engine alone changes over. Its answer is the sign
 //! of life. The version that ran before is the one that does all this, so it is there to go back to.
 
-use crate::{Home, Id};
-use std::{io, path::Path, process::Child};
+use crate::{Home, Id, home::went_back, now::Now, system, trial::step};
+use std::{
+    io,
+    path::Path,
+    process::Child,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+/// How often a new engine may stay silent, and how often the one before it is started again.
+const TRIES: u32 = 2;
+const BACK: u32 = 5;
+const LOOK: Duration = Duration::from_millis(20);
 
 /// The engine of the person's work, asked from outside. `program`: the file that runs.
 pub trait Engine {
@@ -31,7 +42,79 @@ pub enum Behind {
 }
 
 impl Home {
-    pub fn behind(&self, _engine: &impl Engine) -> io::Result<Behind> {
-        Ok(Behind::Nothing)
+    /// The version that waits counts once its engine answers. Not before: cut off at any moment, the old one still counts.
+    /// The first window of the new one is watched as ever.
+    pub fn behind(&self, engine: &impl Engine) -> io::Result<Behind> {
+        let waits = |now: &Now| {
+            let newer = |id: &Id| now.now.is_some_and(|now| now.version < id.version);
+            now.ready.filter(|id| self.looks() && newer(id))
+        };
+        let Some(id) = waits(&self.now()?) else { return Ok(Behind::Nothing) };
+        if engine.window() {
+            return Ok(Behind::Window);
+        }
+        let new = system::exe(&self.program(id));
+        if !engine.reads(&new) {
+            return Ok(Behind::Unread(id));
+        }
+        // This can take hours, and nobody else waits for it.
+        if !engine.leaves(&new) {
+            return Ok(Behind::Nothing);
+        }
+        step();
+        let _turn = self.lock("starting")?;
+        // A window that opened meanwhile has taken it.
+        if waits(&self.now()?) != Some(id) {
+            return Ok(Behind::Window);
+        }
+        if self.lives(engine, &new, TRIES)? {
+            step();
+            self.take()?;
+            let _lock = self.lock("lock")?;
+            self.sweep(&self.now()?);
+            return Ok(Behind::New(id));
+        }
+        {
+            let _lock = self.lock("lock")?;
+            let mut now = self.now()?;
+            // Else a window tries it already, and finds out by itself.
+            if now.ready == Some(id) {
+                (now.ready, now.bad) = (None, Some(id));
+                self.write(&now)?;
+            }
+        }
+        let old = self.now()?.now.ok_or(io::ErrorKind::NotFound)?;
+        if !self.lives(engine, &system::exe(&self.program(old)), BACK)? {
+            return Err(io::Error::other(format!("Neither Nova {} nor {} answers.", id.version, old.version)));
+        }
+        self.say(&went_back(id.version, old.version))?;
+        Ok(Behind::Back(id))
+    }
+
+    /// Starts it until it answers. One that stays silent is ended before the next begins.
+    fn lives(&self, engine: &impl Engine, program: &Path, tries: u32) -> io::Result<bool> {
+        for tried in 1..=tries {
+            // Also one that a window started, or that is left from a try that was cut off.
+            if engine.answers(program) {
+                return Ok(true);
+            }
+            let until = Instant::now() + self.places.shows / tried.min(2);
+            let Ok(mut child) = engine.starts(program) else { continue };
+            loop {
+                if engine.answers(program) {
+                    return Ok(true);
+                }
+                if child.try_wait()?.is_some() {
+                    break;
+                }
+                if Instant::now() > until {
+                    child.kill()?;
+                    child.wait()?;
+                    break;
+                }
+                sleep(LOOK);
+            }
+        }
+        Ok(false)
     }
 }

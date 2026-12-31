@@ -370,6 +370,8 @@ pub(crate) struct Host {
     pub laptop: bool,
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
+    /// The Nova that ran there when it was last here.
+    pub version: String,
     system: String,
     /// Its main agent.
     nova: Option<ThingId>,
@@ -746,6 +748,7 @@ struct Last {
     name: String,
     laptop: bool,
     made: Option<nova_model::computer::Kind>,
+    version: String,
     system: String,
     nova: Option<ThingId>,
     seen: Ms,
@@ -940,7 +943,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -948,6 +951,7 @@ impl Desk {
             name,
             laptop,
             made,
+            version,
             system,
             nova,
             seen,
@@ -1311,6 +1315,7 @@ impl Desk {
         let it = &mut self.hosts[h];
         (it.id, it.name, it.laptop, it.made, it.system, it.nova) =
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
+        it.version = host.version;
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
@@ -4062,6 +4067,7 @@ impl Desk {
             name: host.name.clone(),
             laptop: host.laptop,
             made: host.made,
+            version: host.version.clone(),
             system: host.system.clone(),
             nova: host.nova,
             seen: host.seen,
