@@ -297,10 +297,11 @@ impl Look {
         self.procs.iter().filter(other).copied().collect()
     }
 
-    /// Only what this one started, as if nobody else used this computer.
+    /// Only this one and what it started, as if nobody else used this computer.
     #[cfg(test)]
     pub(crate) fn below(mut self, id: u32) -> Self {
-        self.procs = below(&self.procs, |it| it == id);
+        let itself = self.procs.iter().filter(|it| it.id == id).copied();
+        self.procs = itself.chain(below(&self.procs, |it| it == id)).collect();
         self
     }
 
@@ -314,6 +315,35 @@ impl Look {
     pub(crate) fn over(&self, it: &Proc) -> impl Iterator<Item = &Proc> {
         let up = |it: &Proc| self.procs.iter().find(|up| up.id == it.parent && up.id != it.id);
         std::iter::successors(up(it), move |it| up(it)).take(64)
+    }
+
+    /// Whether each on the way from this one up to `top` is still there. What went on by itself has another parent by now.
+    pub(crate) fn hangs_on(&self, it: &Proc, top: u32) -> bool {
+        it.parent == top || self.over(it).any(|it| it.parent == top)
+    }
+
+    /// The groups of these that something ties to the rest of their session. Without that tie the system ends a group in
+    /// which one stands still. Nothing: there is one that this program cannot keep tied, for it is in another session.
+    #[cfg(unix)]
+    pub(crate) fn ties(&self, all: &[Proc]) -> Option<Vec<u32>> {
+        // SAFETY: only asks for a number.
+        let session = |id: u32| unsafe { libc::getsid(id as i32) };
+        let groups: HashSet<u32> = all.iter().map(|it| it.group).collect();
+        let tied = |group: &u32| {
+            self.procs.iter().filter(|it| it.group == *group).any(|it| {
+                let over = self.procs.iter().find(|over| over.id == it.parent && over.group != it.group);
+                over.is_some_and(|over| session(over.id) == session(it.id))
+            })
+        };
+        let tied: Vec<u32> = groups.into_iter().filter(tied).collect();
+        let ours = |group: &u32| self.procs.iter().any(|it| it.group == *group && session(it.id) == session(0));
+        tied.iter().all(ours).then_some(vec![])
+    }
+
+    /// Windows has no such groups.
+    #[cfg(windows)]
+    pub(crate) fn ties(&self, _: &[Proc]) -> Option<Vec<u32>> {
+        Some(vec![])
     }
 
     /// Where this one listens, the lowest first.
@@ -330,9 +360,20 @@ impl Look {
     }
 }
 
-/// It stands still until it may go on. Whether the system did it, to that very program.
-pub(crate) fn pauses((id, birth): (u32, i64), on: bool) -> bool {
-    system::stands(id, birth, on)
+/// Lets one stand still, or go on. The name is that of `ticks`. Whether it does now.
+pub(crate) fn pauses((id, ticks): (u32, i64), on: bool) -> bool {
+    system::stands(id, ticks, on)
+}
+
+/// As if somebody had set the clock of this computer, for this thread.
+#[cfg(all(test, unix, not(target_os = "macos")))]
+pub(crate) fn sets_the_clock(by: i64) {
+    system::SET.set(by);
+}
+
+/// What tells it from a later one with its number for as long as the computer runs, whoever sets its clock meanwhile.
+pub(crate) fn ticks(id: u32) -> Option<i64> {
+    system::birth(id).filter(|it| *it != 0)
 }
 
 /// The file of this program.
@@ -871,13 +912,14 @@ mod unix {
         unsafe { libc::kill(it.id as i32, if hard { libc::SIGKILL } else { libc::SIGTERM }) };
         if !hard {
             // One that pauses hears it only when it goes on.
-            stands(it.id, it.born, false);
+            // SAFETY: as above.
+            unsafe { libc::kill(it.id as i32, libc::SIGCONT) };
         }
     }
 
-    pub fn stands(id: u32, birth: i64, on: bool) -> bool {
+    pub fn stands(id: u32, own: i64, on: bool) -> bool {
         // SAFETY: as above.
-        born(id) == Some(birth) && unsafe { libc::kill(id as i32, if on { libc::SIGSTOP } else { libc::SIGCONT }) } == 0
+        born(id) == Some(own) && unsafe { libc::kill(id as i32, if on { libc::SIGSTOP } else { libc::SIGCONT }) } == 0
     }
 }
 
@@ -958,6 +1000,11 @@ mod system {
         Some(record(id)?.0.born)
     }
 
+    /// The moment is kept with each program, and nothing changes it.
+    pub fn ticks(id: u32) -> Option<i64> {
+        birth(id)
+    }
+
     pub fn mark(it: &Proc) -> Option<Uuid> {
         if it.born == 0 { None } else { once(it, || mark_in(&environment(it.id)?)) }
     }
@@ -1011,11 +1058,31 @@ mod system {
         Some(proc()(id)?.born)
     }
 
+    /// Since the computer started. The moment that it started at is worked out from its clock, and moves with that.
+    pub fn ticks(id: u32) -> Option<i64> {
+        fs::read_to_string(format!("/proc/{id}/stat"))
+            .ok()?
+            .rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(19)?
+            .parse()
+            .ok()
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// So far this thread takes the clock of the computer to have been set.
+        pub static SET: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    }
+
     fn proc() -> impl Fn(u32) -> Option<Proc> {
         // SAFETY: only asks how long one tick is.
         let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1);
         let boot = fs::read_to_string("/proc/stat").unwrap_or_default();
         let boot: i64 = boot.lines().find_map(|it| it.strip_prefix("btime ")?.trim().parse().ok()).unwrap_or(0);
+        #[cfg(test)]
+        let boot = boot + SET.get();
         move |id: u32| {
             #[cfg(test)]
             ASKED.with(|it| it.set(it.get() + 1));
@@ -1157,6 +1224,11 @@ mod system {
 
     pub fn birth(id: u32) -> Option<i64> {
         born(&open(id, PROCESS_QUERY_LIMITED_INFORMATION)?)
+    }
+
+    /// The moment is kept with each program, and nothing changes it.
+    pub fn ticks(id: u32) -> Option<i64> {
+        birth(id)
     }
 
     pub fn procs() -> Vec<Proc> {

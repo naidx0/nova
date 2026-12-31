@@ -6,28 +6,40 @@
 use crate::runs::{self, Look, Proc, Ran};
 use nova_model::{Ms, files};
 use std::{
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// So long it takes until one sees what the last change brought. Where programs come and go there are several looks in it.
 const STEP: Ms = 2_000;
-/// Whoever stood so long has the place of another. Most are done before, and give theirs away by themselves. Sooner it would
+/// A command that stood so much longer than another has the place of that one, and so has a compiler that stood so long. Most are done before, and give theirs away by themselves. Sooner it would
 /// only bring all of them into the memory: then four builds held as much as without any pause.
 const LONG: Ms = 30_000;
 /// And so long one goes on at least.
 const TURN: Ms = 10_000;
 /// While somebody waits there is a look every two seconds. Longer: the computer slept.
 const SLEPT: Ms = 30_000;
+/// Without an answer for so long all go on.
+const ANSWERS: Duration = Duration::from_secs(3_600);
+/// And when the engine says nothing for so long: it cannot read who runs for whom.
+const SILENT: Duration = Duration::from_secs(3_600);
 /// A program that began a moment ago has not started any other yet, and waits for nobody.
 const YOUNG: Ms = 2_000;
 
 /// Compilers and linkers, by the names of their files. What only starts one of them holds nothing. The one of Swift and that
-/// of Visual Studio are not here: others wait for what they make for all projects together, and nobody sees when.
+/// of Visual Studio are not here: others wait for what they make for all projects together, and nobody sees when. Below
+/// `rustdoc` run tests, and one that measures time would fail.
 const COMPILE: [&str; 15] = [
-    "rustc",
     "rustdoc",
+    "rustc",
     "clippy-driver",
     "cc1",
     "cc1plus",
@@ -43,21 +55,35 @@ const COMPILE: [&str; 15] = [
     "rust-lld",
 ];
 
-/// Its number and its birth.
-type Name = (u32, Ms);
+/// Its number, and what tells it from a later one with that number.
+type Name = (u32, i64);
 
 /// One compiler, and all that it started.
+#[derive(Clone)]
 struct Build {
     /// It pauses first, so that it starts nothing meanwhile.
-    all: Vec<Proc>,
+    all: Vec<Name>,
+    /// The command of an agent that it belongs to.
+    of: Name,
+    /// The groups that somebody has to keep tied while it pauses.
+    groups: Vec<u32>,
     /// Others may wait for what it holds, so it never pauses.
     needed: bool,
 }
 
 impl Build {
     fn name(&self) -> Name {
-        (self.all[0].id, self.all[0].born)
+        self.all[0]
     }
+}
+
+/// What one look at the computer found.
+#[derive(Default)]
+struct Seen {
+    /// The oldest first.
+    builds: Vec<Build>,
+    /// All commands of agents, also those that compile nothing just now.
+    commands: HashSet<Name>,
 }
 
 /// How one stands, and since when.
@@ -67,41 +93,43 @@ struct Stands {
     since: Ms,
 }
 
+/// How long a command stood in all, with nothing of it that went on, and whether it does now.
+#[derive(Clone, Copy, Default)]
+struct Stood {
+    long: Ms,
+    still: bool,
+}
+
 /// The compilers that pause now.
 #[derive(Default)]
-pub struct Pauses {
+struct Pauses {
     /// So many go on. Nothing: all of them.
     most: Option<usize>,
     changed: Ms,
     looked: Ms,
     /// All compilers there are while memory is short.
     known: HashMap<Name, Stands>,
+    /// The commands that stood, for as long as they are there: a build is many compilers one after the other.
+    stood: HashMap<Name, Stood>,
     /// The programs that were told to pause.
     held: HashSet<Name>,
     #[cfg(unix)]
     guard: Option<guard::Guard>,
+    #[cfg(unix)]
+    ties: HashMap<u32, guard::Tie>,
 }
 
 impl Pauses {
-    /// Looks at what `all` sessions run, and gives how many compilers wait from now on. `short`: memory is. `at`: the time of
-    /// the clock, which goes on while the computer sleeps. `folder`: where a program is.
-    pub fn look(
-        &mut self,
-        short: bool,
-        look: &Look,
-        all: &[&Ran],
-        cores: usize,
-        at: Ms,
-        folder: impl Fn(u32) -> Option<PathBuf>,
-    ) -> usize {
+    /// Gives how many compilers wait from now on. `short`: memory is. `at`: the time of the clock, which goes on while the
+    /// computer sleeps.
+    fn look(&mut self, short: bool, seen: &Seen, cores: usize, at: Ms) -> usize {
         if self.most.is_some() && !(0..SLEPT).contains(&(at - self.looked)) {
             self.ends();
         }
+        let passed = if self.most.is_some() { at - self.looked } else { 0 };
         self.looked = at;
-        if !short && self.most.is_none() {
-            return 0;
-        }
-        let mut builds = builds(all, runs::file);
+        self.stood.retain(|it, _| seen.commands.contains(it));
+        let builds = &seen.builds;
         let old = self.most;
         if old.is_none() || at - self.changed >= STEP {
             self.most = next(old, short, builds.len(), cores);
@@ -113,19 +141,17 @@ impl Pauses {
             self.ends();
             return 0;
         };
-        let waiting = if builds.is_empty() { vec![] } else { waiting(look, &folder) };
-        builds.iter_mut().for_each(|it| it.needed = is_needed(&it.all, look, &waiting, &folder));
-        self.turns(&builds, most, at);
-        let still = |it: &&Build| self.known.get(&it.name()).is_some_and(|it| it.still);
-        let wait: Vec<Name> =
-            builds.iter().filter(still).flat_map(|it| it.all.iter().map(|it| (it.id, it.born))).collect();
+        self.turns(builds, most, at, passed);
+        let wait: Vec<&Build> =
+            builds.iter().filter(|it| self.known.get(&it.name()).is_some_and(|it| it.still)).collect();
         self.holds(&wait);
-        builds.iter().filter(|it| self.held.contains(&it.name())).count()
+        wait.iter().filter(|it| self.held.contains(&it.name())).count()
     }
 
-    /// Who goes on now. One that ends gives its place to whoever stood longest, and so does one that had its turn. `builds`:
-    /// the oldest first.
-    fn turns(&mut self, builds: &[Build], most: usize, at: Ms) {
+    /// Who goes on now. One that ends gives its place to the command that stood longest, and so does one that had its turn.
+    /// `passed`: since the last time.
+    fn turns(&mut self, builds: &[Build], most: usize, at: Ms, passed: Ms) {
+        self.stood.values_mut().filter(|it| it.still).for_each(|it| it.long += passed);
         let begins = self.known.is_empty();
         self.known.retain(|name, _| builds.iter().any(|it| it.name() == *name));
         for it in builds {
@@ -134,35 +160,55 @@ impl Pauses {
                 *one = Stands { still: false, since: at };
             }
         }
-        let mut goes: Vec<&Build> = builds.iter().filter(|it| !self.known[&it.name()].still).collect();
-        // Behind those that have to go on, and may be more than there are places.
-        goes.sort_by_key(|it| !it.needed);
-        let mut waits: Vec<Name> = builds.iter().map(Build::name).filter(|it| self.known[it].still).collect();
-        waits.sort_by_key(|it| self.known[it].since);
-        let mut waits = waits.into_iter().peekable();
-        let mut turn = |name: Name, still| _ = self.known.insert(name, Stands { still, since: at });
-        while goes.len() > most {
-            let Some(last) = goes.pop_if(|it| !it.needed) else { return };
-            turn(last.name(), true);
+        let stood: HashMap<Name, Ms> = self.stood.keys().map(|name| (*name, 0)).collect();
+        let long = |it: &Build| stood.get(&it.of).copied().unwrap_or(0);
+        let needed = builds.iter().filter(|it| it.needed).count();
+        let places = places(most, needed);
+        let may = |it: &&Build| !it.needed;
+        let (mut waits, mut goes): (Vec<&Build>, Vec<&Build>) =
+            builds.iter().filter(may).partition(|it| self.known[&it.name()].still);
+        // Who stood least pauses first, and the youngest of those.
+        goes.sort_by_key(|it| Reverse(long(it)));
+        for it in goes.split_off(places.min(goes.len())) {
+            self.known.insert(it.name(), Stands { still: true, since: at });
         }
-        for _ in goes.len()..most {
-            waits.next().into_iter().for_each(|it| turn(it, false));
+        while goes.len() < places {
+            // A command of which nothing goes on first.
+            let goes_on = |it: &Build| builds.iter().any(|one| one.of == it.of && !self.known[&one.name()].still);
+            let first = |it: &&Build| (goes_on(it), Reverse(long(it)), self.known[&it.name()].since);
+            let Some(next) = (0..waits.len()).min_by_key(|n| first(&waits[*n])) else { break };
+            let next = waits.remove(next);
+            self.known.insert(next.name(), Stands { still: false, since: at });
+            goes.push(next);
         }
+        let since = |it: &Build| at - self.known[&it.name()].since;
         // The youngest first, where they began together.
-        let since = |it: &Name| at - self.known[it].since;
-        let mut over: Vec<Name> =
-            goes.iter().rev().filter(|it| !it.needed).map(|it| it.name()).filter(|it| since(it) >= TURN).collect();
-        over.sort_by_key(|it| self.known[it].since);
-        let pairs: Vec<_> = over.into_iter().zip(waits.filter(|it| since(it) >= LONG)).collect();
+        let mut over: Vec<&Build> = goes.into_iter().filter(|it| since(it) >= TURN).rev().collect();
+        over.sort_by_key(|it| (long(it), Reverse(since(it))));
+        waits.sort_by_key(|it| (Reverse(long(it)), Reverse(since(it))));
+        let mut pairs = vec![];
+        for next in waits {
+            let more = |it: &Build| long(next) - long(it);
+            let gives = |it: &&Build| more(it) >= LONG || since(next) >= LONG && more(it) >= 0;
+            if let Some(n) = over.iter().position(gives) {
+                pairs.push((over.remove(n).name(), next.name()));
+            }
+        }
         for (over, next) in pairs {
             self.known.insert(over, Stands { still: true, since: at });
             self.known.insert(next, Stands { still: false, since: at });
+        }
+        self.stood.values_mut().for_each(|it| it.still = false);
+        for it in builds {
+            let still = builds.iter().filter(|one| one.of == it.of).all(|one| self.known[&one.name()].still);
+            self.stood.entry(it.of).or_default().still = still;
         }
     }
 
     fn ends(&mut self) {
         self.most = None;
         self.known.clear();
+        self.stood.values_mut().for_each(|it| it.still = false);
         self.holds(&[]);
     }
 
@@ -172,16 +218,26 @@ impl Pauses {
     }
 
     /// These pause from now on, and no other.
-    fn holds(&mut self, wait: &[Name]) {
-        self.held.retain(|it| wait.contains(it) || !runs::pauses(*it, false) && runs::born(it.0) == Some(it.1));
-        let new: Vec<_> = wait.iter().copied().filter(|it| !self.held.contains(it)).collect();
+    fn holds(&mut self, wait: &[&Build]) {
         #[cfg(unix)]
-        if wait.is_empty() {
-            self.guard = None;
-        } else if !new.is_empty() && !guard::knows(&mut self.guard, wait) {
-            // Nobody would let them go on after this engine.
-            self.held.retain(|it| !runs::pauses(*it, false));
-            return;
+        let wait: Vec<&&Build> = {
+            let tied = |it: &&&Build| it.groups.iter().all(|group| guard::ties(&mut self.ties, *group));
+            wait.iter().filter(tied).collect()
+        };
+        let names: Vec<Name> = wait.iter().flat_map(|it| it.all.iter().copied()).collect();
+        self.held.retain(|it| names.contains(it) || !runs::pauses(*it, false) && runs::ticks(it.0) == Some(it.1));
+        let new: Vec<_> = names.iter().copied().filter(|it| !self.held.contains(it)).collect();
+        #[cfg(unix)]
+        {
+            // Whoever still pauses keeps its tie.
+            self.ties.retain(|group, _| wait.iter().any(|it| it.groups.contains(group)));
+            if names.is_empty() {
+                self.guard = None;
+            } else if !new.is_empty() && !guard::knows(&mut self.guard, &names) {
+                // Nobody would let them go on after this engine.
+                self.held.retain(|it| !runs::pauses(*it, false));
+                return;
+            }
         }
         self.held.extend(new.into_iter().filter(|it| runs::pauses(*it, true)));
     }
@@ -191,6 +247,169 @@ impl Drop for Pauses {
     fn drop(&mut self) {
         self.holds(&[]);
     }
+}
+
+/// Where a program is.
+pub type Folder = fn(u32) -> Option<PathBuf>;
+
+/// One look of the engine.
+pub struct Asked {
+    pub short: bool,
+    pub look: Arc<Look>,
+    /// What the sessions of this engine run.
+    pub all: Vec<Ran>,
+    /// The time of the clock.
+    pub at: Ms,
+    pub folder: Folder,
+    /// Called when some begin to wait, for then the next look has to come soon.
+    pub tells: Box<dyn FnOnce() + Send>,
+}
+
+enum Heard {
+    Look(Asked),
+    Seen(Seen, Asked),
+    /// Nobody can say any more who runs for whom.
+    Nothing,
+    End,
+}
+
+/// Lets compilers pause on a thread of its own. Who they wait for is asked of the disk, and one of the network that is gone
+/// never answers: then all go on, and nobody who asks for a look waits for it.
+#[derive(Default)]
+pub struct Pausing {
+    to: Mutex<Option<Sender<Heard>>>,
+    now: Arc<Now>,
+}
+
+#[derive(Default)]
+struct Now {
+    waits: AtomicU32,
+    /// Somebody waits, or it is not yet known.
+    busy: AtomicBool,
+}
+
+impl Pausing {
+    /// Comes back at once.
+    pub fn look(&self, short: bool, asked: impl FnOnce() -> Asked) {
+        if !short && !self.now.busy.load(SeqCst) {
+            return;
+        }
+        let mut to = self.to.lock().unwrap_or_else(PoisonError::into_inner);
+        if to.is_none() {
+            *to = begins(self.now.clone());
+        }
+        if let Some(to) = &*to {
+            self.now.busy.store(true, SeqCst);
+            _ = to.send(Heard::Look(asked()));
+        }
+    }
+
+    /// How many compilers wait.
+    pub fn waits(&self) -> u32 {
+        self.now.waits.load(SeqCst)
+    }
+
+    /// All go on.
+    pub fn lets_go(&self) {
+        if let Some(to) = &*self.to.lock().unwrap_or_else(PoisonError::into_inner) {
+            _ = to.send(Heard::Nothing);
+        }
+    }
+}
+
+impl Drop for Pausing {
+    fn drop(&mut self) {
+        if let Some(to) = self.to.get_mut().unwrap_or_else(PoisonError::into_inner) {
+            _ = to.send(Heard::End);
+        }
+    }
+}
+
+/// Without a thread nobody pauses.
+fn begins(now: Arc<Now>) -> Option<Sender<Heard>> {
+    let ((to, heard), (asks, asked)) = (channel(), channel::<Asked>());
+    let back = to.clone();
+    let sees = move || {
+        for it in asked {
+            let seen = sees(&it.look, &it.all.iter().collect::<Vec<_>>(), it.folder);
+            if back.send(Heard::Seen(seen, it)).is_err() {
+                return;
+            }
+        }
+    };
+    let named = |name: &str| thread::Builder::new().name(name.into());
+    named("nova-pauses-asks").spawn(sees).ok()?;
+    named("nova-pauses").spawn(move || keeps(&heard, &asks, &now)).ok()?;
+    Some(to)
+}
+
+fn keeps(heard: &Receiver<Heard>, asks: &Sender<Asked>, now: &Now) {
+    let cores = thread::available_parallelism().map_or(1, |it| it.get());
+    let (mut pauses, mut last) = (Pauses::default(), Instant::now());
+    // Since when there is no answer, and whether that is too long.
+    let mut open: Option<(Instant, bool)> = None;
+    loop {
+        let answer = open.filter(|it| !it.1).map(|it| it.0 + ANSWERS);
+        let until = answer.into_iter().chain(pauses.most.map(|_| last + SILENT)).min();
+        let next = match until {
+            Some(until) => heard.recv_timeout(until.saturating_duration_since(Instant::now())),
+            None => heard.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let mut tells = None;
+        let waits = match next {
+            Ok(Heard::Look(it)) => {
+                last = Instant::now();
+                if open.is_none() && asks.send(it).is_ok() {
+                    open = Some((last, false));
+                }
+                continue;
+            }
+            Ok(Heard::Seen(seen, it)) => {
+                let late = open.take().is_none_or(|it| it.1);
+                tells = Some(it.tells);
+                if late { 0 } else { pauses.look(it.short, &seen, cores, it.at) }
+            }
+            Ok(Heard::Nothing) | Err(RecvTimeoutError::Timeout) => {
+                pauses.ends();
+                open = open.map(|it| (it.0, true));
+                0
+            }
+            Ok(Heard::End) | Err(RecvTimeoutError::Disconnected) => return,
+        };
+        now.busy.store(pauses.most.is_some() || open.is_some(), SeqCst);
+        if now.waits.swap(waits as u32, SeqCst) == 0
+            && waits > 0
+            && let Some(tells) = tells
+        {
+            tells();
+        }
+    }
+}
+
+/// Everything that has to be asked of other programs and of the disk.
+fn sees(look: &Look, all: &[&Ran], folder: impl Fn(u32) -> Option<PathBuf>) -> Seen {
+    let name = |id: u32| Some((id, runs::ticks(id)?));
+    let commands = all.iter().filter_map(|it| name(it.root.id)).collect();
+    let builds: Vec<(&Ran, Vec<Proc>)> = builds(all, runs::file);
+    // What went on by itself is nobody's command any more: a server that an agent's build started works for the person too.
+    let hangs = |it: &&(&Ran, Vec<Proc>)| !it.1.is_empty();
+    let builds: Vec<_> = builds.iter().filter(hangs).collect();
+    let waiting = if builds.is_empty() { vec![] } else { waiting(look, &folder) };
+    let one = |(ran, all): &(&Ran, Vec<Proc>)| {
+        let top = name(all[0].id)?;
+        let rest = all[1..].iter().filter_map(|it| name(it.id));
+        let groups = look.ties(all);
+        let needed = groups.is_none() || is_needed(all, look, &waiting, &folder);
+        let of = name(ran.root.id)?;
+        Some(Build { all: [top].into_iter().chain(rest).collect(), of, groups: groups.unwrap_or_default(), needed })
+    };
+    Seen { builds: builds.into_iter().filter_map(one).collect(), commands }
+}
+
+/// So many of those that nobody waits for go on. What others wait for goes on whatever the number is, and could take all
+/// places for as long as a build is long.
+fn places(most: usize, needed: usize) -> usize {
+    most.saturating_sub(needed)
 }
 
 /// So many go on from now on. While memory is short half of the compilers, at least two, for a single one that takes long
@@ -215,7 +434,8 @@ fn waiting(look: &Look, folder: &impl Fn(u32) -> Option<PathBuf>) -> Vec<Option<
         let place = named.map_or(from.clone(), |it| from.join(it));
         Some(files::real(&place).unwrap_or(place))
     };
-    look.idle().filter(|it| now - it.born >= YOUNG && is_cargo(it.id)).map(place).collect()
+    // Where the clock was set back one may be born later than now.
+    look.idle().filter(|it| !(0..YOUNG).contains(&(now - it.born)) && is_cargo(it.id)).map(place).collect()
 }
 
 /// The folder that the environment of a cargo names for what it makes. Nothing at all: its words name one, and nobody reads
@@ -274,7 +494,7 @@ fn is_needed(
 }
 
 /// The compilers of these commands, the oldest first, each with what it started: a linker belongs to the one that waits for it.
-fn builds(all: &[&Ran], file: impl Fn(u32) -> Option<String>) -> Vec<Build> {
+fn builds<'a>(all: &[&'a Ran], file: impl Fn(u32) -> Option<String>) -> Vec<(&'a Ran, Vec<Proc>)> {
     let mut builds = vec![];
     for ran in all {
         let by_id: HashMap<u32, &Proc> = ran.all.iter().map(|it| (it.id, it)).collect();
@@ -298,10 +518,10 @@ fn builds(all: &[&Ran], file: impl Fn(u32) -> Option<String>) -> Vec<Build> {
                 continue;
             }
             build.sort_by_key(|it| (it.id != top, it.born, it.id));
-            builds.push(Build { all: build, needed: false });
+            builds.push((*ran, build));
         }
     }
-    builds.sort_by_key(|it| (it.all[0].born, it.all[0].id));
+    builds.sort_by_key(|it| (it.1[0].born, it.1[0].id));
     builds
 }
 
@@ -322,6 +542,7 @@ fn compiles(file: &str) -> bool {
 #[cfg(unix)]
 mod guard {
     use std::{
+        collections::{HashMap, hash_map::Entry},
         io::{self, Write as _},
         os::unix::process::CommandExt as _,
         process::{Child, Command, Stdio},
@@ -355,6 +576,32 @@ mod guard {
         Ok(Guard(nova_first::alone(|| it.spawn())?))
     }
 
+    /// One in a group of a command that only waits. It is a child of the engine, so the group stays tied to its session when
+    /// the shell ends that began it. Else the system would end all of the group with SIGHUP, because one in it stands still.
+    pub struct Tie(Child);
+
+    /// Whether there is one in this group.
+    pub fn ties(all: &mut HashMap<u32, Tie>, group: u32) -> bool {
+        // It may have been ended together with its group.
+        if all.get_mut(&group).is_some_and(|it| !matches!(it.0.try_wait(), Ok(None))) {
+            all.remove(&group);
+        }
+        if let Entry::Vacant(none) = all.entry(group) {
+            let mut it = Command::new("/bin/sh");
+            it.args(["-c", "read -r end"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+            let Ok(it) = nova_first::alone(|| it.process_group(group as i32).spawn()) else { return false };
+            none.insert(Tie(it));
+        }
+        true
+    }
+
+    impl Drop for Tie {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            _ = self.0.wait();
+        }
+    }
+
     impl Drop for Guard {
         fn drop(&mut self) {
             drop(self.0.stdin.take());
@@ -371,13 +618,13 @@ mod tests {
         fs,
         process::{Child, Command, Stdio},
         thread::sleep,
-        time::{Duration, Instant},
     };
     use uuid::Uuid;
 
     /// Where a pretended program writes that it goes on.
     const HERE: &str = "NOVA_TEST_GOES_ON";
-    /// And whom a pretended engine lets pause.
+    /// And where a pretended engine says which two it started.
+    #[cfg(unix)]
     const WHOM: &str = "NOVA_TEST_PAUSES";
     /// And where a pretended engine with commands of its own says that one of them pauses.
     #[cfg(windows)]
@@ -443,20 +690,7 @@ mod tests {
         }
 
         fn goes_on(&self) -> bool {
-            let says = || fs::read_to_string(&self.on).unwrap_or_default();
-            let mut was = says();
-            let until = Instant::now() + Duration::from_millis(600);
-            while Instant::now() < until {
-                sleep(Duration::from_millis(20));
-                // While it writes there is nothing in it, and it may have paused just then.
-                let now = says();
-                if was.is_empty() {
-                    was = now;
-                } else if !now.is_empty() && now != was {
-                    return true;
-                }
-            }
-            false
+            writes(&self.on)
         }
     }
 
@@ -501,8 +735,8 @@ mod tests {
             (16, 10, 16, 4, "/x/bin/rustc"),
             (17, 11, 10, 4, "/x/bin/cargo-nextest"),
         ]);
-        let ids = |all: Vec<Build>| -> Vec<Vec<u32>> {
-            all.into_iter().map(|it| it.all.into_iter().map(|it| it.id).collect()).collect()
+        let ids = |all: Vec<(&Ran, Vec<Proc>)>| -> Vec<Vec<u32>> {
+            all.into_iter().map(|it| it.1.into_iter().map(|it| it.id).collect()).collect()
         };
         let mut wanted = vec![vec![15], vec![12, 13, 14]];
         if cfg!(windows) {
@@ -513,6 +747,7 @@ mod tests {
         let is = ["C:/x/RUSTC.EXE", "/x/cc1plus", "/x/ld64.lld", "/x/clippy-driver", "/x/clang++-18"];
         assert_eq!(is.map(compiles), [true; 5]);
         assert_eq!(["/x/clangd", "/x/rust-analyzer", "/x/node", "/x/gcc-13", ""].map(compiles), [false; 5]);
+        assert!(!compiles("/x/rustdoc"), "below it run tests, and some of those measure time");
     }
 
     /// Measured: with fewer than there are cores the builds took twice as long, held as much, and each waited longer.
@@ -530,7 +765,62 @@ mod tests {
     /// The engine's look, of programs that this test found itself. A cargo of somebody else that waits just then would let all
     /// of them go on, and on Windows the one that runs the tests is over them.
     fn look(pauses: &mut Pauses, short: bool, ran: &[&Ran], cores: usize, at: Ms) -> usize {
-        pauses.look(short, &Look::now().below(std::process::id()), ran, cores, at, |_| None)
+        looks_at(pauses, short, ran, cores, at, |_| None)
+    }
+
+    fn looks_at(pauses: &mut Pauses, short: bool, ran: &[&Ran], cores: usize, at: Ms, folder: Folder) -> usize {
+        pauses.look(short, &sees(&Look::now().below(std::process::id()), ran, folder), cores, at)
+    }
+
+    /// One of so many compilers in a model, of this command.
+    fn one(id: u32, of: u32, needed: bool) -> Build {
+        Build { all: vec![(id, 1)], of: (of, 1), groups: vec![], needed }
+    }
+
+    /// Goes on from look to look, two seconds each, with what `builds` says there is then. How long each command stood in all.
+    fn model(
+        most: usize,
+        seconds: Ms,
+        mut builds: impl FnMut(Ms, &HashMap<Name, Stands>) -> Vec<Build>,
+    ) -> HashMap<u32, Ms> {
+        let mut pauses = Pauses::default();
+        for at in (0..seconds * 1_000).step_by(2_000) {
+            let builds = builds(at, &pauses.known);
+            pauses.turns(&builds, most, at, 2_000);
+        }
+        pauses.stood.iter().map(|(name, it)| (name.0, it.long)).collect()
+    }
+
+    /// One builds in the folder of the project with ten compilers, and a second waits there for its end. A helper with a copy
+    /// of its own has nothing to do with either.
+    #[test]
+    fn what_others_wait_for_never_has_all_places() {
+        let stood = model(4, 120, |_, _| (0..10).map(|n| one(n, 100, true)).chain([one(50, 200, false)]).collect());
+        assert!(stood[&200] <= 4_000, "it stood {} ms of two minutes", stood[&200]);
+        let of = |needed| [1, 2, 4, 10].map(|most| places(most, needed));
+        assert_eq!((of(0), of(1), of(99)), ([1, 2, 4, 10], [1, 1, 3, 9], [1, 1, 1, 3]));
+    }
+
+    /// A build is many compilers one after the other, and an agent ends the whole command after two minutes.
+    #[test]
+    fn a_command_stands_half_a_minute_and_not_each_of_its_compilers() {
+        // Four others that never end have all four places, and six crates with ten seconds of work each come one by one.
+        let (mut crates, mut done, mut ended) = (0, 0, None);
+        let stood = model(4, 300, |at, known| {
+            if known.get(&(50 + crates, 1)).is_some_and(|it| !it.still) {
+                done += 2_000;
+            }
+            if done == 10_000 {
+                (crates, done) = (crates + 1, 0);
+            }
+            if crates == 6 {
+                ended.get_or_insert(at);
+            }
+            (0..4).map(|n| one(n, 100 + n, false)).chain((crates < 6).then(|| one(50 + crates, 200, false))).collect()
+        });
+        let ended = ended.unwrap();
+        assert!(ended <= 110_000, "sixty seconds of work took {ended} ms");
+        assert!(stood[&200] <= 40_000, "it stood {} ms", stood[&200]);
     }
 
     /// So many under this name, the oldest first.
@@ -632,16 +922,259 @@ mod tests {
     #[test]
     fn after_a_sleep_nobody_stands_still_from_before_it() {
         let folder = tempfile::tempdir().unwrap();
-        let all = some(folder.path(), "rustc", 4);
+        // So many that one look with room again does not let all of them go on by itself.
+        let all = some(folder.path(), "rustc", 6);
         let ran = builds(&all.iter().collect::<Vec<_>>());
         let ran: Vec<&Ran> = ran.iter().collect();
         for later in [8 * 3_600_000, -3_600_000] {
             let mut pauses = Pauses::default();
-            assert_eq!(look(&mut pauses, true, &ran, 2, 0), 2);
-            assert_eq!(look(&mut pauses, true, &ran, 2, 2_000), 2);
+            assert_eq!(look(&mut pauses, true, &ran, 2, 0), 4);
+            assert_eq!(look(&mut pauses, true, &ran, 2, 2_000), 4);
             assert_eq!(look(&mut pauses, false, &ran, 2, later), 0, "at the first look");
-            assert_eq!(who(&all), [true; 4]);
+            assert_eq!(who(&all), [true; 6]);
         }
+    }
+
+    /// Linux works the birth of a program out from the clock. Who was told to pause under the old one would have been dropped
+    /// without a word, and stood for good.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn who_sets_the_clock_leaves_nobody_that_stands_for_good() {
+        let folder = tempfile::tempdir().unwrap();
+        let all = some(folder.path(), "rustc", 5);
+        let ran = || builds(&all.iter().collect::<Vec<_>>());
+        for by in [5_000, -90_000] {
+            let mut pauses = Pauses::default();
+            assert_eq!(look(&mut pauses, true, &ran().iter().collect::<Vec<_>>(), 2, 0), 3);
+            assert_eq!(who(&all), [true, true, false, false, false]);
+            runs::sets_the_clock(by);
+            // Two are done, and the next two have their places.
+            assert_eq!(look(&mut pauses, true, &ran()[2..].iter().collect::<Vec<_>>(), 2, 2_000), 1);
+            assert_eq!(who(&all)[2..], [true, true, false]);
+        }
+    }
+
+    /// What a session runs, from all that this computer runs.
+    fn of_session(session: Uuid) -> (Look, Vec<Ran>) {
+        let look = Look::now();
+        let all = runs::all_in(&look).into_iter().filter(|it| it.session == session).collect();
+        (look.below(std::process::id()), all)
+    }
+
+    fn pause_all(pauses: &mut Pauses, session: Uuid, at: Ms) -> usize {
+        let (look, all) = of_session(session);
+        pauses.look(true, &sees(&look, &all.iter().collect::<Vec<_>>(), |_| None), 1, at)
+    }
+
+    fn until(what: &str, mut is: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !is() {
+            assert!(Instant::now() < until, "never: {what}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A shell with a group of its own and in the session of this test, that starts these: each a pretended program under the
+    /// name before the colon, which starts the one behind it.
+    #[cfg(unix)]
+    fn shell(folder: &Path, session: Uuid, line: &str) -> Child {
+        shell_in(folder, session, line, false)
+    }
+
+    /// `own`: in a session of its own too.
+    #[cfg(unix)]
+    fn shell_in(folder: &Path, session: Uuid, line: &str, own: bool) -> Child {
+        use std::os::unix::process::CommandExt as _;
+        for name in ["cargo", "rustc", "sccache"] {
+            if !folder.join(name).exists() {
+                fs::copy(std::env::current_exe().unwrap(), folder.join(name)).unwrap();
+            }
+        }
+        // `starts <what says so> <who> <what it starts>`
+        let starts = format!(
+            "starts() {{ {HERE}={0}/$1 {STARTS}={0}/$3 exec {0}/$2 --exact pauses::tests::a_pretended_program; }}; {line}",
+            folder.display()
+        );
+        let mut it = Command::new("/bin/sh");
+        it.args(["-c", &starts]).env(runs::SESSION, session.to_string()).current_dir(folder);
+        it.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        if own {
+            // SAFETY: a call that is allowed between the two, and takes nothing.
+            unsafe { it.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        } else {
+            it.process_group(0);
+        }
+        it.spawn().unwrap()
+    }
+
+    /// Ends all of a session with the end of a test.
+    struct Ends(Uuid);
+
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            of_session(self.0).1.iter().for_each(|it| _ = runs::stop(it));
+        }
+    }
+
+    /// Whether somebody writes into this file.
+    fn writes(file: &Path) -> bool {
+        let says = || fs::read_to_string(file).unwrap_or_default();
+        let mut was = says();
+        let until = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < until {
+            sleep(Duration::from_millis(20));
+            // While it writes there is nothing in it, and it may have paused just then.
+            let now = says();
+            if was.is_empty() {
+                was = now;
+            } else if !now.is_empty() && now != was {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A server that a build of an agent started, as that of `sccache`, goes on by itself and compiles for everybody, the
+    /// person in their own terminal too.
+    #[cfg(unix)]
+    #[test]
+    fn below_what_went_on_by_itself_nothing_pauses() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = Uuid::now_v7();
+        let _ends = Ends(session);
+        let _shell = shell(folder.path(), session, "(starts own cargo rustc) & wait");
+        until("the compiler of the command", || writes(&folder.path().join("own.child")));
+        let mut left = shell(folder.path(), session, "(starts server sccache rustc) & true");
+        left.wait().unwrap();
+        until("the compiler of the server", || writes(&folder.path().join("server.child")));
+        until("both are seen", || of_session(session).1.iter().map(|it| it.all.len()).sum::<usize>() >= 5);
+        let mut pauses = Pauses::default();
+        for at in 0..3 {
+            pause_all(&mut pauses, session, at * 2_000);
+            assert!(writes(&folder.path().join("server.child")), "it is nobody's command any more");
+        }
+    }
+
+    /// An agent ends its own command: `cargo` hears it and is gone, and its compiler hears it only when it goes on. In a
+    /// session of its own, as agents start them, for there the system lets nobody go on by itself.
+    #[cfg(unix)]
+    #[test]
+    fn a_compiler_whose_cargo_is_gone_goes_on_and_hears_that_it_shall_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = Uuid::now_v7();
+        let _ends = Ends(session);
+        let mut first = shell(folder.path(), session, "(starts a cargo rustc) & wait");
+        until("the first", || writes(&folder.path().join("a.child")));
+        let mut second = shell_in(folder.path(), session, "(starts b cargo rustc) & wait", true);
+        until("the second", || writes(&folder.path().join("b.child")));
+        let mut pauses = Pauses::default();
+        assert_eq!(pause_all(&mut pauses, session, 0), 1);
+        assert!(!writes(&folder.path().join("b.child")), "the youngest");
+        // SAFETY: only signals the group that this test made.
+        unsafe { libc::kill(-(second.id() as i32), libc::SIGTERM) };
+        second.wait().unwrap();
+        pause_all(&mut pauses, session, 2_000);
+        until("nothing is left of it", || of_session(session).1.iter().all(|it| it.root.group == first.id()));
+        // SAFETY: as above.
+        unsafe { libc::kill(-(first.id() as i32), libc::SIGKILL) };
+        first.wait().unwrap();
+    }
+
+    /// `cargo build & sleep 1`: the shell ends, and its group stands alone with one that pauses. Then the system sends SIGHUP
+    /// to all of it.
+    #[cfg(unix)]
+    #[test]
+    fn a_group_with_one_that_pauses_outlives_its_shell() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = Uuid::now_v7();
+        let _ends = Ends(session);
+        let _first = shell(folder.path(), session, "(starts a cargo rustc) & wait");
+        until("the first", || writes(&folder.path().join("a.child")));
+        let line = "(starts b cargo rustc) & while [ ! -e over ]; do sleep 0.05; done";
+        let mut second = shell(folder.path(), session, line);
+        until("the second", || writes(&folder.path().join("b.child")));
+        let mut pauses = Pauses::default();
+        assert_eq!(pause_all(&mut pauses, session, 0), 1);
+        assert!(!writes(&folder.path().join("b.child")), "the youngest");
+        fs::write(folder.path().join("over"), "").unwrap();
+        second.wait().unwrap();
+        sleep(Duration::from_millis(200));
+        pause_all(&mut pauses, session, 2_000);
+        until("it goes on without its shell", || writes(&folder.path().join("b.child")));
+    }
+
+    static GONE: AtomicBool = AtomicBool::new(true);
+
+    /// A disk of the network that is gone, for as long as `GONE` says so.
+    fn never_says(_: u32) -> Option<PathBuf> {
+        while GONE.load(SeqCst) {
+            sleep(Duration::from_millis(10));
+        }
+        None
+    }
+
+    #[test]
+    fn a_disk_that_never_answers_holds_up_nobody_and_all_go_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = files::real(folder.path()).unwrap();
+        let cores = thread::available_parallelism().unwrap().get();
+        let all = some(&root, "cc1plus", cores + 3);
+        let pausing = Pausing::default();
+        let asks = |short, folder: Folder| {
+            let began = Instant::now();
+            pausing.look(short, || Asked {
+                short,
+                look: Arc::new(Look::now().below(std::process::id())),
+                all: builds(&all.iter().collect::<Vec<_>>()),
+                at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as Ms,
+                folder,
+                tells: Box::new(|| ()),
+            });
+            began.elapsed()
+        };
+        asks(true, |_| None);
+        until("some wait", || pausing.waits() > 0);
+        assert!(who(&all).contains(&false));
+        // Somebody's cargo waits, and where it does nobody can say.
+        let _waits = cargo(&root, &root.join("far"), 0, &[], None);
+        sleep(Duration::from_millis(2_100));
+        let took = asks(true, never_says);
+        assert!(took < Duration::from_millis(500), "a Stop would have waited {took:?}");
+        until("all go on", || pausing.waits() == 0);
+        assert_eq!(who(&all), vec![true; cores + 3]);
+        asks(true, |_| None);
+        sleep(Duration::from_millis(500));
+        assert_eq!(pausing.waits(), 0, "it has not answered yet");
+        GONE.store(false, SeqCst);
+        drop(_waits);
+        until("it answers again", || {
+            asks(true, |_| None);
+            sleep(Duration::from_millis(300));
+            pausing.waits() > 0
+        });
+        pausing.lets_go();
+        until("nobody can say who runs for whom", || pausing.waits() == 0);
+        assert_eq!(who(&all), vec![true; cores + 3]);
+    }
+
+    /// The engine could not read its store, or stands still itself.
+    #[test]
+    fn an_engine_that_says_nothing_leaves_nobody_that_waits() {
+        let folder = tempfile::tempdir().unwrap();
+        let cores = thread::available_parallelism().unwrap().get();
+        let all = some(folder.path(), "cc1plus", cores + 3);
+        let pausing = Pausing::default();
+        pausing.look(true, || Asked {
+            short: true,
+            look: Arc::new(Look::now().below(std::process::id())),
+            all: builds(&all.iter().collect::<Vec<_>>()),
+            at: 0,
+            folder: |_| None,
+            tells: Box::new(|| ()),
+        });
+        until("some wait", || pausing.waits() > 0);
+        until("all go on", || pausing.waits() == 0);
+        assert_eq!(who(&all), vec![true; cores + 3]);
     }
 
     /// A cargo that starts this one with these words, in this folder.
@@ -680,11 +1213,12 @@ mod tests {
     fn compilers_never_pause_while_another_cargo_may_wait_for_their_folder() {
         let folder = tempfile::tempdir().unwrap();
         let root = files::real(folder.path()).unwrap();
-        let [shop, site] = ["shop", "site"].map(|it| root.join(it));
+        let [shop, mill, site] = ["shop", "mill", "site"].map(|it| root.join(it));
         let out = |of: &Path| of.join("target/debug/deps").display().to_string();
-        let all: Vec<Runs> = [&shop, &site]
+        let all: Vec<Runs> = [&shop, &mill, &site]
             .into_iter()
             .enumerate()
+            .inspect(|_| sleep(Duration::from_millis(30)))
             .map(|(n, it)| cargo(&root, it, n, &["--out-dir", &out(it)], None))
             .collect();
         // Each with the compiler that its cargo started.
@@ -697,28 +1231,29 @@ mod tests {
         let ran = ran();
         assert!(ran.iter().all(|it| it.all.len() == 2), "{ran:?}");
         let ran: Vec<&Ran> = ran.iter().collect();
+        let all_go = || (0, vec![true; 3]);
         let pause = |at| {
             let mut pauses = Pauses::default();
-            // One core, so one of the two has to wait.
-            let waits = pauses.look(true, &Look::now(), &ran, 1, at, where_it_is);
+            // One core, so one of the three goes on, and beside it whom somebody waits for.
+            let waits = looks_at(&mut pauses, true, &ran, 1, at, where_it_is);
             (waits, who(&all))
         };
-        assert_eq!(pause(0), (1, vec![true, false]), "each has a folder of its own");
-        // A third one in the folder of the second, for which nothing runs: it may wait for that one.
-        let third = cargo(&root, &site.join("src"), 2, &[], None);
+        assert_eq!(pause(0), (2, vec![true, false, false]), "each has a folder of its own");
+        // Another one in the folder of the youngest, for which nothing runs: it may wait for that one.
+        let fourth = cargo(&root, &site.join("src"), 3, &[], None);
         sleep(Duration::from_millis(2_500));
-        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![false, true]) });
-        drop(third);
-        // From elsewhere, and only its environment says that it builds there.
-        let fourth = cargo(&root, &root.join("copy"), 3, &[], Some(&shop.join("target")));
-        sleep(Duration::from_millis(2_500));
-        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![true, false]) });
+        assert_eq!(pause(0), if cfg!(windows) { all_go() } else { (1, vec![true, false, true]) });
         drop(fourth);
-        // One of which one knows that it builds somewhere else.
-        let fifth = cargo(&root, &root.join("other"), 4, &[], None);
+        // From elsewhere, and only its environment says that it builds there.
+        let fifth = cargo(&root, &root.join("copy"), 4, &[], Some(&shop.join("target")));
         sleep(Duration::from_millis(2_500));
-        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![true, false]) });
+        assert_eq!(pause(0), if cfg!(windows) { all_go() } else { (1, vec![true, true, false]) });
         drop(fifth);
+        // One of which one knows that it builds somewhere else.
+        let sixth = cargo(&root, &root.join("other"), 5, &[], None);
+        sleep(Duration::from_millis(2_500));
+        assert_eq!(pause(0), if cfg!(windows) { all_go() } else { (2, vec![true, false, false]) });
+        drop(sixth);
     }
 
     #[test]
@@ -756,17 +1291,15 @@ mod tests {
     }
 
     /// No test by itself: an engine that lets one pause and is ended before it can let it go on.
+    #[cfg(unix)]
     #[test]
     fn a_pretended_engine() {
-        let Ok(whom) = std::env::var(WHOM) else { return };
-        let one = |it: &str| {
-            let id = it.parse().unwrap();
-            Ran::of(Proc { id, parent: 1, group: 1, born: runs::born(id).unwrap() })
-        };
-        let ran: Vec<Ran> = whom.split(' ').map(one).collect();
+        let Some(folder) = std::env::var_os(WHOM).map(PathBuf::from) else { return };
+        let all = some(&folder, "rustc", 2);
+        let ran = builds(&all.iter().collect::<Vec<_>>());
         let mut pauses = Pauses::default();
-        look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0);
-        fs::write(std::env::var_os(HERE).unwrap(), "paused").unwrap();
+        assert_eq!(look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0), 1);
+        fs::write(folder.join("paused"), "").unwrap();
         sleep(Duration::from_secs(60));
     }
 
@@ -787,8 +1320,9 @@ mod tests {
         loop {
             let look = Look::now();
             let all = runs::all_in(&look);
-            if super::builds(&all.iter().collect::<Vec<_>>(), runs::file).len() == 2 {
-                assert_eq!(pauses.look(true, &look, &all.iter().collect::<Vec<_>>(), 1, 0, |_| None), 1);
+            let seen = sees(&look.below(std::process::id()), &all.iter().collect::<Vec<_>>(), |_| None);
+            if seen.builds.len() == 2 {
+                assert_eq!(pauses.look(true, &seen, 1, 0), 1);
                 fs::write(&said, "paused").unwrap();
                 sleep(Duration::from_secs(60));
             }
@@ -826,29 +1360,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_killed_engine_leaves_no_compiler_that_waits_for_ever() {
+        // What it started ends when its folder is gone.
         let folder = tempfile::tempdir().unwrap();
-        let all: Vec<_> = (0..2)
-            .map(|n| {
-                sleep(Duration::from_millis(30));
-                Runs::new(folder.path(), "rustc", n)
-            })
-            .collect();
-        let said = folder.path().join("said");
-        let whom = format!("{} {}", all[0].child.id(), all[1].child.id());
         let mut engine = this();
-        engine.args(["--exact", "pauses::tests::a_pretended_engine"]).env(WHOM, whom).env(HERE, &said);
+        engine.args(["--exact", "pauses::tests::a_pretended_engine"]).env(WHOM, folder.path());
         let mut engine = engine.spawn().unwrap();
-        let until = Instant::now() + Duration::from_secs(20);
-        while !said.exists() {
-            assert!(Instant::now() < until, "it never began");
-            sleep(Duration::from_millis(10));
-        }
-        assert_eq!(who(&all), [true, false]);
+        until("one pauses", || folder.path().join("paused").exists());
+        assert!(writes(&folder.path().join("rustc-0")) && !writes(&folder.path().join("rustc-1")));
         engine.kill().unwrap();
         engine.wait().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
-        while !all[1].goes_on() {
-            assert!(Instant::now() < until, "it waits for ever");
-        }
+        until("it goes on", || writes(&folder.path().join("rustc-1")));
     }
 }
