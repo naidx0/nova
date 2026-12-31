@@ -303,7 +303,10 @@ fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_fo
             if looks {
                 d.look_again();
             } else {
-                d.do_account(0, DoAccount::Name { agent: "claude".into(), account: "".into(), name: format!("Home {n}") });
+                d.do_account(
+                    0,
+                    DoAccount::Name { agent: "claude".into(), account: "".into(), name: format!("Home {n}") },
+                );
             }
             let id = asks(d).unwrap();
             says(d, id, codex(""));
