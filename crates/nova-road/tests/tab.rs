@@ -665,7 +665,7 @@ async fn only_the_original_engine_gets_the_project_its_memory_and_the_rights() {
             w.desk.hear("web", down);
             if welcome {
                 w.flush();
-                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0 };
+                let get = Get::Older { thing: ThingId(Default::default()), before: 0, count: 0, light: false };
                 w.up.send(Up::Get { id: u64::MAX, get }).unwrap();
             }
         }
@@ -987,6 +987,88 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
     };
     let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
     assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
+    // Nobody signs in from the phone, so what waits under "Add an agent" only says where.
+    let chat = screen["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    let says = |phone: &mut Window| phone.screen()["choosing"]["rows"].to_string().contains("OpenCode, sign in there");
+    assert!(!says(&mut phone));
+    phone.desk.open_others();
+    assert!(says(&mut phone), "{}", phone.screen()["choosing"]["rows"]);
+}
+
+/// The rows on top of the list, as the phone presses them: the one of this chat first, and then one used last, which brings
+/// the effort that it had.
+#[tokio::test]
+async fn a_press_on_the_phone_brings_one_used_last_back_with_its_effort() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = |name: &str, label: &str, all: &[&str]| {
+        let models: Vec<_> = all.iter().map(|it| json!({"name":it, "efforts":["low", "high"]})).collect();
+        json!({"name":name, "label":label, "version":"1.0.0", "signed_in":true, "models":models})
+    };
+    let all = json!([
+        agent("claude", "Claude Code", &["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"]),
+        agent("codex", "Codex", &["gpt-6.2-sol", "gpt-6.2-luna"]),
+        agent("omp", "OMP", &["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-luna"]),
+    ]);
+    std::fs::write(dir.path().join("agents.json"), all.to_string()).unwrap();
+    let options = Options {
+        folder: dir.path().into(),
+        name: "Workshop".into(),
+        limits: Limits::default(),
+        agents: nova_host::pretend_agents(dir.path()),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    let _host = Within::new(options, None);
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("the computer", |v| v["reach"] == "Here").await;
+    let all_said = async |phone: &mut Window| {
+        let said = |all: &[nova_model::AgentInfo]| {
+            ["claude", "codex", "omp"].iter().all(|name| all.iter().any(|it| it.name == *name && !it.models.is_empty()))
+        };
+        while !phone.desk.agents_at(0).is_some_and(said) {
+            let down = phone.down.recv().await.unwrap();
+            phone.desk.hear("web", down);
+            phone.flush();
+        }
+    };
+    timeout(Duration::from_secs(20), all_said(&mut phone)).await.expect("the models of all three");
+    // The row whose words begin so.
+    let row = |phone: &mut Window, begins: &str| {
+        let rows = phone.screen()["choosing"]["rows"].as_array().unwrap().clone();
+        let says = |it: &Value| it["title"].as_str().or(it["head"].as_str()).is_some_and(|it| it.starts_with(begins));
+        rows.iter().find(|it| says(it)).cloned().unwrap_or_else(|| panic!("no {begins}: {rows:?}"))
+    };
+    let press = |phone: &mut Window, it: &Value| {
+        phone.press(json!({"action":"model", "n":it["n"], "name":it["name"], "last":it["last"] == true}));
+    };
+    phone.desk.begin_with(0, "claude");
+    phone.press(json!({"action":"new"}));
+    let chat = phone.screen()["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    let luna = row(&mut phone, "gpt-6.2-luna");
+    press(&mut phone, &luna);
+    phone.press(json!({"action":"effort","step":0}));
+    phone.press(json!({"action":"edit","thread":chat,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":chat}));
+    phone.until("an answer", |v| shows(v, "Hello") && v["running"] == false).await;
+
+    phone.press(json!({"action":"new"}));
+    let chat = phone.screen()["current"].clone();
+    phone.press(json!({"action":"models","thread":chat}));
+    let rows = phone.screen()["choosing"]["rows"].clone();
+    assert_eq!((&rows[0]["head"], &rows[1]["title"]), (&json!("Last used"), &json!("claude-opus-5-6")));
+    let last = row(&mut phone, "gpt-6.2-luna, Codex");
+    assert_eq!(last["last"], true);
+    // Somebody tries it with more effort first and goes back: the line used last still means what it says.
+    let opus = row(&mut phone, "claude-opus-5-6");
+    press(&mut phone, &luna);
+    phone.press(json!({"action":"effort","step":1}));
+    assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "High"]));
+    press(&mut phone, &opus);
+    press(&mut phone, &last);
+    assert_eq!(phone.screen()["model"], json!(["gpt-6.2-luna", "Low"]));
 }
 
 /// Its program lists "default" only until another line is the same model.
@@ -1137,7 +1219,7 @@ async fn a_message_that_a_command_holds_up_is_sent_now_from_the_phone() {
     win.press(json!({"action":"steer","thread":thread}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["text"] == "say Also the docs").cloned();
     let says = |v: &Value, note: &str| of(v).is_some_and(|it| it["note"] == note && it["back"] == true);
-    let screen = win.until("that its program has it", |v| says(v, "Sent, not read yet")).await;
+    let screen = win.until("that its program has it", |v| says(v, "Sent")).await;
     assert_eq!(of(&screen).unwrap()["now"], false, "the command may still make way");
     // The page's clock goes on by itself: what it knows of the command and of the message may still be on its way.
     let mut screen = win.screen();
@@ -1160,6 +1242,34 @@ async fn a_message_that_a_command_holds_up_is_sent_now_from_the_phone() {
     win.press(now.clone());
     win.until("that it was stopped for it and answers", |v| shows(v, "Also the docs")).await;
     assert!(!win.takes(&now), "once is enough");
+}
+
+/// A phone shows what an agent asks in a card as words, and has no fields for it. So an answer that was given at the computer
+/// and is taken back on the phone comes into its box, as all other words do: it was in no card and in no box.
+#[tokio::test]
+async fn an_answer_from_a_card_that_is_taken_back_on_the_phone_comes_into_its_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    std::fs::write(dir.path().join("cannot-steer"), "").unwrap();
+    let mut phone = Window::new(dir.path(), Saved::new(), 44);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    let asks = "say ```ask\\nWhich one? | Rye, Wheat\\n```\\n\nhold";
+    phone.press(json!({"action":"edit","thread":thread,"text":asks}));
+    phone.press(json!({"action":"send","thread":thread}));
+    let asks = |v: &Value| {
+        let mut all = v["rows"].as_array().unwrap().iter().filter_map(|it| it["text"].as_str());
+        all.any(|it| it.starts_with("```ask"))
+    };
+    phone.until("it asks and works", |v| asks(v) && v["running"] == true).await;
+    let given = "Which one? | Wheat | changed";
+    phone.desk.say_back(serde_json::from_value(thread.clone()).unwrap(), given, vec![]);
+    let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["text"] == given).cloned();
+    let page = phone.until("it waits", |v| of(v).is_some_and(|it| it["back"] == true && it["now"] == true)).await;
+    let id = of(&page).unwrap()["id"].as_str().unwrap().rsplit_once('-').unwrap().0.to_owned();
+    phone.press(json!({"action":"take_back","thread":thread,"item":id}));
+    phone.until("it is back in the box", |v| of(v).is_none() && v["draft"] == given).await;
 }
 
 #[tokio::test]
@@ -1927,7 +2037,10 @@ async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() 
     hears(&mut phone, 900, work);
     let rows = sees(&mut phone);
     let lines = rows.iter().filter(|it| it["line"].is_string()).count();
-    assert_eq!((lines, rows.iter().filter(|it| it["now"].is_array()).count()), (1, 1), "{rows:?}");
+    // What it read is one line, which opens into its steps (#730): "read this and this file". What it said before is there whole.
+    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (1, 0), "{rows:?}");
+    let line = |it: &Value| it["line"] == "Read a.ts, b.ts and 3 more" && it["folds"] == true;
+    assert!(rows.iter().any(line) && rows.iter().any(|it| it["text"] == "I look at the prices."), "{rows:?}");
     hears(&mut phone, 901, over);
     phone.desk.stand(thing, u64::MAX);
     let rows = sees(&mut phone);
@@ -1966,10 +2079,13 @@ async fn a_helper_has_its_page_on_the_phone_and_is_told_and_stopped_there() {
         .unwrap()
         .clone();
     assert_eq!((&till["role"], &till["state"]), (&json!("Explore"), &json!("working")));
+    let on = phone.desk.computers()[0].name.to_owned();
+    assert_eq!((&screen["helping"]["ran"], &till["ran"]), (&json!(format!("All on {on}")), &Value::Null), "said once");
 
     phone.press(json!({"action":"open","thread":till["thread"]}));
     let page = phone.until("its page", |v| v["current"] == till["thread"] && v["helper"].is_object()).await;
     assert_eq!((&page["helper"]["from"], &page["running"]), (&id, &json!(true)));
+    assert_eq!(page["how"], Value::Null, "nothing of it stands over its talk");
     assert!(
         page["threads"]
             .as_array()
@@ -2340,36 +2456,45 @@ async fn a_command_that_prints_costs_a_phone_nothing_until_one_looks() {
         serde_json::from_value(id.clone()).unwrap(),
         serde_json::from_value(screen["runs"]["front"][0]["call"].clone()).unwrap(),
     );
-    let line = |all: bool, looks: bool| {
+    let line = async |all: bool| {
         let (up, mut down) = nova_link::connect(Local::of(dir.path()).unwrap(), "line");
-        tokio::spawn(async move {
-            up.send(Up::Prints(all)).unwrap();
-            up.send(Up::Open { thing, since: None, last: 30 }).unwrap();
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            while down.try_recv().is_ok() {}
-            let ask = |id, had| {
-                if looks {
-                    up.send(Up::Get { id, get: nova_model::Get::Prints { thing, item, had } }).unwrap()
-                }
-            };
-            ask(1, 0);
-            let (mut bytes, mut last, mut id) = (0, String::new(), 1);
-            while let Ok(Some(it)) = timeout(Duration::from_millis(2_500), down.recv()).await {
-                bytes += serde_json::to_vec(&it).unwrap().len();
-                if let Down::Got { got: Ok(nova_model::Got::Prints { text, had, .. }), .. } = it {
-                    (last, id) = (text, id + 1);
-                    ask(id, had);
+        up.send(Up::Prints(all)).unwrap();
+        up.send(Up::Open { thing, since: None, last: 30 }).unwrap();
+        // A long talk comes in parts, and only the last one says how far it goes.
+        while !matches!(down.recv().await.unwrap(), Down::Items { rev: 1.., .. }) {}
+        (up, down)
+    };
+    let size = |it: &Down| serde_json::to_vec(it).unwrap().len();
+    let counts = async {
+        let (all, none, (up, mut down)) = (line(true).await, line(false).await, line(false).await);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let ask = |id, had| up.send(Up::Get { id, get: nova_model::Get::Prints { thing, item, had } }).unwrap();
+        ask(1, 0);
+        let (mut looks, mut last, mut id) = (0, String::new(), 1);
+        while !last.ends_with("90 of 90 passed, tests/till-90.ts") {
+            let it = down.recv().await.unwrap();
+            looks += size(&it);
+            if let Down::Got { got: Ok(nova_model::Got::Prints { text, had, .. }), .. } = it {
+                (last, id) = (text, id + 1);
+                ask(id, had);
+            }
+        }
+        // The last line is out. So the other two have all that is for them before the answer to this.
+        let rest = async |(up, mut down): (mpsc::UnboundedSender<Up>, mpsc::Receiver<Down>)| {
+            up.send(Up::Get { id: 1, get: nova_model::Get::Older { thing, before: 0, count: 0, light: false } })
+                .unwrap();
+            let mut bytes = 0;
+            loop {
+                match down.recv().await.unwrap() {
+                    Down::Got { .. } => break bytes,
+                    it => bytes += size(&it),
                 }
             }
-            (bytes, last)
-        })
+        };
+        (rest(all).await, rest(none).await, looks)
     };
-    let (all, none, looks) = (line(true, false), line(false, false), line(false, true));
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    std::fs::write(dir.path().join("go"), "").unwrap();
-    let ((all, _), (none, _), (looks, last)) = (all.await.unwrap(), none.await.unwrap(), looks.await.unwrap());
+    let (all, none, looks) = timeout(Duration::from_secs(60), counts).await.expect("the last line");
     println!("bytes: all of it {all}, nobody looks {none}, somebody looks {looks}");
-    assert!(last.ends_with("90 of 90 passed, tests/till-90.ts"), "{last}");
     assert!(none < 1_000 && looks < all / 10, "all of it {all}, nobody looks {none}, somebody looks {looks}");
 }
 
@@ -2495,4 +2620,21 @@ async fn what_the_person_sent_is_there_on_the_phone_too() {
     let page = include_str!("../web/index.html");
     let places = page.split_once("id=\"counts\"").unwrap().1.split_once("</div>").unwrap().0;
     assert!(places.contains("<button>Sent<"), "{places}");
+}
+
+/// What runs stands there without its key, in the turn and behind it.
+#[tokio::test]
+async fn a_command_that_runs_shows_no_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    let says = "behind serve --token made-up-9f8e7d => Ready\nrun deploy --token made-up-9f8e7d\nhold";
+    phone.press(json!({"action":"edit","thread":id,"text":says}));
+    phone.press(json!({"action":"send","thread":id}));
+    let of = |v: &Value, what: &str| v["runs"][what][0]["is"].as_str().unwrap_or_default().to_owned();
+    let screen = phone.until("both", |v| !of(v, "front").is_empty() && !of(v, "behind").is_empty()).await;
+    assert_eq!([of(&screen, "front"), of(&screen, "behind")], ["deploy --token ***", "serve --token ***"]);
 }

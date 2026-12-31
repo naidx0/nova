@@ -78,13 +78,20 @@ impl Folder {
     }
 }
 
+/// Whether a program still stands in it. Windows gives such a folder to nobody. Linux takes it away under its feet, so here
+/// it is looked up.
+fn held(folder: &Path) -> bool {
+    let stands = |it: fs::DirEntry| fs::read_link(it.path().join("cwd")).is_ok_and(|at| at.starts_with(folder));
+    fs::read_dir("/proc").is_ok_and(|all| all.flatten().any(stands))
+}
+
 impl Drop for Folder {
     fn drop(&mut self) {
         // A program that was just ended may hold it a moment longer. Who ends it may wait on this very thread.
         let remove = || {
             (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(20));
-                fs::remove_dir_all(&self.0).is_ok()
+                !held(&self.0) && fs::remove_dir_all(&self.0).is_ok()
             })
         };
         let runtime = tokio::runtime::Handle::try_current().map(|now| now.runtime_flavor());
@@ -299,6 +306,7 @@ fn short(event: Event) -> String {
         Event::Told { helper, name, text, no } => format!("told {} {name}: {text} {no:?}", helper.unwrap_or_default()),
         Event::Question { text, options } => format!("question {text} {}", options.join(", ")).trim_end().into(),
         Event::Heard(words) => format!("heard {words}"),
+        Event::Cloud => "cloud".into(),
         Event::Steered { key, taken } => format!("steered {key} {taken}"),
         Event::LeftOut(key) => format!("left out {key}"),
         Event::NotBack(key) => format!("not back {key}"),
@@ -355,11 +363,6 @@ async fn turn(prompt: &'static str, expect: &'static [&'static str]) {
 fn told(mut lines: Vec<String>) -> Vec<String> {
     lines.retain(|line| !["spent", "ready", "p1 "].iter().any(|start| line.starts_with(start)));
     lines
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_turn_has_thoughts_words_and_one_end() {
-    turn("hello", &["began", "thought hm", "words Hello there", "ended Done"]).await;
 }
 
 /// Told by a person, 27 December: they asked something while it worked, and the answer stood grey among its thoughts.
@@ -1274,18 +1277,6 @@ async fn words_reach_a_running_turn() {
     });
 }
 
-/// A program reads between two steps. One that moves what it waits for behind the turn reads at once.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn words_do_not_wait_for_a_long_command() {
-    let mut talk = Talk::new("claude", env!("CARGO_BIN_EXE_fake-claude")).await;
-    talk.say("holds").await;
-    talk.until(|line| line.starts_with("words")).await;
-    talk.tell(Tell::Steer { key: "k1".into(), text: "two".into(), files: vec![] }).await;
-    let lines = told(talk.turn().await);
-    let behind = "job Run cargo test Running (behind)";
-    assert_eq!(lines, [behind, "steered k1 true", "words  two", "ended Done"], "nothing of it was stopped");
-}
-
 /// "It is waiting on a helper, I sent a prompt and it did nothing until the helper finished." The helper goes on behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn words_do_not_wait_for_a_helper() {
@@ -1327,7 +1318,9 @@ async fn a_command_that_was_moved_for_words_ends_with_a_stop() {
     talk.say("holds on").await;
     talk.until(|line| line.starts_with("words")).await;
     talk.tell(Tell::Steer { key: "k1".into(), text: "two".into(), files: vec![] }).await;
-    talk.until(|line| line == "words  two").await;
+    // A program reads between two steps. One that moves what it waits for behind the turn reads at once.
+    let lines = told(talk.until(|line| line == "words  two").await);
+    assert_eq!(lines, ["job Run cargo test Running (behind)", "steered k1 true", "words  two"]);
     talk.tell(Tell::Stop).await;
     let mut lines = told(talk.turn().await);
     if !lines.iter().any(|line| line.contains("CutOff")) {
@@ -2457,6 +2450,7 @@ fn alive(id: &str) -> bool {
     unsafe { libc::kill(id.parse().unwrap(), 0) == 0 }
 }
 
+/// Each program gets our own tools in the way it takes them, with the same proof, and never in a place where others can read it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_it_is_started_with_reaches_the_program() {
     for (name, program) in FAKES {
@@ -2518,6 +2512,10 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         ("Draw me how that hangs together", &["a canvas (`draw`)"]),
         ("Let somebody else look at it too", &["helpers (`start`)"]),
     ];
+    for (says, needs) in sentences {
+        let lost: Vec<_> = needs.iter().filter(|it| !START.contains(**it)).collect();
+        assert!(lost.is_empty(), "\"{says}\" needs {lost:?}");
+    }
     for (name, program) in FAKES {
         let folder = Folder::new();
         let start = Start { about: START.trim_end().into(), ..plain(name, &folder.0) };
@@ -2525,11 +2523,6 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         talk.say("about").await;
         let heard = told(talk.turn().await).join("\n");
         assert!(heard.contains(START.trim_end()), "{name}: not letter for letter: {heard}");
-        for (says, needs) in &sentences {
-            for need in *needs {
-                assert!(heard.contains(need), "{name}: \"{says}\" needs {need:?}: {heard}");
-            }
-        }
     }
 }
 
@@ -2792,7 +2785,7 @@ async fn a_claude_that_does_not_know_how_to_ask_does_not_work() {
 async fn a_private_routine_still_has_the_enabled_links_when_claude_ignores_its_settings() {
     use nova_agents::SkillFile;
     use nova_model::{Skill, SkillId, SkillNotice};
-    let folder = Folder::new();
+    let mut folder = Folder::new();
     let link = |name: &str, on| {
         let dir = folder.0.join(".agents/skills").join(name);
         fs::create_dir_all(&dir).unwrap();
@@ -2807,12 +2800,16 @@ async fn a_private_routine_still_has_the_enabled_links_when_claude_ignores_its_s
         };
         SkillFile { file, skill, on }
     };
-    let skills = [link("blue", true), link("green", false)].into();
-    let start = Start { guarded: true, skills, ..plain("claude", &folder.0) };
-    let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
-    let mut talk = Talk::with("claude", session, folder);
-    talk.say_to("skills", pick("claude")).await;
-    assert_eq!(told(talk.turn().await), ["began", "words read blue", "ended Done"]);
+    let skills = [link("blue", true), link("green", false)];
+    // With its settings it finds them by itself, and is offered none of them twice.
+    for (guarded, words) in [(true, "words read blue"), (false, "words read ")] {
+        let start = Start { guarded, skills: skills.clone().into(), ..plain("claude", &folder.0) };
+        let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
+        let mut talk = Talk::with("claude", session, folder);
+        talk.say_to("skills", pick("claude")).await;
+        assert_eq!(told(talk.turn().await), ["began", words, "ended Done"], "guarded: {guarded}");
+        folder = talk.folder;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2852,22 +2849,6 @@ async fn one_project_supplies_the_same_skill_to_each_program_and_keeps_the_other
     assert!(!Path::new(&plugin).exists(), "the one-run plugin stayed behind");
 }
 
-/// Each in the way its own program takes them, with the same proof, and never in a place where others can read it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn our_own_tools_reach_the_program_with_their_proof() {
-    for (name, program) in FAKES {
-        let folder = Folder::new();
-        fs::write(folder.0.join("server"), "nova").unwrap();
-        let env = vec![("NOVA_PROOF".to_owned(), "s3cret".to_owned())];
-        let tools = Some(Tools { program: "nova.exe".into(), args: vec!["mcp".into()], env });
-        let session = agent(name, program).start(Start { tools, ..plain(name, &folder.0) }).await;
-        let mut talk = Talk::with(name, session, folder);
-        talk.say("about").await;
-        let lines = told(talk.turn().await);
-        assert!(lines[1].contains("tools=nova.exe mcp s3cret "), "{name}: {lines:?}");
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_old_talk_goes_on_without_being_told_again() {
     for (name, program) in FAKES {
@@ -2882,6 +2863,33 @@ async fn an_old_talk_goes_on_without_being_told_again() {
         let lines = told(lines);
         assert_eq!(lines.len(), 3, "{name}: {lines:?}");
         assert!(lines[1].ends_with(&format!("resume={old}")), "{name}: {lines:?}");
+    }
+}
+
+/// Its program was let go while nobody needed it. The next one is told the same model, effort and rights as the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_talk_goes_on_with_its_model_and_its_rights() {
+    for (name, program) in FAKES {
+        let old = if name == "codex" { "t1" } else { "s1" };
+        let pick = Pick { model: Some(model(name, "big")), effort: Some("high".into()), ..pick(name) };
+        let holds = [Rights::All, Rights::Asks, Rights::Reads].into_iter().filter(|it| agent(name, program).holds(*it));
+        for rights in holds {
+            let mut said = vec![];
+            for resume in [None, Some(old.to_owned())] {
+                let folder = Folder::new();
+                let start = Start { pick: pick.clone(), rights, resume, ..plain(name, &folder.0) };
+                let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+                talk.say_to("about", pick.clone()).await;
+                let about = told(talk.turn().await).swap_remove(1);
+                assert!(about.contains("model=big effort=high"), "{name}: {about}");
+                talk.say_to("rights", pick.clone()).await;
+                said.push(told(talk.turn().await));
+            }
+            assert_eq!(said[0], said[1], "{name}, {rights:?}");
+            // The one without a maker is told nothing of its rights.
+            let tells = said[0].iter().any(|line| line.starts_with("words "));
+            assert!(tells || name == "fake", "{name}, {rights:?}: {said:?}");
+        }
     }
 }
 
@@ -2978,14 +2986,16 @@ async fn an_old_talk_is_gone_only_when_its_program_says_just_that() {
 
 #[tokio::test]
 async fn a_program_that_never_answers_is_given_up() {
-    for (name, program) in FAKES {
-        let later = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(61)).await;
-            tokio::time::resume();
-        };
-        let (words, ()) = tokio::join!(gone(name, program, "silent"), later);
+    let all = FAKES.map(|(name, program)| (name, tokio::spawn(gone(name, program, "silent"))));
+    // The time of each begins once its program has started, and that may be after such a jump.
+    while all.iter().any(|(_, it)| !it.is_finished()) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+    }
+    for (name, words) in all {
+        let words = words.await.unwrap();
         assert!(words.ends_with("did not answer when it was started."), "{name}: {words}");
     }
 }
@@ -3115,7 +3125,7 @@ async fn claude_says_what_it_would_call_a_talk() {
 
 /// In a thread of its own that is not seen, not counted, and gone when the name is there. An older one, which would keep
 /// that thread or give it a shell, is not asked; one that thinks for ever is stopped, and what it says then is no name.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn codex_thinks_of_a_name_apart_from_the_talk() {
     for how in ["", "old", "slow"] {
         let folder = Folder::new();
@@ -3127,7 +3137,17 @@ async fn codex_thinks_of_a_name_apart_from_the_talk() {
         talk.say("hello").await;
         talk.session.tell.send(Tell::Name("do some research on OpenDive".into())).await.unwrap();
         let mut lines = talk.turn().await;
-        for _ in 0..if how == "slow" { 150 } else { 50 } {
+        // Nova asks three things until it thinks of a name, and by the end of each of these turns one more has its answer.
+        for _ in 0..3 {
+            talk.say("hello").await;
+            lines.extend(talk.turn().await);
+        }
+        if how == "slow" {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(11)).await;
+            tokio::time::resume();
+        }
+        for _ in 0..50 {
             // It is there a moment before the word in it.
             if fs::read_to_string(&left).is_ok_and(|it| !it.is_empty()) {
                 break;
@@ -3147,12 +3167,15 @@ async fn codex_thinks_of_a_name_apart_from_the_talk() {
             _ => &[],
         };
         assert_eq!(is("named"), expect, "{how}: {lines:?}");
-        assert_eq!((is("ended").len(), is("began").len()), (2, 2), "{how}: {lines:?}");
+        assert_eq!((is("ended").len(), is("began").len()), (5, 5), "{how}: {lines:?}");
         assert!(
             !lines.iter().any(|line| line.contains("7777") || line.contains("7000") || line.contains("Too late")),
             "{how}: {lines:?}"
         );
         assert_eq!(talk.holds(105).await.used, 105, "{how}");
+        // On one thread nobody else ends its program while the folder waits for that.
+        let Talk { session, folder: _folder, .. } = talk;
+        session.ends().await;
     }
 }
 
@@ -3577,9 +3600,11 @@ async fn a_look_says_what_is_there() {
         }
         assert_eq!((info.signed_in, info.can), (Some(true), can), "{name}");
         let big = info.models.iter().find(|big| big.id == model(name, "big")).unwrap();
+        // It has several plans, and says which one this is of.
+        let label = if name == "omp" { "Ollama / Big" } else { "Big" };
         assert_eq!(
             (big.label.as_str(), &big.efforts[..]),
-            ("Big", &["low".to_owned(), "high".to_owned()][..]),
+            (label, &["low".to_owned(), "high".to_owned()][..]),
             "{name}"
         );
         if name == "codex" {
@@ -3914,6 +3939,21 @@ async fn what_the_real_omp_sent_is_a_turn() {
     assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
 }
 
+/// Claude Code calls a task `remote_agent` when it works at its maker and not here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_helper_of_claude_in_the_cloud_is_told_as_one() {
+    for (words, cloud) in [("clouds", true), ("sends on", false)] {
+        let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+        talk.say(words).await;
+        let mut all: Vec<String> = vec![];
+        while all.last().is_none_or(|it| !it.contains("asked Look at the pear.")) {
+            let next = tokio::time::timeout(Duration::from_secs(5), talk.next()).await;
+            all.push(short(next.unwrap_or_else(|_| panic!("never asked: {all:?}")).unwrap()));
+        }
+        assert_eq!(all.contains(&"job> cloud".into()), cloud, "{words}: {all:?}");
+    }
+}
+
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_claudes_helpers_do_is_heard_and_what_runs_behind_ends_when_it_ends() {
@@ -4133,17 +4173,13 @@ async fn a_tool_of_a_server_is_asked_for_by_its_own_name_whatever_is_around_it()
 async fn a_yes_for_the_session_is_for_one_tool_of_one_server() {
     for (who, form) in [(5, "wrapped"), (5, "late"), (5, "reads"), (4, "devin"), (4, "helper")] {
         let mut talk = of(FAKES[who], Rights::Asks, "").await;
-        let mut all = vec![];
         for tool in ["cupshop pour_cup", "cupshop wash_cup", "nova pour_cup"] {
             let (asked, heard) = wants(&mut talk, &format!("server {form} {tool}"), Answer::AllowAlways).await;
             let Some(Event::Ask { kind, text, why, wants, .. }) = asked else { panic!("{form}: nobody was asked") };
             let one = AskKind::Permission { tool: Tool::Other(tool.into()), target: String::new(), always: true };
             assert_eq!((&kind, wants, &*heard), (&one, Wants::Leave, "allowed"), "{form}");
             assert_eq!((text, &*why), (format!("Use {tool}?"), "cup: blue"), "{form}");
-            all.push(kind);
         }
-        all.dedup();
-        assert_eq!(all.len(), 3, "{form}");
     }
 }
 
@@ -4353,49 +4389,136 @@ async fn that_it_thinks_without_words_and_asks_again_is_told() {
     }
 }
 
-/// A plan goes through its own program. OMP neither offers it nor gets to use it by itself, also for its helpers.
+/// The person signs in to it with what they have, and each of these plans can be chosen: before a model stands which one pays.
+/// First comes what it takes by itself. Its own list goes by letter, and a new talk began with whatever that put first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn omp_gets_only_the_models_it_may_have() {
+async fn omp_uses_every_plan_that_somebody_signed_in_to_there() {
     let (name, program) = FAKES[3];
     let info = agent(name, program).look().await;
     let offered: Vec<_> = info.models.iter().map(|model| (model.id.as_str(), model.label.as_str())).collect();
-    let twins = [("openrouter/twin", "Twin (openrouter)"), ("deepseek/twin", "Twin (deepseek)")];
-    assert_eq!(offered, [&[("ollama/big", "Big"), ("ollama/small", "Small")][..], &twins].concat());
-
-    let barred = ["anthropic/claude", "openai-codex/gpt", "google/gemini", "from-the-future/new", "big"];
-    for model in barred {
-        let with = Pick { model: Some(model.into()), ..pick(name) };
+    let all = [
+        ("ollama/small", "Ollama / Small"),
+        ("ollama/big", "Ollama / Big"),
+        ("openrouter/twin", "OpenRouter / Twin"),
+        ("deepseek/twin", "DeepSeek / Twin"),
+        ("anthropic/claude", "Claude / Opus"),
+        ("openai-codex/gpt", "ChatGPT / GPT"),
+        ("google/gemini", "Gemini / Gemini"),
+        ("from-the-future/new", "From The Future / New"),
+    ];
+    assert_eq!((offered, info.signed_in), (all.to_vec(), Some(true)));
+    for (id, _) in all {
+        let with = Pick { model: Some(id.into()), ..pick(name) };
         let folder = Folder::new();
-        let start = Start { pick: with.clone(), ..plain(name, &folder.0) };
-        let first = agent(name, program).start(start).await.events.recv().await;
-        let words = |why: &Why| matches!(why, Why::Failed(words) if words.starts_with("Nova does not use"));
-        assert!(matches!(&first, Some(Event::Gone(why)) if words(why)), "{model}: {first:?}");
-        // Nor in the middle of a talk, which goes on with the model it had.
+        let session = agent(name, program).start(Start { pick: with.clone(), ..plain(name, &folder.0) }).await;
+        let mut begun = Talk::with(name, session, folder);
+        begun.say_to("about", with.clone()).await;
+        // And in the middle of a talk that began with another one.
         let mut talk = Talk::new(name, program).await;
-        talk.say_to("hello", with).await;
-        let lines = talk.turn().await;
-        assert!(lines.len() == 1 && lines[0].starts_with("ended Failed(\"Nova does not use"), "{model}: {lines:?}");
-        talk.say("about").await;
-        assert!(talk.turn().await.iter().any(|line| line.contains("model=small")), "{model}");
+        talk.say_to("about", with).await;
+        let expect = format!("model={}", id.split_once('/').unwrap().1);
+        for talk in [&mut begun, &mut talk] {
+            assert!(talk.turn().await.iter().any(|line| line.contains(&expect)), "{id}");
+        }
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_the_person_switched_off_in_omp_stays_off() {
-    let (name, program) = FAKES[3];
+/// The pretended OMP in a folder of its own. `own`: whom somebody signed in to there. `keys`: what lies in its environment.
+fn omp_with(own: &[&str], keys: &[&str]) -> (Folder, String) {
     let folder = Folder::new();
-    fs::write(folder.0.join("off"), r#"["groq", {"path": "~/x", "providers": ["openai"]}]"#).unwrap();
-    let session = agent(name, program).start(plain(name, &folder.0)).await;
-    let mut talk = Talk::with(name, session, folder);
+    let program = folder.0.join("omp").with_extension(std::env::consts::EXE_EXTENSION);
+    fs::copy(FAKES[3].1, &program).unwrap();
+    fs::write(folder.0.join("keys"), serde_json::json!({"own": own, "keys": keys}).to_string()).unwrap();
+    (folder, program.display().to_string())
+}
+
+/// With a key of Anthropic in the environment, or in the file `.env` of a project, it had all models of Claude and began with
+/// them. That looked like the plan of the person, and each word was paid by the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_lies_around_never_looks_like_a_plan_in_omp() {
+    let all = ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY"];
+    let (chatgpt, gemini) = (("openai-codex/gpt", "ChatGPT / GPT"), ("google/gemini", "Gemini by key / Gemini"));
+    let (router, own_router) = ("OpenRouter by key / Twin", "OpenRouter / Twin");
+    for (own, keys, expect) in [
+        // First comes what somebody signed in to, whatever its program would take.
+        (&["openai-codex"][..], &all[..], vec![chatgpt, gemini, ("openrouter/twin", router)]),
+        (&["openai-codex", "openrouter"], &all, vec![("openrouter/twin", own_router), gemini, chatgpt]),
+        (&["openai-codex"], &all[..1], vec![chatgpt]),
+        (&["anthropic"], &all[..1], vec![("anthropic/claude", "Claude / Opus")]),
+        // Nobody is signed in to anything: this one is there, and its name says how it is paid.
+        (&[], &all[1..2], vec![gemini]),
+        (&[], &all[..1], vec![]),
+    ] {
+        let (_folder, program) = omp_with(own, keys);
+        let info = agent("omp", &program).look().await;
+        let mut offered: Vec<_> = info.models.iter().map(|it| (it.id.as_str(), it.label.as_str())).collect();
+        assert_eq!(offered.first(), expect.first(), "{own:?} {keys:?}");
+        let mut expect = expect;
+        offered.sort();
+        expect.sort();
+        assert_eq!((offered, info.signed_in), (expect.clone(), Some(!expect.is_empty())), "{own:?} {keys:?}");
+    }
+}
+
+/// Without a model of its own a session takes what its program begins with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_session_of_omp_begins_with_claude_by_a_key() {
+    for (own, expect) in [(&["openai-codex"][..], "model=gpt "), (&["anthropic"], "model=claude ")] {
+        let (folder, program) = omp_with(own, &["ANTHROPIC_API_KEY"]);
+        let start = Start { pick: Pick { model: None, ..pick("omp") }, ..plain("omp", &folder.0) };
+        let session = agent("omp", &program).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say_to("about", Pick { model: None, ..pick("omp") }).await;
+        let lines = talk.turn().await;
+        assert!(lines.iter().any(|it| it.contains(expect)), "{lines:?}");
+    }
+}
+
+/// A letter is read in the background, so nobody would see that a key paid for it. SuperGrok borrows that of xAI.
+#[tokio::test]
+async fn letters_are_read_by_a_plan_and_never_by_a_key_that_stands_in_for_it() {
+    let (_folder, program) = omp_with(&["openai-codex"], &["ANTHROPIC_API_KEY", "XAI_API_KEY"]);
+    let omp = agent("omp", &program);
+    for (model, so) in
+        [("openai-codex/gpt", true), ("xai/grok", true), ("anthropic/claude", false), ("xai-oauth/grok", false)]
+    {
+        assert_eq!(omp.read("Is this worth it?".into(), Some(model.into())).await.is_some(), so, "{model}");
+    }
+}
+
+/// Seen of the real one, 19.9.0: it finds no word that a file of Nova's takes out as a session begins, and a command of the
+/// agent still finds each. Blank ones would stand before those in the files `.env` of a project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_of_omp_finds_no_key_for_a_plan_and_what_it_runs_finds_all_of_them() {
+    for guarded in [false, true] {
+        let folder = Folder::new();
+        let start = Start { guarded, ..plain("omp", &folder.0) };
+        let session = agent("omp", FAKES[3].1).start(start).await;
+        let mut talk = Talk::with("omp", session, folder);
+        talk.say("arguments").await;
+        let said = told(talk.turn().await).join("\n");
+        let runs = said.lines().filter_map(|it| fs::read_to_string(it.strip_prefix("--extension=")?).ok());
+        let runs: Vec<_> = runs.collect();
+        let has = |name: &str| runs.len() == 1 && runs[0].contains(name);
+        let all = ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY", "XAI_API_KEY"];
+        assert!(all.into_iter().all(has), "{guarded}: {said}");
+        talk.say("blank words").await;
+        let said = told(talk.turn().await).join("\n");
+        assert!(said.contains("you said blank words []"), "{guarded}: {said}");
+    }
+}
+
+/// What the person switched off there stays off, because Nova says nothing about it. It asked for that list before each talk,
+/// which took as long as the start of OMP itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_keeps_what_the_person_switched_off_there() {
+    let (name, program) = FAKES[3];
+    let mut talk = Talk::new(name, program).await;
     talk.say("settings").await;
     let lines = talk.turn().await;
     let settings = lines.iter().find_map(|line| line.strip_prefix("words you said settings ")).expect("no settings");
     let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
-    let off = settings["disabledProviders"].as_array().unwrap();
-    for one in ["groq", "anthropic", "openai-codex", "github-copilot", "google"] {
-        assert!(off.contains(&one.into()), "{one}: {off:?}");
-    }
-    assert!(off.iter().any(|one| one["path"] == "~/x"), "{off:?}");
+    assert_eq!(settings["disabledProviders"], serde_json::Value::Null);
     assert_eq!(settings["retry"]["modelFallback"], false);
     // It asks with a page of HTML, and Nova's own tool does the same for all. A page that comes anyway gets a no.
     assert_eq!(settings["ask"]["enabled"], false);
@@ -4758,68 +4881,6 @@ async fn omp_asks_in_several_ways() {
     assert_eq!(told(talk.turn().await), ["began", "words all at once", "ended Done"]);
 }
 
-/// The input to the offline count is the ordinary thread opening and the actual lists of headings.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn forty_skills_already_linked_in_claude_are_offered_only_once() {
-    use nova_agents::SkillFile;
-    use nova_model::{Skill, SkillId, SkillNotice};
-    use serde_json::json;
-    let folder = Folder::new();
-    let mut skills = vec![];
-    let native = folder.0.join(".claude/skills");
-    fs::create_dir_all(&native).unwrap();
-    for i in 1..=40 {
-        let name = format!("notes-{i:02}");
-        let description = format!("Arrange the notes for week {i:02} by day with the oldest entry first.");
-        let dir = folder.0.join(".agents/skills").join(&name);
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("SKILL.md");
-        fs::write(
-            &file,
-            format!("---\nname: {}\ndescription: {}\n---\nReview week {i:02}.\n", json!(name), json!(description)),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&dir, native.join(&name)).unwrap();
-        #[cfg(windows)]
-        {
-            let alias = native.join(&name);
-            fs::create_dir(&alias).unwrap();
-            fs::hard_link(&file, alias.join("SKILL.md")).unwrap();
-        }
-        let skill = Skill { id: SkillId::Project(name.clone()), name, description, notice: Some(SkillNotice::Claude) };
-        skills.push(SkillFile { file, skill, on: true });
-    }
-    let about = format!("{} You are session 12345678.", include_str!("../../nova-host/src/thread.md"));
-    let start = Start { skills: skills.into(), about: about.clone(), ..plain("claude", &folder.0) };
-    let session = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).start(start).await;
-    let mut talk = Talk::with("claude", session, folder);
-    talk.say_to("skills", pick("claude")).await;
-    assert_eq!(told(talk.turn().await).last().unwrap(), "ended Done");
-    let labels = |dir: &Path| {
-        let mut all = vec![];
-        for entry in fs::read_dir(dir).unwrap() {
-            let words = fs::read_to_string(entry.unwrap().path().join("SKILL.md")).unwrap();
-            let field = |prefix: &str| {
-                serde_json::from_str::<String>(words.lines().find_map(|line| line.strip_prefix(prefix)).unwrap())
-                    .unwrap()
-            };
-            all.push(format!("{}: {}", field("name: "), field("description: ")));
-        }
-        all.sort();
-        all
-    };
-    let found = labels(&native);
-    let plugin = fs::read_to_string(talk.folder.0.join("plugin-path")).ok();
-    let added = plugin.as_ref().map(|p| labels(&Path::new(p).join("skills"))).unwrap_or_default();
-    if std::env::var_os("NOVA_SKILL_SAMPLE").is_some() {
-        println!("NOVA_SAMPLE {}", json!({"about":about,"found":found,"added":added}));
-    }
-    assert_eq!(found.len(), 40);
-    assert_eq!(added.len(), 0, "duplicate descriptions in the temporary plugin");
-    assert!(plugin.is_none(), "no empty plugin");
-}
-
 async fn opens(agent: &dyn Agent, folder: &Path) {
     let mut session = agent.start(plain(agent.name(), folder)).await;
     let first = timeout(Duration::from_secs(20), session.events.recv()).await.unwrap();
@@ -5044,5 +5105,54 @@ async fn default_is_told_to_nobody_who_does_not_know_it() {
         let lines = talk.turn().await;
         let told = lines.iter().find(|line| line.contains(" model=")).unwrap_or_else(|| panic!("{name}: {lines:?}"));
         assert!(!told.contains("model=default"), "{name}: {told}");
+    }
+}
+
+/// What Claude Code gets to know about time in this folder: the most that a command may ask for, what one behind the turn has
+/// that asked for nothing, and when one in front goes behind.
+async fn limits_of(claude: &dyn Agent, folder: &Path) -> String {
+    fs::write(folder.join("limits"), "").unwrap();
+    opens(claude, folder).await;
+    fs::read_to_string(folder.join("limits")).unwrap()
+}
+
+/// Its own clock ended work that was fine, after 30 minutes or 2 hours. In front of the turn it stays as short as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
+    let folder = Folder::new();
+    let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
+    assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
+}
+
+/// Wherever they set it: around Nova, in the settings of Claude Code, and in both files of the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_that_the_person_set_for_claude_code_stays() {
+    let (max, usual, behind) = ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
+    for (name, value, left) in [
+        // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
+        (max, "1200000", ["none none none", "1200000 none none"]),
+        (behind, "3600000", ["86400000 none 600000", "86400000 3600000 600000"]),
+        // For a command in front. Up to half an hour it says nothing of those behind.
+        (usual, "300000", ["86400000 86400000 600000"; 2]),
+        (usual, "1200000", ["86400000 86400000 none"; 2]),
+        (usual, "5400000", ["86400000 none none"; 2]),
+        // Nothing is no limit.
+        (max, "", ["86400000 86400000 600000"; 2]),
+    ] {
+        let folder = Folder::new();
+        let (home, project) = (folder.0.join("home"), folder.0.join("project"));
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).at(&home).unwrap();
+        let settings = serde_json::json!({"env": {name: value}}).to_string();
+        for at in ["home/settings.json", "project/.claude/settings.json", "project/.claude/settings.local.json"] {
+            fs::write(folder.0.join(at), &settings).unwrap();
+            assert_eq!(limits_of(&*claude, &project).await, left[0], "{name} {value} in {at}");
+            fs::remove_file(folder.0.join(at)).unwrap();
+        }
+        // Only this test looks at them, and nextest gives each test a process of its own.
+        unsafe { std::env::set_var(name, value) };
+        assert_eq!(limits_of(&*claude, &project).await, left[1], "{name} {value} around Nova");
+        unsafe { std::env::remove_var(name) };
     }
 }

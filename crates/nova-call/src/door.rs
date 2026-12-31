@@ -7,7 +7,7 @@ use crate::{
     says::Says,
     words::Door as Does,
 };
-use nova_model::{Act, ActId, Do, DoDoor, Down, NoCode, Outcome, PROTOCOL, Up, door::Door};
+use nova_model::{Act, ActId, COMMANDS, Do, DoDoor, Down, NoCode, Outcome, PROTOCOL, Up, door::Door};
 use std::{
     io::{self, IsTerminal},
     path::Path,
@@ -25,7 +25,7 @@ pub async fn does(folder: &Path, does: &Does, says: &mut Says) -> Result<(), Sto
     }
     let nobody = || Stop::new(NOBODY, "Nova does not run.");
     let mut on = On::to(folder).await.map_err(|_| nobody())?;
-    on.says(&Up::Hello { protocol: PROTOCOL, window: "nova door".into() })?;
+    on.says(&Up::Hello { protocol: PROTOCOL, window: COMMANDS[1].into() })?;
     on.says(&Up::Watch { since: None })?;
     let door = hears(&mut on, |down| if let Down::Door(it) = down { Some(it) } else { None }).await?;
     let Some(act) = act(does, &door)? else { return shows(says, &door) };

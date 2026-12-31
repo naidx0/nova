@@ -36,6 +36,8 @@ pub struct Ask {
     /// What goes along with the yes. It is ticked, and one can take the tick away.
     pub along: Option<&'static str>,
     pub yes: &'static str,
+    /// A no that means something of its own, and what is done then. Closed without an answer is none.
+    pub no: Option<(&'static str, Rc<dyn Fn(&mut Nova)>)>,
     /// It comes without a press, so the keyboard stands on Cancel: an Enter that was meant for something else is no yes.
     pub by_itself: bool,
     pub does: Box<dyn FnOnce(&mut Nova, Yes)>,
@@ -53,6 +55,7 @@ impl Default for Ask {
             aside: None,
             along: None,
             yes: "",
+            no: None,
             by_itself: false,
             does: Box::new(|_, _| {}),
         }
@@ -149,9 +152,23 @@ impl Nova {
         asks(self, ask, Stands::Asks)
     }
 
+    /// What is asked in there comes without a press.
+    pub fn asks_by_itself(&mut self, does: impl FnOnce(&mut Self)) {
+        let last = self.see::<Asked>().last;
+        does(self);
+        if self.see::<Asked>().last > last {
+            self.my::<Asked>().all.iter_mut().filter(|it| it.id > last).for_each(|it| it.ask.by_itself = true);
+        }
+    }
+
     /// Nobody said yes or no to it so far.
     pub fn still_asks(&self, id: u64) -> bool {
         self.see::<Asked>().all.iter().any(|it| it.id == id && matches!(it.stands, Stands::Asks))
+    }
+
+    /// Some question stands there.
+    pub fn asks_something(&self) -> bool {
+        !self.see::<Asked>().all.is_empty()
     }
 
     /// It is there, also while what was said yes to is done.
@@ -299,7 +316,13 @@ impl Area for Glass {
                         }
                         <div class="yes-ways">
                             <button id="yes" class="act large main" aria-busy={works.to_string()} disabled={works || done || empty} on:click={move |doc: &mut Document, _: &mut Event| says(doc, at)}>{ask.yes}</button>
-                            <button id="yes-no" class="act large" disabled={done} on:click={press(Nova::shut_over)}>"Cancel"</button>
+                            <button id="yes-no" class="act large" disabled={done} on:click={press({
+                                let does = ask.no.as_ref().map(|it| Rc::clone(&it.1));
+                                move |n| {
+                                    does.iter().for_each(|does| does(n));
+                                    n.shut_over();
+                                }
+                            })}>{ask.no.as_ref().map_or("Cancel", |it| it.0)}</button>
                         </div>
                     }
                 </div>
@@ -307,8 +330,10 @@ impl Area for Glass {
             </div>
         );
         let keyed = match &it.stands {
-            Stands::Asks if ask.writes.is_some() => "#yes-field",
+            // Neither answer is to be given by an Enter that was meant for something else.
+            Stands::Asks if ask.by_itself && ask.no.is_some() => ".yes-all",
             Stands::Asks if ask.by_itself => "#yes-no",
+            Stands::Asks if ask.writes.is_some() => "#yes-field",
             Stands::Asks => "#yes",
             Stands::Wrong(_) => "#yes-close",
             Stands::Works | Stands::Goes | Stands::Done(_) => ".yes-all",

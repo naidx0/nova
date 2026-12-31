@@ -477,9 +477,10 @@ impl Source for Service {
 fn tells(host: &Arc<Host>, calls: &Calls, read: &Server, brings: Vec<Brings>) {
     // One that cannot be written now is written after the next look.
     let told = host.write(Keep::Soon, |w| {
-        let Some(mut it) = w.server(read.id)? else { return Ok(None) };
+        // It is tried again meanwhile, and what it says after that counts.
+        let Some(mut it) = w.server(read.id)?.filter(|it| it.works == Works::Yes) else { return Ok(None) };
         let (was, rev) = (it.brings.clone(), it.rev);
-        let wrong = |one: &Brings| !matches!(one.went, Went::Well | Went::Lacks(_));
+        let wrong = |one: &Brings| !one.went.reads();
         let fails = |one: &Brings| wrong(one) && !matches!(one.went, Went::Strange(_));
         let good = !brings.iter().any(wrong);
         it.brings.retain(|had| good && !fails(had) || brings.iter().any(|new| new.what == had.what));

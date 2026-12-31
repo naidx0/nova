@@ -13,6 +13,8 @@ pub const STOPPED: &str = "is done: what it waited for was stopped";
 /// Before the names of what is waited for.
 pub const WAITS: &str = " still waits for: ";
 const COMMAND: &str = "command";
+/// So often a session is woken because nobody can see its command. Each time is a turn that the person pays for.
+const WARNINGS: u8 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Wait {
@@ -25,6 +27,9 @@ struct Wait {
     unknown: bool,
     #[serde(default)]
     warned: bool,
+    /// How often its session was woken because nobody could see it.
+    #[serde(default)]
+    warnings: u8,
     /// Its turn was stopped. It runs on, and nobody waits for it.
     #[serde(default)]
     quiet: bool,
@@ -38,11 +43,12 @@ pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explic
     if quiet && explicit {
         return Ok(());
     }
-    if w.thing(owner)?.is_none_or(|it| it.settled) {
+    if w.thing(owner)?.is_none_or(|it| it.settled) || w.kept::<Wait>(OPEN, id)?.is_some() {
         return Ok(());
     }
-    let (server, deferred, unknown, warned, stopped) = Default::default();
-    w.keep(OPEN, id, Some(&Wait { owner, run, explicit, server, deferred, unknown, warned, quiet, stopped }))
+    let (server, deferred, unknown, warned, warnings, stopped) = Default::default();
+    let wait = Wait { owner, run, explicit, server, deferred, unknown, warned, warnings, quiet, stopped };
+    w.keep(OPEN, id, Some(&wait))
 }
 
 /// So many commands are named in a row and to whoever waits, each with so many letters: the row goes to every window.
@@ -152,7 +158,9 @@ fn drops(w: &mut Write, id: Uuid, how: &str) -> Result<()> {
 }
 
 pub fn visible(w: &mut Write, id: Uuid) -> Result<()> {
-    if let Some(mut wait) = w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown) {
+    if let Some(mut wait) =
+        w.kept::<Wait>(OPEN, id)?.filter(|wait| wait.warned && !wait.unknown && wait.warnings < WARNINGS)
+    {
         wait.warned = false;
         w.keep(OPEN, id, Some(&wait))?;
     }
@@ -200,6 +208,11 @@ pub fn forget(w: &mut Write, thing: ThingId) -> Result<()> {
         w.keep::<Wait>(OPEN, id, None)?;
     }
     Ok(())
+}
+
+/// Every session that waits for a command.
+pub fn owners(w: &Write) -> Result<Vec<ThingId>> {
+    Ok(w.all_kept::<Wait>(OPEN)?.into_iter().map(|it| it.1.owner).collect())
 }
 
 /// What this session left running and waits for, or is about to end: its calls, and terminals that are to wake it. No server.
@@ -286,6 +299,7 @@ pub fn notice(w: &mut Write, id: Uuid, text: &str, unknown: bool) -> Result<crat
         return Ok(None);
     }
     wait.warned = true;
+    wait.warnings += u8::from(!unknown);
     wait.unknown = unknown;
     w.keep(OPEN, id, Some(&wait))?;
     if unknown {
@@ -308,12 +322,22 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
     crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
 }
 
+fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
+    let is =
+        |it: nova_model::Item| matches!(it.body, nova_model::Body::Call(call) if call.tool == nova_model::Tool::Agent);
+    Ok(w.item(ItemId(id))?.is_some_and(is))
+}
+
 pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
     let Some(wait) = w.kept::<Wait>(OPEN, id)? else { return Ok(()) };
     let answered = w.thing(wait.owner)?.is_some_and(|it| !it.commands.is_empty());
     ended(w, id)?;
     if wait.quiet || wait.stopped {
         return Ok(());
+    }
+    // A helper within its program has no exit code.
+    if is_helper(w, id)? {
+        return crate::tools::waits_no_more(w, wait.owner, "is done, and its own helper was cut off").map(drop);
     }
     crate::tools::waits_no_more(w, wait.owner, "is done. Exit status unknown")?;
     if !wait.unknown && !wait.server && w.thing(wait.owner)?.is_some_and(|it| !it.settled) {

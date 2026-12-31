@@ -53,16 +53,6 @@ async fn a_message_is_answered_and_the_list_says_so() {
     assert_eq!(told(folder.path()).iter().filter(|l| l.starts_with("start")).count(), 1);
 }
 
-#[tokio::test]
-async fn a_sentence_of_a_person_plays_what_was_prepared_for_it() {
-    let (folder, _host, mut w, thing) = desk().await;
-    let plays = r#"{"Are we open on Sundays?": "ran cat hours.md => 11 to 16\nsay Yes, from 11 to 16."}"#;
-    std::fs::write(folder.path().join("plays.json"), plays).unwrap();
-    w.say(thing, "Are we open on Sundays?").await;
-    w.ended(thing, 1).await;
-    assert_eq!(w.words(thing), ["Yes, from 11 to 16."]);
-}
-
 /// Claude Code tells first that it thinks this, and then that it said it to the person.
 #[tokio::test]
 async fn what_it_says_between_two_steps_stands_as_its_words() {
@@ -297,6 +287,37 @@ async fn words_that_come_while_a_program_starts_to_shorten_its_memory_go_into_th
     starts(folder.path());
     w.ended(thing, 2).await;
     assert_eq!(w.words(thing), ["before", "one", "And: second", "And: third"]);
+}
+
+/// The program is there and rests, because the first of them is being changed. One that comes then belongs to them too.
+#[tokio::test]
+async fn words_that_come_while_one_is_changed_and_its_program_is_there_go_into_its_turn() {
+    use waiting::{DoWaiting, Words};
+    let (folder, mut host, mut w, thing) = desk().await;
+    w.ok(Act::Pick { id: thing, pick: desk::pick("slow") }).await;
+    starts(folder.path());
+    w.say(thing, "full 50\nsay before").await;
+    w.ended(thing, 1).await;
+    std::fs::remove_file(folder.path().join("go")).unwrap();
+    host.kill_and_start();
+    w.ok(Act::Shorten { thing }).await;
+    let begun = || told(folder.path()).iter().filter(|l| l.starts_with("start slow")).count();
+    w.until("a program that starts again", |_| begun() == 2).await;
+    let (item, act) = say_now(thing, "say one\nsleep 400");
+    w.ok(act).await;
+    w.ok(say_now(thing, "second").1).await;
+    let by = uuid::Uuid::from_u128(1);
+    let draft = Words { text: "say one\nsleep 400".into(), ..Words::default() };
+    w.ok(Act::Waiting { thing, does: DoWaiting::Hold { item, by, draft } }).await;
+    starts(folder.path());
+    w.until("a shorter memory", |w| w.thing(thing).fill.is_some_and(|it| it.shortened == 1) && !w.busy(thing)).await;
+    let (last, act) = say_now(thing, "last");
+    w.ok(act).await;
+    w.wait(100).await;
+    assert_eq!(w.sent(last), Some(Sent::Waiting));
+    w.ok(Act::Waiting { thing, does: DoWaiting::LetGo { item, by } }).await;
+    w.until("all of them are read", |w| !w.busy(thing) && w.sent(last) == Some(Sent::Taken)).await;
+    assert_eq!((w.words(thing), w.ends(thing).len()), (vec!["before", "one", "And: second", "And: last"], 2));
 }
 
 /// Claude Code calls it failed, and with the stop of a run it is one that was cut off. To the person both read as if it had
@@ -640,7 +661,7 @@ async fn it_answers_what_a_window_asks() {
         w.say(thing, &format!("say number {n}")).await;
     }
     w.ended(thing, 5).await;
-    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2 } });
+    w.send(Up::Get { id: 1, get: Get::Older { thing, before: 4, count: 2, light: false } });
     w.send(Up::Get { id: 2, get: Get::Agents });
     w.until("two answers", |w| w.got.len() == 2).await;
     assert!(
@@ -733,6 +754,26 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!(w.thing(nova).face, Some(face));
     w.ok(Act::Face { id, face: None }).await;
     assert_eq!(w.thing(nova).face, None);
+    // After how long it tidies up is chosen in the same way.
+    let tidy = |hours, at| nova_model::Tidy { hours, tabs: Some(12), at };
+    assert_eq!(w.no(Act::Tidy { id: other, tidy: tidy(6, 5) }).await, NoCode::Invalid);
+    assert_eq!(w.no(Act::Tidy { id, tidy: tidy(5, 5) }).await, NoCode::Invalid);
+    let tabs = nova_model::Tidy { hours: 24, tabs: Some(5), at: 5 };
+    assert_eq!(w.no(Act::Tidy { id, tidy: tabs }).await, NoCode::Invalid);
+    w.ok(Act::Tidy { id, tidy: tidy(24, 5) }).await;
+    w.ok(Act::Tidy { id, tidy: tidy(720, 4) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(24, 5)));
+    w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));
+    // The order of what it knows, the same way.
+    let sorted =
+        |hand: &[&str], at| Sorted { by: SortedBy::Hand, hand: hand.iter().map(|it| (*it).into()).collect(), at };
+    assert_eq!(w.no(Act::Panels { id: other, panels: sorted(&["shop"], 5) }).await, NoCode::Invalid);
+    assert_eq!(w.no(Act::Panels { id, panels: sorted(&["x".repeat(2_000).as_str()], 5) }).await, NoCode::Invalid);
+    for at in [5, 4] {
+        w.ok(Act::Panels { id, panels: sorted(if at == 5 { &["shop", ""] } else { &["", "shop"] }, at) }).await;
+        assert_eq!(w.thing(nova).panels, Some(sorted(&["shop", ""], 5)), "the later word counts");
+    }
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);
@@ -867,16 +908,35 @@ async fn what_could_be_said_next_comes_after_the_end_when_a_window_wants_it() {
     assert_eq!(offers(&w, thing), [is.clone(), None, None], "that was not for this answer");
 
     // A command is typed and never offered.
+    let mut typed = vec![];
     for command in ["/share", " /share all", "@pretend /share"] {
         let thing = w.thread().await;
         w.say(thing, &format!("say one\noffers {command}")).await;
         w.ended(thing, 1).await;
-        w.wait(600).await;
+        typed.push((thing, command));
+    }
+    w.wait(600).await;
+    for (thing, command) in typed {
         assert_eq!(offers(&w, thing), [None], "{command}");
     }
     let thing = w.thread().await;
     w.say(thing, "say one\noffers run the test").await;
     w.until("what to say next, as before", |w| offers(w, thing) == [is.clone()]).await;
+}
+
+/// No window shows them in Nova's own talk, and each costs a request on the plan of the person.
+#[tokio::test]
+async fn nobody_asks_nova_itself_for_what_could_be_said_next() {
+    let (_folder, _host, mut w, _) = desk().await;
+    w.send(Up::Offers(true));
+    let nova = w.nova.unwrap();
+    w.look_at(nova).await;
+    w.ok(Act::Pick { id: nova, pick: desk::pick("fine") }).await;
+    w.say(nova, "say one\noffers run the test").await;
+    w.ended(nova, 1).await;
+    w.wait(600).await;
+    let of = |it: &Item| if let Body::Ended(end) = &it.body { Some(end.offers.clone()) } else { None };
+    assert_eq!(w.all(nova).filter_map(of).collect::<Vec<_>>(), [None]);
 }
 
 #[tokio::test]

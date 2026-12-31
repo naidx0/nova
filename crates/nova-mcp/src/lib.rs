@@ -15,8 +15,9 @@ use nova_link::{Local, connect};
 use nova_model::{
     Down, Get, Got, Up, Use, Want,
     servers::{AskServer, DirectTool},
-    tools::PROOF,
+    tools::{PROOF, PartKind},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -28,6 +29,18 @@ use std::{
 use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
+/// A folder with other words for agents, each file by its name. Only a test has one.
+#[cfg(feature = "pretend")]
+pub static OTHERS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// What agents are told in this file, which is what was built in.
+#[cfg_attr(not(feature = "pretend"), expect(unused_variables))]
+pub fn words(name: &str, ours: &'static str) -> &'static str {
+    #[cfg(feature = "pretend")]
+    if let Some(other) = OTHERS.get().and_then(|it| std::fs::read_to_string(it.join(name)).ok()) {
+        return other.leak();
+    }
+    ours
+}
 /// Every tool as a model gets to see it.
 pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
@@ -51,6 +64,8 @@ pub fn program(mut args: impl Iterator<Item = String>) -> ExitCode {
     if folder == mailbox::MAILBOX {
         return mailbox::program(&args.collect::<Vec<_>>());
     }
+    #[cfg(feature = "pretend")]
+    OTHERS.get_or_init(|| Path::new(&folder).join("words"));
     let who: Vec<String> = args.collect();
     let proof = std::env::var(PROOF).unwrap_or_default();
     let (send, lines) = mpsc::unbounded_channel();
@@ -192,8 +207,8 @@ enum Heard {
 pub fn list(who: &[String]) -> Vec<Value> {
     let is = |word: &str| who.iter().any(|it| it == word);
     let read = |all: &str| serde_json::from_str::<Vec<Value>>(all).unwrap_or_default();
-    let mut all = read(TOOLS);
-    all.extend(if is(NOVA) { read(MORE) } else { vec![] });
+    let mut all = read(words("tools.json", TOOLS));
+    all.extend(if is(NOVA) { read(words("more.json", MORE)) } else { vec![] });
     let words: Vec<_> = who.iter().map(String::as_str).collect();
     all.retain(|tool| !refused(&words, tool["name"].as_str().unwrap_or_default()));
     // A run of a routine works for Nova, and in every project.
@@ -248,7 +263,14 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
                 Ok(Want::GaveUp) => wrong(id, -32602, "There is no such tool."),
                 Ok(want) => Heard::Call(id.clone(), want),
                 // Told to the model, not to its program: it can do better at once.
-                Err(e) => Heard::Say(came(id, &format!("This call does not fit the tool: {e}."), true)),
+                Err(e) => {
+                    let mut why = e.to_string();
+                    // What `show` draws stands in two lists, and this names only the first.
+                    if why.ends_with("`cards`") {
+                        why += ", `numbers`, `steps`, `choice`, `form`";
+                    }
+                    Heard::Say(came(id, &format!("This call does not fit the tool: {why}."), true))
+                }
             }
         }
         (Some("notifications/cancelled"), _) => Heard::Cancel(params["requestId"].clone()),
@@ -258,7 +280,8 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 }
 
 /// What is needed so seldom that it has no line of its own in the list: the goal, which `/goal` explains, to forget, and
-/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find.
+/// to sort the inbox, which `find` explains. To ask the inbox in SQL is a way to find, and to let the person press something
+/// is a way to show.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
     for its in ["goal", "change"] {
@@ -268,6 +291,9 @@ fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     }
     if name == "find" && !blank(&given["sql"]) {
         return ("query", given);
+    }
+    if name == "show" && PartKind::deserialize(&given["as"]).is_ok() {
+        return ("part", given);
     }
     if name == "remember" && blank(&given["words"]) && !blank(&given["instead"]) {
         return ("forget", json!({"what": given["instead"]}));
@@ -300,6 +326,20 @@ mod tests {
             Heard::Say(said) => said,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// So `examples/fits` of the engine asks with two versions of them. Nobody who got Nova can.
+    #[test]
+    fn a_test_can_give_an_agent_other_words() {
+        let folder = std::env::temp_dir().join(format!("nova-words-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("words")).unwrap();
+        std::fs::write(folder.join("words/tools.json"), r#"[{"name": "show", "description": "Other"}]"#).unwrap();
+        assert!(list(&[]).len() > 9);
+        _ = OTHERS.set(folder.join("words"));
+        let is: Vec<_> = list(&[]).into_iter().map(|it| (it["name"].clone(), it["description"].clone())).collect();
+        assert_eq!(is, [(json!("show"), json!("Other"))]);
+        assert_eq!(words("more.json", MORE), MORE, "what is not there stays");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -392,6 +432,8 @@ mod tests {
         assert_eq!(call("remember", json!({"instead": "9f3ab2"})), Want::Forget { what: "9f3ab2".into() });
         assert!(matches!(call("remember", json!({"instead": "9f3ab2", "words": "Now so"})), Want::Remember { .. }));
         assert!(matches!(call("use_tool", json!({"tool": "a/goal"})), Want::UseTool { .. }));
+        let watches = call("start", json!({"words": "Watch it", "follows": "DESKTOP"}));
+        assert!(matches!(watches, Want::Start { follows: Some(it), .. } if it == "DESKTOP"));
     }
 
     #[test]
@@ -444,6 +486,29 @@ mod tests {
         }
         let before = "Read a session (its end first), page, lent window, terminal or file by id, name or path.";
         assert_eq!(lacks(before, BETTER[0].2).as_deref(), Some("web address"), "the words with which it went wrong");
+    }
+
+    /// Whatever the list says that `show` can draw is something that the host knows, also what one presses.
+    #[test]
+    fn each_kind_that_can_be_shown_is_known_to_the_host() {
+        let all = list(&[]);
+        let show = all.iter().find(|it| it["name"] == "show").unwrap();
+        let kinds = show["inputSchema"]["properties"]["as"]["enum"].as_array().unwrap();
+        let names: Vec<_> = kinds.iter().map(|it| it.as_str().unwrap()).collect();
+        assert_eq!(names, ["table", "bar", "line", "pie", "cards", "numbers", "steps", "choice", "form"]);
+        for kind in &names {
+            let given = json!({"as": kind, "title": "Party", "rows": [["When?"]]});
+            let line = json!({"id": 1, "method": "tools/call", "params": {"name": "show", "arguments": given}});
+            let Heard::Call(_, want) = heard(line.to_string().as_bytes()) else { panic!("{kind}: not heard") };
+            let is = serde_json::to_value(want).unwrap();
+            let (_, is) = is.as_object().unwrap().iter().next().unwrap();
+            assert_eq!((&is["as"], &is["rows"]), (&json!(kind), &json!([["When?"]])));
+        }
+        let line = br#"{"id":1,"method":"tools/call","params":{"name":"show","arguments":{"as":"tower"}}}"#;
+        let Heard::Say(said) = heard(line) else { panic!("a tower is nothing that one can show") };
+        assert!(said.to_string().contains("does not fit"), "{said}");
+        // Whoever mistakes the word hears of all that it can be.
+        assert!(names.iter().all(|it| said.to_string().contains(it)), "{said}");
     }
 
     /// Every tool in the list is one that the host knows, with the arguments it knows, and the other way round.

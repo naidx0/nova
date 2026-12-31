@@ -901,15 +901,15 @@ async fn one_that_breaks_goes_again_and_is_left_from_then_on() {
     for how in ["dead", "moved", "dumb", "odd"] {
         let mut there = There::new("", &[("1.1.0", 30, how)]);
         let mut w = there.nova("nova").await;
-        for _ in 0..400 {
-            if !there.asked().is_empty() {
-                break;
-            }
-            sleep(Duration::from_millis(25)).await;
+        // It was tried, and nothing newer is left. One that is dumb is given its time to say something.
+        let began = Instant::now();
+        while !w.renewals.iter().any(|it| !it.renewing && it.newer.is_empty()) {
+            assert!(began.elapsed() < Duration::from_secs(60), "{how} was never tried: {:?}", w.renewals);
+            w.wait(50).await;
         }
-        // One that is dumb is given its time to say something.
-        sleep(Duration::from_secs(if how == "dumb" { 17 } else { 1 })).await;
         there.until("1.0.0").await;
+        // Time for some more looks.
+        sleep(Duration::from_millis(600)).await;
         let thread = w.thread_with(pick_of("made")).await;
         w.say(thread, "hi").await;
         w.ended(thread, 1).await;
@@ -1353,18 +1353,15 @@ async fn a_bad_one_that_cannot_go_back_is_not_tried_every_few_seconds() {
     let had = there.started().len();
     fs::write(&done, "").unwrap();
     works.wait().unwrap();
-    for _ in 0..1_200 {
-        if there.started().len() > had {
-            break;
+    // A try takes up to 15 s, and the next one would come 5 s later. After the only one nothing starts for longer than that.
+    let (mut once, mut since, began) = (had, Instant::now(), Instant::now());
+    while once == had || since.elapsed() < Duration::from_secs(25) {
+        assert!(began.elapsed() < Duration::from_secs(90), "tried never or all the time: {:?}", there.started());
+        if there.started().len() > once {
+            (once, since) = (there.started().len(), Instant::now());
         }
-        sleep(Duration::from_millis(25)).await;
+        sleep(Duration::from_millis(100)).await;
     }
-    // Its one try takes its time, too.
-    sleep(Duration::from_secs(25)).await;
-    let once = there.started().len();
-    assert!(once > had, "once it is tried");
-    sleep(Duration::from_secs(25)).await;
-    assert_eq!(there.started().len(), once);
 }
 
 /// Nova ended while the program changed itself, and the program is gone.
@@ -1698,6 +1695,27 @@ async fn a_command_that_a_session_left_running_is_not_ended_for_an_update() {
     there.until_there("go.done").await;
     // By itself, and long before anybody looks for newer ones again.
     there.until("1.1.0").await;
+}
+
+/// The same when the disk does not give the step that says for whom the command runs.
+#[tokio::test]
+async fn a_command_of_which_nobody_can_read_whose_it_is_is_not_ended_for_an_update() {
+    let mut there = There::new("", &[("1.1.0", 30, "")]);
+    let go = there.at("go").display().to_string();
+    there.limits.idle = Duration::from_secs(600);
+    let mut w = there.fresh("nova", LATER, "made", &[]).await;
+    assert_eq!(there.info(&mut w).await.version.as_deref(), Some("1.0.0"));
+    let thread = w.thread_with(pick_of("made")).await;
+    w.say(thread, &format!("runs {go}")).await;
+    w.ended(thread, 1).await;
+    let db = rusqlite::Connection::open(there.at("nova").join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    assert!(db.execute("UPDATE items SET json = 'broken'", []).unwrap() > 0);
+    w.send(Up::Get { id: 8, get: Get::Renew("made".into()) });
+    let words = "Version 1.1.0 comes as soon as nothing works with this one.";
+    w.until("it says why not now", |w| w.renewals.last().is_some_and(|it| it.stuck == words)).await;
+    assert!(!there.at("go.done").exists());
+    there.stays("1.0.0").await;
 }
 
 /// The time that a program has to start began while a newer one still took its place, so the message was not sent.

@@ -379,6 +379,7 @@ fn tells(item: Item) -> Option<Told> {
         Body::Words { text, done: true } => Told::Words { id, text },
         Body::Call(call) => Told::Step {
             id,
+            by_the_clock: call.is_by_the_clock().then(|| call.result.clone()),
             tool: match call.tool {
                 Tool::Read => "read".into(),
                 Tool::Search => "search".into(),
@@ -1019,7 +1020,7 @@ impl Host {
                         say(to, &Reply::Told(told));
                     }
                 }
-                let now = Since { start: self.start, rev, half: None };
+                let now = Since { start: self.start, rev, half: None, tail: None };
                 since = Some(now);
                 say(to, &Reply::UpTo(now));
                 let over = !matches!(it.state, State::Works | State::Asks);

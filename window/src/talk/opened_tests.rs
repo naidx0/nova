@@ -203,20 +203,22 @@ pub fn whole(s: &mut Screen, name: &str) {
     }
 }
 
-/// Every command of the turn that begins to stand in a line of the talk itself, and not in the block behind one.
+/// Every command of the turn that begins to stand in a line of the talk itself as if it were words, and not in the block behind
+/// one. In the letters of code it may: "a command without words of its own shows itself" (LEAD, 31 December, #730).
 fn raw(s: &Screen, all: &[Body]) -> Vec<String> {
     let commands: Vec<&str> = all
         .iter()
         .filter_map(|it| if let Body::Call(Call { tool: Tool::Run, target, .. }) = it { Some(&**target) } else { None })
         .collect();
     let rows = s.all(".talk-row").into_iter().filter(|it| !s.window.ui.has_class(*it, "inside-3"));
+    let rows = rows.filter(|it| s.window.ui.query_all_in(*it, ".told-command").unwrap().is_empty());
     let says = rows.map(|it| s.window.ui.text_content(it));
     says.filter(|it| commands.iter().any(|command| it.contains(command))).collect()
 }
 
 /// While it works and once it is over, at every step of it and with every chapter open.
 #[test]
-fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
+fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(860.0, 4_000.0, 1.0);
     let whole = a_turn(&s);
@@ -232,22 +234,22 @@ fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
         }
         s.run(900.0);
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
-        let mut now: Vec<_> =
-            s.all(".told-now:not(.bye) .told-what").iter().map(|it| s.window.ui.text_content(*it)).collect();
-        let many = now.len();
-        now.sort();
-        now.dedup();
-        assert_eq!((now.len(), many <= 3), (many, true), "after {n} steps two lines say the same: {now:?}");
+        // Each call has its row, or is said in one with those of its kind (LEAD, 30 December, #730): none is missing, none twice.
+        let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
+        let rows = s.window.nova.desk.talk(thing(&s));
+        let said: usize =
+            rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
+        assert_eq!(said, calls, "after {n} steps: {:?}", s.each(".told-what"));
     }
-    // What it says and what it does begin at one edge.
+    // Its steps stand in by the width of the sign before what it said.
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();
-    let edge = left(&mut s, ".told-quiet")[0];
-    let says = left(&mut s, ".sets-out .answer");
+    let edge = left(&mut s, ".told-does")[0];
+    let says = left(&mut s, ".told-chapter .answer");
     assert!(!says.is_empty() && says.iter().all(|it| (it - edge).abs() < 0.5), "{says:?} beside {edge}");
     // The scan finds one where it is.
-    let one = s.all(".told-quiet").pop().expect("a line for all else");
-    s.press_with(one, PointerButton::Primary);
-    s.run(400.0);
+    let mut s = Screen::new();
+    over(&mut s);
+    super::tests::opens_work(&mut s);
     assert!(!s.all(".told-step").is_empty());
 }
 
@@ -317,7 +319,7 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(860.0, 900.0, 1.0);
     hears(&mut s, a_turn_that_failed());
-    s.until("it is shut", |s| !s.all(".took").is_empty());
+    super::tests::later(&mut s);
     s.run(600.0);
     assert_eq!(s.each(".told-quiet"), ["Ran the tests2 failed"], "{}", s.text());
     let red = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -354,7 +356,7 @@ fn the_figures_of_an_opened_turn_end_at_one_edge() {
 fn pictures_of_work_that_failed() {
     let mut s = Screen::new();
     hears(&mut s, a_turn_that_failed());
-    s.until("it is shut", |s| !s.all(".took").is_empty());
+    super::tests::later(&mut s);
     for name in ["failed-shut", "failed-over", "failed-steps"] {
         match name {
             "failed-over" => s.press(".took"),

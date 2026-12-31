@@ -12,6 +12,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::Duration,
 };
 
 fn git(folder: &Path, args: &[&str]) -> String {
@@ -52,6 +53,76 @@ async fn ask(w: &mut Window, ask: AskChanges) -> GotChanges {
 async fn look(w: &mut Window, thing: ThingId) -> Look {
     let GotChanges::Look(look) = ask(w, AskChanges::Look { thing, span: Span::Last }).await else { panic!() };
     *look
+}
+
+fn locks(of: usize) -> String {
+    (0..20_000).map(|n| format!("package {} is at version {n}\n", n * of)).collect()
+}
+
+/// A thread in a folder where a program wrote its lock file of 20,000 lines anew. Nova lets go of a look after `idle`.
+async fn large(room: &Path, idle: Duration) -> (desk::puppet::Here, ThingId) {
+    let (engine, w, thing) = begin(room).await;
+    w.close().await;
+    drop(engine);
+    fs::write(room.join("shop/yarn.lock"), locks(3)).unwrap();
+    git(&room.join("shop"), &["add", "-A"]);
+    git(&room.join("shop"), &["commit", "-qm", "Locks"]);
+    fs::write(room.join("shop/yarn.lock"), locks(7)).unwrap();
+    let limits = nova_host::Limits { idle, ..Default::default() };
+    (desk::puppet::Here::with(&room.join("nova"), &[], limits), thing)
+}
+
+/// On a slow computer git takes its time for a large change, and the look is there only after Nova looked for old ones.
+#[tokio::test]
+async fn a_look_that_took_longer_to_make_than_nova_waits_is_let_go_too() {
+    let room = tempfile::tempdir().unwrap();
+    let (_here, thing) = large(room.path(), Duration::from_millis(1)).await;
+    let mut w = Window::open(&room.path().join("nova"));
+    w.look_at(thing).await;
+    w.wait(500).await;
+    let before = crate::HELD.current_usage();
+    ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await;
+    let more = || crate::HELD.current_usage().saturating_sub(before) >> 10;
+    w.until("nothing of it is left in memory", |_| more() < 700).await;
+}
+
+/// Such a lock file took 3 MB for each time that somebody looked, for as long as the engine ran.
+#[tokio::test]
+async fn what_somebody_looked_at_is_let_go_when_nobody_reads_on_and_is_there_when_they_do() {
+    let room = tempfile::tempdir().unwrap();
+    let (_here, thing) = large(room.path(), Duration::from_millis(500)).await;
+    let mut w = Window::open(&room.path().join("nova"));
+    w.look_at(thing).await;
+    w.wait(500).await;
+    let before = crate::HELD.current_usage();
+    let GotChanges::Look(look) = ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await else { panic!() };
+    let lines = async |w: &mut Window| {
+        let lines = AskChanges::Lines { look: look.id.clone(), file: 0, from: 39_000, count: 20 };
+        let GotChanges::Lines(lines) = ask(w, lines).await else { panic!("no lines") };
+        lines
+    };
+    let first = lines(&mut w).await;
+    assert_eq!(first.len(), 20);
+    let more = || crate::HELD.current_usage().saturating_sub(before) >> 10;
+    assert!(more() > 1_000, "while somebody reads it is in memory, or this shows nothing: {} KB", more());
+    w.until("nothing of it is left in memory", |_| more() < 500).await;
+    assert_eq!(lines(&mut w).await, first, "whoever reads on finds it as it was");
+    // Another window, or a phone, that has the same look open. It asks when it was let go once more.
+    let mut other = Window::open(&room.path().join("nova"));
+    other.look_at(thing).await;
+    w.until("nothing of it is left in memory again", |_| more() < 700).await;
+    assert_eq!(lines(&mut other).await, first, "and so does everybody else who has it open");
+    // The file is another one now. Nobody gets lines of that under the numbers of the old one: the window asks anew.
+    fs::write(room.path().join("shop/yarn.lock"), locks(11)).unwrap();
+    w.until("nothing of it is left in memory at last", |_| more() < 700).await;
+    let old = AskChanges::Lines { look: look.id.clone(), file: 0, from: 39_000, count: 20 };
+    for w in [&mut w, &mut other] {
+        w.send(Up::Get { id: 1 << 41, get: Get::Changes(old.clone()) });
+        w.until("a no", |w| !w.no.is_empty()).await;
+        assert_eq!(w.no.pop().unwrap().code, NoCode::Late);
+    }
+    let GotChanges::Look(new) = ask(&mut w, AskChanges::Look { thing, span: Span::Folder }).await else { panic!() };
+    assert_ne!(new.id, look.id);
 }
 
 /// An agent names files in its own way, also some that nobody changed.
@@ -330,8 +401,13 @@ async fn what_came_out_of_a_turn_is_what_its_last_words_name() {
     w.say(thing, "edit pay.ts shop\\n\nedit notes.md mine\\n\nquiet out/report.md bread\\n\nsay It is in [the report](out/report.md).").await;
     w.ended(thing, 1).await;
     assert_eq!(made(&w, 0), ["out/report.md"]);
-    // Named again, but it is no work of this turn.
-    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    // Named again, but it is no work of this turn. It is only just older than the second that Nova allows: a much older
+    // one would be left out as well when Nova counted from the first turn on.
+    fs::File::options()
+        .write(true)
+        .open(room.path().join("shop/out/report.md"))
+        .and_then(|it| it.set_modified(std::time::SystemTime::now() - std::time::Duration::from_millis(1_001)))
+        .unwrap();
     w.say(thing, "say As it says in out/report.md.").await;
     w.ended(thing, 2).await;
     assert_eq!(made(&w, 1), [""; 0]);
@@ -589,6 +665,71 @@ async fn switching_branch_then_sending_runs_on_the_new_branch() {
     w.ended(thing, 3).await;
 }
 
+/// Two sessions of a folder wait for their plan, which can take days, and nothing runs there. The plan opens while the branch is
+/// changed: both begin when that is done, and from then on the folder is theirs again.
+#[cfg(unix)]
+#[tokio::test]
+async fn while_messages_wait_for_their_plan_the_branch_can_be_changed_and_they_begin_after_it() {
+    use desk::puppet::{Here, Puppet, pick_of};
+    use std::{os::unix::fs::PermissionsExt, sync::atomic::Ordering::Relaxed, time::Duration};
+
+    let room = tempfile::tempdir().unwrap();
+    let work = room.path().join("shop");
+    fs::create_dir(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.name", "Kim"]);
+    git(&work, &["config", "user.email", "kim@example.com"]);
+    fs::write(work.join("list.txt"), "main").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "Main"]);
+    git(&work, &["branch", "feat"]);
+    let (hook, go) = (work.join(".git/hooks/post-checkout"), work.join(".git/go"));
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n", go.display())).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (agent, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(&room.path().join("nova"), &[&agent]);
+    let mut w = Window::open(&room.path().join("nova"));
+    let space = WorkspaceId::new();
+    w.ok(Act::MakeWorkspace { id: space, name: "Shop".into(), folder: Some(work.to_string_lossy().into_owned()) })
+        .await;
+    let (until, mut both) = (nova_store::now() + 3 * 3_600_000, vec![]);
+    for name in ["One", "Two"] {
+        let id = ThingId::new();
+        let kind = Kind::Thread { pick: Some(pick_of("a")) };
+        w.ok(Act::Make { id, workspace: space, kind, name: Some(name.into()) }).await;
+        w.look_at(id).await;
+        w.say(id, name).await;
+        both.push(id);
+        if name == "One" {
+            let mut p = programs.next().await;
+            let key = p.begin().await;
+            p.end(key, Why::Limit { until: Some(until) }).await;
+        }
+        w.until("it waits for its plan", |w| w.thing(id).waits && w.thing(id).limit.is_some()).await;
+    }
+    let to = |name: &str| Act::Changes(DoChanges::Switch { thing: both[0], name: name.into() });
+    let switch = ActId::new();
+    w.send(Up::Do(Do { id: switch, act: to("feat") }));
+    w.wait(300).await;
+    let answer = |w: &Window| w.done.iter().find(|(id, _)| *id == switch).map(|it| it.1.clone());
+    assert_eq!(answer(&w), None, "its script still runs");
+    nova_store::AHEAD.fetch_add(3 * 3_600_000, Relaxed);
+    w.until("their plan is open", |w| both.iter().all(|id| !w.thing(*id).waits)).await;
+    w.wait(300).await;
+    assert!(programs.none(), "no agent works in a folder whose branch changes");
+    fs::write(&go, "").unwrap();
+    let (mut one, mut two) = (programs.next().await, programs.next().await);
+    let keys = (one.begin().await, two.begin().await);
+    assert_eq!(git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "feat");
+    w.until("the switch is answered", |w| answer(w) == Some(Outcome::Ok)).await;
+    let Outcome::No(no) = w.act_as(ActId::new(), to("main")).await else { panic!("under their hands") };
+    assert!(no.words.contains("An agent works"), "{no:?}");
+    one.end(keys.0, Why::Done).await;
+    two.end(keys.1, Why::Done).await;
+}
+
 /// A script of the project may take minutes after a switch. Only what would work in that folder waits for it.
 #[cfg(unix)]
 #[tokio::test]
@@ -657,7 +798,9 @@ fn holds_git(nova: &Path) -> std::path::PathBuf {
 #[cfg(unix)]
 fn keeps(nova: &Path, words: &str) -> bool {
     let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
-    books.filter_map(|it| fs::read_to_string(it.path().join("state.json")).ok()).any(|it| it.contains(words))
+    // What a turn adds stands beside the whole, one line each.
+    let files = books.flat_map(|it| ["state.json", "steps.jsonl"].map(|name| it.path().join(name)));
+    files.filter_map(|it| fs::read_to_string(it).ok()).any(|it| it.contains(words))
 }
 
 /// Every turn waited 20 s for it, and "Waiting for the model" stood there.
@@ -675,7 +818,8 @@ async fn a_git_that_never_comes_back_holds_no_turn() {
     assert_eq!(w.words(thing), ["Done."]);
     assert!(held.exists(), "git has not come back yet");
     fs::remove_file(held).unwrap();
-    w.until("git is back", |_| keeps(&room.path().join("nova"), "\"missed\":[\"")).await;
+    // With the end of a turn that was late and changed nothing, so that the look shows all that is in no commit.
+    w.until("git is back", |_| keeps(&room.path().join("nova"), "\"ends\":[")).await;
     let look = look(&mut w, thing).await;
     assert!(look.notes[0].starts_with("Nova could not note how this folder was"), "{:?}", look.notes);
     assert_eq!(look.files.iter().map(|it| &*it.path).collect::<Vec<_>>(), ["pay.ts"]);

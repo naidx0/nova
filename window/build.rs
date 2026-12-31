@@ -31,6 +31,9 @@ const CHOSEN: &[(&str, &str)] = &[
     ("skipped", "own/cell-skipped"),
     ("wrong", "own/cell-error"),
     ("holds", "own/cell-pause"),
+    ("waits", "own/cell-waits"),
+    ("limit", "own/cell-limit"),
+    ("stopped", "own/cell-stopped"),
     ("rests", "own/rests"),
     ("stop", "own/stop"),
     ("works", "phosphor/play-fill"),
@@ -84,6 +87,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("mini", "own/mini"),
     ("tower", "own/tower"),
     ("server", "own/server"),
+    ("away", "own/away"),
     ("monitor", "own/monitor"),
     ("git-branch", "carbon/branch"),
     ("layout", "own/workspace"),
@@ -125,6 +129,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("sound-file", "carbon/headphones"),
     ("canvas", "own/canvas"),
     ("library", "own/library"),
+    ("key", "own/key"),
     ("memories", "own/memories"),
     ("box", "own/box"),
     ("draw-arrow", "own/arrow"),
@@ -218,7 +223,7 @@ fn main() -> Result<()> {
         long_ago(&file?.path())?;
     }
     long_ago(&to)?;
-    // Windows shows the program's icon and name from the file itself: Explorer, the taskbar, the task manager.
+    // Explorer reads this resource. The running window sets its icon in start.rs.
     println!("cargo::rerun-if-changed=../assets/nova.ico");
     #[cfg(windows)]
     winresource::WindowsResource::new()

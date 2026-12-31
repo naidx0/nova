@@ -69,6 +69,7 @@ pub struct Tab {
     drawn: Rc<Notify>,
     attention: watch::Sender<(u32, bool)>,
     small: mpsc::UnboundedSender<String>,
+    place: mpsc::UnboundedSender<(String, bool)>,
 }
 
 #[wasm_bindgen]
@@ -84,6 +85,11 @@ impl Tab {
     /// Not in the line of the box: whoever types does not wait for a picture.
     pub fn small(&self, files: String) {
         _ = self.small.send(files);
+    }
+
+    /// Whether somebody reads further up in this talk, and not at its end.
+    pub fn place(&self, thread: String, above: bool) {
+        _ = self.place.send((thread, above));
     }
 
     pub fn drawn(&self) {
@@ -140,13 +146,15 @@ pub async fn begin(
     desk.called(&name);
     desk.focus(false);
     desk.finishes_no_words();
+    desk.asks_for_less();
     desk.link("web");
     let (input, actions) = mpsc::channel(1);
     let drawn = Rc::new(Notify::new());
     let (attention, front) = watch::channel((0, false));
     let (small, sights) = mpsc::unbounded_channel();
-    let tab = Tab { input, drawn: drawn.clone(), attention, small };
-    let events = TabEvents { actions, drawn, front, sights };
+    let (place, places) = mpsc::unbounded_channel();
+    let tab = Tab { input, drawn: drawn.clone(), attention, small, place };
+    let events = TabEvents { actions, drawn, front, sights, places };
     wasm_bindgen_futures::spawn_local(async move {
         if run(road, desk, events, page, &name, splices == Some(true)).await.is_err() {
             failed()
@@ -168,6 +176,7 @@ struct TabEvents {
     drawn: Rc<Notify>,
     front: watch::Receiver<(u32, bool)>,
     sights: mpsc::UnboundedReceiver<String>,
+    places: mpsc::UnboundedReceiver<(String, bool)>,
 }
 
 async fn run(
@@ -178,7 +187,7 @@ async fn run(
     name: &str,
     splices: bool,
 ) -> io::Result<()> {
-    let TabEvents { mut actions, drawn, mut front, mut sights } = events;
+    let TabEvents { mut actions, drawn, mut front, mut sights, mut places } = events;
     let look = std::sync::Arc::new(Notify::new());
     let (up, mut down) = nova_link::connect_to(road.clone(), name, look.clone());
     let looks = || {
@@ -278,6 +287,11 @@ async fn run(
             }
             () = later(desk.due().into_iter().chain(over).min()) => desk.time(now()),
             Some(files) = sights.recv() => { small.act(&desk, &files); }
+            Some((thread, above)) = places.recv() => {
+                if let Ok(thread) = thread.parse() {
+                    desk.reads_above(nova_model::ThingId(thread), above);
+                }
+            }
             state = front.changed() => {
                 if state.is_err() {return Ok(())}
                 desk.time(now());

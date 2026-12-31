@@ -35,6 +35,7 @@ impl PretendGh {
             lasts: Duration::from_millis(100),
             sign_in: "echo Welcome",
             had: Default::default(),
+            last: Default::default(),
         }
     }
 
@@ -63,6 +64,10 @@ fn said(code: i32, out: &str, err: &str) -> Result<Heard> {
 
 impl Gh for PretendGh {
     fn say(&self, _: &Path, args: &[&str], input: &str) -> Result<Heard> {
+        // Each is a program that starts, with the real one. `gh.asked` counts them where somebody put it.
+        if let Ok(mut asked) = OpenOptions::new().append(true).open(self.folder.join("gh.asked")) {
+            let _ = asked.write_all(b"gh\n");
+        }
         let mut all = self.read().ok_or_else(|| No { code: NoCode::Missing, words: NO_GH.into() })?;
         let does = all["does"].as_str().unwrap_or("").to_owned();
         if args[..] == ["auth", "status"] {
@@ -135,14 +140,31 @@ impl Gh for PretendGh {
                 return said(0, "{}", "");
             }
             let by_id = query.contains("nodes(ids:");
+            // The cards and the Inbox in one question.
+            let both = query.contains("review-requested:@me");
             if by_id || query.contains("involves:@me") {
+                if does == "no" && both {
+                    let no = json!({"path": ["search"], "type": "RATE_LIMITED", "message": "API rate limit exceeded"});
+                    return said(
+                        1,
+                        &json!({"data": all["data"], "errors": [no]}).to_string(),
+                        "gh: API rate limit exceeded",
+                    );
+                }
+                if does == "no" {
+                    let no = json!({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]});
+                    return said(1, &no.to_string(), "gh: API rate limit exceeded");
+                }
                 let mut it = all["involves"].take();
                 if let Some(it) = it.as_array_mut() {
                     it.retain(|it| !by_id || query.contains(&it["id"].to_string()));
                     // As there, another one with each change.
                     it.iter_mut().for_each(|it| it["updatedAt"] = it.to_string().into());
                 }
-                let data = if by_id { json!({"nodes": it}) } else { json!({"search": {"nodes": it}}) };
+                let mut data = if by_id { json!({"nodes": it}) } else { json!({"search": {"nodes": it}}) };
+                if let (true, Some(data), Some(more)) = (both, data.as_object_mut(), all["data"].as_object()) {
+                    data.extend(more.clone());
+                }
                 return said(0, &json!({"data": data}).to_string(), "");
             }
             if !query.starts_with("mutation") {

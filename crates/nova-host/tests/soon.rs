@@ -9,7 +9,10 @@ use nova_host::Limits;
 use nova_model::*;
 use std::{
     path::Path,
-    sync::{Arc, atomic::Ordering::SeqCst},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::Duration,
 };
 use tokio::time::{Instant, sleep};
@@ -160,6 +163,25 @@ async fn left_alone_it_ends_and_every_word_keeps_it() {
     programs.next().await;
 }
 
+/// Memory runs short while somebody writes a long first message.
+#[tokio::test]
+async fn where_memory_is_short_it_waits_as_long_for_whoever_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host =
+        Here::with(folder.path(), &[&a], Limits { short: |_| true, tight: Duration::from_millis(300), ..limits() });
+    let mut w = Window::open(folder.path());
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    w.wait(1_000).await;
+    assert!(!p.is_gone(), "somebody still writes");
+    sends(&mut w, &soon, "hello").await;
+    p.answer("hello").await;
+    w.ended(soon.thing, 1).await;
+    assert!(programs.none(), "it had to start once more");
+}
+
 #[tokio::test]
 async fn none_waits_where_it_leaves_a_trace_or_there_is_no_room() {
     for (seen, spare) in [(true, true), (false, false)] {
@@ -200,24 +222,31 @@ async fn a_message_that_comes_before_the_program_is_ready_waits_for_that_one() {
 /// A computer can take its time to say how much room it has. Enter does not wait for that.
 #[tokio::test]
 async fn nobody_waits_for_the_look_whether_there_is_room() {
-    const LONG: Duration = Duration::from_secs(4);
-    let slow = || {
-        std::thread::sleep(LONG);
+    static GO: AtomicBool = AtomicBool::new(false);
+    static BACK: AtomicBool = AtomicBool::new(false);
+    // It ends by itself, too: else a message that waits for it would never come, and neither would the end of this test.
+    fn slow() -> bool {
+        let until = std::time::Instant::now() + LONG_ENOUGH / 2;
+        while !GO.load(SeqCst) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        BACK.store(true, SeqCst);
         true
-    };
+    }
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
     let _host = Here::with(folder.path(), &[&a], Limits { spare: slow, ..limits() });
     let mut w = Window::open(folder.path());
     let soon = tab(&mut w, pick_of("a")).await;
-    let began = Instant::now();
     writes(&w, &soon);
     sends(&mut w, &soon, "Hello").await;
     let mut p = programs.next().await;
-    assert!(began.elapsed() < LONG, "the message waited {:?}", began.elapsed());
     p.answer("Here I am.").await;
     w.until("the answer", |w| w.words(soon.thing) == ["Here I am."]).await;
-    w.wait(LONG.as_millis() as u64).await;
+    assert!(!BACK.load(SeqCst), "the message waited for the look");
+    GO.store(true, SeqCst);
+    w.until("the look is over", |_| BACK.load(SeqCst)).await;
+    w.wait(300).await;
     assert!(programs.none(), "it was started twice");
 }
 

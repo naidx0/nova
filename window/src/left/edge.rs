@@ -3,6 +3,7 @@
 
 use stencil_ui::{Document, Event, NodeId, ui};
 
+use crate::moving;
 use crate::nova::Nova;
 use crate::press::soon;
 
@@ -27,6 +28,17 @@ pub fn is_out(nova: &Nova, edge: Edge) -> bool {
     nova.large() && nova.see::<Edges>().out == Some(edge)
 }
 
+/// For a hand that holds something, and that it goes when that is empty.
+pub fn comes(nova: &mut Nova) {
+    *nova.my() = Edges { out: Some(Edge::List), due: None };
+}
+
+pub fn goes(nova: &mut Nova) {
+    if is_out(nova, Edge::List) {
+        nova.my::<Edges>().due = Some((None, nova.clock + LEAVES));
+    }
+}
+
 /// The pointer came to the edge or to what it brought, or left it.
 pub fn at(doc: &mut Document, edge: Edge, there: bool) {
     soon(doc, move |n| {
@@ -37,7 +49,9 @@ pub fn at(doc: &mut Document, edge: Edge, there: bool) {
             (false, true) => Some((None, clock + LEAVES)),
             (false, false) => None,
         };
-        if n.large() && (edge == Edge::List || n.screen) && n.see::<Edges>().due != due {
+        // A hand that holds something and passes there does not want it, and one that stays says so to `moving`.
+        let passes = there && out != Some(edge) && moving::is_held(n);
+        if !passes && n.large() && (edge == Edge::List || n.screen) && n.see::<Edges>().due != due {
             n.my::<Edges>().due = due;
         }
     });

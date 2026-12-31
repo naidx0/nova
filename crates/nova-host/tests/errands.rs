@@ -463,15 +463,19 @@ async fn who_talks_to_a_busy_nova_is_heard_within_two_seconds() {
     let _host = Engine::start(at);
     let mut w = Window::open(at);
     let nova = nova(&mut w).await;
-    tell(&mut w, nova, "misses\nsleep 6000\nsay One").await;
+    tell(&mut w, nova, "misses\nhold\nsay One").await;
     w.until("it is at it", |w| w.busy(nova)).await;
     w.wait(100).await;
     let said = std::time::Instant::now();
     tell(&mut w, nova, "say Two").await;
     tell(&mut w, nova, "say Three").await;
+    let last = std::time::Instant::now();
     w.until("a word", |w| !w.words(nova).is_empty()).await;
     assert!(said.elapsed().as_millis() < 2_000, "{:?}", said.elapsed());
     assert_eq!(w.words(nova), ["Got both."]);
+    // Nova looks a second and a half after each of them, so its agent is silent until that is over for the last one.
+    w.wait(2_000u64.saturating_sub(last.elapsed().as_millis() as u64)).await;
+    fs::write(at.join("go"), "").unwrap();
     w.until("all of it", |w| w.words(nova).contains(&"Three")).await;
     assert_eq!(w.words(nova), ["Got both.", "One", "Two", "Three"], "once, and only while it was silent");
     assert!(!told(at).iter().any(|line| line.contains("Got both")), "its agent never said that");
@@ -502,7 +506,7 @@ async fn who_talks_to_nova_while_its_agent_starts_is_heard_too() {
     assert_eq!(w.words(nova), ["Got it.", "One", "Two"]);
 }
 
-/// Nova has reported both results. One session still has a live helper behind its turn, and needs its Stop.
+/// One session still has a live helper behind its turn, and needs its Stop. Until then it is not done for Nova either.
 #[tokio::test]
 async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     let folder = tempfile::tempdir().unwrap();
@@ -512,11 +516,19 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
     let nova = nova(&mut w).await;
     let start = |name: &str, words: &str| format!("tool start {}\nsay On it", json!({"name": name, "words": words}));
     tell(&mut w, nova, &start("Count", "help h asks Explore | Check | Count again\nhelp h behind\nsay Counted.")).await;
-    w.until("Nova told the result", |w| {
-        w.errands.values().any(|it| it.what == "Count" && matches!(it.state, Stands::Done(_)))
-    })
-    .await;
+    w.until("its session", |w| w.errands.values().any(|it| it.what == "Count" && it.thing.is_some())).await;
     let worker = w.errands.values().find(|it| it.what == "Count").unwrap().thing.unwrap();
+    let done = |w: &Window| w.errands.values().any(|it| it.what == "Count" && matches!(it.state, Stands::Done(_)));
+    // All that Nova heard of this one, but for what the person said.
+    let heard = |w: &Window| -> Vec<String> {
+        let of = |it: &Item| match &it.body {
+            Body::Said(it) if it.by == Who::Agent(nova) && it.text.contains("\"Count\"") => Some(it.text.clone()),
+            _ => None,
+        };
+        w.all(nova).filter_map(of).collect()
+    };
+    w.until("Nova hears of it", |w| !heard(w).is_empty()).await;
+    assert!(heard(&w)[0].contains("\"Count\" still waits for: Check. It says:"), "{:?}", heard(&w));
     w.look_at(worker).await;
     w.ended(worker, 1).await;
     let (call, helper) = w
@@ -526,14 +538,17 @@ async fn nova_puts_a_worker_away_only_after_its_last_background_helper_ends() {
             _ => None,
         })
         .unwrap();
-    // A second completed errand proves the host has had a chance to put the first away.
+    // A second completed errand proves the host has had a chance to say that the first is done, and to put it away.
     tell(&mut w, nova, &start("Mail", "say Sent.")).await;
     w.until("the other worker is put away", |w| w.things.values().any(|it| it.name == "Mail" && it.settled)).await;
     assert!(w.thing(worker).waits() && w.busy(helper));
     assert!(!w.thing(worker).settled, "the only session with a live helper disappeared");
+    assert!(!done(&w) && heard(&w).len() == 1, "it is over while its helper works: {:?}", heard(&w));
     w.ok(Act::StopCall { thing: worker, call }).await;
     w.look_at(helper).await;
     w.ended(helper, 1).await;
+    w.until("Nova told the result", done).await;
+    assert!(heard(&w).len() == 2 && heard(&w)[1].contains("is done"), "{:?}", heard(&w));
     w.until("now it leaves", |w| w.thing(worker).settled && w.thing(worker).background.is_none()).await;
     assert_eq!(w.ends(helper), [Why::Stopped]);
     assert_eq!(w.words(worker), ["Counted."]);

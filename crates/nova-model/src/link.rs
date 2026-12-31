@@ -2,8 +2,8 @@ use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
     ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Sent, Server,
-    ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
+    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -18,8 +18,11 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// For whoever comes to a room with a key that opens nothing any more, or never did.
+pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
-/// So many of what was made a window has at once. Of more it asks for what holds some words.
+/// So many of what was made a window gets at once. It asks for the next ones as soon as they are here:
+/// the menus say how much there is of each.
 pub const LIBRARY: usize = 200;
 
 /// What a window sends.
@@ -81,6 +84,21 @@ pub enum Up {
     /// Somebody writes to an agent in a tab that has no thread yet: its program starts now, so that the first message finds
     /// it ready. Said again while they write. Nothing: nobody does any more.
     Soon(Option<Soon>),
+    /// What the person had in hand here since this was said last.
+    Uses(Uses),
+    /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
+    Rests(Vec<ThingId>),
+}
+
+/// So that nothing goes away by itself that somebody used a moment ago.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uses {
+    /// What this window calls itself, for life.
+    pub window: Uuid,
+    /// How many milliseconds ago. Never at what time: its clock may be wrong.
+    pub things: Vec<(ThingId, Ms)>,
+    /// Where words or files of the person lie that are only in this window. Each time all of them.
+    pub only_here: Vec<ThingId>,
 }
 
 /// What the tab becomes when its message goes.
@@ -130,6 +148,18 @@ pub struct Since {
     /// passes over this and gives the whole answer again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub half: Option<Half>,
+    /// Of a thread, from a window that bears a hole in it. An older host passes over this and leaves nothing out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<Tail>,
+}
+
+/// The last place that a window has. When far more than `last` came behind it, only so many of the newest are said, and what
+/// lies between is asked for with `Get::Older` when somebody goes there. What changed up to `n` comes in any case, so that
+/// nothing old is taken for new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tail {
+    pub n: u64,
+    pub last: u32,
 }
 
 /// The items of an answer up to place `n`, as they were at `rev`. Or, where `n` is 0, the rows that changed up to `rev`.
@@ -162,6 +192,7 @@ impl Since {
             start,
             rev: was.max(rev),
             half: before.filter(|it| it.start == start && rev <= was).and_then(|it| it.half),
+            tail: None,
         }
     }
 
@@ -177,6 +208,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So do the commands that are typed in a terminal, and are no window.
+pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
 /// What a host sends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -200,7 +233,7 @@ pub enum Down {
     /// Oldest first. `older` is only there in the answer to `Open`, which can come in several of these: it says that
     /// there are more before the `last` newest that were asked for. Open questions and words that stream come too, also when
     /// they stand further up. `rev` covers everything in this thread up to it. `anew`: items that the window
-    /// had of this thread before are void.
+    /// had of this thread before are void. To who asked with a `Tail` there can be a hole before the newest.
     ///
     /// A change of an old item comes also to a window that never loaded the items around it. So a window remembers from
     /// which place on it has everything, and does not take its lowest `n` for that.
@@ -255,6 +288,11 @@ pub enum Down {
     /// An agent opened an address that it has already: this page is loaded anew, and shown if it is to be seen.
     Again {
         page: ThingId,
+    },
+    /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
+    ShowLent {
+        id: Uuid,
+        lent: crate::LentId,
     },
     /// Nobody waits for this any more: end it. No answer is needed.
     PageCut {
@@ -401,6 +439,10 @@ pub enum Get {
         thing: ThingId,
         before: u64,
         count: u32,
+        /// Of steps that are over only the last lines of what they said: `Call::cut` says where that is so. For who only wants
+        /// to know what was done. An engine from before sends all of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        light: bool,
     },
     /// Every thread that holds these words, best first.
     Find {
@@ -438,10 +480,14 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
+    SkillWays(WorkspaceId),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
     Paces,
+    /// What runs on this computer and is no job of a session, looked for now. Only for the owner.
+    Running,
     /// What the turns since then used. Only for the owner.
     Spent {
         since: Ms,
@@ -460,6 +506,18 @@ pub enum Get {
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
     Made(String),
+    /// As many as come after this one, which was made then: by now it may be gone, or made again. Only for the owner.
+    LibraryAfter(Ms, PieceId),
+    /// How often sessions were given what is remembered, in the last four weeks. Only for the owner.
+    Given,
+    /// When something came into what is remembered. Only for the owner.
+    Moments(crate::AskMoments),
+    /// The words of something that an agent only showed in its talk, or their beginning: for its small picture. The answer is
+    /// `Got::Shared`. Only for the owner.
+    Showed {
+        thing: ThingId,
+        id: ItemId,
+    },
     /// What changed there after this, the first change first, also what is gone: for another computer of the person, whose
     /// agents find it too. Nothing that came from elsewhere. Only for the owner.
     MadeSince(Ms),
@@ -533,9 +591,38 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
+    /// Only for the owner.
+    Places(ThingId),
+    /// Brings in front, on the computer that has it, what a step of this session is about. Nobody works in it for that, and
+    /// nothing of it comes over the line. The answer is `Got::Shown`. Only for the owner.
+    Show {
+        thing: ThingId,
+        what: InFront,
+    },
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
+}
+
+/// What a step was about, and what only its own computer can show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InFront {
+    Page(ThingId),
+    /// A window of another program that is lent to the session.
+    Lent(crate::LentId),
+}
+
+/// A computer at which the work of a helper could go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub host: HostId,
+    /// As the person sees it.
+    pub name: String,
+    /// Why not there, in a few words that stand beside the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// One message from an agent to another.
@@ -591,6 +678,9 @@ pub enum Got {
     /// `Runs` or `Renew` was taken.
     Runs,
     Folders(Folders),
+    Places(Vec<Place>),
+    /// It is in front now, on this computer. Nothing: on that of the engine.
+    Shown(Option<String>),
     File(FilePiece),
     Joined,
     Older {
@@ -617,14 +707,18 @@ pub enum Got {
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
+    Running(Vec<Running>),
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
     /// The newest first.
     Library(Vec<Piece>),
+    Given(crate::Given),
+    Moments(Vec<crate::Moment>),
     /// The last change of that computer that this one knows.
     Shelved(Ms),
     /// Where the file lies on that computer, once all of it is there.
@@ -735,6 +829,16 @@ pub enum Rights {
 }
 
 impl Rights {
+    /// What one may that was started with it, in the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::All => "works without asking",
+            Self::Auto => "decides itself what to ask",
+            Self::Asks => "asks before commands",
+            Self::Reads => "only reads",
+        }
+    }
+
     fn less(self) -> u8 {
         match self {
             Self::All => 0,

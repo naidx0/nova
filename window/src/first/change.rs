@@ -10,7 +10,7 @@ use nova_desk::{View, known};
 use nova_model::health::Part;
 use nova_model::{ActId, AgentInfo, ThingId};
 
-use super::{AGAIN, back, go, looks};
+use super::{AGAIN, go, is_over, looks};
 use crate::float::{Ask, Yes};
 use crate::marks;
 use crate::nova::Nova;
@@ -105,6 +105,14 @@ pub(super) fn goes_already(nova: &mut Nova, command: &str, then: Option<ThingId>
     true
 }
 
+/// The same for one of the plans that this agent works with. The others stay.
+pub fn signs_out_of(nova: &mut Nova, at: usize, agent: &str, plan: &str, command: &str) {
+    if nova.desk.plan_at_work(at, agent, plan) {
+        return nova.no_way(marks::agent(agent), AT_WORK);
+    }
+    go(nova, command);
+}
+
 pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     if is_on(nova, at, agent) || is_asked(nova) || !may(nova, at, agent) {
         return;
@@ -184,18 +192,7 @@ fn begins(nova: &mut Nova, (at, agent, label): (usize, String, String), then: Op
         if !nova.asks_or_does(yes.id()) {
             return nova.act(|d| d.check(at, Part::Agent(agent)));
         }
-        // Its terminal is a tab that nobody has to see.
-        let front = nova.desk.front();
-        let terminal = terminal::under(nova, out, &label);
-        nova.act(|d| {
-            d.under_all(|d| {
-                d.go(front);
-                // It took the place of an empty page.
-                if d.front() == View::Thing(terminal) {
-                    d.new_tab(nova_desk::Strip::Agent);
-                }
-            })
-        });
+        let terminal = super::round::behind(nova, out, &label);
         // It can hang there, or ask something.
         let line = format!("Signing out of {label}");
         yes.says(nova, &line, (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
@@ -294,14 +291,14 @@ pub(super) fn turn(nova: &mut Nova) {
     }
     if just {
         looks(nova);
-        back(nova);
+        is_over(nova);
     }
 }
 
 fn new_one(nova: &mut Nova) {
     let Some(mut it) = nova.my::<Changes>().on.take() else { return };
     (it.signs_in, it.over) = (true, None);
-    let (terminal, into, asks) = (it.terminal, it.into.clone(), known::asks(&it.agent, true));
+    let (terminal, into, asks) = (it.terminal, it.into.clone(), known::signs_in_itself(&it.agent));
     // Somebody can have looked between the yes and the end of the command, and heard of the old one.
     if !known::says_nobody(&it.agent) {
         nova.act(|d| d.has_gone(it.at, &it.agent));
@@ -318,7 +315,7 @@ fn new_one(nova: &mut Nova) {
 }
 
 /// Its command ends with its terminal, so nobody signs in later in a browser that is still open.
-fn shuts(nova: &mut Nova, terminal: ThingId) {
+pub(super) fn shuts(nova: &mut Nova, terminal: ThingId) {
     if !terminal::is_theirs(nova, terminal) {
         nova.act(|d| {
             d.under_all(|d| d.settle(terminal, true));

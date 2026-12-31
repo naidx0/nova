@@ -1,9 +1,10 @@
 //! The block of helpers folds when all of them are done, and never where that would be in somebody's way.
 
 use nova_desk::{HERE, View};
-use nova_model::{Down, Item, ItemId, Mark, Row, Thing, ThingId};
+use nova_model::{Body, Call, Down, Ended, Item, ItemId, Mark, Row, RunId, Thing, ThingId, Why};
 use stencil_ui::{InputEvent, Modifiers, Pointer};
 
+use super::stream_tests::{Told, ran, read, runs, words};
 use super::tests::{job, job_after, thing};
 use crate::tests::Screen;
 
@@ -367,4 +368,239 @@ fn film_of_the_block_that_folds() {
         s.picture(&folder.join(format!("fold-{n:04}.png")));
     }
     assert_eq!(lines(&s), 0);
+}
+
+/// The end of its last row, how high its page is over the box, and how much of it is over the upper edge.
+fn ends(t: &mut Told) -> [f32; 3] {
+    let scroll = t.s.one(".talk-scroll");
+    let ([_, top, ..], rows) = (t.s.rect(scroll), t.s.all(".talk-row"));
+    let end = rows.into_iter().map(|it| t.s.rect(it)).map(|it| it[1] + it[3]).fold(f32::NEG_INFINITY, f32::max);
+    [end - top, t.s.rect(t.s.one(".dock"))[1] - top, t.s.window.ui.node(scroll).scroll.y]
+}
+
+/// All of it is there, or it reaches down over a third of its page at the least, in each of so many pictures.
+fn reaches_down(t: &mut Told, pictures: usize, when: &str) {
+    for n in 0..pictures {
+        let [end, page, over] = ends(t);
+        assert!(
+            over == 0.0 || end > page / 3.0 - 1.0,
+            "{when}, picture {n}: it ends at {end} of {page}, {over} are over it"
+        );
+        t.s.run(1000.0 / 60.0);
+    }
+}
+
+fn hears(t: &mut Told, body: Body) {
+    t.n += 1;
+    let n = t.n;
+    t.hears(ItemId::new(), n, body, 0);
+}
+
+/// So many things that it set out to do, and then a step that runs and prints.
+fn works_on(parts: usize) -> (Told, ItemId, u64) {
+    let mut t = Told::new();
+    for n in 0..parts {
+        hears(&mut t, words(&format!("Let me go through part {n} of the shop.")));
+        hears(&mut t, Body::Call(read(&format!("src/part-{n}.ts"))));
+        hears(&mut t, Body::Call(ran(&format!("npm run part-{n}"), "9 passed")));
+    }
+    let (id, n) = t.puts(Body::Call(Call { out: "ok 1\nok 2\nok 3\n".into(), ..runs("npm test") }), 5_000);
+    t.s.run(600.0);
+    (t, id, n)
+}
+
+/// Its last step is over, it says what came of that, and the message that waited begins the next turn: all of it in a moment.
+fn goes_on(t: &mut Told, (id, n): (ItemId, u64)) {
+    t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+    t.s.run(32.0);
+    hears(t, words("All of it works."));
+    hears(t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+    t.run = Some(RunId::new());
+    hears(t, super::film_tests::said("And now the next thing."));
+}
+
+/// A message waited and goes out as the turn before it ends. The last step of that had gone into the line over it a moment ago,
+/// for which all stays where it stands. Then all of its work went into one line, nothing was left where it stood, and the page
+/// was empty until the agent had filled another one.
+#[test]
+fn a_message_that_waited_goes_out_and_the_page_is_not_empty() {
+    for parts in [30, 12, 8, 4] {
+        let (mut t, id, n) = works_on(parts);
+        goes_on(&mut t, (id, n));
+        reaches_down(&mut t, 90, &format!("{parts} parts"));
+        assert_eq!(t.s.all(".took").len(), 1, "it went into its line: {}", t.s.text());
+        let [end, page, over] = ends(&mut t);
+        assert!(over == 0.0 || page - end < 60.0, "{parts} parts: it ends at {end} of {page}, {over} are over it");
+    }
+}
+
+/// The pointer lay over the steps, so they stood. They are put away once they are over the upper edge, and each step of the next
+/// turn goes into the line over it meanwhile.
+#[test]
+fn what_is_put_away_over_the_page_takes_nothing_from_what_one_sees() {
+    for parts in [30, 12, 8, 4] {
+        let (mut t, id, n) = works_on(parts);
+        let step = *t.steps().last().unwrap();
+        t.s.over(step);
+        goes_on(&mut t, (id, n));
+        assert!(t.s.all(".took").is_empty(), "somebody is there");
+        for n in 0..60 {
+            hears(&mut t, Body::Call(read(&format!("src/next-{n}.ts"))));
+            if n % 3 == 2 {
+                hears(&mut t, words(&format!("Now part {n} of the next thing.")));
+            }
+            reaches_down(&mut t, 12, &format!("{parts} parts, step {n}"));
+        }
+    }
+}
+
+/// The last step had gone into its line a moment ago, for which all stays where it stands, and then the whole turn is put away in
+/// one picture: somebody comes back to it, or wants less motion, as over Remote Desktop. The talk took the place where it had
+/// stood for the one where it stands, and held that in the very same picture: nothing of it was there.
+#[test]
+fn a_turn_that_is_put_away_at_once_leaves_no_empty_page() {
+    for parts in [30, 12, 8, 4] {
+        for less in [false, true] {
+            let (mut t, id, n) = works_on(parts);
+            t.s.window.ui.reduced_motion = less;
+            t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+            t.s.run(32.0);
+            hears(&mut t, words("All of it works."));
+            hears(&mut t, ended());
+            if less {
+                hears(&mut t, super::film_tests::said("And the next thing."));
+            } else {
+                let it = thing(&t.s);
+                t.s.window.nova.act(|d| d.stand(it, u64::MAX));
+            }
+            let when = format!("{parts} parts, less motion {less}");
+            reaches_down(&mut t, 90, &when);
+            assert_eq!(t.s.all(".took").len(), 1, "it went into its line: {}", t.s.text());
+            let [end, page, over] = ends(&mut t);
+            assert!(over == 0.0 || page - end < 60.0, "{when}: it ends at {end} of {page}, {over} are over it");
+        }
+    }
+}
+
+fn ended() -> Body {
+    Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() })
+}
+
+/// Whatever comes in one picture, and whatever ended, moved or was put away a moment before: who reads the end sees some of it.
+/// `NOVA_STORMS=<how many>` for more of them.
+#[test]
+fn who_reads_the_end_always_sees_some_of_it() {
+    let many = std::env::var("NOVA_STORMS").ok().and_then(|it| it.parse().ok()).unwrap_or(4);
+    (1..=many).for_each(storm);
+}
+
+fn storm(seed: u64) {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut any = move |of: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % of
+    };
+    let mut t = Told::new();
+    let (mut run, mut thought, mut did) = (None, None, vec![]);
+    for step in 0..90 {
+        for _ in 0..=any(6) {
+            let what = any(14);
+            did.push(what);
+            // What goes on is over before anything else comes, as its engine does it.
+            if let Some((id, n)) = run.take_if(|_| what != 7) {
+                t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+            }
+            if let Some((id, n, text)) = thought.take_if(|_| what != 8) {
+                t.hears(id, n, Body::Thought { text, took: Some(4_000) }, 0);
+            }
+            match what {
+                0..=2 => hears(
+                    &mut t,
+                    words(&format!("Now part {step} of the shop.\n\n{}", "It is right. ".repeat(any(60) as usize))),
+                ),
+                3..=5 => hears(&mut t, Body::Call(read(&format!("src/part-{step}.ts")))),
+                6 => hears(&mut t, Body::Call(ran(&format!("npm run part-{step}"), "9 passed"))),
+                7 => {
+                    let (id, n) = run.unwrap_or_else(|| {
+                        t.n += 1;
+                        (ItemId::new(), t.n)
+                    });
+                    let out = "ok\n".repeat(any(40) as usize);
+                    t.hears(id, n, Body::Call(Call { out, ..runs("npm test") }), 5_000);
+                    run = Some((id, n));
+                }
+                8 => {
+                    let (id, n, was) = thought.take().unwrap_or_else(|| {
+                        t.n += 1;
+                        (ItemId::new(), t.n, String::new())
+                    });
+                    let text = was + &"The rows come twice, so somebody asks twice. ".repeat(any(90) as usize + 1);
+                    t.hears(id, n, Body::Thought { text: text.clone(), took: None }, 0);
+                    thought = Some((id, n, text));
+                }
+                9 | 10 => {
+                    hears(&mut t, words("All of it works."));
+                    hears(&mut t, ended());
+                    t.run = Some(RunId::new());
+                    if any(2) == 0 {
+                        t.s.run(16.0 * any(30) as f64);
+                    }
+                    hears(&mut t, super::film_tests::said("And now the next thing."));
+                }
+                11 => {
+                    let it = thing(&t.s);
+                    t.s.window.nova.act(|d| d.stand(it, u64::MAX));
+                }
+                12 => t.s.window.ui.reduced_motion = any(2) == 0,
+                _ => match t.steps().last().filter(|_| any(3) == 0) {
+                    Some(it) => t.s.over(*it),
+                    None => t.s.over_nothing(),
+                },
+            }
+        }
+        for picture in 0..any(9) {
+            t.s.frame();
+            let [end, page, over] = ends(&mut t);
+            assert!(
+                over == 0.0 || end >= 70.0,
+                "storm {seed}, step {step}, picture {picture}: it ends at {end} of {page}, {over} are over it; {did:?}"
+            );
+        }
+        did.clear();
+    }
+}
+
+/// A thought that is longer than its page goes to its six lines, and all of them are seen. They went out over the upper edge, and
+/// the page was empty until so much had come under them.
+#[test]
+fn a_thought_longer_than_the_page_shows_how_it_begins() {
+    let mut t = Told::new();
+    for n in 0..12 {
+        hears(&mut t, Body::Call(read(&format!("src/part-{n}.ts"))));
+        hears(&mut t, words(&format!("Part {n} is right.")));
+    }
+    let text = "The rows come twice, so somebody asks twice. ".repeat(120);
+    t.n += 1;
+    let (id, n) = (ItemId::new(), t.n);
+    t.says(id, n, Body::Thought { text: text.clone(), took: None }, 0);
+    t.s.run(9_000.0);
+    let place = |t: &mut Told| {
+        let (top, [_, y, _, high]) = (t.s.rect(t.s.one(".talk-scroll"))[1], t.s.rect(t.s.one(".told-thinks")));
+        [y - top, y - top + high]
+    };
+    let [begins, lower] = place(&mut t);
+    assert!(begins < -300.0 && lower > 500.0, "longer than its page: from {begins} to {lower}");
+    t.hears(id, n, Body::Thought { text, took: Some(9_000) }, 0);
+    hears(&mut t, Body::Call(runs("npm test")));
+    let mut was = [begins, lower];
+    for n in 0..90 {
+        t.s.run(1000.0 / 60.0);
+        let now = place(&mut t);
+        assert!(now[1] > 132.0, "picture {n}: it ends at {} of its page", now[1]);
+        assert!(now[0] >= was[0] - 1.0 && now[1] <= was[1] + 1.0, "picture {n}, one movement: {was:?} to {now:?}");
+        was = now;
+    }
+    assert!(was[0] > 0.0 && was[0] < 40.0 && (was[1] - was[0] - 132.0).abs() < 1.0, "its six lines: {was:?}");
 }

@@ -243,6 +243,9 @@ pub enum Told {
         target: String,
         /// `running`, `done`, `failed`, `cut_off` or `refused`.
         state: String,
+        /// When the clock of its program ended it: whose, and after how long.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_the_clock: Option<String>,
     },
     /// Only the person answers it, in Nova.
     Asks {

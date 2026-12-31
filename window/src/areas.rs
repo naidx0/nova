@@ -6,8 +6,8 @@ use stencil_ui::{Document, NodeId, Sheet, sheet};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::{
-    calls, changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers,
-    left, moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
+    changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers, left,
+    moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
 };
 
 /// A part of the window. It made its place when it was made, and that place goes with it.
@@ -52,6 +52,7 @@ const SHEETS: &[Sheet] = &[
     panes::SHEET,
     talk::SHEET,
     shown::SHEET,
+    shown::card::SHEET,
     fresh::SHEET,
     first::SHEET,
     foot::SHEET,
@@ -60,7 +61,6 @@ const SHEETS: &[Sheet] = &[
     control::bar::SHEET,
     helpers::SHEET,
     float::SHEET,
-    calls::SHEET,
     find::SHEET,
     moving::SHEET,
     terminal::SHEET,
@@ -88,9 +88,9 @@ pub fn all(window: NodeId) -> Vec<Box<dyn Area>> {
         Box::new(left::Left::new(window, false)),
         Box::new(control::Control::beside_nova(window, false)),
         Box::new(panes::Panes::new(window)),
+        Box::new(control::beside::Over::default()),
         Box::new(foot::Foot::new(window)),
         Box::new(float::Float::new(window)),
-        Box::new(calls::Cards::new(window)),
         Box::new(moving::Moving::new(window)),
         Box::new(devices::Watch::default()),
         Box::new(pages::Watch::new(window)),
@@ -118,6 +118,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Helpers(thing) => Box::new(helpers::Page::new(doc, at, thing)),
         View::Trace(thing) => Box::new(talk::trace::Page::new(doc, at, thing, nova)),
         View::Control => Box::new(control::Control::new(doc, at, nova)),
+        View::Inbox(_) => Box::new(control::Control::small(at)),
         View::Usage => Box::new(usage::Page::new(at)),
         View::Allow(id) => Box::new(pages::allow::Pane::new(at, id)),
     }

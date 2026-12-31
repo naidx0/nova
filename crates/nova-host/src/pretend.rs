@@ -4,13 +4,14 @@
 //! something else), `ponder <words>` (the same word by word), `notes <words>` (to the person between two steps, in the
 //! form of a thought, as Claude Code does it), `type <count>` (that many words, 5 ms apart),
 //! `stream <seconds>` (an answer with a list, code and a table, in bursts as the real ones send it; `\n` in `say` is a new
-//! line too), `run <command>` (starts and goes on), `ran <command> => <what it
-//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `serve <command>` (really
+//! line too; `stream <seconds> <large, lines, letters, fours, sixes, once> <words, list, code, table>` sends in another way, and only that), `run <command>` (starts and goes on), `ran <command> => <what it
+//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `overtime <minutes> <command>` (the clock of its program ends that one after so long), `serve <command>` (really
 //! starts it in the background, as an agent leaves a server behind), `holds <command>` (the same, but it ends with the agent's program), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
 //! `edit <path> <= <file>` makes it what that one is),
 //! `quiet <path> <words>` (the same, and does not say so),
-//! `choose <a, b: with a note, c>`, `free <a, b>` (own words are fine too), `flood <count>` (that many thousand letters at
+//! `choose <a, b: with a note, c>`, `free <a, b>` (own words are fine too), `also <a, b>` (the
+//! same, and it goes on without waiting for the answer, so that two stand there at once), `flood <count>` (that many thousand letters at
 //! once), `later <hours>` (the engine's clock jumps ahead), `sleep <ms>`, `hold` (until there is a file `go` beside the log), `wait` (until told to
 //! stop),
 //! `deaf` (does not hear stop), `misses` (words into its turn come too late, and it says so a moment after the end), `between` (words into its turn are read only before its next step), `hush` (first: never says that it began), `twice` (says that it began, what it ran and that it ended twice),
@@ -58,13 +59,16 @@
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
 //! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
-//! the file no longer says so. One that talks says who is signed in and its models only in a talk, and the log says
+//! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
 //! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
 //! The address of who is signed in is in a file `whose` beside the log. With a file `refuses` there it opens no old talk, and
 //! gives what is in it as the reason.
+//!
+//! What another helper had begun it goes on with: it plays the file `goes-on` beside the log, or else says of each part that
+//! is missing that it is done.
 //!
 //! Asked which rules cover something, it goes by their words: `"a" means "b"` covers what says a and gives the answer b
 //! (`"ask me"`: the person); any other rule covers what has its first word in it, and gives the first answer. With a file
@@ -73,7 +77,7 @@
 use crate::{
     Keys, Limits, Options,
     copies::CLASH,
-    decisions::{Pages, PretendGh},
+    decisions::{GitHub, Pages, PretendGh},
     errands::{AT, NOBODY, WRITTEN},
     goals::{TURN, WISH},
     memory::MAY_MATTER,
@@ -81,8 +85,10 @@ use crate::{
     rooms::SINCE,
     routines::{CUT_OFF, RUN},
     servers::NO_STORE,
+    tools::relay::{GOES_ON, MISSING},
     tools::{CAME, COMPUTER_ABOVE, NAMED_ABOVE, NOVA_ABOVE, SESSIONS_ABOVE, TOOL_ABOVE, WANTS_ROUTINE},
     windows::LENDS,
+    words::FOR_NOW,
 };
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
@@ -120,6 +126,13 @@ What it costs, before and after:\n\n\
 | Part | Before | After |\n|---|---:|---:|\n| reader | 4.2 ms | 0.3 ms |\n| row | 1.1 ms | 0.1 ms |\n\n\
 None of this changes what is on the disk. The file keeps the whole answer, and a window that was closed in the middle \
 finds it complete when it comes back. I would do the reader first, because everything else stands on it.\n\n";
+
+/// The same as plain words alone.
+const WORDS: &str = "The words come in through one door and leave through another, so the order is kept in one place and \
+nowhere else. When a window opens late it asks for what it has missed, and the engine knows where to begin. ";
+
+/// When it sent how many letters of a stream, and of which, for a test that asks how long they are on their way.
+pub static SENT: Mutex<Vec<(std::time::Instant, usize, String)>> = Mutex::new(Vec::new());
 
 /// What the window says for the person when they give a page back.
 const DONE: &str = "I am done on the page.";
@@ -186,6 +199,10 @@ impl Agent for Another {
 
     fn signed_in(&self) -> Later<'_, Option<bool>> {
         Box::pin(async { Some(self.is_in()) })
+    }
+
+    fn plan(&self) -> Later<'_, Option<nova_model::health::Used>> {
+        self.first.plan()
     }
 
     fn holds(&self, rights: Rights) -> bool {
@@ -281,20 +298,23 @@ impl Agent for MadeUp {
         Box::pin(async {
             let now = || made_up(&self.file).into_iter().find(|it| it["name"] == *self.name).unwrap_or_default();
             let mut it = now();
+            if it["hangs"] == true {
+                Log(self.works.log.clone()).note("hangs");
+            }
             while it["hangs"] == true {
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 it = now();
             }
             let text = |key: &str| it[key].as_str().map(str::to_owned);
             let is = self.works.is();
-            // A name, or `{"name", "efforts", "usual"}`.
+            // A name, or `{"name", "label", "efforts", "usual"}`.
             let model = |it: &Value| {
                 let name = it.as_str().or(it["name"].as_str())?;
                 let efforts =
                     it["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
                 Some(ModelInfo {
                     id: name.into(),
-                    label: name.into(),
+                    label: it["label"].as_str().unwrap_or(name).into(),
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
                     is: None,
@@ -745,6 +765,15 @@ pub fn fill(all: &mut Options, quick: bool) {
     if folder.join("seldom").exists() {
         all.limits.mail = Limits::default().mail;
     }
+    // And everything else as seldom, to count what an engine does while nobody does anything: `tools/rest.py`.
+    let rests = folder.join("at-rest").exists();
+    if rests {
+        all.outside = vec![
+            Arc::new(GitHub { every: GitHub::here(&folder).every, ..PretendGh::source(&folder, ms(0)) }),
+            Arc::new(Pages::default()),
+        ];
+        (all.limits.tick, all.limits.mail) = (Limits::default().tick, Limits::default().mail);
+    }
     // How much room there is on the disk of whoever runs it is no question of a test.
     all.limits.room = if folder.join("tight").exists() { u64::MAX } else { 0 };
     // Nor are the names of what really runs there. Each takes the same part of the processors all the time.
@@ -780,22 +809,30 @@ pub fn fill(all: &mut Options, quick: bool) {
             page: ms(1_500),
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
+            place: ms(1_000),
             ..all.limits
         };
     }
+    // With a file `hasty` there the day that a check of a goal has at most is two seconds.
+    if folder.join("hasty").exists() {
+        all.limits.check_ends = ms(2_000);
+    }
     // A picture for others has no real name in it.
     all.name = std::env::var("NOVA_COMPUTER").unwrap_or_else(|_| all.name.clone());
-    wind(folder.join("clock"));
+    wind(folder.join("clock"), rests);
 }
 
-/// Its clock goes ahead by as many milliseconds as this file says, from the start on.
-fn wind(file: PathBuf) {
+/// Its clock goes ahead by as many milliseconds as this file says, from the start on. `once`: nobody writes it later.
+fn wind(file: PathBuf, once: bool) {
     let look = move || {
         if let Some(ahead) = std::fs::read_to_string(&file).ok().and_then(|ms| ms.trim().parse().ok()) {
             nova_store::AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
         }
     };
     look();
+    if once {
+        return;
+    }
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(10));
@@ -833,6 +870,13 @@ impl Log {
         if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(&self.0) {
             let _ = log.write_all(format!("{}\n", line.replace('\n', " / ")).as_bytes());
         }
+    }
+
+    /// A message without what it missed before it.
+    fn now(&self, text: String) -> String {
+        let Some((missed, now)) = text.split_once(FOR_NOW) else { return text };
+        self.note(&format!("missed {missed}"));
+        now.into()
     }
 
     fn given(&self, files: &[PathBuf]) {
@@ -945,6 +989,22 @@ fn goal_turn(text: &str) -> Option<usize> {
     }
 }
 
+/// One part after the other, each called done with a word of what came of it, and at the end nothing more. For the part
+/// `Run <command>` it asks whether it may.
+fn what_is_missing(text: &str) -> String {
+    let after = text.split_once(MISSING).map_or("", |it| it.1);
+    let names = after.trim_start().lines().map_while(|it| it.strip_prefix("- "));
+    let names: Vec<_> = names.map(|it| it.split(" (it called").next().unwrap_or(it)).collect();
+    let steps = |done: usize| {
+        let all = names.iter().enumerate().map(|(i, it)| format!("{}{it}", if i < done { "+" } else { "" }));
+        all.collect::<Vec<_>>().join(", ")
+    };
+    let asks = |it: &str| it.strip_prefix("Run ").map_or(String::new(), |it| format!("ask {it}\n"));
+    let part = |(i, it): (usize, &&str)| format!("{}say {it} is there\nplan {}\n", asks(it), steps(i + 1));
+    let parts = names.iter().enumerate().map(part);
+    format!("{}say Now there is all: {}", parts.collect::<String>(), names.join(", "))
+}
+
 /// What to play for a message: one from another agent is its words, what it waited for is only repeated.
 fn script(text: &str) -> String {
     let routine = text.contains(WANTS_ROUTINE);
@@ -996,7 +1056,7 @@ impl Talk {
                 match self.told.recv().await {
                     Some(Tell::Say { key, text, files, .. }) => {
                         self.log.given(&files);
-                        (key, text)
+                        (key, self.log.now(text))
                     }
                     Some(Tell::Shorten { key }) => (key, "shorten".into()),
                     Some(Tell::Name(text)) => match self.name(&text).await {
@@ -1029,6 +1089,8 @@ impl Talk {
                 text.starts_with(DONE) || text.starts_with("What you waited for") || text.starts_with("You asked: ");
             let mut text = if text.starts_with(CLASH) {
                 fs::read_to_string(self.log.0.with_file_name("settles")).unwrap_or("say I left it".into())
+            } else if let Some((_, more)) = text.split_once(GOES_ON) {
+                fs::read_to_string(self.log.0.with_file_name("goes-on")).unwrap_or_else(|_| what_is_missing(more))
             } else if let Some(turn) = goal_turn(&text) {
                 let all = fs::read_to_string(self.log.0.with_file_name("goal")).unwrap_or_default();
                 let parts: Vec<_> = all.split("\n---\n").collect();
@@ -1130,7 +1192,7 @@ impl Talk {
                     self.words(if can { words } else { "Could not do it. This is too much for me." }).await?
                 }
                 ">" | "called" | "offers" | "misses" | "between" | "no-receipt" => {}
-                "stream" => self.stream(count).await?,
+                "stream" => self.stream(rest).await?,
                 // A space at the end of a line would not come through.
                 "more" => {
                     let more = rest.replace("\\n", "\n").replace("\\s", " ");
@@ -1166,6 +1228,7 @@ impl Talk {
                 "run" | "ran" => self.call(rest, step == "run", times).await?,
                 "prints" => self.prints(rest).await?,
                 "behind" => self.behind(rest).await?,
+                "overtime" => self.overtime(rest).await?,
                 "serve" | "holds" => {
                     let env = self.tools.as_ref().map_or(vec![], |it| it.env.clone());
                     #[cfg(unix)]
@@ -1234,12 +1297,16 @@ impl Talk {
                     }
                 }
                 "plan" => {
-                    // Parts with names: `plan Look: A, B / Mend: C`. The first step is done.
+                    // Parts with names: `plan Look: A, B / Mend: C`. The first step is done, or those with a `+`: `plan +A, +B, C`.
+                    let marked = rest.contains('+');
                     let part = |(n, part): (usize, &str)| {
                         let (name, steps) = part.split_once(": ").unwrap_or(("", part));
-                        let state = |i| if n + i == 0 { StepState::Done } else { StepState::Todo };
+                        let is_done = |i, s: &str| if marked { s.starts_with('+') } else { n + i == 0 };
+                        let state = |i, s| if is_done(i, s) { StepState::Done } else { StepState::Todo };
                         let steps = steps.split(", ").enumerate();
-                        let steps = steps.map(|(i, s)| Step { text: s.into(), state: state(i) }).collect();
+                        let steps = steps
+                            .map(|(i, s)| Step { text: s.trim_start_matches('+').into(), state: state(i, s), at: None })
+                            .collect();
                         Phase { name: name.into(), steps }
                     };
                     let phases = rest.split(" / ").enumerate().map(part).collect();
@@ -1253,7 +1320,7 @@ impl Talk {
                     .await?
                 }
                 "reaches" => self.reaches(rest).await?,
-                "choose" | "free" => {
+                "choose" | "free" | "also" => {
                     let choice = |option: &str| {
                         let (label, note) = option.split_once(": ").unwrap_or((option, ""));
                         Choice { label: label.into(), note: note.into() }
@@ -1264,7 +1331,12 @@ impl Talk {
                         None => ("Which one?".into(), rest),
                     };
                     let options = rest.split(", ").map(choice).collect();
-                    self.ask(AskKind::Choice { options, many: false, free: step == "free" }, &asks).await?;
+                    let kind = AskKind::Choice { options, many: false, free: step != "choose" };
+                    if step == "also" {
+                        self.asks(kind, &asks).await?;
+                    } else {
+                        self.ask(kind, &asks).await?;
+                    }
                 }
                 "used" => {
                     let numbers: Vec<u32> = rest.split(' ').filter_map(|n| n.parse().ok()).collect();
@@ -1356,7 +1428,7 @@ impl Talk {
                     }
                     self.fill().await?;
                 }
-                "fail" => return Err(End::Ended(Why::Failed(rest.into()))),
+                "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
                 "limit" => {
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));
@@ -1435,19 +1507,60 @@ impl Talk {
         self.tell(Event::Words { part: format!("p{}", self.parts), more: words.into() }).await
     }
 
-    /// Real answers come in pieces of a few letters up to a line, 15 to 190 ms apart: the same ones every time.
-    async fn stream(&mut self, seconds: u64) -> Result<(), End> {
+    /// Real answers come in pieces of a few letters up to a line, 15 to 190 ms apart: the same ones every time. Others send
+    /// more at once and less often.
+    async fn stream(&mut self, how: &str) -> Result<(), End> {
+        let mut how = how.split(' ');
+        let seconds = how.next().and_then(|it| it.parse().ok()).unwrap_or(0);
+        let (sends, of) = (how.next().unwrap_or_default(), how.next().unwrap_or_default());
         let (end, mut chance) = (Instant::now() + Duration::from_secs(seconds), 7u32);
-        let mut rest = "";
+        let (mut begins, again) = match of {
+            "words" => ("", WORDS),
+            "list" => {
+                ("", "- the reader, which takes a piece as soon as it is there and never waits for a second one\n")
+            }
+            "code" => ("```rust\n", "    while let Ok(more) = down.try_recv() {\n        all.push(more);\n    }\n"),
+            "table" => (
+                "| Part | What it does | After |\n|---|---|---:|\n",
+                "| reader | takes a piece as soon as it is there | 0.3 ms |\n",
+            ),
+            _ => ("", ANSWER),
+        };
+        let (mut rest, mut n, mut stopped) = ("", 0, false);
         self.words("").await?;
         while Instant::now() < end {
             chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let next = (chance >> 16) as usize;
-            rest = if rest.is_empty() { ANSWER } else { rest };
-            let (more, after) = rest.split_at(rest.floor_char_boundary(4 + next % 44));
-            rest = after;
-            self.tell(Event::Words { part: format!("p{}", self.parts), more: more.into() }).await?;
-            self.rest(Some([15, 20, 30, 45, 60, 90, 120, 190][next / 64 % 8])).await?;
+            let (letters, ms) = match sends {
+                "large" => (40 + next % 81, 250 + next as u64 / 128 % 351),
+                "lines" => (70 + next % 50, 1000),
+                "letters" => (4, 15),
+                // Close together, and then nothing: so it often looks behind a line.
+                "fours" => (18 + next % 23, if n % 4 == 3 { 500 } else { 16 }),
+                "sixes" => (12 + next % 20, if n % 6 == 5 { 700 } else { 30 }),
+                // As it is usually, with one stop.
+                "once" if !stopped && Instant::now() + Duration::from_secs(seconds / 2) > end => {
+                    stopped = true;
+                    (20, 1000)
+                }
+                _ => (4 + next % 44, [15, 20, 30, 45, 60, 90, 120, 190][next / 64 % 8]),
+            };
+            let mut more = std::mem::take(&mut begins).to_owned();
+            let whole = more.len() + letters;
+            while more.len() < whole {
+                rest = if rest.is_empty() { again } else { rest };
+                let (some, after) = rest.split_at(rest.floor_char_boundary(whole - more.len()));
+                rest = after;
+                more += some;
+            }
+            SENT.lock().unwrap_or_else(|it| it.into_inner()).push((
+                std::time::Instant::now(),
+                more.chars().count(),
+                format!("{sends} {of}"),
+            ));
+            self.tell(Event::Words { part: format!("p{}", self.parts), more }).await?;
+            self.rest(Some(ms)).await?;
+            n += 1;
         }
         Ok(())
     }
@@ -1492,6 +1605,17 @@ impl Talk {
         let call =
             Call { tool: Tool::Run, target: command.into(), state: CallState::Running, out: more, ..Call::default() };
         self.tell(Event::Call { part: format!("ran-{at}"), call }).await
+    }
+
+    /// Its program ends one behind the turn by the clock, and says so to the session itself.
+    async fn overtime(&mut self, rest: &str) -> Result<(), End> {
+        let (minutes, command) = rest.split_once(' ').unwrap_or((rest, ""));
+        let Some(at) = self.goes_on.iter().position(|it| it.1.target == command) else { return Ok(()) };
+        let (part, call) = self.goes_on.remove(at);
+        let after = minutes.parse::<i64>().ok().map(|it| it * 60_000);
+        let result = nova_model::by_the_clock(after, "Claude Code");
+        self.tell(Event::Call { part, call: Call { state: CallState::CutOff, result, took: after, ..call } }).await?;
+        self.left().await
     }
 
     /// This command runs on behind the turn until somebody ends it.
@@ -1686,6 +1810,18 @@ impl Talk {
     }
 
     async fn ask(&mut self, kind: AskKind, text: &str) -> Result<(), End> {
+        let key = self.asks(kind, text).await?;
+        loop {
+            if let Some((to, answer)) = self.hear(None).await?
+                && to == key
+            {
+                return self.words(&format!("Heard {answer:?}")).await;
+            }
+        }
+    }
+
+    /// Says what it wants to know, and by which name the answer comes.
+    async fn asks(&mut self, kind: AskKind, text: &str) -> Result<String, End> {
         self.parts += 1;
         let key = format!("ask-{}", self.parts);
         self.tell(Event::Ask {
@@ -1698,13 +1834,7 @@ impl Talk {
             site: None,
         })
         .await?;
-        loop {
-            if let Some((to, answer)) = self.hear(None).await?
-                && to == key
-            {
-                return self.words(&format!("Heard {answer:?}")).await;
-            }
-        }
+        Ok(key)
     }
 
     /// Wants to open this address in the person's own browser, as a program does that has a tool for it.
@@ -1807,7 +1937,7 @@ impl Talk {
             }
             Tell::Say { key, text, files, .. } => {
                 self.log.given(&files);
-                self.waits.push((key, text));
+                self.waits.push((key, self.log.now(text)));
                 Ok(None)
             }
             Tell::Shorten { key } => {

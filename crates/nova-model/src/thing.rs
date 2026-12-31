@@ -111,6 +111,12 @@ pub struct Thing {
     pub role: String,
     #[serde(default, skip_serializing_if = "nothing")]
     pub steps: u32,
+    /// Such a helper works at the maker of its agent, and that program said so. On no computer that Nova knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    /// Whoever started it said that it only watches work somewhere else, and where. It never ran there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
@@ -185,6 +191,10 @@ pub struct Thing {
     /// `kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_it: Option<Pick>,
+    /// Where and as whom its turns really ran, the first one first. Its engine writes it when a turn begins, and only what is
+    /// another than before. An engine from before 0.0.11 does not say it, and then nobody knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ran: Vec<Ran>,
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
@@ -219,6 +229,18 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: after how long its computer puts away what nobody used. Nothing: as it came.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tidy: Option<Tidy>,
+    /// Nova put it away because nobody used it, and the person has not heard of that or said nothing to it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tidied: bool,
+    /// Nova put it away, and nobody pressed that. It says so for as long as it is settled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_itself: bool,
+    /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panels: Option<Sorted>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -242,6 +264,86 @@ pub struct Thing {
     /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+    /// It goes on with the work of another one, or another one with its. An older version passes over it.
+    #[serde(default, skip_serializing_if = "Relay::is_empty")]
+    pub relay: Relay,
+}
+
+/// How far a helper is with the parts of its work, and who goes on with whose.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    /// This one goes on with the work of that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<ThingId>,
+    /// That one goes on with the work of this one, which was stopped for it. Nothing more comes of this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<ThingId>,
+    /// So many parts are finished, with those from before it, of so many. 0 of 0: nobody kept a list.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub done: u32,
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub of: u32,
+    /// The part that it is at, or that comes next.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub next: String,
+}
+
+impl Relay {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// So many of them a row keeps.
+pub const RAN: usize = 6;
+
+/// The computer, the agent and the folder of its turns from this time on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    pub at: Ms,
+    /// The computer whose engine started the program.
+    pub host: Host,
+    /// What it was started with.
+    pub pick: Pick,
+    /// The model that answered, by its program's own name, once that has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Lies>,
+    /// What its program may do, as it was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::Rights>,
+    /// Its sign-in, as `account_key` writes it. Nothing while its agent has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// What the folder of a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lies {
+    /// That of its project, where others work too.
+    Project,
+    /// Nova made it for this session alone.
+    Copy,
+    /// The person has it beside their project.
+    Worktree,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Lies {
+    /// In the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Project => "in the folder of the project",
+            Self::Copy => "in its own copy",
+            Self::Worktree => "in a worktree",
+            Self::Unknown => "in",
+        }
+    }
 }
 
 /// Which browser an agent uses.
@@ -279,6 +381,63 @@ pub struct Face {
     pub at: Ms,
 }
 
+/// By what the panels of what is known stand in a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortedBy {
+    /// As the person put them.
+    Hand,
+    Newest,
+    Name,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Used,
+}
+
+/// In which order the person wants those panels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sorted {
+    #[serde(default)]
+    pub by: SortedBy,
+    /// The names of all that stood there when the person put one of them somewhere, also while another order holds. What is
+    /// about the person is the empty one. Empty: nobody ever did.
+    #[serde(default)]
+    pub hand: Vec<String>,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+/// What nobody used for so long goes by itself: sessions settle, and tabs close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tidy {
+    /// The sessions. 0: never.
+    pub hours: u32,
+    /// The tabs of a window. Nothing: it was chosen while there was one choice for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<u32>,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+impl Tidy {
+    /// All there is to choose from. Of sessions whoever chose for both keeps one of `TABS`.
+    pub const TABS: [u32; 6] = [0, 6, 12, 24, 72, 168];
+    pub const SESSIONS: [u32; 6] = [0, 24, 72, 168, 336, 720];
+    /// As it came.
+    pub const FIRST: Self = Self { hours: 0, tabs: Some(12), at: 0 };
+
+    pub fn tabs(&self) -> u32 {
+        self.tabs.unwrap_or(self.hours)
+    }
+
+    pub fn is_a_choice(&self) -> bool {
+        Self::TABS.contains(&self.tabs()) && (Self::SESSIONS.contains(&self.hours) || Self::TABS.contains(&self.hours))
+    }
+}
+
 /// So many letters the short name of a computer has at most.
 pub const NICK: usize = 10;
 
@@ -299,6 +458,35 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 impl Thing {
+    /// A turn begins like this. Of what was before the first one stays, whatever comes later.
+    pub fn runs(&mut self, it: Ran) {
+        let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());
+        let same = |last: &Ran| how(last) == how(&it);
+        if self.ran.last().is_some_and(same) {
+            return;
+        }
+        if self.ran.len() >= RAN {
+            self.ran.remove(1);
+        }
+        self.ran.push(it);
+    }
+
+    /// The program that is at it says which model answers.
+    pub fn runs_with(&mut self, model: &str, now: Ms) {
+        let Some(last) = self.ran.last_mut() else { return };
+        match &last.model {
+            None => last.model = Some(model.into()),
+            Some(said) if said != model => {
+                let next = Ran { at: now, model: Some(model.into()), ..last.clone() };
+                if self.ran.len() >= RAN {
+                    self.ran.remove(1);
+                }
+                self.ran.push(next);
+            }
+            Some(_) => {}
+        }
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {
@@ -322,6 +510,8 @@ impl Thing {
             without: false,
             role: String::new(),
             steps: 0,
+            cloud: false,
+            follows: None,
             behind: false,
             extra: false,
             wanted: false,
@@ -344,6 +534,7 @@ impl Thing {
             answers: None,
             account: None,
             at_it: None,
+            ran: vec![],
             spoke: None,
             background: None,
             commands: vec![],
@@ -355,6 +546,10 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            tidy: None,
+            tidied: false,
+            by_itself: false,
+            panels: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -362,6 +557,7 @@ impl Thing {
             before: vec![],
             only: None,
             waiting: Waiting::default(),
+            relay: Relay::default(),
         }
     }
 
@@ -399,6 +595,9 @@ impl Thing {
         if !self.inside {
             self.settled = settled;
         }
+        // Whoever presses knows of it.
+        self.tidied = false;
+        self.by_itself &= self.settled;
         // Only what has failed can be decided. Who still works may fail later, and nobody knows of that yet.
         self.without = settled && self.halted();
         if !self.settled {
@@ -421,6 +620,8 @@ impl Thing {
             Some(_) => self.settled_at.or(Some(now)),
             None => self.settled_at,
         };
+        self.tidied &= self.settled;
+        self.by_itself &= self.settled;
         // What it does now can fail anew, and one that is back is not left out any more.
         self.without &= !self.busy() && (self.inside || self.settled);
     }
@@ -435,7 +636,7 @@ impl Thing {
         // Of one that was put away before 0.0.10 nobody knows how it stood then.
         let decided =
             if self.inside { self.without } else { self.settled && (self.without || self.settled_at.is_none()) };
-        !decided && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
+        !decided && self.relay.to.is_none() && matches!(self.fares(Ms::MIN), Fares::Stopped { .. })
     }
 
     /// How one that helps stands in every list, count and sign: what is decided is no failure any more.
@@ -487,6 +688,11 @@ impl Thing {
     /// Something went wrong, and that is no limit, also when it stood at one before.
     pub fn fails(&mut self, line: String) {
         (self.mark, self.line, self.limit) = (Mark::Stopped, line, None);
+    }
+
+    /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
+    pub fn waits_for_plan(&self) -> bool {
+        self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
     }
 
     /// It works, or cannot go on without the person.
@@ -554,6 +760,11 @@ impl Copied {
     /// Something in it waits to be taken over or thrown away.
     pub fn waits(&self) -> bool {
         self.is == Copying::There && (self.changed > 0 || self.stuck.is_some() || !self.left.is_empty())
+    }
+
+    /// Its changes are on their way.
+    pub fn moves(&self) -> bool {
+        matches!(self.is, Copying::Goes(_) | Copying::Returns)
     }
 
     /// All of it is in the project, and one can still take it back.

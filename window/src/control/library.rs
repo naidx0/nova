@@ -43,7 +43,7 @@ fn types(nova: &mut Nova, text: &str) {
 
 fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
     ui!(retain doc, at => <div class="centre-new">{|doc: &mut Document, at|
-        Entry { id: "find-made", name: "Find", begins: &page.library.find, secret: false, types: Some(types), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)
+        Entry { id: "find-made", name: "Find", begins: &page.library.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(|_, _| ()), leave: None }.draw(doc, at)
     }</div>)
 }
 

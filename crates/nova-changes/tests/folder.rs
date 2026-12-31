@@ -212,14 +212,15 @@ mod unix {
         ("merge-file", Looks),
         ("merge-ours", Word),
         ("merge-tree", Looks),
-        ("mktree", Looks),
         ("push", Pressed),
         ("read-tree", Looks),
         ("rebase", Word),
-        ("remote", Looks),
         ("reset", Looks),
+        // This and show-index only read objects, in a repository of Nova's own that no folder has a setting in.
+        ("rev-list", Looks),
         ("rev-parse", Looks),
         ("revert", Word),
+        ("show-index", Looks),
         ("status", Looks),
         ("switch", Pressed),
         ("symbolic-ref", Looks),
@@ -380,6 +381,8 @@ mod unix {
         let nova = open("other");
         let book = nova.book(&w.root).unwrap();
         w.git(&["-c", "core.fsmonitor=", "config", "user.name", "Kim"]);
+        // Only git knows who that is then.
+        w.git(&["-c", "core.fsmonitor=", "config", "committer.name", "Kim"]);
         began();
         let run_of = nova_model::RunId::new();
         book.begins(w.thing, run_of).unwrap();
@@ -430,6 +433,14 @@ mod unix {
         new.ready("Ada Lovelace ada@example.com").unwrap();
         assert_eq!(began(), BTreeSet::new(), "helpers worked in copies");
 
+        // A month later nobody needs most of it any more. A large file is kept in a pack.
+        fs::write(plain.join("film.bin"), vec![7; 9_000_000]).unwrap();
+        new.look(w.thing, Span::Folder, "").unwrap();
+        fs::remove_file(plain.join("film.bin")).unwrap();
+        ages(&room.join("other"));
+        assert!(nova.sweeps(&|| true).unwrap() > 0);
+        assert_eq!(began(), BTreeSet::new(), "Nova cleared what it kept");
+
         // Now the person presses, and what is theirs to choose here counts again.
         look = book.look(w.thing, Span::Folder, "").unwrap();
         // The index has another part of it than the commit, so git's three versions are put together.
@@ -454,4 +465,22 @@ mod unix {
         let table: BTreeSet<&str> = of(Looks).union(&of(Pressed)).copied().collect();
         assert_eq!(asked, table, "left is what this folder was asked, right the table");
     }
+}
+
+/// Somebody looked at a folder under more than one name, and then it got its git.
+#[test]
+fn a_look_is_of_the_book_that_made_it_when_the_folder_got_its_git_later() {
+    let w = World::plain();
+    let shelf = shelf(&w.room.path().join("books"), None);
+    // Other names of the same folder. A book without git stands under each of them.
+    let mut name = w.root.clone();
+    for _ in 0..12 {
+        name = name.join("..").join(w.root.file_name().unwrap());
+        shelf.book(&name).unwrap();
+    }
+    w.git(&["init", "-q", "-b", "main"]);
+    w.write("a.txt", "one\n");
+    let book = shelf.book(&w.root).unwrap();
+    let look = book.look(w.thing, Span::Folder, "").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&shelf.with(&look.id).unwrap(), &book), "a commit would go to the old one");
 }

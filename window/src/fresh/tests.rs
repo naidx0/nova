@@ -206,7 +206,8 @@ fn what_a_new_tab_can_be_stands_in_the_middle_under_its_box() {
             );
             let gaps: Vec<_> = all.windows(2).map(|it| it[1][0] - it[0][0] - it[0][2]).collect();
             assert!(gaps.iter().all(|it| (it - gaps[0]).abs() < 0.1), "{gaps:?}");
-            let lists: Vec<_> = s.all(".lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
+            let lists: Vec<_> =
+                s.all(".now-on, .lasts").into_iter().map(|it| s.rect(it)).map(|it| [it[0], it[2]]).collect();
             assert_eq!(lists, [[under[0], under[2]]; 2], "the lists are as wide as the box");
             for it in gone {
                 let it = s.one(it);
@@ -234,19 +235,21 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
         s.until(words, |s| !s.all(".answer, .question").is_empty());
     }
     let asks = s.window.nova.here().unwrap();
-    let rows = |s: &Screen| s.each(".lasts .goes-first");
+    let rows = |s: &Screen| s.each(".others .goes-first");
     fresh(&mut s);
-    assert!(rows(&s).len() == 1, "what stands in a tab is there already: {:?}", rows(&s));
+    // Two of the three stand in a tab, and are there already.
+    s.until("only one", |s| rows(s).len() == 1);
     closes_all_but(&mut s, &[]);
     s.run(200.0);
     fresh(&mut s);
-    assert_eq!(s.each(".lasts h3"), ["Needs you", "Go on with"]);
+    assert_eq!((s.each(".now-on .goes-first").len(), s.each(".others h3")), (1, vec!["Go on with".to_owned()]));
     let names = rows(&s);
     assert_eq!(names.len(), 3, "{}", s.text());
-    let ends: Vec<_> = s.all(".lasts .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
-    let row = s.rect(s.all(".lasts .goes")[0]);
-    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other");
-    let two = s.each(".lasts .goes").iter().position(|it| it.contains("Two")).expect("the talk about two");
+    let ends: Vec<_> = s.all(".others .goes-when").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+    let row = s.rect(s.all(".others .goes")[0]);
+    let all: Vec<_> = s.all(".others .goes").into_iter().map(|it| s.rect(it)).collect();
+    assert_eq!(ends, [row[0] + row[2] - 12.0; 3], "when it was stands at the right, one under the other: {all:?}");
+    let two = s.each(".others .goes").iter().position(|it| it.contains("Two")).expect("the talk about two");
     // Down goes into them, and up out of the first one back into the box.
     let has = |s: &Screen| s.window.ui.focused().map(|it| s.window.ui.text_content(it)).unwrap_or_default();
     s.key(Key::Down, PLAIN);
@@ -265,7 +268,7 @@ fn a_new_tab_has_what_one_could_go_on_with_and_the_keys_walk_through_it() {
     assert!(s.says(".answer").contains("Two"), "{}", s.text());
     let tabs = s.window.nova.desk.tabs().len();
     fresh(&mut s);
-    s.window.ui.focus(s.all(".lasts .goes")[0]);
+    s.window.ui.focus(s.all(".now-on .goes")[0]);
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(
@@ -907,6 +910,31 @@ fn ends(s: &mut Screen, what: &str) -> [f32; 2] {
     [all.first().unwrap()[0], all.last().map(|it| it[0] + it[2]).unwrap()]
 }
 
+/// What runs stands still under the pointer. Whoever goes elsewhere by key with the pointer on it, and comes back with it
+/// somewhere else, sees what runs now.
+#[test]
+fn what_ended_is_not_kept_for_a_pointer_that_is_gone() {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    runs(&mut s, talk, &FIVE);
+    s.press(".side-turns");
+    s.run(300.0);
+    s.over(s.all(".run .goes")[3]);
+    s.run(100.0);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("the Inbox", |s| s.all(".run").is_empty());
+    s.over_nothing();
+    let left = nova_model::Down::Jobs(s.window.nova.desk.jobs_of(talk).into_iter().skip(1).cloned().collect());
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, left));
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.until("what runs", |s| !s.all(".run").is_empty());
+    s.over_nothing();
+    s.run(300.0);
+    assert_eq!(s.each(".run .goes-first").len(), 4, "{:?}", s.each(".run"));
+}
+
 /// A talk that changed three files, and a new tab beside it for one who knows some sites.
 pub fn beside_a_talk() -> Screen {
     let mut s = Screen::new();
@@ -977,6 +1005,17 @@ fn beside_a_talk_the_row_stands_in_the_middle_and_the_list_begins_with_the_words
         s.run(100.0);
     }
     assert_eq!(s.says(".kinds-last"), "Changed last");
+}
+
+/// In a narrow window the way back to the session stands before the tabs of a pane. Its name was cut at the edge of the first.
+#[test]
+fn the_name_of_the_way_back_fades_before_the_first_tab() {
+    let mut s = beside_a_talk();
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.run(500.0);
+    let (name, tab) = (s.one(".other .fades"), s.all(".tools .tool")[0]);
+    let ([x, _, wide, _], [tab, ..]) = (s.rect(name), s.rect(tab));
+    assert!(wide > 40.0 && x + wide + 3.0 <= tab, "it ends at {}, and the tab begins at {tab}", x + wide);
 }
 
 #[test]

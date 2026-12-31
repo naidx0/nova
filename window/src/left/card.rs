@@ -1,14 +1,16 @@
 //! Beside the session that the pointer rests on: all that its line leaves out.
 
-use nova_desk::{Lines, words};
+use nova_desk::{Lines, Sign, words};
 use nova_model::{Kind, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::Mine;
+use crate::clock;
 use crate::marks;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::soon;
+use crate::signs;
 use crate::start::Icon;
 
 /// The pointer lies still for so many seconds before it comes: one that goes through the list brings none.
@@ -89,7 +91,13 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                     {|doc: &mut Document, at| {
                         let waits = nova.desk.waits_for(it.id);
                         let does = waits.map_or(&*it.line, |it| it.text);
-                        let does = if does.is_empty() { words::sign(it.sign) } else { does };
+                        let gone = it.absent.as_ref().filter(|it| !it.engine);
+                        // Its last line says that whole.
+                        let does = if gone.is_some() && does == words::AWAY { "" } else { does };
+                        // It says how it stands before what is in it, as the row does: "not just an icon".
+                        let stands = if matches!(it.sign, Sign::Works(_)) { "" } else { it.stands(it.sign) };
+                        let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
+                        let does = if stands.is_empty() && does.is_empty() { words::sign(it.sign) } else { does };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
                             _ => String::new(),
@@ -104,15 +112,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
                         let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
                         let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
+                        let on = if gone.is_some() { "" } else { on };
+                        let facts = facts.map(|(sign, says)| if says == it.on { (sign, on) } else { (sign, says) });
                         ui!(retain doc, at =>
                             <div>
                                 <p class="about-name">{it.name}</p>
                                 if let Some(asked) = asked { <p class="about-asked">{asked}</p> }
-                                if !does.is_empty() { <p class="about-does">{does}</p> }
+                                if !stands.is_empty() { <p class="about-stands">{stands}</p> }
+                                if !does.is_empty() && does != stands { <p class="about-does">{does}</p> }
                                 <div class="about-facts">
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
+                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
                                 </div>
                             </div>
                         )

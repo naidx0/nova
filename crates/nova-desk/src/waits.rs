@@ -3,6 +3,7 @@
 
 use nova_model::{
     Act, Body, DoWaiting, Item, ItemId, Ms, Pick, Sent, ThingId,
+    parts::Back,
     rooms::{Chosen, moves},
     waiting::{Held, SILENT, Words},
 };
@@ -112,9 +113,7 @@ impl Desk {
                 Some(words::WERE_CHANGING.into())
             }
             _ if let Some(call) = after => names(words::reads_after(&words::short(&call.tool, &call.target))),
-            _ if there && !can.take_back && !can.leaves_out => Some(words::TOO_LATE.into()),
-            _ if there && can.unseen => Some(words::SENT.into()),
-            _ if there => Some(words::NOT_READ_YET.into()),
+            _ if there => Some(words::SENT.into()),
             _ if sending || edit.is_some() => None,
             _ if let Some(next) = said.pick.as_ref().and_then(|it| self.answers_next(thing, it)) => Some(next),
             // Of those behind it that says nothing new.
@@ -123,8 +122,9 @@ impl Desk {
             }
             _ => None,
         };
-        // Said here with new words, and its computer has not answered yet.
-        let kept = self.kept_here(thing, id);
+        // Said here with new words, and its computer has not answered yet, or its agent has the old ones.
+        let agreed = held.filter(|it| it.item == id && !it.read).and_then(Held::agreed);
+        let kept = self.kept_here(thing, id).or(agreed);
         Some(Waits {
             item: id,
             text: kept.map_or(&said.text, |it| &it.text),
@@ -281,7 +281,9 @@ impl Desk {
     /// From the box to the last of them, and from each to the one before or behind it. False: there is none.
     pub fn edit_next(&mut self, thing: ThingId, down: bool) -> bool {
         let now = self.edits.get(&thing).map(|it| it.item);
-        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(|it| it.changes).map(|it| it.item).collect();
+        // What was given to a card is changed in the card.
+        let writes = |it: &Waits| it.changes && Back::read(it.text).is_none();
+        let all: Vec<_> = self.said_waiting(thing).into_iter().filter(writes).map(|it| it.item).collect();
         let at = now.and_then(|now| all.iter().position(|it| *it == now)).unwrap_or(all.len());
         let to = if down { Some(at + 1) } else { at.checked_sub(1) };
         to.and_then(|at| all.get(at)).is_some_and(|it| self.edit(thing, *it))
@@ -570,7 +572,8 @@ impl Desk {
         let all = self.said_waiting(thing);
         let at = all.iter().position(|it| it.item == item)?;
         let (one, before) = (&all[at], &all[at.checked_sub(1)?]);
-        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none();
+        // With other words in it a card does not know what was given to it any more.
+        let free = |it: &Waits| !it.there && it.changes && it.now && it.edit.is_none() && Back::read(it.text).is_none();
         (free(one) && free(before) && one.pick == before.pick).then_some(before.item)
     }
 

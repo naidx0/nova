@@ -913,11 +913,17 @@ fn the_row_of_a_service_says_what_it_brought_and_when_nothing_loads() {
 /// The hour is one of the wall, and what is days away is not called tomorrow.
 #[test]
 fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
-    use nova_desk::words::opens;
+    use nova_desk::words::{opens, plan_opens};
     const HOUR: i64 = 3_600_000;
     // It is 20:00 there, two hours ahead.
     let (now, ahead) = (18 * HOUR, 2 * HOUR);
-    let says = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR].map(|until| opens(until, now, ahead));
+    let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
+    // It was to be open by now, or is in less than a minute.
+    let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
+    assert_eq!(soon, ["Plan opens soon", "Plan opens soon", "Plan opens soon", "Plan opens at 20:01"]);
+    let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
+    assert_eq!(was.as_deref(), Some("The plan's limit was reached."), "nobody knows more than that");
+    let says = all.map(|until| opens(until, now, ahead));
     assert_eq!(
         says,
         [
@@ -927,6 +933,9 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
             "It opens again in 4 days."
         ]
     );
+    // Over a message that waits for it.
+    let says = all.map(|until| plan_opens(until, now, ahead));
+    assert_eq!(says, ["Plan opens soon", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]);
 }
 
 /// Every setting there is, so that a new one is tried here by itself: an agent sets it, and the person takes it back.
@@ -1140,6 +1149,99 @@ fn the_line_at_the_bottom_stands_in_the_order_that_was_given_to_it() {
     assert_eq!(says(&w), [Fact::Disk, Fact::Processor, Fact::Memory]);
     w.app.desk.put_in_foot(Fact::Disk, 99);
     assert_eq!(w.app.desk.foot().last().unwrap().0, Fact::Disk, "behind the last one there is none");
+}
+
+/// OMP on the computer where the person sits, with the models of the plans that it is signed in to.
+fn omp(models: &[&str]) -> AgentInfo {
+    let model = |id: &&str| ModelInfo { id: (*id).into(), label: (*id).into(), efforts: vec![], usual: None, is: None };
+    AgentInfo {
+        name: "omp".into(),
+        label: "OMP".into(),
+        models: models.iter().map(model).collect(),
+        ..info(!models.is_empty())
+    }
+}
+
+/// Signed out it asked for a key although it takes every plan, and signed in it did not say which ones it uses.
+#[test]
+fn omp_says_which_plans_it_uses_and_the_list_offers_only_what_it_needs() {
+    use nova_desk::connected::{Connected, Does, Row as ConnRow};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut row = |models: &[&str]| {
+        w.all[0].agents = vec![omp(models)];
+        w.app.die();
+        w.rest();
+        let it = Connected::default().stands(&w.app.desk, ConnRow::Agent(0));
+        let t = w.app.desk.new_tab(Strip::Agent);
+        w.app.desk.choose_model(t);
+        let c = w.app.desk.choosing().unwrap();
+        let does = c.providers.iter().chain(&c.others).find(|it| it.agent == "omp").and_then(|it| it.does.clone());
+        let wrong = w.app.desk.wrong(t).map(|it| (it.says, it.press));
+        (it.about, it.bad, does, wrong)
+    };
+    let more = |words| Some((words, Does::Uses(0)));
+    let nothing = "has nothing to use yet";
+    let wrong = Some((format!("OMP {nothing}"), "Choose"));
+    assert_eq!(row(&[]), (nothing.into(), true, more("Choose"), wrong));
+    for (models, says) in [
+        (&["openai-codex/gpt-6.2-sol"][..], "uses ChatGPT"),
+        (&["anthropic/a", "openai-codex/a", "anthropic/b"], "uses Claude and ChatGPT"),
+        (&["anthropic/a", "openrouter/x/y", "xai-oauth/a", "github-copilot/a"], "uses Claude, OpenRouter and 2 more"),
+        // One that runs on this computer.
+        (&["ollama/qwen"], "uses Ollama"),
+    ] {
+        assert_eq!(row(models), (says.into(), false, None, None));
+    }
+}
+
+/// Whoever had Claude Code already saw nothing of OMP on the first page. One can have another plan there, whatever answers.
+#[test]
+fn whoever_begins_can_have_another_plan_whatever_answers() {
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut more = |of: AgentInfo| {
+        w.all[0].agents = vec![of];
+        w.app.die();
+        w.rest();
+        let t = w.app.desk.new_tab(Strip::Agent);
+        w.app.desk.takes_more(t)
+    };
+    let one = |name: &str, signed_in| AgentInfo { name: name.into(), label: name.into(), ..info(signed_in) };
+    assert_eq!(more(one("claude", true)).as_deref(), Some("claude"));
+    assert_eq!(more(omp(&["openai-codex/gpt-6.2-sol"])).as_deref(), Some("omp"));
+    assert_eq!(more(one("claude", false)), None, "its sign-in comes first");
+    assert_eq!(more(one("mine", true)), None, "Nova knows no plan of it");
+}
+
+/// `omp login` alone shows 108 rows in a terminal. What one chose before it was here is kept, and its installer comes first.
+#[test]
+fn what_omp_is_to_use_can_be_said_before_it_is_here() {
+    use nova_desk::known::{ELSE, USES};
+    let mut w = World::new();
+    w.app = App::here(1, 1);
+    let mut next = |of: AgentInfo| {
+        w.all[0].agents = vec![of];
+        w.app.die();
+        w.rest();
+        let t = w.app.desk.new_tab(Strip::Agent);
+        let it = w.app.desk.could(t).unwrap().into_iter().find(|it| it.agent == "omp").unwrap();
+        assert!(it.asks_what());
+        it
+    };
+    let grok = USES.iter().find(|it| it.id == "xai-oauth").unwrap();
+    let comes = next(AgentInfo { version: None, signed_in: None, ..omp(&[]) }).with(grok);
+    assert!(!comes.here && !comes.talks && !comes.asks_what() && comes.command.contains("https://omp.sh/"));
+    let here = next(omp(&[]));
+    for (uses, to, command, talks) in [
+        (&USES[0], "ChatGPT", "omp login openai-codex", false),
+        // It shows a code there.
+        (grok, "SuperGrok", "omp login xai-oauth", true),
+        (&ELSE, "OMP", "omp login", true),
+    ] {
+        let it = here.clone().with(uses);
+        assert_eq!((&*it.to(), &*it.command, it.talks, it.asks_what()), (to, command, talks, false));
+    }
 }
 
 /// "Connect again" with the same wrong key, or without the program that starts it, gave the same answer for ever.
@@ -1576,6 +1678,38 @@ fn a_check_and_the_list_say_the_same_version_whichever_came_last() {
         w.rest();
     }
     assert_eq!((lists(&w) - had, version(&w)), (1, "2.1.300".into()));
+}
+
+/// Somebody is signed in before and after. Only whose models it has tells that there is one more plan, and the list of all is
+/// asked for once because of that. An engine from before does not say whose, so every look at it asked for the list.
+#[test]
+fn one_more_plan_of_omp_brings_its_models_with_the_next_look() {
+    let model = |id: &&str| ModelInfo { id: (*id).into(), label: (*id).into(), efforts: vec![], usual: None, is: None };
+    let (gpt, both) = (["openai-codex/gpt-6.2-sol"], ["openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6"]);
+    let part = agent("omp");
+    let mut w = World::new();
+    let lists = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
+    let mut had = None;
+    for (ids, says, asks) in [
+        (&gpt[..], "says that you are signed in", 0),
+        (&gpt, "works with ChatGPT", 0),
+        (&both, "works with ChatGPT, Claude", 1),
+    ] {
+        w.all[0].agents = vec![AgentInfo { name: "omp".into(), models: ids.iter().map(model).collect(), ..info(true) }];
+        if had.is_none() {
+            w.app.desk.look_again();
+            w.rest();
+        }
+        let had = *had.get_or_insert_with(|| lists(&w));
+        let words = format!("Its program answers, and {says}.");
+        let looks = Health { words, version: "1.0.0".into(), ..stands(part.clone(), Is::Good).unwrap() };
+        w.all[0].parts.insert(part.clone(), Ok(looks));
+        for _ in 0..3 {
+            w.app.desk.check(0, part.clone());
+            w.rest();
+        }
+        assert_eq!((lists(&w) - had, w.app.desk.agents_at(0).unwrap()[0].models.len()), (asks, ids.len()));
+    }
 }
 
 /// What Nova does by itself and what breaks again and again is one line at its computer.

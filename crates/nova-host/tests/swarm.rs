@@ -59,8 +59,12 @@ impl Boss {
     }
 
     async fn starts(&self, w: &mut Window, name: &str, agent: &str) -> ThingId {
+        self.starts_with(w, start(name, agent)).await
+    }
+
+    async fn starts_with(&self, w: &mut Window, want: Want) -> ThingId {
         let known: Vec<_> = w.things.keys().copied().collect();
-        let said = self.uses(w, start(name, agent)).await;
+        let said = self.uses(w, want).await;
         assert!(said.starts_with("Started"), "{said}");
         let new = |w: &Window| {
             w.things.values().find(|it| it.from == Some(self.thing) && !known.contains(&it.id)).map(|it| it.id)
@@ -88,6 +92,7 @@ fn start(name: &str, agent: &str) -> Want {
         alone: false,
         copy: false,
         part: Some("All of it".into()),
+        follows: None,
         computer: None,
         bring: false,
     }
@@ -844,7 +849,8 @@ async fn an_order_that_may_have_been_heard_is_not_given_a_second_time() {
     assert_eq!((orders(&w, one), programs.none()), (vec![Sent::Unsure], true));
 }
 
-/// It was never handed over, so it is the same message that goes once more, not another one with the same words.
+/// It was never handed over, so it is the same message that goes once more, not another one with the same words. That one is
+/// not a command either, and still says whose task it is.
 #[tokio::test]
 async fn an_order_that_reached_nobody_goes_once_more_as_the_same_message() {
     let folder = tempfile::tempdir().unwrap();
@@ -854,44 +860,22 @@ async fn an_order_that_reached_nobody_goes_once_more_as_the_same_message() {
     let mut w = Window::open(folder.path());
     let mut boss = Boss::new(&mut w, &mut programs).await;
     a.slow.store(60_000, SeqCst);
-    let one = boss.starts(&mut w, "one", "a").await;
+    let mut want = start("one", "a");
+    let Want::Start { words, .. } = &mut want else { panic!() };
+    *words = "/share it".into();
+    let one = boss.starts_with(&mut w, want).await;
     w.wait(300).await;
     a.slow.store(0, SeqCst);
     let mut p = programs.next().await;
-    let (_, key) = does(&mut p).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
     p.words("w", "All of it.").await;
     p.end(key, Why::Done).await;
     rests(&mut w, &boss).await;
     let text = hears(&mut boss).await;
     assert!(text.contains("\"One\" is done, at the second try. It says:\n\nAll of it."), "{text}");
     assert_eq!((orders(&w, one), programs.none()), (vec![Sent::Taken], true));
-}
-
-/// What goes once more is not a command either, and still says whose task it is.
-#[tokio::test]
-async fn an_order_that_goes_once_more_is_never_a_command() {
-    let folder = tempfile::tempdir().unwrap();
-    let (a, mut programs) = Puppet::new("a", NONE);
-    let limits = Limits { start: Duration::from_millis(700), ..limits(|_, _| Some(9)) };
-    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
-    let mut w = Window::open(folder.path());
-    let boss = Boss::new(&mut w, &mut programs).await;
-    a.slow.store(60_000, SeqCst);
-    let Want::Start { name, agent, model, effort, project, folder, alone, copy, part, .. } = start("one", "a") else {
-        panic!()
-    };
-    let words = "/share it".into();
-    let (computer, bring) = (None, false);
-    boss.uses(
-        &mut w,
-        Want::Start { words, name, agent, model, effort, project, folder, alone, copy, part, computer, bring },
-    )
-    .await;
-    w.wait(300).await;
-    a.slow.store(0, SeqCst);
-    let mut p = programs.next().await;
-    let Tell::Say { text, .. } = p.hear().await else { panic!("not a message") };
-    assert!(text.starts_with("The agent that started you gives you this.") && text.contains("/share it"), "{text}");
 }
 
 mod helper_follow {
@@ -3534,4 +3518,63 @@ async fn the_command_of_the_agent_before_keeps_nobody_waiting() {
     p.tell(Event::Left(0, vec![])).await;
     let last = heard_within(&mut boss, 6_000).await;
     assert!(last.is_some_and(|it| it.contains("is done.")), "nobody says that it waits for nothing any more");
+}
+
+/// A helper within its own program goes on behind the turn, as with Claude Code. What comes of it is a last answer, too.
+#[tokio::test]
+async fn one_whose_own_helper_goes_on_gives_its_last_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    let look = Call { tool: Tool::Agent, ..job("Look at the tests") };
+    for behind in [false, true] {
+        p.tell(Event::Call { part: "look".into(), call: Call { behind, ..look.clone() } }).await;
+    }
+    p.tell(Event::Left(1, vec!["Look at the tests".into()])).await;
+    p.tell(Event::Serves(false)).await;
+    p.words("one", "I have somebody look").await;
+    p.end(key, Why::Done).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: Look at the tests"), "{first}");
+    w.until("its row says that it waits", |w| w.thing(one).fares(0) == Fares::Waits).await;
+    rests(&mut w, &boss).await;
+    p.tell(Event::Call { part: "look".into(), call: Call { state: CallState::Done, ..look } }).await;
+    p.tell(Event::Left(0, vec![])).await;
+    p.tell(Event::Began(None)).await;
+    p.words("two", "Three tests are red").await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    let last = hears(&mut boss).await;
+    assert!(last.contains("is done") && last.contains("Three tests are red"), "{last}");
+}
+
+/// Its program ends while the helper within it goes on. Whoever was told that it waits hears that this is over.
+#[tokio::test]
+async fn one_whose_own_helper_is_cut_off_keeps_nobody_waiting() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let mut boss = Boss::new(&mut w, &mut programs).await;
+    let one = boss.starts(&mut w, "Builder", "a").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    rests(&mut w, &boss).await;
+    let look = Call { tool: Tool::Agent, ..job("Look at the tests") };
+    p.tell(Event::Call { part: "look".into(), call: look }).await;
+    p.tell(Event::Left(1, vec!["Look at the tests".into()])).await;
+    p.end(key, Why::Done).await;
+    let first = hears(&mut boss).await;
+    assert!(first.contains("still waits for: Look at the tests"), "{first}");
+    rests(&mut w, &boss).await;
+    drop(p);
+    let last = hears(&mut boss).await;
+    assert!(last.contains("cut off") && !last.contains("Exit status"), "{last}");
+    w.until("it waits for nothing", |w| w.thing(one).commands.is_empty()).await;
+    assert!(!w.notes(one).iter().any(|it| it.contains("Exit status")), "{:?}", w.notes(one));
 }

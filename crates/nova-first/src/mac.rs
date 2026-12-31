@@ -37,6 +37,10 @@ pub fn saves_power() -> bool {
     NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
+pub fn remote() -> bool {
+    false
+}
+
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     /// Seconds until the battery is empty, or `UNLIMITED`.
@@ -118,6 +122,12 @@ impl Drop for Work {
         // SAFETY: it is what `beginActivityWithOptions_reason` gave, and it ends once.
         unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
     }
+}
+
+/// This clock stands still while the computer sleeps, on a Mac as on Linux.
+pub fn awake_for() -> std::time::Duration {
+    static FROM: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    FROM.elapsed()
 }
 
 #[cfg(test)]

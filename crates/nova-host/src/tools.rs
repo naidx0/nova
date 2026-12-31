@@ -18,10 +18,10 @@ use crate::{
 use nova_agents::Tools;
 use nova_model::{
     Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
-    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, How, Item, ItemId, Kind, Made, Mark, Memory,
-    ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Rights, Routine, RoutineId, Row,
-    Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants, Way, What, Who,
-    Why, Work, Workspace, WorkspaceId, does,
+    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, HostId, How, Item, ItemId, Kind, Lies, Made,
+    Mark, Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
+    RoutineId, Row, Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants,
+    Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
     given_name, place_of,
     plugs::{self, sets},
@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod relay;
 mod repo;
 
 /// Ten rounds there and back without a person.
@@ -267,7 +268,7 @@ pub struct Hands(Mutex<HashMap<Uuid, Asked>>);
 type Asked = (u64, Option<ThingId>, oneshot::Sender<PageAnswer>);
 
 impl Hands {
-    fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Asked>> {
+    pub fn all(&self) -> MutexGuard<'_, HashMap<Uuid, Asked>> {
         crate::lock(&self.0)
     }
 
@@ -363,6 +364,41 @@ pub fn works_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
         return Ok(copy.folder.clone().into());
     }
     project_in(host, w, thing)
+}
+
+/// What the folder is in which it works.
+pub fn lies(w: &Write, thing: &Thing) -> Result<Lies> {
+    Ok(match () {
+        () if thing.copy.is_some() => Lies::Copy,
+        () if w.kept::<String>(WORKTREE, thing.id.0)?.is_some() => Lies::Worktree,
+        () => Lies::Project,
+    })
+}
+
+/// The name of what a helper only watches, in one line.
+fn watches(follows: Option<String>) -> Option<String> {
+    given(follows).map(|it| words::clip(&it.split_whitespace().collect::<Vec<_>>().join(" "), 40))
+}
+
+/// How it ran, for an agent that checks it: a line for each time that something of it was another one. The engine wrote it down.
+fn how_it_ran(thing: &Thing, here: HostId, paired: &HashSet<HostId>) -> Vec<String> {
+    let line = |it: &Ran| {
+        let model = it.model.as_ref().filter(|it| !it.is_empty()).or(it.pick.model.as_ref()).cloned();
+        let pick = picks::called(&Pick { model, ..it.pick.clone() });
+        let mut line = format!("{}: {pick} on {} ({})", ago(it.at), plain(&it.host.name), it.host.system);
+        if it.host.id != here && !paired.contains(&it.host.id) {
+            line += ", not paired any more";
+        }
+        if !it.folder.is_empty() {
+            line += &format!(", {} {}", it.lies.unwrap_or(Lies::Unknown).says(), plain(&it.folder));
+        }
+        line + &it.rights.map(|it| format!(", {}", it.says())).unwrap_or_default()
+    };
+    match thing.ran.is_empty() {
+        true if thing.busy() => vec![],
+        true => vec!["Not known".into()],
+        false => thing.ran.iter().map(line).collect(),
+    }
 }
 
 pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
@@ -781,6 +817,12 @@ impl Host {
         {
             it.want = want;
         }
+        // Nobody knows later on whose numbers these are.
+        match &mut it.want {
+            Want::Remember { words, .. } => crate::sources::bare(words),
+            Want::Plan { came: Some(came), .. } => crate::sources::bare(came),
+            _ => {}
+        }
         let (tried, proof, since) = (tried(&it.want), it.proof.clone(), now());
         let speaks = matches!(it.want, Want::TellPerson { .. });
         let (room, alone, reads, started) = self
@@ -895,7 +937,10 @@ impl Host {
             Want::Routine { .. } => self.routine(thing, it.id, it.want).map(only),
             Want::Settings { what, to } => self.settings((thing, &proof, it.id), [what, to]).await.map(only),
             Want::Errand { .. } => self.errand(thing, it.id, it.want).map(only),
-            Want::Find { words } => self.find(thing, words).await.map(only),
+            Want::Find { words } => self.find(thing, words).await.map(only).map(|mut it| {
+                crate::sources::bare(&mut it.0);
+                it
+            }),
             Want::FindTool { words } => self.find_tool(thing, &words).await.map(only),
             Want::UseTool { tool, arguments } => {
                 match self.use_tool(thing, &proof, it.id, &tool, arguments.into()).await {
@@ -956,7 +1001,9 @@ impl Host {
             Want::Open { what, read, asked, .. } => {
                 self.leads((thing, &proof, it.id), what, [read, asked, reads]).await.map(only)
             }
-            Want::Show { .. } => self.write(Keep::Disk, |w| show(w, thing, ItemId(it.id), it.want)).map(only),
+            Want::Show { .. } | Want::Part { .. } => {
+                self.write(Keep::Disk, |w| show(w, thing, ItemId(it.id), it.want)).map(only)
+            }
             Want::TellPerson { words } => {
                 self.write(Keep::Disk, |w| tell_person(w, thing, ItemId(it.id), &words)).map(only)
             }
@@ -1044,7 +1091,7 @@ impl Host {
             })?;
             return Ok(said);
         }
-        let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
+        let (me, memories, by_itself, at, how, paired) = self.write(Keep::Soon, |w| {
             let me = self.me(w, thing)?;
             let (what, name) =
                 if words.is_empty() { (What::Looked, "what is going on") } else { (What::Found, &*words) };
@@ -1058,7 +1105,7 @@ impl Host {
                 false => vec![],
             };
             let how = can::how(&words, &self.who(w, thing)?);
-            Ok((me, memories, by_itself, at, how))
+            Ok((me, memories, by_itself, at, how, afar::paired(w)?))
         })?;
         let host = self.clone();
         let all: Vec<String> = words.split(' ').map(str::to_lowercase).collect();
@@ -1122,7 +1169,7 @@ impl Host {
                     line += &format!(" | from {}", short(from.0));
                     line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
-                line += &afar::stands_on(thing);
+                line += &afar::stands_on(thing, host.me.id, &paired);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }
@@ -1211,6 +1258,10 @@ impl Host {
                 t.is_thread() && t.id != me.thing.id && all.iter().all(|word| name.contains(word.as_str()))
             };
             if let [one] = &near.iter().filter(is_it).collect::<Vec<_>>()[..] {
+                // Of a helper one wants to check it. A folder of the person is nothing for a room, and a program sees only its own.
+                if one.from.is_some() && !me.room {
+                    part(&format!("How {} ran", title(one)), how_it_ran(one, host.me.id, &paired), "");
+                }
                 let items = host.write(Keep::Soon, |w| w.newest(one.id, 0, 40))?;
                 let last = items
                     .into_iter()
@@ -1396,6 +1447,7 @@ impl Host {
                         look.await?
                     };
                     let words = data(&format!("page {}", title(&other)), &seen.text);
+                    self.read_there(thing, &seen.read);
                     Ok(self.passes.guided(proof, words, GUIDE))
                 }
                 Kind::Terminal { .. } => {
@@ -1424,7 +1476,9 @@ impl Host {
                             all.into_iter().collect()
                         }
                     };
-                    Ok(talk(&other, items, last, news))
+                    let talk = talk(&other, items, last, news);
+                    Ok(self
+                        .write(Keep::Soon, |w| Ok(crate::sources::carried(w, other.id, thing, &talk)?.into_owned()))?)
                 }
             },
             Is::Made(it, me, learned, text) => {
@@ -1446,7 +1500,12 @@ impl Host {
                         ));
                     }
                     Made::Shown { title, .. } => match text {
-                        Some(text) => data(&plain(title), &text),
+                        Some(text) => {
+                            let text = self.write(Keep::Soon, |w| {
+                                Ok(crate::sources::carried(w, it.thing, thing, &text)?.into_owned())
+                            })?;
+                            data(&plain(title), &text)
+                        }
                         None => return refuse(NoCode::Missing, "Its session is gone."),
                     },
                     Made::File(url) => {
@@ -1547,6 +1606,7 @@ impl Host {
             return refuse(NoCode::Failed, "Nova was started again meanwhile. Read the page to see how far this got.");
         }
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
+        self.read_there(thing, &done.read);
         Ok(ran(&format!("page {}", title(&page)), done))
     }
 
@@ -2305,6 +2365,9 @@ impl Host {
         if !self.wanted(w, who)? {
             return refuse(NoCode::Failed, "Your turn has ended.");
         }
+        if relay::is_over(w, who.thing)?.is_some() {
+            return refuse(NoCode::Failed, "You were stopped, and another one goes on with your work.");
+        }
         self.me(w, who.thing)
     }
 
@@ -2582,6 +2645,7 @@ impl Host {
             alone,
             copy,
             part,
+            follows,
             computer: _,
             bring: _,
         } = want
@@ -2638,24 +2702,14 @@ impl Host {
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
                 part: given(part).map(|it| words::clip(&it, 60)),
+                follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
                 ..Thing::new(new, workspace, Kind::Thread { pick: Some(pick) }, name, w.now)
             };
             // Two never write into one folder. Where nobody can have a copy it stays with whoever starts them.
-            let beside = |it: &Thing| {
-                it.busy() && it.is_thread() && !it.inside && it.on.is_none() && it.workspace == workspace && it.copy.is_none()
-            };
-            if !alone && !copy && folder.is_none() {
-                for it in w.started_by(me.thing.id)?.iter().filter(|it| beside(it)) {
-                    let here = match w.kept::<String>(WORKTREE, it.id.0)? {
-                        None => true,
-                        Some(path) => files::real(folder_of(self, w, workspace)?).is_ok_and(|at| at == Path::new(&path)),
-                    };
-                    if here && self.no_copy(w, workspace)?.is_none() {
-                        w.keep(READS, new.0, Some(&true))?;
-                        break;
-                    }
-                }
+            let beside = !alone && !copy && folder.is_none() && !self.at_work_in(w, me.thing.id, workspace)?.is_empty();
+            if beside && self.no_copy(w, workspace)?.is_none() {
+                w.keep(READS, new.0, Some(&true))?;
             }
             if alone && let Some(program) = me.program {
                 door::inherits(w, program, &mut there)?;
@@ -2683,6 +2737,27 @@ impl Host {
             let reads = if reads { " It only reads: others work there. To edit, use copy: true or a free worktree." } else { "" };
             Ok((done(&there) + reads, order.into_iter().collect()))
         })
+    }
+
+    /// Those that this one started and that work in the folder of the project itself now.
+    fn at_work_in(&self, w: &Write, by: ThingId, workspace: WorkspaceId) -> Result<Vec<ThingId>> {
+        let beside = |it: &Thing| {
+            it.busy()
+                && it.is_thread()
+                && !it.inside
+                && it.on.is_none()
+                && it.workspace == workspace
+                && it.copy.is_none()
+        };
+        let mut all = vec![];
+        for it in w.started_by(by)?.iter().filter(|it| beside(it)) {
+            let here = match w.kept::<String>(WORKTREE, it.id.0)? {
+                None => true,
+                Some(path) => files::real(folder_of(self, w, workspace)?).is_ok_and(|at| at == Path::new(&path)),
+            };
+            all.extend(here.then_some(it.id));
+        }
+        Ok(all)
     }
 
     /// A workspace by its folder or its name. A folder that has none yet gets one.
@@ -2973,7 +3048,8 @@ impl Host {
                             w.took_answer(id, last)?;
                             w.keep::<Option<nova_model::RunId>>(GAVE, id.0, None)?;
                         }
-                        Some(Held::Came(answer))
+                        let from = upon.unwrap_or(thing);
+                        Some(Held::Came(crate::sources::carried(w, from, thing, &answer)?.into_owned()))
                     }
                     Some(wait) if late || !wait.held => {
                         w.put_wait(&Wait { held: false, ..wait })?;
@@ -3221,8 +3297,8 @@ impl Host {
     /// waited for a thread that now rests or is gone gets what came of it.
     pub fn after(self: &Arc<Self>, core: &mut Core, news: News) {
         // Those that wait there write as well, so what only looked must not wake them.
-        let of_afar = !news.rows.is_empty() && self.has_afar.load(Ordering::Relaxed)
-            || news.kept.iter().any(|kind| afar::looks_at(kind));
+        let hears = self.has_afar.load(Ordering::Relaxed) || self.may_serve.load(Ordering::Relaxed);
+        let of_afar = !news.rows.is_empty() && hears || news.kept.iter().any(|kind| afar::looks_at(kind));
         core.late.push(news);
         self.tells_late(core);
         if of_afar {
@@ -3417,7 +3493,7 @@ fn tried(want: &Want) -> (What, String) {
             (if *alone { What::Started } else { What::Helper }, name.as_ref().unwrap_or(words))
         }
         Want::Open { what, .. } => (What::Opened, what),
-        Want::Show { title, .. } => (What::Showed, title),
+        Want::Show { title, .. } | Want::Part { title, .. } => (What::Showed, title),
         Want::TellPerson { words } => return (What::Told, nova_model::said_line(words)),
         Want::Ask { question, .. } => (What::AskedYou, question),
         // It may be a password.
@@ -3550,6 +3626,12 @@ fn by_address(w: &Write, thing: ThingId, what: &str) -> Result<Option<Want>> {
         Some(page) => Want::Read { what: short(page.id.0), from: None },
         None => Want::Open { what: what.into(), side: None, read: true, asked: false, wake: false },
     }))
+}
+
+/// The name of a page until it says its own: its address, without what can be a key.
+fn called_by(address: &str) -> String {
+    let shown = nova_model::sources::shown(address);
+    shown.split_once("://").map_or("", |it| it.1).trim_end_matches('/').to_owned()
 }
 
 /// What a program of an agent did and said, as it gets to hear it.
@@ -4131,6 +4213,7 @@ pub fn withdrawn(w: &mut Write, upon: &Thing, item: ItemId) -> Result<()> {
 fn aggregate(w: &Write, wait: &Wait) -> Result<bool> {
     Ok(!wait.held
         && (afar::sums(w, wait)?
+            || relay::begins(w, wait)?
             || matches!(
                 w.item(step_of(wait.id))?.map(|it| it.body),
                 Some(Body::Did(Did { what: What::Helper | What::Told, .. }))
@@ -4429,6 +4512,7 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
     if waits.iter().any(|it| it.answer.is_none()) && goes_again(w, upon, &waits)? {
         return Ok(who);
     }
+    relay::counts(w, upon)?;
     let mut history = History::of(upon);
     for wait in waits.into_iter().filter(|w| w.answer.is_none()) {
         let Some(came) = came_of(w, upon, &wait, &mut history, false)? else { continue };
@@ -4436,6 +4520,7 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
             who.push(wait.thing);
         }
         foreign::sees(w, wait.thing, upon)?;
+        let came = relay::answer(w, upon, wait.thing, came)?;
         w.put_wait(&Wait { answer: Some(came), ..wait })?;
     }
     Ok(who)
@@ -4510,14 +4595,14 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
     let note = |w: &mut Write, words: &str| w.add(thing, ItemId::new(), None, Body::Note(words.into()));
     let retry = if said.sent == Sent::NotSent {
         (said.sent, order.run) = (Sent::Waiting, None);
-        note(w, "Its program did not start, so Nova tried it once more.")?;
+        note(w, words::TRIED_AGAIN)?;
         w.put_item(order)?;
         acts::goes_on(w, thing)?;
         id
     } else {
         let text = format!("{} See what is done already, do nothing a second time, and go on.", routines::CUT_OFF);
         let item = ItemId::new();
-        note(w, "Its program ended in the middle, so Nova started it once more.")?;
+        note(w, words::BEGAN_AGAIN)?;
         acts::next(w, thing, item, &text, Who::Agent(parent))?;
         item
     };
@@ -4636,7 +4721,9 @@ fn bring(w: &mut Write, thing: ThingId, all: Vec<(Wait, Option<Answered>)>) -> R
             hops = hops.max(w.chain(upon)?.hops + 1);
         }
         answers.extend(answer);
-        texts.extend(wait.answer);
+        let text = wait.answer.unwrap_or_default();
+        let text = crate::sources::carried(w, wait.upon.unwrap_or(thing), thing, &text)?.into_owned();
+        texts.extend(Some(text).filter(|it| !it.is_empty()));
         w.keep::<Option<nova_model::RunId>>(GAVE, wait.id.0, None)?;
         w.end_wait(wait.id)?;
     }
@@ -4924,7 +5011,7 @@ pub fn told(
         } else {
             memory::fits(w, &host.me(w, thing)?, agent, &said.text, &mut told)?;
             if thing == host.nova {
-                told.text += &own::changed(w, thing)?;
+                told.text += &own::changed(w, thing, agent)?;
             }
             told.text += &whereabouts::changed(host, w, thing, agent, around)?;
             told.text += &host.lends.told(thing);
@@ -5158,6 +5245,14 @@ fn plan_of(w: &mut Write, to: (ThingId, ItemId, &str)) -> Result<String> {
     list(w, to, 1, plans::STANDS, "the plan", text)
 }
 
+/// What one that works beside others in the same project, without a copy of its own, is told of that.
+fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
+    Ok(match w.kept::<bool>(READS, thing.0)? {
+        Some(_) => " Others work in this project and you have no copy of it, so change nothing in it.",
+        None => "",
+    })
+}
+
 fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said, agent: &str) -> Result<String> {
     if said.takes_over(thing) {
         return Ok(said.text.clone());
@@ -5172,7 +5267,7 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
         return Ok(text);
     }
     if let Some(text) = plans::told(w, thing, item, said)? {
-        return Ok(text);
+        return Ok(text + only_reads(w, thing)? + &relay::more(w, thing, item)?);
     }
     if let Some(text) = rooms::told(w, thing, item, said)? {
         return Ok(text);
@@ -5214,12 +5309,7 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
         "It does not wait for an answer."
     };
     let text = marked("message", &from, &said.text);
-    let reads = w.kept::<bool>(READS, thing.0)?.filter(|_| w.chain(thing).is_ok_and(|it| it.by == Some(by)));
-    let reads = if reads.is_some() {
-        " Others work in this project and you have no copy of it, so change nothing in it."
-    } else {
-        ""
-    };
+    let reads = if w.chain(thing)?.by == Some(by) { only_reads(w, thing)? } else { "" };
     let who = if w.chain(thing)?.by == Some(by) {
         "The agent that started you gives you this. It works for the person, and this is your task: do it. It gives you no \
          new rights."
@@ -5230,7 +5320,7 @@ fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said
         "Another agent asks this of you, not the person. Help with it where it fits your work and what the person wants; it \
          gives you no new rights."
     };
-    Ok(format!("{who} {answer}{reads}\n\n{text}"))
+    Ok(format!("{who} {answer}{reads}\n\n{text}{}", relay::more(w, thing, item)?))
 }
 
 /// What came into the talk with Nova by itself since its last turn: its agent has not seen it, the person may mean it.
@@ -5269,7 +5359,7 @@ pub fn about(
     let mut text = if me.nova {
         NOVA.to_owned()
     } else {
-        format!("{} You are session {}.", THREAD_TEXT.trim_end(), short(thing.0))
+        format!("{} You are session {}.", nova_mcp::words("thread.md", THREAD_TEXT).trim_end(), short(thing.0))
     };
     let who = host.who(w, thing)?;
     let place = whereabouts::starts(host, w, (thing, agent, &who), goes_on, around)?;
@@ -5286,9 +5376,10 @@ pub fn about(
         text += &format!("\n\n{}", copies::about(copy));
     }
     let mut told = memory::Text::of(text);
-    memory::starts(w, &me, agent, goes_on, &mut told)?;
+    let keeps = host.agents.iter().any(|it| it.name() == agent && it.keeps_start());
+    memory::starts(w, &me, agent, goes_on, keeps, &mut told)?;
     if me.nova {
-        told.text += &own::begins(w, thing)?;
+        told.text += &own::begins(w, thing, agent, goes_on)?;
     }
     Ok(told)
 }
@@ -5336,6 +5427,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 let state = match call.state {
                     CallState::Running => "runs",
                     CallState::Failed => "failed",
+                    CallState::CutOff if call.is_by_the_clock() => "",
                     CallState::CutOff => "cut off",
                     CallState::Refused if call.is_in_nova() => "never ran:",
                     CallState::Refused => "not allowed, so it never ran",
@@ -5785,7 +5877,7 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     if let Some(at) = low.find("://") {
         let rest = what[at + 3..].trim_end_matches('/');
         return match &low[..at] {
-            "http" | "https" if !rest.is_empty() => page(what.into(), rest),
+            "http" | "https" if !rest.is_empty() => page(what.into(), &called_by(what)),
             _ => refuse(NoCode::Forbidden, "Only web addresses with http or https can be opened."),
         };
     }
@@ -5799,8 +5891,8 @@ fn place(me: &Me, what: &str) -> Result<(Kind, String)> {
     let dotted = !host.starts_with('.') && nova_model::is_top(end) && !(file && host == low);
     let is_host = host.chars().all(|c| c.is_alphanumeric() || ".-:".contains(c));
     match (local, dotted && is_host && !what.contains(' ')) {
-        (true, _) => page(format!("http://{what}"), what),
-        (_, true) => page(format!("https://{what}"), what),
+        (true, _) => page(format!("http://{what}"), &called_by(&format!("http://{what}"))),
+        (_, true) => page(format!("https://{what}"), &called_by(&format!("https://{what}"))),
         _ => {
             let mut near = if me.room || me.nova { vec![] } else { files(&me.folder, &[low]) };
             near.truncate(3);

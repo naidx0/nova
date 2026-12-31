@@ -141,6 +141,16 @@ impl Desk {
         self.stale = true;
     }
 
+    /// Whether one opened it, also before the list is made anew. No name: Default.
+    pub fn is_unfolded(&self, group: Option<&str>) -> bool {
+        group.map_or(!self.places.shut, |name| self.places.open.contains(name))
+    }
+
+    /// And the rest of Default.
+    pub fn has_more_default(&self) -> bool {
+        self.places.more
+    }
+
     /// Opens what it stands in at the left, so that it can be seen there.
     pub fn unfold_to(&mut self, id: ThingId) {
         let Some(it) = self.thing(id).filter(|it| !it.pinned) else { return };
@@ -433,7 +443,8 @@ impl Desk {
         let asked = stuck.iter().any(at_limit);
         let out: HashSet<ThingId> = all
             .iter()
-            .filter(|(t, sign)| *sign == Sign::Limit && asked && self.past_limit(t))
+            // One whose message goes by itself then leaves nothing to do.
+            .filter(|(t, sign)| *sign == Sign::Limit && asked && !t.waits_for_plan() && self.past_limit(t))
             .map(|(t, _)| t.id)
             .collect();
         let opens = all
@@ -468,7 +479,7 @@ impl Desk {
             _ => 8,
         };
         // While the pointer is over it, everything stays where it is.
-        let hold = self.list.hold;
+        let hold = self.stands_still();
         let stood: HashMap<Left, usize> = self.groups.lines.iter().enumerate().map(|(i, l)| (*l, i)).collect();
         let place = |(t, sign): &Stands<'_>, line: Left, tabs: bool| {
             let stood = if hold { stood.get(&line).copied().unwrap_or(usize::MAX) } else { 0 };

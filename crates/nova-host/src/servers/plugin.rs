@@ -157,6 +157,10 @@ fn inspect(files: &Files) -> Result<(Plugin, Vec<Part>), &'static str> {
 
 const PLUGINS: &str = "plugins";
 
+fn skill_id(plugin: Uuid, name: &str) -> nova_model::SkillId {
+    nova_model::SkillId::Home(format!("{PLUGINS}/{plugin}/{name}"))
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Installed {
     view: Plugin,
@@ -216,6 +220,12 @@ impl Host {
         Ok(super::Got::Plugins(
             self.installed()?.into_iter().map(|p| Plugin { servers: p.servers, ..p.view }).collect(),
         ))
+    }
+
+    /// For another computer of the person: their names and which services came with them, and nothing of what they run.
+    pub(crate) fn plugins_there(self: &Arc<Self>) -> Came<super::Got> {
+        let told = |p: Installed| Plugin { parts: vec![], defaults: 0, issue: None, servers: p.servers, ..p.view };
+        Ok(super::Got::Plugins(self.installed()?.into_iter().map(told).collect()))
     }
 
     pub(super) async fn install(self: &Arc<Self>, folder: String, id: Uuid, selected: Vec<usize>) -> Came<super::Got> {
@@ -364,12 +374,21 @@ impl Host {
         self.plugins()
     }
 
+    /// Which plugin each of its skills came with.
+    pub(crate) fn skill_plugins(self: &Arc<Self>) -> Came<skills::gone::Plugins> {
+        let of = |p: Installed| {
+            let (id, plugin) = (p.view.id, p.view.name);
+            p.skills.into_iter().map(move |(_, name, _)| (skill_id(id, &name), plugin.clone()))
+        };
+        Ok(self.installed()?.into_iter().flat_map(of).collect())
+    }
+
     pub(crate) fn plugin_skills(
         self: &Arc<Self>,
         files: &mut Vec<nova_agents::SkillFile>,
         off: &[nova_model::SkillId],
     ) -> Came<Vec<Installed>> {
-        use nova_model::{Skill, SkillId};
+        use nova_model::Skill;
         let mut all = self.installed()?;
         for p in &mut all {
             let root = self.folder.join(PLUGINS).join(&p.folder);
@@ -377,7 +396,7 @@ impl Host {
                 if files.iter().any(|s| s.skill.name == name) {
                     continue;
                 }
-                let id = SkillId::Home(format!("plugins/{}/{}", p.view.id, name));
+                let id = skill_id(p.view.id, &name);
                 let on = !off.contains(&id);
                 let skill = Skill { id, name, description, notice: None };
                 files.push(nova_agents::SkillFile { skill, file: root.join(path), on });

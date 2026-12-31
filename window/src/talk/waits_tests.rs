@@ -1,7 +1,7 @@
-//! What waits at the box, with real presses and a real engine.
+//! What waits in the talk, with real presses and a real engine.
 
 use nova_desk::Desk;
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::tests::thing;
 use crate::tests::Screen;
@@ -46,7 +46,7 @@ fn key(s: &mut Screen, key: Key, mods: Modifiers) {
 fn they_stand_in_their_order_and_a_hand_and_keys_change_it() {
     let mut s = at_work(&["say One", "say Two", "say Three"]);
     assert_eq!(lines(&s), ["say One", "say Two", "say Three"]);
-    assert!(!s.says(".talk-scroll").contains("say Two"), "in one place only");
+    assert_eq!(s.says(".talk-scroll").matches("say Two").count(), 1, "in one place only");
     let all = s.all(".waits-says");
     let (from, to) = (s.middle(all[2]), s.middle(all[0]));
     s.pulls(from, (to.0, to.1 - 8.0));
@@ -57,7 +57,7 @@ fn they_stand_in_their_order_and_a_hand_and_keys_change_it() {
     key(&mut s, Key::Down, ALT);
     s.until("a key does it too", |s| lines(s) == ["say One", "say Three", "say Two"]);
     key(&mut s, Key::Up, Modifiers { shift: true, ..ALT });
-    s.until("and joins it", |s| lines(s) == ["say One", "say Two"]);
+    s.until("and joins it", |s| lines(s) == ["say One\n\nsay Three", "say Two"]);
     let it = thing(&s);
     assert_eq!(s.window.nova.desk.said_waiting(it)[0].text, "say One\n\nsay Three");
     // All of it is heard once, in this order.
@@ -161,14 +161,16 @@ fn its_files_and_its_model_are_changed_with_it() {
     s.until("and keeps it", |s| s.window.nova.desk.said_waiting(it)[0].pick.is_some());
 }
 
-/// Nothing in the talk moves when the list comes, grows and goes, and its glass always stands on the box.
+/// Removing the middle bubble slides the next into place. Earlier words and the composer stay still.
 #[test]
 fn the_list_moves_and_the_talk_stands_still() {
     let mut s = at_work(&["say One", "say Two", "say Three"]);
     let answer = s.all(".answer")[0];
     let stood = s.rect(answer)[1];
     // Where it is drawn: laid out it is there at once.
-    let top = |s: &Screen| s.window.ui.rect_now(s.all(".waits-one")[0]).raw().y;
+    let dock = s.rect(s.one(".dock"));
+    let gap = s.rect(s.all(".waits-one")[1])[3];
+    let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
     let was = top(&s);
     let line = s.all(".waits-says")[1];
     s.over(line);
@@ -185,19 +187,249 @@ fn the_list_moves_and_the_talk_stands_still() {
     for _ in 0..40 {
         next(&mut s);
         seen.push(top(&s));
+        assert_eq!(s.rect(s.one(".dock")), dock);
         assert_eq!(s.rect(answer)[1], stood, "the talk moved");
     }
     let end = *seen.last().unwrap();
-    assert!((end - was - 32.0).abs() < 1.0, "from {was} to {end}");
-    assert!(seen.windows(2).all(|it| it[1] >= it[0] - 0.1), "it goes one way: {seen:?}");
-    assert!(seen.windows(2).all(|it| it[1] - it[0] < 14.0), "without a jump: {seen:?}");
-    assert!(seen.iter().filter(|it| **it > was + 0.5 && **it < end - 0.5).count() >= 6, "{seen:?}");
+    assert!((was - end - gap).abs() < 1.0, "from {was} to {end}");
+    assert!(seen.windows(2).all(|it| it[1] <= it[0] + 0.1), "it goes one way: {seen:?}");
+    assert!(seen.windows(2).all(|it| it[0] - it[1] < 14.0), "without a jump: {seen:?}");
+    assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
 }
 
-/// However many wait, the talk keeps two thirds.
+/// Two that differ in height change their places once on the way of the hand, and once on its way back. Each change goes to the
+/// engine, so where the hand lets go is no chance.
 #[test]
-fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
+fn one_that_is_pulled_over_a_higher_one_changes_its_place_once() {
+    let long = "say Two\nsay b\nsay c\nsay d\nsay e";
+    let mut s = at_work(&["say One", long]);
+    let high = |s: &mut Screen, n: usize| {
+        let it = s.all(".waits-one")[n];
+        s.rect(it)[3]
+    };
+    let (one, two) = (high(&mut s, 0), high(&mut s, 1));
+    assert!(two > 1.5 * one, "one is much higher: {one} and {two}");
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let says = s.all(".waits-says");
+    let ((x, from), to) = (s.middle(says[0]), s.middle(says[1]).1 + two / 2.0);
+    s.does(InputEvent::PointerMove { x, y: from, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y: from, button, clicks: 1, pointer, mods });
+    let (steps, before) = (60, lines(&s));
+    let (mut was, mut turns) = (before.clone(), vec![]);
+    for (n, step) in (0..=steps).chain((0..steps).rev()).enumerate() {
+        let y = from + (to - from) * step as f32 / steps as f32;
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.run(32.0);
+        // The engine says the order, and at each end of the way it has the time for that.
+        if step == steps || n == 2 * steps {
+            s.until("the engine's word", |s| (lines(s) == before) != (step == steps));
+        }
+        let now = lines(&s);
+        if now != was {
+            turns.push(step);
+            was = now;
+        }
+    }
+    s.does(InputEvent::PointerUp { x, y: from, button, pointer, mods });
+    assert_eq!(turns.len(), 2, "it changed at these steps of the way there and back: {turns:?}");
+    assert_eq!(was, ["say One", long], "it is where it was");
+}
+
+/// What the agent writes comes in over them, and what the hand is about to press stays under it.
+#[test]
+fn what_one_is_about_to_press_stands_still_while_the_agent_writes() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let more = "sleep 150\nmore \\nOne more line of its answer.\n".repeat(12);
+    s.say(&format!("say The till takes each order once now.\nhold\n{more}"));
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    s.say("say One");
+    s.until("it waits", |s| lines(s).len() == 1);
+    s.window.ui.set_viewport(580.0, 370.0, 1.0);
+    let policy = s.window.ui.frame_policy();
+    s.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
+    s.run(1000.0);
+    let line = s.one(".waits-line");
+    s.over(line);
+    s.run(200.0);
+    let away = s.one(".waits-away");
+    s.over(away);
+    s.run(400.0);
+    let at = |s: &Screen| s.window.ui.rect_now(away).raw().y;
+    let (was, mut seen, many) = (at(&s), vec![], |s: &Screen| s.says(".answer").matches("One more line").count());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it writes on", |s| many(s) > 0);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while many(&s) < 10 {
+        assert!(std::time::Instant::now() < end, "it never wrote all of it");
+        s.frame();
+        seen.push(at(&s) - was);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let most = seen.iter().fold(0.0_f32, |most, it| most.max(it.abs()));
+    assert!(s.window.ui.node(s.one(".talk-scroll")).scroll.y > 100.0, "the talk went on over it");
+    assert!(most < 1.0, "it ran away by {most} points: {seen:?}");
+}
+
+fn queued_pair(first: &str) -> Screen {
+    let mut s = at_work(&[first, "say Two"]);
+    s.until("both messages acknowledged before delivery", |s| {
+        let pending = s.window.nova.desk.said_waiting(thing(s));
+        pending.len() == 2 && pending.iter().all(|it| it.now)
+    });
+    assert_eq!(lines(&s), [first, "say Two"]);
+    s
+}
+
+#[test]
+fn when_one_is_read_the_next_stays_in_place() {
+    let mut s = queued_pair("hold second");
+    let top = |s: &Screen| s.window.ui.rect_now(*s.all(".waits-one").last().unwrap()).raw().y;
+    let was = top(&s);
+    s.goes_on("go");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while lines(&s).len() == 2 {
+        assert!(std::time::Instant::now() < end, "never read");
+        s.stands();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(lines(&s), ["say Two"]);
+    let mut seen = vec![was, top(&s)];
+    for _ in 0..40 {
+        next(&mut s);
+        seen.push(top(&s));
+    }
+    s.goes_on("second");
+    assert!(seen.windows(2).all(|it| (it[0] - it[1]).abs() < 14.0), "without a jump: {seen:?}");
+}
+
+#[test]
+fn a_long_talk_follows_delivery_without_a_second_slide() {
+    for hidden in [false, true] {
+        let mut s = queued_pair("hold second\nsay a\nsay b\nsay c\nsay d\nsay e\nsay f\nsay g");
+        s.window.ui.set_viewport(580.0, 370.0, 1.0);
+        s.run(1000.0);
+        let scroll = s.one(".talk-scroll");
+        assert!(s.window.ui.node(scroll).scroll.y > 0.0);
+        let last = *s.all(".waits-one").last().unwrap();
+        let was = s.window.ui.rect_now(last).raw().y;
+        if hidden {
+            s.window.rate.covered = Some(|_| true);
+            s.run(400.0);
+            assert!(s.window.nova.unseen);
+        }
+        s.goes_on("go");
+        if hidden {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            s.jump(240.0);
+            s.window.rate.covered = Some(|_| false);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while lines(&s).len() == 2 {
+            assert!(std::time::Instant::now() < end, "never read");
+            s.stands();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(lines(&s), ["say Two"]);
+        assert_eq!(s.one(".waits-one"), last);
+        let now = s.window.ui.rect_now(last).raw().y;
+        assert!((was - now).abs() < 14.0, "hidden {hidden}, from {was} to {now}");
+        for _ in 0..40 {
+            let by = crate::glide::off(&s.window.ui, last).y;
+            assert!(by.abs() < 0.5, "hidden {hidden}, extra slide of {by}");
+            next(&mut s);
+        }
+        let line = s.rect(s.one(".waits-says"));
+        assert!(line[1] + line[3] <= s.rect(s.one(".dock"))[1]);
+        s.goes_on("second");
+    }
+}
+
+/// The answer gains a line in the same layout that drops the middle bubble.
+#[test]
+fn a_removal_still_glides_when_the_answer_grows() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let first = doc.rect_now(nodes[0]).raw().y;
+    let was = doc.rect_now(nodes[2]).raw().y;
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px");
+    // Take both layout positions before moves: rect already includes a live translation after it.
+    let first_end = doc.rect(nodes[0]).raw().y;
+    let end = doc.rect(nodes[2]).raw().y;
+    assert!(was - end > 30.0);
+    super::waits::moves(doc, list, scroll);
+    let above = first_end + crate::glide::off(doc, nodes[0]).y;
+    assert!((above - first).abs() < 1.0, "first moved from {first} to {above}");
+    let by = crate::glide::off(doc, nodes[2]).y;
+    assert!((end + by - was).abs() < 1.0, "from {was} to {end} with {by}");
+}
+
+#[test]
+fn a_removal_while_away_does_not_replay_the_whole_answer() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    let thing = thing(&s);
+    let middle = s.window.nova.desk.said_waiting(thing)[1].item;
+    s.window.rate.covered = Some(|_| true);
+    s.run(400.0);
+    assert!(s.window.nova.unseen);
+    act(&mut s, |desk| _ = desk.remove(thing, middle));
+    s.until("removed in the desk", |s| s.window.nova.desk.said_waiting(thing).len() == 2);
+    s.jump(240.0);
+    let list = s.one(".waits-all");
+    s.window.ui.set_style(list, "margin-top: 2000px");
+    s.window.rate.covered = Some(|_| false);
+    s.frame();
+    assert_eq!(lines(&s), ["say One", "say Three"]);
+    assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 1000.0);
+    for node in s.all(".waits-one") {
+        let by = crate::glide::off(&s.window.ui, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
+}
+
+/// Scrolling takes up the new line above the queue. Do not compensate it a second time.
+#[test]
+fn a_line_that_scrolled_away_does_not_move_the_first_bubble() {
+    let mut s = at_work(&["say One", "say Two", "say Three"]);
+    s.window.ui.set_viewport(580.0, 370.0, 1.0);
+    s.run(800.0);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    let y = doc.node(scroll).scroll.y;
+    assert!(y > 0.0);
+    doc.remove(nodes[1]);
+    doc.set_style(list, "margin-top: 20px; padding-bottom: 100px");
+    doc.rect(list);
+    doc.set_scroll(scroll, 0.0, y + 20.0);
+    super::waits::moves(doc, list, scroll);
+    let by = crate::glide::off(doc, nodes[0]).y;
+    assert!(by.abs() < 0.5, "first bubble moved by {by}");
+}
+
+#[test]
+fn rewrapping_the_same_bubbles_never_replays_the_height_of_the_talk() {
+    let mut s = at_work(&["say One", "say Two"]);
+    let nodes = s.all(".waits-one");
+    let (list, scroll) = (s.one(".waits-all"), s.one(".talk-scroll"));
+    let doc = &mut s.window.ui;
+    doc.set_style(list, "margin-top: 2000px");
+    doc.set_style(nodes[0], "padding-bottom: 20px");
+    doc.rect(list);
+    super::waits::moves(doc, list, scroll);
+    for node in nodes {
+        let by = crate::glide::off(doc, node).y;
+        assert!(by.abs() < 0.5, "replaying {by}px");
+    }
+}
+
+/// However many wait, the conversation keeps its full viewport and its only scrollbar.
+#[test]
+fn many_of_them_scroll_with_the_talk() {
     let mut s = at_work(&["say One"]);
+    let dock = s.rect(s.one(".dock"));
     let it = thing(&s);
     for n in 0..14 {
         act(&mut s, |d| {
@@ -207,9 +439,10 @@ fn many_of_them_are_no_higher_than_a_third_of_the_pane() {
     }
     s.until("all wait", |s| lines(s).len() == 15);
     s.run(400.0);
-    let (list, pane) = (s.one(".waits-place"), s.one(".inside"));
-    let (list, pane) = (s.rect(list)[3], s.rect(pane)[3]);
-    assert!(list <= pane / 3.0 + 1.0 && list > pane / 4.0, "{list} of {pane}");
+    assert_eq!(s.all(".talk-scroll .waits-line").len(), 15);
+    assert_eq!(s.rect(s.one(".dock")), dock);
+    assert_eq!(s.window.ui.max_scroll(s.one(".waits-all")).y, 0.0);
+    assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 0.0);
 }
 
 /// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.
@@ -218,7 +451,7 @@ fn posed() -> Screen {
     s.say("between\nsay The till takes each order once now. I am looking at the letters that came since Monday.\nhold");
     s.until("it works", |s| s.says(".answer").contains("The till"));
     s.say("Use the till of the shop and not the one of the bakery");
-    s.until("it is with the agent", |s| s.says(".waits-note").contains("Sent, not read yet"));
+    s.until("it is with the agent", |s| s.says(".waits-note") == "Sent");
     let it = thing(&s);
     for text in [
         "Then write the letter to the oven maker",
@@ -299,7 +532,8 @@ fn comes_too_late(s: &mut Screen, text: &str) {
     let mut row = s.window.nova.desk.thing(it).unwrap().clone();
     let draft = waiting::Words { text: text.into(), ..Default::default() };
     let item = nova_model::ItemId::new();
-    let held = waiting::Held { item, by: Default::default(), at: 1, draft, done: true, read: true, was: None };
+    let held =
+        waiting::Held { item, by: Default::default(), at: 1, draft, done: true, read: true, was: None, kept: None };
     row.waiting.held = Some(Box::new(held));
     act(s, |d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows: vec![Row::Thing(row)], anew: false }));
 }

@@ -1,4 +1,4 @@
-import {button, clock, el, icon, keep, logo, lower, lowered, node, replace, sheet, sign, watcher, who} from "./kit.mjs"
+import {absent, ago, asleep, button, clock, el, icon, keep, logo, lower, lowered, node, replace, sheet, sign, watcher, who} from "./kit.mjs"
 
 const history = el("history")
 const follow = () => history.scrollHeight - history.clientHeight - history.scrollTop < 48
@@ -14,9 +14,19 @@ const ended = () => bottom &&= history.scrollTop >= put || follow()
 history.addEventListener("scroll", () => {
     bottom = follow()
     down.hidden = history.scrollHeight - history.clientHeight - history.scrollTop < 400
+    places()
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
+/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. */
+let stands, tell
+export const placed = to => tell = to
+function places() {
+    const thread = shownNow?.current, above = !bottom
+    if (!thread || stands?.thread === thread && stands.above === above) return
+    stands = {thread, above}
+    tell?.(stands)
+}
 export function fit() {
     const draft = el("draft"), stay = ended(), at = draft.scrollTop
     draft.style.height = "auto"
@@ -178,8 +188,13 @@ export function looks(view, press) {
 /** What came out of a step, or the lines of a change with their colours. */
 function came_out(row) {
     const out = node("pre", "out")
+    // Until all of it is here it says so in the first of the lines whose room it keeps.
+    if (row.comes) {
+        out.style.minHeight = `min(46vh, ${(row.comes + row.out.split("\n").length) * 20 + 24}px)`
+        out.append(node("span", "comes", row.kept ? "The rest is on your computer" : "The rest is on its way"))
+    }
     if (row.changed) out.append(...row.out.split("\n").map(line => node("span", {"+":"added", "-":"less", "@":"where"}[line[0]], line + "\n")))
-    else out.textContent = row.out
+    else out.append(row.out)
     return out
 }
 
@@ -457,9 +472,12 @@ let watched
 function helper(it, thread, press, open) {
     const item = node("div", "helper"), what = button("", () => { lower(); open(it.thread) }), first = node("span", "clip", it.name), end = node("span", "edge")
     what.disabled = !it.thread
+    const gone = it.gone && absent(shownNow), says = node("small", it.state === "asks" ? "clip calls" : "clip", gone ? "" : it.says)
+    if (gone) says.append(asleep(gone))
     if (it.role) first.append(node("small", "", it.role))
-    end.append(it.stopping ? "Stopping" : it.took || time(it.since, true))
-    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, node("small", it.state === "asks" ? "clip calls" : "clip", it.says))
+    end.append(it.stopping ? "Stopping" : it.took || (gone ? ago(gone.seen) : time(it.since, true)))
+    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, says)
+    if (it.ran && !gone) what.append(node("small", "ran clip", it.ran))
     item.append(what)
     if ((it.call || it.turn) && !it.stopping) {
         const stop = button("", () => it.call ? press("stop_call", {thread, call:it.call}) : press("halt", {thread:it.turn}), "halt")
@@ -490,8 +508,11 @@ function lives(view) {
     watched = undefined
 }
 /** All who help, or those of one block in the talk, as they stand now. */
-const crew = (from, press, open) => live(() => "Who helps", "helpers", view => (from ? view.rows.find(row => row.id === from)?.crew : view.helping?.all)
-    ?.map(one => [one.call || one.thread || one.name, one, () => helper(one, view.current, press, open)]))
+const crew = (from, press, open) => live(() => "Who helps", "helpers", view => {
+    const all = from ? view.rows.find(row => row.id === from)?.crew : view.helping?.all, ran = !from && view.helping?.ran
+    return all && [...ran ? [["ran", ran, () => node("small", "ran", ran)]] : [],
+        ...all.map(one => [one.call || one.thread || one.name, one, () => helper(one, view.current, press, open)])]
+})
 
 /** The commands that run, each with what it prints and its own Stop. One that ends stays, because somebody reads it. */
 function running(behind, press) {
@@ -672,4 +693,6 @@ export function talk(view, thread, press, open, changed) {
         found.scrollIntoView({block:"center"})
     } else if (stay) end()
     else if (line?.isConnected) history.scrollTop += line.getBoundingClientRect().top - top
+    if (changed) stands = undefined
+    places()
 }

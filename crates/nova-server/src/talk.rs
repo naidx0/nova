@@ -2,7 +2,9 @@
 //! What the commands say to the engine on this computer, over the line that only this user has.
 
 use nova_link::{Ear, Line, Local, Out, Road};
-use nova_model::{Decided, Down, Get, Got, Kind, MakeRoom, Mark, PROTOCOL, Row, Stays, ThingId, Up, health::Device};
+use nova_model::{
+    COMMANDS, Decided, Down, Get, Got, Kind, MakeRoom, Mark, PROTOCOL, Row, Stays, ThingId, Up, health::Device,
+};
 use std::{collections::HashMap, io, path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
@@ -110,10 +112,10 @@ pub struct Look {
 pub async fn look(folder: &Path) -> io::Result<Look> {
     timeout(ANSWERS, async {
         let (mut ear, line) = open(folder).await?;
-        say(&line, &Up::Hello { protocol: PROTOCOL, window: "nova status".into() })?;
+        say(&line, &Up::Hello { protocol: PROTOCOL, window: COMMANDS[0].into() })?;
         say(&line, &Up::Watch { since: None })?;
         // It is answered after all rows.
-        say(&line, &Up::Get { id: 1, get: Get::Older { thing: ThingId::new(), before: 0, count: 0 } })?;
+        say(&line, &Up::Get { id: 1, get: Get::Older { thing: ThingId::new(), before: 0, count: 0, light: false } })?;
         let (mut look, mut marks, mut open) = (Look::default(), HashMap::new(), 0);
         // The main agent is always there and is no session of the person.
         let mut main = None;

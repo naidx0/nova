@@ -438,9 +438,10 @@ impl Host {
     }
 
     /// The sign-out that Nova is about to type would take the account away from who began to work since the engine said yes.
+    /// Also when nobody can read who works.
     pub fn signs_out_at_work(self: &Arc<Self>, command: &str) -> bool {
         let Some(agent) = self.whose_sign_out(command) else { return false };
-        self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(false)
+        self.write(Keep::Soon, |w| at_work(w, agent)).unwrap_or(true)
     }
 
     /// That command is over. What began since the yes began with the old account, and what was said since is of that one.
@@ -464,10 +465,12 @@ impl Host {
         if let DoAccount::SignsOut { agent } = it {
             core.forget_plan(agent);
             core.plans_asked.remove(agent);
+            self.swarm.another_account(agent);
             let all: Vec<_> = core.workers.keys().copied().collect();
             for id in all {
                 let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, agent)? != (None, 0)));
-                if spoke.is_ok_and(|(is, _)| is) {
+                // Who never did loses nothing by hearing it, so it hears it as well when that cannot be read.
+                if spoke.map_or(true, |(is, _)| is) {
                     self.order(core, id, crate::turn::Order::SignedOut(agent.clone()));
                 }
             }
@@ -476,6 +479,8 @@ impl Host {
                 core.not_soon(window);
             }
         }
+        // What waits for the plan of one may be for another one now.
+        self.swarm.moves.notify_one();
         // A look that has begun is about the one before.
         core.programs += 1;
         self.forgets();

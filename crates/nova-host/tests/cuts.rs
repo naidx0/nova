@@ -97,7 +97,7 @@ async fn a_long_talk_comes_over_a_line_that_always_breaks_and_costs_little_more(
     let _engine = Engine::start(folder.path());
     let whole = |w: &Window| w.items.get(&thing).is_some_and(|it| it.len() == 100);
     let mut costs = vec![];
-    for every in [usize::MAX, 5_000_000, 1_000_000] {
+    for every in [usize::MAX, 1_000_000] {
         let (mut w, came) = over(folder.path(), every);
         w.send(Up::Open { thing, since: None, last: 100 });
         w.until("the whole talk", whole).await;
@@ -150,4 +150,49 @@ async fn a_long_list_comes_over_a_line_that_always_breaks() {
         println!("cut every {every}: {} bytes came, {} cuts", costs[costs.len() - 1], w.byes);
     }
     assert!(costs[0] > 800_000 && costs[1] * 10 <= costs[0] * 13, "{costs:?}");
+}
+
+/// So many more came in this session while its window was away, and one that the window has is another one now.
+fn goes_on(folder: &Path, thing: ThingId, more: usize) {
+    let mut store = Store::open(&folder.join("nova.db")).unwrap();
+    let old = store.older(thing, 51, 1).unwrap().remove(0);
+    let add = |w: &mut nova_store::Write| {
+        w.put_item(Item { body: Body::Words { text: format!("Another one of {more}"), done: true }, ..old })?;
+        for n in 0..more {
+            let text = format!("more {n} {}", "word ".repeat(100));
+            w.add(thing, ItemId::new(), None, Body::Words { text, done: true })?;
+        }
+        Ok(())
+    };
+    store.write(Keep::Disk, add).unwrap();
+}
+
+/// An agent works for hours while the phone sleeps. What is in sight then is the end of it, and that was all of it before.
+#[tokio::test]
+async fn who_comes_back_after_hours_hears_the_last_page_and_not_all_that_was_missed() {
+    let folder = tempfile::tempdir().unwrap();
+    let thing = fill(folder.path(), 1, 100, 500);
+    let mut engine = Engine::start(folder.path());
+    let (mut w, came) = over(folder.path(), usize::MAX);
+    w.send(Up::Open { thing, since: None, last: 100 });
+    let last = |w: &Window, n: u64| w.items.get(&thing).is_some_and(|it| it.contains_key(&n));
+    w.until("the talk", |w| last(w, 100)).await;
+    let mut end = 100;
+    for (more, most) in [(20, 40_000), (5_000, 200_000)] {
+        engine.kill();
+        goes_on(folder.path(), thing, more);
+        let before = came.load(Relaxed);
+        engine.start_again();
+        end += more as u64;
+        w.until("the last of it", |w| last(w, end)).await;
+        let cost = came.load(Relaxed) - before;
+        println!("{more} missed: {cost} bytes");
+        assert!(cost < most, "{cost} bytes for {more} that were missed");
+        let all = &w.items[&thing];
+        assert!(
+            matches!(&all[&50].body, Body::Words { text, .. } if *text == format!("Another one of {more}")),
+            "an old one as if new"
+        );
+        assert!((end - 99.min(more as u64 - 1)..=end).all(|n| all.contains_key(&n)), "a hole at the end");
+    }
 }

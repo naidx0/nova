@@ -3,14 +3,16 @@
 //! the "Allow" of the service is the person's.
 
 use nova_desk::adds::Step;
-use nova_desk::connected::Row;
+use nova_desk::connected::{Does, Row};
 use nova_desk::services::{self, Service, Way};
+use nova_desk::works::{self, Want};
 use nova_desk::{Added, Desk, HERE, known};
 use nova_host::Looked;
 use nova_model::servers::{AskServer, DoServer, Login, May, Reach, SLACK_APP, Works, is_address, is_slack};
 use nova_model::{Server, ServerId, ThingId};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
+use stencil_window::system::{OpenDialog, Pick};
 
 use super::{List, Mine, Page, change, connected, open, plus, skills};
 use crate::first;
@@ -46,6 +48,10 @@ pub struct Plugs {
     toggled: Vec<usize>,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
+    /// The same of an agent, by its name.
+    signed: Vec<(String, f64)>,
+    /// These work since the last look, so they go up in the list.
+    ups: Vec<ServerId>,
     /// Pressed in a talk: which one, for what service, and whether nobody there waits for it.
     by: Vec<(ThingId, &'static Service, bool)>,
     /// The person is at these in their other browser, and Nova comes to the front when they are done there.
@@ -184,8 +190,8 @@ pub fn mark_of(key: &str) -> Icon {
 impl Plugs {
     /// The page is gone, and with it what was typed. What is on its way goes on.
     pub fn leave(&mut self) -> Self {
-        let Self { wants, just, by, outside, yes, asked, .. } = std::mem::take(self);
-        Self { wants, just, by, outside, yes, asked, ..Self::default() }
+        let Self { wants, just, signed, by, outside, yes, asked, .. } = std::mem::take(self);
+        Self { wants, just, signed, by, outside, yes, asked, ..Self::default() }
     }
 
     /// They are there, and the person wants them to work.
@@ -198,6 +204,20 @@ impl Plugs {
 
     pub fn is_just(&self, id: ServerId) -> bool {
         self.just.iter().any(|(it, _)| *it == id)
+    }
+
+    pub fn is_signed(&self, agent: &str) -> bool {
+        self.signed.iter().any(|(it, _)| it == agent)
+    }
+
+    pub fn signs(&mut self, agent: &str, clock: f64) {
+        self.signed.retain(|(it, _)| it != agent);
+        self.signed.push((agent.into(), clock + JUST));
+    }
+
+    /// Those that work since the last look.
+    pub fn ups(&mut self) -> Vec<ServerId> {
+        std::mem::take(&mut self.ups)
     }
 
     /// It is new here, so its row comes.
@@ -222,13 +242,14 @@ impl Plugs {
     }
 
     fn due(&self, d: &Desk, clock: f64) -> bool {
-        self.just.iter().any(|(_, until)| clock >= *until)
+        self.just.iter().map(|it| it.1).chain(self.signed.iter().map(|it| it.1)).any(|until| clock >= until)
             || self.wants.iter().any(|(id, far)| Self::next(d, *id, *far).is_some())
     }
 
     /// Gives whether somebody came back from the browser and it works, and the talks that waited for one that is there now.
     fn turn(&mut self, d: &mut Desk, clock: f64) -> (bool, Vec<(ThingId, &'static Service)>) {
         self.just.retain(|(_, until)| clock < *until);
+        self.signed.retain(|(_, until)| clock < *until);
         let (mut back, mut on) = (false, vec![]);
         for (id, far) in std::mem::take(&mut self.wants) {
             let Some(next) = Self::next(d, id, far) else {
@@ -244,6 +265,7 @@ impl Plugs {
                 back |= self.outside.contains(&id);
                 self.outside.retain(|it| *it != id);
                 self.just.push((id, clock + JUST));
+                self.ups.push(id);
                 on.extend(
                     self.by
                         .iter()
@@ -270,7 +292,12 @@ impl Plugs {
 
 /// Before each picture, whatever is in front. Gives when it has to be looked at again though nothing happens.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
-    while let Some((id, visit)) = nova.desk.take_visit() {
+    // One that nobody pressed for waits with its page until nobody writes.
+    let itself = nova.desk.next_visit().is_some_and(|id| first::round::began_itself(nova, id));
+    let rests = Some(first::round::rests_at(nova)).filter(|at| itself && nova.clock < *at);
+    while rests.is_none()
+        && let Some((id, visit)) = nova.desk.take_visit()
+    {
         // The page of the service is next, so nothing stands in front of it. Its row says the rest.
         if let Some((_, yes)) = take_yes(nova) {
             yes.leaves(nova);
@@ -284,7 +311,14 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     };
     if due {
         let talks = !nova.see::<Mine>().0.borrow().plugs.by.is_empty();
-        let (back, on) = change(nova, |page, d| page.plugs.turn(d, clock));
+        let (back, on) = change(nova, |page, d| {
+            let how = page.plugs.turn(d, clock);
+            for id in page.plugs.ups() {
+                page.connected.goes_up(d, &Want::Server(id));
+                page.rises.set(true);
+            }
+            how
+        });
         if back {
             nova.system(|host| host.activate_app());
         }
@@ -292,8 +326,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.tell(why);
         }
         for (thing, service) in on {
-            // One that still works finds it by itself.
-            if nova.desk.thing(thing).is_some() && !nova.desk.running().contains(&thing) {
+            // One that still works finds it by itself, and one whose message waits for its plan does once that is open.
+            if nova.desk.thing(thing).is_some_and(|it| !it.waits_for_plan()) && !nova.desk.running().contains(&thing) {
                 nova.say_to(thing, &format!("{} is connected now. Go on.", service.name));
             }
         }
@@ -307,7 +341,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
     }
     connected::asks_no_more(nova);
-    nova.see::<Mine>().0.borrow().plugs.just.iter().map(|(_, until)| *until).reduce(f64::min)
+    let plugs = &nova.see::<Mine>().0.borrow().plugs;
+    plugs.just.iter().map(|it| it.1).chain(plugs.signed.iter().map(|it| it.1)).chain(rests).reduce(f64::min)
 }
 
 fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
@@ -318,10 +353,11 @@ fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
 fn yes_ends(nova: &Nova) -> Option<Result<(), String>> {
     let page = nova.see::<Mine>().0.borrow();
     let For::Service(service) = page.plugs.yes.as_ref()?.0 else { return added(&nova.desk, &page) };
-    let Some(it) = server_of(&nova.desk, service) else {
-        let Some(Added::No(why)) = &nova.desk.added else { return None };
+    if let Some(Added::No(why)) = &nova.desk.added {
         return Some(Err(why.clone()));
-    };
+    }
+    let home = nova_desk::connected::here(&nova.desk)?;
+    let it = nova.desk.servers().into_iter().find(|it| nova.desk.host_of(it.id.0) == Some(home) && service.is(it))?;
     if page.plugs.is_just(it.id) {
         return Some(Ok(()));
     }
@@ -383,6 +419,55 @@ pub fn sign_in(nova: &mut Nova, id: ServerId) {
         page.plugs.wants.retain(|(it, _)| *it != id);
         page.plugs.wants.push((id, Far::Asked));
         d.sign_in(id, HERE);
+    });
+}
+
+/// The part of this computer in a service that somebody signs in to here.
+fn ours(d: &Desk, want: &Want) -> Option<ServerId> {
+    let Some(Row::Server(id)) = works::row_of(d, want) else { return None };
+    (d.host_of(id.0) == nova_desk::connected::here(d)).then_some(id)
+}
+
+/// Whether this one is that part.
+pub fn is_ours(d: &Desk, want: &Want, id: ServerId) -> bool {
+    ours(d, want) == Some(id)
+}
+
+/// The person is at it, or the service is asked.
+pub fn goes_on(nova: &Nova, want: &Want) -> bool {
+    let page = nova.see::<Mine>().0.borrow();
+    let its = ours(&nova.desk, want).and_then(|id| nova.desk.server(id));
+    nova.asks_something()
+        || page.plugs.yes.is_some()
+        || nova.desk.added == Some(Added::Asked)
+        || its.is_some_and(|it| {
+            it.login == Some(Login::Waiting)
+                || it.on && it.works == Works::Trying
+                || page.plugs.wants.iter().any(|(id, _)| *id == it.id)
+        })
+}
+
+/// Why it does not work, when it was not the person who closed its page.
+pub fn why(nova: &Nova, want: &Want) -> Option<String> {
+    let id = ours(&nova.desk, want)?;
+    let it = nova.see::<Mine>().0.borrow().connected.alone(&nova.desk, Row::Server(id));
+    (it.bad && !matches!(it.does, Some((_, Does::SignIn(_))))).then_some(it.about)
+}
+
+/// Nobody waits for it any more, and what stands there for it goes.
+pub fn gives_up(nova: &mut Nova, want: &Want) {
+    if let Some((_, yes)) = take_yes(nova) {
+        yes.leaves(nova);
+    } else if nova.asks_something() {
+        nova.shut_over();
+    }
+    let Some(id) = ours(&nova.desk, want) else { return };
+    let waits = nova.desk.server(id).is_some_and(|it| it.login == Some(Login::Waiting));
+    change(nova, |page, d| {
+        page.plugs.wants.retain(|(it, _)| *it != id);
+        if waits {
+            d.do_server(DoServer::SignOut { id });
+        }
     });
 }
 
@@ -475,10 +560,37 @@ pub fn typed(nova: &mut Nova, text: &str) {
     });
 }
 
-/// The same service on this computer, too: the one it is on is away, or somebody has to sign in there.
+/// A chosen folder follows the same preview and explicit selection as a pasted path.
+pub fn plugin_folder(nova: &mut Nova) {
+    let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
+    nova.choose(dialog, |n, all| {
+        let Some(folder) = all.first() else { return };
+        let Some(path) = folder.to_str() else { return n.tell("Choose a folder with a readable name.") };
+        if connected::asks_now(n) {
+            return n.tell("Another one is being added. Try again");
+        }
+        begin(n);
+        typed(n, &format!("\"{path}\""));
+        n.act(|d| d.ask_server(AskServer::Preview { folder: path.into() }));
+    });
+}
+
+/// A separate connection on this computer, including while the other computer is online.
 pub fn here(nova: &mut Nova, id: ServerId) {
     let Some(it) = nova.desk.server(id) else { return };
     match (services::known(it), &it.reach) {
+        (Some(service), Reach::Address(url)) if matches!(service.way, Way::At(default) if default != url) => {
+            // A service can have a separate address per project. The catalogue address can grant wider access.
+            let text = named(&it.name, url);
+            nova.yes_or_no(Ask {
+                sign: mark(service),
+                title: format!("Connect {}?", service.name),
+                line: "Use the same service address as the other computer. Sign in separately here.".into(),
+                yes: "Connect",
+                does: Box::new(move |n, yes| waits(n, For::Pasted, yes, |n| plug(n, &text))),
+                ..Ask::default()
+            });
+        }
         (Some(service), _) => connect(nova, service),
         (None, Reach::Address(url)) => {
             let text = named(&it.name, url);
@@ -704,6 +816,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         taken(ev);
                     }}/>
+                if over.is_none() && words.is_empty() && !connected::asks_now(nova) {
+                    <button id="setup-here" class="act bare" aria-haspopup="menu" aria-label="Set up this computer" on:click={press(crate::pages::setup)}>"Set up"</button>
+                }
                 if page.skills.look.is_none() && let Some(says) = &press_it {
                     <button id={format!("{id}-go")} class="act main" on:click={press(goes)}>{says}</button>
                 }

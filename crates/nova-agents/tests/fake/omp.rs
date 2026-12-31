@@ -11,6 +11,8 @@ struct Omp {
     args: Vec<String>,
     start: String,
     resume: String,
+    /// Whose model it is.
+    whose: String,
     model: String,
     effort: String,
     message: u32,
@@ -41,6 +43,10 @@ struct Omp {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().is_some_and(|it| it == "-p") {
+        if let Some(model) = args.iter().find_map(|it| it.strip_prefix("--model=")).filter(|it| !pays(it)) {
+            eprintln!("No API key found for {}.", model.split('/').next().unwrap());
+            std::process::exit(1);
+        }
         let says = answer();
         return send(json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop",
             "content": [{"type": "text", "text": says}], "usage": {"input": 9, "output": 1}}}));
@@ -49,10 +55,6 @@ fn main() {
     match words[..] {
         ["usage", "--json"] => return println!("{}", limits()),
         ["models", "--json"] => return println!("{}", json!({"models": models()})),
-        ["config", "get", "disabledProviders", "--json"] => {
-            let off = fs::read_to_string("off").unwrap_or_else(|_| "[]".into());
-            return println!("{{\"key\": \"disabledProviders\", \"value\": {off}, \"type\": \"array\"}}");
-        }
         _ => {}
     }
     let start = start();
@@ -60,6 +62,7 @@ fn main() {
         args,
         start,
         resume: String::new(),
+        whose: "ollama".into(),
         model: "small".into(),
         effort: "low".into(),
         message: 0,
@@ -80,7 +83,7 @@ fn main() {
         again: 0,
         compact: Value::Null,
     };
-    if omp.settings()["disabledProviders"].is_null() {
+    if omp.settings()["retry"].is_null() {
         eprintln!("Error: the settings for this run are not there");
         std::process::exit(1);
     }
@@ -88,6 +91,14 @@ fn main() {
         omp.model = model.rsplit('/').next().unwrap_or_default().into();
     }
     omp.effort = omp.after("--thinking").unwrap_or(omp.effort);
+    if told().is_some() && omp.after("--model").is_none() {
+        let all = models();
+        let Some(first) = all.as_array().and_then(|all| all.first()) else {
+            eprintln!("No default model selected. Use /login, set an API key environment variable, or select one.");
+            std::process::exit(1);
+        };
+        (omp.whose, omp.model) = (first["provider"].as_str().unwrap().into(), first["id"].as_str().unwrap().into());
+    }
     send(json!({"type": "ready", "protocolVersion": 1, "supportedProtocolVersions": [1, 2]}));
     // As it says it by itself, before anybody asks.
     let one = |name: &str| json!({"name": name, "description": "Look at a pull request", "source": "builtin"});
@@ -114,7 +125,63 @@ fn limits() -> Value {
         {"provider": "openai-codex", "limits": week, "metadata": who(json!({"planType": "plus", "orgId": "org-2"}))}]})
 }
 
+fn beside_it(name: &str) -> Option<String> {
+    fs::read_to_string(env::current_exe().ok()?.with_file_name(name)).ok()
+}
+
+/// What it finds in its environment or in a file `.env`, and may use. A blank word is there, so no file takes its place, and
+/// it is no key. As it starts it runs each file that it was given, and finds no more what that takes out.
+fn keys(all: &Value) -> Vec<String> {
+    let blank = |name: &str| env::var(name).is_ok_and(|it| !it.is_empty() && it.trim().is_empty());
+    let runs = env::args().filter_map(|arg| fs::read_to_string(arg.strip_prefix("--extension=")?).ok());
+    let runs: String = runs.collect();
+    let all = all.as_array().into_iter().flatten().filter_map(Value::as_str);
+    all.filter(|name| !blank(name) && !runs.contains(&format!("\"{name}\""))).map(Into::into).collect()
+}
+
+/// What one switched off there, or for this one run.
+fn without() -> Value {
+    let file = env::args().find_map(|arg| fs::read_to_string(arg.strip_prefix("--config=")?).ok());
+    let all: Value = file.and_then(|it| serde_json::from_str(&it).ok()).unwrap_or_default();
+    all["disabledProviders"].clone()
+}
+
+/// Whom somebody signed in to there, and which keys lie around. Nothing: it has every model.
+fn told() -> Option<Value> {
+    serde_json::from_str(&beside_it("keys")?).ok()
+}
+
+/// Its word for the key of each. SuperGrok borrows that of xAI, and that is not in its list.
+fn word(who: &str) -> &'static str {
+    match who {
+        "anthropic" => "ANTHROPIC_API_KEY",
+        "google" => "GEMINI_API_KEY",
+        "openrouter" => "OPENROUTER_API_KEY",
+        "xai" | "xai-oauth" => "XAI_API_KEY",
+        _ => "",
+    }
+}
+
+/// Whether it has anything that this model could go by.
+fn pays(model: &str) -> bool {
+    let (Some(told), Some((who, _))) = (told(), model.split_once('/')) else { return true };
+    told["own"].as_array().unwrap().iter().any(|it| it == who) || keys(&told["keys"]).iter().any(|it| it == word(who))
+}
+
+/// Whom it has a model of. Who has a key comes first, also when somebody is signed in to another one, as with the real one.
 fn models() -> Value {
+    let all = every_model();
+    let Some(told) = told() else { return all };
+    let by = |who: &Value| word(who.as_str().unwrap_or_default());
+    let (keys, without) = (keys(&told["keys"]), without());
+    let off = |model: &&Value| without.as_array().is_some_and(|off| off.contains(&model["provider"]));
+    let of = |model: &&Value| keys.iter().any(|key| key == by(&model["provider"]));
+    let signed_in = |model: &&Value| told["own"].as_array().is_some_and(|own| own.contains(&model["provider"]));
+    let all: Vec<_> = all.as_array().unwrap().iter().filter(|it| !off(it)).collect();
+    all.iter().copied().filter(of).chain(all.iter().copied().filter(|it| signed_in(it) && !of(it))).cloned().collect()
+}
+
+fn every_model() -> Value {
     let model = |who: &str, id: &str, name: &str| json!({"provider": who, "id": id, "name": name, "kind": "chat", "thinking": ["low", "high"], "contextWindow": 1000});
     let mut small = model("ollama", "small", "Small");
     small["thinking"] = Value::Null;
@@ -126,8 +193,8 @@ fn models() -> Value {
         draws,
         model("openrouter", "twin", "Twin"),
         model("deepseek", "twin", "Twin"),
-        // Plans of others, one where nobody can tell, and one that nobody knows.
-        model("anthropic", "claude", "Claude"),
+        // Plans, and one that nobody knows.
+        model("anthropic", "claude", "Claude Opus"),
         model("openai-codex", "gpt", "GPT"),
         model("google", "gemini", "Gemini"),
         model("from-the-future", "new", "New"),
@@ -341,9 +408,13 @@ impl Omp {
                 }
                 self.ends("c1", &Did::Test);
             }
-            "settings" | "place" | "arguments" => {
+            "settings" | "place" | "arguments" | "blank words" => {
                 self.began();
                 let said = match &*self.text {
+                    "blank words" => {
+                        let blank = env::vars().filter(|(_, it)| !it.is_empty() && it.trim().is_empty());
+                        format!("{:?}", blank.map(|it| it.0).collect::<Vec<_>>())
+                    }
                     "place" => self.after("--config").unwrap_or_default(),
                     "settings" => self.settings().to_string(),
                     _ => self.args.join("\n"),
@@ -543,13 +614,24 @@ impl Fake for Omp {
                 Self::reply(&line, json!({}));
             }
             "get_state" => {
-                let model = json!({"provider": "ollama", "id": self.model, "contextWindow": 1000});
+                let model = json!({"provider": self.whose, "id": self.model, "contextWindow": 1000});
                 let data = json!({"sessionId": if self.resume.is_empty() { "s1" } else { &self.resume }, "model": model,
                     "systemPrompt": "ż".repeat(500),
                     "contextUsage": {"tokens": self.used, "contextWindow": 1000, "percent": self.used as f64 / 10.0}});
                 in_pieces(
                     &json!({"id": line["id"], "type": "response", "command": "get_state", "success": true, "data": data}),
                 );
+            }
+            "get_login_providers" => {
+                let one = |id: &str, so: bool| json!({"id": id, "name": id, "available": true, "authenticated": so});
+                let all = ["anthropic", "openai-codex", "google", "openrouter", "stencil"];
+                let has = |id: &str| models().as_array().unwrap().iter().any(|it| it["provider"] == id);
+                Self::reply(&line, json!({"providers": all.map(|id| one(id, has(id)))}));
+            }
+            "get_logout_accounts" => {
+                let own = told().is_none_or(|it| it["own"].as_array().unwrap().contains(&line["providerId"]));
+                let account = json!([{"credentialId": 1, "provider": line["providerId"], "type": "oauth"}]);
+                Self::reply(&line, json!({"accounts": if own { account } else { json!([]) }}));
             }
             "switch_session" if self.start == "lost" => Self::fail(&line, "Session \"s1\" not found"),
             "switch_session" if self.start == "elsewhere" => Self::reply(&line, json!({"cancelled": true})),
@@ -558,11 +640,8 @@ impl Fake for Omp {
                 Self::reply(&line, json!({"cancelled": false}));
             }
             "set_model" => {
-                let who = &line["provider"];
-                if self.settings()["disabledProviders"].as_array()?.contains(who)
-                    || who != "ollama"
-                    || line["modelId"] == "gone"
-                {
+                let has = |it: &Value| it["provider"] == line["provider"] && it["id"] == line["modelId"];
+                if !["slow"].contains(&line["modelId"].as_str()?) && !models().as_array()?.iter().any(has) {
                     Self::fail(&line, "Model not found");
                     return None;
                 }
@@ -571,7 +650,7 @@ impl Fake for Omp {
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
                 self.effort = line["thinkingLevel"].as_str().unwrap_or("").into();
-                Self::reply(&line, json!({"provider": "ollama", "id": self.model, "contextWindow": 1000}));
+                Self::reply(&line, json!({"provider": line["provider"], "id": self.model, "contextWindow": 1000}));
             }
             "set_thinking_level" => {
                 self.effort = line["level"].as_str()?.into();
@@ -871,10 +950,11 @@ impl Fake for Omp {
     }
 
     fn about(&self) -> String {
-        let tools = self.after("--extension").map(|folder| Path::new(&folder).join(".mcp.json"));
+        let folders = self.args.iter().filter_map(|arg| arg.strip_prefix("--extension="));
+        let tools = folders.map(|folder| Path::new(folder).join(".mcp.json")).find(|it| it.is_file());
         let tools = tools.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
         let tools: Value = serde_json::from_str(&tools).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // The engine lets a call of a patient one take four minutes. An older one gives up by itself long before.
         assert!(tools.is_null() || tools["timeout"].as_u64() > Some(240_000), "it is told how long: {tools}");
         // Its tools are given to nobody else, so what is in its own environment is theirs.

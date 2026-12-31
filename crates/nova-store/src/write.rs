@@ -74,7 +74,9 @@ impl Write<'_> {
 
     pub fn put_thing(&mut self, mut thing: Thing) -> Result<()> {
         let before = self.thing(thing.id)?;
-        thing.times.note(&thing.mark, self.now);
+        // The days of a plan are no work.
+        let stands = if thing.waits_for_plan() { nova_model::Mark::Seen } else { thing.mark };
+        thing.times.note(&stands, self.now);
         thing.was_settled(before.as_ref(), self.now);
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
@@ -140,17 +142,20 @@ impl Write<'_> {
     pub fn delete_thing(&mut self, thing: ThingId) -> Result<()> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
         self.db.execute("DELETE FROM words WHERE rowid = ?", [key * PLACES])?;
-        for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains"] {
+        for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains", "sources"] {
             self.db.execute(&format!("DELETE FROM {of} WHERE thing = ?"), [thing.0])?;
         }
         // Seek once per kind in the (kind, id) key. Leave item records alone even when ids coincide.
+        let of_items = vec!["?"; crate::OF_ITEMS.len()].join(", ");
         self.db.execute(
-            "WITH RECURSIVE kinds(kind) AS (
-                SELECT min(kind) FROM kept
-                UNION ALL
-                SELECT (SELECT min(kind) FROM kept WHERE kind > kinds.kind) FROM kinds WHERE kind IS NOT NULL
-             )
-             DELETE FROM kept WHERE kind IN (SELECT kind FROM kinds WHERE kind NOT IN (?1, ?2, ?3, ?4, ?5)) AND id = ?6",
+            &format!(
+                "WITH RECURSIVE kinds(kind) AS (
+                    SELECT min(kind) FROM kept
+                    UNION ALL
+                    SELECT (SELECT min(kind) FROM kept WHERE kind > kinds.kind) FROM kinds WHERE kind IS NOT NULL
+                 )
+                 DELETE FROM kept WHERE kind IN (SELECT kind FROM kinds WHERE kind NOT IN ({of_items})) AND id = ?"
+            ),
             rusqlite::params_from_iter(
                 crate::OF_ITEMS.iter().map(|it| it as &dyn rusqlite::ToSql).chain([&thing.0 as &dyn rusqlite::ToSql]),
             ),

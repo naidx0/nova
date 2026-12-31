@@ -34,8 +34,10 @@ impl Power for Here {
 /// Who works on this computer now.
 #[derive(Default)]
 pub(crate) struct Works {
-    all: HashSet<ThingId>,
+    pub all: HashSet<ThingId>,
     changed: Arc<Notify>,
+    /// Now somebody does, and before nobody did.
+    pub began: Arc<Notify>,
 }
 
 impl Works {
@@ -46,6 +48,8 @@ impl Works {
                 // What runs in a terminal can be a server that never ends.
                 Row::Thing(it)
                     if it.on.is_none()
+                        // It waits for its plan, which can take days.
+                        && !it.waits_for_plan()
                         && matches!(it.mark, Mark::Working { .. })
                         && !matches!(it.kind, Kind::Terminal { .. }) =>
                 {
@@ -58,6 +62,9 @@ impl Works {
         }
         if self.all.is_empty() != none {
             self.changed.notify_one();
+            if none {
+                self.began.notify_one();
+            }
         }
     }
 }

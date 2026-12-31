@@ -22,6 +22,9 @@ pub fn less_motion(system: bool) -> bool {
 pub fn saves_power() -> bool {
     false
 }
+pub fn remote() -> bool {
+    false
+}
 pub struct Work;
 pub fn work() -> Work {
     Work
@@ -33,4 +36,10 @@ pub fn on_power() -> bool {
 pub struct Awake;
 pub fn awake() -> Option<Awake> {
     None
+}
+
+/// This clock stands still while the computer sleeps, on a Mac as on Linux.
+pub fn awake_for() -> std::time::Duration {
+    static FROM: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    FROM.elapsed()
 }

@@ -87,6 +87,11 @@ impl Agent for Codex {
         true
     }
 
+    /// Seen of 0.180.0: `developerInstructions` go into the first message of a talk, and one that goes on keeps that.
+    fn keeps_start(&self) -> bool {
+        true
+    }
+
     /// `project_doc_max_bytes` and the settings of a thread are only about the files of the folder: tried with 0.180.0.
     fn tells_own(&self) -> bool {
         let there = |home: PathBuf| {
@@ -1293,7 +1298,7 @@ impl Speaks {
                     if said.len() > KEPT {
                         said.drain(..said.ceil_char_boundary(said.len() - KEPT / 2));
                     }
-                    call.out = words::said(said);
+                    (call.out, call.inked) = (words::said(said), words::inked(said));
                     desk.call(part, call.clone());
                 }
             }
@@ -1489,6 +1494,9 @@ impl Speaks {
                         Tool::Read if call.state == CallState::Done => String::new(),
                         _ => words::said(said),
                     };
+                    if call.tool == Tool::Run {
+                        call.inked = words::inked(said);
+                    }
                     if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
                         && state == CallState::Done
                         && exit.is_none()

@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@v5
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools && rustup target add "$(uname -m)-unknown-linux-musl"
+      # Where the code of others lies says no now and then. It is asked again, before anything is built.
+      - name: fetch
+        run: |
+          [ "$RUNNER_OS" = Linux ] || cd window
+          for n in 1 2 3 4; do cargo fetch --locked && exit; sleep $((n * 15)); done; exit 1
       - name: pack
         run: |
           # The C of QuickJS keeps the folder that it was compiled in, and pack.py lets nothing out that names the one of the sources.
@@ -32,10 +37,19 @@ jobs:
           cat SHA256SUMS; ls -l
       - uses: actions/upload-artifact@v4
         with: { name: "packed-${{ matrix.on }}", path: out, if-no-files-found: error, retention-days: 14 }
+      - if: runner.os == 'macOS' || runner.os == 'Windows'
+        name: one update, with only what changed and with all of it packed
+        run: |
+          cargo fetch --locked || cargo fetch --locked
+          python3 -V 2>/dev/null && P=python3 || P=python
+          $P -m venv venv; [ -d venv/bin ] && P=venv/bin/python || P=venv/Scripts/python
+          $P -m pip install -q psutil pillow
+          file=out/Nova.exe; [ "$RUNNER_OS" = Windows ] || file=out/Nova-mac.zip
+          $P -u tools/takes.py $file --shots shots
       - if: runner.os == 'macOS'
         name: tried on a Mac
         run: |
-          mkdir shots
+          mkdir -p shots
           app=/Applications/Nova.app
           # After an update the window runs from the folder of its version, and the engine always does.
           looks() {
@@ -59,7 +73,7 @@ jobs:
         name: tried on Windows
         shell: pwsh
         run: |
-          New-Item -ItemType Directory shots | Out-Null
+          New-Item -ItemType Directory -Force shots | Out-Null
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           function Looks($name) {
             Start-Sleep 40

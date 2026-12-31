@@ -23,6 +23,7 @@ const LARGE: u64 = 64 << 20;
 const THEIRS: i64 = 11_644_473_600_000;
 
 const STRANGE: &str = "That is no file of bookmarks, of visited pages or of passwords from a browser.";
+const MIXED: &str = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
 const TOO_MUCH: &str = "This file holds more than a browser saves, so Nova did not open it.";
 
 /// A page of another browser. `times` is 0 for one that was only marked.
@@ -50,7 +51,7 @@ pub struct Brought {
     pub pages: Vec<Page>,
     /// And how many lines were for no site.
     pub logins: Option<(Vec<Login>, usize)>,
-    /// What is in there too, and what Nova takes nothing of: cards, codes, extensions. And how many.
+    /// What is in there too, and what Nova takes nothing of: cards, codes, notes, extensions. And how many.
     pub stays: Vec<(&'static str, usize)>,
 }
 
@@ -82,23 +83,27 @@ impl Brought {
             self.leaves("extensions", saved.extensions.len());
             return self.pages.len() > had || !saved.payment_cards.is_empty() || !saved.extensions.is_empty();
         }
-        let Some((all, left, codes)) = logins(begin) else { return false };
-        self.leaves("codes", codes);
+        let Some(all) = logins(begin) else { return false };
+        all.stays.into_iter().for_each(|(what, many)| self.leaves(what, many));
         let its = self.logins.get_or_insert_default();
-        its.0.extend(all);
-        its.1 += left;
+        its.0.extend(all.logins);
+        its.1 += all.left;
         true
     }
 
     fn leaves(&mut self, what: &'static str, many: usize) {
-        match self.stays.iter_mut().find(|it| it.0 == what) {
-            Some(it) => it.1 += many,
-            None if many > 0 => {
-                self.stays.push((what, many));
-                self.stays.sort_unstable();
-            }
-            None => {}
+        leaves(&mut self.stays, what, many);
+    }
+}
+
+fn leaves(stays: &mut Vec<(&'static str, usize)>, what: &'static str, many: usize) {
+    match stays.iter_mut().find(|it| it.0 == what) {
+        Some(it) => it.1 += many,
+        None if many > 0 => {
+            stays.push((what, many));
+            stays.sort_unstable();
         }
+        None => {}
     }
 }
 
@@ -137,14 +142,19 @@ impl Other {
         all
     }
 
-    /// Reads for a while, so never where the window draws.
-    pub fn brings(&self) -> Result<Vec<Page>, String> {
-        let mut all = vec![];
+    /// And whether something of it could not be read now. Reads for a while, so never where the window draws.
+    pub fn brings(&self) -> Result<(Vec<Page>, bool), String> {
+        let (mut all, mut missed) = (vec![], false);
         for profile in self.profiles() {
-            if let Some(it) = reads(&profile.join(FILES[0])).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
-                marks(&it, &mut all);
+            let marked = profile.join(FILES[0]);
+            match reads(&marked).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+                Some(it) => marks(&it, &mut all),
+                // Who never marked anything has no such file.
+                None => missed |= marked.exists(),
             }
-            all.extend(used(&profile.join(FILES[1])));
+            let (its, whole) = used(&profile.join(FILES[1]));
+            all.extend(its);
+            missed |= !whole;
         }
         // Arc keeps what one pinned beside its people.
         let pinned = self.folder.parent().map(|it| it.join(FILES[2])).filter(|_| self.name == "Arc");
@@ -152,7 +162,11 @@ impl Other {
             pins(&it, &mut all);
         }
         let all = once(all);
-        if all.is_empty() { Err(format!("Nova could not read any bookmarks of {}.", self.name)) } else { Ok(all) }
+        if all.is_empty() {
+            Err(format!("Nova could not read any bookmarks of {}.", self.name))
+        } else {
+            Ok((all, missed))
+        }
     }
 }
 
@@ -240,15 +254,13 @@ fn pins(all: &Value, into: &mut Vec<Page>) {
 }
 
 /// The addresses that were gone to most. The browser may write there meanwhile: nothing is locked for it, and of a page that
-/// is half written comes what was read before.
-fn used(file: &Path) -> Vec<Page> {
+/// is half written comes what was read before. And whether that is all of it.
+fn used(file: &Path) -> (Vec<Page>, bool) {
     let mut all = vec![];
-    if file.is_file() {
-        _ = uses(file, &mut all);
-    }
+    let whole = !file.is_file() || uses(file, &mut all).is_ok();
     all.sort_by_key(|it| std::cmp::Reverse(it.times));
     all.truncate(MOST);
-    all
+    (all, whole)
 }
 
 fn uses(file: &Path, into: &mut Vec<Page>) -> rusqlite::Result<()> {
@@ -316,14 +328,21 @@ pub fn from_file(file: &Path) -> Result<Brought, String> {
         return Err(TOO_MUCH.into());
     }
     let bytes = reads(file).map(Zeroizing::new).ok_or(STRANGE)?;
-    let (mut all, mut any) = (Brought::default(), false);
+    let (mut all, mut any, mut mixed) = (Brought::default(), false, false);
+    let mut takes = |it: &[u8]| {
+        mixed |= is_mixed(&it[..it.len().min(HEAD)]);
+        any |= all.takes(it);
+    };
     if zip::is_one(&bytes) {
-        zip::each(&bytes, |it| any |= all.takes(it)).map_err(|why| match why {
+        zip::each(&bytes, &mut takes).map_err(|why| match why {
             zip::Why::TooMuch => TOO_MUCH,
             zip::Why::Broken => STRANGE,
         })?;
     } else {
-        any = all.takes(&bytes);
+        takes(&bytes);
+    }
+    if mixed {
+        return Err(MIXED.into());
     }
     all.pages = once(all.pages);
     let nothing = all.pages.is_empty() && all.logins.is_none() && all.stays.is_empty();
@@ -381,32 +400,156 @@ fn in_history(all: &[Value]) -> Vec<Page> {
     all
 }
 
-/// The columns go by their names, for every browser has them in another order. Then how many lines were for no site, and
-/// whether there are codes of a second step.
-fn logins(words: &str) -> Option<(Vec<Login>, usize, usize)> {
-    let mut lines = Lines(words);
-    let ([site, name, secret], code) = columns(&lines.next()?)?;
-    let (mut all, mut left, mut codes) = (vec![], 0, 0);
-    for mut line in lines.filter(|line| line.iter().any(|it| !it.is_empty())) {
-        codes += usize::from(code.and_then(|it| line.get(it)).is_some_and(|it| !it.is_empty()));
-        let origin = line.get(site).and_then(|it| origin_of(it));
-        let its = line.get(name).map(|it| it.trim().to_owned());
-        match (origin, its, line.get_mut(secret).filter(|it| !it.is_empty())) {
-            (Some(origin), Some(name), Some(it)) => {
-                all.push(Login { origin, name, secret: Secret::new(std::mem::take(&mut **it)) })
-            }
-            _ => left += 1,
-        }
-    }
-    Some((all, left, codes))
+/// What a file of passwords holds.
+#[derive(Default)]
+struct Kept {
+    logins: Vec<Login>,
+    /// So many lines were for no site, or without a password.
+    left: usize,
+    /// What is no sign-in, and the codes of a second step.
+    stays: Vec<(&'static str, usize)>,
 }
 
-/// Where the site, the name and the password stand in a file of passwords, and where the codes of a second step.
-fn columns(head: &[Zeroizing<String>]) -> Option<([usize; 3], Option<usize>)> {
+fn logins(words: &str) -> Option<Kept> {
+    let mut lines = Lines { rest: words, slashed: false };
+    let at = columns(&lines.next()?).filter(|it| !it.mixed)?;
+    lines.slashed = at.slashed;
+    let mut all = Kept::default();
+    for mut line in lines.filter(|line| line.iter().any(|it| !it.is_empty())) {
+        let says = |at: Option<usize>| at.and_then(|at| line.get(at)).map_or("", |it| it.trim());
+        if let Some(what) = other_than_login(says(Some(at.site)), says(at.kind)) {
+            leaves(&mut all.stays, what, 1);
+            continue;
+        }
+        leaves(&mut all.stays, "codes", usize::from(!says(at.code).is_empty()));
+        let (origins, unusable) = origins(says(Some(at.site)), says(at.more));
+        let name = at.names.iter().map(|at| says(Some(*at))).find(|it| !it.is_empty()).unwrap_or_default().to_owned();
+        let Some(secret) = line.get_mut(at.secret).filter(|it| !it.is_empty()) else {
+            leaves(&mut all.stays, "empty passwords", 1);
+            continue;
+        };
+        if origins.is_empty() {
+            all.left += 1;
+            continue;
+        }
+        leaves(&mut all.stays, "unusable links", unusable);
+        let secret = std::mem::take(secret);
+        // One that is good for several sites is kept for each.
+        all.logins.extend(origins.into_iter().map(|origin| Login {
+            origin,
+            name: name.clone(),
+            secret: Secret::new(secret.to_string()),
+        }));
+    }
+    Some(all)
+}
+
+/// What a line of a password manager is for when it is for no sign-in. Most say the kind, LastPass has an address for notes.
+fn other_than_login(site: &str, kind: &str) -> Option<&'static str> {
+    let kind = kind.to_ascii_lowercase();
+    match &*kind {
+        _ if site == "http://sn" || kind.contains("note") => Some("notes"),
+        "" | "login" | "password" => None,
+        _ if kind.contains("card") => Some("cards"),
+        _ => site.is_empty().then_some("other things"),
+    }
+}
+
+/// The sites of one line, each once, and how many cannot be one. Several stand there with a comma between them, or as a
+/// list in a column of their own.
+fn origins(site: &str, more: &str) -> (Vec<String>, usize) {
+    let more: Vec<String> = serde_json::from_str(more).unwrap_or_default();
+    let (mut all, mut unusable, mut page) = (vec![], 0, false);
+    let every = site.split(',').chain(more.iter().map(String::as_str)).map(str::trim);
+    for one in every.filter(|it| !it.is_empty()) {
+        let whole = one.contains("://");
+        // Behind a page the comma can belong to its address: not guessed.
+        if page && !whole {
+            unusable += usize::from(is_host(one));
+            continue;
+        }
+        let rest = one.split_once("://").map_or(one, |it| it.1);
+        page = rest.trim_end_matches('/').contains(['/', '?', '#']);
+        // What says no scheme is filled in only where there is a lock.
+        let origin = if whole {
+            origin_of(one)
+        } else {
+            is_host(one).then(|| format!("https://{one}")).and_then(|it| origin_of(&it))
+        };
+        match origin {
+            Some(it) if all.contains(&it) => {}
+            Some(it) => all.push(it),
+            None => unusable += 1,
+        }
+    }
+    (all, unusable)
+}
+
+/// Whether it begins as the name of a site: what people type, and what most of these programs keep as it was typed.
+fn is_host(words: &str) -> bool {
+    let host = words.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.split_once(':').map_or(host, |(host, _)| host);
+    let last = host.rsplit_once('.').map_or("", |(_, last)| last);
+    last.len() > 1
+        && last.chars().all(char::is_alphabetic)
+        && host.split('.').all(|it| !it.is_empty() && it.chars().all(|c| c.is_alphanumeric() || c == '-'))
+}
+
+const SITES: [&str; 4] = ["url", "website", "login_uri", "web site"];
+const SECRETS: [&str; 2] = ["password", "login_password"];
+const NAMES: [&str; 4] = ["username", "login_username", "login", "login name"];
+/// Beside a name, for the lines where that is empty.
+const ELSE: [&str; 2] = ["username2", "email"];
+const CODES: [&str; 5] = ["otpauth", "login_totp", "totp", "otpsecret", "one-time password"];
+/// Names that only one of them writes: Bitwarden, KeePass, LastPass, Dashlane, Proton Pass, NordPass, Firefox.
+const OWN: [&[&str]; 7] = [
+    &["login_uri", "login_username", "login_password", "login_totp"],
+    &["login name", "web site"],
+    &["extra", "grouping"],
+    &["username2", "username3", "otpsecret"],
+    &["autofillurls"],
+    &["additional_urls", "cardholdername"],
+    &["httprealm", "formactionorigin"],
+];
+
+/// Where a file of passwords has what Nova takes.
+struct Columns {
+    site: usize,
+    more: Option<usize>,
+    /// The first of them that is filled in counts.
+    names: Vec<usize>,
+    secret: usize,
+    code: Option<usize>,
+    kind: Option<usize>,
+    /// Two makers in one, or a column twice. One cannot say which of them is right.
+    mixed: bool,
+    /// KeePass writes a quote as `\"` and a backslash as `\\`, where all others write a quote twice.
+    slashed: bool,
+}
+
+/// They go by their names, for every browser and every password manager has them in another order.
+fn columns(head: &[Zeroizing<String>]) -> Option<Columns> {
     let head: Vec<_> = head.iter().map(|it| it.trim().to_ascii_lowercase()).collect();
     let column = |names: &[&str]| head.iter().position(|it| names.contains(&it.as_str()));
-    let (site, secret) = (column(&["url", "website"])?, column(&["password"])?);
-    Some(([site, column(&["username", "login", "email"])?, secret], column(&["otpauth"])))
+    let many = |names: &[&str]| head.iter().filter(|it| names.contains(&it.as_str())).count();
+    let names: Vec<_> = NAMES.iter().chain(&ELSE).filter_map(|it| column(&[it])).collect();
+    (!names.is_empty()).then_some(())?;
+    // These two have words of their own for them, Bitwarden for the password too.
+    let plain = many(&["url", "website", "username", "login", "email", "totp", "otpauth"]) > 0;
+    Some(Columns {
+        site: column(&SITES)?,
+        more: column(&["additional_urls"]),
+        names,
+        secret: column(&SECRETS)?,
+        code: column(&CODES),
+        kind: column(&["type"]),
+        mixed: [&SITES[..], &SECRETS, &NAMES, &CODES].iter().any(|it| many(it) > 1)
+            || head.iter().any(|it| !it.is_empty() && many(&[it]) > 1)
+            || OWN.iter().filter(|it| many(it) > 0).count() > 1
+            || (plain && many(OWN[0]) + many(OWN[1]) > 0)
+            || (many(OWN[0]) > 0 && many(&["password"]) > 0),
+        slashed: many(OWN[1]) > 0,
+    })
 }
 
 /// So much of a file says what it is.
@@ -443,27 +586,42 @@ pub fn archive_holds(file: &Path) -> bool {
 }
 
 fn is_logins(head: &[u8]) -> bool {
+    first_line(head).is_some()
+}
+
+/// Whether nobody can say which column is the right one.
+fn is_mixed(head: &[u8]) -> bool {
+    first_line(head).is_some_and(|it| it.mixed)
+}
+
+fn first_line(head: &[u8]) -> Option<Columns> {
     let words = Zeroizing::new(String::from_utf8_lossy(head).into_owned());
-    Lines(words.trim_start_matches('\u{feff}').trim_start()).next().is_some_and(|it| columns(&it).is_some())
+    let rest = words.trim_start_matches('\u{feff}').trim_start();
+    Lines { rest, slashed: false }.next().and_then(|it| columns(&it))
 }
 
 /// The lines of such a file. What stands between quotes may hold a comma, a quote or a new line.
-struct Lines<'a>(&'a str);
+struct Lines<'a> {
+    rest: &'a str,
+    /// A backslash takes the next sign as it is.
+    slashed: bool,
+}
 
 impl Iterator for Lines<'_> {
     type Item = Vec<Zeroizing<String>>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.0.is_empty() {
+        if self.rest.is_empty() {
             return None;
         }
         // Room enough from the first, so that no half of a password is left behind where it grew out of.
-        let room = || Zeroizing::new(String::with_capacity(self.0.len().min(4096)));
+        let room = || Zeroizing::new(String::with_capacity(self.rest.len().min(4096)));
         let (mut line, mut one, mut quoted) = (vec![], room(), false);
-        let mut all = self.0.char_indices().peekable();
-        let mut end = self.0.len();
+        let mut all = self.rest.char_indices().peekable();
+        let mut end = self.rest.len();
         while let Some((at, c)) = all.next() {
             match c {
+                '\\' if self.slashed && quoted => one.extend(all.next().map(|it| it.1)),
                 '"' if quoted && all.peek().is_some_and(|it| it.1 == '"') => {
                     all.next();
                     one.push('"');
@@ -479,7 +637,7 @@ impl Iterator for Lines<'_> {
             }
         }
         line.push(one);
-        self.0 = &self.0[end..];
+        self.rest = &self.rest[end..];
         Some(line)
     }
 }
@@ -534,7 +692,7 @@ mod tests {
         assert_eq!(all.iter().map(|it| it.name).collect::<Vec<_>>(), ["Chrome"]);
         let last = 13_350_000_000_000 - THEIRS;
         assert_eq!(
-            all[0].brings().unwrap(),
+            all[0].brings().unwrap().0,
             [
                 page("https://bread.example/", "Start", Some(""), 40, last),
                 page("https://bread.example/loaf", "Loaf", Some("Recipes"), 0, 0),
@@ -563,7 +721,7 @@ mod tests {
             let mut bytes = whole.clone();
             bytes[from..to].fill(0xa5);
             std::fs::write(&file, bytes).unwrap();
-            others(home.path())[0].brings().unwrap()
+            others(home.path())[0].brings().unwrap().0
         };
         let marked = |all: &[Page]| all.iter().filter(|it| it.folder.is_some()).count();
         for (from, to) in [(0, 100), (4096, 8192), (whole.len() / 2, whole.len() / 2 + 4096), (0, whole.len())] {
@@ -571,7 +729,39 @@ mod tests {
         }
         assert!(torn(whole.len() / 2, whole.len() / 2 + 4096).len() > 100, "what came before the tear is there");
         std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
-        assert_eq!(marked(&others(home.path())[0].brings().unwrap()), 3);
+        assert_eq!(marked(&others(home.path())[0].brings().unwrap().0), 3);
+    }
+
+    /// On Windows another program can shut a file for all others. What is whole comes, and one hears that it is not all.
+    #[test]
+    fn what_cannot_be_read_now_is_said_and_the_rest_comes() {
+        let home = tempfile::tempdir().unwrap();
+        let its = chrome(home.path()).join("Default");
+        let brings = || others(home.path())[0].brings().unwrap();
+        assert!(!brings().1, "all of it was read");
+        // Whoever has it open as Chrome does shuts nobody out.
+        let open = rusqlite::Connection::open(its.join("History")).unwrap();
+        open.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;").unwrap();
+        assert_eq!((brings().0.len(), brings().1), (4, false));
+        drop(open);
+        #[cfg(windows)]
+        let shut = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::File::options().read(true).share_mode(0).open(its.join("History")).unwrap()
+        };
+        #[cfg(not(windows))]
+        std::fs::write(its.join("History"), "not one of these").unwrap();
+        assert_eq!((brings().0.len(), brings().1), (3, true), "the bookmarks are there");
+        #[cfg(windows)]
+        drop(shut);
+        std::fs::write(its.join("Bookmarks"), "{\"roots\": ").unwrap();
+        assert!(brings().1, "half of the bookmarks is none");
+        // Somebody who never went anywhere has no such file, and nothing is missing.
+        for who in ["Default", "Profile 1"] {
+            _ = std::fs::remove_file(its.with_file_name(who).join("History"));
+            std::fs::write(its.with_file_name(who).join("Bookmarks"), r#"{"roots": {"other": {"children": [{"type": "url", "name": "Bread", "url": "https://bread.example/"}]}}}"#).unwrap();
+        }
+        assert_eq!((brings().0.len(), brings().1), (1, false));
     }
 
     /// Its sign-ins lie beside what is read. They cannot even be opened here, and nobody notices.
@@ -591,7 +781,7 @@ mod tests {
             std::fs::File::options().write(true).open(file).unwrap().set_times(times).unwrap();
         }
         let before = std::fs::read_dir(&its).unwrap().count();
-        assert!(!others(home.path())[0].brings().unwrap().is_empty());
+        assert!(!others(home.path())[0].brings().unwrap().0.is_empty());
         for file in &closed {
             assert_eq!(std::fs::metadata(file).unwrap().atime(), 1_000_000, "{file:?} was read");
         }
@@ -732,6 +922,9 @@ mod tests {
         ] {
             assert_eq!(holds(browser), Holds::Passwords, "{browser}");
         }
+        for (who, words) in MANAGERS {
+            assert_eq!(holds(words), Holds::Passwords, "{who}");
+        }
         for other in [
             "",
             "url,visits\nhttps://a.example/,3",
@@ -792,10 +985,192 @@ mod tests {
         );
     }
 
+    /// The first lines as each of them writes it today, and entries that are all made up.
+    const MANAGERS: [(&str, &str); 10] = [
+        (
+            "KeePass",
+            "\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\r\n\"Shop\",\"ada\",\"word-1\",\"shop.example\",\"a \\\"note\\\"\"\r\n",
+        ),
+        (
+            "Bitwarden",
+            "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n\
+            ,1,login,Shop,,,0,\"https://shop.example/in,https://mail.shop.example\",ada,word-1,AAAA\n\
+            ,,note,Door,the code is 1,,0,,,,\n",
+        ),
+        (
+            "1Password",
+            "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n\
+            Shop,shop.example,ada,word-1,otpauth://totp/x?secret=AAAA,false,false,,\n",
+        ),
+        (
+            "LastPass",
+            "url,username,password,totp,extra,name,grouping,fav\n\
+            https://shop.example/in,ada,word-1,AAAA,,Shop,,0\nhttp://sn,,,,the code is 1,Door,,0\n",
+        ),
+        (
+            "Dashlane",
+            "username,username2,username3,title,password,note,url,category,otpSecret\n\
+            ada,,,Shop,word-1,,https://shop.example,,AAAA\n",
+        ),
+        (
+            "Proton Pass",
+            "type,name,url,autofillUrls,email,username,password,note,totp,createTime,modifyTime,vault\r\n\
+            login,Shop,\"https://shop.example/, https://mail.shop.example/\",,ada,,word-1,,AAAA,1,1,Mine\r\n\
+            note,Door,,,,,,the code is 1,,1,1,Mine\r\ncreditCard,Card,,,,,,{},,1,1,Mine\r\nalias,Post,,,x@post.example,,,,,1,1,Mine",
+        ),
+        (
+            "KeePassXC",
+            "\"Group\",\"Title\",\"Username\",\"Password\",\"URL\",\"Notes\",\"TOTP\",\"Icon\",\"Last Modified\",\"Created\"\n\
+            \"Root\",\"Shop\",\"ada\",\"word-1\",\"https://shop.example\",\"\",\"AAAA\",\"0\",\"\",\"\"\n",
+        ),
+        (
+            "NordPass",
+            "name,url,additional_urls,username,password,note,cardholdername,cardnumber,cvc,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state,type,custom_fields\n\
+            Shop,https://shop.example,\"[\"\"https://mail.shop.example\"\"]\",ada,word-1,,,,,,,,,,,,,,,,password,\n\
+            Card,,,,,,Ada,0000,1,1/30,,,,,,,,,,,credit_card,\nDoor,,,,,the code is 1,,,,,,,,,,,,,,,note,\n",
+        ),
+        (
+            "Firefox",
+            "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\",\"timeCreated\",\"timeLastUsed\",\"timePasswordChanged\"\r\n\
+            \"https://shop.example\",\"ada\",\"word-1\",,\"https://shop.example\",\"{1}\",\"1\",\"1\",\"1\"",
+        ),
+        (
+            "Apple",
+            "Title,URL,Username,Password,Notes,OTPAuth\nShop,https://shop.example/,ada,word-1,,otpauth://totp/x?secret=AAAA\n",
+        ),
+    ];
+
+    #[test]
+    fn the_file_of_every_password_manager_is_read() {
+        for (who, words) in MANAGERS {
+            let mut it = Brought::default();
+            assert!(it.takes(words.as_bytes()), "{who}");
+            let (all, left) = it.logins.unwrap();
+            let all: Vec<_> =
+                all.into_iter().map(|it| (it.origin, it.name, it.secret.into_words().to_string())).collect();
+            let at = |origin: &str| (origin.to_owned(), "ada".to_owned(), "word-1".to_owned());
+            let mut its = vec![at("https://shop.example")];
+            if ["Bitwarden", "Proton Pass", "NordPass"].contains(&who) {
+                its.push(at("https://mail.shop.example"));
+            }
+            let mut stays = if ["Firefox", "KeePass"].contains(&who) { vec![] } else { vec![("codes", 1)] };
+            match who {
+                "Bitwarden" | "LastPass" => stays.push(("notes", 1)),
+                "Proton Pass" => stays.extend([("cards", 1), ("notes", 1), ("other things", 1)]),
+                "NordPass" => stays = vec![("cards", 1), ("notes", 1)],
+                _ => {}
+            }
+            stays.sort_unstable();
+            assert_eq!((all, left, it.stays), (its, 0, stays), "{who}");
+        }
+    }
+
+    fn brought(words: &str) -> Brought {
+        let mut all = Brought::default();
+        assert!(all.takes(words.as_bytes()), "{words}");
+        all
+    }
+
+    fn origins_of(site: &str) -> (Vec<String>, usize, Vec<(&'static str, usize)>) {
+        let it = brought(&format!("url,username,password\n\"{site}\",ada,w\n"));
+        let (all, left) = it.logins.unwrap();
+        (all.into_iter().map(|it| it.origin).collect(), left, it.stays)
+    }
+
+    #[test]
+    fn line_by_line_the_name_that_is_there_counts() {
+        let names = "url,email,username,password\nhttps://a.example,ada@post.example,,w\nhttps://b.example,ada@post.example,ada,w\nhttps://c.example,,,w\n";
+        let all: Vec<_> = brought(names).logins.unwrap().0.into_iter().map(|it| it.name).collect();
+        assert_eq!(all, ["ada@post.example", "ada", ""]);
+    }
+
+    /// Filled in only where there is a lock.
+    #[test]
+    fn an_address_without_a_scheme_counts_as_https_and_never_as_http() {
+        for (site, all) in [
+            ("Shop.example", &["https://shop.example"][..]),
+            ("shop.example:8443/in", &["https://shop.example:8443"]),
+            ("a.example, b.example, a.example/in", &["https://a.example", "https://b.example"]),
+        ] {
+            assert_eq!(origins_of(site), (all.iter().map(|it| it.to_string()).collect(), 0, vec![]), "{site}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_says_http_itself_stays_as_it_is() {
+        let both = vec!["http://shop.example".into(), "http://intranet".into()];
+        assert_eq!(origins_of("http://shop.example/in, http://intranet/"), (both, 0, vec![]));
+    }
+
+    #[test]
+    fn what_cannot_be_an_address_is_left_out_and_said() {
+        for site in ["androidapp://com.shop", "intranet", "intranet:8080/in", "ada@post.example", "version 1.5", "1.5"]
+        {
+            assert_eq!(origins_of(site), (vec![], 1, vec![]), "{site}");
+        }
+        // Beside one that is good. A comma behind a page may belong to its address: not guessed, and said.
+        let shop = vec!["https://shop.example".to_owned()];
+        for site in
+            ["androidapp://com.shop,https://shop.example", "intranet,shop.example", "https://shop.example/a,b.example"]
+        {
+            assert_eq!(origins_of(site), (shop.clone(), 0, vec![("unusable links", 1)]), "{site}");
+        }
+        assert_eq!(origins_of("https://shop.example/a?x=1,2"), (shop, 0, vec![]));
+    }
+
+    /// KeePass writes a quote as `\"`, all others write it twice. Read the other way it would be another password.
+    #[test]
+    fn a_backslash_means_something_only_in_the_file_of_keepass() {
+        let secret = |words: &str| {
+            let all = brought(words).logins.unwrap().0;
+            all.into_iter().map(|it| it.secret.into_words().to_string()).collect::<Vec<_>>()
+        };
+        let site = "https://a.example";
+        let keepass = format!(
+            r#""Account","Login Name","Password","Web Site","Comments"
+"A","ada","a\"b\\c,","{site}",""
+"B","ada","end\\","{site}",""
+"#
+        );
+        assert_eq!(secret(&keepass), [r#"a"b\c,"#, r"end\"]);
+        let other = format!("url,username,password\n{site},ada,\"a\\\\b\\\"\n{site},ada,end\\\n");
+        assert_eq!(secret(&other), [r"a\\b\", r"end\"]);
+    }
+
+    /// Never half of it, and never to an agent either.
+    #[test]
+    fn a_file_of_two_makers_or_with_a_column_twice_is_refused_and_still_kept_from_agents() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it");
+        let mixed = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
+        for head in [
+            "url,username,password,password",
+            "url,URL,username,password",
+            "url,website,username,password",
+            "url,username,password,note,note",
+            "url,username,password,login_password",
+            "login_uri,login_username,login_password,username",
+            "url,login_username,password",
+            "url,username,login,password",
+            "url,login name,password",
+            "web site,username,password",
+            "url,additional_urls,username,password,otpsecret",
+        ] {
+            let words = format!("{head}\n{}\n", "https://a.example,".repeat(head.split(',').count() - 1) + "made-up");
+            let html = ("a", &b"<DL><DT><A HREF=\"https://a.example/\">A</A></DL>"[..]);
+            let packed = zip::packs(&[html, ("b", words.as_bytes())], None);
+            for bytes in [words.as_bytes(), &packed] {
+                std::fs::write(&file, bytes).unwrap();
+                assert_eq!(from_file(&file).err().as_deref(), Some(mixed), "{head}");
+                assert!(holds(&file) == Holds::Passwords || archive_holds(&file), "{head}");
+            }
+        }
+    }
+
     #[test]
     fn passwords_of_every_browser_are_read_by_the_names_of_their_columns() {
         let read = |words: &str| {
-            let (all, left, _) = logins(words).unwrap();
+            let Kept { logins: all, left, .. } = logins(words).unwrap();
             let all = all.into_iter().map(|it| (it.origin, it.name, it.secret.into_words().to_string()));
             (all.collect::<Vec<_>>(), left)
         };
@@ -807,6 +1182,7 @@ mod tests {
         let all = vec![one("https://shop.example", "ada", "a,\"b\"\nc"), one("https://shop.example", "bob", " two ")];
         assert_eq!(read(chrome), (all, 1));
         let safari = "Title,URL,Username,Password,Notes,OTPAuth\nShop,http://localhost:3000/,,word,,\nNone,https://a.example/,ada,,,";
-        assert_eq!(read(safari), (vec![one("http://localhost:3000", "", "word")], 1));
+        assert_eq!(read(safari), (vec![one("http://localhost:3000", "", "word")], 0));
+        assert_eq!(brought(safari).stays, [("empty passwords", 1)]);
     }
 }

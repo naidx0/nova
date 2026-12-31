@@ -55,6 +55,98 @@ fn what_waits_stands_at_the_box_and_goes_into_the_talk_once_it_is_read() {
     assert_eq!((says(&w, t), talk(&w, t)), (vec!["Two.".into()], 1));
 }
 
+/// The host claimed One in its original place. Only the end of the previous
+/// turn and Two fit in the first page when the window opens again.
+#[test]
+fn a_follow_up_stays_queued_when_the_start_is_on_an_older_page() {
+    let (mut w, t) = at_work(&["One."]);
+    let first = of(&w, t, "One.");
+    let items = &w.all[0].file.items[&t];
+    let previous = items[0].run;
+    let mut one = items.iter().find(|it| it.id == first).unwrap().clone();
+    let Body::Said(said) = &mut one.body else { unreachable!() };
+    said.sent = Sent::Starting;
+    one.run = Some(RunId(w.all[0].id()));
+    let end = w.all[0].item(t, previous, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end, one]);
+    w.all[0].change(t, |it| {
+        it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    });
+    w.rest();
+    w.app.desk.typed(t, "Two.");
+    w.app.desk.send(t, None);
+    w.act();
+    w.rest();
+    let two = of(&w, t, "Two.");
+    assert_eq!(says(&w, t), ["Two."]);
+    w.all[0].page = 2;
+    w.app.die();
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().busy());
+    assert_eq!(says(&w, t), ["Two."], "after reopening");
+    assert_eq!(of(&w, t, "Two."), two);
+    assert_eq!(talk(&w, t), 0);
+    let active = w.app.desk.thing(t).unwrap().clone();
+    w.all[0].change(t, |it| {
+        it.mark = Mark::Idle;
+        it.at_it = None;
+    });
+    w.rest();
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "the session stopped working");
+    w.all[0].change(t, |it| {
+        it.mark = active.mark;
+        it.at_it = active.at_it;
+    });
+    w.rest();
+    assert_eq!(says(&w, t), ["Two."]);
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!(w.app.desk.paper(t).text, "Two.", "Stop returns the queued words");
+}
+
+#[test]
+fn a_first_message_on_an_older_page_is_not_queued_while_the_agent_starts() {
+    let (mut w, t) = at_work(&[]);
+    let run = w.all[0].file.items[&t][0].run;
+    let end = w.all[0].item(t, run, Body::Ended(Ended::default()));
+    // Include the preceding end so the window does not fetch the older page.
+    let next = Some(RunId(w.all[0].id()));
+    let word = w.all[0].item(t, next, Body::Words { text: "Done.".into(), done: true });
+    let done = w.all[0].item(t, next, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end, word, done]);
+    w.all[0].change(t, |it| it.mark = Mark::Idle);
+    w.all[0].page = 3;
+    w.app.die();
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    w.rest();
+    w.app.desk.typed(t, "Begin.");
+    w.app.desk.send(t, None);
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1));
+    w.act();
+    // The host marks the session busy before a program claims this message.
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().busy());
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "waiting for the program");
+    // After a plan limit the row can still name the old agent before a new claim.
+    for line in ["Starting", words::SHORTENS] {
+        w.all[0].change(t, |it| {
+            it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+            it.line = line.into();
+        });
+        w.rest();
+        assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "{line}");
+    }
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert!(w.app.desk.paper(t).text.is_empty());
+}
+
 /// The first message of a turn never was in the list.
 #[test]
 fn what_nothing_stands_before_is_in_the_talk_from_the_press_on() {
@@ -208,6 +300,65 @@ fn the_arrow_goes_through_them() {
     assert_eq!(says(&w, t), ["One."]);
 }
 
+/// What was given to a card is changed in the card, and its lines are nothing that a person writes. The arrow passes over them,
+/// and taken back they come into no box but into the card: from its agent, with a stop, and while its computer is away. When the
+/// card is not here nothing else has them, so then they do.
+#[test]
+fn what_was_given_to_a_card_comes_into_no_box() {
+    let card = "```ask\ntitle Before I begin\nWhich boxes? | any of Small, *Family\nOrder until | a day\n```";
+    let lines = "Before I begin\nWhich boxes? | Small | changed\nOrder until | | left open";
+    let (mut w, t) = at_work(&["One."]);
+    w.app.desk.draws_cards();
+    let one = of(&w, t, "One.");
+    let gives = |w: &mut World| {
+        w.app.desk.say_back(t, lines, vec![]);
+        w.act();
+        w.rest();
+        of(w, t, lines)
+    };
+    let given = gives(&mut w);
+    w.app.desk.take_back(t, given);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], lines), "its card is not here");
+    w.app.desk.typed(t, "");
+    w.all[0].add(t, Body::Words { text: card.into(), done: true });
+    w.rest();
+    let given = gives(&mut w);
+    assert_eq!(w.app.desk.joins(t, given), None, "in one message with other words its card would not know it");
+    assert!(w.app.desk.edit_next(t, false));
+    assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(one), "the arrow passes over it");
+    assert!(!w.app.desk.edit_next(t, true));
+    w.app.desk.let_go(t);
+    w.app.desk.take_back(t, given);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], ""));
+    // Its window sends what is in the card, or changes it, and then it is as that says.
+    let is_card = |it: &&Item| matches!(&it.body, Body::Words { text, .. } if text == card);
+    let row = w.all[0].file.items[&t].iter().find(is_card).unwrap().id;
+    let in_card = |w: &mut World| {
+        let all: Vec<_> = w.app.desk.in_cards(t, row).map(|(nth, is)| (nth, is.contains("Small"))).collect();
+        w.app.desk.fills_card(t, row, 0, None);
+        all
+    };
+    assert_eq!(in_card(&mut w), [(0, true)]);
+    gives(&mut w);
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, "One."), "what one wrote is back, and only that");
+    assert_eq!(in_card(&mut w), [(0, true)], "after a stop");
+    w.app.desk.typed(t, "");
+    w.app.cut(&mut w.all, 0);
+    w.app.desk.say_back(t, lines, vec![]);
+    w.act();
+    let given = of(&w, t, lines);
+    w.app.desk.take_back(t, given);
+    assert_eq!((says(&w, t).len(), w.app.desk.paper(t).text), (0, ""));
+    assert_eq!(in_card(&mut w), [(0, true)], "it never left");
+}
+
 /// Its computer is away and has not heard of it: it is changed right here, and goes as it is now.
 #[test]
 fn one_that_never_left_is_changed_here() {
@@ -240,6 +391,67 @@ fn a_stop_brings_the_changed_words_back_too() {
     w.act();
     w.rest();
     assert_eq!(w.app.desk.paper(t).text, "One.\n\nThree.\n\nTwo, changed.");
+}
+
+/// Nova said that nothing there can be stopped, and once the line was back the messages were gone from their turn all the same.
+#[test]
+fn a_stop_that_is_given_up_takes_nothing_back_either() {
+    let went = |w: &World| -> Vec<&'static str> {
+        let is = |up: &Up| match up {
+            Up::Do(it) if matches!(it.act, Act::TakeBack { .. }) => Some("back"),
+            Up::Do(it) if matches!(it.act, Act::Stop { .. }) => Some("stop"),
+            _ => None,
+        };
+        w.app.ups.iter().filter_map(is).collect()
+    };
+    let (both, box_of) =
+        (|| vec!["One.".to_owned(), "Two.".into()], |w: &World, t| w.app.desk.paper(t).text.to_owned());
+    for comes in [true, false] {
+        let (mut w, t) = at_work(&["One.", "Two."]);
+        w.app.link_anew(&mut w.all, 0);
+        w.act();
+        w.app.notes.clear();
+        let pressed = w.app.now;
+        w.app.desk.stop(t);
+        w.act();
+        if comes {
+            w.rest();
+            assert_eq!(went(&w), ["back", "back", "stop"], "none of them begins when the turn has ended");
+        } else {
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)]);
+            w.app.now += 2 * 60 * 60_000;
+            w.rest();
+            assert_eq!(went(&w), Vec::<&str>::new());
+            assert_eq!((says(&w, t), box_of(&w, t)), (both(), String::new()), "as if nobody had pressed it");
+            w.app.desk.stop(t);
+            w.act();
+            w.rest();
+        }
+        assert_eq!((says(&w, t), box_of(&w, t)), (vec![], "One.\n\nTwo.".into()), "the line came in time: {comes}");
+    }
+}
+
+/// The new words are in the box at once. The message waits on as it was, and the next Stop brings its words back too.
+#[test]
+fn a_stop_that_is_given_up_loses_no_words_of_the_one_that_is_being_changed() {
+    let (mut w, t) = at_work(&["One.", "Two."]);
+    let two = of(&w, t, "Two.");
+    w.app.desk.edit(t, two);
+    w.app.desk.edited(t, |it| it.text = "Two, changed.".into());
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.desk.stop(t);
+    w.app.now += 30_000;
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into(), "Two.".into()], "Two, changed."));
+    w.app.desk.typed(t, "");
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec![], "One.\n\nTwo."));
 }
 
 /// The second is removed before the answer about the first has come. Neither is in the box, and Undo brings back each.
@@ -435,6 +647,7 @@ fn a_change_that_its_computer_refuses_ends_with_the_words_in_the_box() {
             done: false,
             read: false,
             was: None,
+            kept: None,
         };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.act();
@@ -572,8 +785,8 @@ fn undo_passes_over_what_a_stop_brought_back() {
     assert_eq!((there(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], "Two, changed."));
 }
 
-/// The arrow brings what the person typed. An answer comes without its question, and what is not read yet does not come:
-/// sent once more it would be there twice.
+/// The arrow brings what the person typed. An answer comes without its question, what was given to a card not at all, and what is
+/// not read yet does not come: sent once more it would be there twice.
 #[test]
 fn what_was_said_before_is_in_the_persons_own_words() {
     let (mut w, t) = at_work(&[]);
@@ -594,6 +807,7 @@ fn what_was_said_before_is_in_the_persons_own_words() {
         said("Look at the till.", Sent::Taken),
         said("You asked: Which colour?\nMy answer: Blue", Sent::Taken),
         said("Go on from where you were.", Sent::Taken),
+        said("Before I begin\nWhich boxes? | Small | changed", Sent::Taken),
     ];
     let mut all: Vec<_> = all.into_iter().map(|it| w.all[0].item(t, None, it)).collect();
     let there = w.all[0].item(t, None, said("Not read yet.", Sent::Starting));
@@ -621,6 +835,7 @@ fn a_stop_brings_the_new_words_that_were_kept_and_did_not_go_yet() {
             done: true,
             read: false,
             was: None,
+            kept: None,
         };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.rest();
@@ -641,6 +856,67 @@ fn a_stop_brings_the_new_words_that_were_kept_and_did_not_go_yet() {
     }
 }
 
+/// Its agent has the old words and has not said yet whether it read them. The new ones stand there, and opened once more they
+/// stay as they are, or become what it was at first when somebody types that.
+#[test]
+fn agreed_words_that_did_not_go_yet_stand_in_the_list_and_are_what_one_leaves_as_it_is() {
+    for back in [false, true] {
+        for escape in [false, true] {
+            let (mut w, t) = at_work(&["One."]);
+            let one = of(&w, t, "One.");
+            w.app.desk.edit(t, one);
+            w.act();
+            w.rest();
+            let mut held = w.all[0].things().iter().find_map(|it| it.waiting.held.clone()).unwrap();
+            w.app.desk.let_go(t);
+            w.act();
+            w.rest();
+            (held.draft.text, held.done) = ("One, changed.".into(), true);
+            w.all[0].change(t, |it| it.waiting.held = Some(held));
+            w.rest();
+            assert_eq!(says(&w, t), ["One, changed."]);
+            assert!(w.app.desk.edit(t, one));
+            assert_eq!(w.app.desk.edits(t).unwrap().1.text, "One, changed.");
+            w.act();
+            w.rest();
+            if back {
+                w.app.desk.edited(t, |it| it.text = "One.".into());
+            }
+            if escape {
+                w.app.desk.let_go(t);
+            } else {
+                w.app.desk.keep_edit(t);
+            }
+            w.act();
+            w.rest();
+            let is = if back && !escape { "One." } else { "One, changed." };
+            assert_eq!(says(&w, t), [is], "back {back}, escape {escape}");
+            assert!(w.all[0].things().iter().all(|it| it.waiting.held.is_none()));
+        }
+    }
+}
+
+/// Its computer is older and does not say what was kept. It goes on as before: the old words, and nothing stays held.
+#[test]
+fn with_a_computer_that_does_not_know_what_was_kept_all_goes_on_as_before() {
+    let (mut w, t) = at_work(&["One."]);
+    let one = of(&w, t, "One.");
+    w.app.desk.edit(t, one);
+    w.act();
+    w.rest();
+    w.all[0].change(t, |it| {
+        let held = it.waiting.held.as_mut().unwrap();
+        (held.draft.text, held.kept) = ("One, changed.".into(), None);
+    });
+    w.rest();
+    assert_eq!(says(&w, t), ["One."]);
+    w.app.desk.let_go(t);
+    w.act();
+    w.rest();
+    assert_eq!(says(&w, t), ["One."]);
+    assert!(w.app.desk.edits(t).is_none() && w.all[0].things().iter().all(|it| it.waiting.held.is_none()));
+}
+
 /// The window that kept them is gone, and the old ones were read. Whoever changes another one here gets them first.
 #[test]
 fn new_words_of_a_window_that_is_gone_are_not_lost_when_another_one_is_changed() {
@@ -648,7 +924,8 @@ fn new_words_of_a_window_that_is_gone_are_not_lost_when_another_one_is_changed()
     let [one, two] = ["One.", "Two."].map(|it| of(&w, t, it));
     let draft = waiting::Words { text: "One, changed.".into(), ..Default::default() };
     let at = w.all[0].now - 2 * waiting::SILENT;
-    let held = waiting::Held { item: one, by: Default::default(), at, draft, done: true, read: true, was: None };
+    let held =
+        waiting::Held { item: one, by: Default::default(), at, draft, done: true, read: true, was: None, kept: None };
     w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
     is_read(&mut w, t, one);
     assert!(w.app.desk.edit(t, two));
@@ -734,8 +1011,16 @@ fn new_words_that_came_too_late_stand_in_the_list_until_somebody_decides() {
         is_read(&mut w, t, one);
         let draft = waiting::Words { text: "One, changed.".into(), ..Default::default() };
         let item = if far { ItemId::new() } else { one };
-        let held =
-            waiting::Held { item, by: Default::default(), at: w.all[0].now, draft, done: true, read: true, was: None };
+        let held = waiting::Held {
+            item,
+            by: Default::default(),
+            at: w.all[0].now,
+            draft,
+            done: true,
+            read: true,
+            was: None,
+            kept: None,
+        };
         w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
         w.rest();
         let late = |w: &World| w.app.desk.changed_late(t).map(|it| it.text.clone());
@@ -831,7 +1116,8 @@ fn send_now_of_one_that_a_gone_window_was_changing_keeps_what_was_typed() {
     let one = of(&w, t, "One.");
     let draft = waiting::Words { text: "One, and a half".into(), ..Default::default() };
     let at = w.all[0].now - 2 * waiting::SILENT;
-    let held = waiting::Held { item: one, by: Default::default(), at, draft, done: false, read: false, was: None };
+    let held =
+        waiting::Held { item: one, by: Default::default(), at, draft, done: false, read: false, was: None, kept: None };
     w.all[0].change(t, |it| it.waiting.held = Some(Box::new(held)));
     w.rest();
     w.app.desk.send_now(t, one);

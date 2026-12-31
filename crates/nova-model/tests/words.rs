@@ -107,6 +107,33 @@ fn skills_are_asked_of_one_project_and_only_its_switch_is_kept() {
     }
 }
 
+#[test]
+fn a_skill_is_taken_away_and_brought_back_by_an_id_of_the_window() {
+    use serde_json::json;
+    for act in [
+        json!({"remove_skill":{"id":ID,"workspace":ID,"skill":{"home":"writing/notes"}}}),
+        json!({"bring_skill":{"id":ID,"workspace":ID}}),
+    ] {
+        let it: Act = serde_json::from_value(act.clone()).unwrap();
+        assert!(!matches!(it, Act::Unknown(_)), "it has no receipt: {act}");
+        assert_eq!(serde_json::to_value(it).unwrap(), act);
+    }
+    let ask = json!({"skill_ways":ID});
+    let get: Get = serde_json::from_value(ask.clone()).unwrap();
+    assert!(!matches!(get, Get::Unknown(_)), "nobody says which can go");
+    assert_eq!(serde_json::to_value(get).unwrap(), ask);
+    let got = json!({"skill_ways":{
+        "goes":[
+            [{"home":"notes"},"alone"],
+            [{"project":"hours"},"shared"],
+            [{"home":"plugins/x/cup"},{"stays":"Comes with the plugin Figma"}]
+        ],
+        "gone":[{"id":ID,"skill":{"project":"old"},"name":"old","until":9}]
+    }});
+    let reply: Got = serde_json::from_value(got.clone()).unwrap();
+    assert_eq!(serde_json::to_value(reply).unwrap(), got);
+}
+
 /// Rows and items as they lie in files today. They must read and write the same in every later version: a new field
 /// needs a default, a name never changes.
 #[test]
@@ -499,6 +526,21 @@ fn a_line_of_a_list_has_no_marks_in_it() {
     assert_eq!(line("```mermaid\npie title Bread\n\"Rye\" : 1\n```"), "Bread");
     assert_eq!(line("```mermaid\ngraph TD\nA-->B\n```\nSo."), "So.");
     assert_eq!(line(":::cards\n:::card Fly\n- **Price** 7\n:::\n:::"), "Fly");
+}
+
+/// A turn that ends with a form says in the list what it asks, and not how that is written.
+#[test]
+fn what_one_presses_is_known_by_its_name_in_a_list() {
+    let line = |text: &str| plain_line(text);
+    assert_eq!(line("```ask\ntitle Before I begin\nWhen? | a day, *2027-06-19 | A Saturday\n```"), "Before I begin");
+    assert_eq!(line("```ask\nWhen? | a day, *2027-06-19 | A Saturday\nHow many?\n```"), "When?");
+    assert_eq!(line("```choice\n*Loft \\| new | \u{20ac}320\nBarn | \u{20ac}180\n```"), "Loft | new");
+    assert_eq!(line("```numbers\n\nOrders | 14 | 9, 12, 14\n```\nMore."), "Orders");
+    assert_eq!(line("```steps\ndone Photos | 3.1 GB\nnow: Prices\n```"), "Photos");
+    assert_eq!(line("```choice\ntitle Loft | Barn?\n*Loft\nBarn\n```"), "Loft | Barn?");
+    let all =
+        "Two things first.\n\n```ask\ntitle Before I begin\nWhen? | a day\nWho pays? | *We, You\n```\n\nThen I go on.";
+    assert_eq!(nova_model::plain(all), "Two things first. Before I begin When? Who pays? Then I go on.");
 }
 
 #[test]

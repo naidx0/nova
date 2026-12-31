@@ -94,4 +94,10 @@ async fn a_helper_elsewhere_of_a_program_is_one_of_that_program_there_too() {
     until(&mut far, "what it found", |s| !answers(s).is_empty()).await;
     let seen = answers(&far);
     assert!(!seen.contains("Of the person"), "it sees the sessions of the person there: {seen}");
+    // How its own helper ran it may check, as every session.
+    near.open(of);
+    let text = tool("find", json!({"words": "Looks"}));
+    let asks = Says::Say { thing: of, item: ItemId::new(), text, files: vec![], now: false };
+    assert!(matches!(other.asks(asks).await, nova_model::door::Reply::Said { .. }));
+    until(&mut near, "how it ran", |s| answers(s).contains("\nHow ") && answers(s).contains(" on Desk (")).await;
 }

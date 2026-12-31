@@ -24,8 +24,8 @@ pub fn looks(sign: Sign) -> (&'static str, Option<Picture>) {
         Sign::New => ("ready", Some(Picture::Is(Icon::Done))),
         Sign::Stopped => ("wrong", Some(Picture::Is(Icon::Wrong))),
         Sign::Works(_) => ("busy", Some(Picture::Ring)),
-        Sign::Waits => ("read holds", Some(Picture::Still)),
-        Sign::Limit => ("read holds", Some(Picture::Is(Icon::Holds))),
+        Sign::Waits => ("read holds", Some(Picture::Is(Icon::Waits))),
+        Sign::Limit => ("read holds", Some(Picture::Is(Icon::Limit))),
         Sign::None | Sign::Seen => ("read", None),
     }
 }
@@ -35,17 +35,22 @@ pub fn stands(nova: &Nova, id: ThingId, sign: Sign) -> Sign {
     if nova.desk.waits(id) { Sign::NeedsYou } else { sign }
 }
 
+/// The word for that, where there is no room for one beside it: for whom it waits, until when it stands at its limit.
+pub fn word(nova: &Nova, thing: Option<ThingId>, sign: Sign) -> String {
+    let entry = thing.and_then(|it| nova.desk.entry(it)).filter(|_| matches!(sign, Sign::Waits | Sign::Limit));
+    let own = entry.map(|it| it.stands(sign).to_owned()).filter(|it| !it.is_empty());
+    own.unwrap_or_else(|| words::sign(sign).into())
+}
+
 pub enum Picture {
     Is(Icon),
     Ring,
-    Still,
 }
 
 pub fn picture(doc: &mut Document, at: NodeId, it: Picture) -> NodeId {
     match it {
         Picture::Is(icon) => ui!(retain doc, at => <i:{icon}/>),
         Picture::Ring => signs::ring(doc, at, false),
-        Picture::Still => signs::ring(doc, at, true),
     }
 }
 
@@ -88,6 +93,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::Changes(_) => Icon::Diff,
         View::Plan(_) => Icon::Goal,
         View::Helpers(_) => Icon::Users,
+        View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
         View::Allow(_) => Icon::Globe,
         view => of(nova, view.thing()),
@@ -135,6 +141,18 @@ pub fn maker(agent: &str) -> Option<Icon> {
     })
 }
 
+/// The mark of what OMP can use, by its own word for it. Stencil makes OMP.
+pub fn service(id: &str) -> Icon {
+    match id {
+        "openai-codex" => Icon::Codex,
+        "anthropic" => Icon::Claude,
+        "xai-oauth" => Icon::Grok,
+        "github-copilot" => Icon::ServiceGithub,
+        "openrouter" => Icon::ServiceOpenrouter,
+        _ => Icon::Omp,
+    }
+}
+
 /// The same for a place that is never empty: a program that somebody added themselves has the sign of a talk.
 pub fn agent(agent: &str) -> Icon {
     let own = if agent == LETTERS { Icon::Inbox } else { Icon::MessageSquare };
@@ -154,11 +172,8 @@ pub fn ink(agent: &str) -> &'static str {
 }
 
 /// A name and its state, as it is read aloud.
-pub fn heard(name: &str, sign: Sign) -> String {
-    match words::sign(sign) {
-        "" => name.into(),
-        state => format!("{name}, {state}"),
-    }
+pub fn heard(nova: &Nova, thing: Option<ThingId>, name: &str, sign: Sign) -> String {
+    listed(&[name, &word(nova, thing, sign)])
 }
 
 /// All that is said of something, as one sentence.

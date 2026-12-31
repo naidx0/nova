@@ -30,7 +30,7 @@ fn after_any_storm_the_desk_equals_a_fresh_one() {
         let work: Vec<_> = (0..threads)
             .map(|t| {
                 scope.spawn(move || {
-                    let mut sum = [0; 4];
+                    let mut sum = [0; 5];
                     for seed in (first..first + rounds).filter(|s| s % threads == t) {
                         match std::panic::catch_unwind(|| round(seed)) {
                             Ok(did) => sum.iter_mut().zip(did).for_each(|(s, d)| *s += d),
@@ -45,16 +45,16 @@ fn after_any_storm_the_desk_equals_a_fresh_one() {
             })
             .collect();
         let sums: Vec<_> = work.into_iter().map(|w| w.join().unwrap()).collect();
-        let [steps, sent, deaths, breaks] = [0, 1, 2, 3].map(|i| sums.iter().map(|s| s[i]).sum::<usize>());
+        let [steps, sent, deaths, breaks, holes] = [0, 1, 2, 3, 4].map(|i| sums.iter().map(|s| s[i]).sum::<usize>());
         println!(
-            "seeds {first} to {}: {steps} steps, {sent} messages, {deaths} windows killed, {breaks} breaks, {:.1} s",
+            "seeds {first} to {}: {steps} steps, {sent} messages, {deaths} windows killed, {breaks} breaks, {holes} holes, {:.1} s",
             first + rounds - 1,
             begun.elapsed().as_secs_f64()
         );
     });
 }
 
-fn round(seed: u64) -> [usize; 4] {
+fn round(seed: u64) -> [usize; 5] {
     let mut rng = Rng(seed);
     let count = 1 + rng.to(3);
     let mut computers: Vec<_> = (0..count).map(|at| Engine::new(&format!("PC {at}"), seed * 8 + at as u64)).collect();
@@ -118,8 +118,9 @@ fn round(seed: u64) -> [usize; 4] {
             assert!(!there, "the person was taken away from {thing}");
         }
     }
+    let holes = computers.iter().map(|it| it.holes).sum();
     end(app, computers, &sent, &mut rng, seed, keeps);
-    [steps, sent.len(), deaths, breaks]
+    [steps, sent.len(), deaths, breaks, holes]
 }
 
 /// The person does something.
@@ -171,7 +172,11 @@ fn person(app: &mut App, rng: &mut Rng, sent: &mut Vec<String>, drafts: &mut usi
                 desk.unfold(t, fold);
             }
         }
-        (12, _, Some(t)) => desk.scrolled_up(t),
+        (12, _, Some(t)) => {
+            desk.scrolled_up(t);
+            // Not by the dice: the storms stay those that they were.
+            desk.reads_above(t, sent.len().is_multiple_of(2));
+        }
         (16, _, Some(t)) => {
             if let Some(from) = desk.stands_from(t, rng.to(desk.rows(t).max(1))) {
                 desk.stand(t, from);
@@ -381,18 +386,42 @@ fn end(mut app: App, mut computers: Vec<Engine>, sent: &[String], rng: &mut Rng,
         let of = fresh.desk.thing(**id).filter(|t| is(t)).and_then(|t| t.with.or(t.from));
         of.is_some_and(|of| fresh.desk.thing(of).is_some())
     };
-    let carried = things.iter().filter(carried).count();
-    // A helper is put away with the session that it helps, unless it needs the person or they gave it a place.
+    // A settled helper stays under its parent even while the parent is active.
+    // An unsettled one can also rest with an ancestor unless given a place of its own.
     let settled = |t: &Thing| t.settled && t.mark != Mark::Asks;
+    let listed = fresh.desk.threads().iter().chain(fresh.desk.settled());
     let with_it = |id: &&ThingId| {
         let of = |id: &ThingId| fresh.desk.thing(*id).filter(|t| t.is_thread());
         let Some(it) = of(id).filter(|t| t.mark != Mark::Asks) else { return false };
-        let mut above = std::iter::successors(it.from, |id| of(id)?.from);
-        (it.settled || !it.pinned && it.group.is_none()) && above.any(|id| of(&id).is_some_and(settled))
+        let above = std::iter::successors(it.from, |id| of(id)?.from).take(things.len());
+        let rests =
+            it.settled || !it.pinned && it.group.is_none() && above.clone().any(|id| of(&id).is_some_and(settled));
+        if !rests {
+            return false;
+        }
+        // The helpers list must lead all the way back to a visible session.
+        let mut child = it.id;
+        for parent in above {
+            if computers.iter().any(|c| c.me.id.0 == parent.0)
+                || !fresh.desk.helpers_of(parent).iter().any(|h| h.thing == Some(child))
+                || of(&parent).is_none()
+            {
+                return false;
+            }
+            if listed.clone().any(|id| *id == parent) {
+                return true;
+            }
+            child = parent;
+        }
+        false
     };
-    let with_it = things.iter().filter(with_it).count();
-    let listed = fresh.desk.threads().len() + fresh.desk.settled().len();
-    assert_eq!(listed + carried + with_it, things.len(), "every session stands somewhere");
+    let mut accounted: Vec<_> = listed.clone().copied().collect();
+    accounted.extend(things.iter().filter(carried).copied());
+    accounted.extend(things.iter().filter(with_it).copied());
+    accounted.sort_unstable();
+    let mut expected: Vec<_> = things.iter().copied().collect();
+    expected.sort_unstable();
+    assert_eq!(accounted, expected, "every session stands somewhere exactly once");
     let novas = computers.iter().map(|c| ThingId(c.me.id.0)).filter(|_| seed.is_multiple_of(2));
     let all: Vec<_> = things.into_iter().chain(novas).collect();
     // Before any of them is opened: that brings back what stood beside it, and in front no draft is told.

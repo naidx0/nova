@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use nova_desk::RowId;
 use nova_model::ThingId;
+use nova_model::parts::{cells, star};
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::{day, slide};
@@ -24,6 +25,8 @@ const SEND: &str = "[data-does=send-picks]";
 #[derive(Debug, PartialEq)]
 pub struct Pick {
     name: String,
+    /// What its agent would take: the one with the star.
+    advice: bool,
     /// Why, or what it is.
     note: String,
     /// What it costs, how long it takes: one word or two at the end of its line.
@@ -32,10 +35,13 @@ pub struct Pick {
 
 impl Pick {
     pub fn read(line: &str) -> Option<Self> {
-        let mut all = line.split('|').map(|it| it.trim().to_owned());
-        let it =
-            Self { name: all.next()?, note: all.next().unwrap_or_default(), figure: all.next().unwrap_or_default() };
-        (!it.name.is_empty() && all.next().is_none()).then_some(it)
+        let mut all = cells(line);
+        let (advice, name) = star(&all.remove(0));
+        // Of more than two all stand beside each other, so that nothing that was said of it is lost.
+        let figure = if all.len() == 2 { all.pop() } else { None };
+        all.retain(|it| !it.is_empty());
+        let it = Self { name, advice, note: all.join(", "), figure: figure.unwrap_or_default() };
+        (!it.name.is_empty()).then_some(it)
     }
 }
 
@@ -61,7 +67,10 @@ pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], many: boo
                 for (n, it) in all.iter().enumerate(), key = n {
                     <button class="part-pick part-takes" role={role} aria-checked="false" data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| picks(doc, ev.current)}>
                         <i class="part-tick" aria-hidden="true">if n < 9 { <span class="part-digit digits">{(n + 1).to_string()}</span> }<i:{Icon::Check}/></i>
-                        <span class="part-about"><b>{&it.name}</b>if !it.note.is_empty() { <span class="part-note">{&it.note}</span> }</span>
+                        <span class="part-about">
+                            <span class="part-top"><b>{&it.name}</b>if it.advice { <span class="part-advice">"My advice"</span> }</span>
+                            if !it.note.is_empty() { <span class="part-note">{&it.note}</span> }
+                        </span>
                         if !it.figure.is_empty() { <span class="part-figure digits">{&it.figure}</span> }
                     </button>
                 }
@@ -82,7 +91,10 @@ pub fn named(doc: &Document, node: NodeId) -> String {
     doc.attr(node, "data-is").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
+/// It goes through all that stands in there, as `press::drawn_in` does.
 pub fn within(doc: &Document, node: NodeId, what: &str) -> Vec<NodeId> {
+    #[cfg(test)]
+    crate::press::LOOKED.set(crate::press::LOOKED.get() + 1);
     doc.query_all_in(node, what).unwrap_or_default()
 }
 
@@ -223,7 +235,7 @@ fn sends(doc: &mut Document, from: NodeId) {
     rests(doc, row);
     hand(doc, move |n| {
         n.quiet::<Kept>().0.remove(&(thing, id));
-        n.say_to(thing, &words);
+        n.act(|d| d.say_back(thing, &words, vec![]));
         n.focus_box();
     });
 }

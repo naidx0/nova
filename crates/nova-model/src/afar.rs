@@ -166,6 +166,8 @@ pub struct Start {
     pub named: bool,
     #[serde(default)]
     pub part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     #[serde(default)]
     pub copy: bool,
     pub rights: Rights,

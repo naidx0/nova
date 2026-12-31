@@ -350,6 +350,7 @@ impl Host {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
             Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
+            _ if info.signed_in == Some(true) && agent.help().no_model => nova_model::works_with(&info.models),
             _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
             _ => "Its program answers.".into(),
         };
@@ -651,6 +652,7 @@ impl Core {
         self.plans.retain(|old| !same(old));
         self.plans.push(it);
         self.plans.sort_by(|a, b| a.agent.cmp(&b.agent));
+        self.plans_move.notify_one();
         let down = Down::Plans(self.plans.clone());
         self.send(&down, |w| w.watches && w.guest.is_none());
     }
@@ -659,6 +661,7 @@ impl Core {
     pub fn forget_plan(&mut self, agent: &str) {
         _ = self.store.write(Keep::Soon, |w| w.keep::<Used>(USED, key("plan", agent), None));
         self.plans.retain(|it| it.agent != agent);
+        self.plans_move.notify_one();
         self.send(&Down::Plans(self.plans.clone()), |w| w.watches && w.guest.is_none());
     }
 

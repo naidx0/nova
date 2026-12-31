@@ -16,9 +16,6 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-/// Whoever comes with a key that opens nothing any more, or never did.
-pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
-
 pub fn forbidden() -> No {
     no(NoCode::Forbidden, "This is not in the room.")
 }
@@ -135,7 +132,7 @@ pub fn pass(host: &Arc<Host>, window: u64, guest: PersonId, line: &Line, up: &Up
             }
             return false;
         }
-        Up::Get { id, get: Get::Older { thing, before: 0, count: 0 } } if thing.0.is_nil() => {
+        Up::Get { id, get: Get::Older { thing, before: 0, count: 0, .. } } if thing.0.is_nil() => {
             Down::Got { id: *id, got: Ok(Got::Older { items: vec![], older: false }) }
         }
         Up::Get { get: Get::Older { .. } | Get::Shared { .. }, .. } => return true,
@@ -259,6 +256,10 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // Which other session of the owner it took over from, and how far its work is.
+                    t.relay = nova_model::Relay::default();
+                    // On which computer it ran, in which folder and as whom before.
+                    (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
                     // Which computers the owner has, too.
@@ -341,9 +342,15 @@ impl Guest {
                         }
                     };
                 }
-                // What a command printed can hold anything. That it ran is enough.
+                // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
                 Body::Call(call) => {
+                    if call.tool == nova_model::Tool::Run {
+                        call.target = nova_model::shown_command(&call.target);
+                        // Why it failed can say it once more.
+                        call.result = nova_model::shown_line(&call.result);
+                    }
                     call.out.clear();
+                    call.inked.clear();
                     call.at.clear();
                     (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
@@ -352,7 +359,12 @@ impl Guest {
                 }
                 Body::Shared(it) if it.is != SharedIs::Terminal || !it.open => it.from = None,
                 Body::Speaks(who) => *who = plain(who),
-                Body::Ended(it) => it.agent = nova_model::of_account(&it.agent).0.into(),
+                Body::Ended(it) => {
+                    it.agent = nova_model::of_account(&it.agent).0.into();
+                    // Where an agent read can be a place of the owner alone.
+                    it.read = None;
+                }
+                Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
@@ -460,7 +472,26 @@ mod tests {
             spoke: Some(CAME - 1),
             settled_at: Some(CAME - 1),
             caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
+            ran: vec![nova_model::Ran {
+                at: CAME - 1,
+                host: nova_model::Host {
+                    id: nova_model::HostId::new(),
+                    name: "The early secret".into(),
+                    system: "macos".into(),
+                    laptop: true,
+                    made: None,
+                    version: "1".into(),
+                },
+                pick: pick.clone(),
+                model: None,
+                folder: "/home/me/secret".into(),
+                lies: None,
+                rights: None,
+                account: None,
+            }],
             on: Some(Box::new(another())),
+            cloud: true,
+            follows: Some("The early secret".into()),
             commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
@@ -478,23 +509,25 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
-            settled_at, caller, commands,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, unnamed, renews, browser, differs,
+            before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller), (None, None));
+        assert_eq!((settled_at, caller, ran), (None, None, vec![]));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
+        assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
-        assert!(browser == Default::default() && waiting.is_empty());
+        assert_eq!((lasting, nick, face, tidy, panels), (vec![], None, None, None, None));
+        assert_eq!((differs, before), (vec![], Vec::<String>::new()));
+        assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
@@ -551,6 +584,7 @@ mod tests {
             goes_on: None,
             steered: None,
             offers: None,
+            read: Some(nova_model::sources::Read::default().into()),
         };
         let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
         let all = vec![item(Body::Said(said)), item(Body::Speaks(pick)), item(Body::Ended(ended))];
@@ -558,6 +592,24 @@ mod tests {
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("claude@2"), "{words}");
         assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
+    }
+
+    /// Where an agent of the owner read can be a place of theirs alone, and a number that leads nowhere says nothing.
+    #[test]
+    fn no_item_tells_a_guest_where_an_agent_read() {
+        use nova_model::{
+            Ended,
+            sources::{Kept, Page, Seen},
+        };
+        let thing = ThingId::new();
+        let mut kept = Kept::default();
+        kept.takes(Page::new(&Seen { address: "https://ours.example/plans".into(), ..Seen::default() }, 1));
+        let ended = Ended { read: Some(kept.since(0, &[1].into()).into()), ..Ended::default() };
+        let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+        let words = Body::Words { text: "It costs 4 euros [s1].".into(), done: true };
+        let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended)), item(words)]);
+        assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
+        assert!(matches!(&items[1].body, Body::Words { text, .. } if text == "It costs 4 euros."), "{items:?}");
     }
 
     #[test]
@@ -654,6 +706,7 @@ mod tests {
                 target: "build".into(),
                 result: "private output".into(),
                 out: "private detail".into(),
+                inked: vec!["\u{1b}1private detail".into()],
                 at: "/home/me/secret".into(),
                 helper: Some(ThingId::new()),
                 state,
@@ -664,8 +717,27 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
+        }
+    }
+
+    /// Its key does not leave the computer of the owner. What else has one is no command and comes as it is.
+    #[test]
+    fn gate_a_guest_never_reads_the_key_in_a_command() {
+        use nova_model::{Call, CallState, Tool};
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let typed = "curl -H 'Authorization: Bearer made-up-9f8e7d' https://shop.example/orders";
+        for (n, state) in [CallState::Running, CallState::Done, CallState::Failed].into_iter().enumerate() {
+            let result = "Command failed: deploy --token made-up-9f8e7d".into();
+            let call = Call { tool: Tool::Run, target: typed.into(), result, state, ..Call::default() };
+            let (n, body) = (n as u64 + 2, Body::Call(call));
+            let item = Item { id: ItemId::new(), thing, n, rev: n, at: 0, run: None, stands: None, body };
+            let (_, items) = guest.items(vec![item]);
+            let Body::Call(call) = &items[0].body else { panic!("a call") };
+            assert_eq!(call.target, nova_model::shown_command(typed));
+            assert!(!format!("{call:?}").contains("made-up"), "{call:?}");
         }
     }
 

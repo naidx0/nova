@@ -146,6 +146,7 @@ fn commits(s: &Screen, thing: ThingId) -> String {
 
 fn menu(s: &mut Screen, thing: ThingId, which: &str) -> Vec<String> {
     presses(s, which, thing);
+    s.until("its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect()
 }
 
@@ -2506,4 +2507,47 @@ mod alone {
         let does = it.does().map(|it| it.1);
         assert!(matches!(&does, Some(DoChanges::Push { head, .. }) if head == "abc"), "{does:?}");
     }
+}
+
+/// Its head takes it along: another session gets the file, and the change stays as it is.
+#[test]
+fn a_changed_file_is_given_to_another_session() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let (head, row) = (s.all(".ch-title")[0], crate::table::tests::row_of(&s, other));
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    let (from, to) = (s.middle(head), s.middle(row));
+    s.pulls(from, to);
+    s.run(200.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
+}
+
+/// Without a hand too, by the right button and by the keys.
+#[test]
+fn a_changed_file_is_given_by_its_menu() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let head = s.all(".ch-title")[0];
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    s.window.ui.focus(head);
+    s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open as a tab", "Give to\u{2026}"]);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    s.choose("Till");
+    s.run(300.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
 }

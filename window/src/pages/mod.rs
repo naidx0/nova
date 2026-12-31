@@ -9,6 +9,7 @@ mod behind;
 mod brings;
 mod does;
 pub mod extensions;
+mod fills;
 mod fresh;
 mod gives;
 mod glass;
@@ -18,11 +19,15 @@ mod kept;
 mod places_tests;
 pub use hand::page_of;
 mod keys;
+/// The before and after of each change, which is built in the version before too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+pub mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
 #[cfg(test)]
-mod storm;
+pub mod storm;
 #[cfg(test)]
 pub mod tests;
 #[cfg(windows)]
@@ -35,7 +40,7 @@ pub fn plain<T>(opens: impl FnOnce() -> T) -> T {
     opens()
 }
 #[cfg(windows)]
-pub use under::{leaves, plain, swap};
+pub use under::{card, leaves, plain, swap};
 /// What a walk over the real window wants of it: see `unseen`. Nobody can want anything of the program that people get.
 pub fn asks(what: &str) -> bool {
     cfg!(feature = "harness")
@@ -52,11 +57,14 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
+mod set_up;
+#[cfg(test)]
+mod set_up_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]
 mod slack_tests;
-mod small;
+pub(crate) mod small;
 mod tiny;
 mod took;
 mod typed;
@@ -87,10 +95,9 @@ use crate::talk::sees;
 pub use behind::{large, lines, rests, shows};
 pub use brings::{brings, ends, imported, marked, marks};
 pub use does::{opens as says_why, was_slow};
+pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
-pub use glass::tells;
-#[cfg(target_os = "macos")]
-pub use glass::{meet, shown};
+pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
 #[cfg(test)]
@@ -105,6 +112,7 @@ pub use seat::clears;
 #[cfg(windows)]
 pub use seat::listen;
 pub use seat::{Seats, backdrop};
+pub use set_up::{first_setup, setup};
 pub use small::{no_wider, small};
 pub use tiny::{
     begins as tiny_begins, looks_anew, on_its_way as tiny_on_its_way, so_far as tiny_so_far, stands as tiny_stands,
@@ -171,6 +179,8 @@ pub struct Web {
     alive: Vec<ThingId>,
     /// What may not go away by itself, as the engine knows it. None until it was told once.
     keeps: Option<Vec<ThingId>>,
+    /// Which sleep with nothing in them, as the engine knows it.
+    rests: Vec<ThingId>,
     /// Those of them that the person has while an agent waits, as the engine knows it.
     yours: Vec<Yours>,
     known: Known,
@@ -186,6 +196,8 @@ pub struct Web {
     extensions: extensions::Extensions,
     brings: brings::Brings,
     without: places::Without,
+    /// Where no password is offered to be filled in.
+    fills: fills::Fills,
     here: fresh::Here,
     /// Pages that the person opened for what stands at their address, and whether a sign-in came between.
     bound: HashMap<ThingId, (String, bool)>,
@@ -257,6 +269,10 @@ struct Page {
     refused: Option<nova_pages::May>,
     /// Who listens or looks there, and with what.
     listens: Vec<(String, nova_pages::May)>,
+    /// Nobody needed it for a while, so it does nothing now.
+    sleeps: bool,
+    /// Its tab went by itself, and its engine heard that its program may end.
+    left: bool,
     /// What is looked for in it.
     find: Option<Find>,
     /// What it does, while the person looks at that.
@@ -311,6 +327,7 @@ impl Web {
         self.extensions = extensions::Extensions::read(kept);
         self.brings = brings::Brings::read(kept);
         self.without = places::Without::read(kept);
+        self.fills = fills::Fills::read(kept);
     }
 
     fn id(&self, thing: ThingId) -> Option<PageId> {
@@ -665,7 +682,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // One that nobody could find any more played its film on. A call beside a session goes on: the row of that says so.
     let calls = |t: &ThingId| listens(nova, Some(*t)) && nova.desk.carrier(*t).is_some();
     let known = |t: &ThingId| {
-        nova.desk.thing(*t).is_some_and(|it| !it.settled) && (nova.desk.needs_page(*t) || calls(t))
+        nova.desk.went_by_itself(*t)
+            || nova.desk.thing(*t).is_some_and(|it| !it.settled) && (nova.desk.needs_page(*t) || calls(t))
             || shown.contains(t)
             || seen(nova).came.contains(t)
     };
@@ -682,6 +700,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             pages.close(id);
         }
     }
+    ends_programs(nova);
     stand(nova);
     whole::tells(nova, |it| shown.contains(&it));
     if seen(nova).full.is_some() && (seen(nova).full != front(nova) || nova.desk.over() != Over::Nothing) {
@@ -707,7 +726,29 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 pub fn in_front(nova: &mut Nova, on: bool) {
     let web = web(nova);
     web.front = on;
+    // What ran here a minute ago is nothing for whoever comes back.
+    if on {
+        web.here.looked = None;
+    }
     web.pages.iter().for_each(|pages| pages.in_front(on));
+    if on {
+        crate::fresh::going::anew(nova);
+    }
+}
+
+/// What went by itself keeps its way back, and no program.
+fn ends_programs(nova: &mut Nova) {
+    let its = |(id, page): (&ThingId, &Page)| {
+        let left = nova.desk.went_by_itself(*id) && !nova.desk.needs_page(*id);
+        (left != page.left).then_some((*id, left))
+    };
+    let new: Vec<_> = seen(nova).open.iter().filter_map(its).collect();
+    for (thing, left) in new {
+        if left {
+            seen(nova).with(thing, Pages::put_away);
+        }
+        page_mut(nova, thing).into_iter().for_each(|page| page.left = left);
+    }
 }
 
 /// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.
@@ -749,6 +790,9 @@ pub fn goes_along(nova: &mut Nova, to: &mut Nova, things: &[ThingId]) {
 pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>)>);
 
 pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
+    if seen(nova).keyboard.is_some_and(|it| things.contains(&it)) {
+        nova.desk.page_has_keyboard(false);
+    }
     let from = web(nova);
     let mut all = vec![];
     for thing in things {
@@ -894,6 +938,7 @@ fn keyboard(doc: &Document, nova: &Nova) -> Option<ThingId> {
 /// Gives it to that page, or takes it back to the window.
 fn give_keyboard(nova: &mut Nova, to: Option<ThingId>, allow: Option<PageId>) {
     if seen(nova).keyboard != to || seen(nova).allows.keyboard != allow {
+        nova.desk.page_has_keyboard(to.is_some() || allow.is_some());
         let web = web(nova);
         (web.keyboard, web.allows.keyboard) = (to, allow);
         let id = to.and_then(|to| web.id(to)).or(allow);
@@ -1228,6 +1273,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Starts(it) => wishes::starts(nova, thing, it),
         Says::Refused(what) => wishes::refused(nova, thing, what),
         Says::Listens(all) => page.listens = all,
+        Says::Asleep(on) => page.sleeps = on,
         Says::SignIn(form) => page.form = form,
         Says::Offers(offer) => signed::offers(nova, thing, offer),
         Says::Signed { address, door, marks } => signed::came(nova, &address, door, marks),
@@ -1283,15 +1329,34 @@ fn keeps(nova: &Nova) -> Vec<ThingId> {
         nova.desk.thing(*it).is_some_and(|it| matches!(it.kind, Kind::Page { .. } | Kind::Terminal { .. }))
     };
     let web = seen(nova);
-    let in_the_middle = |page: &Page| {
-        let there = web.pages.as_ref().zip(page.id);
-        page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
-    };
-    let pages = web.open.iter().filter(|(_, page)| in_the_middle(page)).map(|(thing, _)| *thing);
+    let pages = web.open.iter().filter(|(_, page)| in_the_middle(web, page)).map(|(thing, _)| *thing);
     let mut all: Vec<_> = in_front.filter(is_tool).chain(pages).collect();
     all.retain(|&it| nova.road_for(it) == Some(HERE));
     all.sort();
     all.dedup();
+    all
+}
+
+fn in_the_middle(web: &Web, page: &Page) -> bool {
+    let there = web.pages.as_ref().zip(page.id);
+    page.sound.0 || !page.listens.is_empty() || there.is_some_and(|(pages, id)| pages.is_in_the_middle(id))
+}
+
+/// Whether it sleeps and could close, and nothing would be lost. Before its sleep it was asked for what the window does not
+/// know: a film, a call, words in a form.
+fn sleeps_empty(web: &Web, page: &Page) -> bool {
+    let there = web.pages.as_ref().zip(page.id);
+    let asks = page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
+    page.sleeps && !asks && !in_the_middle(web, page) && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
+}
+
+/// Which pages could close, and nothing would be lost. `keeps`: what may not go away.
+fn sleep_empty(nova: &Nova, keeps: &[ThingId]) -> Vec<ThingId> {
+    let web = seen(nova);
+    let its = |it: &ThingId| !keeps.contains(it) && nova.road_for(*it) == Some(HERE);
+    let empty = web.open.iter().filter(|(it, page)| its(it) && sleeps_empty(web, page));
+    let mut all: Vec<_> = empty.map(|(it, _)| *it).collect();
+    all.sort();
     all
 }
 
@@ -1303,7 +1368,16 @@ fn tell_alive(nova: &mut Nova, mut alive: Vec<ThingId>, mut yours: Vec<Yours>) {
         web(nova).alive.clone_from(&alive);
         nova.ask_road(HERE, Up::Pages(alive));
     }
-    let (keeps, said) = (keeps(nova), seen(nova));
+    let web_now = seen(nova);
+    let awake = web_now.open.iter().filter(|(_, page)| !sleeps_empty(web_now, page)).map(|(it, _)| *it).collect();
+    nova.desk.pages_awake(awake);
+    let keeps = keeps(nova);
+    let rests = sleep_empty(nova, &keeps);
+    if seen(nova).rests != rests {
+        web(nova).rests.clone_from(&rests);
+        nova.ask_road(HERE, Up::Rests(rests));
+    }
+    let said = seen(nova);
     // With no page here and nothing to keep the engine thinks the same without a word: a window that starts asks nothing.
     let counts = said.keeps.is_some() || !keeps.is_empty() || !said.alive.is_empty();
     if counts && said.keeps.as_ref() != Some(&keeps) {

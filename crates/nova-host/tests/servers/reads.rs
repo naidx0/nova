@@ -170,14 +170,14 @@ async fn no_tool_of_an_agent_turns_the_switch() {
 }
 
 /// The line that an engine opens to another computer when an agent there uses a service.
-async fn agent_there(house: &house::House, first: &impl serde::Serialize) -> (Ear, Line) {
+pub(super) async fn agent_there(house: &house::House, first: &impl serde::Serialize) -> (Ear, Line) {
     let (ear, line, send) = nova_link::open(Box::new(from_there(house).await));
     tokio::spawn(send);
     line.send(Out::words(first).unwrap());
     (ear, line)
 }
 
-async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
+pub(super) async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
     let (near, far) = tokio::io::duplex(1 << 20);
     let who = Some("the other computer".into());
     let it = Accepted { stream: Box::new(far), thread: None, who, active: Box::new(|| true) };
@@ -185,7 +185,7 @@ async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
     near
 }
 
-async fn hears(ear: &mut Ear) -> Option<Result<FromService, No>> {
+pub(super) async fn hears(ear: &mut Ear) -> Option<Result<FromService, No>> {
     tokio::time::timeout(LONG_ENOUGH, ear.next()).await.unwrap().ok()
 }
 

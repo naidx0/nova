@@ -182,7 +182,11 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     assert!(it.away && it.seen == Some(5) && !matches!(it.sign, nova_desk::Sign::Works(_)), "{it:?}");
     assert_eq!(app.desk.computer_for(far).unwrap().reach, nova_desk::Reach::Away);
     let it = app.desk.helper(far).unwrap();
-    assert_eq!(it.away, Some(("Mac mini is away".into(), 5)));
+    let gone = it.away.unwrap();
+    assert_eq!((gone.says(), gone.made, gone.seen), ("Mini is away".into(), computer::Kind::Mini, 5));
+    // What one says there is refused until it is back, so nobody hears that it waits.
+    assert_eq!((gone.waits, gone.tells(5 * 60_000)), (false, "Mini is away, last seen 5 min ago".into()));
+    assert_eq!(Some(gone), app.desk.absent_from(far));
 }
 
 /// What it writes about lies on that computer, also when the one that has the copy is the one a person sits at.
@@ -198,6 +202,33 @@ fn a_helper_elsewhere_is_not_here() {
     let desk = &app.desk;
     assert_eq!((desk.is_here(near), desk.is_far(near)), (true, false));
     assert_eq!((desk.is_here(far), desk.is_far(far)), (false, true));
+}
+
+/// Whose rows an engine holds says nothing about where they work: a helper that was started here can work over there, and
+/// what it made lies there.
+#[test]
+fn where_one_works_says_whether_two_are_on_one_computer() {
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    for (it, id) in hosts.iter_mut().zip(1..) {
+        (it.calm, it.me.id) = (true, nova_model::HostId(uuid::Uuid::from_u128(id)));
+    }
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let (near, beside) = (hosts[0].thread(here, "Near"), hosts[0].thread(here, "Beside"));
+    let (far, too) = (hosts[0].thread(here, "Far"), hosts[0].thread(here, "Far too"));
+    let itself = hosts[1].thread(there, "Itself");
+    let mut on = elsewhere("Mac mini");
+    on.host.id = hosts[1].me.id;
+    for it in [far, too] {
+        hosts[0].change(it, |t| t.on = Some(Box::new(on.clone())));
+    }
+    let (mut app, mut rng) = (App::here(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let one = |a, b| app.desk.on_one_computer(a, b);
+    for it in [far, itself] {
+        assert!(!one(it, near) && !one(near, it), "there and here");
+    }
+    assert!(one(near, beside) && one(far, too), "each of two that work in the same place");
+    assert!(one(far, itself) && one(itself, far), "also when another engine holds the row");
 }
 
 /// The window reaches both computers. Then the session itself counts and not its copy, whichever came first and however
@@ -235,4 +266,202 @@ fn the_session_itself_counts_before_its_copy() {
         app.settle(&mut hosts, &mut rng);
         assert_eq!(named(&app), None);
     }
+}
+
+/// While it works its own line and the computer under the box say all. One line more comes only when there is something to do or
+/// to know: what stands in the way, or who goes on with it.
+#[test]
+fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
+    use nova_desk::relay::Next;
+    use nova_model::{Relay, STOPPED, Thing};
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let (boss, near, far) = (host.thread(space, "Boss"), host.thread(space, "Near"), host.thread(space, "Far"));
+    let works = Mark::Working { work: Work::Think };
+    host.change(near, |t| (t.from, t.mark) = (Some(boss), works));
+    host.change(far, |t| (t.from, t.mark, t.on) = (Some(boss), works, Some(Box::new(elsewhere("Mac mini")))));
+    let (mut app, mut hosts, mut rng) = (App::new(1, 1), [host], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let mut line = |hosts: &mut [Engine; 1], id: ThingId, does: &dyn Fn(&mut Thing)| {
+        hosts[0].change(id, |it| does(it));
+        app.settle(hosts, &mut rng);
+        app.desk.stands_at(id).map(|it| (format!("{} | {}", it.head, it.says), it.next))
+    };
+    let far_as = |done, of, next: &str| Relay { done, of, next: next.into(), ..Relay::default() };
+    assert_eq!(line(&mut hosts, boss, &|_| ()), None);
+    assert_eq!(line(&mut hosts, far, &|_| ()), None, "without a list there is nothing to say");
+    let four = far_as(4, 6, "Five");
+    assert_eq!(line(&mut hosts, far, &|it| it.relay = four.clone()), None, "it works, and that is said already");
+    assert_eq!(line(&mut hosts, near, &|it| it.relay = four.clone()), None);
+    assert_eq!(
+        line(&mut hosts, near, &|it| it.relay.from = Some(far)),
+        None,
+        "also when it goes on with that one's work"
+    );
+
+    // This one computer has no other, so the one that works here cannot go on elsewhere. That one can come here.
+    let stops = |it: &mut Thing| (it.mark, it.line) = (Mark::Seen, STOPPED.into());
+    assert_eq!(line(&mut hosts, near, &stops), None);
+    let it = line(&mut hosts, far, &|it| it.on.as_mut().unwrap().away = Some(5));
+    assert_eq!(it, Some(("Mini is away | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    let it = line(&mut hosts, far, &|it| {
+        it.on.as_mut().unwrap().away = None;
+        stops(it);
+    });
+    assert_eq!(it, Some(("Stopped | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    let it = line(&mut hosts, far, &|it| it.relay = Relay::default());
+    assert_eq!(it, Some(("Stopped | It kept no list, so the next one looks first".into(), Next::Elsewhere)));
+    assert_eq!(line(&mut hosts, far, &|it| it.settled = true).unwrap().1, Next::Elsewhere);
+    assert_eq!(line(&mut hosts, far, &|it| (it.settled_at, it.without) = (Some(5), true)), None, "it was set aside");
+
+    let it = line(&mut hosts, far, &|it| it.relay.to = Some(near));
+    assert_eq!(it, Some(("Goes on on PC | Near, 4 of 6 done, next: Five".into(), Next::Leads(Some(near)))));
+    let it = line(&mut hosts, far, &|it| it.relay.to = Some(ThingId::new()));
+    assert_eq!(it, Some(("Goes on elsewhere | ".into(), Next::Leads(None))));
+    let it = line(&mut hosts, far, &|it| {
+        it.relay = Relay::default();
+        (it.settled, it.mark, it.line) = (false, Mark::Fresh, "All is there".into());
+    });
+    assert_eq!(it, None, "it is done");
+}
+
+/// The computer of a session is away: one line over its box says who, and what that means. Once it is back nothing is said. The
+/// computer that the person sits at is never away, and only its engine can be gone (decided 67).
+#[test]
+fn one_line_says_that_the_computer_of_a_session_is_away() {
+    use nova_model::Down;
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let spaces = [hosts[0].space("Shop"), hosts[1].space("Till")];
+    let [here, there] = [0, 1].map(|at| hosts[at].thread(spaces[at], "Letter"));
+    let (mut app, mut rng) = (App::here(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App, id| app.desk.stands_at(id).map(|it| (it.head, it.says, it.made, it.asleep));
+    assert_eq!([here, there].map(|id| line(&app, id)), [None, None]);
+    let goes = |app: &mut App, at: usize, words: &str| {
+        let road = app.road(at);
+        app.desk.hear(&road, Down::Bye { words: words.into() });
+    };
+    [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
+    let mini = Some(computer::Kind::Mini);
+    // By the short name that it has in the list.
+    let away = Some(("Mini is away".into(), "Your words wait here".into(), mini, true));
+    assert_eq!((line(&app, here), line(&app, there)), (None, away));
+    // One that answers and lets nobody in said why, and that counts more.
+    goes(&mut app, 1, "It is not open to you.");
+    assert_eq!(line(&app, there).unwrap().1, "It is not open to you");
+}
+
+/// The window reaches both computers, so it shows the session where it works. How far it is, that its computer is away and
+/// who goes on with it knows the computer of whoever sent it, and the press goes there.
+#[test]
+fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
+    use nova_desk::relay::Next;
+    use nova_model::Relay;
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let (boss, next) = (hosts[0].thread(here, "Boss"), hosts[0].thread(here, "Second"));
+    hosts[0].change(next, |t| t.from = Some(boss));
+    let id = hosts[1].thread(there, "First");
+    let works = Mark::Working { work: Work::Think };
+    hosts[1].change(id, |t| (t.from, t.mark) = (Some(boss), works));
+    let mut copy = hosts[1].things().into_iter().find(|it| it.id == id).unwrap();
+    (copy.name, copy.workspace, copy.on) = ("Copy".into(), here, Some(Box::new(elsewhere("Mac mini"))));
+    copy.relay = Relay { done: 4, of: 6, next: "Five".into(), ..Relay::default() };
+    hosts[0].put(copy.clone());
+    let (mut app, mut rng) = (App::new(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
+    let far = "4 of 6 done, next: Five".to_owned();
+    assert_eq!(line(&app), None, "it works");
+    assert_eq!(app.desk.thing(id).unwrap().name, "First");
+
+    copy.on.as_mut().unwrap().away = Some(5);
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
+    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some()));
+
+    copy.relay.to = Some(next);
+    copy.settled = true;
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app).unwrap().2, Next::Leads(Some(next)));
+    // What still comes from there changes nothing any more.
+    hosts[1].change(id, |t| t.name = "Late".into());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(app.desk.thing(id).unwrap().name, "Copy");
+    assert_eq!(app.desk.helpers_of(boss).len(), 2);
+}
+
+/// It wants a window of the computer on which it works. A yes to that is given there: here stand one line and the way there,
+/// and nothing here gives one, neither the box nor the Inbox. At its own computer it is asked as ever.
+#[test]
+fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
+    use nova_desk::{Need, relay::Next};
+    use nova_model::{Answer, Ask, AskId, AskKind, AskState, Body, Choice, ItemId, Wants};
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    hosts.iter_mut().for_each(|it| it.calm = true);
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let boss = hosts[0].thread(here, "Boss");
+    let id = hosts[1].thread(there, "Clerk");
+    hosts[1].change(id, |t| (t.from, t.mark) = (Some(boss), Mark::Asks));
+    let mut copy = hosts[1].things().into_iter().find(|it| it.id == id).unwrap();
+    (copy.workspace, copy.on) = (here, Some(Box::new(elsewhere("Mac mini"))));
+    hosts[0].put(copy.clone());
+    let options = ["Lend it", "Do not lend it"].map(|it| Choice { label: it.into(), note: String::new() }).to_vec();
+    let ask = AskId(hosts[1].id());
+    let asked = Ask {
+        id: ask,
+        kind: AskKind::Choice { options, many: false, free: false },
+        text: "May I use the window \"Invoices\"?".into(),
+        why: "The numbers are only there.".into(),
+        window: Some("Invoices".into()),
+        needs: None,
+        would: None,
+        helper: None,
+        wants: Wants::Leave,
+        state: AskState::Open,
+    };
+    let mut item = hosts[1].item(id, None, Body::Ask(asked.clone()));
+    item.id = ItemId(ask.0);
+    hosts[1].write(vec![], vec![item]);
+    let (mut app, mut rng) = (App::new(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.go(View::Thing(id));
+    app.settle(&mut hosts, &mut rng);
+    let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
+    let waits =
+        ("Waits for a yes at Mac mini".to_owned(), "May I use the window \"Invoices\"?".to_owned(), Next::Waits);
+    assert_eq!(line(&app), Some(waits.clone()));
+    assert!(app.desk.questions(id).is_empty());
+    // Another one of the same session asks what is answered here. It does not stand behind the first one.
+    let near = hosts[0].thread(here, "Near");
+    hosts[0].change(near, |t| (t.from, t.mark) = (Some(boss), Mark::Asks));
+    let mut item = hosts[0].item(near, None, Body::Ask(Ask { window: None, ..asked }));
+    item.at += 1_000;
+    hosts[0].write(vec![], vec![item]);
+    app.desk.go(View::Thing(boss));
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(app.desk.who_asks(boss), near);
+    app.desk.go(View::Thing(id));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.answer(id, ask, Answer::Picked(vec![0]));
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(waits.clone()), "nothing was answered");
+    assert!(app.desk.needs().contains(&Need::Asks(id)), "but the person hears of it");
+    let card = app.desk.card(Need::Asks(id), None).unwrap();
+    assert_eq!((&*card.title, &*card.reason), (&*waits.1, "Waits for a yes at Mac mini."));
+    assert!(card.answers.is_empty() && card.own.is_none() && card.opens.is_some(), "{card:?}");
+
+    copy.on.as_mut().unwrap().away = Some(5);
+    hosts[0].put(copy.clone());
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app).unwrap().0, "Mac mini is away");
+    copy.on.as_mut().unwrap().away = None;
+    hosts[0].put(copy);
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(line(&app), Some(waits));
 }

@@ -60,13 +60,17 @@ const NOT_OURS: [&str; 13] = [
 ];
 
 /// Where a program is, and what has to come before its own arguments.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Program {
     path: PathBuf,
     first: Vec<PathBuf>,
     home: Option<Home>,
     /// Nova only asks it something, and nobody pressed for more: it opens nothing on the screen.
     quiet: bool,
+    /// Words of the environment that say nothing to it.
+    blank: Vec<&'static str>,
+    /// What it gets to know beside the environment of Nova.
+    knows: Vec<(&'static str, String)>,
 }
 
 /// What a program may not do while Nova only asks it something: open a page, an app or a dialog, or show a notice. Some
@@ -136,6 +140,16 @@ impl Program {
         Self { home: home.cloned(), ..self }
     }
 
+    /// These say nothing to it. They are there with a space in them: what is not there, some take from a file `.env`.
+    pub fn blank(mut self, names: &[&'static str]) -> Self {
+        self.blank.extend(names);
+        self
+    }
+
+    pub fn knowing(self, knows: Vec<(&'static str, String)>) -> Self {
+        Self { knows, ..self }
+    }
+
     /// What is started by this file: itself, or Node with it.
     pub fn of(file: PathBuf) -> Option<Self> {
         let mut head = [0; 64];
@@ -143,9 +157,9 @@ impl Program {
         let head = String::from_utf8_lossy(&head[..many]);
         let node = head.lines().next().is_some_and(|it| it.starts_with("#!") && it.contains("node"));
         if !node {
-            return Some(Self { path: file, first: vec![], home: None, quiet: false });
+            return Some(Self { path: file, ..Program::default() });
         }
-        Some(Self { path: find(Path::new("node"))?.path, first: vec![file], home: None, quiet: false })
+        Some(Self { path: find(Path::new("node"))?.path, first: vec![file], ..Program::default() })
     }
 
     /// The file that is this program and nobody else's: not the Node that runs it, and no name that leads to it.
@@ -186,6 +200,8 @@ impl Program {
         }
         command.args(&self.first).args(args).current_dir(folder).kill_on_drop(true);
         NOT_OURS.iter().for_each(|name| _ = command.env_remove(name));
+        self.blank.iter().for_each(|name| _ = command.env(name, " "));
+        command.envs(self.knows.iter().map(|(name, value)| (name, value)));
         if let Ok(path) = env::join_paths(folders()) {
             command.env("PATH", path);
         }
@@ -444,13 +460,13 @@ fn real(path: PathBuf) -> Program {
         let below = |part: &str| Some(folder.join(part.strip_prefix("%dp0%")?.trim_start_matches('\\')));
         let target = text.split('"').filter_map(below).rfind(|target| target.is_file())?;
         if target.extension()? == "exe" {
-            return Some(Program { path: target, first: vec![], home: None, quiet: false });
+            return Some(Program { path: target, ..Program::default() });
         }
         let beside = folder.join("node.exe");
         let node = if beside.is_file() { beside } else { find(Path::new("node"))?.path };
-        Some(Program { path: node, first: vec![target], home: None, quiet: false })
+        Some(Program { path: node, first: vec![target], ..Program::default() })
     };
-    behind().unwrap_or(Program { path, first: vec![], home: None, quiet: false })
+    behind().unwrap_or(Program { path, ..Program::default() })
 }
 
 /// Runs a line for the person's own shell to its end: the end of what it said, and its code. Whoever drops this ends it, with
@@ -458,7 +474,7 @@ fn real(path: PathBuf) -> Program {
 pub async fn by_shell(line: &str, folder: &Path) -> io::Result<(String, Option<i32>)> {
     #[cfg(windows)]
     let command = {
-        let mut command = Program { path: "cmd".into(), first: vec![], home: None, quiet: false }.command(&[], folder);
+        let mut command = Program { path: "cmd".into(), ..Program::default() }.command(&[], folder);
         // Between the outer quotes `cmd` takes everything as it stands.
         command.raw_arg(format!("/d /s /c \"{line}\""));
         command
@@ -468,7 +484,7 @@ pub async fn by_shell(line: &str, folder: &Path) -> io::Result<(String, Option<i
         // Only the engine holds the writing end. On its death the reader ends this private process group.
         let guard = r#"exec 3<&0; (read -r _ <&3; kill -KILL 0) & exec "$@" </dev/null 3<&-"#;
         let shell = env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-        let mut cmd = Program { path: "/bin/sh".into(), first: vec![], home: None, quiet: false }.command(&[], folder);
+        let mut cmd = Program { path: "/bin/sh".into(), ..Program::default() }.command(&[], folder);
         cmd.args(["-c", guard, "check"]).arg(shell).args(["-lc", line]);
         cmd
     };
@@ -999,20 +1015,16 @@ mod tests {
         fs::write(&shim, "powershell -File x.ps1").unwrap();
         let other = real(shim.clone());
         fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(
-            exe,
-            Program { path: folder.join("node_modules/tool/bin/tool.exe"), first: vec![], home: None, quiet: false }
-        );
+        assert_eq!(exe, Program { path: folder.join("node_modules/tool/bin/tool.exe"), ..Program::default() });
         assert_eq!(
             script,
             Program {
                 path: folder.join("node.exe"),
                 first: vec![folder.join("node_modules/tool/bin/tool.js")],
-                home: None,
-                quiet: false,
+                ..Program::default()
             }
         );
-        assert_eq!(other, Program { path: shim, first: vec![], home: None, quiet: false });
+        assert_eq!(other, Program { path: shim, ..Program::default() });
     }
 
     #[test]
@@ -1026,7 +1038,7 @@ mod tests {
         fs::write(&file, "").unwrap();
         let quoted = format!("\"{}\" login", file.display());
         assert_eq!(typed(name, "login"), if cfg!(windows) { format!("& {quoted}") } else { quoted });
-        assert_eq!(find(name), Some(Program { path: file, first: vec![], home: None, quiet: false }));
+        assert_eq!(find(name), Some(Program { path: file, ..Program::default() }));
         choose(name, None);
         assert_eq!(find(name), None);
         fs::remove_dir_all(&folder).unwrap();
@@ -1047,7 +1059,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn what_an_agent_starts_stands_behind_the_window() {
-        let shell = Program { path: "/bin/sh".into(), first: vec![], home: None, quiet: false };
+        let shell = Program { path: "/bin/sh".into(), ..Program::default() };
         let own =
             std::process::Command::new("ps").args(["-o", "nice=", "-p", &std::process::id().to_string()]).output();
         let own: i64 = String::from_utf8(own.unwrap().stdout).unwrap().trim().parse().unwrap();
@@ -1073,7 +1085,7 @@ mod tests {
         // Our own builds stand behind already, and what this starts would, too.
         // SAFETY: this program itself, and the value has the size the call asks for.
         unsafe { NtSetInformationProcess(GetCurrentProcess(), DISK, &2, 4) };
-        let shell = Program { path: "cmd.exe".into(), first: vec![], home: None, quiet: false };
+        let shell = Program { path: "cmd.exe".into(), ..Program::default() };
         // PowerShell is started by what Nova started.
         let args = ["/c", "powershell", "-NoProfile", "-Command", "$PID; Start-Sleep 20"].map(str::to_owned);
         let mut it = Process::start(&shell, &args, Path::new("C:/"), &[]).unwrap();

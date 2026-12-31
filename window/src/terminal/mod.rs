@@ -61,6 +61,8 @@ struct Pane {
     copy: Copy,
     /// The engine sends what changes.
     open: bool,
+    /// The engine has yet to hear that.
+    unsaid: bool,
     /// How large it is, and one cell in it.
     size: [f32; 2],
     cell: Cell,
@@ -215,22 +217,25 @@ fn tell(nova: &mut Nova, thing: ThingId, ups: impl IntoIterator<Item = TerminalU
 /// The pane has a size, or another one.
 fn fit(nova: &mut Nova, thing: ThingId, size: [f32; 2], cell: Cell) {
     let front = front(nova) == Some(thing);
+    let told = nova.desk.is_told(thing);
     let pane = nova.my::<Terminals>().all.entry(thing).or_insert_with(|| Pane::new(size, cell));
     (pane.size, pane.cell) = (size, cell);
     let mut ups: Vec<_> = pane.copy.resize(cells(size, cell), front).into_iter().collect();
     if !std::mem::replace(&mut pane.open, true) {
-        ups = vec![pane.copy.open()];
+        pane.unsaid = !told;
+        ups = if told { vec![pane.copy.open()] } else { vec![] };
     }
     tell(nova, thing, ups);
 }
 
-/// The engine at the end of this road is there again.
+/// The engine at the end of this road is there again. What is said to it here goes with `asks_engine`.
 pub fn welcome(nova: &mut Nova, road: &str) {
     let all: Vec<_> = nova.see::<Terminals>().all.iter().filter(|(_, p)| p.open).map(|(thing, _)| *thing).collect();
     for thing in all {
-        if nova.road_for(thing) == Some(road) {
-            let up = pane(nova, thing).map(|p| p.copy.open());
-            tell(nova, thing, up);
+        if nova.road_for(thing) == Some(road)
+            && let Some(pane) = pane(nova, thing)
+        {
+            pane.unsaid = true;
         }
     }
     if road == nova_desk::HERE {
@@ -239,12 +244,24 @@ pub fn welcome(nova: &mut Nova, road: &str) {
     }
 }
 
-/// The commands that the engine has yet to hear, once it knows their terminals.
+/// What the engine has yet to hear of terminals, once it knows them: that they are open, and their commands.
 pub fn asks_engine(nova: &mut Nova) {
-    if !nova.see::<Terminals>().asked.values().any(|it| it.unsaid) {
+    let state = nova.see::<Terminals>();
+    let opens = state.all.iter().filter(|(_, it)| it.open && it.unsaid).map(|it| *it.0);
+    let runs = state.asked.iter().filter(|(_, it)| it.unsaid).map(|it| *it.0);
+    let told = |it: &ThingId| nova.desk.is_told(*it);
+    let (opens, runs): (Vec<_>, Vec<_>) = (opens.filter(told).collect(), runs.filter(told).collect());
+    for thing in opens {
+        let up = pane(nova, thing).map(|it| {
+            it.unsaid = false;
+            it.copy.open()
+        });
+        tell(nova, thing, up);
+    }
+    if runs.is_empty() {
         return;
     }
-    let asked = nova.my::<Terminals>().asked.iter_mut().filter(|(_, it)| it.unsaid);
+    let asked = nova.my::<Terminals>().asked.iter_mut().filter(|(thing, _)| runs.contains(thing));
     let gets: Vec<_> = asked
         .map(|(thing, it)| {
             it.unsaid = false;
@@ -710,6 +727,7 @@ fn whose(event: &KeyEvent, right: bool, modes: &Modes) -> Whose {
             Some('k') => Whose::Named("k"),
             Some('j') => Whose::Named("j"),
             Some('e') => Whose::Named("e"),
+            Some('i') => Whose::Named("i"),
             Some('b') => Whose::Named("b"),
             _ => Whose::Window,
         };

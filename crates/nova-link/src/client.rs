@@ -6,8 +6,8 @@ use crate::{
     },
 };
 use nova_model::{
-    Do, Down, Get, Gone, Half, HostId, Lent, No, NoCode, Outcome, PROTOCOL, Row, Since, StartId, ThingId, Up, Yours,
-    terminal::TerminalDown,
+    Do, Down, Get, Gone, Half, HostId, Lent, No, NoCode, Outcome, PROTOCOL, Row, Since, StartId, Tail, ThingId, Up,
+    Yours, terminal::TerminalDown,
 };
 use std::sync::Arc;
 use std::{
@@ -112,7 +112,7 @@ fn start<T: Send + 'static>(
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
     let (downs, down) = mpsc::channel(256);
-    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true };
+    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true, changes: true };
     tasks::spawn(
         Client {
             road: Arc::new(road),
@@ -341,6 +341,7 @@ impl<R: Road, T: Send> Client<R, T> {
             }
         };
         let (mut ear, line, send) = open(stream);
+        let mut told = crate::Told::default();
         let mut welcomed = false;
         let hear = async {
             line.send(Out::words(&self.hello)?);
@@ -381,7 +382,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     }
                     down = ear.frame() => {
                         // What this version has no words for is for a newer window. See `PROTOCOL`.
-                        let Some(down) = crate::brief::down(&down?) else { continue };
+                        let Some(down) = told.hear(&down?)? else { continue };
                         if matches!(down, Down::Bye { .. }) {
                             return Ok(Some(down));
                         }
@@ -443,6 +444,7 @@ struct Kept {
     gets: Vec<(u64, Get)>,
     pages: Option<Vec<ThingId>>,
     keeps: Option<Vec<ThingId>>,
+    rests: Option<Vec<ThingId>>,
     yours: Option<Vec<Yours>>,
     lent: Option<Vec<Lent>>,
     /// None between connections, then the remaining words queued before Welcome.
@@ -468,6 +470,8 @@ struct TabTurns {
 struct Open {
     since: Option<Since>,
     last: u32,
+    /// The last place of which something came.
+    end: u64,
     /// The answer has begun to come. What came before it was for an earlier `Open`.
     begun: bool,
     /// This host delivered the requested page through a positive revision.
@@ -504,7 +508,8 @@ impl Kept {
             Up::Watch { since } => self.watch = Some(since),
             Up::Open { thing, .. } if self.gone.contains(&thing) => {}
             Up::Open { thing, since, last } => {
-                self.open.insert(thing, Open { since, last, begun: false, complete: false });
+                let end = since.and_then(|it| it.tail).map_or(0, |it| it.n);
+                self.open.insert(thing, Open { since, last, end, begun: false, complete: false });
             }
             Up::Close { thing } => _ = self.open.remove(&thing),
             Up::Do(it) => {
@@ -526,6 +531,7 @@ impl Kept {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Pages(pages) => self.pages = Some(pages),
             Up::Keeps(keeps) => self.keeps = Some(keeps),
+            Up::Rests(rests) => self.rests = Some(rests),
             Up::Yours(yours) => self.yours = Some(yours),
             Up::Lent(lent) => self.lent = Some(lent),
             Up::Busy(busy) => self.busy = busy,
@@ -533,8 +539,8 @@ impl Kept {
             Up::Prints(prints) => self.quiet = !prints,
             // `nova_terminal::Copy` says again what counts after a break, and who asked for a page is gone with the connection.
             Up::Hello { .. } | Up::Terminal { .. } | Up::Paged { .. } => {}
-            // Whoever still writes says it again.
-            Up::Soon(_) => {}
+            // Whoever still writes says it again, and a window tells all that it used when the list is there again.
+            Up::Soon(_) | Up::Uses(_) => {}
         }
     }
 
@@ -577,6 +583,8 @@ impl Kept {
                 self.open.get_mut(thing).is_some_and(|open| {
                     open.begun |= older.is_some();
                     if open.begun {
+                        let had = if *anew { 0 } else { open.end };
+                        open.end = items.iter().map(|it| it.n).fold(had, u64::max);
                         // Every part but the last repeats the revision we asked from.
                         open.complete &= !anew;
                         open.complete |= *rev > open.since.filter(|_| !anew).map_or(0, |s| s.rev);
@@ -609,6 +617,7 @@ impl Kept {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)
@@ -629,12 +638,13 @@ impl Kept {
         let watch = self.watch.map(|since| Up::Watch { since });
         let open = self.open.iter().map(|(thing, o)| Up::Open {
             thing: *thing,
-            since: o.since,
+            since: o.since.map(|it| Since { tail: Some(Tail { n: o.end, last: o.last }).filter(|it| it.n > 0), ..it }),
             last: if o.complete { 0 } else { o.last },
         });
         let gets = self.gets.iter().map(|(id, get)| Up::Get { id: *id, get: get.clone() });
         let pages = self.pages.iter().cloned().map(Up::Pages);
         let keeps = self.keeps.iter().cloned().map(Up::Keeps);
+        let rests = self.rests.iter().cloned().map(Up::Rests);
         let yours = self.yours.iter().cloned().map(Up::Yours);
         // Before the acts: a yes to an agent means one of these.
         let lent = self.lent.iter().cloned().map(Up::Lent);
@@ -653,6 +663,7 @@ impl Kept {
             .chain(gets)
             .chain(pages)
             .chain(keeps)
+            .chain(rests)
             .chain(yours)
             .chain(busy)
             .collect()

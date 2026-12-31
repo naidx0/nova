@@ -11,7 +11,7 @@ use std::{
     process::{Command, exit},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread::{sleep, spawn},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The folder of the sign-in that it was started with, and whether somebody is in. Nothing: the first one.
@@ -33,11 +33,6 @@ pub fn home(word: &str) -> Option<bool> {
         _ = std::io::Write::write_all(&mut ran, format!("{}\n", line.trim()).as_bytes());
     }
     Some(home.join("in").exists())
-}
-
-/// Whose tools `about` tells of: a file names another server.
-pub fn server() -> String {
-    fs::read_to_string("server").unwrap_or_else(|_| "nova".into())
 }
 
 /// It is told to leave something out, and does not take that: a file says so.
@@ -129,6 +124,8 @@ pub trait Fake {
     fn serves(&mut self, _no: u32) {}
     /// A helper `job` in front, which works until it is stopped, after it said no so many times. Claude Code, Codex, Grok and OMP can.
     fn sends(&mut self, _no: u32) {}
+
+    fn clouds(&mut self) {}
     /// The same, and the helper runs a command that outlives it. Nobody tells the session of its end. Seen of Codex.
     fn sends_work(&mut self) {}
     /// The same command, but the turn ends without a word about it.
@@ -234,8 +231,10 @@ pub fn start() -> String {
         },
         // The words of OMP 19.8.11.
         "no model" => {
+            // As 19.9.0 says it.
             eprintln!(
-                "No models available.\n\nSet an API key environment variable:\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, \
+                "No default model selected. Use /login, set an API key environment variable, or select a local model \
+                 with /model or --model.\n\nSet an API key environment variable:\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, \
                  GEMINI_API_KEY, etc.\n\nOr create /home/me/.omp/agent/models.yml"
             );
             exit(1)
@@ -350,6 +349,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "tells before" => fake.helpers_first(),
         // Nobody waits for it, and the turn ends.
         "sends on" => fake.sends(0),
+        "clouds" => fake.clouds(),
         "sends" => {
             fake.sends(1);
             while !matches!(wait(fake, lines), Some(In::Answer(_)) | None) {}
@@ -700,6 +700,34 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 while !matches!(wait(fake, lines), Some(In::Stop) | None) {}
                 return fake.end(End::Stopped);
             }
+        }
+        // Its command takes so many seconds. It reads what was said meanwhile when that is through, or moved, as real ones do.
+        step if step.starts_with("step ") => {
+            let ends = Instant::now() + Duration::from_secs(step[5..].parse().unwrap_or(1));
+            fake.starts("job", &Did::Test);
+            let mut heard = false;
+            loop {
+                let next = match lines.recv_timeout(ends.saturating_duration_since(Instant::now())) {
+                    Ok(line) => fake.hear(line),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                match next {
+                    Some(In::Steer(_)) => {
+                        heard = true;
+                        fake.queues();
+                    }
+                    Some(In::TakenBack) => heard = false,
+                    Some(In::Behind) => break,
+                    Some(In::Stop) => return fake.end(End::Stopped),
+                    _ => {}
+                }
+            }
+            fake.ends("job", &Did::Test);
+            if heard {
+                fake.takes();
+            }
+            say(fake, "read");
         }
         "steer" | "late" => {
             say(fake, "one");

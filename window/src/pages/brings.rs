@@ -4,14 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use nova_model::ThingId;
-use nova_pages::others::{Brought, Other, Page, from_file, others};
+use nova_pages::others::{Brought, Page, from_file};
 use stencil_ui::{Document, NodeId, ui};
 use stencil_window::system::OpenDialog;
 
-use super::{page, seen, signed, web};
-use crate::float::{Ask, Under, Yes};
+use super::{page, seen, set_up, signed, web};
+use crate::float::{Ask, Yes};
 use crate::nova::{Nova, now};
-use crate::press::{item, press};
+use crate::press::press;
 use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
@@ -26,6 +26,7 @@ macro_rules! bin {
         "Recycle Bin"
     };
 }
+pub(super) use bin;
 const BUTTON: &str = "bring-over";
 /// The same on a new tab, over which the settings can lie with theirs.
 const FIRST: &str = "bring-first";
@@ -35,13 +36,21 @@ pub(super) const DONE: &str = "brought-over";
 #[derive(Default)]
 pub(super) struct Brings {
     /// So many are read now.
-    comes: usize,
+    pub comes: usize,
     /// It lies there that agents may look up where the person was.
     shown: bool,
     done: bool,
-    /// Whose browsers these are, in a test.
+    pub set_up: set_up::SetUp,
+    /// The file with passwords that came over and still lies there, and the one of the time before.
+    pub left: Option<set_up::Left>,
+    pub left_before: Option<set_up::Left>,
+    /// Whose browsers these are, where they put what one downloads, and what Nova asked them for, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
+    #[cfg(test)]
+    pub downloads: Option<PathBuf>,
+    #[cfg(test)]
+    pub opened: Vec<(&'static str, &'static str)>,
 }
 
 /// The engine looks whether this is there: see `visits.rs` of `nova-host`.
@@ -54,12 +63,14 @@ fn mine(nova: &mut Nova) -> &mut Brings {
 impl Brings {
     pub fn read(kept: &[(String, Vec<u8>)]) -> Self {
         let has = |what: &str| kept.iter().any(|(name, _)| name == what);
-        Self { shown: has(MAY), done: has(DONE), ..Self::default() }
+        let left = kept.iter().find(|it| it.0 == set_up::LEFT).and_then(|it| serde_json::from_slice(&it.1).ok());
+        Self { shown: has(MAY), done: has(DONE), left_before: left, ..Self::default() }
     }
 }
 
 /// The engine hears of the setting by a file.
 pub(super) fn tells(nova: &mut Nova) {
+    set_up::turn(nova);
     let on = nova.desk.shows_visits();
     if seen(nova).brings.shown != on {
         mine(nova).shown = on;
@@ -69,22 +80,11 @@ pub(super) fn tells(nova: &mut Nova) {
 
 /// A window that only pretends looks into nobody's browser.
 #[cfg_attr(test, allow(clippy::unnecessary_wraps))]
-fn home(nova: &Nova) -> Option<PathBuf> {
+pub(super) fn home(nova: &Nova) -> Option<PathBuf> {
     #[cfg(test)]
     return seen(nova).brings.home.clone();
     #[cfg(not(test))]
     if nova.pretend { None } else { std::env::home_dir() }
-}
-
-fn menu(nova: &mut Nova, under: &str) {
-    if seen(nova).brings.comes > 0 {
-        return;
-    }
-    let all = home(nova).map(|it| others(&it)).unwrap_or_default();
-    let from = |it: Other| item(Icon::Globe, it.name, move |n| browser(n, it.clone()));
-    let mut all: Vec<_> = all.into_iter().map(from).collect();
-    all.push(item(Icon::FileText, "A file", chooses));
-    nova.menu(Under::Node(under.into()), "Bring over from", all);
 }
 
 /// Beside the window, for a browser of many years takes a while.
@@ -108,13 +108,7 @@ fn reads(
     });
 }
 
-fn browser(nova: &mut Nova, from: Other) {
-    let name = from.name;
-    let get = move || from.brings().map(|pages| Brought { pages, ..Brought::default() });
-    reads(nova, Icon::Globe, get, move |n, it| asks(n, format!("Bring over from {name}?"), name.into(), None, it));
-}
-
-fn chooses(nova: &mut Nova) {
+pub(super) fn chooses(nova: &mut Nova) {
     nova.choose(OpenDialog::default(), |n, all| {
         if let Some(file) = all.into_iter().next() {
             brings(n, file);
@@ -141,7 +135,7 @@ pub fn brings(nova: &mut Nova, file: PathBuf) {
 }
 
 /// `1 bookmark`, `1,200 bookmarks`.
-fn count(many: usize, what: &str) -> String {
+pub(super) fn count(many: usize, what: &str) -> String {
     let mut digits = many.to_string();
     for at in (1..digits.len()).rev().filter(|at| (digits.len() - at) % 3 == 0).collect::<Vec<_>>() {
         digits.insert(at, ',');
@@ -184,10 +178,12 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
         pages(nova, it.pages);
         return yes.ends(nova, Ok(()));
     };
+    let many = all.len();
     signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
         Ok((doors, _)) => {
             signed::doors(n, doors);
+            set_up::came(n, many, None);
             pages(n, it.pages);
             if let Some(file) = file.filter(|_| yes.along) {
                 throws(n, &file);
@@ -197,7 +193,7 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
     });
 }
 
-fn pages(nova: &mut Nova, all: Vec<Page>) {
+pub(super) fn pages(nova: &mut Nova, all: Vec<Page>) {
     done(nova);
     if !all.is_empty() {
         let (files, ..) = web(nova).known.brought(all, now());
@@ -209,13 +205,13 @@ pub(super) fn keeps(nova: &Nova, files: Option<super::known::Files>) {
     files.into_iter().flatten().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
 }
 
-fn done(nova: &mut Nova) {
+pub(super) fn done(nova: &mut Nova) {
     if !std::mem::replace(&mut mine(nova).done, true) {
         nova.keep(DONE, Some(b"1".to_vec()));
     }
 }
 
-fn throws(nova: &mut Nova, file: &Path) {
+pub(super) fn throws(nova: &mut Nova, file: &Path) {
     // The Trash of whoever runs the tests is not for them.
     #[cfg(test)]
     let done = std::fs::rename(file, file.with_extension("thrown")).map_err(|why| why.to_string());
@@ -226,7 +222,7 @@ fn throws(nova: &mut Nova, file: &Path) {
     }
 }
 
-fn name(file: &Path) -> String {
+pub(super) fn name(file: &Path) -> String {
     file.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
@@ -234,23 +230,23 @@ fn name(file: &Path) -> String {
 pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
-        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, BUTTON))}><i:plus/>"Bring over from a browser"</button>
+        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/>"Bring over from a browser"</button>
     )
 }
 
-/// Whether a new tab offers it: to somebody who begins with Nova, until something came over or they close the line.
+/// Whether a new tab offers it: to somebody who begins with Nova, until something came over or they close the line. What is
+/// open at it stays, with its ticks.
 pub(super) fn first(nova: &Nova) -> bool {
     let web = seen(nova);
-    !web.brings.done && web.known.is_new()
+    set_up::is_open(nova) || !web.brings.done && web.known.is_new()
 }
 
 /// One quiet line under the kinds, where the bookmarks will stand.
 pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
         <div class="bring-first">
-            <button id={FIRST} class="act bare need-quiet" aria-haspopup="menu" aria-busy={(comes > 0).to_string()} on:click={press(|n| menu(n, FIRST))}><i:plus/>"Bring over from a browser"</button>
-            <button id="bring-never" class="icon" title="Close" aria-label="Close, Bring over from a browser" on:click={press(done)}><i:x/></button>
+            <button id={FIRST} class="act bare" aria-haspopup="dialog" on:click={press(|n| set_up::open(n, FIRST, false))}><i:plus/>"Set up this computer"</button>
+            <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
         </div>
     )
 }

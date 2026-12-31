@@ -7,7 +7,7 @@ use crate::{
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_model::{
-    Came, Memory, MemoryId, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
+    Came, Memory, MemoryId, MomentBy, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
     tools::{is, short},
 };
 use nova_store::{Result, Write};
@@ -31,6 +31,8 @@ const FOUND: usize = 10;
 const NEARLY: u64 = 3;
 /// Stands before them. The pretend agent knows it by these words.
 pub const MAY_MATTER: &str = "Remembered from earlier work, and it may matter here:";
+const CHANGED: &str =
+    "What is remembered changed. From now on this holds, and nothing else that you were told of it before:";
 /// So many wait for the person, of those that one thread sees.
 const WAIT: usize = 20;
 /// Nobody used it for so long: it is found, but no agent is told it any more. How the person wants things stays.
@@ -80,6 +82,13 @@ impl Host {
                 None => return refuse(NoCode::Missing, format!("Nothing remembered here has the id {}.", plain(&end))),
             },
         };
+        // What the person wrote stays theirs when an agent says the same.
+        let theirs = |old: &Memory| {
+            old.from.is_none() && old.counts() && old.folder == folder && old.text.to_lowercase() == text.to_lowercase()
+        };
+        if old.is_some_and(theirs) {
+            return Ok("Remembered already.".into());
+        }
         let shows =
             given(place.clone()).map(|place| lines(about.as_deref().unwrap_or(&me.folder), &place)).transpose()?;
         let mut said = foreign::said(self, w, thing, &text)?;
@@ -159,7 +168,7 @@ impl Host {
             );
         }
         did(w, &me, What::Forgot, None, &old.text)?;
-        w.delete_memory(old.id)?;
+        w.drops_memory(&old, MomentBy::Session(thing))?;
         Ok(format!("Forgot: {}", old.text))
     }
 }
@@ -240,12 +249,14 @@ impl Text {
 }
 
 /// What the agent of a thread is told at its start. One that goes on with its talk still knows what came with a message.
-pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text) -> Result<()> {
+/// `keeps`: and it hears nothing else at such a start, see `Agent::keeps_start`.
+pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, keeps: bool, to: &mut Text) -> Result<()> {
     let mut all = told(w, me)?;
     // The same as at its start, letter for letter: one other letter there, and its provider reads all of the talk anew.
     // What came since goes with a message. When one of them is gone it is another beginning anyway, and so the best one.
     let start = heard(w, me.thing.id, START, agent)?;
-    if goes_on && start.is_subset(&all.iter().map(wording).collect()) {
+    let holds = start.is_subset(&all.iter().map(wording).collect());
+    if goes_on && holds {
         all.retain(|m| start.contains(&wording(m)));
     }
     // How the person wants things holds for work in which no word of it comes up. A fact is found by its words.
@@ -261,6 +272,9 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text)
     if !goes_on {
         hears(w, me, SINCE, agent, HashSet::new())?;
     }
+    if !goes_on || !holds {
+        hears(w, me, ANEW, agent, HashSet::from_iter((goes_on && keeps).then_some(me.thing.id.0)))?;
+    }
     if !lines.is_empty() {
         // Whoever wrote a sentence cannot know which session hears it, and so not this mark either.
         let mark = short(Uuid::new_v5(&me.thing.id.0, lines.as_bytes()));
@@ -273,7 +287,15 @@ pub fn starts(w: &mut Write, me: &Me, agent: &str, goes_on: bool, to: &mut Text)
 /// What goes with a message: what is remembered about its words, as far as this agent did not hear it here yet.
 pub fn fits(w: &mut Write, me: &Me, agent: &str, message: &str, to: &mut Text) -> Result<()> {
     let all = told(w, me)?;
-    let (start, mut since) = (heard(w, me.thing.id, START, agent)?, heard(w, me.thing.id, SINCE, agent)?);
+    let start = heard(w, me.thing.id, START, agent)?;
+    if !heard(w, me.thing.id, ANEW, agent)?.is_empty() {
+        [ANEW, SINCE].iter().try_for_each(|when| hears(w, me, when, agent, HashSet::new()))?;
+        let holds = all.iter().filter(|m| start.contains(&wording(m))).cloned().collect();
+        let lines = tells(w, me, holds, MEMORY, usize::MAX, &start, to)?.0;
+        let lines = if lines.is_empty() { "Nothing.".into() } else { data("what is remembered", &lines) };
+        to.text += &format!("\n\n{CHANGED}\n{lines}");
+    }
+    let mut since = heard(w, me.thing.id, SINCE, agent)?;
     // What the person wants since this agent began. Of what was there before it got the newest.
     let began = all.iter().filter(|m| start.contains(&wording(m))).map(|m| m.made).max();
     let new = |m: &&Memory| began.is_none_or(|at| m.made > at) && m.from != Some(me.thing.id) && wish(&m.text);
@@ -449,6 +471,8 @@ fn noted(w: &mut Write, thing: &Thing, it: Memory) -> Result<()> {
 /// message since.
 const START: &str = "told";
 const SINCE: &str = "told_since";
+/// And which of them keep to a start in which something is otherwise now, and hear with the next message what holds.
+const ANEW: &str = "told_anew";
 /// And what a start would give that has not come about yet.
 const GIVES: &str = "gives";
 type Told = HashMap<String, HashSet<Uuid>>;

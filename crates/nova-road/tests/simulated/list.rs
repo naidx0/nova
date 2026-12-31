@@ -7,7 +7,7 @@ use nova_store::{Keep, Store};
 use std::{collections::HashSet, path::Path};
 
 /// What a window asks behind something to know that all of it is there.
-const NOTHING: Get = Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0 };
+const NOTHING: Get = Get::Older { thing: ThingId(uuid::Uuid::nil()), before: 0, count: 0, light: false };
 
 /// A phone on a weak line: 60 ms there and back, 1 Mbit.
 fn weak(seed: u64) -> Net {
@@ -17,7 +17,7 @@ fn weak(seed: u64) -> Net {
 }
 
 /// So many sessions as they are after weeks, each with a `rev` of its own. The last one holds a talk.
-fn fill(folder: &Path, sessions: usize) -> Vec<ThingId> {
+pub fn fill(folder: &Path, sessions: usize) -> Vec<ThingId> {
     let mut store = Store::open(&folder.join("nova.db")).expect("store");
     let space = WorkspaceId::new();
     store.write(Keep::Soon, |w| w.put_workspace(Workspace::new(space, "Work".into(), None, 1))).expect("a project");
@@ -64,7 +64,7 @@ async fn what_a_person_asks_for_does_not_wait_behind_the_first_list() {
                 Down::Rows { rows: some, .. } => {
                     rows.extend(some.iter().filter_map(Row::id));
                     if !std::mem::replace(&mut asked, true) {
-                        say(Up::Get { id: 2, get: Get::Older { thing: newest, before: 30, count: 5 } });
+                        say(Up::Get { id: 2, get: Get::Older { thing: newest, before: 30, count: 5, light: false } });
                         say(Up::Open { thing: newest, since: None, last: 100 });
                         say(Up::Get { id: 3, get: NOTHING });
                         let act = Act::Rename { id: ThingId::new(), name: "Not there".into() };
@@ -355,4 +355,69 @@ async fn a_newest_session_that_goes_while_the_line_is_down_does_not_stay() {
     other.reads.abort();
     host.end().await;
     client.close().await;
+}
+
+/// How much there is: so many sessions, and in the last one so many turns of so many steps.
+pub struct Shape {
+    pub sessions: usize,
+    pub turns: usize,
+    pub steps: usize,
+}
+
+/// As `fill`, with a talk of steps as an agent does them: commands with what they said, files that were read and changed.
+pub fn fill_with(folder: &Path, Shape { sessions, turns, steps }: Shape) -> Vec<ThingId> {
+    let all = fill(folder, sessions);
+    let last = *all.last().expect("one");
+    let mut store = Store::open(&folder.join("nova.db")).expect("store");
+    for turn in 0..turns {
+        store
+            .write(Keep::Soon, |w| {
+                let by = Who::Me;
+                let text = format!("Look at part {turn}");
+                let said = Said {
+                    by,
+                    text,
+                    files: vec![],
+                    pick: None,
+                    sent: Sent::Taken,
+                    answers: vec![],
+                    left_out: false,
+                    chosen: vec![],
+                };
+                w.add(last, ItemId::new(), None, Body::Said(said))?;
+                for n in 0..steps {
+                    let body = if n % 10 == 9 {
+                        Body::Words { text: format!("Part {n} stands, now the next one. ").repeat(4), done: true }
+                    } else {
+                        let line = format!("test part_{turn}_{n} ... ok, it took {} ms\n", n * 37 % 911);
+                        let (tool, out) = match n % 3 {
+                            0 => (Tool::Run, line.repeat(30)),
+                            1 => (Tool::Read, String::new()),
+                            _ => (Tool::Write, format!("-let a = {n};\n+let a = {};\n", n + 1).repeat(12)),
+                        };
+                        Body::Call(Call {
+                            tool,
+                            target: format!("src/part_{n}.rs"),
+                            result: "ok".into(),
+                            out,
+                            state: CallState::Done,
+                            took: Some(900),
+                            ..Call::default()
+                        })
+                    };
+                    w.add(last, ItemId::new(), None, body)?;
+                }
+                if turns > 1 {
+                    w.add(
+                        last,
+                        ItemId::new(),
+                        None,
+                        Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("a turn");
+    }
+    all
 }

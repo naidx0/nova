@@ -4,10 +4,12 @@
 use crate::desk;
 
 use desk::*;
+use nova_host::{LOOKED, Limits, Options};
 use nova_model::{tools::What, *};
 use std::{
     net::TcpStream,
     path::PathBuf,
+    sync::atomic::Ordering::SeqCst,
     time::{Duration, Instant},
 };
 
@@ -291,6 +293,15 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.until("only that of the session", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
     let job = p.w.jobs[0].clone();
     assert_eq!(job.terminal, Some(made[0]));
+    let there = running_until(&mut p.w, |all| all.iter().any(|it| it.port.is_some())).await;
+    // Another test beside this one may show its pages, and those are found wherever they run.
+    let ours = [till.port(), mine.port()];
+    let own: Vec<_> = there.iter().map(|it| (it.terminal, it.port.as_ref().map(|it| it.port))).collect();
+    let own: Vec<_> =
+        own.into_iter().filter(|it| it.0.is_some() || it.1.is_some_and(|port| ours.contains(&port))).collect();
+    assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
+    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
+    assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Late, "no such terminal");
     // I stop it by itself, and start it again in the same terminal.
     p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
     p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
@@ -301,8 +312,134 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.settle(one, true).await;
     p.w.until("stopped with it", |w| on(w, one).is_empty() && !till.open()).await;
     assert!(mine.open(), "nobody gave that one to a session");
+    // What runs in a terminal has the number of that terminal, and a press ends it.
+    p.w.ok(stops(made[1])).await;
+    p.w.until("it is gone", |_| !mine.open()).await;
     // One that nobody knows.
     assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false }).await, NoCode::Late);
+}
+
+/// What a person started themselves, in no terminal of Nova. It goes with this.
+struct Theirs(Site, std::process::Child);
+
+impl Drop for Theirs {
+    fn drop(&mut self) {
+        let _ = self.1.kill();
+        let _ = self.1.wait();
+    }
+}
+
+impl Theirs {
+    fn starts(site: Site, program: &std::path::Path) -> Self {
+        let mut it = std::process::Command::new(program);
+        it.arg("pretend-server").arg(&site.0).arg("http").current_dir(&site.0);
+        let child = it.spawn().unwrap();
+        site.port();
+        Self(site, child)
+    }
+
+    /// The same program by another name.
+    fn named(site: Site, name: &str) -> Self {
+        let program = site.0.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(NOVA, &program).unwrap();
+        Self::starts(site, &program)
+    }
+}
+
+async fn running(w: &mut Window) -> Vec<Running> {
+    w.got.clear();
+    w.send(Up::Get { id: 9, get: Get::Running });
+    w.until("what runs", |w| !w.got.is_empty()).await;
+    let Got::Running(all) = &w.got[0] else { panic!("{:?}", w.got) };
+    all.clone()
+}
+
+/// The same until it is so: what was looked at a moment ago is not looked at again.
+async fn running_until(w: &mut Window, so: impl Fn(&[Running]) -> bool) -> Vec<Running> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let all = running(w).await;
+        if so(&all) {
+            return all;
+        }
+        assert!(Instant::now() < end, "{all:?}");
+        w.wait(200).await;
+    }
+}
+
+/// However often it is asked, there is one look for all who ask. The engine runs in this test, where its looks are counted.
+#[tokio::test]
+async fn who_asks_what_runs_looks_at_no_programs_themselves() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = Options {
+        folder: folder.path().into(),
+        name: "Here".into(),
+        agents: vec![],
+        limits: Limits::default(),
+        tools: None,
+        outside: vec![],
+        keys: None,
+    };
+    drop(tokio::spawn(nova_host::run(options)));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !folder.path().join("host.lock").exists() {
+        assert!(Instant::now() < end, "the engine never came");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let mut w = Window::open(folder.path());
+    running(&mut w).await;
+    let (was, began) = (LOOKED.load(SeqCst), Instant::now());
+    for _ in 0..50 {
+        running(&mut w).await;
+    }
+    // By itself it looks every two seconds, and what is as old is not new to whoever asks.
+    let most = 2 + began.elapsed().as_secs() as usize;
+    let looks = LOOKED.load(SeqCst) - was;
+    assert!(looks <= most, "{looks} looks at all programs for fifty questions, and {most} are enough");
+}
+
+/// The person's own servers stand on a new tab, whoever started them. Of all else that listens on a computer nothing does.
+#[tokio::test]
+async fn a_server_that_i_started_myself_is_found_when_it_is_of_a_project_or_only_shows_pages() {
+    let mut p = Place::new().await;
+    assert_eq!(running(&mut p.w).await, [], "nothing runs in this project");
+    let garden = Theirs::starts(p.site("shop/garden"), std::path::Path::new(NOVA));
+    let store = Theirs::named(p.site("shop/store"), "postgres");
+    let far = Theirs::starts(p.site("far"), std::path::Path::new(NOVA));
+    let notes = Theirs::named(p.site("notes"), "hugo");
+    let ports = [garden.0.port(), notes.0.port()];
+    let on = |all: &[Running], port: u16| all.iter().any(|it| it.port.as_ref().is_some_and(|it| it.port == port));
+    let all = running_until(&mut p.w, |all| ports.iter().all(|it| on(all, *it))).await;
+    let its = |of: &Theirs| all.iter().find(|it| it.port.as_ref().is_some_and(|it| it.port == of.0.port()));
+    let title = |it: Option<&Running>| it.and_then(|it| it.port.as_ref()?.page.clone());
+    assert_eq!(title(its(&garden)).as_deref(), Some("The shop/garden"), "{all:?}");
+    assert_eq!(title(its(&notes)).as_deref(), Some("The notes"), "{all:?}");
+    assert!(its(&garden).unwrap().terminal.is_none() && its(&garden).unwrap().since > 0);
+    assert_eq!((its(&store), its(&far)), (None, None), "a store of data, and a program of no project");
+    let told = serde_json::to_string(&all).unwrap();
+    assert!(!told.contains("pretend-server"), "nothing of the line it was started with: {told}");
+    // Nobody asks it for its title again.
+    std::fs::write(garden.0.0.join("page.html"), "<title>Another</title>").unwrap();
+    let port = garden.0.port();
+    let again = running(&mut p.w).await;
+    let it = again.iter().filter_map(|it| it.port.as_ref()).find(|it| it.port == port);
+    assert_eq!(it.and_then(|it| it.page.as_deref()), Some("The shop/garden"));
+    drop(garden);
+    running_until(&mut p.w, |all| !on(all, port)).await;
+}
+
+/// A project can be reached over a link, as everything in the temporary folder of a Mac is. A program says where it really is.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_is_of_a_project_also_when_its_folder_is_reached_over_a_link() {
+    let mut p = Place::new().await;
+    let garden = Theirs::starts(p.site("garden"), std::path::Path::new(NOVA));
+    let link = p.folder.path().join("over-a-link");
+    std::os::unix::fs::symlink(&garden.0.0, &link).unwrap();
+    let folder = Some(link.display().to_string());
+    p.w.ok(Act::MakeWorkspace { id: WorkspaceId::new(), name: "garden".into(), folder }).await;
+    let its = |it: &Running| it.port.as_ref().is_some_and(|it| it.port == garden.0.port());
+    running_until(&mut p.w, |all| all.iter().any(its)).await;
 }
 
 #[tokio::test]
@@ -452,18 +589,34 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
     let one = p.session("Till").await;
     p.leaves(one, &till).await;
     let (mut kept, mut again) = (0, 0);
-    for n in 0..30 {
+    let [holds, looks] = ["slow-look", "looks"].map(|it| p.folder.path().join(it));
+    for n in 0..31 {
         let (lines, starts) = (stopped_lines(&p.w, one).len(), till.starts());
-        p.settle(one, true).await;
-        p.w.wait(n % 10).await;
+        if n == 30 {
+            // Which of the two is quicker in the rounds before is not for this test to say. Here it is still looking.
+            std::fs::write(&holds, "").unwrap();
+            p.settle(one, true).await;
+            p.w.until("that it looks", |_| looks.exists()).await;
+        } else if n % 3 == 0 {
+            // In one breath: a look at everything can be quicker than an answer to the window.
+            p.w.send(Up::Do(Do { id: ActId::new(), act: Act::Settle { id: one, settled: true, at: None } }));
+        } else {
+            p.settle(one, true).await;
+            p.w.wait(n % 10).await;
+        }
         p.w.say(one, "say Still here").await;
         p.w.until("it answered", |w| {
             w.words(one).iter().filter(|it| **it == "Still here").count() == n as usize + 1 && !w.busy(one)
         })
         .await;
+        let held = holds.exists();
+        if held {
+            std::fs::remove_file(&holds).unwrap();
+        }
         p.w.wait(100).await;
         if stopped_lines(&p.w, one).len() > lines {
             // It had stopped before they were back.
+            assert!(!held, "they were back before it stopped");
             p.leaves(one, &till).await;
             continue;
         }
@@ -474,6 +627,7 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
         }
         let port = till.port();
         p.w.until("the server in the list", |w| on(w, one) == [port]).await;
+        assert!(!held || till.starts() == starts, "it never stopped, and started again");
         if till.starts() > starts { again += 1 } else { kept += 1 }
     }
     println!("went on {kept} times, started again {again} times");
@@ -622,22 +776,47 @@ async fn a_terminal_that_an_agent_opened_stays_while_its_server_runs_and_stops_w
     p.w.until("it is stopped", |_| !till.open()).await;
 }
 
-/// Nova ends a program that has had nothing to do for a while. What ended with it is named, and what goes on is not.
+/// Longer than an agent stays ready where nothing runs for it: see `idle` in `pretend::fill`.
+const RESTS: u64 = 8_000;
+
+/// Whoever comes back from a coffee finds the server that they had started. Where it would end with its agent, the agent stays,
+/// too.
 #[tokio::test]
-async fn what_ends_with_a_program_that_rests_is_named() {
+async fn a_server_goes_on_however_long_its_agent_rests() {
+    let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
+    let blog = p.site("blog");
+    let one = p.session("Blog").await;
+    p.leaves(one, &blog).await;
+    p.w.send(Up::Close { thing: one });
+    p.w.wait(RESTS).await;
+    assert!(blog.open() && on(&p.w, one) == [blog.port()], "its server is gone");
+    p.w.look_at(one).await;
+    assert_eq!((p.w.notes(one), blog.starts()), (vec![], 1));
+}
+
+/// What a person stops or puts away is named, also what some agents hold so that it would end with them. Such an agent stays as
+/// long as that runs.
+#[tokio::test]
+async fn what_ends_with_an_agent_is_named() {
     let mut p = Place::by(tempfile::tempdir().unwrap(), Engine::quick).await;
     let (till, blog) = (p.site("till"), p.site("blog"));
     let (one, other) = (p.session("Till").await, p.session("Blog").await);
     p.leaves(other, &blog).await;
     p.w.say(one, &format!("holds {}\nsay It runs", till.command())).await;
     p.w.until("the server in the list", |w| on(w, one) == [till.port()]).await;
-    p.w.until("that it ended", |w| !w.notes(one).is_empty()).await;
-    let notes = p.w.notes(one);
-    assert!(notes.len() == 1 && notes[0].starts_with("Ended with it: "), "{notes:?}");
-    assert!(notes[0].contains("pretend-server"), "{notes:?}");
+    p.w.wait(RESTS).await;
+    assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
+    let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.until("it stands there as stopped", |w| {
+        w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
+    })
+    .await;
     // Windows takes a program off its list a moment before it closes what that had open.
     p.w.until("its door is shut", |_| !till.open()).await;
     p.w.wait(1_000).await;
-    // On Windows whatever an agent starts goes with its program.
-    assert_eq!((blog.open(), p.w.notes(other).len()), if cfg!(windows) { (false, 1) } else { (true, 0) });
+    assert_eq!((blog.open(), p.w.notes(other)), (true, vec![]));
+    p.settle(other, true).await;
+    p.w.until("the line", |w| stopped_lines(w, other) == [format!("Stopped 1 server: {}", blog.port())]).await;
+    p.w.until("that is shut, too", |_| !blog.open()).await;
 }

@@ -13,8 +13,9 @@ use nova_pages::{
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{brings, known, page, page_mut, seen, web, wishes};
+use super::{brings, fills, known, page, page_mut, seen, web, wishes};
 use crate::control::{Entry, can, switch};
+use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
@@ -665,7 +666,11 @@ fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
     }
 }
 
-fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
+pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
+    // They can have switched it off while Hello asked.
+    if !page(nova, thing).is_some_and(|it| fills::may(nova, &it.address)) {
+        return;
+    }
     #[cfg(test)]
     web(nova).did(thing, format_args!("fill {name}"));
     let post = nova.post();
@@ -724,6 +729,7 @@ fn shows(nova: &Nova, thing: ThingId) -> Option<(Option<&Offer>, Option<&Form>)>
         return None;
     }
     let form = page.form.as_ref().filter(|f| !f.names.is_empty() && page.offer.is_none());
+    let form = form.filter(|f| fills::may(nova, &f.origin));
     (page.offer.is_some() || form.is_some()).then_some((page.offer.as_ref(), form))
 }
 
@@ -759,6 +765,8 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                                     <button id={if n == 0 { first_id(thing) } else { format!("{}-{n}", first_id(thing)) }} class="act page-way" title={if n == 0 { crate::keys::here("Ctrl+Shift+L") } else { String::new() }} aria-label={format!("Sign in as {}", called(name))}
                                         on:click={press({ let name = name.clone(); move |n| fills(n, thing, &name) })}><span class="fades">{called(name)}</span></button>
                                 }
+                                <button id={format!("{}-more", first_id(thing))} class="icon" title="More" aria-label="More" aria-haspopup="menu"
+                                    on:click={press({ let origin = form.origin.clone(); move |n| fills::asks(n, &origin, Under::Node(format!("{}-more", first_id(thing)))) })}><i:more-horizontal/></button>
                                 <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| hush(n, thing))}><i:x/></button>
                             </span>
                         </div>
@@ -803,6 +811,20 @@ fn toggle(nova: &mut Nova, site: &str) {
     signed.open = if signed.open.as_deref() == Some(site) { None } else { Some(site.into()) };
     reads(nova, site);
     look(nova);
+}
+
+/// Whether a password is kept for this site.
+pub(super) fn keeps_at(nova: &Nova, site: &str) -> bool {
+    seen(nova).signed.all.iter().any(|it| it.site == site && !it.doors.is_empty())
+}
+
+/// Where the person does not want to be asked whether a password is to be kept.
+pub(super) fn never(nova: &Nova) -> impl Iterator<Item = &str> {
+    seen(nova).signed.all.iter().filter(|it| it.never).map(|it| &*it.site)
+}
+
+pub(super) fn asks_never(nova: &mut Nova, site: &str, never: bool) {
+    sets(nova, site, |it| it.never = never);
 }
 
 fn forget(nova: &mut Nova, door: &str, name: &str) {
@@ -850,6 +872,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if any {
                 <div class="plug-kind"><h2 class="head plug-head">"Websites"</h2>{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
+            if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
             for it in all.iter(), key = it.site.clone() {
                 <div>{|doc: &mut Document, at| row(doc, at, nova, it, open == Some(&it.site))}</div>
             }
@@ -863,14 +886,13 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> NodeId {
     let says = it.says(agents_at(nova, &it.site));
     let heard = format!("{}, {says}", it.site);
-    let mut place = NodeId::default();
     let icon = seen(nova).known.icon(&it.address);
     let site = || it.site.clone();
-    let node = ui!(retain doc, at =>
+    ui!(retain doc, at =>
         <div id={format!("site-{}", it.site)} class="row-of plug-row" class:open={open} role="group" aria-label={heard.clone()}>
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={heard} on:click={press({ let site = site(); move |n| toggle(n, &site) })}>
-                    <i class="plug-mark">if icon.is_some() { <i ref={&mut place} class="plug-site-icon"></i> } else { <i:globe/> }</i>
+                    <i class="plug-mark">{|doc: &mut Document, at| super::icon::boxes(doc, at, icon)}</i>
                     <span class="plug-what"><b class:fades={!open}>{&it.site}</b><span class:fades={!open}>{says}</span></span>
                 </button>
                 if !it.signed && !it.doors.is_empty() {
@@ -879,11 +901,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> No
             </div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="entry-more plug-more">{|doc: &mut Document, at| more(doc, at, nova, it)}</div>))}
         </div>
-    );
-    if let Some(icon) = icon {
-        super::icon::shows(doc, place, icon);
-    }
-    node
+    )
 }
 
 pub(super) fn goes(nova: &mut Nova, address: &str) -> ThingId {

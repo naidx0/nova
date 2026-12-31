@@ -110,6 +110,16 @@ async fn the_computer_stays_awake_while_an_agent_works_and_is_on_power() {
     w.ok(Act::Delete { id: one }).await;
     until(0, "it is gone").await;
 
+    // One that waits for its plan does not work, and that can take days.
+    let three = w.thread_with(Pick { model: Some("full".into()), ..pick_of("a") }).await;
+    w.say(three, "go").await;
+    let mut p = programs.next().await;
+    let last = p.begin().await;
+    until(1, "the third works").await;
+    p.end(last, Why::Limit { until: Some(nova_store::now() + 3_600_000) }).await;
+    w.until("it waits", |w| w.thing(three).waits).await;
+    until(0, "it waits for its plan").await;
+
     // The engine goes, whoever works.
     w.say(two, "last").await;
     other.begin().await;
@@ -140,6 +150,9 @@ async fn a_mac_says_that_nova_holds_it_awake_while_an_agent_works() {
     sleep(Duration::from_secs(1)).await;
     assert_eq!(held(), nova_first::on_power(), "on a battery nothing is held");
     p.end(key, Why::Done).await;
-    sleep(Duration::from_secs(8)).await;
-    assert!(!held());
+    let ended = std::time::Instant::now();
+    while held() {
+        assert!(ended.elapsed() < Duration::from_secs(8), "nobody works any more");
+        sleep(Duration::from_millis(100)).await;
+    }
 }

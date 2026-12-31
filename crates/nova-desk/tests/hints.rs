@@ -279,7 +279,7 @@ fn words_that_were_said_before_go_on_as_they_did() {
 #[test]
 fn the_steps_of_its_list_go_on_as_well() {
     let mut w = World::new(&[]);
-    let step = |text: &str| Step { text: text.into(), state: StepState::Todo };
+    let step = |text: &str| Step { text: text.into(), state: StepState::Todo, at: None };
     let steps = vec![step("See it on the page"), step("Turn the button off while it waits")];
     w.all[0].add(w.talk, Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps }] }));
     w.rest();

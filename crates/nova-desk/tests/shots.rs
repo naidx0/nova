@@ -28,25 +28,19 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     w.all[0].write(vec![], items);
     w.rest();
 
-    assert!(matches!(w.rows(t)[..], [Is::Live { .. }]), "the newest are only words: {:?}", w.rows(t));
+    let small = |w: &World| -> Vec<Vec<String>> {
+        w.rows(t)
+            .iter()
+            .filter_map(|it| if let Is::Live { reads, .. } = it { Some(kept(reads)) } else { None })
+            .collect()
+    };
+    let own = [vec![three[0].to_owned()], vec![], vec![three[1].into()], vec![three[2].into()]];
+    assert_eq!(small(&w), own, "each at its step");
     let word = w.all[0].item(t, run, Body::Words { text: "I see.".into(), done: true });
     w.all[0].write(vec![], vec![word]);
     w.rest();
-    let rows = w.rows(t);
-    let [Is::Quiet { reads, says, open: false, .. }, Is::Words { .. }] = &rows[..] else { panic!("{rows:?}") };
-    assert_eq!((kept(reads), *says), (three.map(String::from).to_vec(), "Read 3 files"), "one line once it speaks");
-    let id = w.app.desk.row_ids(t).next().unwrap().0;
-    w.app.desk.unfold(t, id);
-    w.rest();
-    let rows = w.rows(t);
-    assert!(
-        matches!(&rows[0], Is::Quiet { reads, open: true, .. } if reads.is_empty()),
-        "the lines under it have them"
-    );
-    let own = |it: &Is| if let Is::Work(it) = it { kept(&it.reads) } else { vec![] };
-    assert_eq!(rows.iter().flat_map(own).collect::<Vec<_>>(), three, "{rows:?}");
+    assert_eq!(small(&w), own, "and stay there once it speaks (#730)");
     assert_eq!(kept(&w.app.desk.seen_with(t, "1")), three, "those of its turn, while that goes on");
-    w.app.desk.unfold(t, id);
 
     let end = w.all[0].item(t, run, Body::Ended(Ended { why: Why::Done, ..Ended::default() }));
     w.all[0].write(vec![], vec![end]);
@@ -88,7 +82,7 @@ fn what_a_tool_gave_stands_at_its_line_too() {
     w.all[0].write(vec![], vec![word]);
     w.rest();
     let rows = w.rows(t);
-    let small = rows.iter().filter_map(|it| if let Is::Quiet { reads, .. } = it { Some(reads) } else { None });
+    let small = rows.iter().filter_map(|it| if let Is::Live { reads, .. } = it { Some(reads) } else { None });
     let small: Vec<_> = small.flatten().map(|it| it.kept).collect();
     assert_eq!(small, ["1", "2"], "{rows:?}");
     let look = rows.iter().find_map(|it| if let Is::Work(it) = it { Some(&it.pictures) } else { None });

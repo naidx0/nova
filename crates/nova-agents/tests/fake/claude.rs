@@ -43,6 +43,16 @@ struct Claude {
     no: u32,
 }
 
+/// What it was told about time, for a test that asks.
+fn limits() {
+    if std::path::Path::new("limits").exists() {
+        let names =
+            ["BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS", "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS"];
+        let all = names.map(|name| env::var(name).unwrap_or_else(|_| "none".into())).join(" ");
+        std::fs::write("limits", all).expect("record the limits");
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     // A talk begins with that word, too.
@@ -54,6 +64,7 @@ fn main() {
         return send(json!({"type": "result", "is_error": false, "result": says,
             "usage": {"input_tokens": 9, "output_tokens": 1}}));
     }
+    limits();
     let args: Vec<String> = env::args().collect();
     if let Some(is) = home("CLAUDE_CONFIG_DIR")
         && args[1..].first().is_some_and(|it| it == "auth")
@@ -149,6 +160,12 @@ impl Claude {
         let rules = if always { json!([{"type": "addRules", "destination": "localSettings"}]) } else { json!([]) };
         send(json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool",
             "tool_name": tool, "input": input, "decision_reason": "It deletes a file", "permission_suggestions": rules}}));
+    }
+
+    fn sends_as(&mut self, task: &str) {
+        self.call("job", "Agent", json!({"description": "Pear", "prompt": "Look at the pear."}));
+        send(json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "job",
+            "task_type": task, "is_backgrounded": false, "prompt": "Look at the pear."}));
     }
 
     fn event(event: Value) -> Value {
@@ -417,9 +434,11 @@ impl Fake for Claude {
 
     fn sends(&mut self, no: u32) {
         self.no = no;
-        self.call("job", "Agent", json!({"description": "Pear", "prompt": "Look at the pear."}));
-        send(json!({"type": "system", "subtype": "task_started", "task_id": "a9", "tool_use_id": "job",
-            "task_type": "local_agent", "is_backgrounded": false, "prompt": "Look at the pear."}));
+        self.sends_as("local_agent");
+    }
+
+    fn clouds(&mut self) {
+        self.sends_as("remote_agent");
     }
 
     fn joins(&mut self) {
@@ -693,7 +712,7 @@ impl Fake for Claude {
 
     fn about(&self) -> String {
         let tools: Value = serde_json::from_str(self.after("--mcp-config")).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // It fills in what it has in its own environment, as the real one does.
         let proof = tools["env"]["NOVA_PROOF"].as_str().and_then(|v| v.strip_prefix("${")?.strip_suffix('}'));
         let proof = proof.and_then(|name| std::env::var(name).ok()).unwrap_or_default();

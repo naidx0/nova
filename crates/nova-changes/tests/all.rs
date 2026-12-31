@@ -2,19 +2,25 @@
 
 mod world;
 
+mod books;
 mod both;
+mod clears;
+mod clears_storm;
 mod copies;
 mod folder;
+mod goes;
+mod index;
 mod odd;
 mod out;
 mod pull;
 mod speed;
 mod storm;
+mod turns;
 mod walk;
 
 #[test]
 fn every_file_is_in_it() {
-    let (all, own): (&str, &[&str]) = (include_str!("all.rs"), &["calls", "steps"]);
+    let (all, own): (&str, &[&str]) = (include_str!("all.rs"), &["calls", "held", "steps"]);
     for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests")).expect("the tests") {
         let file = file.expect("a file").path();
         let name = file.file_stem().expect("a name").to_string_lossy().into_owned();

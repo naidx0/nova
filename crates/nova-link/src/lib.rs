@@ -7,7 +7,7 @@ mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
 
-pub use brief::Greeting;
+pub use brief::{Greeting, Told};
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
 pub use frame::{Ear, Line, MAX, Out, open};
 #[cfg(not(target_arch = "wasm32"))]
@@ -75,6 +75,11 @@ pub trait Outside: Send + Sync {
     /// Roads this engine is allowed to take. The far door still checks the grant on every line.
     fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
         Box::pin(async { Ok(vec![]) })
+    }
+
+    /// Whether this one of the person's devices, by its public id, may still come in. While nobody knows it may.
+    fn lets_in(&self, _who: &str) -> bool {
+        true
     }
 }
 

@@ -8,7 +8,7 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, List, Page, What, change, connected, skills, write, written};
+use super::{At, Field, Gone, Mine, Page, What, change, connected, skills, write, written};
 use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
@@ -167,7 +167,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
 }
 
 /// When the day of this moment begins. Its name changes whole days before that.
-fn begins(then: Ms, ahead: Ms) -> Ms {
+pub fn begins(then: Ms, ahead: Ms) -> Ms {
     then - (then + ahead).rem_euclid(24 * nova_model::times::HOUR)
 }
 
@@ -292,7 +292,8 @@ pub fn groups(
     {
         match all.iter_mut().find(|(name, _)| *name == it.group) {
             Some((_, rows)) => rows.insert(it.above.min(rows.len()), Err(it)),
-            None => all.push((it.group.clone(), vec![Err(it)])),
+            // It was the last one there, and its place stays where it was.
+            None => all.insert(it.after.min(all.len()), (it.group.clone(), vec![Err(it)])),
         }
     }
     // Only what is remembered grows for years.
@@ -320,12 +321,26 @@ pub fn groups(
 
 /// It was just answered here, and says what was chosen. Then its place closes.
 pub fn just(doc: &mut Document, at: NodeId, title: &str, chose: &str, undo: Option<Press>) -> NodeId {
+    let back = undo.map(|does| Back { words: words::UNDO, key: true, does });
+    was(doc, at, title, (chose, true), back)
+}
+
+/// The way back at the end of such a line.
+pub struct Back {
+    pub words: &'static str,
+    /// Z does it, too.
+    pub key: bool,
+    pub does: Press,
+}
+
+/// `chose`: what was done with it, and whether that is over.
+pub fn was(doc: &mut Document, at: NodeId, title: &str, (chose, over): (&str, bool), back: Option<Back>) -> NodeId {
     ui!(retain doc, at =>
         <div class="need-just" role="group" aria-label={format!("{title}, {chose}")}>
             <span class="need-was fades">{title}</span>
-            <span class="need-chose"><i:check/><span class="fades">{chose}</span></span>
-            if let Some(undo) = undo {
-                <button class="act bare need-undo" aria-label={format!("{} {title}", words::UNDO)} on:click={Press::clone(&undo)}>{words::UNDO}<kbd>"Z"</kbd></button>
+            <span class="need-chose">if over { <i:check/> }<span class="fades">{chose}</span></span>
+            if let Some(Back { words, key, does }) = back {
+                <button class="act bare need-undo" aria-label={format!("{words} {title}")} on:click={Press::clone(&does)}>{words}if key { <kbd>"Z"</kbd> }</button>
             }
         </div>
     )
@@ -360,7 +375,7 @@ pub fn chosen(
 ) -> NodeId {
     let words = format!("{many} chosen");
     ui!(retain doc, at =>
-        <div class="glass floats centre-picked" role="group" aria-label={words.clone()}>
+        <div class="glass clear floats centre-picked" role="group" aria-label={words.clone()}>
             <p class="digits">{words}</p>
             <div>{|doc: &mut Document, at| acts(doc, at)}</div>
             <button class="act bare need-quiet" data-does="none" on:click={Press::clone(&none)}>"None"<kbd>"Esc"</kbd></button>
@@ -394,20 +409,30 @@ pub struct Entry<'a> {
     pub begins: &'a str,
     /// Nobody reads it from the screen.
     pub secret: bool,
-    pub types: Option<fn(&mut Nova, &str)>,
+    pub types: Option<Rc<dyn Fn(&mut Nova, &str)>>,
     pub enter: Rc<dyn Fn(&mut Nova, &str)>,
     pub leave: Option<fn(&mut Nova)>,
+}
+
+/// This field in this place, if it stands there already. By its name alone one would find that of the pane that is just left:
+/// the new one is drawn before the old one goes.
+pub fn stands(doc: &Document, at: NodeId, id: &str) -> Option<NodeId> {
+    let is = |it: NodeId| doc.attr(it, "id").and_then(|it| it.text()).is_some_and(|it| it == id);
+    doc.children(at).iter().find_map(|it| if is(*it) { Some(*it) } else { stands(doc, *it, id) })
 }
 
 impl Entry<'_> {
     pub fn draw(self, doc: &mut Document, at: NodeId) -> NodeId {
         let Self { id, name, begins, secret, types, enter, leave } = self;
-        let fresh = doc.get_element_by_id(id).is_none();
+        let fresh = stands(doc, at, id).is_none();
         let node = ui!(retain doc, at =>
             <input id={id} class="types centre-entry" type={if secret { "password" } else { "text" }} autocomplete="off" placeholder={name} aria-label={name}
-                on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) })}
+                on:input={move |doc: &mut Document, ev: &mut Event| {
+                    let types = types.clone();
+                    typing(doc, ev, move |n, text| if let Some(types) = types { types(n, &text) });
+                }}
                 // With nothing to leave, Escape is for what is around it.
-                on:keydown={move |doc: &mut Document, ev: &mut Event| if leave.is_some() || ev.key != Some(Key::Escape) {
+                on:keydown={move |doc: &mut Document, ev: &mut Event| if !super::fills(ev) && (leave.is_some() || ev.key != Some(Key::Escape)) {
                     let enter = Rc::clone(&enter);
                     ends(doc, ev, move |n, text| match (text, leave) {
                         (Some(text), _) => enter(n, &text),
@@ -424,6 +449,48 @@ impl Entry<'_> {
     }
 }
 
+/// A line for words about what one reads, which stands there as long as that does. What one began is there again until it is
+/// said, wherever one was meanwhile. Escape leads out of it.
+pub fn begun(
+    doc: &mut Document,
+    at: NodeId,
+    page: &Page,
+    (id, name, about): (&str, &str, String),
+    says: impl Fn(&mut Nova, &str) + 'static,
+) -> NodeId {
+    let begins = page.begun.get(&about).map_or("", |it| it);
+    let fresh = stands(doc, at, id).is_none();
+    let of = about.clone();
+    let some = |it: &str| !it.trim().is_empty();
+    let types = move |n: &mut Nova, text: &str| {
+        let was = n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+        // From the first word on what they are about stays there.
+        if was.is_some_and(|it| some(&it)) != some(text) {
+            change(n, |_, _| ());
+        }
+    };
+    let late = |n: &Nova| n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some();
+    let enter = move |n: &mut Nova, text: &str| {
+        if !late(n) {
+            n.quiet::<Mine>().0.get_mut().begun.remove(&about);
+            says(n, text);
+        }
+    };
+    let leave = |n: &mut Nova| {
+        if n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some() {
+            return super::inbox::leave(n);
+        }
+        n.later(|doc, _| super::inbox(doc));
+    };
+    let (types, leave) = (Some(Rc::new(types) as Rc<dyn Fn(&mut Nova, &str)>), Some(leave as fn(&mut Nova)));
+    let node = Entry { id, name, begins, secret: false, types, enter: Rc::new(enter), leave }.draw(doc, at);
+    if fresh {
+        // None of them is marked, so the next letter goes on with them.
+        doc.select_input_range(node, usize::MAX, usize::MAX);
+    }
+    node
+}
+
 /// The same for words to an agent, with the arrow of the box of a talk, which is dim while there is nothing to send.
 pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &str) -> NodeId {
     let types = |n: &mut Nova, text: &str| {
@@ -432,17 +499,17 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
     };
     let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
     let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
-    let fresh = doc.get_element_by_id(WORDS).is_none();
+    let fresh = stands(doc, at, WORDS).is_none();
     let node = ui!(retain doc, at =>
         <div class="says-to">
-            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(types), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
+            <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(Rc::new(types)), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
             <button class="send" title={words::SEND} aria-label={words::SEND} disabled={!page.typed} on:click={move |doc: &mut Document, _: &mut Event| {
                 let text = doc.get_element_by_id(WORDS).map(|it| doc.input_value(it).to_owned()).unwrap_or_default();
                 hand(doc, move |n| written(n, what, &text));
             }}><i:arrow-up/></button>
         </div>
     );
-    if let Some(it) = doc.get_element_by_id(WORDS).filter(|_| fresh) {
+    if let Some(it) = stands(doc, node, WORDS).filter(|_| fresh) {
         doc.focus(it);
     }
     node
@@ -453,7 +520,7 @@ pub fn field<'a>(what: Field, name: &'a str, begins: &'a str) -> impl Fn(&mut Do
     move |doc, at| {
         let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
         let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
-        let fresh = doc.get_element_by_id(WORDS).is_none();
+        let fresh = stands(doc, at, WORDS).is_none();
         let node =
             Entry { id: WORDS, name, begins, secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at);
         if fresh {

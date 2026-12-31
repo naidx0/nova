@@ -19,7 +19,8 @@ mod broke;
 mod brought;
 #[cfg(test)]
 mod busy;
-mod calls;
+#[cfg(test)]
+mod calm_tests;
 mod canvas;
 #[cfg(windows)]
 mod card;
@@ -30,6 +31,7 @@ mod control;
 #[cfg(windows)]
 mod copies;
 mod count;
+mod counted;
 #[cfg(test)]
 mod crowd;
 mod devices;
@@ -50,6 +52,8 @@ mod gives;
 #[cfg(test)]
 mod glass_tests;
 mod glide;
+#[cfg(test)]
+mod gone_tests;
 mod grip;
 #[cfg(all(test, target_os = "macos"))]
 mod heap;
@@ -106,6 +110,7 @@ mod six;
 mod slides;
 mod start;
 mod stood;
+mod table;
 mod talk;
 mod terminal;
 #[cfg(test)]
@@ -188,13 +193,18 @@ fn main() -> ExitCode {
                     }
                 }
             }
-            // The kit asks for them only before a real window, and compiles them for half a minute before any other.
+            // The kit asks for them only before a real window, and compiles them for half a minute before any other. A real one
+            // must not wait for them here: people's does not, and what is measured is to be true for them.
             #[cfg(feature = "harness")]
-            start::gpu();
+            if args.first().is_some_and(|it| ["shot", "serve", "audit", "film"].contains(&&**it)) {
+                start::gpu();
+            }
             #[cfg(windows)]
             if !helps {
                 card::hold();
             }
+            #[cfg(windows)]
+            stencil_platform::set_app_identity(start::desktop_identity());
             start::main()
         }
     }

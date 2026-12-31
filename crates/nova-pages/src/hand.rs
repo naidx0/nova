@@ -2,15 +2,19 @@
 //! Every step ends with the thing done, or with a reason and nothing done.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nova_model::files;
 use serde_json::{Value, json};
 
-use crate::line::{Job, Line, No, Session, Step, asks};
+use crate::line::{Extensions, Job, Line, No, Session, Step, asks};
 use crate::log::Log;
-use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+use crate::look::{
+    Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions, thing,
+};
+use crate::reads::{did_not_come, reads};
 use crate::signs::is_door;
 use crate::{Holder, News, Turn};
 
@@ -30,6 +34,9 @@ const STILL_THERE: Duration = Duration::from_millis(150);
 const LOOKS: Duration = Duration::from_millis(500);
 /// Such a picture is so many dots wide.
 const WIDE: f64 = 1360.0;
+/// So many dots has the longer side of a picture of the whole page for the agent, as one of a drawing. It pays for each of
+/// them, and a part of the page comes with all that it has.
+const MOST: f64 = 1568.0;
 
 pub struct Hand {
     pub line: Line,
@@ -109,6 +116,11 @@ impl Hand {
         if done.is_ok() {
             (self.line.shared.jobs().on_step)(self.line.run, true);
         }
+        if done.is_ok() && matches!(name, "look" | "read" | "readAll" | "picture") {
+            reads(&self.line);
+        } else if changes && done != Err(No::Over) {
+            did_not_come(&self.line, args.first().and_then(Value::as_str).filter(|_| name == "goto" && done.is_err()));
+        }
         self.told.borrow_mut().verb = None;
         if changes && done != Err(No::Over) {
             self.line.record(|board| board.did.ends(done.is_ok()));
@@ -151,11 +163,17 @@ impl Hand {
 
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
         let (frames, all) = all_frames(&self.line)?;
+        let (clip, size) = self.in_sight(&frames, |w, _| WIDE / w)?;
+        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, size))
+    }
+
+    /// What of the page is in sight, and how large that is. `scale`: of so many dots, and never more than all of them.
+    fn in_sight(&self, frames: &[Frame], scale: impl Fn(f64, f64) -> f64) -> Step<(Value, [f64; 2])> {
         let ask = "[scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio]";
         let is = evaluate(&self.line, "", frames.first().ok_or(IS_GONE)?.context, ask)?;
         let [x, y, w, h, dots] = [0, 1, 2, 3, 4].map(|n| number(&is[n]));
-        let clip = json!({ "x": x, "y": y, "width": w, "height": h, "scale": (WIDE / (w * dots).max(1.0)).min(1.0) });
-        Ok((self.taken(&frames, all, json!({ "format": "jpeg", "quality": 75, "clip": clip }))?, [w, h]))
+        let scale = scale((w * dots).max(1.0), (h * dots).max(1.0)).min(1.0);
+        Ok((json!({ "x": x, "y": y, "width": w, "height": h, "scale": scale }), [w, h]))
     }
 
     /// What comes back is for the program.
@@ -536,6 +554,10 @@ impl Hand {
         let (role, name) = split_role(words);
         let plain = |s: &str| one_line(s).to_lowercase();
         let wanted = plain(name);
+        if let Some(thing) = self.only(role, name)? {
+            let n = self.line.owned()?.numbers.give(thing.clone());
+            return Ok((name, vec![(n, thing)]));
+        }
         let things = look(&self.line, true)?.things;
         let of_role = |t: &Thing| role.is_none_or(|r| t.role == r);
         let mut found: Vec<_> = things.iter().filter(|(_, t, _)| of_role(t) && plain(&t.name) == wanted).collect();
@@ -543,6 +565,62 @@ impl Hand {
             found = things.iter().filter(|(_, t, _)| of_role(t) && plain(&t.name).contains(&wanted)).collect();
         }
         Ok((name, found.into_iter().map(|(n, thing, _)| (*n, thing.clone())).collect()))
+    }
+
+    /// The one thing of that name, where the engine finds it by itself: a look reads all of a page for it, and a large one takes
+    /// long. `None` where there may be another, or none, or a field, which can hold a secret: then that look says it.
+    fn only(&self, role: Option<&str>, name: &str) -> Step<Option<Thing>> {
+        // A Mac has no such question, and what Nova's extension in the person's own Chrome lets through has none either.
+        let has = cfg!(windows) && self.line.shared.jobs().extensions() != Extensions::Unknown;
+        if !has || role.is_some_and(|it| !PRESSED.contains(&it)) || one_line(name).is_empty() {
+            return Ok(None);
+        }
+        or(self.finds(role, name), |_| Ok(None))
+    }
+
+    fn finds(&self, role: Option<&str>, name: &str) -> Step<Option<Thing>> {
+        let (frames, all) = all_frames(&self.line)?;
+        let mut found = Vec::new();
+        for (at, frame) in frames.iter().enumerate() {
+            // The engine never answers the short question for a frame that is out of sight. Most are small.
+            let answer = if at > 0 {
+                self.line.call(&frame.session, "Accessibility.getFullAXTree", json!({ "frameId": frame.id }))?
+            } else {
+                let document = json!({ "expression": "document", "contextId": frame.context, "objectGroup": "nova" });
+                let document = self.line.call(&frame.session, "Runtime.evaluate", document)?;
+                let ask = json!({ "objectId": document["result"]["objectId"], "accessibleName": name });
+                let call = self.line.send(&frame.session, "Accessibility.queryAXTree", ask);
+                self.line.answer_in(Duration::from_secs(1), &frame.session, call)?
+            };
+            for node in answer["nodes"].as_array().into_iter().flatten() {
+                if node["ignored"] == true || node["name"]["value"] != name {
+                    continue;
+                }
+                let Some(kind) = thing(node["role"]["value"].as_str().unwrap_or_default()) else { continue };
+                if role.is_none_or(|it| it == kind) {
+                    found.push((at, kind, node["backendDOMNodeId"].as_i64().unwrap_or_default()));
+                }
+            }
+        }
+        let [(at, kind, node)] = found[..] else { return Ok(None) };
+        let clean = one_line(&self.line.shared.board().clean(name));
+        if !all || clean != name || !PRESSED.contains(&kind) {
+            return Ok(None);
+        }
+        for (n, frame) in frames.iter().enumerate() {
+            let words = json!(name);
+            let alone = if n == at {
+                let one = self.line.call(&frame.session, "DOM.resolveNode", resolve_params(node, frame.context))?;
+                let one = one["object"]["objectId"].as_str().ok_or(IS_GONE)?;
+                self.on(&frame.session, one, "function(words) { return nova.alone(this, words) }", json!([words]))?
+            } else {
+                evaluate(&self.line, &frame.session, frame.context, &format!("nova.alone(null, {words})"))?
+            };
+            if alone != true {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Thing { loader: frames[at].loader.clone(), node, role: kind.into(), name: clean }))
     }
 
     /// Words that stand on the page, whether they can be pressed or not.
@@ -740,6 +818,17 @@ impl Hand {
         match self.before(held, self.spot(held, true))? {
             Ok(now) if (now.x - spot.x).abs() < 1.0 && (now.y - spot.y).abs() < 1.0 => {}
             _ => return Err(moved()),
+        }
+        // The names in a vault are the person's to press.
+        let mut asked = HashMap::new();
+        for (at, x, y) in &spot.chain {
+            let frame = &held.frames[*at];
+            if !asked.contains_key(&frame.session) {
+                asked.insert(&frame.session, shown_by_extensions(&self.line, &frame.session)?);
+            }
+            if asked[&frame.session].iter().any(|(id, room)| *id == frame.id && room.holds(*x, *y)) {
+                return Err(No::Why(format!("{NOTHING}: an extension of the person shows something there.")));
+            }
         }
         self.before(held, self.arms(held, &spot))?;
         let begun = self.line.shared.board().begun;
@@ -997,6 +1086,14 @@ impl Hand {
         if copies && matches!(last, "c" | "x" | "v") {
             let why = "What is copied on this computer is the person's. Use read(what) and type(what, \"words\").";
             return Err(why.into());
+        }
+        for frame in frames(&self.line)? {
+            // Without what an extension shows it can only be a part of the site's own.
+            if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
+                && !shown_by_extensions(&self.line, &frame.session)?.is_empty()
+            {
+                return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
+            }
         }
         let begun = self.line.shared.board().begun;
         self.keys(&[(name, None)])?;
@@ -1312,6 +1409,12 @@ impl Hand {
         }
         // Another document can lie in the part that is cut out.
         let (frames, all) = all_frames(&self.line)?;
+        if what.is_null() {
+            let (clip, _) = self.in_sight(&frames, |w, h| MOST / w.max(h))?;
+            if number(&clip["scale"]) < 1.0 {
+                params["clip"] = clip;
+            }
+        }
         self.taken(&frames, all, params)
     }
 
@@ -1322,7 +1425,7 @@ impl Hand {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));
             }
         };
-        // Before and after: the page goes on meanwhile.
+        // This and the next, before and after: the page goes on meanwhile.
         let stands = || -> Step<bool> {
             let ask = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.stands()");
             frames.iter().try_fold(false, |any, frame| Ok(any | (ask(frame)? != false)))
@@ -1332,19 +1435,35 @@ impl Hand {
             let says = |f: &Frame| evaluate(&self.line, &f.session, f.context, "nova.asksIn()");
             !all || frames.iter().any(|f| !says(f).is_ok_and(|it| it.as_str().is_some_and(|at| !is_door(at))))
         };
+        let extension = || {
+            let mut sessions: Vec<_> = frames.iter().map(|it| &it.session).collect();
+            sessions.sort_unstable();
+            sessions.dedup();
+            for it in sessions {
+                if !shown_by_extensions(&self.line, it)?.is_empty() {
+                    return Err(No::from(
+                        "There is no picture: an extension of the person shows something on this page. read() works.",
+                    ));
+                }
+            }
+            Ok(())
+        };
+        extension()?;
         cover(true);
         let (before, signed) = (stands(), signs_in());
         let shot = self.line.call("", "Page.captureScreenshot", params);
         let after = stands();
+        let came = extension();
         let sign_in = signs_in() || signed;
         self.line.record(|board| board.sign_in = Some(sign_in || board.sign_in == Some(true)));
         cover(false);
         if before? || after? {
             return Err(
-                "There is no picture: a password stands in the words of this page. read() gives them without it."
+                "There is no picture: a password, a card or a code stands in the words of this page. read() gives them without it."
                     .into(),
             );
         }
+        came?;
         Ok(shot?["data"].as_str().unwrap_or_default().to_owned())
     }
 
@@ -1372,6 +1491,8 @@ const GONE: &str = "is gone. Look again.";
 const ELSEWHERE: &str = "The page changed before the press on";
 const UNFELT: &str = "did not feel it";
 const FEELS: Duration = Duration::from_millis(400);
+/// What can be pressed and has no words that somebody typed.
+const PRESSED: [&str; 7] = ["button", "link", "checkbox", "radio", "switch", "tab", "menu item"];
 
 fn elsewhere(held: &Held) -> No {
     No::Why(format!("{ELSEWHERE} {}. Look again.", held.words))

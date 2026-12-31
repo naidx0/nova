@@ -243,21 +243,16 @@ fn span(limit: &Value) -> Option<Span> {
 
 /// What a person calls it, and the agent that spends such a plan by itself.
 fn maker(id: &str) -> (String, Option<&'static str>) {
-    let known = match id {
-        "anthropic" => ("Claude", "claude"),
-        "openai-codex" => ("ChatGPT", "codex"),
-        "google-antigravity" | "google-ai-ultra" => ("Antigravity", "antigravity"),
-        "google-gemini-cli" => ("Gemini", "gemini"),
-        "github-copilot" => ("GitHub Copilot", "copilot"),
-        "xai-oauth" => ("Grok", "grok"),
-        _ => ("", ""),
+    let agent = match id {
+        "anthropic" => "claude",
+        "openai-codex" => "codex",
+        // What Google gives to other programs is an allowance of its own.
+        "antigravity-cli" => "antigravity",
+        "github-copilot" => "copilot",
+        "xai-oauth" => "grok",
+        _ => return (nova_model::service(id), None),
     };
-    if !known.0.is_empty() {
-        return (known.0.into(), Some(known.1));
-    }
-    let capital = |it: &str| it[..1].to_uppercase() + &it[1..];
-    let words: Vec<_> = id.split('-').filter(|it| it.is_ascii() && !it.is_empty()).map(capital).collect();
-    (words.join(" "), None)
+    (nova_model::service(id), Some(agent))
 }
 
 #[cfg(test)]

@@ -213,6 +213,14 @@ pub fn works(w: &mut Write, nova: ThingId, thing: &Thing, text: &str) -> Result<
     Ok(id)
 }
 
+/// Another session goes on with the work of this one, and so with its errand.
+pub fn goes_to(w: &mut Write, old: ThingId, new: ThingId) -> Result<()> {
+    let Some(it) = of(w, old)? else { return Ok(()) };
+    let id = it.id;
+    put(w, Errand { thing: Some(new), state: Stands::AtIt, ..it })?;
+    note(w, id, &format!("Session {} was stopped, and {} goes on with it.", short(old.0), short(new.0)))
+}
+
 /// The errand that this session works on.
 fn of(w: &Write, thing: ThingId) -> Result<Option<Errand>> {
     Ok(w.errands()?.into_iter().rev().find(|it| it.thing == Some(thing)))

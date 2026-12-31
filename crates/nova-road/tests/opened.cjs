@@ -11,7 +11,7 @@ before(async () => { browser = await chromium.launch() })
 after(async () => browser?.close())
 
 /** The talk with these rows, on the phone's own page, styles and modules. No worker, account, server or network. */
-async function talks(t, rows) {
+async function talks(t, rows, more = {}) {
     const page = await browser.newPage({viewport:{width:390, height:844}, isMobile:true, hasTouch:true, deviceScaleFactor:2})
     t.after(() => page.close())
     await page.route("**/*", route => {
@@ -26,21 +26,24 @@ async function talks(t, rows) {
         return file ? route.fulfill({path:file}) : route.abort()
     })
     await page.goto("http://localhost/")
-    await page.evaluate(async rows => {
+    await page.evaluate(async ([rows, more]) => {
         const {talk} = await import("./talk.mjs"), by = id => document.getElementById(id)
         by("pair").hidden = true
         document.querySelector("main").hidden = by("rows").hidden = false
         by("title").textContent = "Trail signs"
         by("reach").textContent = "Here"
-        talk({current:"a", reach:"Here", rows, owner:true}, {}, () => {}, () => {}, true)
+        talk({current:"a", reach:"Here", rows, owner:true, ...more}, {}, () => {}, () => {}, true)
         await document.fonts.ready
-    }, rows)
+    }, [rows, more])
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, "nothing is wider than the phone")
-    if (process.env.NOVA_PICTURES) {
-        mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
-        await page.screenshot({path:join(process.env.NOVA_PICTURES, t.name.replaceAll(" ", "-") + ".png")})
-    }
+    await shot(page, t.name.replaceAll(" ", "-"))
     return page
+}
+
+async function shot(page, name) {
+    if (!process.env.NOVA_PICTURES) return
+    mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
+    await page.screenshot({path:join(process.env.NOVA_PICTURES, name + ".png")})
 }
 
 const colour = (page, of) => page.evaluate(of => {
@@ -80,4 +83,33 @@ test("a long thought is read to its end", async t => {
         return {says:thought.textContent, cut:[thought.scrollHeight - thought.clientHeight, thought.scrollWidth - thought.clientWidth]}
     })
     assert.deepEqual(it, {says:whole, cut:[0, 0]})
+})
+
+test("a step that is opened says that its words come, and keeps the height that they need", async t => {
+    const all = n => Array.from({length:n}, (_, i) => "line " + i).join("\n")
+    const heights = []
+    for (const [n, changed] of [[6, false], [60, false], [6, true]]) for (const comes of [n - 1, undefined]) {
+        const row = {id:"1", verb:"Ran", thing:"the tests", line:changed ? "src/total.ts" : undefined, lines:changed ? [1, 1] : undefined,
+            open:true, changed, comes, kept:n === 60, out:comes ? "line " + (n - 1) : all(n)}
+        const page = await talks(t, [row, {id:"2", line:"Built it", open:false}])
+        const [height, says] = await page.evaluate(() => {
+            const out = document.querySelector("#history pre.out")
+            return [out.offsetHeight, out.textContent]
+        })
+        assert.equal(says.includes(n === 60 ? "The rest is on your computer" : "The rest is on its way"), !!comes)
+        assert.ok(says.includes("line " + (n - 1)), "what is here already stands there")
+        heights.push(height)
+    }
+    assert.deepEqual([heights[0], heights[2], heights[4]], [heights[1], heights[3], heights[5]])
+})
+
+test("each who helps says where it ran, or one line says it for all", async t => {
+    const one = (name, ran) => ({thread:name, name, who:[0, "#888"], role:"", state:"fresh", says:"Done", since:0, took:"2 min", next:[], ran})
+    const view = all => ({says:"2 done", done:true, all, ran:all[0].ran ? null : "All on DESKTOP"})
+    for (const [all, says] of [[[one("Till", "Follows DESKTOP"), one("Prices", "Cloud")], ["Follows DESKTOP", "Cloud"]], [[one("Till"), one("Prices")], ["All on DESKTOP"]]]) {
+        const page = await talks(t, [{id:"1", by:"you", text:"Look."}], {helping:view(all)})
+        await page.locator("#helping button").click()
+        assert.deepEqual(await page.locator("#sheet .ran").allTextContents(), says)
+        await shot(page, "ran-" + says.length)
+    }
 })

@@ -61,6 +61,9 @@ pub fn listen(doc: &mut Document) {
         if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || !paged && all::key(doc, ev) {
             return;
         }
+        if !paged && crate::talk::by_page::key(doc, ev) {
+            return ev.prevent();
+        }
         // A Mac has a key of its own for that.
         if !cfg!(target_os = "macos") && ev.key == Some(Key::F(11)) {
             ev.prevent();
@@ -94,8 +97,8 @@ pub fn listen(doc: &mut Document) {
                 return;
             }
             return hand(doc, move |n| {
-                // It ends no turn: the agent hears that the window was taken.
-                if key.name == "escape" && windows::escape(n) {
+                // It ends no turn: the agent hears that the window was taken. Nor does what closes the Inbox beside it.
+                if key.name == "escape" && (windows::escape(n) || control::beside::escape(n)) {
                     return;
                 }
                 let stops = from.filter(|_| !n.desk.escape_closes());
@@ -176,6 +179,9 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     if command == Some(Command::Nova) {
         return reach::come(nova);
     }
+    if command == Some(Command::Inbox) {
+        return control::beside::come(nova);
+    }
     let was = nova.desk.front();
     if !nova.act(|d| d.press(key)) {
         return;
@@ -185,7 +191,18 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     let moved = nova.desk.front() != was;
     // Without room for one more session none begins, and then all stays as it is.
     let empty = matches!(command, Some(Command::New(_))) || moved && matches!(command, Some(Command::Split(_)));
-    if empty || moved && !nova.is_open(reach::NAME) { nova.shut() } else { nova.focus_box() }
+    if empty || moved && !nova.is_open(reach::NAME) {
+        nova.shut()
+    } else if !moved && was.thing().is_some_and(|it| control::beside::is_over(nova, it)) {
+        // The Inbox over the box keeps the keyboard when it has it, as it does at the side.
+        nova.later(|doc, _| {
+            if !control::beside::has_keys(doc) {
+                hand(doc, Nova::focus_box)
+            }
+        });
+    } else {
+        nova.focus_box()
+    }
 }
 
 /// A key as the desk names it, when it is one of those the desk may want. `writes`: a field has the keyboard.

@@ -191,6 +191,25 @@ pub enum Sent {
 pub const NEW_FILE: &str = "new file";
 /// The `result` of a command that was to end and runs on, because nobody can say for sure which process it is.
 pub const NOT_ENDED: &str = "Could not stop it";
+/// How the `result` of a command ends that a clock of its program ended, behind the name of that program.
+const CLOCK: &str = "'s time limit";
+
+/// The `result` of a command that was fine until the clock of its program was over. `after`: nothing when nobody counted.
+pub fn by_the_clock(after: Option<Ms>, program: &str) -> String {
+    let many = |n: Ms, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+    let after = after.map(|ms| {
+        // It takes a moment to end one, and that is nothing that anybody set.
+        let minutes = (ms / 1_000 + 30) / 60;
+        match (minutes / 60, minutes % 60) {
+            (0, 0) => many((ms / 1_000).max(1), "second"),
+            (0, minutes) => many(minutes, "minute"),
+            (hours, 0) => many(hours, "hour"),
+            (hours, minutes) => format!("{} {}", many(hours, "hour"), many(minutes, "minute")),
+        }
+    });
+    format!("Stopped{} by {program}{CLOCK}", after.map_or_else(String::new, |it| format!(" after {it}")))
+}
+
 /// The driver lost sight of a background command. This says nothing about its exit.
 pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
@@ -211,6 +230,14 @@ pub struct Call {
     /// were read. Of a file that was only read never what it holds. A guest does not get it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub out: String,
+    /// So many lines stood before those in `out`, and are not here. They come when somebody asks for all of it. Never so in
+    /// the store.
+    #[serde(default, skip_serializing_if = "none_left")]
+    pub cut: u32,
+    /// The last lines with something in them of what a command said, each in the colours that its program gave it: `Inked`. Empty
+    /// where it gave none, as nearly always when nobody but an agent reads it. A guest does not get it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inked: Vec<String>,
     /// When a command that runs last printed something. Nothing: it has not, or its program does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Ms>,
@@ -227,6 +254,12 @@ pub struct Call {
     /// No longer listed as running, but a final exit code may still arrive.
     #[serde(skip)]
     pub exit_unknown: bool,
+    /// Its program ended it by the clock and says nothing of that to the session, so Nova does.
+    #[serde(skip)]
+    pub unheard: bool,
+    /// Its program gave a command no more than a title, so nobody can find what it started by its words.
+    #[serde(skip)]
+    pub titled: bool,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
@@ -243,6 +276,52 @@ pub struct Call {
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
+}
+
+/// So many of the last lines keep their colours.
+pub const INKED: usize = 5;
+
+/// The colour of some letters of a line: one bit each for red, green and blue, as the terminals count them, and 8 for what a
+/// program says more quietly. 0: that of the others. In the line it stands as an escape sign and its number before the letters.
+pub type Ink = u8;
+
+/// The parts of a line of `Call::inked`.
+pub fn inks(line: &str) -> Vec<(Ink, &str)> {
+    let mut parts = line.split('\u{1b}');
+    let first = parts.next().map(|it| (0, it));
+    let of = |it: &'_ str| it.chars().next().and_then(|c| c.to_digit(10)).map_or(0, |it| it as Ink);
+    let rest = parts.map(|it| (of(it), it.get(1..).unwrap_or("")));
+    first.into_iter().chain(rest).filter(|it| !it.1.is_empty()).collect()
+}
+
+fn none_left(lines: &u32) -> bool {
+    *lines == 0
+}
+
+/// So many of the last lines of what failed stay, for its row says why with three of them.
+const SAYS: usize = 4;
+/// What is shorter goes as it is.
+const SHORT: usize = 120;
+/// And so does what would still be longer than this.
+const MOST: usize = 600;
+
+impl Item {
+    /// Of a step that is over only the last line of what it said, and a few of one that failed.
+    pub fn cut(&mut self) {
+        let Body::Call(it) = &mut self.body else { return };
+        // What a helper said begins its line.
+        if it.state == CallState::Running || it.tool == Tool::Agent || it.out.len() <= SHORT {
+            return;
+        }
+        let lines = if it.state == CallState::Done && !it.result.contains("failed") { 1 } else { SAYS };
+        let out = it.out.trim_end();
+        let says = |at: &usize| !out[at + 1..].lines().next().unwrap_or_default().trim().is_empty();
+        let from = out.match_indices('\n').map(|(at, _)| at).rev().filter(says).nth(lines - 1).map_or(0, |at| at + 1);
+        it.inked.drain(..it.inked.len().saturating_sub(lines));
+        if from > 0 && out.len() - from <= MOST {
+            (it.cut, it.out) = (out[..from].lines().count() as u32, out[from..].into());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +376,11 @@ impl Call {
         self.state == CallState::Refused && !self.is_in_nova()
     }
 
+    /// Nobody stopped it and nothing went wrong with it: see `by_the_clock`.
+    pub fn is_by_the_clock(&self) -> bool {
+        self.state == CallState::CutOff && self.result.starts_with("Stopped ") && self.result.ends_with(CLOCK)
+    }
+
     pub fn is_in_nova(&self) -> bool {
         self.state == CallState::Refused && self.result == IN_NOVA
     }
@@ -338,6 +422,10 @@ pub struct Phase {
 pub struct Step {
     pub text: String,
     pub state: StepState,
+    /// Behind this place of the talk its agent called it done first: what came of it stands before. Nothing also when an
+    /// older engine keeps the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -379,6 +467,11 @@ impl Ask {
     /// An agent wants to know something, so anybody in a room may say it. Whatever gives a right is the owner's alone.
     pub fn is_for_a_room(&self) -> bool {
         self.wants == Wants::Word && matches!(self.kind, AskKind::Choice { .. })
+    }
+
+    /// Only who sits at the computer of that window can say yes to it.
+    pub fn is_given_there(&self) -> bool {
+        self.window.is_some() || self.needs.is_some()
     }
 }
 
@@ -502,6 +595,9 @@ pub struct Ended {
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,
+    /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Box<crate::sources::Read>>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.
@@ -626,5 +722,40 @@ mod caller_tests {
             serde_json::to_value(Body::Said(mine.clone())).unwrap()["said"],
             serde_json::to_value(mine).unwrap()
         );
+    }
+}
+
+#[test]
+fn a_step_is_cut_to_its_last_lines_and_says_so() {
+    let step = |tool, state, result: &str, out: &str| Item {
+        id: ItemId(uuid::Uuid::nil()),
+        thing: ThingId(uuid::Uuid::nil()),
+        n: 1,
+        rev: 1,
+        at: 1,
+        run: None,
+        stands: None,
+        body: Body::Call(Call { tool, state, result: result.into(), out: out.into(), ..Call::default() }),
+    };
+    let cut = |mut it: Item| {
+        it.cut();
+        let Body::Call(it) = it.body else { panic!("a step") };
+        (it.out, it.cut)
+    };
+    let long: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &long)), ("line 40".into(), 78));
+    let why = "line 37\n\nline 38\n\nline 39\n\nline 40";
+    assert_eq!(cut(step(Tool::Run, CallState::Failed, "exit 1", &long)), (why.into(), 72));
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "2 failed", &long)), (why.into(), 72));
+    // One long line stays what it is, and so do what still runs, what a helper said and what is short.
+    let one = "a".repeat(5_000);
+    assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &one)), (one.clone(), 0));
+    for (tool, state, out) in [
+        (Tool::Run, CallState::Running, &*long),
+        (Tool::Agent, CallState::Done, &long),
+        (Tool::Run, CallState::Done, "one\ntwo"),
+        (Tool::Read, CallState::Done, ""),
+    ] {
+        assert_eq!(cut(step(tool, state, "ok", out)), (out.into(), 0));
     }
 }

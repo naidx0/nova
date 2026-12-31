@@ -280,6 +280,17 @@ fn opens(name: &str, folder: &Path, servers: Vec<Value>) -> Value {
     open
 }
 
+/// Whether a program called a talk for Nova's words, which stand before those of the person in the first prompt: the name has
+/// one of those, and none that only the person said. "Initialize Nova agent session", of Antigravity.
+fn is_about(name: &str, nova: &str, said: &str) -> bool {
+    let words = |of: &str| -> HashSet<String> {
+        let all = of.split(|c: char| !c.is_alphanumeric()).filter(|it| it.chars().count() > 2);
+        all.map(str::to_lowercase).collect()
+    };
+    let (name, nova, said) = (words(name), words(nova), words(said));
+    !name.is_disjoint(&nova) && name.iter().all(|it| nova.contains(it) || !said.contains(it))
+}
+
 /// Without files and terminals of ours: it uses its own.
 fn hello() -> Value {
     json!({
@@ -625,6 +636,8 @@ struct Speaks {
     open: Value,
     resume: Option<String>,
     about: Option<String>,
+    /// What the first prompt was: Nova's words, and the beginning of the person's.
+    began: Option<(String, String)>,
     pictures: bool,
     hears: Hears,
     /// How many prompts have no answer yet, and how the last one ended that has one. The turn is over with the last.
@@ -1006,7 +1019,9 @@ impl Speaks {
         let slash = |word: &str| word.len() > 1 && !word[1..].contains(['/', '\\']);
         let calls = blocks[0]["text"].as_str().and_then(|it| it.strip_prefix('/').and(it.split_whitespace().next()));
         if let Some(about) = self.about.take_if(|_| !calls.is_some_and(slash)) {
+            let said = blocks[0]["text"].as_str().unwrap_or_default().chars().take(2000).collect();
             blocks.insert(0, json!({"type": "text", "text": about}));
+            self.began = Some((about, said));
         }
         self.stretch = None;
         // Those of a turn of its own that runs now are still told.
@@ -1263,7 +1278,10 @@ impl Speaks {
                     option["currentValue"] = update["currentModeId"].clone();
                 }
             }
-            "session_info_update" => update["title"].as_str().into_iter().for_each(|name| desk.named(name)),
+            "session_info_update" => {
+                let of_nova = |name: &&str| self.began.as_ref().is_some_and(|(nova, said)| is_about(name, nova, said));
+                update["title"].as_str().filter(|name| !of_nova(name)).into_iter().for_each(|name| desk.named(name));
+            }
             // Only the tail of a turn that is over.
             _ if !desk.busy() || self.prompt.is_some() && !desk.own() => {}
             "agent_message_chunk" => self.words(false, text(&update["content"]["text"]), desk),
@@ -1351,14 +1369,27 @@ impl Speaks {
             desk.behind(id);
         } else {
             let (said, exit) = (text(&over["output"]), over["exit_code"].as_i64());
+            // It ends one behind the turn after ten hours, and one for which its model set a time after that.
+            let clock = exit.is_none() && ["max_runtime", "timeout"].contains(&text(&over["signal"]));
             let state = match exit {
-                _ if over["explicitly_killed"] == true => CallState::CutOff,
+                _ if over["explicitly_killed"] == true || clock => CallState::CutOff,
                 Some(0) => CallState::Done,
                 _ => CallState::Failed,
             };
             self.background.remove(id);
             let report_exit = exit.filter(|_| update["will_wake"] == false);
-            desk.call(id, Call { state, report_exit, result: words::ran(said, exit), out: words::said(said), ..call });
+            let result = if clock {
+                let at = |name: &str| over[name]["secs_since_epoch"].as_i64();
+                let took = at("end_time").zip(at("start_time")).map(|(end, start)| (end - start).max(0) * 1_000);
+                nova_model::by_the_clock(took.or_else(|| desk.since(id)), &self.label)
+            } else {
+                words::ran(said, exit)
+            };
+            let unheard = clock && update["will_wake"] != true;
+            desk.call(
+                id,
+                Call { state, report_exit, unheard, result, out: words::said(said), inked: words::inked(said), ..call },
+            );
         }
         desk.runs_on(&self.background);
     }
@@ -1685,6 +1716,8 @@ fn describe(call: &Value, desk: &Desk) -> Call {
             .filter(|_| !title.contains(' ') || title.contains("MCP Server"))
             .unwrap_or((Tool::Other(words::one_line(title, 60)), String::new())),
     });
+    // Seen of Grok, which always says its command. Nobody has seen how the others say theirs.
+    let titled = tool == Tool::Run && !input["command"].is_string();
     let exit = exit(&call["rawOutput"]);
     let state = match text(&call["status"]) {
         "completed" if exit.is_none_or(|exit| exit == 0) => CallState::Done,
@@ -1724,9 +1757,14 @@ fn describe(call: &Value, desk: &Desk) -> Call {
         }
         _ => words::found(&said),
     };
+    let inked = match (&tool, state) {
+        (Tool::Run, CallState::Running) if said.is_empty() => words::inked(text(&call["rawOutput"]["stdout"])),
+        (Tool::Run, _) => words::inked(&printed),
+        _ => vec![],
+    };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, ..Call::default() }
+    Call { out, inked, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
@@ -1769,6 +1807,32 @@ mod tests {
     use crate::Event;
     use nova_model::Changes;
 
+    /// What a command has printed so far stands in its step while it runs: OpenCode since 1.2.20 sends all of it again each time
+    /// that there is more, and Grok Build and others can say it beside that.
+    #[test]
+    fn what_a_command_prints_is_there_while_it_runs() {
+        let desk = Desk::new(words::Folder::new(&env::temp_dir().join("work")));
+        let mut calls = HashMap::new();
+        let mut hears = |more: Value| {
+            let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "kind": "execute", "title": "bash",
+                "status": "in_progress", "rawInput": {"command": "npm test"}});
+            update.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            describe(&merge(&mut calls, &update), &desk)
+        };
+        let says = |text: &str| json!({"content": [{"type": "content", "content": {"type": "text", "text": text}}]});
+        for (more, out) in [
+            (json!({}), ""),
+            (says("till.ts ok"), "till.ts ok"),
+            (says("till.ts ok\nreceipt.ts ok"), "till.ts ok\nreceipt.ts ok"),
+        ] {
+            let call = hears(more);
+            assert_eq!((call.state, &*call.out, &*call.result), (CallState::Running, out, ""));
+        }
+        let beside = json!({"title": "npm test", "kind": "execute", "status": "in_progress",
+            "rawInput": {"command": "npm test"}, "rawOutput": {"stdout": "till.ts ok"}});
+        assert_eq!(describe(&beside, &desk).out, "till.ts ok");
+    }
+
     /// The path only in the change, the exit code only in the output: as Copilot 1.0.129 sends them.
     #[test]
     fn a_call_is_told_from_whatever_the_program_says() {
@@ -1780,6 +1844,18 @@ mod tests {
         assert_eq!((told.tool, &*told.target), (Tool::Write, "a.txt"));
         assert_eq!(told.changes, Some(Changes { files: 1, added: 2, removed: 1 }));
 
+        // Only the first says its command. A title finds no program again.
+        for (input, titled) in [
+            (json!({"command": "npm run dev"}), false),
+            (json!({}), true),
+            (json!({"CommandLine": "npm run dev"}), true),
+        ] {
+            let call = describe(
+                &json!({"title": "Serve it", "kind": "execute", "status": "completed", "rawInput": input}),
+                &desk,
+            );
+            assert_eq!((call.tool, call.titled), (Tool::Run, titled), "{input}");
+        }
         let run = json!({"title": "Say hi", "kind": "execute", "status": "completed", "rawInput": {"command": "echo hi; exit 3"},
             "content": [{"type": "content", "content": {"type": "text", "text": "hi\n<shellId: 0 completed with exit code 3>"}}],
             "rawOutput": {"contents": [{"type": "shell_exit", "exitCode": 3}]}});
@@ -1873,6 +1949,43 @@ mod tests {
         assert_eq!((given.tool.is_outside(), &*given.saw), (false, "iVBORw0KGgo="), "a tool of a server gave it");
     }
 
+    /// Its own clock ends one behind the turn after ten hours. It wakes the session for that or says that it does not.
+    #[test]
+    fn a_command_of_grok_that_the_clock_ended_did_not_fail() {
+        for (signal, wakes, is) in [
+            (json!("max_runtime"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("max_runtime"), false, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("timeout"), true, Some("Stopped after 10 hours by Grok Build's time limit")),
+            (json!("signal 9"), true, None),
+            (json!(null), true, None),
+        ] {
+            let label = "Grok Build".into();
+            let mut speaks =
+                Speaks { name: "grok".into(), label, session: "s1".into(), opened: true, ..Speaks::default() };
+            let mut desk = Desk::new(words::Folder::default());
+            desk.runs();
+            let mut hear = |method: &str, update: Value| {
+                speaks.hear(json!({"method": method, "params": {"sessionId": "s1", "update": update}}), &mut desk);
+            };
+            hear(
+                "session/update",
+                json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "make", "kind": "execute", "status": "in_progress"}),
+            );
+            hear("_x.ai/task_backgrounded", json!({"sessionUpdate": "task_backgrounded", "tool_call_id": "c"}));
+            let snapshot = json!({"task_id": "c", "output": "half\n", "exit_code": null, "signal": signal,
+                "start_time": {"secs_since_epoch": 1_798_444_773, "nanos_since_epoch": 0},
+                "end_time": {"secs_since_epoch": 1_798_480_774, "nanos_since_epoch": 0}, "explicitly_killed": false});
+            hear("_x.ai/task_completed", json!({"task_snapshot": snapshot, "will_wake": wakes}));
+            let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
+            let last = desk.told().iter().filter_map(call).next_back().expect("its call");
+            let state = if is.is_some() { CallState::CutOff } else { CallState::Failed };
+            assert_eq!(last.state, state, "{signal}");
+            assert_eq!(last.result.contains("time limit"), is.is_some(), "{}", last.result);
+            assert!(is.is_none_or(|is| last.result == is), "{}", last.result);
+            assert_eq!(last.unheard, is.is_some() && !wakes, "who else tells the session of {signal}");
+        }
+    }
+
     /// Grok says that it has the words, and reads them once its command is over. Stopped before that it never does.
     #[test]
     fn grok_reads_what_is_said_after_its_command() {
@@ -1903,6 +2016,32 @@ mod tests {
                 update(&mut speaks, &mut desk, "tool_call_update", "completed");
             }
             assert_eq!(steered(&desk), [!stopped]);
+        }
+    }
+
+    /// Nova's words stand before those of the person in the first prompt. Antigravity 1.5.30 calls some talks for them.
+    #[test]
+    fn a_talk_is_called_for_what_the_person_wrote_and_not_for_the_words_of_nova() {
+        let nova = "In Nova a person has several agents. Its server reaches them and pages. You are session 0430e5.";
+        for (said, name, counts) in [
+            ("Look for what makes the start slow", "Initialize Nova agent session", false),
+            ("Look for what makes the start slow", "Initialize session 0430e5", false),
+            ("hi", "Configure Nova agent context", false),
+            ("Look for what makes the start slow", "Find slow start", true),
+            ("Which agents does Nova know? Make a table", "Table of Nova agents", true),
+            ("It takes for ever until I see anything", "Investigate startup delay", true),
+        ] {
+            let about = Some(nova.into());
+            let mut speaks = Speaks { session: "s1".into(), opened: true, about, ..Speaks::default() };
+            let mut desk = Desk::new(words::Folder::default());
+            let pick = Pick { agent: "antigravity".into(), model: None, effort: None };
+            speaks.say(said.into(), vec![], pick, &mut desk);
+            assert_eq!(desk.sent().last().unwrap()["params"]["prompt"][1]["text"], said);
+            let update = json!({"sessionUpdate": "session_info_update", "title": name});
+            let params = json!({"sessionId": "s1", "update": update});
+            speaks.hear(json!({"method": "session/update", "params": params}), &mut desk);
+            let named = desk.told().iter().any(|it| matches!(it, Event::Named(is) if is == name));
+            assert_eq!(named, counts, "{said}: {name}");
         }
     }
 

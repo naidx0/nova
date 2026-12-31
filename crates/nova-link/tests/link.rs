@@ -168,7 +168,7 @@ async fn after_a_break_it_asks_from_where_it_was_and_sends_unanswered_acts_again
     let mut host = Host::accept(&mut door, id).await;
     assert_eq!(host.hear().await, act(first));
     assert_eq!(host.hear().await, act(second));
-    let since = |start, rev| Some(Since { start, rev, half: None });
+    let since = |start, rev| Some(Since { start, rev, half: None, tail: None });
     let two = host.start;
     // It has the whole page: from another start of the same engine too it asks only for what is new (tests/resume.rs has the engine that does not know the place).
     assert_eq!(host.hear().await, Up::Open { thing, since: since(one, 9), last: 0 });
@@ -227,6 +227,7 @@ async fn a_replacement_gets_no_old_questions_pages_or_work_queued_during_hello()
         Up::Get { id: 1, get: Get::Agents },
         Up::Pages(vec![thing]),
         Up::Keeps(vec![thing]),
+        Up::Rests(vec![thing]),
         Up::Yours(vec![Yours { page: thing, by: thing, turn: None }]),
         Up::Lent(vec![Lent {
             id: LentId::new(),
@@ -487,7 +488,7 @@ impl Road for Memory {
 }
 
 /// The window stands still, and news wait for room in it, when the line breaks.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_line_that_breaks_while_the_window_stands_still_loses_nothing() {
     let (one, first) = tokio::io::duplex(4 << 20);
     let (two, second) = tokio::io::duplex(4 << 20);
@@ -527,18 +528,19 @@ async fn a_line_that_breaks_while_the_window_stands_still_loses_nothing() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_host_that_ends_the_line_at_once_is_asked_less_and_less_often() {
-    let (folder, local) = folder();
-    let mut door = local.listen().unwrap();
-    let (up, mut down) = connect(Local::of(folder.path()).unwrap(), "test");
+    // More than it may ask for, so that asking too often is seen. The last one goes first.
+    let pipes = (0..20).map(|_| tokio::io::duplex(4096));
+    let (near, far): (Vec<_>, Vec<_>) = pipes.map(|(near, far)| (Box::new(near) as Box<dyn Stream>, far)).unzip();
+    let (up, mut down) = connect(Memory(std::sync::Mutex::new(near)), "test");
     up.send(Up::Do(Do { id: ActId::new(), act: Act::Seen { id: ThingId::new() } })).unwrap();
     tokio::spawn(async move { while down.recv().await.is_some() {} });
     let id = HostId::new();
     let mut times = 0;
     let _ = timeout(Duration::from_secs(3), async {
-        loop {
-            let mut host = Host::accept(&mut door, id).await;
+        for far in far.into_iter().rev() {
+            let mut host = Host::on(Box::new(far), id).await;
             while !matches!(host.hear().await, Up::Do(_)) {}
             host.line.end(None);
             times += 1;

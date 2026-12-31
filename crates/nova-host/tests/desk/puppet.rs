@@ -120,6 +120,11 @@ impl Programs {
         timeout(LONG_ENOUGH, self.0.recv()).await.expect("no program was started").unwrap()
     }
 
+    /// One that was started and not looked at yet.
+    pub fn came(&mut self) -> Option<Program> {
+        self.0.try_recv().ok()
+    }
+
     /// No other one was started.
     pub fn none(&mut self) -> bool {
         self.0.try_recv().is_err()
@@ -164,8 +169,16 @@ impl Agent for Puppet {
         self.name != "goes on"
     }
 
+    fn keeps_start(&self) -> bool {
+        self.name == "keeps"
+    }
+
     fn says_what_it_left(&self) -> bool {
         self.says_left
+    }
+
+    fn says_its_commands(&self) -> bool {
+        self.says_left && self.name != "helpers only"
     }
 
     fn keeps_to_the_folder(&self) -> bool {
@@ -270,6 +283,8 @@ impl Here {
                 idle: ms(60_000),
                 hold: ms(60_000),
                 page: ms(60_000),
+                // A test moves the clock as a computer that slept: that is found out within this.
+                tick: ms(1_000),
                 ..Limits::default()
             },
         )

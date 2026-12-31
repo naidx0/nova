@@ -41,7 +41,7 @@
 /* Whatever it says, it keeps its size: the page over it would be laid out again. */
 .web-guides .page-makes { min-height: 162px; }
 .web-guides .page-makes .page-sign-acts { margin-top: auto; }
-.page-over-place { --pop-fill: var(--pop-over-web); position: absolute; inset: 0; pointer-events: none; }
+.page-over-place { position: absolute; inset: 0; pointer-events: none; }
 .page-overs { position: absolute; inset: 0; }
 /* It begins where the address does. */
 .page-offers { position: absolute; left: 108px; right: 42px; top: 4px; max-width: 760px; padding: 6px; border-radius: var(--r-sheet); pointer-events: auto; }
@@ -99,6 +99,14 @@
 .page-makes-steps { display: flex; flex-direction: column; gap: 6px; color: var(--words3); font: var(--second); }
 .page-makes-steps .now { color: var(--words); }
 .page-makes .page-sign-acts { justify-content: flex-end; }
+/* Where nothing is filled in: under its switch, each on one line. */
+.fills { margin-bottom: 8px; }
+.fills-not { display: flex; flex-direction: column; }
+.fills-not > .fills-title { margin: 6px 0 2px; color: var(--words3); }
+.fills-not > .act { align-self: flex-start; gap: 14px; margin-left: -10px; }
+.fills-one > .fills-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fills-one b { font-weight: inherit; }
+.fills-says { margin-left: 8px; color: var(--words3); }
 .plug-site-icon { display: block; width: 16px; height: 16px; margin: 1px; border-radius: 3px; }
 
 .bring-first { display: flex; align-items: center; justify-content: center; gap: 4px; padding-top: 12px; }
@@ -126,9 +134,9 @@
 .only-page .page-lies { border-radius: 0; }
 
 /* The blur of what lies over the window cannot see a page: that is no part of its picture. */
-.over-web { --pop-fill: var(--pop-over-web); --call-fill: var(--call-over-web); }
-/* On Windows, as soon as the kit has something of the page to blur. A white page is as dark in it as on a Mac. */
-.web-blurs { --pop-over-web: rgb(38 38 38 / 78%); --pop-filter: blur(24px) brightness(0.66); }
+/* On Windows, as soon as the kit has something of the page to blur, each kind is what it is everywhere. */
+.over-web:not(.web-blurs) { --frost-fill: var(--over-web); --pop-fill: var(--over-web); --card-fill: var(--over-web); }
+.over-web:not(.web-blurs) .page-over-place .glass { --clear-fill: var(--over-web); }
 
 /* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */
 .inlay { position: relative; height: calc(var(--high, 220) * 1px); }
@@ -141,8 +149,8 @@
 @container pane (min-width: 1400px) { .md:not(.plain-md) .inlay.goes-wide { width: calc(100% + 400px); margin-left: -200px; } }
 /* Two ways to have it larger, on the line of its title. They come with the pointer, and stay where a page is longer than here. */
 .md:not(.plain-md) .has-page:not(:has(.part-title)) { padding-top: 16px; }
-.inlay-ways { position: absolute; right: 0; bottom: calc(100% + 4px); display: flex; gap: 2px; opacity: 0; transition: opacity var(--comes) var(--lands); }
-.has-page:is(:hover, :focus-within) .inlay-ways, :is(.inlay-long, .inlay-lives) > .inlay-ways { opacity: 1; }
+.inlay-ways { position: absolute; right: 0; bottom: calc(100% + 4px); display: flex; gap: 2px; pointer-events: none; opacity: 0; transition: opacity var(--comes) var(--lands); }
+.has-page:is(:hover, :focus-within) .inlay-ways, :is(.inlay-long, .inlay-lives) > .inlay-ways { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 :is(.still-comes, .inlay-none) > .inlay-ways { display: none; }
 .inlay-long > .inlay-use { mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent); }
 .md:not(.plain-md) .inlay-lacks { margin: 8px 0 0; color: var(--words3); font: var(--second); }
@@ -155,3 +163,24 @@
 p.allow-site { user-select: none; }
 p.allow-site:hover { background: none; }
 #allow-other { flex: none; }
+
+/* "Set up this computer": a line for each thing that one can bring here. What it says stands behind its name, and under it
+   while a press waits to be made. */
+.set-up { display: flex; flex-direction: column; width: min(380px, calc(100vw - 16px)); max-height: var(--room, 100%); min-height: 0; overflow: hidden auto; padding: 6px; }
+/* What has no sign of its own has the room for one, so that all names begin on one edge. */
+.set-sign { flex: none; width: 16px; height: 16px; }
+.set-sign > :is(.ico, .site-mark) { display: block; width: 16px; height: 16px; }
+.set-apart { flex: none; height: 7px; }
+.set-line { flex: none; height: 32px; padding: 0 10px 0 8px; gap: 8px; color: var(--words); text-align: left; }
+.set-line.tall { height: auto; min-height: 52px; padding-top: 7px; padding-bottom: 7px; }
+.set-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.set-under { color: var(--on-glass); font: var(--second); overflow-wrap: anywhere; }
+.set-says { flex: none; color: var(--on-glass); font: var(--second); }
+.set-next { margin-right: -4px; }
+.set-tick { flex: none; color: var(--good); }
+.set-part { display: flex; flex-direction: column; gap: 10px; padding: 4px 10px 12px 32px; animation: appears var(--comes) var(--lands); }
+.set-steps { display: flex; flex-direction: column; gap: 4px; padding-left: 18px; list-style: decimal; color: var(--on-glass); font: var(--second); }
+.set-found { display: flex; flex-direction: column; gap: 2px; }
+.set-found b { font: var(--name); color: var(--words); }
+.set-ways { display: flex; justify-content: flex-end; gap: 6px; }
+.set-from { --picked: var(--soft-on); align-self: flex-start; }

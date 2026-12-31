@@ -4,7 +4,10 @@
 use crate::desk;
 
 use desk::*;
-use nova_model::*;
+use nova_model::{
+    changes::{AskChanges, Became, GotChanges, Span},
+    *,
+};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -107,6 +110,30 @@ async fn three_helpers_write_the_same_line_at_once_and_each_result_is_whole() {
     assert_eq!(shop.git(&["branch", "--list"]).lines().count(), 1, "nothing new among the branches");
 }
 
+/// Where each really ran, also when its copy is long gone and after the engine was killed.
+#[tokio::test]
+async fn one_in_a_copy_and_one_in_the_project_each_say_in_which_folder_they_ran() {
+    let mut shop = Shop::open().await;
+    let start = [helper("One", "say ready"), tool("start", json!({"name": "Two", "words": "say ready"}))];
+    shop.w.say(shop.home, &start.join("\n")).await;
+    let ids = [shop.named("One").await, shop.named("Two").await];
+    for id in ids {
+        shop.w.ended(id, 1).await;
+    }
+    shop.only(0).await;
+    shop.kill().await;
+    for (id, folder) in ids.into_iter().zip([shop.copy(ids[0]), shop.at("")]) {
+        let ran = &shop.w.thing(id).ran;
+        assert_eq!(ran.len(), 1, "{ran:?}");
+        let lies = if id == ids[0] { Lies::Copy } else { Lies::Project };
+        assert_eq!((ran[0].lies, ran[0].rights), (Some(lies), Some(Rights::All)));
+        assert_eq!(
+            PathBuf::from(&ran[0].folder).components().collect::<PathBuf>(),
+            folder.components().collect::<PathBuf>()
+        );
+    }
+}
+
 impl Shop {
     fn copied(&self, of: ThingId) -> &Copied {
         self.w.thing(of).copy.as_ref().unwrap()
@@ -154,6 +181,47 @@ impl Shop {
         self.host.kill_and_start();
         self.w.until("the engine again", |w| w.starts.len() > starts).await;
     }
+}
+
+/// Another agent can check how a session ran. It is what the engine wrote down, also after the person let agents do less.
+#[tokio::test]
+async fn an_agent_finds_out_how_one_ran() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, &helper("Prices", "say ready")).await;
+    let id = shop.named("Prices").await;
+    shop.w.ended(id, 1).await;
+    // What came of it is told to who started it, in a turn of its own.
+    shop.w.ended(shop.home, 2).await;
+    shop.only(0).await;
+    let (copy, host) = (shop.copy(id), shop.w.thing(id).ran[0].host.name.clone());
+    shop.w.ok(Act::Rights(Rights::Reads)).await;
+    let mut asks = async |words: &str| {
+        let ends = shop.w.ends(shop.home).len();
+        shop.w.say(shop.home, &tool("find", json!({"words": words}))).await;
+        shop.w.ended(shop.home, ends + 1).await;
+        shop.w.words(shop.home).last().unwrap().to_string()
+    };
+    let said = asks("Prices").await;
+    let part = said.split("\n\n").find(|it| it.starts_with("How ")).unwrap_or_else(|| panic!("{said}"));
+    for is in [
+        &*host,
+        std::env::consts::OS,
+        "pretend fine",
+        "in its own copy",
+        &copy.display().to_string(),
+        "works without asking",
+    ] {
+        // Windows takes both strokes in a path, and the one of this test is put together with both.
+        assert!(part.replace('\\', "/").contains(&is.replace('\\', "/")), "{is}: {part}");
+    }
+    assert!(!asks("ready").await.contains("How "), "only when one is meant");
+
+    // Another one here, that only watches.
+    let start = json!({"name": "Watch", "words": "say seen", "follows": "DESKTOP"});
+    shop.w.say(shop.home, &tool("start", start)).await;
+    let id = shop.named("Watch").await;
+    shop.w.ended(id, 1).await;
+    assert_eq!(shop.w.thing(id).follows.as_deref(), Some("DESKTOP"));
 }
 
 fn one(name: &str) -> String {
@@ -362,7 +430,7 @@ fn walk(folder: &std::path::Path) -> Vec<PathBuf> {
 async fn a_clash_after_a_limit_is_no_limit() {
     let mut shop = Shop::open().await;
     let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
-    fs::write(shop.room.path().join("nova/settles"), "limit 95").unwrap();
+    fs::write(shop.room.path().join("nova/settles"), "say I look at it\nlimit 95").unwrap();
     shop.presses(first, true).await;
     shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
     shop.presses(second, true).await;
@@ -372,6 +440,34 @@ async fn a_clash_after_a_limit_is_no_limit() {
     shop.until(second, "it says why", |it| it.stuck.is_some()).await;
     let it = shop.w.thing(second);
     assert_eq!((it.mark, &*it.line, it.limit), (Mark::Stopped, "Its changes clash with the project in pay.ts", None));
+}
+
+/// Its next message waits for its plan, which can take days. Nothing runs there, so the person need not wait for that. When it
+/// goes on it has a copy again.
+#[tokio::test]
+async fn while_a_message_waits_for_its_plan_a_copy_is_taken_over_or_thrown_away() {
+    let mut shop = Shop::open().await;
+    let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
+    for id in [first, second] {
+        shop.w.say(id, "limit 300").await;
+        shop.w.until("it waits for its plan", |w| w.busy(id) && w.thing(id).waits && w.thing(id).limit.is_some()).await;
+    }
+    shop.presses(first, true).await;
+    shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
+    assert_eq!(shop.pay(), charges("one(cart)"));
+    shop.presses(second, false).await;
+    shop.until(second, "it is thrown away", |it| !it.there()).await;
+    assert_eq!(shop.pay(), charges("one(cart)"));
+    shop.only(0).await;
+    for id in [first, second] {
+        let it = shop.w.thing(id);
+        assert!(it.waits && it.limit.is_some() && shop.w.busy(id), "it waits on: {it:?}");
+    }
+    let item = shop.w.say(first, "edit pay.ts new").await;
+    shop.w.ok(Act::SendNow { item }).await;
+    shop.until(first, "a copy of its own again", |it| it.is == Copying::There).await;
+    shop.w.until("it is in there", |w| w.sent(item) == Some(Sent::Taken)).await;
+    assert_eq!(shop.pay(), charges("one(cart)"), "nothing of it is in the project");
 }
 
 #[tokio::test]
@@ -665,6 +761,36 @@ async fn an_existing_worktree_must_be_registered_to_this_project() {
     assert!(answers[3].starts_with("tool start Started"), "{answers:?}");
     assert!(answers[..3].iter().all(|line| line.starts_with("tool start refused")), "{answers:?}");
     assert!(!shop.w.things.values().any(|it| matches!(it.name.as_str(), "Unrelated" | "Subfolder" | "Both")));
+}
+
+/// Undo makes the copy of a helper anew, and a window that has its changes in front asks for them in just that moment. What was
+/// opened then kept its files elsewhere: the copy never came to its end, and Undo failed with words of git.
+#[tokio::test]
+async fn who_looks_at_a_copy_that_comes_back_sees_all_of_it_and_harms_nothing() {
+    let mut shop = Shop::open().await;
+    let id = shop.helps("One", &one("once")).await;
+    shop.presses(id, true).await;
+    shop.until(id, "it is taken", |it| it.is == Copying::Taken).await;
+    assert_eq!(shop.pay(), charges("once(cart)"));
+    shop.only(0).await;
+
+    let holds = shop.room.path().join("nova/holds");
+    fs::write(&holds, "half a copy").unwrap();
+    shop.presses(id, false).await;
+    while !shop.copy(id).join(".git").exists() {
+        shop.w.wait(5).await;
+    }
+    let ask = AskChanges::Look { thing: id, span: Span::Folder };
+    shop.w.send(Up::Get { id: 1 << 40, get: Get::Changes(ask) });
+    shop.w.wait(400).await;
+    fs::remove_file(&holds).unwrap();
+    shop.until(id, "it is there again", |it| it.is != Copying::Returns).await;
+    let copy = shop.copied(id);
+    assert_eq!((&copy.is, &copy.stuck, &*shop.pay()), (&Copying::There, &None, PAY));
+    shop.w.until("what the window asked for", |w| !w.got.is_empty() || !w.no.is_empty()).await;
+    let Some(Got::Changes(GotChanges::Look(look))) = shop.w.got.last() else { panic!("{:?}", shop.w.no) };
+    let paths: Vec<_> = look.files.iter().map(|it| (&*it.path, it.became)).collect();
+    assert_eq!(paths, [("pay.ts", Became::Changed)], "what this one changed, as it is once all of it is there again");
 }
 
 /// Each that writes has a copy, one that only reads needs none, and its session brings all of it in with one call.

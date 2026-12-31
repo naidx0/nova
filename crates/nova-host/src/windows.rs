@@ -3,12 +3,13 @@
 
 use crate::{
     Host, acts, foreign,
-    tools::{self, Held, MORE_TIME, data, did_seen, is_called, plain, ran, refuse},
+    tools::{self, Held, MORE_TIME, data, is_called, plain, put_did, ran, refuse, step},
     words,
 };
 use nova_model::{
-    Ask, AskId, AskKind, AskState, Body, Choice, ItemId, Lent, LentId, LentNeeds, Mark, Needs, NoCode, PageAnswer,
-    ThingId, Wants, What, WindowAsk, WindowWant, Work, tools::short,
+    Ask, AskId, AskKind, AskState, Body, Choice, Down, InFront, ItemId, Kind, Lent, LentId, LentNeeds, Mark, Needs,
+    NoCode, PageAnswer, ThingId, Wants, What, WindowAsk, WindowWant, Work,
+    tools::{Deed, Did, DoHere, LENT, short},
 };
 use nova_store::{Keep, Result, Write};
 use std::{
@@ -24,6 +25,8 @@ const GUIDE: &str = include_str!("window.md");
 pub const LENDS: &str = "The person lends you now, to read and to run:";
 /// How long the first look at one that was just lent may take.
 const FIRST: Duration = Duration::from_secs(3);
+/// How long one waits for a window to come in front.
+const SHOWS: Duration = Duration::from_secs(3);
 /// Longer names of windows are cut.
 const NAME: usize = 120;
 /// At most so many are lent by one window of Nova.
@@ -126,6 +129,11 @@ impl Lends {
     /// The one that this thread means. The last one that was lent wins.
     pub fn find(&self, thing: ThingId, what: &str) -> Option<(u64, Lent)> {
         self.of(thing).into_iter().rev().find(|(_, it)| is_called(it.id.0, &it.name, what))
+    }
+
+    /// Every thread that has one.
+    pub fn whose(&self) -> Vec<ThingId> {
+        self.all().values().flat_map(|it| it.live.iter().map(|it| it.to)).collect()
     }
 
     /// What a thread is told of them with each message.
@@ -322,6 +330,7 @@ impl Host {
         let (from, tab) = (from(&it.1), it.1.tab);
         let seen = self.in_window(who, id, it, WindowWant::Look, most).await?;
         let guide = if tab { tools::GUIDE } else { GUIDE };
+        self.read_there(who.thing, &seen.read);
         Ok(self.passes.guided(who.proof, data(&from, &seen.text), guide))
     }
 
@@ -332,7 +341,9 @@ impl Host {
         program: String,
     ) -> Result<(String, Vec<String>)> {
         let from = from(&it.1);
-        Ok(ran(&from, self.in_window(who, who.call, it, WindowWant::Run { program }, None).await?))
+        let done = self.in_window(who, who.call, it, WindowWant::Run { program }, None).await?;
+        self.read_there(who.thing, &done.read);
+        Ok(ran(&from, done))
     }
 
     /// Reads it, or lets a program work in it. Once: when the call comes again after a break, nobody knows how far it got.
@@ -351,7 +362,9 @@ impl Host {
             let again = w.item(ItemId(id))?.is_some();
             if !again {
                 let me = self.me(w, thing)?;
-                did_seen(w, &me, ItemId(id), what, None, &lent.name)?;
+                let leads = Some(format!("{LENT}{}", lent.id.0));
+                let name = words::line(&lent.name);
+                put_did(w, &me, ItemId(id), Did { picture: Some(String::new()), leads, ..step(what, None, name) })?;
                 foreign::comes(w, thing, &lent.name)?;
             }
             Ok((again, agent))
@@ -366,5 +379,47 @@ impl Host {
         let (line, answer) = self.ask_window(who, window, ask)?;
         let words = "The window of Nova that lends this was closed in the middle.";
         self.by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), wait, words).await
+    }
+
+    /// The person looks for what a step of this session was about, perhaps at another computer. It comes in front on the one
+    /// that has it, and nobody works in it. Gives the name of that computer when it is not this one.
+    pub(crate) async fn shows_there(self: &Arc<Self>, thing: ThingId, what: InFront) -> Result<Option<String>> {
+        let id = Uuid::now_v7();
+        let (on, answer) = match what {
+            InFront::Lent(lent) => {
+                let core = self.core();
+                let its = self.lends.of(thing).into_iter().find(|(_, it)| it.id == lent);
+                let Some((window, w)) = its.and_then(|(at, _)| Some((at, core.windows.get(&at)?))) else {
+                    return refuse(NoCode::Missing, "It is not lent any more.");
+                };
+                let on = w.device.as_ref().and_then(|id| core.devices.iter().find(|it| it.id == *id));
+                let answer = self.hands.wait(id, window, None);
+                crate::say(&w.line, &Down::ShowLent { id, lent });
+                (on.map(|it| it.name.clone()), answer)
+            }
+            InFront::Page(page) => {
+                let (known, nick) = self.write(Keep::Soon, |w| Ok((w.thing(page)?, self.nick(w)?)))?;
+                if !known.is_some_and(|it| matches!(it.kind, Kind::Page { .. } | Kind::Thread { .. })) {
+                    return refuse(NoCode::Missing, "This is not there any more.");
+                }
+                let core = self.core();
+                let here = core.windows.iter().filter(|(_, w)| w.is_here() && !w.small);
+                let Some((window, w)) = here.max_by_key(|(at, w)| (w.said, **at)) else {
+                    let name = nick.unwrap_or_else(|| self.me.name.clone());
+                    return refuse(NoCode::Late, format!("Nova is not open on {}. Open it there first.", plain(&name)));
+                };
+                let answer = self.hands.wait(id, *window, None);
+                let show = DoHere { id, deed: Deed::Show, place: None, what: Some(page), on: None, to: None };
+                crate::say(&w.line, &Down::Here(show));
+                (None, answer)
+            }
+        };
+        let done = tokio::time::timeout(SHOWS, answer).await;
+        self.hands.all().remove(&id);
+        match done {
+            Ok(Ok(it)) if it.ok => Ok(on),
+            Ok(Ok(it)) => refuse(NoCode::Missing, it.text),
+            _ => refuse(NoCode::Failed, "Nova does not answer there."),
+        }
     }
 }

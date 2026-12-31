@@ -24,7 +24,7 @@ use crate::press::{hand, in_groups, item, press, soon};
 use crate::start::Icon;
 use crate::talk::keep;
 use crate::windows::{self, Lending};
-use crate::{float, glide, left, marks, moving, pages, reach, rooms, terminal, top};
+use crate::{float, gives, glide, left, marks, moving, pages, reach, rooms, terminal, top};
 
 mod holds;
 
@@ -32,6 +32,8 @@ mod holds;
 pub const WITH_SIDE: (f32, f32) = (480.0, 328.0);
 /// Three sessions beside each other, or more: each no narrower than this.
 const EACH: f32 = 420.0;
+/// Two beside each other: each no narrower than this.
+const TALK: f32 = 368.0;
 /// In a window that is narrower the side lies over its talk.
 pub const OVER: f32 = 900.0;
 
@@ -108,11 +110,23 @@ pub fn most_beside(nova: &Nova) -> usize {
     ((room + GAP) / (EACH + GAP)) as usize
 }
 
+/// The side of a session has room beside it, with the list as the person has it.
+pub fn has_side(nova: &Nova) -> bool {
+    let list = if nova.desk.slim() { SLIM } else { nova.list_wide() };
+    let wants = match nova.desk.tab().map_or(1, Tab::sessions_beside) {
+        0 | 1 => WITH_SIDE.0 + WITH_SIDE.1,
+        2 => 2.0 * (TALK + GAP) + WITH_SIDE.1,
+        // It comes in as one more column, as wide as they are. See `needs`.
+        many => (many + 1) as f32 * (EACH + GAP),
+    };
+    !nova.large() && nova.wide >= OVER.max(list + wants + 24.0 + reach::panel(nova))
+}
+
 // A middle column gives four points to each divider. Of three sessions or more in `shown` none gives its room to a page.
 fn needs<'a>(nova: &'a Nova, room: f32, shown: &Tab) -> impl Fn(&Pane) -> f32 + Copy + use<'a> {
     let tab = nova.desk.tab();
     let sessions = shown.sessions_beside();
-    let least = if sessions > 2 && shown.panes().len() > sessions { EACH + GAP } else { 368.0 };
+    let least = if sessions > 2 && shown.panes().len() > sessions { EACH + GAP } else { TALK };
     move |p: &Pane| match p.view {
         _ if tab.is_some_and(|t| !t.tools(p.id).is_empty()) => {
             if nova.wide < OVER { room } else { WITH_SIDE.1 }
@@ -199,7 +213,7 @@ impl Panes {
             // The list goes also by key: without that nobody sees where the page went. A window that is pulled, another tab and
             // what is in the hand are there at once.
             let list = was.0 != now.0;
-            let moves = !pulls && !doc.reduced_motion && was.1[1..] == now.1[1..] && was.2 == now.2;
+            let moves = !pulls && !crate::pace::at_once(doc) && was.1[1..] == now.1[1..] && was.2 == now.2;
             let moves = moves && !nova.narrow && (list || !doc.has_class(doc.root(), "by-key"));
             let all = panes.iter().filter_map(|it| Some((it, doc.get_element_by_id(&format!("pane-{}", it.id))?)));
             let all: Vec<_> = all.map(|(it, node)| stood(doc, node, words(nova, it.view))).collect();
@@ -412,10 +426,10 @@ fn host(doc: &mut Document, at: NodeId, key: Key, most: Option<f32>, all: &mut V
 fn focus(nova: &mut Nova, id: PaneId) {
     if nova.desk.tab().is_some_and(|t| t.at != id) {
         nova.act(|d| d.focus_pane(id));
-        // A press into words leaves it there: in a plan, or in what one says to a commit.
+        // A press into words leaves it there: in a plan, or in what one says to a commit. So does one that asked for a menu.
         nova.later(move |doc, _| {
-            let words = format!("#pane-{id} textarea, #pane-{id} input");
-            if doc.focused().is_none_or(|it| doc.closest(it, &words).is_none()) {
+            let there = format!("#pane-{id} textarea, #pane-{id} input, .pop");
+            if doc.focused().is_none_or(|it| doc.closest(it, &there).is_none()) {
                 hand(doc, Nova::focus_box);
             }
         });
@@ -720,6 +734,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .map(|it| of(file.filter(|at| it.1 != files::PROGRAM || nova.desk.is_here(*at)), it))
             .into_iter()
             .chain(pages::MENU.map(|it| of(page, it)))
+            .chain([page.and_then(|it| pages::fills_here(nova, it))])
             .chain(page.map(|it| {
                 pages::was_slow(nova, it).map(|says| item(Icon::Clock, says, move |n| pages::says_why(n, it)))
             }));
@@ -757,6 +772,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .map(|it| item(Icon::Undo, words::DISALLOW, move |n| n.act(|d| d.disallow(it)))),
     ];
     let place = [
+        gives::offers(nova, view.filter(|_| thing.is_some()).and_then(|it| gives::held_view(nova, it)), under.clone()),
         // A press here has already brought this pane to the front, so what could not begin does not stand there.
         nova.desk.has_room_beside().then(|| {
             item(Icon::Split, BESIDE_IT, move |n| n.act_then_type(|d| d.begin_beside(Some(id)))).keys(&here("Ctrl+D"))

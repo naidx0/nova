@@ -3,9 +3,11 @@
 
 use crate::desk;
 
-use desk::*;
+use desk::{puppet::*, *};
+use nova_agents::{Event, Tell};
 use nova_model::*;
 use serde_json::json;
+use std::time::Duration;
 
 async fn nova(w: &mut Window) -> ThingId {
     w.until("Nova", |w| w.nova.is_some_and(|n| w.things.contains_key(&n))).await;
@@ -146,6 +148,76 @@ async fn what_the_person_makes_of_nova_stands_behind_what_it_is_told_and_nobody_
     host.kill_and_start();
     let mut late = Window::open(folder.path());
     late.until("it is kept", |w| w.memories.get(&ROLE).is_some_and(|it| it.text == "Keeps the shop running")).await;
+}
+
+/// Most programs keep to what they were told when a talk began, whatever they are told when it goes on. So Nova never heard
+/// it, and it was noted that it had.
+#[tokio::test]
+async fn what_changes_while_its_agent_is_away_comes_with_the_next_message() {
+    async fn says(w: &mut Window, talk: ThingId, agent: &str, text: &str) {
+        w.ok(Act::Say {
+            thing: talk,
+            item: ItemId::new(),
+            text: text.into(),
+            files: vec![],
+            pick: Some(pick_of(agent)),
+            how: How::Next,
+            chosen: vec![],
+        })
+        .await;
+    }
+    async fn heard(w: &mut Window, talk: ThingId, p: &mut Program) -> String {
+        let ends = w.ends(talk).len();
+        let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+        w.ended(talk, ends + 1).await;
+        text
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut first), (b, mut second)) = (Puppet::new("a", Duration::ZERO), Puppet::new("b", Duration::ZERO));
+    let host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let talk = nova(&mut w).await;
+    let changed = "The person changed who you are for them.";
+    w.ok(writes(WANTS, "Prices in euro.")).await;
+    says(&mut w, talk, "a", "One").await;
+    let mut p = first.next().await;
+    let about = p.about.clone();
+    assert!(about.ends_with("Prices in euro."), "{about}");
+    assert_eq!(heard(&mut w, talk, &mut p).await, "One");
+
+    drop(host);
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    nova(&mut w).await;
+    w.ok(writes(WANTS, "Prices in kroner.")).await;
+    says(&mut w, talk, "a", "Two").await;
+    let mut p = first.next().await;
+    assert!(p.resume.is_some() && p.about == about, "it begins with the very same words: {}", p.about);
+    let text = heard(&mut w, talk, &mut p).await;
+    assert!(text.starts_with(&format!("Two\n\n{changed}")) && text.ends_with("Prices in kroner."), "{text}");
+    says(&mut w, talk, "a", "Three").await;
+    assert_eq!(heard(&mut w, talk, &mut p).await, "Three", "once is enough");
+
+    // Another one that comes in knows it from its start. That says nothing about the first.
+    w.ok(writes(WANTS, "Prices in yen.")).await;
+    says(&mut w, talk, "b", "Four").await;
+    let mut other = second.next().await;
+    assert!(other.about.contains("Prices in yen."), "{}", other.about);
+    assert_eq!(heard(&mut w, talk, &mut other).await, "Four");
+    says(&mut w, talk, "a", "Five").await;
+    let mut p = first.next().await;
+    let text = heard(&mut w, talk, &mut p).await;
+    assert!(text.contains(&format!("Five\n\n{changed}")) && text.ends_with("Prices in yen."), "{text}");
+
+    // What came with a message may be gone with what is summed up.
+    p.tell(Event::Fill(Fill { used: 90, all: 100, ..Fill::default() })).await;
+    p.tell(Event::Shortened).await;
+    w.until("it is summed up", |w| w.thing(talk).fill.is_some_and(|it| it.shortened > 0)).await;
+    says(&mut w, talk, "a", "Six").await;
+    let text = heard(&mut w, talk, &mut p).await;
+    assert!(text.starts_with(&format!("Six\n\n{changed}")) && text.ends_with("Prices in yen."), "{text}");
 }
 
 #[tokio::test]

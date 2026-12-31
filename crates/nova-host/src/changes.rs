@@ -1,7 +1,7 @@
 //! What changed in the folder of a thread. Remembers how it lay before each turn, notes what the agent says it changed,
 //! and answers a window. Git does the work, on threads where nobody waits for it.
 
-use crate::{Host, acts, failed, place, say_ahead, say_done, tools, words};
+use crate::{Host, acts, copies, failed, place, say_ahead, say_done, tools, words};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools};
 use nova_link::Line;
@@ -15,13 +15,16 @@ use nova_store::{Error, Keep, no};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{Notify, mpsc, watch},
     task::spawn_blocking,
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 /// An agent does not wait longer than this for Nova to note how a folder is. Then the turn begins, and the note is finished
@@ -43,6 +46,8 @@ const SUBJECT: usize = 72;
 
 pub struct Changes {
     pub shelf: Arc<Shelf>,
+    /// Somebody looked, and it is on its way that this is let go when nobody reads on.
+    read: AtomicBool,
     /// Acts that are being done. A repeat waits here for the first.
     pub(crate) doing: Mutex<HashMap<ActId, Arc<tokio::sync::Mutex<()>>>>,
     /// Folders whose branch is switching now, so turns in them wait until git finishes.
@@ -96,6 +101,7 @@ impl Changes {
         };
         Self {
             shelf: Arc::new(Shelf::new(folder.join("changes"), tools)),
+            read: AtomicBool::new(false),
             doing: Mutex::default(),
             switching: Mutex::default(),
         }
@@ -245,6 +251,10 @@ impl Host {
             // Only the names are compared: nobody asks a disk while the engine is held.
             let there = self.stands_in_write(w, thing)?.map(|it| tools::key(&it.0));
             for other in w.busy()? {
+                // Its next message waits for its plan, and nothing runs. When that begins it waits for this switch.
+                if copies::only_waits(w, other)? && !w.left(other)? {
+                    continue;
+                }
                 let same = other == thing
                     || there.is_some() && self.stands_in_write(w, other)?.map(|it| tools::key(&it.0)) == there;
                 if same {
@@ -337,11 +347,34 @@ impl Host {
         self.changes.shelf.book(&self.folder_of(thing)?)
     }
 
+    /// Does what may need a look, and sees to it afterwards that this is let go when nobody reads on. What a large change
+    /// shows takes megabytes, and git may need longer for it than Nova waits. Nothing wakes for it while nobody looks.
+    async fn looks<T: Send + 'static>(
+        self: &Arc<Self>,
+        work: impl FnOnce() -> Result<T, No> + Send + 'static,
+    ) -> Result<T, No> {
+        let done = blocking(work).await;
+        if !self.changes.read.swap(true, SeqCst) {
+            let (host, rest) = (self.clone(), self.limits.idle);
+            self.spawn(async move {
+                loop {
+                    sleep(rest).await;
+                    // Before the look, so that whoever is through with one from now on sees to it themselves.
+                    host.changes.read.swap(false, SeqCst);
+                    if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, SeqCst) {
+                        return;
+                    }
+                }
+            });
+        }
+        done
+    }
+
     pub fn see(self: &Arc<Self>, id: u64, ask: AskChanges, line: Line) {
         let host = self.clone();
         self.spawn(async move {
             let seen = host.clone();
-            let got = blocking(move || seen.seen(ask)).await.map(Got::Changes);
+            let got = host.looks(move || seen.seen(ask)).await.map(Got::Changes);
             say_ahead(&line, &Down::Got { id, got });
         });
     }
@@ -398,7 +431,7 @@ impl Host {
         most: usize,
     ) -> Result<(String, String), No> {
         let host = self.clone();
-        blocking(move || host.book(thing)?.words(thing, span, most)).await
+        self.looks(move || host.book(thing)?.words(thing, span, most)).await
     }
 
     /// Does it once, however often it is asked for: what came of it is kept with its id.
@@ -428,32 +461,59 @@ impl Host {
                     let done = match (&it.act, &reserved) {
                         (Act::Changes(DoChanges::Switch { .. }), Some(Err(no))) => Err(no.clone()),
                         (Act::Changes(it), _) => {
-                            let (host, it) = (host.clone(), it.clone());
-                            blocking(move || host.carry_out(it)).await
+                            let (mine, it) = (host.clone(), it.clone());
+                            host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
+                        (Act::RemoveSkill { id, workspace, skill }, _) => {
+                            let (mine, id, workspace, skill) = (host.clone(), *id, *workspace, skill.clone());
+                            blocking(move || mine.remove_skill(id, workspace, &skill)).await
+                        }
+                        (Act::BringSkill { id, workspace }, _) => {
+                            let (mine, id, workspace) = (host.clone(), *id, *workspace);
+                            blocking(move || mine.bring_skill(id, workspace)).await
+                        }
                         _ => Err(no(NoCode::Invalid, acts::OLD)),
                     };
-                    let mut core = host.core();
-                    let noted = core.store.act(&it, |w| {
-                        done.map_err(Error::No)?;
-                        if let Act::AddSkill { workspace, .. } = it.act {
-                            crate::skills::received(w, it.id)?;
-                            crate::skills::changed(w, workspace)?;
-                            if let Some(project) = w.workspace(workspace)? {
-                                w.put_workspace(project)?;
+                    let noted = {
+                        let mut core = host.core();
+                        let noted = core.store.act(&it, |w| {
+                            done.map_err(Error::No)?;
+                            match it.act {
+                                Act::AddSkill { workspace, .. } => {
+                                    crate::skills::received(w, it.id)?;
+                                    crate::skills::changed(w, workspace)?;
+                                    if let Some(project) = w.workspace(workspace)? {
+                                        w.put_workspace(project)?;
+                                    }
+                                }
+                                Act::RemoveSkill { id, .. } => crate::skills::gone::went(&host, w, id)?,
+                                Act::BringSkill { id, .. } => crate::skills::gone::came(&host, w, id)?,
+                                _ => {}
                             }
-                        }
-                        Ok(())
-                    });
-                    match noted {
-                        Ok((outcome, made)) => {
+                            Ok(())
+                        });
+                        noted.map_err(failed).map(|(outcome, made)| {
                             if let Some(((), news)) = made {
                                 host.after(&mut core, news);
                             }
                             outcome
+                        })
+                    };
+                    let mine = host.clone();
+                    match (&it.act, noted) {
+                        (Act::BringSkill { id, .. }, Ok(Outcome::Ok)) => {
+                            let id = *id;
+                            let _ = spawn_blocking(move || mine.clear_skill(id)).await;
+                            Outcome::Ok
                         }
-                        Err(e) => Outcome::No(failed(e)),
+                        (Act::RemoveSkill { id, .. }, Err(no)) => {
+                            // Nobody would know that it is away.
+                            let id = *id;
+                            let _ = spawn_blocking(move || mine.takes_skill_back(id)).await;
+                            Outcome::No(no)
+                        }
+                        (_, noted) => noted.unwrap_or_else(Outcome::No),
                     }
                 }
             };

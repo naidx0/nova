@@ -4,7 +4,7 @@
 //! waits at the bottom, and the order is made again when the pointer leaves. Tabs never move by themselves.
 
 use crate::{
-    Desk, HERE, Reach, SWARM, Shape, Show, Sign,
+    Absent, Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
     held::put_away,
@@ -33,6 +33,8 @@ pub(crate) struct List {
     /// `held::Turns` at which the places were made.
     kin: u64,
     pub hold: bool,
+    /// Something is in the hand, wherever that is.
+    pub hand: bool,
     /// How many threads each one started that work now.
     helpers: HashMap<ThingId, u32>,
     /// Of each that helps its place among those that ever helped the same session.
@@ -55,6 +57,10 @@ struct Calm {
     turn: u64,
     open: BTreeSet<ThingId>,
     novas: Vec<Option<ThingId>>,
+    /// They stand among the others until nobody has their hands on anything.
+    goes: BTreeSet<ThingId>,
+    /// Whether the session of a helper is gone when it is in no list.
+    said: bool,
 }
 
 /// Something that waits for the person.
@@ -118,6 +124,13 @@ pub struct Sentence<'a> {
     pub computer: Option<&'a str>,
 }
 
+impl<'a> Sentence<'a> {
+    /// The folder that it is about, for as long as the desk has it.
+    pub(crate) fn folder_words(&self) -> Option<&'a str> {
+        self.it.folder.as_deref()
+    }
+}
+
 impl std::ops::Deref for Sentence<'_> {
     type Target = Memory;
 
@@ -137,6 +150,8 @@ pub struct Entry<'a> {
     /// When something came last. How long ago that is changes by itself, so whoever shows it counts.
     pub touched: Ms,
     pub away: bool,
+    /// Which computer that is, for its sign.
+    pub absent: Option<Absent>,
     /// It worked when its computer was seen last, which was then, and nobody knows whether it still does.
     pub seen: Option<Ms>,
     /// The project or the folder that its agent works in, by its name.
@@ -154,10 +169,12 @@ pub struct Entry<'a> {
     pub since: Option<Ms>,
     /// The person stopped it, and nothing was said there since.
     pub halted: bool,
-    /// It stands at the limit of its plan: when it goes on, "until 9:40", or the word for that when nobody knows or it is far.
+    /// It stands at the limit of its plan: when it goes on, "Until 9:40", or the word for that when nobody knows or it is far.
     pub limit: Option<String>,
     /// When that is over, and the words for it until then. They change by themselves too.
     pub until: Option<(Ms, String)>,
+    /// Its turn is over, and it waits for this: "Waits for Explore". Empty for one that does not.
+    pub waits: String,
 }
 
 impl Entry<'_> {
@@ -167,7 +184,8 @@ impl Entry<'_> {
             Sign::Works(_) => "",
             Sign::New => "Done",
             Sign::Limit => self.limit.as_deref().unwrap_or_default(),
-            Sign::NeedsYou | Sign::Waits | Sign::Stopped => words::sign(sign),
+            Sign::Waits => &self.waits,
+            Sign::NeedsYou | Sign::Stopped => words::sign(sign),
             Sign::None | Sign::Seen if self.seen.is_some() => words::AWAY,
             Sign::None | Sign::Seen => {
                 if self.halted {
@@ -230,6 +248,11 @@ impl List {
     }
 }
 
+/// It is at work, or waits for something that it began: whom it helps waits for it.
+fn goes_on(thing: &Thing, now: Ms) -> bool {
+    matches!(thing.mark, Mark::Working { .. }) || thing.fares(now) == Fares::Waits
+}
+
 /// The person stopped it, and nothing was said there since.
 fn halted(thing: &Thing) -> bool {
     matches!(thing.mark, Mark::Idle | Mark::Seen) && thing.line == nova_model::STOPPED
@@ -249,6 +272,8 @@ impl Desk {
             // Nobody knows whether it still does.
             Mark::Working { .. } if away => Sign::None,
             Mark::Working { .. } if self.list.helpers.contains_key(&thing.id) => Sign::Works(Shape::Helpers),
+            // Nobody works there, and that can be so for days.
+            Mark::Working { .. } if thing.waits_for_plan() => Sign::Limit,
             Mark::Working { work, .. } => Sign::Works(match work {
                 Work::Think => Shape::Think,
                 Work::Read => Shape::Read,
@@ -498,11 +523,31 @@ impl Desk {
         self.all_put_by().count()
     }
 
+    /// Helpers stay in their parent's history. Nova starts sessions for the person,
+    /// and neither Nova nor a page has a helper list to bring them back from.
+    pub fn settled_on_its_own(&self, it: &Thing) -> bool {
+        if !it.settled || it.inside {
+            return false;
+        }
+        let Some(parent) = it.from.filter(|_| it.is_thread()) else { return true };
+        let own = match self.thing(parent) {
+            Some(parent) => !parent.is_thread(),
+            // Its session was deleted, or is at a computer that has not said yet what it has.
+            None => self.each_said(),
+        };
+        own || self.is_nova(parent)
+    }
+
+    /// Each computer on which that session could be has said once what it has.
+    fn each_said(&self) -> bool {
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
+    }
+
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
         let runs = |id: &&ThingId| self.thing(**id).is_some_and(|t| matches!(t.kind, Kind::Terminal { .. }));
         let closed = self.list.threads.iter().filter(runs).copied();
         let open = self.places.tabs.iter().flat_map(Tab::views).filter_map(|v| self.talk_in(v));
-        let read = open.filter(|id| self.thing(*id).is_some_and(|t| t.settled));
+        let read = open.filter(|id| self.thing(*id).is_some_and(|t| self.settled_on_its_own(t)));
         self.list.settled.iter().copied().chain(closed).chain(read)
     }
 
@@ -565,7 +610,7 @@ impl Desk {
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
         let halted = halted(thing);
         let until = thing.limit.and_then(|it| it.until).filter(|_| sign == Sign::Limit);
-        let until = until.map(|at| (at, format!("until {}", words::hour(at + self.ahead))));
+        let until = until.map(|at| (at, format!("Until {}", words::hour(at + self.ahead))));
         let limit = (sign == Sign::Limit).then(|| match &until {
             // As it is now. Who shows it for longer has `until`, and `due` wakes the desk when that has come.
             Some((at, says)) => {
@@ -587,6 +632,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
+            absent: self.absent_from(id),
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,
@@ -597,8 +643,28 @@ impl Desk {
             halted,
             limit,
             until,
+            waits: if sign == Sign::Waits { self.waits_on(thing) } else { String::new() },
             nick,
         })
+    }
+
+    /// Whom or what it waits for while it does nothing itself.
+    pub(crate) fn waits_on(&self, thing: &Thing) -> String {
+        let goes_on = |it: &&Thing| it.from == Some(thing.id) && goes_on(it, self.now);
+        let mut helpers = self.rows.kin(thing.id).filter(goes_on);
+        match (helpers.next(), helpers.count()) {
+            (Some(one), 0) => return words::waits_for_it(&one.name),
+            (Some(_), more) => return words::waits_for_it(&words::many(more + 1, "helper", "helpers")),
+            _ => {}
+        }
+        let behind = thing.background.as_ref().filter(|it| !it.serves);
+        let names = behind.map_or(&thing.commands, |it| &it.names);
+        let count = behind.map_or(names.len(), |it| it.count);
+        match &names[..] {
+            _ if count > 1 => words::waits_for_it(&words::many(count, "command", "commands")),
+            [name] if crate::deeds::is_a_name(name) => words::waits_for_it(&nova_model::shown_command(name)),
+            _ => words::waits_for_it("a command"),
+        }
     }
 
     /// Its helpers are at work and it waits for them: how many, and what the newest of them does.
@@ -638,7 +704,7 @@ impl Desk {
             let wants = if let AskKind::Permission { target, .. } = &ask.kind { target } else { "" };
             return Some(WaitsFor { short: words::waits_for_you(ask), text: &ask.text, wants });
         }
-        let known = !has_items(&it.kind) || self.chat(it.id).is_some_and(|c| c.open && c.loaded() && !c.coming());
+        let known = !has_items(&it.kind) || self.is_all_here(it.id);
         Some(WaitsFor { short: if known { words::A_QUESTION } else { "" }, text: &it.line, wants: "" })
     }
 
@@ -664,6 +730,7 @@ impl Desk {
             View::Windows(_) => plain(words::WINDOWS),
             View::Trace(_) => plain(words::TRACE),
             View::Helpers(_) => plain(words::HELPERS),
+            View::Inbox(_) => plain(words::CONTROL),
             View::Allow(id) => plain(self.server(id).map_or(words::SIGN_IN, |it| &it.name)),
             View::Thing(id) => match of(id) {
                 Some((t, away)) => Look { name: &t.name, sign: self.sign(t, away), kind: Some(&t.kind) },
@@ -716,12 +783,15 @@ impl Desk {
         self.drafts_due()
             .into_iter()
             .chain(held)
+            .chain(self.tidies_next())
             .chain(self.edits_due())
+            .chain(self.stops_due())
             .chain(self.escape_due())
             .chain(self.lets_go_next())
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)
+            .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
             .min()
     }
@@ -735,6 +805,11 @@ impl Desk {
     /// How many threads that this one started work now.
     pub fn helpers(&self, thing: ThingId) -> u32 {
         self.list.helpers.get(&thing).copied().unwrap_or(0)
+    }
+
+    /// Whether one of those that this one started waits for an answer of the person.
+    pub(crate) fn helper_asks(&self, thing: ThingId) -> bool {
+        self.list.trouble.get(&thing).is_some_and(|it| it[0] > 0)
     }
 
     /// Everybody whose helpers are at work.
@@ -782,11 +857,12 @@ impl Desk {
     }
 
     /// For how long a thread that works has said nothing at all, when that is too long. One whose helpers are at work
-    /// waits for them.
+    /// waits for them, and one that waits for its place or its plan goes by itself.
     pub fn still(&self, id: ThingId) -> Option<Ms> {
         let it = self.thing(id)?;
         let away = self.host_of(id.0).is_some_and(|h| self.nobody_hears(it, h));
-        let works = matches!(it.mark, Mark::Working { .. }) && !away && !self.list.helpers.contains_key(&id);
+        let works =
+            matches!(it.mark, Mark::Working { .. }) && !it.waits && !away && !self.list.helpers.contains_key(&id);
         // An older host does not say when it heard something.
         Some(self.now - it.times.heard).filter(|quiet| works && it.times.heard > 0 && *quiet > STILL)
     }
@@ -797,6 +873,17 @@ impl Desk {
         self.stale = true;
     }
 
+    /// Something is in the hand of the person now, or not any more. The pointer over the list counts for itself.
+    pub fn in_hand(&mut self, held: bool) {
+        self.list.hand = held;
+        self.stale = true;
+    }
+
+    /// Nothing in the list changes its place.
+    pub(crate) fn stands_still(&self) -> bool {
+        self.list.hold || self.list.hand
+    }
+
     /// Makes the lists again after something that can change them.
     pub(crate) fn relist(&mut self) {
         let helped = std::mem::take(&mut self.list.helpers);
@@ -804,7 +891,7 @@ impl Desk {
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
             if let Some(from) = it.from
-                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
+                && goes_on(it, self.now)
             {
                 *self.list.helpers.entry(from).or_default() += 1;
             }
@@ -873,13 +960,22 @@ impl Desk {
     }
 
     fn listed(&self) -> List {
-        let mut list = List { hold: self.list.hold, still: self.list.still, kin: self.list.kin, ..List::default() };
+        let mut list = List {
+            hold: self.list.hold,
+            hand: self.list.hand,
+            still: self.list.still,
+            kin: self.list.kin,
+            ..List::default()
+        };
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut things: Vec<(&Thing, bool)> = vec![];
         // What holds up work comes first, and of that what holds up most of it. Then what has waited longest.
         let mut needs: Vec<(Reverse<usize>, Ms, Need)> = vec![];
         things
             .extend(self.rows.awake().map(|it| (it, self.host_of(it.id.0).is_some_and(|h| self.nobody_hears(it, h)))));
+        let goes: Vec<_> =
+            self.places.goes.iter().filter_map(|id| self.thing(*id)).filter(|it| self.still_stands(it)).collect();
+        things.extend(goes.iter().filter(|it| !crate::held::is_awake(it)).map(|it| (*it, false)));
         for held in self.rows.others() {
             match &held.row {
                 Row::Decision(it) if it.state == Decided::Open && it.later.is_some_and(|until| until > self.now) => {
@@ -918,7 +1014,8 @@ impl Desk {
                 _ => {}
             }
             // Nothing that needs the person vanishes unseen: for a run of a routine Nova says it. What still works goes on where it was put.
-            let rests = thing.settled && thing.mark != Mark::Asks || self.settled_with(thing).is_some();
+            let stays = self.still_stands(thing);
+            let rests = thing.settled && thing.mark != Mark::Asks && !stays || self.settled_with(thing).is_some();
             let quiet = self.by_itself(thing) || !matches!(sign, Sign::NeedsYou) && self.carrier(thing.id).is_some();
             if !rests && !open.contains(&View::Thing(thing.id)) && !self.unlisted(thing.id) && !quiet {
                 list.threads.push(thing.id);
@@ -928,20 +1025,23 @@ impl Desk {
             turn: self.rows.turns().settled,
             open: open.iter().filter_map(|it| if let View::Thing(id) = it { Some(*id) } else { None }).collect(),
             novas: self.hosts.iter().map(|it| it.nova).chain([self.nova()]).collect(),
+            goes: goes.iter().map(|it| it.id).collect(),
+            said: self.each_said(),
         };
         list.settled = if list.calm == self.list.calm {
             self.list.settled.clone()
         } else {
             let there = |it: &&Thing| {
                 !list.calm.open.contains(&it.id)
+                    && !list.calm.goes.contains(&it.id)
                     && !self.unlisted(it.id)
                     && !self.by_itself(it)
                     && self.carrier(it.id).is_none()
-                    && self.helped_one_settled(it).is_none()
+                    && self.settled_on_its_own(it)
             };
             Arc::new(self.rows.settled().filter(there).map(|it| it.id).collect())
         };
-        if list.hold {
+        if self.stands_still() {
             let place: HashMap<_, _> = self.list.threads.iter().enumerate().map(|(at, id)| (*id, at)).collect();
             list.threads.sort_by_key(|id| place.get(id).copied().unwrap_or(usize::MAX));
         }
@@ -969,8 +1069,8 @@ impl Desk {
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut settled: Vec<_> = self.things().filter(|it| it.settled && it.mark != Mark::Asks).collect();
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
-        settled
-            .retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.helped_one_settled(it).is_none());
+        settled.retain(|it| !self.still_stands(it));
+        settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));
         settled.sort_unstable_by_key(|it| put_away(it));
         let mut helps: Vec<_> =
             self.things().filter(|t| t.is_thread()).filter_map(|t| Some((t.from?, t.made, t.id))).collect();

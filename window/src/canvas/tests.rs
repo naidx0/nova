@@ -758,15 +758,13 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
     let there = |s: &Screen| view_of(s, drawing).editor().doc().snapshot().shapes.len();
     assert!(there(&s) > 0);
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("it says so", |s| s.says("button").contains("drew 4 shapes on Launch"));
     s.shot("canvas-drawn-by-an-agent-1440");
-    let said = s.says("button");
-    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
     // Its surface is made anew when it gets another place.
     let lit = |s: &Screen| by_name(&s.window.ui, drawing).map_or(0, |it: CanvasView| it.editor().selection().len());
     assert_eq!(lit(&s), 0);
     // The step leads there. It stands above a long answer, and is put away behind how long that took while nobody sees it: so
     // one turns the wheel until either is in sight, and presses it.
+    let mut said = String::new();
     for _ in 0..60 {
         if lit(&s) > 0 {
             break;
@@ -782,6 +780,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         });
         match there {
             Some(line) => {
+                said = s.window.ui.text_content(line).to_string();
                 s.press_with(line, stencil_ui::PointerButton::Primary);
                 s.run(400.0);
             }
@@ -789,6 +788,9 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
         }
     }
     s.until("they are lit", |s| lit(s) == 4);
+    // The step that was pressed: beside the drawing the talk is narrower, and its line can be out of sight (#730).
+    assert!(said.contains("Drew 4 shapes on Launch"), "{said}");
+    assert!(!said.contains(".stx") && !said.contains("\u{2212}"), "{said}");
 }
 
 /// Nobody has to name one. Its tab, its head and what says it in a talk have the same name, and its file stays.
@@ -2037,7 +2039,7 @@ fn an_agent_points_at_what_it_talks_about() {
     s.say(&steps("Drawing", serde_json::json!([{"show": "Checkout"}])));
     s.until("its hand", |s| !s.all(".canvas-agent").is_empty());
     s.until("it is done", |s| s.window.nova.desk.running().is_empty());
-    s.until("its line", |s| !s.all(".took").is_empty());
+    crate::talk::tests::later(&mut s);
     crate::talk::tests::opens_work(&mut s);
     s.until("it says so", |s| s.text().contains("Showed Checkout on Checkout"));
     assert_eq!(view_of(&s, thing).editor().doc().snapshot(), was);
@@ -3339,12 +3341,15 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         s.until("it is there for good", |_| way.fast().1 == 0);
         let gone = if folder { Gone::folder(&mut s, thing, &work) } else { Gone::file(&file) };
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
-        let says = |s: &Screen| s.window.nova.note().unwrap_or_default().to_owned();
-        s.until("it was looked at", |s| !stands(s) || says(s).contains("The drawing stays here"));
+        // Nova tries at once to keep it, and why that fails can take the place of the first word before the next picture.
+        let said = |s: &Screen, words: &str| s.window.nova.notes.iter().position(|it| it.ends_with(words));
+        let stays = |s: &Screen| said(s, "The drawing stays here, and Nova goes on trying.");
+        s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
-        assert!(says(&s).ends_with("The drawing stays here, and Nova goes on trying."), "{}", says(&s));
         let why = if folder { "a file stands where its folder should be" } else { "a folder stands in its place" };
-        s.until("it is said why", |s| says(s).contains(&format!("cannot be saved: {why}.")));
+        let why = format!("cannot be saved: {why}. Nova goes on trying.");
+        s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
+        assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 
         draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
         // It is looked at again and again meanwhile.

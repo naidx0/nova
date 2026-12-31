@@ -1,14 +1,20 @@
 //! Every test of this package in one program. One of them: `-E 'test(/^NAME::/)'`, with the name of its file.
 
+/// So a test with an engine inside it can count the bytes that it holds. With nextest each has the program for itself.
+#[global_allocator]
+static HELD: peak_alloc::PeakAlloc = peak_alloc::PeakAlloc;
+
 mod desk;
 mod house;
 
 mod accounts;
 mod afar;
+mod alive;
 mod always;
 mod answers;
 mod asks;
 mod awake;
+mod back;
 mod big;
 mod brain;
 mod browser;
@@ -26,8 +32,10 @@ mod door_faults;
 mod door_storm;
 mod drafts;
 mod errands;
+mod fits;
 mod goals;
 mod health;
+mod held;
 mod helpers;
 mod jobs;
 mod kill;
@@ -40,13 +48,17 @@ mod logs;
 mod loops;
 mod memory;
 mod models;
+mod now;
 mod opened;
 mod outside;
 mod own;
+mod pieces;
 mod plans;
 mod plans_storm;
+mod ran;
 mod reads;
 mod remote;
+mod rests;
 mod rooms;
 mod rooms_shared;
 mod rooms_spaces;
@@ -56,7 +68,9 @@ mod routines_storm;
 mod said;
 mod servers;
 mod skills;
+mod skills_gone;
 mod soon;
+mod sources;
 mod speed;
 mod swap;
 mod swarm;
@@ -66,6 +80,7 @@ mod times;
 mod tools;
 mod tools_storm;
 mod turns;
+mod unused;
 mod updates;
 mod waiting;
 mod whereabouts;

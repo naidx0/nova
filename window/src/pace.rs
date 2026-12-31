@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use nova_first::AtWork;
 
+use crate::signs::cells::EARLY;
 use crate::signs::lent::May;
 use stencil_ui::anim::{FramePolicy, Pace};
 use stencil_ui::{Document, EventKind};
@@ -24,6 +25,12 @@ const HANDS: f64 = 1000.0;
 /// Somebody presses, writes, scrolls or only moves the pointer.
 struct Hand;
 
+/// When a hand last scrolled, wrote, pressed or dragged. To move the pointer alone is none of that.
+struct Busy(f64);
+
+/// So long after that it is still at work.
+const AT_WORK: f64 = 300.0;
+
 /// Nobody did for so long that the window rests. Nova's face goes still as late as that.
 const RESTS_AFTER: f64 = 30_000.0;
 struct Rests;
@@ -31,17 +38,90 @@ struct Rests;
 /// How far the pictures of what only shows life lie apart, in milliseconds.
 struct Apart(f64);
 
+/// Somebody looks at this window from another computer. Each picture is packed and sent there, and what does not fit the line
+/// comes late and in a heap. So nothing fades or glides, no light runs, words are whole when they come, and signs go in
+/// a few steps. Words keep their 30 steps a second: in a real session they came as evenly as 15, and cost the same.
+struct Afar;
+
+/// The owner has not seen this moving yet (#668, entry 26). Until they said yes a session of Remote Desktop is drawn as in
+/// 0.0.10, and only the tests know the rest.
+const AFAR: bool = false;
+
+/// Milliseconds between two pictures of a sign seen from there.
+const SIGNS_AFAR: f64 = 2000.0 / 15.0;
+
+pub fn afar(doc: &Document) -> bool {
+    doc.state::<Afar>(doc.root()).is_some()
+}
+
+/// Whether what takes another place is there at once: the person wants less motion, or each step on the way had to be sent.
+pub fn at_once(doc: &Document) -> bool {
+    doc.reduced_motion || afar(doc)
+}
+
+/// Milliseconds between two pictures of a sign.
+pub fn signs(doc: &Document) -> f64 {
+    if afar(doc) { SIGNS_AFAR } else { 2.0 * apart(doc) }
+}
+
+/// The clock that signs go by. Seen from afar it stands between two of their pictures: one that comes for something else
+/// has the same sign in it, and it is not sent again.
+pub fn clock(doc: &Document) -> f64 {
+    if !afar(doc) {
+        return doc.now;
+    }
+    let step = signs(doc);
+    ((doc.now + EARLY) / step).floor() * step
+}
+
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.
 pub fn moved(doc: &mut Document) {
-    doc.set_state(doc.root(), Hand);
+    let (root, now) = (doc.root(), doc.now);
+    doc.set_state(root, Hand);
+    doc.set_state(root, Busy(now));
+}
+
+/// Whether a hand is at work, and would see it when a picture comes late.
+pub fn busy(doc: &Document) -> bool {
+    let just = doc.state::<Busy>(doc.root()).is_some_and(|it| doc.now - it.0 < AT_WORK);
+    just || doc.input().pressed().is_some()
 }
 
 pub fn listen(doc: &mut Document) {
     use EventKind::*;
     let root = doc.root();
     for what in [PointerDown, PointerMove, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
-        doc.on_capture_event(root, what, |doc, _| doc.set_state(doc.root(), Hand));
+        doc.on_capture_event(root, what, move |doc, _| {
+            if what == PointerMove {
+                doc.set_state(doc.root(), Hand);
+            } else {
+                moved(doc);
+            }
+            // What waits longer at rest is due now.
+            if rests(doc) {
+                doc.wake_at(doc.now);
+            }
+        });
     }
+}
+
+/// Since when words have come, and when the last ones did.
+#[derive(Clone, Copy)]
+struct Words(f64, f64);
+
+/// Words come so long before Nova paints the signs itself, and they rest so long before the system has those again.
+const FLOWS: f64 = 1000.0;
+
+/// New words come into a talk that somebody sees.
+pub fn words(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let since = doc.state::<Words>(root).filter(|it| now - it.1 < FLOWS).map_or(now, |it| it.0);
+    doc.set_state(root, Words(since, now));
+}
+
+/// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
+fn flows(doc: &Document) -> bool {
+    doc.state::<Words>(doc.root()).is_some_and(|it| it.1 - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
 }
 
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
@@ -105,7 +185,9 @@ pub struct Rate {
     /// Until then the computer has more to do than it can.
     slow: f64,
     asked: Option<f64>,
-    saves: bool,
+    pub saves: bool,
+    /// A person sees it from another computer. Then the system would send each step that it plays, so we go on drawing.
+    pub far: bool,
     before: f64,
     row: u8,
     moved: f64,
@@ -124,6 +206,8 @@ pub struct Rate {
     /// The system can play the small signs in this window.
     pub plays: bool,
     looked: Option<f64>,
+    /// When it asked last whether that is so.
+    asked_far: Option<f64>,
     /// Others lie over all of it.
     pub behind: bool,
     /// So it is, and nothing is drawn, as something would move.
@@ -135,13 +219,19 @@ pub struct Rate {
 }
 
 impl Rate {
+    /// Somebody did something since the last picture, if only move the pointer.
+    pub fn touched(&self, ui: &Document) -> bool {
+        self.hand == Some(ui.now)
+    }
+
     /// At the start of every picture. The kit has just set its own.
     pub fn set(&mut self, ui: &mut Document) {
         if self.asked.is_none_or(|at| ui.now - at >= ASKS) {
             self.asked = Some(ui.now);
             // A test does not go by how this computer is set.
-            self.saves = !cfg!(test) && nova_first::saves_power();
+            self.saves = if cfg!(test) { self.saves } else { nova_first::saves_power() };
         }
+        self.looks_afar(ui);
         let root = ui.root();
         if ui.take_state::<Hand>(root).is_some() {
             self.hand = Some(ui.now);
@@ -152,8 +242,8 @@ impl Rate {
             ui.take_state::<Rests>(root);
         }
         if self.plays {
-            // Also where too few pictures come: there it helps most.
-            ui.set_state(root, May(!self.saves && !self.hidden));
+            // Also where too few pictures come, and while the system saves power: there it helps most.
+            ui.set_state(root, May(!self.far && !self.hidden && !flows(ui)));
         }
         if self.screen > 0.0 {
             ui.set_state(root, Apart(nth(self.screen) * 1000.0 / self.screen));
@@ -200,6 +290,29 @@ impl Rate {
             self.wakes = self.moved + STILL;
             ui.wake_at(self.wakes);
         }
+    }
+
+    /// A session of Remote Desktop begins and ends while Nova runs.
+    fn looks_afar(&mut self, ui: &mut Document) {
+        if self.asked_far.is_none_or(|at| ui.now - at >= LOOKS) {
+            self.asked_far = Some(ui.now);
+            // A test does not go by how somebody looks at this computer.
+            self.far = if cfg!(test) { self.far } else { AFAR && nova_first::remote() };
+        }
+        let (root, is) = (ui.root(), self.far);
+        if is == afar(ui) {
+            return;
+        }
+        if is {
+            ui.set_state(root, Afar);
+        } else {
+            ui.take_state::<Afar>(root);
+        }
+        ui.toggle_class(root, "afar", is);
+        // A step of the wheel is one picture and not ten.
+        let mut host = *ui.host_config();
+        host.prefs.smooth_scroll = !is;
+        ui.set_host_config(host);
     }
 
     /// Now and then how fast the screen is: a window can go to another one.
@@ -289,6 +402,29 @@ mod tests {
 
     use crate::glide::{SLIDES, goes};
     use crate::tests::Screen;
+
+    /// The words of a short answer come in two pieces. A second after the first of them, and for as long as the two were apart,
+    /// Nova took its signs back from the system.
+    #[test]
+    fn two_pieces_of_words_are_no_stream() {
+        let mut s = Screen::new();
+        let (ui, begins) = (&mut s.window.ui, 10_000.0);
+        let root = ui.root();
+        let mut stream = |comes: &[f64], looks: f64| {
+            ui.take_state::<super::Words>(root);
+            for at in comes {
+                ui.now = begins + at;
+                super::words(ui);
+            }
+            ui.now = begins + looks;
+            super::flows(ui)
+        };
+        assert!(!stream(&[0.0, 300.0], 1100.0), "two pieces");
+        let often: Vec<_> = (0..=10).map(|tenth| f64::from(tenth) * 100.0).collect();
+        assert!(!stream(&often[..10], 950.0), "not yet for a second");
+        assert!(stream(&often, 1050.0) && stream(&often, 1900.0), "they come and come");
+        assert!(!stream(&often, 2100.0), "they rest");
+    }
 
     /// For a while after a person did something each picture counts. A line that was on its way when that ended went back once.
     #[test]

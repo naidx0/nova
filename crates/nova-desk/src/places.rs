@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use nova_model::{Ms, ServerId, ThingId, WorkspaceId};
+use nova_model::{ItemId, Ms, ServerId, ThingId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 pub type PaneId = u64;
@@ -18,7 +18,10 @@ pub type TabId = u64;
 /// The command centre among the tabs that were used. No tab has this number.
 const CENTRE: TabId = 0;
 /// How many closed tabs can be opened again.
-const CLOSED: usize = 50;
+pub(crate) const CLOSED: usize = 50;
+/// How many of those that went by themselves. One press brings back all that the line about them counts, so these are more
+/// than anybody has open.
+const WENT: usize = 500;
 /// How many columns stand side by side in this part.
 fn columns(tree: &Tree) -> f32 {
     match tree {
@@ -78,6 +81,10 @@ pub enum View {
     /// before.
     #[serde(skip)]
     Helpers(ThingId),
+    /// The Inbox at the side of this session. It is the one Inbox, so it stands beside one of them at a time. Never kept: only
+    /// that the person wants it there is, see `Table`.
+    #[serde(skip)]
+    Inbox(ThingId),
     /// The page on which a service asks the person for their Allow. No thing stands behind it: no engine and no agent knows
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
@@ -94,7 +101,8 @@ impl View {
             | Self::Changes(t)
             | Self::Windows(t)
             | Self::Trace(t)
-            | Self::Helpers(t) => Some(t),
+            | Self::Helpers(t)
+            | Self::Inbox(t) => Some(t),
         }
     }
 }
@@ -350,6 +358,12 @@ pub struct Tab {
     /// When it was closed. Nothing while it is open, and of one that an older Nova closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) closed: Option<Ms>,
+    /// It went by itself with its session, and the person has not heard of that yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tidied: bool,
+    /// The same, for as long as it is closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_itself: bool,
 }
 
 impl Tab {
@@ -714,6 +728,15 @@ pub(crate) struct Places {
     /// goes on out of sight.
     pub behind: BTreeSet<ThingId>,
     pub watches: BTreeMap<ThingId, bool>,
+    /// The pages and terminals in tabs that were put away already when the person opened them, and since when.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub away: BTreeMap<ThingId, Ms>,
+    /// The sessions that are put away, whose tab and row wait for a still moment to go.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub goes: BTreeSet<ThingId>,
+    /// Where the person read in a talk when they left it, if that was further up: what stood on top, and its place.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) read: BTreeMap<ThingId, (ItemId, u64)>,
     /// How wide Nova's glass, the same way.
     pub nova_wide: Option<u16>,
     /// How wide what Nova does by itself, beside its talk. Nothing is as it comes, and 0 is shut.
@@ -721,6 +744,8 @@ pub(crate) struct Places {
     /// Of the two that stand there the person chose what Nova made, last.
     #[serde(default)]
     pub library: bool,
+    #[serde(default)]
+    pub made_by: crate::table::MadeBy,
     /// The last number that a tab, a pane or a split got.
     last: u64,
     /// How far back Ctrl+Tab has gone while Ctrl is held.
@@ -845,6 +870,8 @@ impl Places {
             project,
             group: None,
             closed: None,
+            tidied: false,
+            by_itself: false,
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
@@ -1014,6 +1041,8 @@ impl Places {
                     project: None,
                     group: None,
                     closed: None,
+                    tidied: false,
+                    by_itself: false,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1113,9 +1142,14 @@ impl Places {
         if tab.tree.any(&is_allow) && !tab.cut(&|_, view| is_allow(view)) {
             return;
         }
+        let went = tab.by_itself;
         self.closed.push((at, tab));
-        if self.closed.len() > CLOSED {
-            self.closed.remove(0);
+        // None of the one kind pushes out one of the other.
+        let same = |it: &(usize, Tab)| it.1.by_itself == went;
+        if self.closed.iter().filter(|it| same(it)).count() > if went { WENT } else { CLOSED }
+            && let Some(first) = self.closed.iter().position(same)
+        {
+            self.closed.remove(first);
         }
     }
 
@@ -1134,7 +1168,22 @@ impl Places {
         let tree = Tree::Pane { id: at, view, tabs, hidden: false, of };
         let strip = Strip::Agent;
         let closed = Some(now);
-        self.closes(0, Tab { id, strip, tree, at, full: None, talk: None, project: None, group: None, closed });
+        self.closes(
+            0,
+            Tab {
+                id,
+                strip,
+                tree,
+                at,
+                full: None,
+                talk: None,
+                project: None,
+                group: None,
+                closed,
+                tidied: false,
+                by_itself: false,
+            },
+        );
     }
 
     fn remove(&mut self, at: usize) -> Tab {
@@ -1161,7 +1210,7 @@ impl Places {
         let new: BTreeMap<PaneId, PaneId> = tab.tree.ids().into_iter().map(|id| (id, self.id())).collect();
         tab.tree.numbered(&new);
         (tab.at, tab.full) = (new[&tab.at], tab.full.map(|id| new[&id]));
-        (tab.id, tab.closed) = (self.id(), None);
+        (tab.id, tab.closed, tab.tidied, tab.by_itself) = (self.id(), None, false, false);
         let id = tab.id;
         self.tabs.push(tab);
         self.go(id);
@@ -1177,10 +1226,10 @@ impl Places {
         tab.cut(&|id, view| gone.contains(&id) || self.tab_of(view).is_some())
     }
 
-    /// Opens the last closed tab again, where it was, without what is in another one by now. When it was a tool, that is for
-    /// the desk to do: whose it is, and the tool.
+    /// Opens the last closed tab again, where it was, without what is in another one by now: first those that the person
+    /// closed, then those that went by themselves. When it was a tool, that is for the desk to do: whose it is, and the tool.
     pub fn reopen(&mut self) -> Option<(ThingId, View)> {
-        while let Some(last) = self.closed.last().map(|it| it.1.id) {
+        while let Some(last) = self.closed.iter().rfind(|it| !it.1.by_itself).or(self.closed.last()).map(|it| it.1.id) {
             if let Some(back) = self.reopen_this(last) {
                 return back;
             }
@@ -1189,19 +1238,50 @@ impl Places {
     }
 
     /// The same for this one. Nothing: all that was in it is open by now.
-    fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
+    pub(crate) fn reopen_this(&mut self, id: TabId) -> Option<Option<(ThingId, View)>> {
         self.walk = None;
-        let (at, mut tab) = self.closed.remove(self.closed.iter().rposition(|it| it.1.id == id)?);
+        let (at, mut tab) = self.takes(self.closed.iter().rposition(|it| it.1.id == id)?);
         if !self.is_left(&mut tab) {
             return None;
         }
         if let Some((of, view)) = tab.was_beside() {
             return Some(of.thing().map(|of| (of, view)));
         }
-        tab.closed = None;
+        (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
         self.tabs.insert(at.min(self.tabs.len()), tab);
         self.go(id);
         Some(None)
+    }
+
+    /// Out of those that were closed, with the place where it stood.
+    fn takes(&mut self, which: usize) -> (usize, Tab) {
+        let (mut at, tab) = self.closed.remove(which);
+        // Those that went after it counted their places without it, whichever of them comes back first.
+        for (its, _) in &mut self.closed[which..] {
+            if *its < at { at -= 1 } else { *its += 1 }
+        }
+        (at, tab)
+    }
+
+    pub(crate) fn all_closed(&self) -> impl DoubleEndedIterator<Item = &Tab> {
+        self.closed.iter().map(|it| &it.1)
+    }
+
+    pub(crate) fn closed_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.closed.iter_mut().map(|it| &mut it.1)
+    }
+
+    /// The tab that went by itself with this one stands where it stood. Nobody goes there.
+    pub fn puts_back(&mut self, view: View) {
+        let Some(last) = self.closed.iter().rposition(|(_, it)| it.tidied && it.pane_of(view).is_some()) else {
+            return;
+        };
+        let (at, mut tab) = self.takes(last);
+        if self.is_left(&mut tab) {
+            (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
+            self.used.push(tab.id);
+            self.tabs.insert(at.min(self.tabs.len()), tab);
+        }
     }
 
     /// The last closed one first.
@@ -1220,7 +1300,7 @@ impl Places {
         if self.tab_of(parent).is_some() || !self.is_left(&mut tab) {
             return false;
         }
-        tab.closed = None;
+        (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
         let id = tab.id;
         self.tabs.push(tab);
         self.go(id);
@@ -1309,7 +1389,7 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_)) || is_allow(view);
+        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

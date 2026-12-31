@@ -21,8 +21,8 @@ use crate::flow::Flow;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
-    alerts, calls, changes, control, devices, drafts, files, first, foot, helpers, pages, panes, plans, plugs, reach,
-    rooms, setup, shown, talk, terminal, windows,
+    alerts, changes, control, devices, drafts, files, first, foot, helpers, pages, panes, plans, plugs, reach, rooms,
+    setup, shown, talk, terminal, windows,
 };
 
 pub use nova_desk::HERE;
@@ -30,6 +30,8 @@ pub use nova_desk::HERE;
 type Way = Rc<dyn Fn(&mut Nova)>;
 /// How long a note stays, in seconds.
 const READ: f64 = 7.0;
+/// And what one can take back with one press.
+const BACK: f64 = 10.0;
 
 #[derive(Clone)]
 pub struct Start {
@@ -88,14 +90,24 @@ pub struct Nova {
     pub high: f32,
     /// Nobody can see the window: it is small, or others lie over all of it.
     pub unseen: bool,
+    /// Nobody touched it for long: `pace::rests`. The first move brings a picture.
+    pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
+    /// This picture is the first one that somebody sees again.
+    pub returns: bool,
     /// Seconds since the window opened, as the pictures count them.
     pub clock: f64,
     /// When the pointer last went down or up.
     pub pressed: f64,
+    /// When it last went down.
+    pub down: f64,
+    /// When somebody last typed, wherever in the window.
+    pub typed: f64,
     /// The second of two quick presses is a 2. The first may have done what one wanted, and another button is there now.
     pub presses: u32,
+    /// It was pressed where one of the same kind was pressed before, and the pointer lay still between the two.
+    pub again: bool,
     pub data: PathBuf,
     /// Its agent only pretends, and nothing it does reaches what is the person's.
     pub pretend: bool,
@@ -125,6 +137,8 @@ pub struct Nova {
     warning: Option<(&'static str, bool)>,
     /// For the disk and the engines, in the order the desk said it.
     todo: VecDeque<Out>,
+    /// What the desk said before the first turn, besides what went to the engine at once.
+    early: Vec<Out>,
     /// The first of them is on its way to the disk, and nothing goes on before it is there. Hears when that is so.
     writing: Option<Receiver<bool>>,
     /// Folders of what a window that is gone left to this one. Each goes when all of it is on the disk here.
@@ -138,8 +152,13 @@ pub struct Nova {
     confirms: Vec<Box<dyn FnOnce(&mut Self, bool)>>,
     /// Words that stream, on their way into their talk.
     pub flow: Flow,
+    /// The thread in front in the last picture.
+    reads: Option<ThingId>,
     disk: Option<Disk>,
     talks: HashMap<String, Talk>,
+    /// `Screen::one_by_one`.
+    #[cfg(test)]
+    pub one_by_one: Arc<std::sync::atomic::AtomicU64>,
     /// Pages that would have opened in the person's own browser.
     #[cfg(test)]
     pub went: Vec<String>,
@@ -149,6 +168,9 @@ pub struct Nova {
     /// In place of the line from the system when something cannot be kept.
     #[cfg(test)]
     pub told: Option<Box<dyn FnMut(&str)>>,
+    /// All that was said in a note, in its order: the next can take its place before anybody looks.
+    #[cfg(test)]
+    pub notes: Vec<String>,
 }
 
 /// What time it is in a test that goes by the clock of its pictures.
@@ -181,6 +203,18 @@ fn trouble(data: &Path, why: &std::io::Error) -> String {
     format!("Nova cannot use the folder {}: {why}", data.display())
 }
 
+/// For `window/tests/starts.py`: when the first greeting of the engine here came, and the first words of a session.
+#[cfg(feature = "measure")]
+fn marks(road: &str, all: &[Down], [greeting, words]: [&'static str; 2]) {
+    let says = |name, like: fn(&Down) -> bool| {
+        if road == HERE && all.iter().any(like) {
+            stencil_window::perf::launch_mark(name);
+        }
+    };
+    says(greeting, |it| matches!(it, Down::Welcome { .. }));
+    says(words, |it| matches!(it, Down::Items { .. }));
+}
+
 impl Nova {
     pub fn open(start: Start) -> Result<Self, String> {
         let mut nova = Self::numbered(start.data, start.small, start.no)?;
@@ -190,9 +224,21 @@ impl Nova {
         }
         let engine = Engine::of(&nova.data, start.program, start.pretend).map_err(|why| trouble(&nova.data, &why))?;
         let name = if start.small { nova_model::SMALL } else { "window" };
+        #[cfg(feature = "measure")]
+        stencil_window::perf::launch_mark("called");
         nova.link(HERE, |hear| Talk::start_as(name, engine, hear));
+        nova.asks_early();
         nova.focus_box();
         Ok(nova)
+    }
+
+    /// Asks for what is in sight while the window is still being made, so that the first picture has it. Everything else the desk
+    /// says waits for the first turn, as ever.
+    fn asks_early(&mut self) {
+        let (asks, rest) = self.desk.take().into_iter().partition(|out| matches!(out, Out::Say { .. }));
+        self.early = rest;
+        self.todo.extend::<Vec<_>>(asks);
+        self.work();
     }
 
     /// With what it kept, and no computer yet.
@@ -209,12 +255,14 @@ impl Nova {
         own.my::<crate::talk::Watched>().knows(&kept);
         own.my::<plans::Dismissed>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
+        own.my::<crate::control::whole::Whole>().knows(&kept);
         own.my::<files::kept::Kept>().knows(&kept);
         own.my::<crate::canvas::Proposals>().knows(&kept);
         own.my::<crate::canvas::replaced::Replaced>().knows(&kept);
         let blocks = crate::talk::chosen_blocks(&kept);
         let mut desk = Desk::open(kept, now(), uuid::Uuid::new_v4().into_bytes());
         desk.knows_blocks(blocks);
+        desk.draws_cards();
         // Before anything is opened that asks for it: a limit says its hour in the first talk.
         desk.wall(crate::control::wall());
         if desk.tabs().is_empty() {
@@ -233,10 +281,15 @@ impl Nova {
             tall: true,
             high: 0.0,
             unseen: false,
+            rests: false,
             undrawn: false,
+            returns: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
+            typed: f64::NEG_INFINITY,
+            down: f64::NEG_INFINITY,
             presses: 1,
+            again: false,
             data,
             pretend: false,
             small,
@@ -257,6 +310,7 @@ impl Nova {
             way: None,
             warning: None,
             todo: VecDeque::new(),
+            early: vec![],
             writing: None,
             left_here: vec![],
             at_once: false,
@@ -264,14 +318,19 @@ impl Nova {
             gave_back: false,
             confirms: vec![],
             flow: Flow::default(),
+            reads: None,
             disk: Some(Disk::start(lies, move |done| tells.send(move |nova| nova.kept(done, words::DISK_TYPED)))),
             talks: HashMap::new(),
+            #[cfg(test)]
+            one_by_one: Arc::new(crate::tests::pause().into()),
             #[cfg(test)]
             went: vec![],
             #[cfg(test)]
             asked: vec![],
             #[cfg(test)]
             told: None,
+            #[cfg(test)]
+            notes: vec![],
         };
         plugs::starts(&nova);
         pages::cuts_passwords(&mut nova);
@@ -330,6 +389,11 @@ impl Nova {
             n.desk.time(now());
             n.desk.end_going_on(&it);
         });
+    }
+
+    /// What came by itself is in front now. It gets the keyboard with a press there and not before, for Enter is a yes in there.
+    pub fn no_keys(&mut self) {
+        self.later(|doc, _| doc.blur());
     }
 
     /// The same, and what is typed next goes into the box in front.
@@ -477,7 +541,10 @@ impl Nova {
 
     /// Words for the person that go away by themselves.
     pub fn tell(&mut self, words: impl Into<String>) {
-        self.note = Some((words.into(), self.clock + READ));
+        let words = words.into();
+        #[cfg(test)]
+        self.notes.push(words.clone());
+        self.note = Some((words, self.clock + READ));
         (self.way, self.note_at) = (None, None);
         self.news.add(Show::Note(String::new()));
     }
@@ -502,6 +569,12 @@ impl Nova {
     pub fn tell_with(&mut self, words: impl Into<String>, says: &'static str, does: impl Fn(&mut Self) + 'static) {
         self.tell(words);
         self.way = Some((says, Rc::new(does)));
+    }
+
+    /// Something was let go and is where it was to go. As long as this stands there one press takes it back.
+    pub fn tell_back(&mut self, words: impl Into<String>, does: impl Fn(&mut Self) + 'static) {
+        self.tell_with(words, "Bring back", does);
+        self.note.as_mut().into_iter().for_each(|it| it.1 = self.clock + BACK);
     }
 
     pub fn way(&self) -> Option<(&'static str, Way)> {
@@ -633,6 +706,8 @@ impl Nova {
             let words = match front {
                 View::Changes(thing) => changes::page_id(thing),
                 View::Helpers(of) => return helpers::focus(doc, nova, of),
+                View::Inbox(_) if control::beside::has_keys(doc) => return,
+                View::Inbox(_) => return control::inbox(doc),
                 View::Trace(thing) => crate::talk::trace::page_id(thing),
                 View::Plan(thing) => nova.see::<plans::Plans>().rests(thing),
                 view if files::of(nova, view).is_some_and(|it| files::draws(nova, it)) => {
@@ -664,16 +739,32 @@ impl Nova {
         }
         self.desk.link(road);
         let (post, of) = (self.post(), road.to_string());
-        let hear = move |link, all: Vec<Down>| {
+        #[cfg(test)]
+        let pause = Arc::clone(&self.one_by_one);
+        let hear = move |link: Arc<tokio::sync::Notify>, all: Vec<Down>| {
             let road = of.clone();
             #[cfg(feature = "harness")]
             crate::replay::keeps(&road, &all);
-            post.send(move |nova| {
-                // An old listener can still have a greeting or a receipt waiting in the window.
-                if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
-                    nova.hear(&road, all);
+            #[cfg(feature = "measure")]
+            marks(&road, &all, ["greeted", "answered"]);
+            let hears = |all| {
+                let (road, link) = (road.clone(), Arc::clone(&link));
+                post.send(move |nova: &mut Self| {
+                    // An old listener can still have a greeting or a receipt waiting in the window.
+                    if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
+                        nova.hear(&road, all);
+                    }
+                });
+            };
+            #[cfg(test)]
+            if let ms @ 1.. = pause.load(std::sync::atomic::Ordering::Relaxed) {
+                for one in all {
+                    hears(vec![one]);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
-            });
+                return;
+            }
+            hears(all);
         };
         match start(Box::new(hear)) {
             Ok(talk) => _ = self.talks.insert(road.into(), talk),
@@ -731,6 +822,8 @@ impl Nova {
     }
 
     pub(crate) fn hear(&mut self, road: &str, all: Vec<Down>) {
+        #[cfg(feature = "measure")]
+        marks(road, &all, ["met", "read"]);
         let mut rest = vec![];
         for down in all {
             match down {
@@ -745,14 +838,17 @@ impl Nova {
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
                 Down::Got { id, got } if id > files::far::MINE => files::far::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::elsewhere::MINE => talk::elsewhere::hear(self, id, got),
                 Down::Got { id, got } if id > devices::MINE => devices::hear(self, road, id, got),
                 Down::Got { id, got } if id > rooms::MINE => rooms::hear(self, id, got),
                 Down::Got { id, got } if id > changes::MINE => changes::got(self, id, got),
+                Down::Got { id, got } if id > crate::fresh::going::MINE => crate::fresh::going::hear(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
+                Down::ShowLent { id, lent } => windows::asked_for(self, road, id, lent),
                 // Whoever waits for it knows it by its number: a page or a window.
                 Down::PageCut { id } => {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));
@@ -777,6 +873,7 @@ impl Nova {
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);
                         if old.is_some_and(|old| old != host.id) {
+                            files::far::cancel_opens(self, road);
                             self.todo.retain(|it| !matches!(it, Out::Say { road: to, .. } if to == road));
                         } else if returning {
                             self.retire_turns(road);
@@ -796,6 +893,13 @@ impl Nova {
         }
         let back = rest.iter().any(|down| matches!(down, Down::Welcome { .. }));
         let list = road == HERE && rest.iter().any(|down| matches!(down, Down::Rows { .. }));
+        for down in &rest {
+            if let Down::Items { thing, .. } | Down::Grow { thing, .. } = down
+                && let Some(nova_model::Kind::Thread { pick: Some(pick) }) = self.desk.thing(*thing).map(|it| &it.kind)
+            {
+                self.flow.answers(road, *thing, &pick.agent);
+            }
+        }
         let ready = self.flow.take(road, rest, self.clock);
         self.desk.time(now());
         ready.into_iter().for_each(|down| self.tells(road, down));
@@ -841,14 +945,18 @@ impl Nova {
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        for (road, down) in if self.unseen { self.flow.out() } else { self.flow.step(self.clock) } {
-            self.tells(&road, down);
-        }
+        // Uncovering the same talk must catch up with words delivered on this first visible frame.
+        let front = self.desk.front().thing().filter(|_| !self.unseen);
+        let comes = std::mem::replace(&mut self.reads, front) != front;
+        let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
+        all.extend(self.flow.step(self.clock));
+        all.into_iter().for_each(|(road, down)| self.tells(&road, down));
         self.act(|_| ());
         reach::turn(self);
         files::comes(self);
         talk::who_answers(self);
         let looks = first::turn(self);
+        let going = crate::fresh::going::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
         let writes = plans::turn(self);
@@ -861,14 +969,13 @@ impl Nova {
         let letters = self.desk.letters_due().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
         alerts::turn(self);
-        let calls = calls::turn(self);
         talk::sends(self);
         talk::sees::turn(self);
         shown::pictures::rest(self);
         let lent = windows::turn(self);
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
-        let mut outs = std::collections::VecDeque::from(self.desk.take());
+        let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
@@ -926,7 +1033,8 @@ impl Nova {
         }
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
-        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
+        let stands = crate::press::turn(self);
+        let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 
@@ -999,6 +1107,10 @@ impl Nova {
                     #[cfg(test)]
                     self.asked.push(up.clone());
                     if let Some(talk) = self.talks.get(&road) {
+                        #[cfg(feature = "measure")]
+                        if road == HERE && matches!(up, Up::Open { .. }) {
+                            stencil_window::perf::launch_mark("asked");
+                        }
                         talk.say(self.desk.host_on(&road), up);
                     }
                 }
@@ -1033,6 +1145,7 @@ impl Nova {
         pages::leave(self);
         crate::files::leave(self);
         self.act(Desk::leave);
+        self.todo.extend(std::mem::take(&mut self.early));
         self.todo.extend(self.desk.take());
         let Some(disk) = self.disk.take() else { return };
         if self.still > 0 {
