@@ -62,6 +62,10 @@ mod ports;
 mod set_up;
 #[cfg(test)]
 mod set_up_tests;
+#[cfg(target_os = "macos")]
+mod sign_ins;
+#[cfg(all(test, target_os = "macos"))]
+mod sign_ins_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]
