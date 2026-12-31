@@ -36,6 +36,11 @@ pub const ALL: &[(&str, fn())] = &[
         "a_frame_from_another_site_is_seen_pressed_and_typed_into",
         a_frame_from_another_site_is_seen_pressed_and_typed_into,
     ),
+    ("a_press_lands_only_on_what_was_named", a_press_lands_only_on_what_was_named),
+    (
+        "a_press_that_nobody_felt_is_not_tried_again_beside_a_frame",
+        a_press_that_nobody_felt_is_not_tried_again_beside_a_frame,
+    ),
     ("a_dialog_is_told_and_answered", a_dialog_is_told_and_answered),
     ("a_menu_that_opens_under_the_pointer_is_used", a_menu_that_opens_under_the_pointer_is_used),
     ("a_list_that_loads_while_scrolling_is_read_to_its_end", a_list_that_loads_while_scrolling_is_read_to_its_end),
@@ -288,6 +293,68 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     // Also with a press first, while the frame is still out of sight: the engine leaves some questions about such a one open.
     let page = w.open("/around");
     assert!(w.does(page, r#"press("Pay"); return readAll("css=#out")"#).contains("Paid with"));
+}
+
+/// A page that holds a frame, once that is there, and how often the button in the frame was pressed so far.
+fn framed(w: &World, how: &str) -> PageId {
+    let came = |w: &World| w.site.asked().iter().filter(|it| it.contains(" /counts ")).count();
+    let before = came(w);
+    let page = w.open(&format!("/framed?{how}"));
+    w.until("its frame", || came(w) > before);
+    w.wait(Duration::from_millis(500));
+    page
+}
+
+fn counted(w: &World) -> usize {
+    w.wait(Duration::from_millis(300));
+    w.site.asked().iter().filter(|it| it.contains(" /counted ")).count()
+}
+
+/// What lies in a frame is a page of its own, and is named by itself.
+#[cfg_attr(windows, test)]
+fn a_press_lands_only_on_what_was_named() {
+    let (_data, w) = world();
+    let mut wrong = Vec::new();
+    for (how, program) in [
+        ("iframe", r#"press("css=iframe")"#),
+        ("embed", r#"press("css=embed")"#),
+        ("object", r#"press("css=object")"#),
+        ("button", r#"press("Show more")"#),
+        ("open", r#"press("Show more")"#),
+        ("closed", r#"press("Show more")"#),
+        ("iframe", r#"drag("css=iframe", "Around")"#),
+    ] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        let (end, why, _) = w.asks(page, program);
+        let landed = counted(&w) - before;
+        if landed != 0 || end != End::Failed || !why.contains("Name the thing in the frame.") {
+            wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+        }
+        // By its own name it is pressed, once.
+        let before = counted(&w);
+        w.does(page, r#"press("Count")"#);
+        assert_eq!(counted(&w) - before, 1, "{how}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Where the thing has room of its own, that is where it is pressed.
+    let page = framed(&w, "beside");
+    let before = counted(&w);
+    assert_eq!(w.does(page, r#"press("Show more"); return read("css=#out")"#), "1");
+    assert_eq!(counted(&w), before);
+}
+
+#[cfg_attr(windows, test)]
+fn a_press_that_nobody_felt_is_not_tried_again_beside_a_frame() {
+    let (_data, w) = world();
+    for _ in 0..8 {
+        let page = framed(&w, "passes");
+        let before = counted(&w);
+        let (_, said, _) = w.asks(page, r#"press("css=#more")"#);
+        let landed = counted(&w) - before;
+        assert!(landed <= 1, "{landed} times: {said}");
+        w.pages.close(page);
+    }
 }
 
 #[cfg_attr(windows, test)]
