@@ -57,7 +57,8 @@ fn remember(nova: &mut Nova, words: &str) {
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let typed = !page.find.trim().is_empty();
-    let none = nova.desk.remembers(&page.find).is_empty();
+    let mut all = if typed { vec![] } else { panels::all(&nova.desk) };
+    let none = if typed { nova.desk.remembers(&page.find).is_empty() } else { all.is_empty() };
     let gone = page.gone.iter().any(|it| it.shows(page));
     let words = match () {
         () if none && typed => "Nothing like it. Enter remembers it.",
@@ -71,9 +72,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         <div>
             <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
                 Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
-            }</div>if panels::can_sort(nova, page) { <div>{|doc: &mut Document, at| panels::by(doc, at, nova)}</div> }</div>
+            }</div>if panels::can_sort(page, &all) { <div>{|doc: &mut Document, at| panels::by(doc, at, nova)}</div> }</div>
             if !words.is_empty() { <p class="centre-none">{words}</p> }
-            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova, page)} }
+            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of, &all)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova, page, std::mem::take(&mut all))} }
         </div>
     )
 }

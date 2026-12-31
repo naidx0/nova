@@ -354,7 +354,8 @@ impl Page {
             (self.at, self.open, self.chosen) = (at, open, chosen);
             self.begins(d);
         } else {
-            let all = self.places(d);
+            // While the keys are nowhere and nothing is open, nobody has to know all that is there.
+            let all = if self.at.or(self.open).is_some() { self.places(d) } else { vec![] };
             (self.at, self.open) = (self.at.filter(|at| all.contains(at)), self.open.filter(|at| all.contains(at)));
             self.chosen.clear();
         }

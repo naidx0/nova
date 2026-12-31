@@ -7,7 +7,9 @@ use nova_desk::panels::{DAYS, Panel};
 use nova_desk::whence::{Known, WAITS_WHY, Whence};
 use nova_desk::{Desk, Sentence, words};
 use nova_model::{MemoryId, SortedBy};
-use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ui};
+use stencil_ui::css::Property;
+use stencil_ui::gfx::{Paint, Radii, Rect};
+use stencil_ui::{Document, Event, Key, NodeId, PaintCx, Painted, PointerButton, ScrollBehavior, ui};
 
 use super::bar::drop_down;
 use super::moments::{self, Moments};
@@ -20,10 +22,14 @@ use crate::start::Icon;
 
 /// More than that no panel has room for.
 const ROOM: usize = 4;
+/// So many letters fill it, also where a panel is as wide as the page. What comes behind them nobody would see.
+const LETTERS: usize = 240;
 /// So many projects are told apart by their colour.
 const COLOURS: usize = 6;
 /// So many that wait are decided on their panel. Of more nobody could read there what a press is about.
 const DECIDED: usize = 2;
+/// Between two of the days.
+const GAP: f32 = 3.0;
 /// The button that says in which order they stand.
 const BY: &str = "panels-by";
 /// How the person put them is one of these once they did.
@@ -42,7 +48,8 @@ pub fn key(of: &Known) -> u64 {
     it.finish()
 }
 
-fn all(d: &Desk) -> Vec<Panel> {
+/// All sentences are looked at for it, so who draws has them once and hands them on.
+pub fn all(d: &Desk) -> Vec<Panel> {
     #[cfg(test)]
     crate::tests::PUT_TOGETHER.set(crate::tests::PUT_TOGETHER.get() + 1);
     d.panels()
@@ -89,10 +96,8 @@ pub fn by(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 /// Two of them can change places.
-pub fn can_sort(nova: &Nova, page: &Page) -> bool {
-    page.panel.is_none()
-        && page.find.trim().is_empty()
-        && all(&nova.desk).iter().filter(|it| it.of.place().is_some()).count() > 1
+pub fn can_sort(page: &Page, all: &[Panel]) -> bool {
+    page.panel.is_none() && page.find.trim().is_empty() && all.iter().filter(|it| it.of.place().is_some()).count() > 1
 }
 
 fn sorts(nova: &mut Nova) {
@@ -171,8 +176,7 @@ fn gone<'a>(page: &'a Page, of: &Known) -> Vec<&'a Gone> {
     page.gone.iter().filter(its).collect()
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let mut all = all(&nova.desk);
+pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, mut all: Vec<Panel>) -> NodeId {
     if !gone(page, &Known::Waits).is_empty() && all.first().is_none_or(|it| it.of != Known::Waits) {
         all.insert(0, Panel { of: Known::Waits, nth: 0, rows: vec![], used: 0, days: [0; DAYS] });
     }
@@ -193,12 +197,23 @@ fn top(doc: &mut Document, at: NodeId, it: &Panel) -> NodeId {
     ui!(retain doc, at => <span class="panel-top">{|doc: &mut Document, at| sign(doc, at, &it.of)}<span class="panel-name fades">{it.of.name()}</span><span class="panel-many digits">{it.rows.len().to_string()}</span></span>)
 }
 
+/// The first of its sentences, as many as there is room for.
+fn says(d: &Desk, it: &Panel) -> Vec<(MemoryId, String)> {
+    let (mut all, mut letters) = (vec![], 0);
+    for it in it.rows.iter().take(ROOM).filter_map(|id| d.sentence_of(*id)) {
+        if letters < LETTERS {
+            letters += it.text.chars().count();
+            all.push((it.id, it.text.clone()));
+        }
+    }
+    all
+}
+
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: &Panel) -> NodeId {
     if it.of == Known::Waits && it.rows.len() <= DECIDED {
         return asks(doc, at, nova, page, n, it);
     }
     let of = it.of.clone();
-    let most = it.days.iter().copied().max().unwrap_or_default();
     let days = nova.desk.says_days(it);
     let heard = format!("{}, {}", it.of.name(), many(it.rows.len()));
     let heard = if days.is_empty() { heard } else { format!("{heard}. {days}") };
@@ -206,11 +221,44 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, n: usize, it: &
         <button id={format!("panel-{n}")} class="knows-panel panel-opens" aria-label={heard} on:click={press(move |n| opens(n, of.clone()))}>
             {|doc: &mut Document, at| top(doc, at, it)}
             <span class="panel-says">
-                for id in it.rows.iter().take(ROOM), key = id.to_string() { <span>{nova.desk.sentence_of(*id).map_or(String::new(), |it| it.text.clone())}if matches!(it.of, Known::New | Known::Waits) { <em>{whence(&nova.desk, *id)}</em> }</span> }
+                for (id, text) in says(&nova.desk, it), key = id.to_string() { <span>{text}if matches!(it.of, Known::New | Known::Waits) { <em>{whence(&nova.desk, id)}</em> }</span> }
             </span>
-            if most > 0 { <span class="panel-days" aria-hidden="true" title={days}>for day in 0..DAYS, key = day { <i style={format!("height: {:.0}%", 8.0 + 92.0 * (it.days[day] as f64 / most as f64).sqrt())} class:none={it.days[day] == 0}></i> }</span> }
+            if it.days.iter().any(|it| *it > 0) { {|doc: &mut Document, at| bars(doc, at, it, days)} }
         </button>
     )
+}
+
+/// How much sessions were given of it on each day. One box paints them all: a box for each day made forty panels three times
+/// as heavy as their words.
+#[derive(PartialEq)]
+struct Bars([u64; DAYS]);
+
+impl Painted for Bars {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let (room, ink, dot) = (cx.content.raw(), cx.style.color(Property::Color), 1.0 / cx.scale);
+        let most = self.0.iter().copied().max().unwrap_or_default().max(1) as f32;
+        let wide = (room.w - GAP * (DAYS - 1) as f32) / DAYS as f32;
+        // Each edge on a dot of the screen, so none of them is blurred.
+        let on = |it: f32| (it / dot).round() * dot;
+        for (n, times) in self.0.iter().enumerate() {
+            let from = room.x + n as f32 * (wide + GAP);
+            let (left, right) = (on(from), on(from + wide).max(on(from) + dot));
+            let high = room.h * (0.08 + 0.92 * (*times as f32 / most).sqrt());
+            let top = on(room.y + room.h - high);
+            let bar = Rect::new(left, top, right - left, room.y + room.h - top);
+            let light = if *times == 0 { 0.22 } else { 0.7 };
+            cx.scene.fill(bar, Radii::all(1.5), &Paint::Solid(ink.with_alpha(ink.a() * light)));
+        }
+    }
+}
+
+fn bars(doc: &mut Document, at: NodeId, it: &Panel, says: String) -> NodeId {
+    let node = ui!(retain doc, at => <span class="panel-days" aria-hidden="true" title={says}></span>);
+    let new = Bars(it.days);
+    if doc.painted::<Bars>(node).is_none_or(|was| *was != new) {
+        doc.set_painted(node, new);
+    }
+    node
 }
 
 /// Nobody opens it for one press: each of them has its two answers beside it, and the head opens all of it.
@@ -305,8 +353,7 @@ fn told(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: MemoryId, 
     }
 }
 
-pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Known) -> NodeId {
-    let all = all(&nova.desk);
+pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, of: &Known, all: &[Panel]) -> NodeId {
     let nth = all.iter().find(|it| it.of == *of).map_or(0, |it| it.nth);
     let rows = all.iter().find(|it| it.of == *of).map_or(0, |it| it.rows.len());
     let when = page.moments.stand(&nova.desk);

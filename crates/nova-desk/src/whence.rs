@@ -190,7 +190,7 @@ impl Desk {
 }
 
 /// A part of that page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Known {
     Waits,
     New,

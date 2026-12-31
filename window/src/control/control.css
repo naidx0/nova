@@ -497,6 +497,8 @@
 .panel-place { min-width: 0; }
 .panel-place.of-new { grid-column: span 2; }
 .knows-panel { display: flex; flex-direction: column; width: 100%; height: 252px; padding: 16px 18px 16px; border-radius: var(--r-pane); background: color-mix(in srgb, var(--of) 11%, var(--page)); text-align: left; overflow: hidden; }
+/* Its height is known, so what is out of sight is not even set in letters. */
+.knows-panel.panel-opens { content-visibility: auto; contain-intrinsic-height: 252px; }
 .knows-panel.panel-opens:hover { background: color-mix(in srgb, var(--of) 16%, var(--page)); }
 .panel-top { flex: none; display: flex; align-items: center; gap: 10px; }
 .panel-sign { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, var(--of) 24%, transparent); color: var(--of); }
@@ -526,9 +528,7 @@
 .panel-says > span:first-child { color: var(--words); }
 .of-new .panel-says > span:first-child { font: var(--knows); }
 .panel-says em { font-style: normal; display: block; margin-top: 2px; font: var(--interface); color: var(--words3); }
-.panel-days { flex: none; display: flex; align-items: flex-end; gap: 3px; height: 30px; margin-top: 10px; }
-.panel-days i { flex: 1; min-width: 0; border-radius: 1.5px; background: var(--of); opacity: 0.7; }
-.panel-days i.none { opacity: 0.22; }
+.panel-days { flex: none; display: block; height: 30px; margin-top: 10px; color: var(--of); }
 /* One of them over the page. */
 .panel-open { margin: 14px -12px 0; padding: 16px 0 28px; border-radius: var(--r-pane); background: color-mix(in srgb, var(--of) 9%, var(--page)); }
 .panel-open { display: flex; flex-direction: column; }

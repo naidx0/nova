@@ -9,7 +9,7 @@ use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
 use super::{At, Field, Gone, List, Mine, Page, What, change, connected, memory, skills, written};
-use crate::areas::{LONG, few_spare};
+use crate::areas::few_spare;
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -17,6 +17,8 @@ use crate::once::once;
 use crate::press::{Press, ends, hand, item, press, typing};
 use crate::start::Icon;
 
+/// Of more sentences than this only those near the sight are made. Three hundred that stood there whole were 24 MB.
+const MANY: usize = 30;
 /// The one field in which something is changed.
 pub const WORDS: &str = "centre-words";
 
@@ -303,7 +305,7 @@ pub fn groups(
         }
     }
     // Only what is remembered grows for years.
-    if page.only == Some(super::Only::Memory) && all.iter().map(|it| it.1.len()).sum::<usize>() > LONG {
+    if page.only == Some(super::Only::Memory) && all.iter().map(|it| it.1.len()).sum::<usize>() > MANY {
         return ui!(retain doc, at => <div class="centre-groups"><div>{|doc: &mut Document, at| long(doc, at, page, &all, &one)}</div></div>);
     }
     ui!(retain doc, at =>
