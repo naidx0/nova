@@ -25,8 +25,8 @@ def jobs(text):
     for kind, line in re.findall(r"^(Test|Look):\s*(\S.*?)\s*$", text, re.M):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
         look = kind == "Look"
-        if look and not (part == "window" and only):
-            sys.exit(f"not something that makes pictures: {line}")
+        if look and not (part in ("window", "engine") and only):
+            sys.exit(f"not something to look at: {line}")
         if (on, part) == ("windows", "start"):
             if not re.fullmatch(r"([0-9a-f]{7,40}(\.\.[0-9a-f]{7,40})?)?( ?--?[a-z]+( [\w,-]+)?)*", only):
                 sys.exit(f"not a start that can be measured: {line}")
