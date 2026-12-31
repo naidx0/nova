@@ -24,6 +24,8 @@ struct Quiet {
     looked: (Instant, SystemTime),
     /// How much had come from there by then.
     heard: u64,
+    /// The net here was asked and did not work: a whole silence begins when it does.
+    deaf: bool,
     away: bool,
 }
 
@@ -69,20 +71,20 @@ impl Stand {
     /// It said that it goes.
     fn bye(&self) {
         let now = Instant::now();
-        *self.quiet() = Some(Quiet { since: now, looked: (now, SystemTime::now()), heard: 0, away: true });
+        *self.quiet() = Some(Quiet { since: now, looked: (now, SystemTime::now()), heard: 0, deaf: false, away: true });
         self.news.notify_waiters();
     }
 
     fn looks(&self, heard: u64, up: bool) -> Is {
         let (now, wall) = (Instant::now(), SystemTime::now());
         let mut quiet = self.quiet();
-        let it = quiet.get_or_insert(Quiet { since: now, looked: (now, wall), heard, away: false });
+        let it = quiet.get_or_insert(Quiet { since: now, looked: (now, wall), heard, deaf: false, away: false });
         if it.away {
             return Is::Away;
         }
         let missed = now - it.looked.0 > GAP || wall.duration_since(it.looked.1).is_ok_and(|gap| gap > GAP);
         if missed || !up || heard > it.heard {
-            it.since = now;
+            (it.since, it.deaf) = (now, false);
         }
         (it.looked, it.heard) = ((now, wall), heard);
         if now - it.since >= LONG { Is::Silent(it.since) } else { Is::Unknown }
@@ -103,13 +105,18 @@ impl Stand {
                 Is::Silent(since) => {
                     // It can have come back while that was asked.
                     let (works, heard) = (works().await, heard());
-                    if works
-                        && let Some(it) = &mut *self.quiet()
+                    if let Some(it) = &mut *self.quiet()
                         && it.since == since
                         && heard <= it.heard
                     {
-                        it.away = true;
-                        return;
+                        if works && !it.deaf {
+                            it.away = true;
+                            return;
+                        }
+                        if works {
+                            it.since = Instant::now();
+                        }
+                        it.deaf = !works;
                     }
                 }
                 Is::Unknown => {}
@@ -160,6 +167,19 @@ mod tests {
         };
         tokio::join!(back, stand.gone(|| 0, || up.load(Relaxed), || ready(true)));
         assert!(begun.elapsed() >= MINUTE + LONG - STEP, "after {:?}", begun.elapsed());
+    }
+
+    /// The relay seems to be there, and the net drops everything. What was not heard until then says nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_silence_in_which_the_net_here_did_not_work_does_not_count() {
+        let (stand, works, begun) = (Stand::default(), AtomicBool::new(false), Instant::now());
+        let back = async {
+            sleep(5 * MINUTE).await;
+            works.store(true, Relaxed);
+        };
+        tokio::join!(back, stand.gone(|| 0, || true, || ready(works.load(Relaxed))));
+        let quiet = begun.elapsed() - 5 * MINUTE;
+        assert!(quiet >= LONG && quiet < LONG + 3 * STEP, "after {quiet:?} with a net that works");
     }
 
     #[tokio::test(start_paused = true)]
