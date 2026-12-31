@@ -13,6 +13,7 @@ use stencil_ui::css::Property;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::{Field, Plans, field_id};
+use crate::glide;
 use crate::nova::box_id;
 use crate::tests::Screen;
 
@@ -1889,11 +1890,14 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     assert_eq!((is_narrow(&mut shop), steps(&shop, ".past")), (true, 2));
 }
 
-/// Nothing is asked and there is no setting: who has one there gets the next one there too, until one is closed.
+/// Nothing is asked and there is no setting: who has one there gets the next one there too, until one is closed. It never comes
+/// while one reads, for it would push the words aside: it waits until one comes back to that session, and stands there in the
+/// first picture.
 #[test]
-fn the_next_plan_comes_to_the_side_by_itself_until_one_closes_it() {
+fn the_next_plan_comes_to_the_side_when_one_comes_back_until_one_closes_it() {
     let mut shop = own_list();
     at(&mut shop, 1440.0);
+    let first = shop.home;
     let mut next = |shop: &mut Shop| {
         shop.s.press("#new-tab");
         shop.s.run(300.0);
@@ -1902,7 +1906,14 @@ fn the_next_plan_comes_to_the_side_by_itself_until_one_closes_it() {
         let home = shop.home;
         shop.s.until("its list", |s| s.window.nova.desk.doing(home).is_some());
         shop.s.run(600.0);
-        (is_narrow(shop), shop.there(".step-now"))
+        assert_eq!((side(shop), shop.there(".step-now")), (None, true), "nothing is pushed in the middle of a turn");
+        shop.s.window.nova.act(|d| d.go(View::Thing(first)));
+        shop.s.run(300.0);
+        shop.s.window.nova.act(|d| d.go(View::Thing(home)));
+        shop.s.run(20.0);
+        let there = is_narrow(shop);
+        assert!(!there || stands(shop), "in the first picture it stands, and nothing slides");
+        (there, shop.there(".step-now"))
     };
     assert_eq!(next(&mut shop), (false, true), "nobody put one there yet");
     let home = shop.home;
@@ -1913,6 +1924,35 @@ fn the_next_plan_comes_to_the_side_by_itself_until_one_closes_it() {
     shop.s.run(600.0);
     assert_eq!((side(&mut shop), shop.there(".step-now")), (None, true), "closed, and it does not come back");
     assert_eq!(next(&mut shop), (false, true), "nor does the next one");
+}
+
+/// Each pane is seen where it ends.
+fn stands(shop: &mut Shop) -> bool {
+    let all = shop.s.all("#panes > .pane");
+    let there = |it: NodeId| {
+        let (seen, [x, _, wide, _]) = (glide::seen(&shop.s.window.ui, it), shop.s.rect(it));
+        (seen.x, seen.w) == (x, wide)
+    };
+    all.len() == 2 && all.into_iter().all(there)
+}
+
+/// What one sends is the other moment for it: the words move then anyway.
+#[test]
+fn a_plan_that_came_in_a_turn_goes_to_the_side_with_the_next_message() {
+    let mut shop = own_list();
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{}", shop.home));
+    shop.s.press("#new-tab");
+    shop.s.run(300.0);
+    shop.s.say("plan +say Baked, say Sold\nsay One is left.");
+    let home = shop.s.window.nova.here().unwrap();
+    shop.home = home;
+    shop.s.until("it rests", |s| s.says(".answer").contains("One is left.") && !s.window.nova.desk.paper(home).works);
+    shop.s.run(600.0);
+    assert_eq!(side(&mut shop), None);
+    shop.s.say("sleep 60000");
+    shop.s.run(20.0);
+    assert!(is_narrow(&mut shop) && stands(&mut shop), "{:?}", side(&mut shop));
 }
 
 /// It takes no place that is taken. Behind a page it waits in its tab, and the line over the box says how far it is.
@@ -1939,6 +1979,10 @@ fn a_plan_that_comes_by_itself_pushes_no_page_aside() {
     shop.s.say("plan say Baked, say Sold\nwait");
     shop.s.until("its list", |s| s.window.nova.desk.doing(home).is_some());
     shop.s.run(600.0);
+    shop.s.window.nova.act(|d| d.go(View::Control));
+    shop.s.run(300.0);
+    shop.s.window.nova.act(|d| d.go(View::Thing(home)));
+    shop.s.run(300.0);
     assert_eq!((shown(&shop), shop.there(".step-now")), (page, true), "the page stays in front");
     let tools = |shop: &Shop| {
         let tab = shop.s.window.nova.desk.tab().unwrap();

@@ -2375,15 +2375,21 @@ impl Desk {
 
     /// Something goes on by a plan there that has no place yet. One that waits for Start stands at the box.
     pub fn wants_plan(&self, thing: ThingId) -> bool {
-        self.places.plans
-            && self.places.tab_of(View::Plan(thing)).is_none()
-            && self.doing(thing).is_some()
-            && !self.plan(thing).is_some_and(|it| it.waits())
+        self.has_no_side(thing) && self.doing(thing).is_some() && !self.plan(thing).is_some_and(|it| it.waits())
+    }
+
+    /// The last turn there left a list with something still to do, and it has no place yet.
+    pub fn left_list(&self, thing: ThingId) -> bool {
+        self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
+    }
+
+    fn has_no_side(&self, thing: ThingId) -> bool {
+        self.places.plans && self.places.tab_of(View::Plan(thing)).is_none()
     }
 
     /// It comes by itself, and pushes nothing aside: behind a page it waits in its tab.
     pub fn plan_follows(&mut self, thing: ThingId) {
-        if self.wants_plan(thing) {
+        if self.wants_plan(thing) || self.left_list(thing) {
             self.stale = true;
             self.stands_plan(thing, false);
         }

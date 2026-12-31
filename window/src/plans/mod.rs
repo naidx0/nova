@@ -91,6 +91,18 @@ pub struct Plans {
     writes: HashSet<ThingId>,
     /// The one that Undo brings back.
     removed: Option<ThingId>,
+    sides: Sides,
+}
+
+/// When a plan may come to the side of its talk by itself.
+#[derive(Default)]
+struct Sides {
+    /// The sessions that one already saw in the last picture.
+    seen: Vec<ThingId>,
+    /// Where the person has just sent something.
+    sent: Option<ThingId>,
+    /// One came for this picture.
+    came: bool,
 }
 
 /// Before the first letter, behind the last, or before this byte.
@@ -165,15 +177,36 @@ pub fn show(nova: &mut Nova, thing: ThingId, line: String) {
     }
 }
 
-/// The next one comes to the side by itself, in the sessions that one sees.
+/// The next one comes to the side by itself, when the person comes to that session or sends something there. In between it would
+/// push the words aside that they read.
 fn follows(nova: &mut Nova) {
-    if !nova.desk.plans_follow() || !panes::has_side(nova) {
-        return;
-    }
-    let shown = nova.desk.tab().map_or(vec![], |tab| tab.panes());
-    let wants = |it: &ThingId| nova.desk.wants_plan(*it);
-    let new: Vec<ThingId> = shown.iter().filter_map(|it| it.view.thing()).filter(wants).collect();
+    let shown: Vec<ThingId> =
+        nova.desk.tab().map_or(vec![], |tab| tab.panes()).iter().filter_map(|it| it.view.thing()).collect();
+    let was = std::mem::take(&mut nova.quiet::<Plans>().sides);
+    let sent = |it: &ThingId| was.sent == Some(*it);
+    let wants = |it: &ThingId| {
+        (sent(it) || !was.seen.contains(it)) && nova.desk.wants_plan(*it) || sent(it) && nova.desk.left_list(*it)
+    };
+    let new: Vec<ThingId> = if nova.desk.plans_follow() && panes::has_side(nova) {
+        shown.iter().copied().filter(wants).collect()
+    } else {
+        vec![]
+    };
+    // What is not loaded yet was not seen, and a new session has nothing to load.
+    let known = |it: &ThingId| was.seen.contains(it) || nova.desk.thing(*it).is_none() || nova.desk.around(*it).loaded;
+    let seen = shown.iter().copied().filter(known).collect();
+    nova.quiet::<Plans>().sides = Sides { seen, sent: None, came: !new.is_empty() };
     new.into_iter().for_each(|thing| nova.act(|d| d.plan_follows(thing)));
+}
+
+/// The person sent something in this session.
+pub fn sent(nova: &mut Nova, thing: ThingId) {
+    nova.quiet::<Plans>().sides.sent = Some(thing);
+}
+
+/// One came to the side by itself for this picture, and stands there without a movement.
+pub fn came(nova: &Nova) -> bool {
+    nova.see::<Plans>().sides.came
 }
 
 /// There is more in this step than its name.
