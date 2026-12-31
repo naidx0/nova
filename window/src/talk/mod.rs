@@ -89,6 +89,7 @@ mod waits_tests;
 mod walk_tests;
 pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
+pub use head::{folds, is_open_over};
 pub use links::follow;
 pub use rows::say;
 pub use waits::uncovered;
