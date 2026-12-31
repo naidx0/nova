@@ -8952,29 +8952,28 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
 }
 
 /// One thing gets the room of the line over the box, and that is what runs now (#747). What does not fit beside it whole goes in
-/// one order: the numbers, the words of the plan, the keys beside who waits. How far the plan is stays.
+/// one order: the words of the plan, then the keys beside who waits. The strokes that say how far the plan is stay.
 #[test]
 fn what_runs_now_has_the_room_of_the_line_over_the_box() {
+    let mut s = talk("ask rm -r build");
+    s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
+    s.press("#new-tab");
+    s.run(300.0);
     let plan = "Read how the photos of the shop are loaded, Mend the form of the checkout, Run the tests";
-    let mut s = talk(&format!(
-        "plan {plan}\nsay I look at how the photos load.\nedit src/photos.ts one\\ntwo\nran npm test => 12 passed\nrun npm run measure:checkout -- --phone\nhold"
-    ));
-    s.until("it measures", |s| s.says(".talk-says").contains("measure"));
+    s.say(&format!("plan {plan}\nsay I look at how the photos load.\nrun npm run measure:checkout -- --phone\nhold"));
+    s.until("it measures", |s| s.says(".talk-says").contains("measure") && !s.all(".key-leads").is_empty());
     let mut last = 0;
-    for wide in [1440.0, 1100.0, 900.0, 800.0, 700.0, 640.0, 560.0] {
+    for wide in [1440.0, 1100.0, 1000.0, 900.0, 800.0, 700.0, 640.0, 560.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(400.0);
         let sees = |s: &mut Screen, what: &str| s.all(what).iter().any(|it| s.rect(*it)[2] > 0.0);
-        let (numbers, words) = (sees(&mut s, ".talk-came > span"), sees(&mut s, ".step-now .fades"));
-        let says = s.one(".talk-says");
-        let cut = s.window.ui.max_scroll(says).x > 0.5;
-        assert!(sees(&mut s, ".step-now .digits"), "at {wide} nobody sees how far the plan is");
-        assert!(
-            !cut || !numbers && !words,
-            "at {wide} the words of what runs are cut beside others: {numbers} {words}"
-        );
-        assert!(words || !numbers, "at {wide} the numbers stand there still and the words of the plan went");
-        let gone = usize::from(!numbers) + usize::from(!words);
+        let (step, keys) = (sees(&mut s, ".step-now .fades"), sees(&mut s, ".key-leads .tab-key"));
+        let says = s.one(".talk-now .talk-says");
+        let cut = s.window.ui.scroll_size(says).w - s.rect(says)[2] > 0.5;
+        assert!(sees(&mut s, ".step-now .plan-strokes"), "at {wide} nobody sees how far the plan is");
+        assert!(!cut || !step && !keys, "at {wide} the words of what runs are cut beside others: {step} {keys}");
+        assert!(keys || !step, "at {wide} the keys went before the words of the plan");
+        let gone = usize::from(!step) + usize::from(!keys);
         assert!(gone >= last, "at {wide}, with less room, more stands there");
         last = gone;
     }
