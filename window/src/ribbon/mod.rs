@@ -38,7 +38,7 @@ const RESTS: f64 = 200.0;
 /// Windows beside that one, which then came 7 to 15 ms later (`window/tests/starts.py`).
 static KIND: LazyLock<gfx::PaintKind> = LazyLock::new(|| gfx::register_paint_beside(program()));
 
-fn program() -> gfx::PaintDesc {
+pub fn program() -> gfx::PaintDesc {
     gfx::PaintDesc { label: "nova ribbon", wgsl: Cow::Borrowed(include_str!("ribbon.wgsl")), encode: Some(encode) }
 }
 
