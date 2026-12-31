@@ -94,6 +94,13 @@ impl Both {
         s.all(".plan-comes, .plan-starts").is_empty()
     }
 
+    /// In what this window keeps of the lists of its computers.
+    fn has_on_disk(s: &Screen, words: &str) -> bool {
+        let all = std::fs::read_dir(s.folder().join("window")).unwrap().flatten();
+        all.filter(|it| it.file_name().to_string_lossy().starts_with("host-"))
+            .any(|it| std::fs::read_to_string(it.path()).is_ok_and(|it| it.contains(words)))
+    }
+
     fn plan(&self) -> &Plan {
         self.a.window.nova.desk.plan(self.home).unwrap()
     }
@@ -108,12 +115,15 @@ fn away_everywhere_and_a_newer_one_comes_everywhere(mut two: Both) {
     two.a.press(&two.dismiss());
     two.go("it is put away in both", |it| it.each(Both::is_quiet));
     assert!(two.plan().waits(), "it is only put away");
-    // One that opens later has it so, too.
+    // One that opens later has it so, too, also before the computer of the session answered it.
+    two.go("the second one wrote it down", |it| Both::has_on_disk(&it.b, "plan_off"));
     let mut third = two.b.beside();
     third.window.nova.act(|d| d.go(View::Thing(home)));
     third.until("the plan", |s| s.window.nova.desk.plan(home).is_some_and(Plan::waits));
-    third.run(500.0);
-    assert!(Both::is_quiet(&third), "{}", third.text());
+    for _ in 0..30 {
+        third.frame();
+        assert!(Both::is_quiet(&third), "{}", third.text());
+    }
 
     let newer = json!({"title": "Live bench on both", "steps": [{"words": "say Measured twice"}]});
     two.b.say(&format!("tool plan {newer}"));
