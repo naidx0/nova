@@ -360,6 +360,8 @@ fn is_there(nova: &Nova, thing: ThingId) -> bool {
 pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Option<Over> {
     // A group of tabs stays in its row.
     let it = moving::view(nova, hold).filter(|_| !matches!(hold, Hold::Bundle(_)))?.thing()?;
+    // An empty new tab is nothing yet that somebody could have.
+    nova.desk.thing(it)?;
     let row = "lands gives-light over-row";
     let talks_itself = nova.desk.thing(it).is_some_and(|it| matches!(it.kind, Kind::Thread { .. }));
     let what = if talks_itself { What::Session } else { What::Page };
@@ -402,7 +404,6 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
             }
         }
         Does::Begins => {
-            nova.desk.thing(it)?;
             let group = if let Below::Group(name, _) = at { Some(name.clone()) } else { None };
             if !nova.desk.begins_beside(it, project_of(nova, group.as_deref())) {
                 return Some(is_over(nova, To::No, ELSEWHERE.into(), light, row, was));
