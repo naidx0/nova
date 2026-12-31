@@ -91,11 +91,32 @@ async fn one_that_speaks_an_older_version_runs_for_each_session_alone() {
     assert_eq!((h.starts(), h.shop.running()), (2, 2));
 }
 
-/// Some end when their first word is not hello.
+/// Some end when their first word is not hello. That costs a second start, and only the first time.
 #[tokio::test]
-async fn an_old_one_that_takes_no_other_word_first_works_as_before() {
+async fn an_old_one_that_takes_no_other_word_first_is_started_twice_only_once() {
     let mut h = House::new("strict", 1, Engine::start).await;
+    let tried = h.shop.times("start in ");
     assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
+    assert_eq!((tried, h.starts()), (2, 1));
+    h.w.ok(Act::Server(DoServer::Try { id: h.id })).await;
+    works(&mut h.w, h.id).await;
+    assert_eq!(h.shop.times("start in "), tried + 2);
+}
+
+/// Each needs its own, so nobody waits until that of another one has said so.
+#[tokio::test]
+async fn five_that_need_one_each_start_them_at_the_same_moment() {
+    let mut h = House::new("", 5, Engine::start).await;
+    h.shop.behave("hang-start");
+    for who in 0..5 {
+        h.begins(who, &find("tea")).await;
+    }
+    let shop = &h.shop;
+    h.w.until("five that begin", |_| shop.running() == 5).await;
+    h.shop.behave("");
+    for who in 0..5 {
+        assert_eq!(h.heard(who).await, "find: tea");
+    }
 }
 
 #[tokio::test]
