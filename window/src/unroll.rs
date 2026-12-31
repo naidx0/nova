@@ -100,6 +100,7 @@ mod tests {
         ("talk/opened.rs", 8, "rolls, and rows that come: Talk::unfolds"),
         ("talk/rows.rs", 7, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
+        ("talk/sources.rs", 2, "rolls"),
         ("top/bundles.rs", 1, "the tabs"),
         ("usage/mod.rs", 2, "rolls"),
     ];
