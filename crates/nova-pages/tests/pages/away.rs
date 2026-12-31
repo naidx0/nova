@@ -52,11 +52,8 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
     goes(&w, page, "one page");
     w.wait(LONG * 2);
     assert!(last.iter().all(|it| !w.pages.is_away(*it)), "the three used last are there");
-    let last = w.pages.last(page).expect("what one saw of it");
-    assert!(last.starts_with(&[0xff, 0xd8]) && last.len() < 400_000, "a JPEG of {} bytes", last.len());
     w.clear();
     assert_eq!(w.does(page, r#"return read("css=#out")"#), who, "what the site keeps for this page");
-    assert!(w.pages.last(page).is_none(), "nobody keeps it any longer");
     w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
     assert!(w.heard(page, |n| *n == News::Asleep(false)) && w.heard(page, |n| matches!(n, News::Loaded { .. })));
     let sight = |look: &str| look.split("In sight: ").nth(1).and_then(|it| it.lines().next()).map(str::to_owned);
@@ -106,9 +103,13 @@ fn what_one_saw_of_it_last_is_as_large_as_it_was() {
     let page = shown(&w, "/keeps");
     three(&w);
     goes(&w, page, "a page that somebody saw");
-    let (wide, high) = size_of(&w.pages.last(page).expect("what one saw of it"));
+    let last = w.pages.last(page).expect("what one saw of it");
+    assert!(last.starts_with(&[0xff, 0xd8]) && last.len() < 400_000, "a JPEG of {} bytes", last.len());
+    let (wide, high) = size_of(&last);
     // A Mac may draw two dots for each point.
     assert_eq!((wide % 700, wide * 5), (0, high * 7), "{wide} by {high}");
+    w.does(page, "");
+    assert!(w.pages.last(page).is_none(), "nobody shows it any longer");
 }
 
 #[cfg(windows)]
@@ -130,7 +131,7 @@ fn what_one_saw_of_it_last_is_what_was_there() {
 fn what_one_saw_stands_until_the_pictures_in_sight_are_there() {
     let (_data, w) = crate::world();
     begins(&w);
-    let page = shown(&w, "/shows");
+    let page = shown(&w, "/picture-late");
     three(&w);
     goes(&w, page, "a page with a picture");
     w.clear();
@@ -156,6 +157,28 @@ fn the_site_never_hears_that_somebody_looks_when_nobody_does() {
     w.wait(Duration::from_secs(2));
     let heard = heard().split_off(then);
     assert!(heard.iter().all(|it| it.starts_with("hidden-false")), "{heard:?}");
+}
+
+/// The picture of the first time is still on its way, and must not hide what they look at.
+#[cfg(windows)]
+#[test]
+fn who_comes_straight_back_finds_it_as_it_was() {
+    let (_data, w) = crate::world();
+    let page = w.open_as(Profile::Mine, "/watches");
+    let room = crate::world::Room::new(w.window);
+    let place = room.place([0, 0, 700, 500], 1.0, false);
+    let heard = || w.site.asked().iter().rev().find_map(|it| it.split("/is-").nth(1).map(str::to_owned));
+    w.pages.place(page, place);
+    w.until("that it is seen", || heard().is_some_and(|it| it.starts_with("visible")));
+    for _ in 0..3 {
+        w.pages.place(page, None);
+        w.pages.place(page, place);
+    }
+    // Longer than the picture may take.
+    w.wait(Duration::from_secs(7));
+    assert!(heard().is_some_and(|it| it.starts_with("visible")), "{:?}", heard());
+    w.pages.place(page, None);
+    w.until("that it is hidden", || heard().is_some_and(|it| it.starts_with("hidden")));
 }
 
 /// Nova's word that it sleeps is one thing. The site hears whether that is so.

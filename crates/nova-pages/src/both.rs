@@ -43,8 +43,8 @@ const LONG_REST: Duration = Duration::from_secs(300);
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 /// A page that was given a file may send it for this long.
 const SENDS: Duration = Duration::from_secs(3_600);
-/// So long the last picture of a page may take. Nobody waits for it, and a busy computer draws slowly.
-const DRAWS: Duration = Duration::from_secs(10);
+/// So long the last picture of a page may take.
+pub const DRAWS: Duration = Duration::from_secs(5);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
 const ANSWERS: Duration = Duration::from_secs(1);
 /// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), Chromium after 500
@@ -118,6 +118,9 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// The person left it, and it is still drawn for the last picture.
+    #[cfg(windows)]
+    Left,
     /// It may leave its document, so its program ends now, or it may not and sleeps on.
     Gone,
     /// Whether it is loaded, and the engine did not say so.
@@ -263,6 +266,9 @@ impl Pages {
             }
             if page.placed() || place.is_some() {
                 page.is_used();
+            }
+            if place.is_some_and(|it| !it.small) {
+                page.last.take();
             }
             page.place(place);
             if first && !sat && page.placed() {
@@ -507,7 +513,9 @@ impl Pages {
 
     /// What one saw of it last, as JPEG, while it is put away. In memory only: mail can stand there.
     pub fn last(&self, id: PageId) -> Option<Vec<u8>> {
-        self.0.page(id).filter(|page| page.away.get()).and_then(|page| page.last.borrow().clone())
+        let page = self.0.page(id).filter(|page| page.away.get())?;
+        let last = page.last.borrow();
+        last.as_ref().filter(|(at, _)| page.address.borrow().as_ref() == Some(at)).map(|it| it.1.clone())
     }
 
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
@@ -1013,6 +1021,8 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
+            #[cfg(windows)]
+            Timer::Left => page.goes_out_of_sight(),
             Timer::Gone => page.has_answered(),
             #[cfg(windows)]
             Timer::There => page.asks_whether_there(),
@@ -1091,11 +1101,17 @@ pub struct Page {
     pub from: RefCell<HashMap<PathBuf, String>>,
     /// The addresses it came by that its view does not know, or not any more, the last one first to go back to.
     pub older: RefCell<Vec<String>>,
-    /// What one saw of it last, and whether it was asked for since somebody was there.
-    last: RefCell<Option<Vec<u8>>>,
+    /// What one saw of it last, and at which address.
+    last: RefCell<Option<(String, Vec<u8>)>>,
+    /// How often that was asked for.
+    #[cfg(windows)]
+    looks: Cell<u32>,
+    /// Whether that was asked for since it woke.
+    #[cfg(target_os = "macos")]
     looked: Cell<bool>,
-    /// How large it was when the person had it in the window last, wide and high, and by how much things are drawn larger there.
-    pub sat: Cell<Option<(f64, f64, f64)>>,
+    /// How large it was when the person had it in the window last, wide and high.
+    #[cfg(target_os = "macos")]
+    pub sat: Cell<Option<(f64, f64)>>,
     /// It loads again after it was put away, and has not drawn itself yet.
     draws_again: Cell<bool>,
     /// Where one stood on it, in the words of Nova's corner.
@@ -1157,7 +1173,11 @@ impl Page {
             from: Default::default(),
             older: Default::default(),
             last: Default::default(),
+            #[cfg(windows)]
+            looks: Default::default(),
+            #[cfg(target_os = "macos")]
             looked: Default::default(),
+            #[cfg(target_os = "macos")]
             sat: Default::default(),
             draws_again: Default::default(),
             stood: Default::default(),
@@ -1452,23 +1472,41 @@ impl Page {
         ))
     }
 
-    /// The last thing before it ends, once: what one saw of it, for when it comes back. Not before it sleeps, for a picture that
-    /// never comes would keep it running. True: it ends when that is there, or when it takes too long.
-    fn looks_once_more(self: &Rc<Self>) -> bool {
-        if !self.is_persons() || !self.may_be_put_away() {
-            return false;
-        }
-        if self.looked.replace(true) {
-            if cfg!(debug_assertions) && self.last.borrow().is_none() {
-                eprintln!("nobody has a picture of {:?}", self.id);
+    /// What the person saw of it is worth keeping: it can be put away and come back.
+    #[cfg(windows)]
+    pub fn has_last_look(&self) -> bool {
+        self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again()
+    }
+
+    /// The person leaves it, and what they saw is kept. Now, while it is drawn: later the engine draws it only when it is shown
+    /// again, and the site hears that and takes it for somebody who looks.
+    #[cfg(windows)]
+    pub fn looks_once_more(self: &Rc<Self>) {
+        let (page, at) = (self.same_profile(), self.address.borrow().clone());
+        let turn = self.looks.get() + 1;
+        self.looks.set(turn);
+        self.last_look(Box::new(move |picture| {
+            // One that came back and left again meanwhile has another on its way.
+            if let Some(page) = page().filter(|page| page.looks.get() == turn && !page.placed()) {
+                *page.last.borrow_mut() = at.zip(picture);
+                page.goes_out_of_sight();
             }
+        }));
+    }
+
+    /// The last thing before it ends, once: what one saw of it, for when it comes back. Its picture goes through the thread that
+    /// draws the window, so not each time that somebody goes to another tab. Nothing is shown for that, so the site hears nothing.
+    /// True: it ends when that is there, or when it takes too long.
+    #[cfg(target_os = "macos")]
+    fn looks_once_more(self: &Rc<Self>) -> bool {
+        if !self.is_persons() || !self.may_be_put_away() || self.looked.replace(true) {
             return false;
         }
         self.answers_within(DRAWS);
-        let page = self.same_profile();
+        let (page, at) = (self.same_profile(), self.address.borrow().clone());
         self.last_look(Box::new(move |picture| {
             if let Some(page) = page().filter(|page| page.may_be_put_away()) {
-                *page.last.borrow_mut() = picture;
+                *page.last.borrow_mut() = at.zip(picture);
                 page.answers_within(Duration::ZERO);
             }
         }));
@@ -1513,8 +1551,8 @@ impl Page {
         if slept || away {
             self.tell(News::Asleep(false));
         }
+        #[cfg(target_os = "macos")]
         self.looked.set(false);
-        self.last.take();
         if away {
             self.draws_again.set(true);
             return inner.start(self);
@@ -1626,9 +1664,11 @@ impl Page {
         if self.asks_to_go.get() {
             self.holds_on.set(true);
         }
-        if !self.looks_once_more() {
-            self.gone();
+        #[cfg(target_os = "macos")]
+        if self.looks_once_more() {
+            return;
         }
+        self.gone();
     }
 
     /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more, and a yes that took so long

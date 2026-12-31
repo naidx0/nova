@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{Page, Timer, lies_in};
+use super::both::{DRAWS, Page, Timer, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
@@ -448,9 +448,6 @@ impl Page {
         if was == place {
             return;
         }
-        if let Some(Place { room: [.., wide, high], scale, .. }) = place.filter(|place| !place.small) {
-            self.sat.set(Some((wide.into(), high.into(), scale)));
-        }
         // It only lies elsewhere: it is awake, and who listens is the same.
         if was.is_some() && place.is_some() && !self.away.get() {
             return self.sit();
@@ -460,19 +457,38 @@ impl Page {
             return self.wake();
         }
         let Some(control) = self.control() else { return };
-        self.sit();
         if place.is_some() {
+            self.sit();
             self.wake();
         } else {
             // SAFETY: a live controller on its own thread.
-            let _ = unsafe { control.controller.SetIsVisible(self.awake()) };
-            if !self.awake() {
-                self.needs_less(true);
+            let drawn = ask(|it| unsafe { control.controller.IsVisible(it) }).as_bool();
+            let sat = was.is_some_and(|was| !was.small);
+            if let Some(inner) = self.up.upgrade().filter(|_| drawn && sat && self.has_last_look()) {
+                control.leaves(inner.own);
+                inner.timer(self.id, Timer::Left, DRAWS);
+                self.looks_once_more();
+            } else {
+                self.goes_out_of_sight();
             }
             self.rest();
         }
         if let Some(inner) = self.up.upgrade() {
             inner.listen();
+        }
+    }
+
+    /// Nobody has it in the window any more, and what they saw is kept or never comes.
+    pub fn goes_out_of_sight(&self) {
+        let (Some(control), Some(inner)) = (self.control().filter(|_| !self.placed()), self.up.upgrade()) else {
+            return;
+        };
+        inner.stop_timer(self.id, Timer::Left);
+        self.sit();
+        // SAFETY: a live controller on its own thread.
+        let _ = unsafe { control.controller.SetIsVisible(self.awake()) };
+        if !self.awake() {
+            self.needs_less(true);
         }
     }
 
@@ -1099,18 +1115,6 @@ impl Page {
 
     /// As large as it is in the window, and packed well: it is kept for a while.
     pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
-        // The engine draws nothing for one that nobody sees, and never says so. It is out of every window.
-        self.with(|control| {
-            // SAFETY: a live controller on its own thread.
-            unsafe {
-                if let Some((wide, high, scale)) = self.sat.get() {
-                    let _ = control.controller.SetRasterizationScale(scale);
-                    let room = RECT { left: 0, top: 0, right: wide as i32, bottom: high as i32 };
-                    let _ = control.controller.SetBounds(room);
-                }
-                let _ = control.controller.SetIsVisible(true);
-            }
-        });
         self.call(
             "",
             "Page.captureScreenshot",
@@ -1771,6 +1775,13 @@ impl Control {
             }
             Ok(())
         }
+    }
+
+    /// Out of its window, and still as large as it was there.
+    fn leaves(&self, own: HWND) {
+        self.stand_up();
+        // SAFETY: a live controller on its own thread.
+        let _ = unsafe { self.controller.SetParentWindow(own) };
     }
 
     /// Out of every window, always as large.

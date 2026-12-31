@@ -275,7 +275,7 @@ impl Page {
         }
         if let Some(view) = self.view().filter(|_| place.is_none()) {
             let size = view.seat().frame().size;
-            self.sat.set(Some((size.width, size.height, 1.0)));
+            self.sat.set(Some((size.width, size.height)));
         }
         self.shared.note(|board| board.seen = place.is_some());
         if place.is_some() {
@@ -775,7 +775,7 @@ impl Page {
             how
         };
         // For Nova it sleeps on.
-        let (Some(view), Some((width, height, _))) = (self.resumed(), self.sat.get()) else {
+        let (Some(view), Some((width, height))) = (self.resumed(), self.sat.get()) else {
             return self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
         };
         view.setFrame(CGRect { origin: CGPoint::ZERO, size: CGSize { width, height } });
