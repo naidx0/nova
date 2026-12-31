@@ -431,8 +431,13 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
         mail.len() == 3 && mail.iter().all(|it| it.quiet || !it.draft.is_empty())
     });
     s.press("#control");
-    // The letters come into the list of everything a moment after they ask.
-    s.until("the list of what came in", |s| !s.all(".mail-one").is_empty());
+    // Those that ask stand there at once. A moment later its computer has told all of them, and by when they came they change
+    // their places, also under a pointer that rests on one.
+    s.until("the list of what came in", |s| {
+        let told = s.window.nova.desk.came().talks().filter(|it| it.card.is_some()).count();
+        (told, s.all(".mail-one").len()) == (3, 3)
+    });
+    s.frame();
     (mail, s)
 }
 
