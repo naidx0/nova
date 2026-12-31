@@ -20,6 +20,9 @@ serde_json.workspace = true
 chrono = { version = "0.4", default-features = false }
 # Names made from what they name.
 uuid = { workspace = true, features = ["v5"] }
+# The sums that git writes, of an index and of a file. Both are in the engine already.
+sha1_smol = "1"
+sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event"] }
