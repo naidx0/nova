@@ -285,39 +285,53 @@ fn by_hand() {
 }
 
 #[cfg(target_os = "macos")]
-/// Up through a long talk on the web, with a wheel and with a touchpad, in Nova's page and in a bare one of the same engine.
-/// What it finds also goes into the folder `NOVA_PICTURES`.
+/// Up through a long talk on the web, with a wheel and with a touchpad: in Nova's page, in a bare one of the same engine, and
+/// in a bare one that is told to hold its place. What it finds also goes into the folder `NOVA_PICTURES`.
 fn how_a_long_page_scrolls() {
-    use objc2::MainThreadOnly;
-    use objc2_foundation::{NSString, NSURL, NSURLRequest};
-    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{ClassType, MainThreadOnly};
+    use objc2_foundation::{NSArray, NSBundle, NSString, NSURL, NSURLRequest};
+    use objc2_web_kit::{WKPreferences, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
     let data = Data::new();
     let w = World::with_keyboard(data.path());
     let (main, mut all) = (main_thread(), String::new());
+    // SAFETY: a class of the engine's.
+    let version = unsafe { NSBundle::bundleForClass(WKWebView::class()) }.infoDictionary();
+    let version = version.and_then(|it| it.objectForKey(&NSString::from_str("CFBundleVersion")));
+    all.push_str(&format!("WebKit {version:?}\n"));
     for path in ["/chat?still&alone", "/chat?alone"] {
-        for ours in [true, false] {
-            let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
-            let page = if ours {
-                let page = w.pages.open(Profile::Mine, &w.site.at(path));
-                w.pages.place(page, room.place());
-                Some(page)
-            } else {
-                // SAFETY: made on the main thread, with a store that keeps nothing.
-                let view = unsafe {
-                    let how = WKWebViewConfiguration::new(main);
-                    how.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(main));
-                    WKWebView::initWithFrame_configuration(WKWebView::alloc(main), room.0.bounds(), &how)
+        for (hand, by, every, many) in [("wheel", 100, 100, 50), ("touchpad", 12, 8, 500)] {
+            for whose in ["Nova", "bare", "held"] {
+                let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+                let page = if whose == "Nova" {
+                    let page = w.pages.open(Profile::Mine, &w.site.at(path));
+                    w.pages.place(page, room.place());
+                    Some(page)
+                } else {
+                    // SAFETY: made on the main thread, with a store that keeps nothing. The engine says what it knows.
+                    let view = unsafe {
+                        let how = WKWebViewConfiguration::new(main);
+                        how.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(main));
+                        let features: Retained<NSArray<AnyObject>> =
+                            objc2::msg_send![WKPreferences::class(), _features];
+                        for it in features.iter().filter(|_| whose == "held") {
+                            let name: Retained<NSString> = objc2::msg_send![&*it, key];
+                            if name.to_string().contains("ScrollAnchoring") {
+                                let on: bool = objc2::msg_send![&*it, defaultValue];
+                                all.push_str(&format!("{name}, by itself {on}\n"));
+                                let _: () = objc2::msg_send![&*how.preferences(), _setEnabled: true, forFeature: &*it];
+                            }
+                        }
+                        WKWebView::initWithFrame_configuration(WKWebView::alloc(main), room.0.bounds(), &how)
+                    };
+                    room.0.addSubview(&view);
+                    let url = NSURL::URLWithString(&NSString::from_str(&w.site.at(path))).expect("an address");
+                    // SAFETY: a live view on its own thread.
+                    unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+                    None
                 };
-                room.0.addSubview(&view);
-                let url = NSURL::URLWithString(&NSString::from_str(&w.site.at(path))).expect("an address");
-                // SAFETY: a live view on its own thread.
-                unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
-                None
-            };
-            w.wait(Duration::from_secs(3));
-            for (hand, by, every, many) in [("wheel", 100, 100, 50), ("touchpad", 12, 8, 500)] {
-                w.js(&room, "(box.scrollTop = 1e9, 1)");
-                w.wait(Duration::from_millis(1500));
+                w.wait(Duration::from_secs(4));
                 w.js(&room, "(begins(), 1)");
                 let begins = Instant::now();
                 for n in 0..many {
@@ -325,19 +339,21 @@ fn how_a_long_page_scrolls() {
                     w.wheel(&room, (500.0, 400.0), by);
                 }
                 w.wait(Duration::from_millis(500));
-                let whose = if ours { "Nova" } else { "bare" };
-                all.push_str(&format!("{hand}, {whose}, {path}: {}\n", w.js(&room, "ends()")));
+                let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')");
+                all.push_str(&format!("{hand}, {whose}, {path}, knows {knows}: {}\n", w.js(&room, "ends()")));
+                match page {
+                    Some(page) => w.pages.close(page),
+                    None => room.0.subviews().iter().for_each(|view| view.removeFromSuperview()),
+                }
+                room.0.removeFromSuperview();
             }
-            match page {
-                Some(page) => w.pages.close(page),
-                None => room.0.subviews().iter().for_each(|view| view.removeFromSuperview()),
-            }
-            room.0.removeFromSuperview();
         }
     }
     println!("{all}");
     if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
-        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("scrolls.txt"), all)).expect("a file");
+        std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join("scrolls.txt"), all))
+            .expect("a file");
     }
 }
 
