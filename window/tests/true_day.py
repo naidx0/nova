@@ -15,6 +15,7 @@ helpers, pages, rooms, stream.
 `store=large`: on what some weeks of work leave behind (`large_store.py`), with its longest talk in front, and twelve of its talks are
 opened besides. `paste=160`: a person also pastes a log of so many KB.
 
+`later=400`: after that rest it looks once more, so many seconds later.
 `alone=120`: at the end all tabs but one are closed, and after so many seconds it looks again.
 
 Nobody sees the window and it takes no keyboard (`unseen.py`). The agent pretends, and the pages come from this computer. Exit code 1
@@ -30,7 +31,7 @@ import unseen
 from unseen import Nova, until
 from long_day import FENCE, SAID, Site, Walk, diagram, footprint, png, says
 
-many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": "", "paste": 0, "alone": 0}
+many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": "", "paste": 0, "alone": 0, "later": 0}
 many |= {k: v if k in ("size", "out", "only", "store") else int(v) for k, v in (it.split("=", 1) for it in asked if "=" in it and not it.startswith("env:"))}
 callers = "callers" in asked
 CODE = {"rust": "window/src/**/*.rs", "python": "window/tests/*.py", "css": "window/src/*.css", "js": "**/press.mjs", "toml": "crates/*/Cargo.toml", "markdown": "*.md"}
@@ -132,7 +133,8 @@ def main():
             """The tabs that are too many go, and the newest stay."""
             while len(n.all(".tab")) > most: n.do('click ".tab .cross"', rest=0.1)
 
-        time.sleep(15); tells("after the start", True)
+        # Its pictures and what it was built with go in the first half minute, and until then it is twice as large as at rest.
+        time.sleep(45); tells("after the start", True)
         if "sessions" in parts:
             for at in range(many["sessions"]):
                 begins(at)
@@ -185,6 +187,9 @@ def main():
             tells("an agent wrote")
         time.sleep(min(60, many["rest"])); tells("a minute of rest")
         time.sleep(max(0, many["rest"] - 70)); tells(f"{many['rest'] / 60:g} minutes of rest", True)
+        if many["later"]:
+            # What goes by its age alone is still there after five minutes.
+            time.sleep(many["later"]); tells(f"and {many['later'] / 60:g} minutes more", True)
         if many["alone"]:
             # What the tabs hold goes with them, and what is still there then belongs to nobody.
             leaves(1); time.sleep(20); tells("all tabs but one closed")
