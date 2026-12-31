@@ -233,6 +233,49 @@ mod tests {
         assert_eq!(shut_in(&"x".repeat(LONGEST + 1), "", &[], 600), None);
     }
 
+    /// What the page around it has said after this, without an engine of the web.
+    fn around(does: &str) -> String {
+        let page = include_str!("shut_tests.js");
+        let around = AROUND.trim_end().trim_end_matches("</script>");
+        nova_program::run(
+            "",
+            || false,
+            |_, _| Ok(serde_json::Value::Null),
+            &format!("{page}\n{around}\nbegins();{does}"),
+        )
+        .expect("it runs")
+    }
+
+    /// On Windows the frame has a program of its own. That somebody pressed goes from there by the engine, and what the page
+    /// says of it straight to the page around it, so either can be the first.
+    #[test]
+    fn a_word_that_is_here_before_the_engine_knows_of_the_press_is_not_lost() {
+        let late = "comes(press, press, says('one'), says('two'), opens); passes(60); const early = heard();
+            engine.isActive = true; passes(60); return `${early}|${heard()}`";
+        assert_eq!(around(late), "0  0|2 two 1");
+        let known = "engine.isActive = true; comes(press, press, says('one')); return heard()";
+        assert_eq!(around(known), "1 one 0", "and nobody waits when it knows");
+    }
+
+    /// Two have to say so: the kit, which saw it, and the engine.
+    #[test]
+    fn nothing_is_said_without_a_press() {
+        for (what, does) in [
+            ("nobody pressed", "engine.isActive = true; comes(says('one'), opens);"),
+            ("the engine knows of none", "comes(press, says('one'), opens);"),
+            ("it was long ago", "comes(press); passes(5001); engine.isActive = true; comes(says('one'), opens);"),
+            ("new data came since", "comes(press); engine.isActive = true; comes(back, says('one'), opens);"),
+        ] {
+            assert_eq!(
+                around(&format!("{does} passes(3000); engine.isActive = true; passes(3000); return heard()")),
+                "0  0",
+                "{what}"
+            );
+        }
+        let rests = "comes(press, says('one')); passes(6000); return later.length";
+        assert_eq!(around(rests), "0", "and it does not look for one for ever");
+    }
+
     /// Twelve answers as they come: `kit/plain.html` has no class at all, and `watch` has a file.
     #[test]
     fn the_twelve_pages_are_short_enough_and_no_word_of_the_kit_calls_anybody() {
