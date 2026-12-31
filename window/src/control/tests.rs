@@ -5114,20 +5114,45 @@ fn no_sign_of_a_service_a_skill_an_agent_or_a_computer_stands_in_a_box() {
     s.run(600.0);
     let edge = s.one(".set-head h2");
     let edge = s.rect(edge)[0];
-    let mut rows = s.all(".set .plug-row .plug-entry");
-    assert!(rows.len() > 3, "{}", s.text());
-    let one = s.all(".skill .entry")[0];
-    s.press_with(one, PointerButton::Primary);
-    s.over_nothing();
-    s.run(600.0);
-    rows.extend(s.all(".skill.open .plug-entry"));
+    let rows = s.all(".set .plug-row:not(.skill) .plug-entry");
+    assert!(rows.len() > 1, "{}", s.text());
     for row in rows {
         let (sign, words) = (s.bare_sign(row), s.part(row, ".plug-what"));
-        let side = if s.window.ui.closest(row, ".skill").is_none() && sign[2] < 18.0 { 16.0 } else { 18.0 };
+        let side = if sign[2] < 18.0 { 16.0 } else { 18.0 };
         let says = s.window.ui.text_content(row);
         assert_eq!([sign[2], sign[3]], [side, side], "{says}");
         assert_eq!((sign[0] + 28.0 - (18.0 - side) / 2.0, s.rect(words)[0]), (edge, edge), "{says}");
     }
+}
+
+/// All in that list are of one kind, so a sign says nothing. The words stay on the edge of the others, also in the row that is
+/// open and in the one that went.
+#[test]
+fn a_skill_and_a_plugin_have_no_sign_at_all() {
+    let (mut s, _) = shop(1);
+    s.until("both skills", |s| s.all(".skill").len() == 2);
+    let edge = s.one(".set-head h2");
+    let edge = s.rect(edge)[0];
+    let bare = |s: &mut Screen, what: &str| {
+        for row in s.all(what) {
+            let says = s.window.ui.text_content(row);
+            let words = s.part(row, ".plug-what");
+            assert_eq!(s.rect(words)[0], edge, "{says}");
+            let signs = s.window.ui.query_all_in(row, ".plug-entry .ico, .plug-entry svg").unwrap();
+            assert!(signs.is_empty(), "{says}");
+        }
+    };
+    bare(&mut s, ".skill");
+    let one = s.all(".skill .entry")[0];
+    s.press_with(one, PointerButton::Primary);
+    s.run(600.0);
+    bare(&mut s, ".skill.open");
+    s.press(".skill.open [data-does=\"remove\"]");
+    s.until("it went", |s| s.says(".need-chose") == "Removed");
+    let went = s.one(".skill-went");
+    assert!(s.window.ui.query_all_in(went, ".plug-mark").unwrap().is_empty());
+    let words = s.part(went, ".need-just > :first-child");
+    assert_eq!(s.rect(words)[0], edge);
 }
 
 /// The head of a group is a word, as it was.
@@ -5283,16 +5308,16 @@ fn preview_a_plugin_and_cancel() {
     s.until("in Connections after restart", |s| s.all("[id^=plugin-row-] .entry").len() == 1);
     s.press("[id^=plugin-row-] .entry");
     assert_eq!(s.each(".plug-more code"), ["Command /pour", "Skill /cup"]);
-    // As every row of Connections: a sign, its words on the edge of the others, no card in a card, one kind of button.
+    // As every row of Connections: its words on the edge of the others, no card in a card, one kind of button. It has no sign.
     assert_eq!(
-        (s.all("[id^=plugin-row-] .plug-mark .ico").len(), s.all("[id^=plugin-row-] .plug-looked").len()),
-        (1, 0)
+        (s.all("[id^=plugin-row-] .plug-entry .ico").len(), s.all("[id^=plugin-row-] .plug-looked").len()),
+        (0, 0)
     );
     let left = |s: &mut Screen, what: &str| {
         let it = s.all(what)[0];
         s.rect(it)[0]
     };
-    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-mark"), left(&mut s, ".plug-one .ico"));
+    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, ".set-head h2"));
     assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, "[id^=plugin-row-] code"));
     assert_eq!(left(&mut s, "#remove-plugin"), left(&mut s, "[id^=plugin-row-] code"));
     assert!(!s.says(".plug-more").contains("Startup"), "it has none");
