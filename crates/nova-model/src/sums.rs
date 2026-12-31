@@ -907,7 +907,9 @@ impl Sums {
                     }
                     row.cells.iter_mut().for_each(|it| self.settles(it, whole));
                 }
-                Line::Says(all) => all.iter_mut().for_each(|it| self.tells(it, whole)),
+                Line::Says(all) => {
+                    *all = std::mem::take(all).into_iter().flat_map(|it| self.tells(it, whole)).collect();
+                }
             }
         }
         if kind == Kind::Chart {
@@ -927,13 +929,30 @@ impl Sums {
         }
     }
 
-    /// The same in a sentence, where a name alone is the number itself: one can change it there too.
-    fn tells(&self, piece: &mut Piece, whole: bool) {
-        let Piece::Number(id) = piece else { return };
-        match &self.all[*id].is {
-            Is::Words(words) => *piece = Piece::Words(if whole { format!("{{{words}}}") } else { "\u{2026}".into() }),
-            Is::Follows(Rule::Of(same, _), _) if self.all[*id].name.is_empty() => *piece = Piece::Number(*same),
-            _ => (),
+    /// The same in a sentence, where a name alone is the number itself: one can change it there too. A unit that was written
+    /// behind that name stands beside it.
+    fn tells(&self, piece: Piece, whole: bool) -> Vec<Piece> {
+        let Piece::Number(id) = piece else { return vec![piece] };
+        let it = &self.all[id];
+        match &it.is {
+            Is::Words(words) => vec![Piece::Words(if whole { format!("{{{words}}}") } else { "\u{2026}".into() })],
+            Is::Follows(Rule::Of(same, _), _) if it.name.is_empty() => {
+                let (unit, of) = (&it.unit, &self.all[*same]);
+                if (&unit.before, &unit.after) == (&of.unit.before, &of.unit.after) {
+                    return vec![Piece::Number(*same)];
+                }
+                if !matches!(of.is, Is::Free(_)) {
+                    return vec![piece];
+                }
+                let gap = if unit.after.starts_with(char::is_alphabetic) { " " } else { "" };
+                let beside = [
+                    Piece::Words(unit.before.clone()),
+                    Piece::Number(*same),
+                    Piece::Words(format!("{gap}{}", unit.after)),
+                ];
+                beside.into_iter().filter(|it| !matches!(it, Piece::Words(it) if it.is_empty())).collect()
+            }
+            _ => vec![piece],
         }
     }
 
