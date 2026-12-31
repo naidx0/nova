@@ -9,6 +9,8 @@ use std::time::Duration;
 
 #[path = "heavy.rs"]
 mod heavy;
+#[path = "tries.rs"]
+mod tries;
 
 const DROP: &str = "(wait)";
 /// Enough that it can be known again.
@@ -154,6 +156,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     let page = |text: &str| (String::new(), format!("<!doctype html><title>{path}</title>{text}"));
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
+        "/try" => page(&tries::page(query, port)),
         // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
         "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
         "/pic.svg" => {
