@@ -912,7 +912,10 @@ async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
     s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
     let agent = s.session().await;
     s.w.wait(3_200).await;
-    post.comes("From: The orchard <no-reply@orchard.example>\nSubject: Your code\n\n482913 is your code to sign in.\n");
+    // Without a day the pretend mailbox says that it came at the beginning of the year.
+    let day = chrono::DateTime::from_timestamp(nova_store::now() / 1_000, 0).unwrap().to_rfc2822();
+    let head = format!("From: The orchard <no-reply@orchard.example>\nDate: {day}\nSubject: Your code");
+    post.comes(&format!("{head}\n\n482913 is your code to sign in.\n"));
     let said = s.tool(agent, "inbox", json!({"words": "code", "days": 1})).await;
     assert!(said.contains("482913"), "{said}");
 
