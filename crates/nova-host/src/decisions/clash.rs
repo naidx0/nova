@@ -43,13 +43,19 @@ pub fn knows(w: &mut Write, mut it: Memory) -> Result<()> {
         it.text = memory::sentence(&it.text)?;
         let same = |one: &Memory| one.id != it.id && one.folder.is_none() && one.counts() && one.text == it.text;
         if let Some(twin) = w.memories()?.into_iter().find(same) {
+            // What was noted here about either is about the one that stays.
             if twin.id < it.id {
+                w.renames_memory(it.id, twin.id)?;
                 return w.know_memory(it.forgotten(w.now));
             }
             w.delete_memory(twin.id)?;
+            w.renames_memory(twin.id, it.id)?;
         }
     }
     let id = it.id;
+    if it.gone() {
+        w.unsays_memory(id)?;
+    }
     w.know_memory(it)?;
     // Where it was said, it was held against what is about everything. Only the projects are others here.
     if near(w, id)?.iter().any(|one| one.folder.is_some()) { looks(w, id) } else { Ok(()) }
@@ -66,6 +72,10 @@ pub fn over(w: &mut Write, it: Memory, old: &Memory) -> Result<Memory> {
         w.delete_memory(old.id)?;
     }
     let tells = old.counts() && it.text.to_lowercase() != old.text.to_lowercase();
+    if !tells && w.memory(old.id)?.is_none() {
+        // The same said again is one line, the later one.
+        w.unsays_memory(old.id)?;
+    }
     Ok(Memory { over: tells.then(|| Box::new(Memory { over: None, ..old.clone() })), ..it })
 }
 
@@ -73,11 +83,15 @@ pub fn over(w: &mut Write, it: Memory, old: &Memory) -> Result<Memory> {
 pub fn both(w: &mut Write, back: &Memory) -> Result<()> {
     for it in w.memories()? {
         if it.over.as_ref().is_some_and(|over| over.text == back.text) {
-            w.keep(BOTH, pair(&it, back), Some(&true))?;
+            stay(w, &it, back)?;
             w.put_memory(Memory { over: None, ..it })?;
         }
     }
     Ok(())
+}
+
+pub fn stay(w: &mut Write, one: &Memory, other: &Memory) -> Result<()> {
+    w.keep(BOTH, pair(one, other), Some(&true))
 }
 
 fn pair(one: &Memory, other: &Memory) -> Uuid {

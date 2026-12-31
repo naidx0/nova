@@ -4,7 +4,7 @@ use nova_desk::{
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
-    Answer, AskId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId, Who,
+    Answer, AskId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId, Tool, Who,
     WorkspaceId, called, does, first_line, plain,
     plans::{By, DoPlan, State},
     rooms::May,
@@ -80,7 +80,7 @@ enum Action {
     // Who answers: the list opens, and what is pressed in it.
     Models { thread: ThingId },
     OlderModels { group: usize },
-    Model { n: usize, name: String },
+    Model { n: usize, name: String, last: Option<bool> },
     Effort { step: usize },
     // New chats begin with the one that is chosen in the open list.
     ForNew,
@@ -378,10 +378,10 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
         Action::Now { thread, item } if said(desk, thread, item).is_some_and(|it| it.2) => desk.send_now(thread, item),
         Action::Models { thread } if Some(thread) == current && desk.nova().is_some() => desk.choose_model(thread),
         Action::OlderModels { group } if desk.choosing().is_some() => desk.unfold_models(group),
-        Action::Model { n, name }
+        Action::Model { n, name, last }
             if desk.choosing().is_some_and(|it| it.all.get(n).is_some_and(|it| it.name == name)) =>
         {
-            desk.take_model(n);
+            if last == Some(true) { desk.take_last(n) } else { desk.take_model(n) }
         }
         Action::Effort { step } if desk.choosing().is_some_and(|it| step < it.efforts().len()) => {
             desk.take_effort(step)
@@ -750,7 +750,7 @@ fn runs(desk: &Desk, thread: ThingId) -> Option<Value> {
     if inside(desk, thread) {
         return None;
     }
-    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":it.is, "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
+    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
     let behind = desk.helping(thread).into_iter().filter_map(|it| {
         let (call, stops) = it.runs?;
         let note = if stops {
@@ -784,7 +784,7 @@ fn helping(desk: &Desk, thread: ThingId) -> Option<Value> {
     let [broke, halted] = [ends.broke(), ends.halted()].map(|it| it.filter(|it| *it != says));
     let since = all.iter().filter(|it| it.took.is_none() && it.away.is_none()).map(|it| it.since).min();
     Some(
-        json!({"says":says, "broke":broke, "halted":halted, "failed":ends.failed > 0, "done":ends.done(), "asks":needs > 0, "since":since, "all":crew(desk, thread, all)}),
+        json!({"says":says, "broke":broke, "halted":halted, "failed":ends.failed > 0, "done":ends.done(), "asks":needs > 0, "since":since, "ran":desk.all_ran_on(thread), "all":crew(desk, thread, all)}),
     )
 }
 
@@ -792,7 +792,10 @@ fn helping(desk: &Desk, thread: ThingId) -> Option<Value> {
 fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
     let now = desk.now();
     Helper::in_order(&mut all, now);
+    let once = desk.all_ran_on(thread).is_some();
     let of = |it: &Helper| {
+        // Where it ran, unless one line says it for all.
+        let ran = it.thing.filter(|id| !once && *id != thread).and_then(|id| desk.where_it_ran(id)).map(|it| it.says);
         let stands = match it.fares(now) {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
@@ -812,7 +815,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let next = there.and_then(|id| owned(desk, id)).filter(|t| t.undecided()).map_or(&[][..], |_| it.next(thread));
         // One with a turn of its own is stopped as in the Inbox.
         let own = there.filter(|id| it.took.is_none() && it.away.is_none() && !inside(desk, *id));
-        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "since":it.since,
+        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
             "took":it.took.map(words::clock), "call":ends(desk, it).filter(|_| it.away.is_none()), "turn":own, "next":next, "stopping":it.runs.is_some_and(|it| it.1)})
     };
     all.iter().map(of).collect()
@@ -866,21 +869,38 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
 /// The models, as far as the list of them is open.
 fn choosing(desk: &Desk) -> Option<Value> {
     let it = desk.choosing().filter(|it| desk.front().thing() == Some(it.thing))?;
-    let row = |row| match row {
-        InList::Head(group) => json!({"head":it.head(group)}),
-        InList::Computer(at) => json!({"head":it.computer(at)}),
-        // The page opens it as it does a line of older ones.
-        InList::Provider(n) if it.providers[n].usable => {
-            json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
-        }
-        InList::Provider(n) => json!({"head":format!("{}, {}", it.providers[n].label, it.providers[n].says)}),
-        InList::Last(n) => json!({"n":n, "name":it.all[n].name, "title":it.title_alone(n), "on":it.chosen == Some(n)}),
-        InList::Model(n) => json!({"n":n, "name":it.all[n].name, "title":it.title(n), "on":it.chosen == Some(n)}),
-        InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
+    let alike = it.alike();
+    let row = |row| {
+        Some(match row {
+            InList::Head(group) => json!({"head":it.head(group)}),
+            // The page opens it as it does a line of older ones.
+            InList::Provider(n) => {
+                json!({"group":it.group_of_provider(n), "more":it.providers[n].named(), "open":it.is_open(n)})
+            }
+            InList::Unlisted => {
+                let own = it.unlisted.as_ref()?;
+                let says: Vec<_> = [own.name.as_str(), &own.says].into_iter().filter(|it| !it.is_empty()).collect();
+                json!({"head":says.join(", ")})
+            }
+            // Nobody signs in from the phone. What is in the way stands there when there is nothing else.
+            InList::Add => return None,
+            InList::Other(n) => {
+                let (name, says) = (&it.others[n].label, &it.others[n].says);
+                json!({"head":if says.is_empty() { name.clone() } else { format!("{name}, {says}") }})
+            }
+            InList::Last(n) => {
+                json!({"n":n, "name":it.all[n].name, "last":true, "title":it.title_alone(n), "on":it.chosen == Some(n)})
+            }
+            InList::Model(n) => {
+                let title = if alike.contains(&n) { &*it.all[n].name } else { it.title(n) };
+                json!({"n":n, "name":it.all[n].name, "title":title, "on":it.chosen == Some(n)})
+            }
+            InList::More(group) => json!({"group":group, "more":it.more(group), "open":it.is_unfolded(group)}),
+        })
     };
     let efforts: Vec<_> = it.efforts().iter().map(|it| words::effort(it)).collect();
     Some(
-        json!({"asks":it.asks, "rows":it.rows().into_iter().map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
+        json!({"asks":it.asks, "rows":it.rows().into_iter().filter_map(row).collect::<Vec<_>>(), "efforts":efforts, "effort":it.effort,
             "for_new":desk.for_new().map(|_| format!("{} on this phone", words::FOR_NEW))}),
     )
 }
@@ -1028,7 +1048,7 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     for row in desk.talk(thread).rev().take(64) {
         let (mine, by, words) = match row.is {
             Is::Said(m) if m.note.is_none() => (*m.by == Who::Me, talk::from(desk, m.by), m.text),
-            Is::Words { text, live: false } => (false, None, text),
+            Is::Words { text, live: false } | Is::Head { says: text, .. } => (false, None, text),
             _ => continue,
         };
         let Some(left) = room.checked_sub(by.map_or(0, str::len)).filter(|left| *left > 0) else { break };

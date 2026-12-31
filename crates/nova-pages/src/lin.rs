@@ -39,8 +39,6 @@ macro_rules! never {
 
 never! {
     warm();
-    stays_ready(on: bool);
-    went_idle() -> bool;
     open(profile: Profile, address: &str) -> PageId;
     was(id: PageId) -> Option<Was>;
     open_again(profile: Profile, address: &str, was: Was) -> PageId;
@@ -82,6 +80,8 @@ never! {
     worked(id: PageId) -> Option<Duration>;
     at(id: PageId) -> Option<String>;
     is_in_the_middle(id: PageId) -> bool;
+    loses_nothing(id: PageId) -> bool;
+    put_away(id: PageId);
     take(id: PageId);
     give_back(id: PageId);
     leave(id: PageId, by: Uuid);

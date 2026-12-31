@@ -993,14 +993,25 @@ impl Brain {
 
     /// The person decided it elsewhere in Nova. What came after that is still open.
     pub fn decided(&mut self, feed: &str, url: &str) -> Result<usize> {
+        self.stands(feed, url, 3)
+    }
+
+    /// And took that back. Whoever does that has read it.
+    pub fn taken_back(&mut self, feed: &str, url: &str) -> Result<usize> {
+        self.stands(feed, url, 1)
+    }
+
+    /// Done is 3, and all before that is open.
+    fn stands(&mut self, feed: &str, url: &str, to: i64) -> Result<usize> {
         let w = self.db.transaction()?;
         let mut done = 0;
         {
-            let mut open = w.prepare("SELECT id, url FROM talks WHERE feed = ? AND stand < 3 AND url IS NOT NULL")?;
-            let open: Vec<(i64, String)> =
-                open.query_map([feed], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
-            for (id, _) in open.iter().filter(|it| page(&it.1) == page(url)) {
-                done += w.execute("UPDATE talks SET stand = 3, until = NULL WHERE id = ?", [id])?;
+            let mut all =
+                w.prepare("SELECT id, url FROM talks WHERE feed = ? AND (stand < 3) = (? = 3) AND url IS NOT NULL")?;
+            let all: Vec<(i64, String)> =
+                all.query_map(params![feed, to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_>>()?;
+            for (id, _) in all.iter().filter(|it| page(&it.1) == page(url)) {
+                done += w.execute("UPDATE talks SET stand = ?2, until = NULL WHERE id = ?1", params![id, to])?;
             }
         }
         w.commit()?;
@@ -1037,6 +1048,12 @@ impl Brain {
                 params![talk, letter],
             )
             .map(drop)
+    }
+
+    /// And took that back. Whoever does that has read it.
+    pub fn letter_back(&mut self, letter: &str) -> Result<()> {
+        let Some(talk) = self.talk_of(letter)? else { return Ok(()) };
+        self.db.execute("UPDATE talks SET stand = 1, until = NULL WHERE id = ? AND stand = 3", [talk]).map(drop)
     }
 
     /// Only these still wait there. The others are done.

@@ -164,6 +164,23 @@ fn a_piece_of_an_answer_makes_no_step_anew() {
 }
 
 #[test]
+fn the_phone_keeps_a_pinned_nova_session_for_undo_but_no_helper_in_settled() {
+    let mut phone = Phone::new(3, 2);
+    for settled in [true, false] {
+        phone.rev += 1;
+        let rows = [(1, ThingId(id(3))), (2, session(0))].map(|(at, parent)| {
+            let Row::Thing(it) = thing(at, phone.rev, "Done") else { unreachable!() };
+            Row::Thing(Thing { from: Some(parent), mark: Mark::Seen, pinned: true, settled, ..it })
+        });
+        phone.desk.hear("web", Down::Rows { rev: phone.rev, rows: rows.into(), anew: false });
+        phone.turn();
+        let view = tab::view(&phone.desk);
+        assert_eq!(view["settled"], if settled { json!([session(1)]) } else { json!([]) });
+        assert!(view["threads"].as_array().unwrap().iter().any(|line| line["id"] == json!(session(1))));
+    }
+}
+
+#[test]
 fn one_session_that_changed_is_the_only_one_that_goes_to_the_page() {
     let mut phone = Phone::new(2_000, 30);
     // One that rests got another line.

@@ -65,7 +65,7 @@ fn parts<'a>(nova: &Nova, at: At, from: &'a str) -> (&'a str, &'a str) {
 
 pub fn answered(doc: &mut Document, at: NodeId, through: &Through, id: u64) -> NodeId {
     let Some(it) = through.just(id) else { return at };
-    just(doc, at, &it.title, &it.chose, it.undo.then(|| press(move |n| change(n, |page, d| page.through.undo(d, id)))))
+    just(doc, at, &it.title, &it.chose, it.undo.then(|| press(move |n| super::undoes_one(n, id))))
 }
 
 pub fn id_of(at: At) -> String {
@@ -182,19 +182,6 @@ pub fn opens(nova: &mut Nova, of: About, leads: View) {
     }
 }
 
-/// These words are the answer to the letter. False: something has to be said there first.
-pub fn sends_words(nova: &mut Nova, id: DecisionId, words: &str) -> bool {
-    change(nova, |page, d| page.through.typed(d, id, words));
-    pressed(nova, &Press::Send(id));
-    nova.desk.decision(id).is_none_or(|it| it.busy || it.state != nova_model::Decided::Open)
-}
-
-/// The words that an answer to it begins with, and what the button under them is called.
-pub fn begins(nova: &Nova, id: DecisionId) -> (String, String) {
-    let page = nova.see::<super::Mine>().0.borrow();
-    (page.through.words(&nova.desk, id), nova.desk.decision(id).map(sends).unwrap_or_default())
-}
-
 pub fn pressed(nova: &mut Nova, does: &Press) {
     goes(nova, does, |through, d| through.press(d, does));
 }
@@ -219,6 +206,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
         }
         _ => None,
     };
+    let late = matches!(at, At::Need(Need::Asks(thing)) if through.own_too_late(&nova.desk) == Some(thing));
     let ticked = match card.answers.first().map(|it| &it.does) {
         Some(Press::Tick(ask, _)) if card.many => Some((*ask, through.ticks(*ask))),
         _ => None,
@@ -252,9 +240,9 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             if !card.came.is_empty() { <p class="need-came">{&card.came}</p> }
             if card.busy { <p class="need-small">"On its way"</p> }
             if let Some(id) = reply {
-                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, &through.words(&nova.desk, id), id, through.is_likely(id))}</div>
+                <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, through, id)}</div>
             }
-            if reply.is_none() && !card.busy {
+            if reply.is_none() && !card.busy && !late {
                 <div class="need-acts" class:tall={card.tall}>
                     <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows}>
                         for (n, it) in card.answers.iter().enumerate(), key = key_of(&it.does, n) {
@@ -271,13 +259,20 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
                         }}><i:more-horizontal/></button>
                     }
                 </div>
-                if let Some(own) = card.own.clone() {
-                    <div class="need-own">{|doc: &mut Document, at| {
-                        let does = own.does.clone();
-                        let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
-                        row::begun(doc, at, page, ("own-words", &own.words, format!("{:?}", own.does)), says)
-                    }}</div>
-                }
+            }
+            // Each question has a field of its own, so that no words go to the next one.
+            for own in card.own.clone().filter(|_| reply.is_none() && !card.busy), key = own_of(&own.does) {
+                <div class="need-own">{|doc: &mut Document, at| {
+                    let does = own.does.clone();
+                    let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
+                    row::begun(doc, at, page, ("own-words", &own.words, own_of(&own.does)), says)
+                }}</div>
+            }
+            if late {
+                <div class="need-answers">
+                    <button class="act large need-answer" data-does="leave" on:click={press(leave)}>"Close"<kbd>"Esc"</kbd></button>
+                    <p class="need-small need-over" role="status">{ELSEWHERE}</p>
+                </div>
             }
         </div>
     )
@@ -308,8 +303,15 @@ fn others(nova: &mut Nova, under: String, all: &[Button]) {
     nova.menu(Under::Node(under), "More", all.iter().cloned().map(one).collect());
 }
 
+/// By this name the words are kept that one began to say to a question.
+pub fn own_of(does: &Press) -> String {
+    format!("{does:?}")
+}
+
+const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
+
 /// Escape: what is being written goes, and nothing has changed.
-fn leave(nova: &mut Nova) {
+pub fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
     nova.later(beside::keeps_keys);
 }
@@ -355,7 +357,7 @@ fn shows(
             let all = cut.map_or(whole.clone(), |at| format!("{}...", whole[..at].trim_end()));
             ui!(retain doc, host =>
                 <div class="need-letter">
-                    if !all.is_empty() { <p class="need-read">{all}</p> }
+                    if !all.is_empty() { <p class="need-read">{|doc: &mut Document, at| super::came::linked(doc, at, &all)}</p> }
                     if let (Some(id), true) = (id, cut.is_some()) {
                         <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"All of it"</button>
                     }
@@ -378,7 +380,10 @@ fn shows(
 
 /// A letter being written. Enter makes a new line, as in every letter: it goes with the button, or with the big key.
 /// `likely`: it was taken from its line as it is, and as long as nobody changes a letter of it Enter alone sends it.
-fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: DecisionId, likely: bool) -> NodeId {
+/// When the letter was answered elsewhere meanwhile the words stay here, and nothing sends them any more.
+fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: DecisionId) -> NodeId {
+    let late = through.too_late(&nova.desk) == Some(id);
+    let (begins, likely) = (&*through.words(&nova.desk, id), through.is_likely(id) && !late);
     let card = nova.desk.decision(id);
     let sends = card.map(sends).unwrap_or_default();
     let name = if card.is_some_and(|it| it.source == MAIL) || sends.starts_with("Answer") {
@@ -386,7 +391,7 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: Decisio
     } else {
         "Your words there"
     };
-    let fresh = doc.get_element_by_id(WORDS).is_none();
+    let fresh = row::stands(doc, at, WORDS).is_none();
     let mut field = NodeId::default();
     let send = move |n: &mut Nova| pressed(n, &Press::Send(id));
     let as_it_is = likely.then(|| begins.to_owned());
@@ -406,8 +411,9 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, begins: &str, id: Decisio
                     taken(ev);
                 }}></textarea>
             <div class="need-answers">
-                <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button>
-                <button class="act large need-answer" data-does="leave" on:click={press(leave)}>"Not now"<kbd>"Esc"</kbd></button>
+                if !late { <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button> }
+                <button class="act large need-answer" data-does="leave" on:click={press(leave)}>{if late { "Close" } else { "Not now" }}<kbd>"Esc"</kbd></button>
+                if late { <p class="need-small need-over" role="status">{ELSEWHERE}</p> }
             </div>
         </div>
     );

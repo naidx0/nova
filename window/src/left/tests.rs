@@ -65,7 +65,8 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert!(s.all("#about").is_empty(), "not while it only passes");
     s.run(100.0);
     assert_eq!(s.says(".about-name"), name(&s, 0));
-    // Since 25 December a sign says what a line is, and no word does.
+    // Since 25 December a sign said what a line is, and no word did. "Legible text for waiting, running and finished, not just an
+    // icon" (#730): what is done says so, and one that was read and rests has nothing to say.
     // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
     let facts = s.each(".about-says");
     assert!(!facts.is_empty() && !s.says(".about").contains("MacBook"), "{facts:?}");
@@ -813,8 +814,10 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
         ("ready", ".ico", ""),
         ("wrong", ".ico", ""),
         ("busy", ".glyph", "1 min"),
-        ("holds", ".glyph", ""),
-        ("holds", ".ico", "until "),
+        // Two that hold have two signs since 31 December, and each its word: one waited as a Comb that stood still, and that is no
+        // other sign in a glance.
+        ("holds", ".ico", ""),
+        ("holds", ".ico", "Until "),
     ];
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
@@ -824,7 +827,9 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
             let has = |s: &Screen, it: &NodeId| {
                 !s.window.ui.query_all_in(*it, &format!(".stands {sign}")).unwrap().is_empty()
             };
-            let row = s.all(&format!(".session.{light}")).into_iter().find(|it| has(&s, it)).unwrap();
+            let limit = |s: &Screen, it: &NodeId| s.window.ui.text_content(s.part(*it, ".end")).starts_with("Until ");
+            let row = s.all(&format!(".session.{light}")).into_iter();
+            let row = row.into_iter().find(|it| has(&s, it) && limit(&s, it) == (says == "Until ")).unwrap();
             let (stands, end, name) = (s.part(row, ".stands"), s.part(row, ".end"), s.part(row, ".name"));
             let time = s.window.ui.text_content(end);
             assert!(time.starts_with(says) && !time.is_empty() && time != "Waiting", "{light}: {time}");
@@ -852,6 +857,47 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
     }
     let turned = s.all(".turned").len();
     assert_eq!(turned, 0, "nothing moves when the program begins");
+}
+
+/// "Every state has its word, in the row, in the list and for a screen reader" (#730). What works has the Comb, which turns, and
+/// what rests has its dot, and neither has a word.
+#[test]
+fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
+    let mut s = real();
+    let states = [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waits for npm run build")];
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.run(400.0);
+        for (light, word) in states {
+            for row in s.all(&format!(".list .session.{light}")) {
+                let (what, seen) = (s.part(row, ".what"), s.window.ui.text_content(row));
+                let heard = attr(&s, what, "aria-label");
+                if seen.contains("Until ") {
+                    assert!(heard.contains("Until "), "{heard}");
+                    continue;
+                }
+                assert!(heard.contains(word), "{light}: {heard}");
+                // One line has room for the first word alone.
+                let short = if lines == Lines::One { word.split(" for").next().unwrap() } else { word };
+                assert!(seen.contains(short), "{light} in {lines:?}: {seen}");
+            }
+        }
+        for light in ["busy", "read:not(.holds)"] {
+            let all = s.all(&format!(".list .session.{light}"));
+            assert!(!all.is_empty());
+            assert!(
+                all.iter().all(|it| s.window.ui.query_all_in(*it, ".how, .comes-for").unwrap().is_empty()),
+                "{light}"
+            );
+        }
+    }
+    // The slim list has no room for a word: the hint has it, on the card beside the tile.
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(400.0);
+    s.over(s.all(".list .session.holds")[0]);
+    s.run(600.0);
+    let says = s.says(".about-stands");
+    assert!(says.starts_with("Waits for ") || says.starts_with("Until "), "{says}");
 }
 
 #[test]
@@ -884,7 +930,7 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
 fn a_session_whose_command_runs_on_waits_and_is_not_done() {
     let mut s = Screen::new();
     s.say("behind npm run build => 3 files\nsay It builds.");
-    s.until("it waits", |s| !s.all(".session.holds .stands .glyph").is_empty());
+    s.until("it waits", |s| !s.all(".session.holds .stands .ico").is_empty());
     assert_eq!(s.says(".session .end"), "now");
     assert!(s.window.nova.desk.running().is_empty(), "its turn is over");
     let heard = s
@@ -894,7 +940,8 @@ fn a_session_whose_command_runs_on_waits_and_is_not_done() {
         .and_then(|it| it.text())
         .unwrap_or_default()
         .into_owned();
-    assert!(heard.contains("Waiting") && !heard.contains("Done"), "{heard}");
+    assert!(heard.contains("Waits for npm run build") && !heard.contains("Done"), "{heard}");
+    assert!(s.says(".session .where-it-works").starts_with("Waits for npm run build"));
 }
 
 /// Else it looks like one that is done, and somebody who comes back does not know which of them they ended.
@@ -957,9 +1004,9 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     let thing = |s: &Screen, id| mine(s, id, ".where-it-works");
     s.until("their names", |s| all.iter().all(|id| mine(s, *id, ".name").len() > 30));
     assert_eq!(s.rect(s.one(".left"))[2], 272.0);
-    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "One request now, not 41"];
+    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "DoneOne request now, not 41"];
     assert_eq!(all.iter().map(|id| thing(&s, *id)).collect::<Vec<_>>(), says);
-    for (id, word) in all.iter().zip(["Asks you", "Asks you", "Failed", "Done"]) {
+    for (id, word) in all.iter().zip(["Needs you", "Needs you", "Failed", "Done"]) {
         assert_eq!(s.all(&format!("#side-{id} .stands")).len(), 1);
         assert!(!mine(&s, *id, ".end").contains(word), "the sign says it, and here is the time");
         assert!(!mine(&s, *id, ".far").is_empty(), "the computer is on every row");
@@ -982,7 +1029,8 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     s.window.nova.act(|d| d.set("lines", "3"));
     s.run(100.0);
     let word = |id| mine(&s, id, ".comes-for");
-    assert_eq!([all[0], all[2], all[3]].map(word), ["Asks you", "Failed", ""]);
+    // "Needs you" in the list and over the box, and the word for what is done is the owner's: "not just an icon" (#730).
+    assert_eq!([all[0], all[2], all[3]].map(word), ["Needs you", "Failed", ""]);
     assert!(
         all.iter().all(|id| !mine(&s, *id, "").contains("prices.csv") && mine(&s, *id, ".where-it-works").is_empty())
     );
@@ -1340,7 +1388,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
         [
             vec!["RenameF2", "Find a better name", "Pin on top", "Copy a link"],
             // Its tab is one of two, so it can go into a window of its own.
-            vec!["Move to its own window", "Open beside", "Put in a group", "Lines per session"],
+            vec!["Give to\u{2026}", "Move to its own window", "Open beside", "Put in a group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]
         ]
     );
@@ -2043,6 +2091,90 @@ fn hundred() -> Screen {
     s
 }
 
+#[test]
+fn a_settled_helper_can_be_renamed_in_its_pane_without_opening_settled() {
+    use super::change::{Named, name};
+    let [parent, helper] = [nova_model::ThingId::new(), nova_model::ThingId::new()];
+    let mut s = with(3, |n, it| {
+        if n == 0 {
+            it.id = parent;
+        } else {
+            it.settled = true;
+            if n == 1 {
+                it.id = helper;
+                it.from = Some(parent);
+            }
+        }
+    });
+    s.window.nova.act(|d| {
+        d.make_left(Some(272));
+        d.go(View::Thing(helper));
+    });
+    // Opening the tab updates the desk before its list is drawn.
+    s.until("the helper and the list", |s| s.window.nova.here() == Some(helper) && !s.all("#settled").is_empty());
+    assert_eq!(s.says("#settled"), "Settled1");
+    name(&mut s.window.nova, Named::Session(helper));
+    s.run(300.0);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert!(s.all(".rest").is_empty());
+}
+
+#[test]
+fn rename_from_a_background_helper_tab_shows_the_field_now() {
+    use super::change::{Named, name};
+    let [parent, helper] = [(); 2].map(|_| nova_model::ThingId::new());
+    let mut s = with(2, |n, it| {
+        if n == 0 {
+            it.id = parent;
+        } else {
+            it.id = helper;
+            it.from = Some(parent);
+            it.settled = true;
+        }
+    });
+    s.window.nova.act(|d| {
+        d.go(View::Thing(helper));
+        d.go(View::Thing(parent));
+    });
+    s.run(300.0);
+    assert!(s.window.nova.desk.has_tab(View::Thing(helper)));
+    assert_eq!(s.window.nova.here(), Some(parent));
+    name(&mut s.window.nova, Named::Session(helper));
+    s.run(300.0);
+    assert_eq!(s.all("#naming").len(), 1);
+    assert_eq!(s.window.nova.here(), Some(helper));
+    assert!(s.all(".rest").is_empty());
+}
+
+#[test]
+fn rename_from_the_slim_list_when_a_settled_session_asks() {
+    use super::change::{Named, is_listed, name};
+    for helper in [false, true] {
+        let [parent, asks] = [(); 2].map(|_| nova_model::ThingId::new());
+        let mut s = with(2, |n, it| {
+            it.settled = true;
+            if n == 0 {
+                it.id = parent;
+            } else {
+                it.id = asks;
+                it.from = helper.then_some(parent);
+                it.mark = nova_model::Mark::Asks;
+            }
+        });
+        if helper {
+            s.window.nova.act(|d| d.go(View::Thing(asks)));
+        }
+        s.run(300.0);
+        assert!(is_listed(&s.window.nova, asks));
+        s.key(Key::Char('b'), Modifiers { primary: true, ..Modifiers::default() });
+        s.run(300.0);
+        assert!(s.window.nova.slim());
+        name(&mut s.window.nova, Named::Session(asks));
+        s.run(300.0);
+        assert_eq!(s.all(".left.over #naming").len(), 1, "helper {helper}");
+    }
+}
+
 /// So many sessions on another computer, the newest first, all of them read.
 fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
     use nova_model::{Down, Host, HostId, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
@@ -2074,6 +2206,22 @@ fn with(count: i64, more: impl Fn(i64, &mut nova_model::Thing)) -> Screen {
         d.hear("other", Down::Rows { rev: 1, rows, anew: true });
     });
     s
+}
+
+/// Words that wait for a session on a computer that is not there are the ones one forgets.
+#[test]
+fn what_is_unsent_stands_in_the_row_while_its_computer_is_away() {
+    let mut s = with(3, |_, _| {});
+    let id = s.window.nova.desk.things().find(|it| it.name == "Session 1").unwrap().id;
+    s.window.nova.act(|d| d.typed(id, "Is Friday right?"));
+    s.window.nova.act(|d| d.link("other"));
+    s.run(400.0);
+    assert!(!s.window.nova.desk.away_from(id).is_empty());
+    let says = |s: &Screen| s.all(".unsent").into_iter().map(|it| attr(s, it, "title")).collect::<Vec<_>>();
+    assert_eq!(says(&s), ["Words are not sent yet"]);
+    s.window.nova.act(|d| d.typed(id, ""));
+    s.run(32.0);
+    assert_eq!(says(&s), [""; 0]);
 }
 
 /// Forty that help somebody else took a tenth of a core once: with each of their steps the list, the tabs, the heads and the
@@ -2468,10 +2616,12 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
     let head = s.rect(head)[0];
     let mut seen = std::collections::BTreeMap::new();
     for row in rows {
-        for (of, ends) in [(".name", false), (".works-in .fades", false), (".end", true), (".far", true)] {
+        // Since a word says how it stands (#730) that begins the second line, and the project stands behind it.
+        const SECOND: &str = ".where-it-works > *";
+        for (of, ends) in [(".name", false), (SECOND, false), (".end", true), (".far", true)] {
             // In the group of its folder the head says the project, once for all of them.
             let its = s.window.ui.query_all_in(row, of).unwrap();
-            let within = of == ".works-in .fades" && !s.window.ui.query_all_in(row, "[id^='in-']").unwrap().is_empty();
+            let within = of == SECOND && !s.window.ui.query_all_in(row, "[id^='in-']").unwrap().is_empty();
             let Some(node) = its.first().copied() else {
                 assert!(within, "{of} of {:?}", s.window.ui.text_content(row));
                 continue;
@@ -2537,6 +2687,29 @@ fn pictures_of_a_calm_list() {
                 s.run(500.0);
                 s.shot(&format!("list-{ground}-{wide}-{}", n + 1));
             }
+        }
+    }
+}
+
+/// The card of each session that is there: each says how it stands in words of its own (#730). `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_cards_beside_the_list() {
+    let mut s = real();
+    s.window.ui.set_viewport(900.0, 900.0, 2.0);
+    for ground in ["night", "ultra"] {
+        s.window.nova.act(|d| _ = d.set("frame", ground));
+        s.run(600.0);
+        let many = s.all(".session .name").len();
+        assert!(many > 5, "{many} sessions are there");
+        for n in 0..many {
+            let name = s.all(".session .name")[n];
+            s.over(name);
+            s.until("its card", |s| !s.says("#about").is_empty());
+            s.run(400.0);
+            s.shot(&format!("card-{ground}-{n:02}"));
+            s.over_nothing();
+            s.run(600.0);
         }
     }
 }
@@ -2747,8 +2920,7 @@ fn cost_of_scrolling_under_menus() {
             .split(':')
             .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap())
     };
-    let old =
-        ":root.clear { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
+    let old = ":is(.glass, .pop) { --pop-fill: rgb(76 76 76 / 40%); --pop-filter: blur(44px) saturate(0.5) brightness(0.34); }";
     let mut data = String::from("scene,filter,round,frame,work_ms,draw_ms,total_ms,cpu_batch_s,wall_batch_s\n");
     for (scene, scroll, menu) in [("answer", ".talk-scroll", ".names"), ("list", ".list", ".pop")] {
         let mut s = if scene == "list" { with(120, |_, it| it.mark = nova_model::Mark::Asks) } else { Screen::new() };
@@ -2780,7 +2952,7 @@ fn cost_of_scrolling_under_menus() {
                 if before {
                     old
                 } else {
-                    ":root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
+                    ":is(.glass, .pop) { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); }"
                 },
             );
             s.run(400.0);
@@ -2841,3 +3013,279 @@ fn cost_of_scrolling_under_menus() {
         }
     }
 }
+
+/// The list keeps its order while the pointer is on it. In a narrow window it closes under the pointer with the press on one
+/// of its lines, and where nothing moves, as over Remote Desktop, nobody hears then that the pointer left.
+#[test]
+fn a_list_that_closed_under_the_pointer_keeps_no_order() {
+    for less in [false, true] {
+        closes_under_the_pointer(less);
+    }
+}
+
+fn closes_under_the_pointer(less: bool) {
+    let mut s = Screen::new();
+    two(&mut s);
+    let rows = |s: &Screen| s.each(".left.over .session .name");
+    s.window.ui.set_viewport(700.0, 900.0, 1.0);
+    s.window.ui.set_reduced_motion(less);
+    s.run(300.0);
+    let opens = |s: &mut Screen| {
+        s.press("#fold");
+        s.until("the list", |s| s.all(".left.over .session").len() >= 2);
+    };
+    opens(&mut s);
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let last = s.all(".left.over .session .what")[1];
+    s.press_with(last, PointerButton::Primary);
+    s.until("it closed", |s| s.all(".left.over").is_empty());
+    s.over_nothing();
+    s.press(".pane.on .field");
+    s.types("say Once more");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("it answers", |s| s.says(".answer").contains("Once more") && s.window.nova.desk.running().is_empty());
+    opens(&mut s);
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "who spoke last is the first again, less motion: {less}");
+}
+
+/// A finger is over nothing before it touches. What comes under a pointer nobody saw, and it was pressed there all the same:
+/// who touched the end of a line settled the session.
+#[test]
+fn a_finger_at_the_end_of_a_session_opens_it_and_held_there_it_gets_the_menu() {
+    let mut s = Screen::new();
+    two(&mut s);
+    let other = |s: &Screen| s.all(".session:not(.on)")[0];
+    let count = s.all(".session").len();
+    let id = attr(&s, s.part(other(&s), ".what"), "id");
+    for what in [".tick", ".pin"] {
+        let at = s.part(other(&s), what);
+        s.taps(at, 700.0);
+        s.run(300.0);
+        assert!(!s.all("[role=menu]").is_empty(), "held at {what}: its menu");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert!(s.all("[role=menu]").is_empty());
+    }
+    let tick = s.part(other(&s), ".tick");
+    s.taps(tick, 60.0);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count, "it was not settled");
+    assert_eq!(s.window.nova.here().map(|it| format!("side-{it}")), Some(id), "it is open");
+}
+
+/// Who presses a line as the pointer comes there means the line. A moment later one sees the tick, and means it.
+#[test]
+fn the_tick_of_a_session_takes_a_press_once_one_could_see_it() {
+    use stencil_ui::InputEvent;
+    let mut s = Screen::new();
+    two(&mut s);
+    let count = s.all(".session").len();
+    let row = s.all(".session:not(.on)")[0];
+    let (id, tick) = (attr(&s, s.part(row, ".what"), "id"), s.part(row, ".tick"));
+    let (x, y) = s.middle(tick);
+    let (pointer, mods, button) = (stencil_ui::Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.frame();
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    s.frame();
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count, "it was not settled");
+    assert_eq!(s.window.nova.here().map(|it| format!("side-{it}")), Some(id), "it is open");
+    // The other one, and now one waits until it is there.
+    s.over_nothing();
+    let row = s.all(".session:not(.on)")[0];
+    let tick = s.part(row, ".tick");
+    s.over(tick);
+    s.run(270.0);
+    let (x, y) = s.middle(tick);
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count - 1, "it was settled");
+}
+
+/// The list is drawn anew whenever something is new of a session. Who has seen the tick can press it at any moment of that.
+#[test]
+fn the_tick_takes_a_press_also_while_its_line_changes() {
+    let mut s = Screen::new();
+    two(&mut s);
+    let row = |s: &Screen| s.all(".session:not(.on)")[0];
+    let id = attr(&s, s.part(row(&s), ".what"), "id");
+    let thing = s.window.nova.desk.things().find(|it| format!("side-{}", it.id) == id).unwrap().id;
+    let tick = s.part(row(&s), ".tick");
+    s.over(tick);
+    s.run(300.0);
+    let (x, y) = s.middle(tick);
+    // Another name, pinned, and not any more: each makes the line anew.
+    s.window.nova.act(|d| d.rename(thing, "Plums".into()));
+    s.until("its name", |s| s.says(".left").contains("Plums"));
+    for _ in 0..3 {
+        s.frame();
+    }
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), 1, "it was settled: {}", s.says(".left"));
+}
+
+/// Over Remote Desktop the pointer goes elsewhere and nothing says so. The list stood as it was for as long as nobody came
+/// back, and who had spoken last stood at the bottom.
+#[test]
+fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
+    use stencil_ui::InputEvent;
+    let mut s = Screen::new();
+    two(&mut s);
+    let rows = |s: &Screen| s.each(".session .name");
+    let id = |s: &Screen, at: usize| {
+        let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
+        s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
+    };
+    let (second, first) = (id(&s, 0), id(&s, 1));
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let (x, y) = s.middle(s.all(".session")[1]);
+    let moves = |s: &mut Screen, x: f32| {
+        s.does(InputEvent::PointerMove { x, y, pointer: stencil_ui::Pointer::default(), mods: Modifiers::default() });
+        s.frame();
+    };
+    moves(&mut s, x);
+    s.window.nova.act(|d| d.say(first, "say Once more"));
+    for n in 0..400 {
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(s.window.nova.desk.running().is_empty(), "it answered");
+    assert_eq!(rows(&s), ["Say The second", "Say The first"], "nothing moves away from a pointer that moves");
+    s.run(1_800.0);
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    s.run(400.0);
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "it lies there and means nothing");
+    // It stands still again for one that moves on it, though what was read stands below and the other one spoke later.
+    moves(&mut s, x);
+    s.window.nova.act(|d| d.say(second, "say Once more"));
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    for n in 0..400 {
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(rows(&s), ["Say The first", "Say The second"]);
+    s.over_nothing();
+    s.frame();
+    assert_eq!(rows(&s), ["Say The second", "Say The first"], "it left");
+}
+
+/// The second press at once came to the next line, which had moved there: it opened that session, and because it was the
+/// second one, it began to give it another name.
+#[test]
+fn a_second_press_on_the_tick_does_nothing_else_to_the_line_that_came_there() {
+    use stencil_ui::InputEvent;
+    for wait in [0.0, 60.0, 160.0] {
+        let mut s = Screen::new();
+        two(&mut s);
+        third_in_shop(&mut s);
+        let here = s.window.nova.here();
+        let row = s.all(".session:not(.on)")[0];
+        let tick = s.part(row, ".tick");
+        s.over(tick);
+        s.run(300.0);
+        let ((x, y), button) = (s.middle(tick), PointerButton::Primary);
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        for clicks in 1..=2 {
+            s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+            s.frame();
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+            s.run(wait);
+        }
+        s.run(600.0);
+        // The tick of the next line counts too, once that is there.
+        let left = s.all(".session").len();
+        assert!((1..=2).contains(&left), "{left} of three are left, {wait} ms between: {}", s.says(".left"));
+        assert_eq!(s.window.nova.here(), here, "and nobody went anywhere, {wait} ms between");
+        assert!(s.all(".session input").is_empty(), "and no name is written, {wait} ms between");
+    }
+}
+
+/// As with the crosses of tabs: the next tick comes under a pointer that stands still, and is meant as well.
+#[test]
+fn three_are_settled_with_three_presses_in_one_place() {
+    use stencil_ui::InputEvent;
+    let mut s = Screen::new();
+    two(&mut s);
+    third_in_shop(&mut s);
+    let tick = s.part(s.all(".session")[0], ".tick");
+    s.over(tick);
+    s.run(300.0);
+    let ((x, y), button) = (s.middle(tick), PointerButton::Primary);
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    for clicks in 1..=3 {
+        s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.frame();
+        s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(200.0);
+        assert_eq!(s.all(".session").len(), 3 - clicks as usize, "{}", s.says(".left"));
+    }
+}
+
+/// The hand that lets go over the list is still a pointer on it, and one that held nothing keeps nothing in its place.
+#[test]
+fn the_list_stands_still_for_the_pointer_after_a_hand_and_for_no_empty_hand() {
+    use stencil_ui::{EventKind, InputEvent, Pointer};
+    let mut s = Screen::new();
+    two(&mut s);
+    s.run(400.0);
+    let rows = |s: &Screen| s.each(".session .name");
+    let id = |s: &Screen, at: usize| {
+        let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
+        s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
+    };
+    let (second, first) = (id(&s, 0), id(&s, 1));
+    let was = ["Say The second", "Say The first"];
+    assert_eq!(rows(&s), was);
+    // Something in the middle of the window that can be taken, or looks so.
+    let body = s.window.ui.body();
+    let it = s.window.ui.create(stencil_ui::Tag::Div);
+    s.window.ui.set_style(it, "position: fixed; z-index: 9; left: 700px; top: 300px; width: 200px; height: 80px");
+    s.window.ui.append(body, it);
+    s.window.ui.on(it, EventKind::PointerDown, move |doc, ev| {
+        crate::moving::taken(doc, ev, move |n| n.see::<Has>().0.and_then(|it| crate::gives::held(n, it)));
+    });
+    s.run(48.0);
+    let from = (800.0, 340.0);
+    let answers = |s: &mut Screen, thing| {
+        let when = |s: &Screen| s.window.nova.desk.thing(thing).unwrap().touched;
+        let was = when(s);
+        s.window.nova.act(|d| d.say(thing, "say Once more"));
+        s.until("it answers", |s| when(s) > was && matches!(s.window.nova.desk.entry(thing).unwrap().sign, Sign::New));
+        s.run(48.0);
+    };
+
+    s.window.nova.my::<Has>().0 = Some(second);
+    let row = s.all(".session")[1];
+    let to = s.middle(row);
+    s.carries(from, to);
+    answers(&mut s, first);
+    assert_eq!(rows(&s), was, "nothing changes its place under the hand");
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
+    for n in 0..20 {
+        s.does(InputEvent::PointerMove { x: to.0 + (n % 2) as f32, y: to.1, pointer, mods });
+        s.frame();
+        assert_eq!(rows(&s), was, "nor under the pointer that is still there, {n}");
+    }
+    assert_eq!(s.window.nova.desk.paper(first).files.len(), 1, "it was given");
+    s.over_nothing();
+    s.frame();
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "the pointer left");
+
+    // Both are read and nothing lies in a box, so only who spoke last counts.
+    s.window.nova.act(|d| d.attach(first, vec![]));
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    s.run(48.0);
+    s.window.nova.my::<Has>().0 = None;
+    s.pulls(from, (900.0, 500.0));
+    s.over_nothing();
+    answers(&mut s, second);
+    assert_eq!(rows(&s), was, "nothing was in that hand");
+}
+
+/// What a pull takes from that place.
+#[derive(Default)]
+struct Has(Option<nova_model::ThingId>);

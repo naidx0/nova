@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use nova_desk::{LineNote, View};
+use nova_desk::{LineNote, View, Weight, written};
 use nova_model::changes::{
     AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Is, Kept, Line, Look, Part, Span, What,
 };
@@ -28,7 +28,7 @@ use nova_model::{
 };
 use stencil_ui::ScrollBlock;
 
-use crate::lately::RESTS;
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use pull::Pulled;
 use rows::{Folds, Row, Rows, picked, rows};
@@ -127,6 +127,8 @@ struct Pane {
     pull: Pulled,
     /// Since when nobody looks at it, until it let go of what nobody comes back to.
     left: Option<f64>,
+    /// Lines in sight are not here, and why.
+    lacks: Option<String>,
 }
 
 /// Which of the words is being written, and what they were before.
@@ -148,6 +150,17 @@ impl Pane {
     fn line(&self, file: u32, part: u32, n: u32) -> Option<&Rc<Line>> {
         let (_, part) = self.part(file, part)?;
         self.lines.get(&part.id)?.get(n as usize)?.as_ref()
+    }
+
+    /// Some of those in sight are not here.
+    fn lacks_lines(&self) -> bool {
+        let seen = self.seen.borrow();
+        self.rows.all.iter().take(seen.end).skip(seen.start).any(|row| match *row {
+            Row::Line(f, p, n) => self.line(f, p, n).is_none(),
+            Row::Pair(f, p, a, b) => [a, b].into_iter().flatten().any(|n| self.line(f, p, n).is_none()),
+            Row::More => true,
+            _ => false,
+        })
     }
 
     /// The file and the place of a part, by its id.
@@ -324,6 +337,16 @@ fn row_of(pane: &Pane, id: &str) -> Option<usize> {
     pane.rows.heads.get(at).copied()
 }
 
+/// The lines of changes that somebody looked at, and the lists of files they belong to.
+pub fn weighs(nova: &Nova) -> Weight {
+    let panes = || nova.see::<Changes>().panes.values();
+    let lines = || panes().flat_map(|it| it.lines.values().flatten().flatten());
+    let looks = panes().filter_map(|it| it.look.as_deref()).map(written).sum::<usize>();
+    let rows: usize = panes().map(|it| it.rows.all.capacity() * size_of::<rows::Row>()).sum();
+    let bytes = looks + rows + lines().map(|it| size_of::<Line>() + it.text.capacity()).sum::<usize>();
+    Weight { what: "lines of changes", many: lines().count(), bytes }
+}
+
 pub fn page_id(thing: ThingId) -> String {
     format!("changes-{thing}")
 }
@@ -470,11 +493,24 @@ pub fn turn(nova: &mut Nova) {
         }
     }
     let now = nova.clock;
-    for pane in nova.quiet::<Changes>().panes.values_mut().filter(|it| it.left.is_some_and(|at| now > at + RESTS)) {
-        pane.left = None;
-        pane.rests();
+    let long = |it: &(&ThingId, &Pane)| it.1.left.is_some_and(|at| now > at + STAYS);
+    // Nobody could bring its lines again while its computer is away.
+    let rest = nova.see::<Changes>().panes.iter().filter(long).map(|it| *it.0);
+    for thing in rest.filter(|it| nova.desk.comes_when(*it).is_none()).collect::<Vec<_>>() {
+        if let Some(pane) = nova.quiet::<Changes>().panes.get_mut(&thing) {
+            pane.left = None;
+            pane.rests();
+        }
     }
     for thing in &shown {
+        let away = nova.desk.comes_when(*thing);
+        let Some(pane) = nova.see::<Changes>().panes.get(thing) else { continue };
+        let lacks = away.filter(|_| pane.lacks_lines()).map(|why| format!("More lines {why}"));
+        if pane.lacks != lacks
+            && let Some(pane) = nova.my::<Changes>().panes.get_mut(thing)
+        {
+            pane.lacks = lacks;
+        }
         let told = nova.desk.notes(*thing);
         if nova.see::<Changes>().panes.get(thing).is_some_and(|p| p.told_words != told) {
             let told = told.to_vec();

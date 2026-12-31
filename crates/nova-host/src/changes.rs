@@ -1,7 +1,7 @@
 //! What changed in the folder of a thread. Remembers how it lay before each turn, notes what the agent says it changed,
 //! and answers a window. Git does the work, on threads where nobody waits for it.
 
-use crate::{Host, acts, failed, place, say_ahead, say_done, tools, words};
+use crate::{Host, acts, copies, failed, place, say_ahead, say_done, tools, words};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools};
 use nova_link::Line;
@@ -251,6 +251,10 @@ impl Host {
             // Only the names are compared: nobody asks a disk while the engine is held.
             let there = self.stands_in_write(w, thing)?.map(|it| tools::key(&it.0));
             for other in w.busy()? {
+                // Its next message waits for its plan, and nothing runs. When that begins it waits for this switch.
+                if copies::only_waits(w, other)? && !w.left(other)? {
+                    continue;
+                }
                 let same = other == thing
                     || there.is_some() && self.stands_in_write(w, other)?.map(|it| tools::key(&it.0)) == there;
                 if same {
@@ -357,7 +361,9 @@ impl Host {
                     sleep(rest).await;
                     // Before the look, so that whoever is through with one from now on sees to it themselves.
                     host.changes.read.swap(false, SeqCst);
-                    if !host.changes.shelf.rests(rest) || host.changes.read.swap(true, SeqCst) {
+                    let more = host.changes.shelf.rests(rest);
+                    host.core().works.over.notify_one();
+                    if !more || host.changes.read.swap(true, SeqCst) {
                         return;
                     }
                 }

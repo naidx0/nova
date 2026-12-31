@@ -25,7 +25,7 @@ const GONE: &str = "Its copy is not there any more.";
 pub const CLASH: &str = "Others changed the same lines, so nothing of yours is in the project yet.";
 
 /// Whether this row wants something of the disk: its helper came to rest just now, or its copy has to go.
-fn is_due(thing: &Thing, copy: &Copied) -> bool {
+pub fn is_due(thing: &Thing, copy: &Copied) -> bool {
     match copy.is {
         Copying::ToCome => false,
         Copying::There => !thing.busy() && copy.counted != rests(thing),
@@ -45,10 +45,15 @@ pub fn stirs(news: &News) -> bool {
     })
 }
 
+/// Nothing runs there: its next message waits for its plan, which can take days.
+pub fn only_waits(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.thing(thing)?.is_some_and(|it| it.waits_for_plan()) && w.turn(thing)?.is_none())
+}
+
 /// It is to go into the project, and `who` wants that, or away. What is there already comes out again.
 pub fn wants(w: &mut Write, thing: ThingId, who: Option<Who>) -> Result<()> {
     let Some(mut it) = w.thing(thing)? else { return refuse(NoCode::Missing, GONE) };
-    if it.busy() {
+    if it.busy() && !only_waits(w, thing)? {
         return refuse(NoCode::Late, "It is still at work. Wait until it is done, or stop it first.");
     }
     if who.is_some() && (it.background.is_some() || it.waits()) {
@@ -219,7 +224,8 @@ impl Host {
             w.put_thing(now)?;
             if !settles {
                 // Its program stands in a folder that goes.
-                return Ok(((), if there || busy { vec![] } else { vec![(thing, Order::Leave)] }));
+                let stays = there || busy && !only_waits(w, thing)?;
+                return Ok(((), if stays { vec![] } else { vec![(thing, Order::Leave)] }));
             }
             let text = format!(
                 "{CLASH} Your copy now has the project as it is with your changes in it. In these files both versions \

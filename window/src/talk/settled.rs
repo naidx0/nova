@@ -10,7 +10,9 @@ use crate::press::press;
 use crate::start::Icon;
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let line = nova.desk.settled_by(thing).map(|(whose, name)| (whose, words::put_away(name)));
+    // Of one whose work went on elsewhere another line says more.
+    let over = nova.desk.thing(thing).is_some_and(|it| it.relay.to.is_some());
+    let line = nova.desk.settled_by(thing).filter(|_| !over).map(|(whose, name)| (whose, words::put_away(name)));
     let again = nova.desk.can_start_again(thing);
     ui!(retain doc, at =>
         <div class="lacks-place">

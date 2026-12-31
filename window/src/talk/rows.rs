@@ -5,18 +5,20 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
+use nova_desk::{Close, End, File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
 use nova_model::{
-    Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
+    Along, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
     plugs,
     tools::{Lead, Place, ROUTINE},
 };
 use nova_windows::Right;
+use stencil_highlight::Token;
 use stencil_markdown::{Options, Schemes};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView};
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
+use super::there::{self, Leads};
 use super::{activity, given, opened, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
@@ -46,6 +48,8 @@ impl Around {
 /// What a drawn row shows, so that one that looks the same is not drawn again.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
+    /// The runs of a helper that began here.
+    runs: u64,
     /// Which tools that a message names lead somewhere.
     leads: u64,
     id: RowId,
@@ -79,8 +83,8 @@ struct Shown {
     works: bool,
     /// The talk begins with it, and nothing of it is still on its computer.
     first: bool,
-    /// One sentence that says what it sets out to do, with its work under it: once the turn is over it is the name of that.
-    sets_out: bool,
+    /// A step of the chapter whose head stands over it.
+    headed: bool,
     /// The person says something under words of the agent.
     turns: bool,
     /// Nova goes on in the bubble of the row above, and in that below.
@@ -470,6 +474,42 @@ fn diagram_name(source: &str) -> String {
     nova_model::clip(&name, 320)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For `tests/scrolls.rs`: each piece of code is one of its own, as it was until 0.0.10.
+    pub static AS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Code in an answer is read, not worked on: light and grey tell the words of a language and what is remarked from the rest,
+/// and colour stays what says something. All else looks as the line it stands in, so it is no piece of its own there: those
+/// were most of what an answer took to come, to be laid out and to go.
+pub fn alike(doc: &Document, line: NodeId) -> &'static [Token] {
+    use Token::*;
+    #[cfg(test)]
+    if AS_BEFORE.get() {
+        return &[];
+    }
+    if doc.closest(line, "pre").is_none_or(|pre| !doc.matches(pre, ".answer .md pre")) {
+        return &[];
+    }
+    &[
+        DocComment,
+        Function,
+        Macro,
+        Variable,
+        Property,
+        String,
+        Escape,
+        Number,
+        Constant,
+        Type,
+        Heading,
+        Link,
+        Operator,
+        Punctuation,
+    ]
+}
+
 /// Code whose lines would be cut is as wide as the longest of them. Only what is new is read: a block that is whole keeps what
 /// it was given, and long code that still comes stands in parts, which have one edge at the right.
 fn code_wide(doc: &mut Document, view: &MarkdownHandle, all: Vec<NodeId>) {
@@ -647,7 +687,8 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     };
     // In Nova's own talk that line is in this one. Elsewhere it stands over the answer.
     let below = told.as_ref().filter(|_| around.messenger).and_then(|_| folded(i + 1));
-    let worked = below.as_ref().map(|it| it.open).or(told.as_ref().filter(|it| it.folded).map(|_| false));
+    // Elsewhere "Done in 18 s" does, or the row that says how it ended. Of a plain answer nobody else does.
+    let worked = below.as_ref().map(|it| it.open).or(told.as_ref().filter(|it| it.says_took).map(|_| false));
     let in_line = around.messenger
         && kind(&row.is) == "row-fold"
         && i.checked_sub(1).is_some_and(|i| nova.desk.told(thing, i).is_some());
@@ -657,11 +698,20 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let blocks = words.contains("```") || words.contains("~~~");
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
+    let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
+    let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
-        id: row.id,
-        heard: heard.map(|it| {
+        runs: if runs.is_empty() {
+            0
+        } else {
             let mut hash = DefaultHasher::new();
-            it.hash(&mut hash);
+            runs.iter().for_each(|it| (&it.brief, &it.says, &it.folder).hash(&mut hash));
+            hash.finish() | 1
+        },
+        id: row.id,
+        heard: cards.as_ref().map(|cards| {
+            let mut hash = DefaultHasher::new();
+            (heard, cards).hash(&mut hash);
             hash.finish()
         }),
         version: row.version,
@@ -695,17 +745,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
         first: i == 0 && !nova.desk.around(thing).older,
-        sets_out: matches!(&row.is, Is::Words { text, .. }
-            if row.inside == 0 && told.is_none() && !around.messenger
-                // Whom it asked stands alone once that is done, and its words stay as they are.
-                // What others wrote meanwhile stands between the two.
-                && (i + 1..)
-                    .map_while(|i| nova.desk.row(thing, i))
-                    .find(|it| !matches!(it.is, Is::Passed { .. }))
-                    .is_some_and(|it| {
-                        (it.inside > 0 || matches!(&it.is, Is::Work(it) if it.tool == Some(&Tool::Agent))) && !it.over
-                    })
-                && nova_model::step_name(text).is_some_and(|it| it.rest.is_empty())),
+        headed: row.headed,
         turns: kind(&row.is) == "row-mine"
             && i.checked_sub(1).and_then(|i| nova.desk.row(thing, i)).is_some_and(|it| kind(&it.is) != "row-mine"),
         joins: [
@@ -753,7 +793,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "inside-2", shown.inside == 2);
     doc.toggle_class(node, "inside-3", shown.inside > 2);
     doc.toggle_class(node, "row-turns", shown.turns);
-    doc.toggle_class(node, "sets-out", shown.sets_out);
+    doc.toggle_class(node, "told-under", shown.headed);
     doc.toggle_class(node, "in-line", in_line);
     doc.toggle_class(node, "joins-above", shown.joins[0]);
     doc.toggle_class(node, "joins-below", shown.joins[1]);
@@ -762,9 +802,11 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-whole", whole);
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
-    if asks {
+    swap::begins(doc, node, &runs);
+    if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
+        shown::card::stands(doc, node, (thing, shown.id), cards);
     }
     if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
@@ -785,10 +827,9 @@ fn heard(nova: &Nova, thing: ThingId, i: usize) -> Option<&str> {
     })
 }
 
-/// Which row this is, and whether it is the line of work that stands together, or has the room of that line in it.
+/// Which row this is, and whether it is the line of work that stands together.
 pub fn line_of(doc: &Document, node: NodeId) -> Option<(RowId, bool)> {
-    let work =
-        |kind| matches!(kind, "row-rest" | "row-quiet") || kind == "row-live" && doc.has_class(node, "live-alone");
+    let work = |kind| matches!(kind, "row-rest" | "row-quiet");
     doc.state::<Shown>(node).map(|it| (it.id, work(it.kind)))
 }
 
@@ -797,9 +838,9 @@ pub fn is_thought(doc: &Document, node: NodeId) -> bool {
     doc.state::<Shown>(node).is_some_and(|it| it.thought)
 }
 
-/// What an open step says of its lines that are not here, when they do not come by themselves in a moment.
-pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId, it: &Line) -> Option<String> {
-    let lacks = nova.desk.lacks_lines(thing, id).filter(|_| it.open)?;
+/// What is said of the lines of a step that are not here, when they do not come by themselves in a moment.
+pub(super) fn lacks(nova: &Nova, thing: ThingId, id: RowId) -> Option<String> {
+    let lacks = nova.desk.lacks_lines(thing, id)?;
     (!lacks.1).then_some(lacks.0)
 }
 
@@ -817,7 +858,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
                 let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
                 format!("{line}\n{lacks}{}", it.out.trim_end())
             } else {
-                [&[&*line], &*it.last].concat().join("\n")
+                std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n")
             }
         }
         Is::Passed { all, open } => {
@@ -838,16 +879,27 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let job = nova.desk.job(thing, row.id, *open);
             some(&[&job.name, &job.says()])
         }
-        Is::Fold { took, .. } => words::worked(*took),
+        Is::Fold { took, about, .. } => {
+            if about.is_empty() {
+                words::worked(*took)
+            } else {
+                (*about).into()
+            }
+        }
         Is::Rest { about, .. } => (*about).into(),
-        Is::Live { lines, .. } => lines.iter().map(|it| some(&[&it.who, &it.says])).collect::<Vec<_>>().join("\n"),
-        Is::Chapter { name, figure, changes, .. } => {
+        Is::Live { it, .. } => {
+            let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
+            some(&[&it.who, it.words(), &changes, &it.came, &it.wrong])
+        }
+        Is::Head { says: name, figure, changes, .. } | Is::Chapter { name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
-        Is::Thinks { text, .. } => (*text).into(),
+        Is::Thinks { text, .. } => text.to_string(),
         Is::Service { name, says, figure, .. } => some(&[name, says, figure]),
         Is::Change { path, out, changes, .. } => {
-            format!("{} {}\n{out}", plugs::called(path), words::lines(changes.added, changes.removed))
+            // Nobody takes the end of it for the whole.
+            let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
+            format!("{} {}\n{lacks}{out}", plugs::called(path), words::lines(changes.added, changes.removed))
         }
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
@@ -872,6 +924,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
         Is::Ask(it) => some(&[it.text, it.wants.as_ref().map_or("", |it| &it.thing), it.says()]),
         Is::Shared(_) => String::new(),
         Is::End(words) => words.clone(),
+        Is::Over(end, why) => some(&[&end.says, &end.tests, why]),
         Is::Speaks(who) => nova.desk.speaker(thing, who).name,
     }
 }
@@ -892,6 +945,7 @@ pub fn says_all(nova: &Nova, thing: ThingId) -> String {
                     | Is::Passed { .. }
                     | Is::Job { .. }
                     | Is::Chapter { .. }
+                    | Is::Live { .. }
                     | Is::Service { .. }
                     | Is::Quiet { .. }
             ),
@@ -920,6 +974,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Rest { .. } => "row-rest",
         Is::Live { .. } => "row-live",
         Is::Chapter { .. } => "row-chapter",
+        Is::Head { .. } => "row-heads",
         Is::Thinks { .. } => "row-thinks",
         Is::Service { .. } => "row-service",
         Is::Change { .. } => "row-change",
@@ -931,7 +986,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Ask(it) if it.open => "row-asks",
         Is::Ask(_) => "row-asked",
         Is::Shared(_) => "row-shared",
-        Is::End(_) => "row-ended",
+        Is::End(_) | Is::Over(..) => "row-ended",
         Is::Speaks(_) => "row-speaks",
     }
 }
@@ -979,7 +1034,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Work(it) if shown.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => {
             _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
         }
-        Is::Thinks { text, open } => _ = opened::thinks(doc, node, nova, (thing, id), text, open),
+        Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
         Is::Service { key, name, says, figure, open, .. } => {
             _ = opened::service(doc, node, (thing, id), key, [name, says, figure], open)
         }
@@ -1018,11 +1073,16 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Chapter { name, wrong, services, figure, changes, open } => {
             _ = opened::chapter(doc, node, (thing, id), ([name, figure], services), changes, wrong, open)
         }
-        Is::Fold { took, about, open } => _ = fold(doc, node, thing, id, &words::worked(took), about, open),
+        Is::Fold { took, about, open } => {
+            // How long it took stands under its last words. In Nova's own talk this line is there.
+            let took = words::worked(took);
+            _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
+        }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
-        Is::Live { lines, alone } => {
-            doc.toggle_class(node, "live-alone", alone);
-            opened::live(doc, node, lines);
+        Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
+        Is::Head { says, works, wrong, figure, changes, open } => {
+            let says = nova.desk.by_name(thing, &words::citations(says, false)).into_owned();
+            _ = opened::head(doc, node, nova, (thing, id), &says, [works, wrong, open], (figure, changes))
         }
         Is::Made(it) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
@@ -1042,9 +1102,34 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Ask(it) => _ = answered(doc, node, &it),
         Is::Shared(it) => _ = rooms::card(doc, node, thing, it),
         Is::End(words) => _ = ended(doc, node, &words),
-        Is::Speaks(who) => _ = swap::line(doc, node, nova, thing, who),
+        Is::Over(end, why) => _ = over(doc, node, &end, &why),
+        Is::Speaks(who) => _ = swap::line(doc, node, nova, (thing, id.item), who),
     }
     sees::read_stands(doc, node, nova, thing, read);
+}
+
+/// How a turn ended: a sign of its own for each way, and what the last run of its tests said.
+fn outcome(doc: &mut Document, at: NodeId, it: &Close) -> NodeId {
+    let (sign, class) = match it.is {
+        End::Done => (Icon::Done, "end-done"),
+        End::Wrong => (Icon::Wrong, "end-wrong"),
+        End::Failed => (Icon::Wrong, "end-failed"),
+        End::Stopped => (Icon::Stopped, "end-stopped"),
+        End::Limit => (Icon::Limit, "end-limit"),
+    };
+    ui!(retain doc, at =>
+        <span class={format!("told-end {class}")}><i:{sign}/><span class="fades">{&it.says}</span></span>
+    )
+}
+
+/// It did not come to its end by itself: that stands where "Done" does, and why under it.
+fn over(doc: &mut Document, node: NodeId, it: &Close, why: &str) -> NodeId {
+    ui!(retain doc, node =>
+        <div class="ended-by">
+            <div class="ended-how digits">{|doc: &mut Document, at| outcome(doc, at, it)}if !it.tests.is_empty() { <span class="told-tests">{&it.tests}</span> }</div>
+            if !why.is_empty() { <div>{|doc: &mut Document, at| ended(doc, at, why)}</div> }
+        </div>
+    )
 }
 
 /// Of a folder its name. Where it lay stands under the pointer.
@@ -1068,6 +1153,10 @@ fn with(
             {|doc: &mut Document, at| row(doc, at)}
             if let Some((it, below)) = told {
                 <div class="told digits">
+                    if let Some(end) = it.end.as_ref().filter(|_| below.is_none()) {
+                        <div class="ended-how">{|doc: &mut Document, at| outcome(doc, at, end)}</div>
+                        if !end.tests.is_empty() { <span class="told-tests">{&end.tests}</span> }
+                    }
                     <button class="icon small told-copy" title="Copy the answer" aria-label="Copy the answer" on:click={move |doc: &mut Document, ev: &mut Event| copies(doc, ev.current, thing, id)}>
                         <i:{Icon::Copy14}/><i:{Icon::Check12}/>
                     </button>
@@ -1249,7 +1338,7 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     }
     words.2.retain(|it| doc.now - it.1 < FADES);
     // Many at once are what was there before, or what comes late.
-    if live && drawing.is_none() && (1..200).contains(&new) && !doc.reduced_motion {
+    if live && drawing.is_none() && (1..200).contains(&new) && !crate::pace::at_once(doc) {
         words.2.push((new, doc.now));
         crate::pace::words(doc);
         fades(doc, at, &mut words.2.clone());
@@ -1366,7 +1455,7 @@ fn grows(doc: &mut Document, at: NodeId) {
             doc.state_mut::<Draws>(at).filter(|it| it.next.is_none()).and_then(|it| it.rest.take())
             && let Some(node) = doc.parent(at)
         {
-            write(doc, node, &text, Some(&waits), doc.closest(node, ".thinks-words").is_none());
+            write(doc, node, &text, Some(&waits), doc.closest(node, ".thought").is_none());
         }
     });
 }
@@ -1400,6 +1489,7 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
         Who::Caller(by) => Some((nova_desk::door::program(&by.name), None)),
         Who::Agent(id) => Some((nova.desk.thing(*id).map_or("another agent".into(), |t| t.name.clone()), Some(*id))),
     };
+    let back = nova_model::parts::Back::read(words);
     // What another agent sends can be a whole report, and what a person pastes a whole page. They come with their beginning.
     let agent = matches!(it.by, Who::Agent(_));
     let long = if agent { words.lines().count() > LINES || words.len() > LETTERS } else { is_long(words) };
@@ -1432,7 +1522,8 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
                         }
                     </div>
                 }
-                if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), shows, &named[..seen])}
+                if let Some(back) = &back { {|doc: &mut Document, at| shown::card::bubble(doc, at, back)} }
+                else if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), shows, &named[..seen])}
                     if shows.len() < words.len() { {|doc: &mut Document, at| copied_too(doc, at, &words[shows.len()..])} }</p> }
                 if !others.is_empty() {
                     <div class="files">
@@ -1463,8 +1554,9 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
 
 /// Whether a message has arrived, and what one can do while it has not.
 fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Message) -> NodeId {
-    // Their own words come back into the box, and one goes on writing there.
+    // Their own words come back into the box, and one goes on writing there. What was given to a card comes back into that.
     let own = !matches!(it.by, Who::Agent(_));
+    let (text, files) = if it.back { (it.text.to_owned(), it.files.to_vec()) } else { Default::default() };
     ui!(retain doc, at =>
         <div class="arrives">
             if it.note.as_deref() == Some(words::STEERED) {
@@ -1474,7 +1566,7 @@ fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Me
             }
             if it.again { <button class="act bare" on:click={press(move |n| n.act(|d| d.send_again(thing, item)))}>{words::SEND_AGAIN}</button> }
             if it.now { <button class="act bare" title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{words::SEND_NOW}</button> }
-            if it.back { <button class="act bare" on:click={press(move |n| if own { n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
+            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::card::comes_back(n, thing, item, (&text, &files), false); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
         </div>
     )
 }
@@ -1564,7 +1656,7 @@ pub fn unfold(doc: &mut Document, ev: &mut Event, thing: ThingId, id: RowId) {
 /// All that a turn did before its last words. Under the pointer it says what that was.
 fn fold(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, says: &str, about: &str, open: bool) -> NodeId {
     ui!(retain doc, node =>
-        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={format!("{says}. {about}")}
+        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={if says == about { about.to_owned() } else { format!("{says}. {about}") }}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
             {says}<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
         </button>
@@ -1665,8 +1757,23 @@ fn of_address(what: &str) -> Icon {
     }
 }
 
+/// To where a step leads while its turn goes on, as its row does once that is over.
+pub fn leads(doc: &mut Document, thing: ThingId, to: nova_desk::WayTo) {
+    use nova_desk::WayTo;
+    open(doc, move |n| {
+        let to = match to {
+            WayTo::To(to, Some(shapes)) => Leads::Drawn(to, shapes),
+            WayTo::To(to, None) => Leads::To(to, false),
+            WayTo::Signs(to) => Leads::To(to, true),
+            WayTo::Words(words) => Leads::Lead(n.desk.is_on(thing), words),
+            WayTo::Lent(lent) => Leads::Lent(lent),
+        };
+        there::follow(n, thing, to);
+    });
+}
+
 /// To what it opened, also when that was put away since.
-fn goes(desk: &mut nova_desk::Desk, to: View) {
+pub(super) fn goes(desk: &mut nova_desk::Desk, to: View) {
     if let Some(thing) = to.thing().and_then(|it| desk.thing(it)).filter(|it| it.settled && !it.is_thread()) {
         let id = thing.id;
         desk.settle(id, false);
@@ -1695,8 +1802,6 @@ fn work(
     story: bool,
 ) -> NodeId {
     let (to, helps) = (it.to, it.tool == Some(&Tool::Agent));
-    let drawn = it.drew.map(|it| it.shapes.clone());
-    let leads = it.leads.map(|words| (nova.desk.is_on(thing), words.to_owned()));
     if helps {
         return helped(doc, node, nova, thing, id, it);
     }
@@ -1708,15 +1813,12 @@ fn work(
     // What a long command is for has its verb in it.
     let verb = !it.verb.is_empty();
     let file = matches!(it.tool, Some(Tool::Read | Tool::Write)).then_some(it.whole);
+    let wrote = file.filter(|_| it.tool == Some(&Tool::Write)).map(str::to_owned);
     let bare = it.is_bare();
-    // A picture that was read is looked at. All else that is known of that step is its name.
-    let shot = it
-        .reads
-        .last()
-        .filter(|it| !it.path.is_empty() && sees::is_there(nova, thing, it))
-        .map(|it| it.kept.to_owned());
-    let is_shot = shot.is_some();
-    let opens = to.is_none() && leads.is_none() && !is_shot && !bare;
+    let leads = there::of(nova, thing, it);
+    let is_shot = matches!(leads, Some(Leads::Shot(_)));
+    let led = leads.is_some();
+    let opens = !led && !bare;
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
     let told = it.did.is_some() && (it.wrong.is_some() || it.result == words::MISSING);
@@ -1732,19 +1834,10 @@ fn work(
     let at = ui!(retain doc, node =>
         <div class="work">
             <div class="work-head">
-                <button class="work-line" disabled={bare && !is_shot} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
-                    on:click={move |doc: &mut Document, ev: &mut Event| match to {
-                        None if let Some((on, words)) = leads.clone() => open(doc, move |n| crate::control::leads(n, on, &words)),
-                        None if let Some(kept) = shot.clone() => open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
+                <button class="work-line" disabled={bare && !led} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
+                    on:click={move |doc: &mut Document, ev: &mut Event| match leads.clone() {
+                        Some(to) => open(doc, move |n| there::follow(n, thing, to)),
                         None => unfold(doc, ev, thing, id),
-                        // Beside the talk, with what it drew lit.
-                        Some(to) if let Some(shapes) = drawn.clone() => open(doc, move |n| {
-                            if let View::Thing(it) = to {
-                                crate::plugs::lights(n, it, shapes);
-                            }
-                            n.act_then_type(|d| d.view_beside(thing, to));
-                        }),
-                        Some(to) => open(doc, move |n| n.act_then_type(|d| goes(d, to))),
                     }}>
                     if site.is_some() { <i ref={&mut own} class="link-pic"/> } else if let Some(picture) = picture { <i:{picture}/> }
                     if verb { <span class="verb">{it.verb}</span> }
@@ -1768,12 +1861,13 @@ fn work(
                     }
                 </div>
             } else if !it.last.is_empty() {
-                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
+                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
-                    if let Some(about) = about { <pre class="gave-of">{about}</pre> }
-                    if let Some(lacks) = lacks(nova, thing, id, it) { <p class="gave-none">{lacks}</p> }
+                    if let Some(path) = wrote.clone() { {|doc: &mut Document, at| there::file(doc, at, thing, path)} }
+                    else if let Some(about) = about { <pre class="gave-of">{about}</pre> }
+                    if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p class="gave-none">{lacks}</p> }
                     if changed {
                         <div class="gave-out scrolls">
                             for (i, line) in came.lines().enumerate(), key = i { <pre class={part(line)}>{line}</pre> }
@@ -1986,11 +2080,6 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         });
     }
     let now = now(nova, thing);
-    let thinks = nova.desk.thinks(thing).filter(|it| {
-        // Where one stands already the next one takes its place at once.
-        let stands = doc.query_all_in(at, ".thinks-row:not(.bye)").is_ok_and(|it| !it.is_empty());
-        thinks::opens(doc, at, thing, it) || it.open || stands
-    });
     // It stands in the Inbox, and here too: who reads what went wrong wants to go on from there.
     let helps = nova.desk.needs().iter().copied().find(|it| {
         let Need::Decision(id) = it else { return false };
@@ -2005,7 +2094,6 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     ui!(retain doc, at =>
         <div>
         {|doc: &mut Document, at| reach::first(doc, at, nova, thing)}
-        if let Some(it) = thinks { {|doc: &mut Document, at| thinks::draw(doc, at, nova, thing, &it)} }
         if nova.desk.nova() == Some(thing) { {|doc: &mut Document, at| activity::draw(doc, at, now.clone())} }
         if left.is_some_and(|left| left <= 0) {
             <div class="talk-row"><p class="slow" role="status">
@@ -2013,7 +2101,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 <button class="act bare" on:click={press(move |n| n.act(|d| d.end_now(thing)))}>{words::END_NOW}</button>
             </p></div>
         }
-        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}<span>{words::SHOWS_LATER}</span></p></div> }
+        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{words::shows_when(&it.nick)}</p></div> }
         else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
         if !ways.is_empty() { <div class="talk-row goes-on">
             if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{
@@ -2028,6 +2116,9 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 control::accounts::open(n, at, agent.clone(), crate::float::Under::Below(format!("other-account-{thing}")), Some(thing));
             })}>{control::accounts::SWITCH}</button> }
         </div> }
+        if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
+            {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}
+        }
         </div>
     );
 }

@@ -2,7 +2,8 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::door::PROGRAMS;
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
 use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -15,6 +16,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::press::{choice, press};
 use crate::rove::{several, several_drawn};
+use crate::signs::boxed::{AT_HEADS, Of, boxed};
 use crate::start::Icon;
 
 #[cfg(target_os = "macos")]
@@ -35,7 +37,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
         <div class="settings-page">
             for (head, all) in heads.iter(), key = *head {
                 <div>if *head == AGENTS_MAY { {|doc: &mut Document, at| may::draw(doc, at, nova)} } else {
-                    <h3 class="head centre-head">{*head}</h3>
+                    {|doc: &mut Document, at| self::head(doc, at, head)}
                     for it in all.iter(), key = it.key {
                         <div>
                             if it.key == SEARCH && page.field == Some(Field::Search) {
@@ -55,7 +57,7 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
             }
             {|doc: &mut Document, at| super::came::reader(doc, at, nova)}
             {|doc: &mut Document, at| programs::draw(doc, at, nova)}
-            <h3 class="head centre-head">"This Nova"</h3>
+            {|doc: &mut Document, at| self::head(doc, at, "This Nova")}
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
             <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
             <div class="settings-line settings-told"><span>"Your work is kept in"<span class="settings-about">{nova.data.display().to_string()}</span></span>
@@ -67,6 +69,24 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
             {|doc: &mut Document, at| crate::setup::away(doc, at, nova)}
         </div>
     )
+}
+
+/// The name of a group, and what kind of thing it is about.
+pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
+    let (of, sign) = match name {
+        "Look" => (Of::Looks, Icon::Looks),
+        "Pages" => (Of::Web, Icon::Globe),
+        "Agents" => (Of::Agents, Icon::Cell),
+        AGENTS_MAY => (Of::Agents, Icon::MayAsks),
+        "Notifications" => (Of::Letters, Icon::Asks),
+        "Inbox" => (Of::Letters, Icon::Inbox),
+        "While you write" => (Of::Memory, Icon::Memories),
+        PROGRAMS => (Of::Computers, Icon::Terminal),
+        "This Nova" => (Of::Computers, Icon::Settings),
+        // The lines that the window shows.
+        _ => (Of::Looks, Icon::List),
+    };
+    ui!(retain doc, at => <h3 class="head centre-head">if AT_HEADS { {|doc: &mut Document, at| boxed(doc, at, of, sign)} }{name}</h3>)
 }
 
 /// The person's own way to search, which is no choice of the list.
@@ -109,6 +129,9 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                         _ => several(doc, at, name, "several", all, now, does),
                     }
                 }}
+            } else if let Some((model, effort)) = nova.desk.new_sessions_begin_with().filter(|_| key == BEGINS) {
+                // The list of the box itself, and not a menu that looks like it.
+                <button id={&id} class="act" aria-haspopup="dialog" aria-label={format!("{name} {model} {effort}")} on:click={press({ let id = id.clone(); move |n| crate::talk::open_for_new(n, &id) })}>{&model}if !effort.is_empty() { <span class="settings-effort">{&effort}</span> }<i:{Icon::ChevronDown12} class="caret"/></button>
             } else {
                 <button id={&id} class="act" aria-haspopup="menu" aria-label={format!("{name} {says}")} on:click={press({ let (id, on_page) = (id.clone(), within.is_empty()); move |n| choose(n, key, &id, on_page) })}>{&says}<i:{Icon::ChevronDown12} class="caret"/></button>
             }
@@ -124,8 +147,9 @@ fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
 
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {
     let Some(it) = nova.desk.setting(key) else { return };
+    let now = &it.now;
     let one = |(to, says): &(String, String)| {
-        let (is, to) = (*to == it.now, to.clone());
+        let (is, to) = (to == now, to.clone());
         choice(says.as_str(), is, move |n| _ = n.act(|d| d.set(key, &to)))
     };
     let mut all: Vec<_> = it.all.iter().map(one).collect();

@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{LOOK, Process, Program, find, home_of, place_of, types},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Speak, begun, key, text},
     words::{self, list},
 };
@@ -568,6 +569,10 @@ impl Speak for Speaks {
         LABEL
     }
 
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::omp)
+    }
+
     fn open(&mut self, desk: &mut Desk) {
         desk.send(json!({"id": "protocol", "type": "negotiate_protocol", "protocolVersion": 2}));
         desk.send(json!({"id": "events", "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta"}));
@@ -994,7 +999,10 @@ impl Speaks {
         let Some(last) = preview.lines().rev().find(|s| !s.trim().is_empty()) else { return };
         let result = words::one_line(&words::plain(last), 160);
         if !result.is_empty() {
-            desk.call(id, Call { out: words::said(preview), result, ..begins(name, input, desk) });
+            desk.call(
+                id,
+                Call { out: words::said(preview), inked: words::inked(preview), result, ..begins(name, input, desk) },
+            );
         }
     }
 
@@ -1192,8 +1200,8 @@ impl Speaks {
 
     /// The turn is over, and nothing in it is open any more.
     fn forget(&mut self) {
-        self.calls.clear();
-        self.streamed.clear();
+        // Not only emptied: they had room for every step of the longest turn.
+        (self.calls, self.streamed) = Default::default();
         self.helpers.retain(|_, helper| helper.call.state == CallState::Running || helper.asked);
     }
 
@@ -1349,7 +1357,8 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => CallState::Done,
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+    let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.

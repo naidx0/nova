@@ -142,6 +142,15 @@ impl Looks {
         self.all().retain(|it| it.root != root);
     }
 
+    /// How many are here, and how many bytes they have.
+    pub fn holds(&self) -> (usize, usize) {
+        let all = self.all();
+        let here = all.iter().filter_map(|it| it.shown.as_ref());
+        here.fold((0, 0), |(many, bytes), it| {
+            (many + 1, bytes + it.patch.holds() + it.files.capacity() * size_of::<FileChange>())
+        })
+    }
+
     /// Lets go of those in which nobody read for so long. Whether others are still here.
     pub fn rests(&self, after: Duration) -> bool {
         let mut all = self.all();
@@ -290,11 +299,17 @@ impl Book {
             .iter()
             .map(|j| j.steps.len() + 1 + usize::from(j.after.is_some()) + usize::from(j.late))
             .sum::<usize>();
-        // What was sent or fetched by hand changes what is still to be sent.
-        let there = inner.repo.here(false).there();
+        // What is still to be sent is another when somebody sent, fetched, switched or set something by hand. Git has said all
+        // that this is made from.
+        let branch = inner.repo.here(false).branch.clone();
+        let Inner { repo, gh, state, .. } = &mut *inner;
+        let there = format!("{branch:?}{:?}", out::goes_out(repo, gh.is_some(), &state.urls));
+        let commits = format!("{:?}{}", inner.repo.unfinished(), inner.says_who());
         // What cannot be read is in no tree, and is said all the same.
         let not = format!("{:?}{:?}", now.locked, now.closed);
-        let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{not}").as_bytes()).simple().to_string();
+        let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("{id}{steps}{there}{commits}{not}").as_bytes())
+            .simple()
+            .to_string();
         if let Some((_, Some(known))) = self.looks.used(self.of(), &id) {
             return Ok(known);
         }

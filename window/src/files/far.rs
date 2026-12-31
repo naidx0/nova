@@ -41,6 +41,14 @@ pub struct Far {
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
 }
 
+impl Far {
+    /// How many files of other computers are here, and how large they are together.
+    pub fn weighs(&self) -> (usize, usize) {
+        let ((many, bytes), open) = (self.seen.weighs(), self.all.values().filter(|it| !it.bytes.is_empty()));
+        (many + open.clone().count(), bytes + open.map(|it| it.bytes.len()).sum::<usize>())
+    }
+}
+
 /// When it was written and how large it is, and what is in it.
 type Whole = ((Ms, u64), Arc<Vec<u8>>);
 
@@ -104,7 +112,7 @@ pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
 }
 
 fn ask(nova: &mut Nova, thing: ThingId, name: String, at: u64) -> Option<u64> {
-    let road = nova.desk.road_of(thing)?;
+    let road = nova.desk.road_to(thing)?;
     let computer = nova.desk.computer_at(road)?;
     if computer.room || computer.reach != Reach::Here || nova.desk.is_here(thing) {
         return None;
@@ -126,7 +134,7 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
         Some(id) => {
             let apart = nova.desk.in_a_tab().or(alone.then_some(true));
             let front = nova.desk.front();
-            let Some(road) = nova.desk.road_of(from).map(str::to_owned) else { return };
+            let Some(road) = nova.desk.road_to(from).map(str::to_owned) else { return };
             // Following a link keeps a sidebar visit open while its file is on the way.
             nova.act(|d| d.keep_tab(View::Thing(from)));
             let opens = &mut nova.my::<Files>().far.opens;
@@ -135,7 +143,11 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
-            nova.tell(format!("{name} is away"));
+            nova.tell(if nova.desk.road_to(from).is_some() {
+                format!("{name} is away")
+            } else {
+                format!("Its files lie on {name}. Open it there")
+            });
         }
     }
 }
@@ -314,7 +326,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
             return;
         }
         let Some(Opening { from, front, apart, .. }) = nova.my::<Files>().far.opens.remove(&id) else { return };
-        if nova.desk.road_of(from) != Some(road) {
+        if nova.desk.road_to(from) != Some(road) {
             return;
         }
         return match got {
@@ -867,6 +879,86 @@ mod tests {
         s.window.nova.act(|d| d.go_tab(was));
         assert_eq!(s.window.nova.desk.tab().unwrap().panes().len(), 2);
         assert_eq!(s.window.nova.desk.road_of(s.window.nova.here().unwrap()), Some("other"));
+    }
+
+    /// A file there leads to a further file there. It opens in the side of the same session, also when the person went to
+    /// another one while it was on its way, and then the keyboard stays where they are.
+    #[test]
+    fn a_link_in_a_remote_file_opens_the_next_one_in_the_side_of_its_session() {
+        use nova_desk::{Hold, Onto, Side};
+        for goes in [false, true] {
+            let (mut s, talk) = far();
+            let n = &mut s.window.nova;
+            let other = ThingId::new();
+            n.act(|d| {
+                let space = d.thing(talk).unwrap().workspace;
+                let it = Thing::new(other, space, Kind::Thread { pick: None }, "Compare".into(), 2);
+                d.hear("other", Down::Rows { rev: 2, rows: vec![Row::Thing(Thing { rev: 2, ..it })], anew: false });
+                let pane = d.tab().unwrap().pane_of(View::Thing(talk)).unwrap();
+                d.put_down(Hold::Thing(other), Onto::Pane(pane, Side::Right));
+                d.focus_pane(pane);
+            });
+            super::super::open(n, talk, "notes.md", false);
+            let id = MINE + n.see::<Files>().far.asked;
+            hear(n, id, piece(u64::MAX, SIZE, 7, ""));
+            let first = n.desk.front().thing().unwrap();
+            s.run(48.0);
+            s.window.nova.asked.clear();
+            super::super::open(&mut s.window.nova, first, "prices.md", false);
+            let id = opening(&s);
+            s.run(48.0);
+            let n = &mut s.window.nova;
+            let asks = |up: &&Up| matches!(up, Up::Get { get: Get::File { name, .. }, .. } if name == "prices.md");
+            let asked: Vec<_> = n.asked.iter().filter(asks).collect();
+            assert!(
+                matches!(asked[..], [Up::Get { get: Get::File { thing, .. }, .. }] if *thing == first),
+                "that computer looks beside the first file: {:?}",
+                n.asked
+            );
+            if goes {
+                n.act(|d| d.focus_pane(d.tab().unwrap().pane_of(View::Thing(other)).unwrap()));
+            }
+            let (now, path) = (n.desk.front(), "/home/ada/shop/prices.md");
+            let reply = FilePiece { path: path.into(), written: 7, size: SIZE, at: u64::MAX, piece: String::new() };
+            hear(n, id, Ok(Answer::File(reply)));
+            let next = n.desk.things().find(|it| it.kind.file().as_deref() == Some(path)).map(|it| it.id);
+            let next = next.expect("the further file got lost");
+            assert_eq!((n.desk.road_of(next), n.desk.carrier(next)), (Some("other"), Some(talk)));
+            assert_eq!(n.desk.front(), if goes { now } else { View::Thing(next) });
+        }
+    }
+
+    /// The same beside a page of the browser that belongs to no session.
+    #[test]
+    fn a_remote_file_opens_beside_a_page_that_belongs_to_nobody() {
+        use nova_desk::{Hold, Onto, Side, Strip};
+        let (mut s, talk) = far();
+        let n = &mut s.window.nova;
+        let page = n.act(|d| {
+            let new = d.new_tab(Strip::Browser);
+            d.start(
+                new,
+                Kind::Page { url: "https://harbour.example/".into(), profile: nova_model::Profile::Mine },
+                "Harbour",
+            );
+            new
+        });
+        s.until("the page", |s| s.window.nova.desk.thing(page).is_some());
+        let n = &mut s.window.nova;
+        n.act(|d| {
+            let pane = d.tab().unwrap().pane_of(View::Thing(page)).unwrap();
+            d.put_down(Hold::Thing(talk), Onto::Pane(pane, Side::Right));
+            d.focus_pane(d.tab().unwrap().pane_of(View::Thing(talk)).unwrap());
+        });
+        assert_eq!(n.desk.carrier(page), None);
+        super::super::open(n, talk, "notes.md", false);
+        let id = opening(&s);
+        let n = &mut s.window.nova;
+        n.act(|d| d.focus_pane(d.tab().unwrap().pane_of(View::Thing(page)).unwrap()));
+        hear(n, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(n.desk.front(), View::Thing(page), "one reads on there");
+        let file = n.desk.things().find(|it| it.kind.file().as_deref() == Some(AT)).map(|it| it.id).expect("lost");
+        assert_eq!((n.desk.carrier(file), n.desk.carrier(page)), (Some(talk), None));
     }
 
     fn in_library(s: &mut Screen, talk: ThingId, path: &str) {

@@ -1,6 +1,6 @@
 //! The page of a new tab goes on below its first five, for who scrolls.
 
-use nova_model::{Down, Kind, Row, Thing, ThingId, Workspace, WorkspaceId};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Workspace, WorkspaceId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton, ScrollBehavior};
 
 use crate::nova::box_id;
@@ -175,6 +175,46 @@ fn one_types_at_any_moment_and_is_back_where_one_was() {
         }
         s.run(200.0);
         assert_eq!((down(&s), names(&s), over_the_box(&mut s)), (was, all, over), "{high}");
+    }
+}
+
+/// The engine says that this one works now, that it asks, or that it is done. Nothing else about it changes.
+fn marks(s: &mut Screen, n: usize, mark: Mark) {
+    s.window.nova.act(|d| {
+        let id = d.threads().iter().chain(d.settled()).copied().find(|id| d.thing(*id).unwrap().name == name(n));
+        let mut it = d.thing(id.expect("that session")).unwrap().clone();
+        (it.mark, it.rev) = (mark, it.rev + 1);
+        d.hear(nova_desk::HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false });
+    });
+    s.run(300.0);
+}
+
+/// Who begins to work goes up under the box, and who is done goes back into the long list. Neither waits until one scrolls.
+#[test]
+fn whoever_begins_or_ends_stands_there_once() {
+    let mut s = with(24);
+    to(&mut s, 200.0);
+    let each_once = |s: &Screen, when: &str| {
+        let mut all = names(s);
+        all.sort();
+        assert_eq!(all, (0..24).map(name).collect::<Vec<_>>(), "{when}");
+    };
+    // All of them are in sight, so none is missing for another reason.
+    s.window.ui.set_viewport(1440.0, 2400.0, 1.0);
+    s.run(300.0);
+    each_once(&s, "at rest");
+    let works = Mark::Working { work: nova_model::Work::Run };
+    for (n, mark, when) in [
+        (10, works, "one from further down begins"),
+        (1, works, "one that one could go on with begins"),
+        (10, Mark::Seen, "the first of them is done"),
+        (14, Mark::Asks, "one asks"),
+        (1, Mark::Fresh, "the other is done"),
+        (14, Mark::Seen, "it has its answer"),
+    ] {
+        marks(&mut s, n, mark);
+        assert!(!s.all(".further-rows").is_empty(), "one is still down");
+        each_once(&s, when);
     }
 }
 

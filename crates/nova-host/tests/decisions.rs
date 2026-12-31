@@ -729,7 +729,7 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     let (under_way, full, later) = (w.thread().await, w.thread().await, w.thread().await);
     w.say(under_way, "say Begun\nsleep 2500\nsay Through").await;
     w.until("it works", |w| w.words(under_way) == ["Begun"]).await;
-    w.say(full, "limit 90").await;
+    w.say(full, "say I began\nlimit 90").await;
     let it = card(&mut w, "The plan's limit is reached").await;
     w.ended(under_way, 1).await;
     w.wait(500).await;
@@ -739,13 +739,13 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     );
     // Another one at the same limit stands at the same card, until it goes on by itself.
     let second = w.thread().await;
-    w.say(second, "limit 90").await;
+    w.say_by_hand(second, "say So did I\nlimit 90").await;
     let at = |w: &Window| w.decisions.iter().find(|d| d.id == it.id).map(|d| [full, second].map(|it| d.is_about(it)));
     w.until("the card is about both", |w| at(w) == Some([true, true])).await;
     w.ok(Act::Settle { id: full, settled: true, at: None }).await;
     w.until("and then about the one that is left", |w| at(w) == Some([false, true])).await;
     w.ok(Act::Settle { id: full, settled: false, at: None }).await;
-    w.say(later, "say It works again").await;
+    w.say_by_hand(later, "say It works again").await;
     w.until("it goes on", |_| told(folder.path()).iter().any(|l| l.contains("Go on where you stopped."))).await;
 }
 
@@ -965,14 +965,14 @@ async fn what_stands_at_the_limit_of_one_plan_waits_for_that_plan_and_not_for_an
     for model in ["openai-codex/fine", "anthropic/fine", "openai-codex/fine"] {
         on.push(w.thread_with(of_made(model)).await);
     }
-    w.say(on[0], "limit 90").await;
+    w.say(on[0], "say I began\nlimit 90").await;
     let it = card(&mut w, "limit is reached").await;
     w.say(on[1], "say Another plan works").await;
     w.ended(on[1], 1).await;
     w.wait(500).await;
     assert_eq!((went_on(at), open(&w).len()), (0, 1), "it was sent into the same limit once more");
     assert_eq!((&*it.title, &*it.choices[0].label), ("ChatGPT's limit is reached", "Go on then"));
-    w.say(on[2], "say The same plan works again").await;
+    w.say_by_hand(on[2], "say The same plan works again").await;
     w.until("it goes on", |_| went_on(at) == 1).await;
     w.until("nobody has to help", |w| open(w).is_empty()).await;
 }
@@ -990,14 +990,14 @@ async fn a_session_without_a_model_of_its_own_waits_for_the_plan_that_answered_i
     for pick in [usual.clone(), of_made("anthropic/fine"), usual] {
         on.push(w.thread_with(pick).await);
     }
-    w.say(on[0], "answers openai-codex/fine\nlimit 90").await;
+    w.say(on[0], "answers openai-codex/fine\nsay I began\nlimit 90").await;
     let it = card(&mut w, "limit is reached").await;
     w.say(on[1], "say Another plan works").await;
     w.ended(on[1], 1).await;
     w.wait(500).await;
     assert_eq!((went_on(at), open(&w).len()), (0, 1), "it was sent into the same limit once more");
     assert_eq!(it.title, "ChatGPT's limit is reached");
-    w.say(on[2], "answers openai-codex/fine\nsay The same plan works again").await;
+    w.say_by_hand(on[2], "answers openai-codex/fine\nsay The same plan works again").await;
     w.until("it goes on", |_| went_on(at) == 1).await;
     w.until("nobody has to help", |w| open(w).is_empty()).await;
 }
@@ -1232,7 +1232,7 @@ mod late_look {
                     events,
                 };
                 assert!(self.starts.send(program).is_ok());
-                Session { tell, events: heard }
+                Session { tell, events: heard, straight: Default::default() }
             })
         }
     }
@@ -1608,6 +1608,8 @@ mod late_look {
 
     async fn limit(it: &mut Trial, thing: ThingId, mut program: Program, until: Ms) -> Decision {
         let why = Why::Limit { until: Some(until) };
+        // In the middle of its work: before that a message waits by itself.
+        program.words("w", "I began").await;
         program.tell(Event::Gone(why.clone())).await;
         program.gone().await;
         it.w.ended(thing, 1).await;
@@ -1774,6 +1776,8 @@ mod late_look {
             assert_eq!(it.w.all(a).find(|i| i.id == q).unwrap().run, None);
             it.w.ok(press(&both, "Go on then")).await;
             it.w.ok(Act::SendAgain { item: q }).await;
+            it.w.until("it waits for its plan", |w| w.thing(a).waits).await;
+            it.w.ok(Act::SendNow { item: q }).await;
             let mut retry = next(&mut it.starts).await;
             assert_eq!(it.w.sent(q), Some(Sent::Waiting));
             it.w.ok(Act::Stop { thing: a }).await;
@@ -1999,6 +2003,7 @@ mod late_look {
             let (mut it, undo) = trying_again(folder).await;
             let (mut retry, _) = it.begin("P").await;
             it.w.until("P began", |w| w.sent(it.p) == Some(Sent::Taken)).await;
+            retry.words("w", "I began").await;
             retry.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
             retry.gone().await;
             let later = card(&mut it.w, "The plan's limit is reached").await;

@@ -341,6 +341,14 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     Ok(Some((Mark::Working { work: Work::Help }, words::line(&format!("{waits}{}", called(&first.words))))))
 }
 
+/// A plan of this thread is at work, or it does a step of the plan of another one.
+pub fn is_on(w: &Write, thing: ThingId) -> Result<bool> {
+    if w.plan(PlanId::of(thing))?.is_some_and(|it| it.at_work()) {
+        return Ok(true);
+    }
+    Ok(does(w, thing)?.is_some_and(|(_, step, _)| step.at_work()))
+}
+
 /// The threads whose news a plan may be about.
 pub fn stirs(news: &News) -> Vec<ThingId> {
     let of = |row: &Row| match row {
@@ -830,6 +838,45 @@ pub fn begins_there(
     Ok(orders)
 }
 
+/// Another one goes on with the step that this one did, from this message on. False: it did none.
+pub fn goes_to(
+    w: &mut Write,
+    (old, new): (ThingId, ThingId),
+    item: ItemId,
+    to: Option<&nova_model::afar::On>,
+) -> Result<bool> {
+    let Some((before, step, _)) = does(w, old)? else { return Ok(false) };
+    if step.state == State::Done {
+        return Ok(false);
+    }
+    let place = |on: &nova_model::afar::On| nova_model::plans::Elsewhere {
+        host: on.host.id,
+        name: tools::afar::place(Some(on)).unwrap_or_default(),
+    };
+    let to = to.map(place);
+    // What was not begun and names the computer that is away goes along.
+    let away = w.thing(old)?.and_then(|it| it.on).filter(|it| it.away.is_some() || it.lost).map(|it| it.host.id);
+    let mut it = before.clone();
+    for other in it.steps.iter_mut().filter(|other| other.state == State::Todo) {
+        if other.on.as_ref().is_some_and(|on| Some(on.host) == away) {
+            other.on.clone_from(&to);
+        }
+    }
+    let behind =
+        Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+    w.keep(BEHIND, step.id.0, Some(&behind))?;
+    w.keep(DOES, new.0, Some(&Does { plan: it.id, step: step.id }))?;
+    if let Some(step) = it.steps.iter_mut().find(|other| other.id == step.id) {
+        (step.state, step.thing, step.on) = (State::Works, Some(new), to);
+        (step.due, step.then, step.came) = (false, None, String::new());
+        // Then it is done when what it changed is in the project. On another computer there is no copy.
+        step.copy = step.on.is_none() && (step.copy || w.thing(new)?.is_some_and(|it| it.copy.is_some()));
+    }
+    w.put_plan(it.clone())?;
+    shows(w, it.thing, &before, &it)?;
+    Ok(true)
+}
+
 /// It does a step that is at work.
 pub fn is_at_step(w: &Write, thing: ThingId) -> Result<bool> {
     Ok(does(w, thing)?.is_some_and(|(_, step, _)| step.at_work()))
@@ -935,13 +982,16 @@ fn task(w: &Write, it: &Plan, step: &Step, words: &str) -> Result<String> {
         let behind = w.kept::<Behind>(BEHIND, need.id.0)?;
         // What this very thread did it knows.
         let from = need.thing.filter(|thing| Some(*thing) != step.thing).zip(behind);
-        let gave = match from {
-            Some((thing, behind)) => gave(w, thing, w.item(behind.item)?.and_then(|item| item.run))?,
+        let gave = match &from {
+            Some((thing, behind)) => gave(w, *thing, w.item(behind.item)?.and_then(|item| item.run))?,
             None => None,
         };
         let gave = gave.filter(|gave| gave.len() >= need.came.len()).unwrap_or_else(|| need.came.clone());
         if !gave.is_empty() {
-            before.push(format!("{}\n{}", plain(&need.words), words::clip(&gave, GAVE)));
+            // Another helper may have done a part of it first.
+            let first = from.map_or(Ok(String::new()), |(thing, _)| tools::relay::finished(w, thing))?;
+            let first = if first.is_empty() { first } else { words::clip(&first, GAVE) + "\n" };
+            before.push(format!("{}\n{first}{}", plain(&need.words), words::clip(&gave, GAVE)));
         }
     }
     if !before.is_empty() {

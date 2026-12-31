@@ -82,7 +82,11 @@ pub fn several_drawn<T: Copy + PartialEq + 'static>(
         </div>
     );
     let chosen = on.and_then(|on| doc.query_all_in(group, "[role=radio]").ok()?.get(on).copied());
-    let long = if doc.has_class(doc.root(), "by-key") && !class.contains("slides") { 0.0 } else { SLIDES };
+    let long = if crate::pace::afar(doc) || doc.has_class(doc.root(), "by-key") && !class.contains("slides") {
+        0.0
+    } else {
+        SLIDES
+    };
     doc.glide_to(plate, chosen, Flip::eased(long, LANDS));
     node
 }

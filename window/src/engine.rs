@@ -45,7 +45,10 @@ impl Engine {
         }
         let now = Instant::now();
         begun.push((self.folder.clone(), now));
-        let log = std::fs::File::create(self.folder.join("engine.log"))?;
+        let log = self.folder.join("engine.log");
+        // The one before may have ended by itself, and only its last words say why.
+        _ = std::fs::rename(&log, self.folder.join("engine.before.log"));
+        let log = std::fs::File::create(log)?;
         let mut engine = Command::new(program);
         engine
             .arg("host")
@@ -89,6 +92,12 @@ impl Road for Engine {
 /// Gets everything that comes, at once, and what came with it. `flow` makes words that stream even.
 pub type Hears = Box<dyn Fn(Arc<tokio::sync::Notify>, Vec<Down>) + Send>;
 
+/// `NOVA_APART=8` in a test: what the engine says comes one by one, so many milliseconds apart, as from another computer.
+#[cfg(test)]
+fn apart() -> Option<Duration> {
+    std::env::var("NOVA_APART").ok()?.parse().ok().map(Duration::from_millis)
+}
+
 /// The talk with one engine, on a thread of its own.
 pub struct Talk {
     up: WindowSender,
@@ -114,6 +123,13 @@ impl Talk {
             nova_first::brings();
             runtime.block_on(async {
                 let mut all = vec![];
+                #[cfg(test)]
+                if let Some(apart) = apart() {
+                    while let Some(one) = down.recv().await {
+                        hear(Arc::clone(&link), vec![one]);
+                        sleep(apart).await;
+                    }
+                }
                 while down.recv_many(&mut all, 256).await > 0 {
                     hear(Arc::clone(&link), std::mem::take(&mut all));
                 }
@@ -167,5 +183,16 @@ mod tests {
         });
         assert_eq!((large.is_ok(), small.is_ok()), (true, true), "{large:?} {small:?}");
         assert_eq!(std::fs::read_to_string(&begun).unwrap(), "one\n");
+    }
+
+    /// An engine that ended by itself is there again within a second, and what it said last is the only trace of why.
+    #[test]
+    fn what_the_engine_before_said_last_is_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let said = |name: &str| std::fs::read_to_string(data.path().join(name)).unwrap_or_default();
+        std::fs::write(data.path().join("engine.log"), "why it ended\n").unwrap();
+        let engine = Engine::of(data.path(), Some("/usr/bin/true".into()), true).unwrap();
+        assert!(engine.start().unwrap().is_some());
+        assert_eq!((said("engine.before.log").as_str(), said("engine.log").as_str()), ("why it ended\n", ""));
     }
 }

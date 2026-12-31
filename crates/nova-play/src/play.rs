@@ -63,6 +63,15 @@ pub async fn begin(world: &mut World) -> Result<()> {
         player.flush("")?;
     }
     world.pass(1_000).await?;
+    // Over a distant line it takes more than one round trip, and the computer can have more to do besides.
+    for _ in 0..20 {
+        let has =
+            |desk: &Desk| world.work.iter().all(|w| [w.thread, w.page].iter().all(|it| desk.thing(*it).is_some()));
+        if world.players.iter().all(|it| has(&it.desk)) {
+            break;
+        }
+        world.pass(1_000).await?;
+    }
     for (who, player) in world.players.iter_mut().enumerate() {
         if world.work.iter().any(|w| player.desk.thing(w.thread).is_none() || player.desk.thing(w.page).is_none()) {
             return Err(issue("setup", format!("window {who} did not receive the shared work")));

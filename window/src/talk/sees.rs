@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_desk::{Is, Line, RowId, Shot, View};
+use nova_desk::{Is, Line, RowId, Shot, View, Weight};
 use nova_model::{ItemId, Kind, Mark, ThingId, What};
 use stencil_image::Limits;
 use stencil_kit::drag::{Arm, Axis};
@@ -384,7 +384,11 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
-        Is::Service { reads, .. } | Is::Quiet { reads, .. } | Is::Rest { reads, .. } | Is::Saw(reads) => reads,
+        Is::Service { reads, .. }
+        | Is::Quiet { reads, .. }
+        | Is::Rest { reads, .. }
+        | Is::Live { reads, .. }
+        | Is::Saw(reads) => reads,
         _ => &[],
     }
 }
@@ -598,6 +602,16 @@ pub fn asks(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
     }
 }
 
+/// Whether one that is here by now is still made small, on a thread of its own.
+#[cfg(test)]
+pub fn makes_small(nova: &Nova) -> bool {
+    let (Read(had, all, none, large), far) = (nova.see::<Read>(), far::asked(nova));
+    let over = |it: &(String, usize)| {
+        had.get(it, nova.clock).is_some() || none.borrow().contains_key(&it.0) || large.contains(&it.0)
+    };
+    all.borrow().iter().any(|it| !over(it) && !far.iter().any(|(_, path)| *path == it.0))
+}
+
 /// It did not come, and is asked for again when somebody sees its place.
 pub fn not_yet(nova: &mut Nova, path: &(String, usize)) {
     nova.my::<Read>().1.get_mut().remove(path);
@@ -627,6 +641,11 @@ pub fn came_small(nova: &Nova, (path, asked): (String, usize), bytes: Vec<u8>) {
         let all: Vec<_> = [asked].into_iter().chain(rests).map(|at| (at, in_place(it.clone(), at, fine))).collect();
         post.send(move |n| all.into_iter().for_each(|(at, seen)| was_read(n, (path.clone(), at), Some(seen))));
     });
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Read>().0.weighs();
+    Weight { what: "pictures that agents looked at", many, bytes }
 }
 
 pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {

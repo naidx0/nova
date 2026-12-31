@@ -80,6 +80,13 @@ impl Place {
         id
     }
 
+    async fn moments(&mut self, folder: Option<String>) -> Vec<Moment> {
+        self.w.send(Up::Get { id: 7, get: Get::Moments(AskMoments { folder, before: None, count: 9 }) });
+        self.w.until("the moments", |w| !w.got.is_empty()).await;
+        let Some(Got::Moments(all)) = self.w.got.pop() else { panic!("no moments") };
+        all
+    }
+
     async fn page(&mut self, url: &str) -> ThingId {
         let id = self.make(Kind::Page { url: url.into(), profile: Profile::Agents }, "Prices").await;
         self.w.send(Up::Pages(vec![id]));
@@ -1265,4 +1272,73 @@ async fn a_talk_is_looked_at_when_it_rests_and_not_while_its_agent_works() {
     p.asks(asked + 2).await;
     assert_eq!(p.asked()[asked + 1]["said"], json!([{"n": 1, "says": "And never by night"}]));
     assert_eq!(p.w.memories.values().map(|it| &*it.text).collect::<Vec<_>>(), ["Never use tabs here."]);
+}
+
+/// A card for each session shows what came into the memory there, and one press takes it back.
+#[tokio::test]
+async fn what_a_session_learned_is_one_moment_and_can_be_taken_back() {
+    let mut p = Place::new().await;
+    let talk = p.says("Look").await;
+    p.does(&talk, json!({"remember": {"words": "The oven is cold"}})).await.unwrap();
+    let old = p.known("The oven is cold");
+    let with = json!({"remember": {"words": "The oven is hot", "instead": short(old.id.0)}});
+    p.does(&talk, with).await.unwrap();
+    p.does(&talk, json!({"remember": {"words": "Never sell plums"}})).await.unwrap();
+    let plums = p.known("Never sell plums");
+    p.does(&talk, json!({"forget": {"what": short(plums.id.0)}})).await.unwrap();
+    p.writes("Answer in French").await;
+    let shop = old.folder.clone();
+    let all = p.moments(shop.clone()).await;
+    let [it] = &all[..] else { panic!("{all:?}") };
+    assert!(it.by == MomentBy::Session(talk.thing) && it.until.is_some(), "{it:?}");
+    let is = |n: usize| serde_json::to_value(&it.did[n].change).unwrap();
+    assert_eq!(it.did.len(), 4, "{it:?}");
+    assert!(is(0)["added"]["text"] == "The oven is cold" && is(3)["gone"]["text"] == "Never sell plums", "{it:?}");
+    assert!(is(1)["changed"]["was"] == "The oven is cold" && is(1)["changed"]["text"] == "The oven is hot", "{it:?}");
+    let mine = p.moments(None).await;
+    assert!(mine.len() == 1 && mine[0].by == MomentBy::Person, "{mine:?}");
+
+    p.w.ok(Act::TakeBackMoment { moment: it.id, line: Some(it.did[3].n), again: false }).await;
+    p.w.ok(Act::TakeBackMoment { moment: it.id, line: Some(it.did[1].n), again: false }).await;
+    p.w.until("both are there again", |w| {
+        let there = |text: &str| w.memories.values().any(|it| it.text == text);
+        there("Never sell plums") && there("The oven is cold") && !there("The oven is hot")
+    })
+    .await;
+    // What the person forgets is in no moment either.
+    p.w.ok(Act::Forget { id: p.known("The oven is cold").id, at: None }).await;
+    p.w.ok(Act::Forget { id: p.known("Never sell plums").id, at: None }).await;
+    let left = serde_json::to_string(&p.moments(shop).await).unwrap();
+    assert!(!left.contains("cold") && !left.contains("plums"), "{left}");
+}
+
+/// An agent that says the same as the person does not make it a sentence of its own.
+#[tokio::test]
+async fn what_the_person_wrote_stays_theirs_when_a_session_says_it_too() {
+    let mut p = Place::new().await;
+    let talk = p.says("Look").await;
+    p.does(&talk, json!({"remember": {"words": "The oven is cold"}})).await.unwrap();
+    let (it, folder) = (MemoryId::new(), p.known("The oven is cold").folder);
+    p.w.ok(Act::Remember { id: it, text: "Tea is sold in tins".into(), folder: folder.clone(), at: None }).await;
+    let said = p.does(&talk, json!({"remember": {"words": "tea is sold in tins"}})).await.unwrap();
+    let mine = p.known("Tea is sold in tins");
+    assert!(mine.id == it && mine.from.is_none(), "{said}: {mine:?}");
+    let all = p.moments(folder).await;
+    let of = |by| all.iter().find(|it| it.by == by).unwrap().did.len();
+    assert_eq!((of(MomentBy::Person), of(MomentBy::Session(talk.thing))), (1, 1), "{all:?}");
+}
+
+/// Two computers had the same sentence under two ids. When it is forgotten, no line of either says it.
+#[tokio::test]
+async fn a_sentence_that_came_from_two_computers_is_forgotten_whole() {
+    let mut p = Place::new().await;
+    let text = "Answer in French";
+    let older = Memory::new(MemoryId::new(), text.into(), None, None, nova_store::now());
+    let here = MemoryId::new();
+    p.w.ok(Act::Remember { id: here, text: text.into(), folder: None, at: None }).await;
+    p.w.ok(Act::Know(Box::new(older.clone()))).await;
+    p.w.until("one of them", |w| w.memories.values().any(|it| it.id == older.id)).await;
+    assert_eq!(p.moments(None).await.len(), 1, "it was noted here");
+    p.w.ok(Act::Forget { id: older.id, at: None }).await;
+    assert_eq!(p.moments(None).await, []);
 }

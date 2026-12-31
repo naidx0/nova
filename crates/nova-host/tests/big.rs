@@ -32,6 +32,11 @@ fn fill(folder: &Path) -> ThingId {
     fill_with(folder, THREADS, ITEMS, 1)
 }
 
+/// One talk of so many rows.
+pub fn talk_of(folder: &Path, rows: usize) -> ThingId {
+    fill_with(folder, 1, rows, 1)
+}
+
 /// The items are in the first `among` threads. In more than one they are messages in many words.
 fn fill_with(folder: &Path, threads: usize, items: usize, among: usize) -> ThingId {
     let mut store = Store::open(&folder.join("nova.db")).unwrap();

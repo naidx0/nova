@@ -170,14 +170,14 @@ async fn no_tool_of_an_agent_turns_the_switch() {
 }
 
 /// The line that an engine opens to another computer when an agent there uses a service.
-async fn agent_there(house: &house::House, first: &impl serde::Serialize) -> (Ear, Line) {
+pub(super) async fn agent_there(house: &house::House, first: &impl serde::Serialize) -> (Ear, Line) {
     let (ear, line, send) = nova_link::open(Box::new(from_there(house).await));
     tokio::spawn(send);
     line.send(Out::words(first).unwrap());
     (ear, line)
 }
 
-async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
+pub(super) async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
     let (near, far) = tokio::io::duplex(1 << 20);
     let who = Some("the other computer".into());
     let it = Accepted { stream: Box::new(far), thread: None, who, active: Box::new(|| true) };
@@ -185,7 +185,7 @@ async fn from_there(house: &house::House) -> tokio::io::DuplexStream {
     near
 }
 
-async fn hears(ear: &mut Ear) -> Option<Result<FromService, No>> {
+pub(super) async fn hears(ear: &mut Ear) -> Option<Result<FromService, No>> {
     tokio::time::timeout(LONG_ENOUGH, ear.next()).await.unwrap().ok()
 }
 
@@ -251,4 +251,46 @@ async fn an_agent_of_another_computer_does_not_turn_the_switch_either() {
     owner.does(Act::Server(DoServer::Agents { id, on: true })).await;
     owner.until("the last row", |s| s.heard.iter().rev().any(|d| matches!(d, Down::Rows { rows, .. } if rows.iter().any(|r| matches!(r, Row::Server(it) if it.agents))))).await;
     assert_eq!(is(&owner), Some((Works::Yes, false)));
+}
+
+/// Each agent there has a line of its own, and all lead to one program. It goes on when one of the lines ends.
+#[tokio::test]
+async fn agents_of_another_computer_share_a_server_that_keeps_nothing() {
+    let (house, mut owner) = house::House::new().await;
+    let there = Shop::new();
+    there.behave("modern");
+    let text = format!("{NOVA} pretend-server {}", there.at.path().display());
+    let id = add(house.folder.path(), &text).await.unwrap()[0];
+    let works = |down: &Down| matches!(down, Down::Rows { rows, .. } if rows.iter().any(|row| matches!(row, Row::Server(it) if it.id == id && it.works == Works::Yes)));
+    owner.until("it works", |s| s.heard.iter().any(works)).await;
+    there.none_runs(Duration::from_secs(5)).await;
+    let tried = there.times("start in ");
+    let (mut ear, _line) = agent_there(&house, &Across::ServiceList { workspace: house.space, reads: false }).await;
+    let Some(Ok(FromService::List { services, .. })) = hears(&mut ear).await else { panic!("no list") };
+    let choice = uuid::Uuid::new_v5(&id.0, services[0].tools[0].to_string().as_bytes()).simple().to_string();
+    let find = |what: &str| {
+        Across::ServiceCall(ServiceCall {
+            id: uuid::Uuid::now_v7(),
+            workspace: house.space,
+            reads: false,
+            server: services[0].name.clone(),
+            choice: choice[..16].to_owned(),
+            arguments: json!({"what": what}),
+        })
+    };
+    let says = |came: Option<Result<FromService, No>>| match came {
+        Some(Ok(FromService::Answer(it))) => it.0["content"][0]["text"].as_str().unwrap().to_owned(),
+        _ => panic!("no answer"),
+    };
+    let (mut first, one) = agent_there(&house, &find("tea")).await;
+    let (mut second, other) = agent_there(&house, &find("milk")).await;
+    assert_eq!(says(hears(&mut first).await), "find: tea");
+    assert_eq!(says(hears(&mut second).await), "find: milk");
+    one.end(None);
+    assert!(hears(&mut first).await.is_none());
+    other.send(Out::words(&find("rice")).unwrap());
+    assert_eq!(says(hears(&mut second).await), "find: rice");
+    assert_eq!((there.times("start in ") - tried, there.running()), (1, 1));
+    other.end(None);
+    there.none_runs(Duration::from_secs(5)).await;
 }

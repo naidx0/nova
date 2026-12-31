@@ -182,7 +182,7 @@ fn lent(doc: &mut Document, at: NodeId, one: &One, room: &mut NodeId) -> NodeId 
                 <i:{Icon::Monitor}/>
                 if one.unseen { <p>"This Mac does not let Nova show this window. It is still lent."</p> }
             </div>
-            <div class="glass floats lent-pill" class:lent-calls={calls} role="group" aria-label={one.name.clone()}>
+            <div class="glass clear floats lent-pill" class:lent-calls={calls} role="group" aria-label={one.name.clone()}>
                 <span>{says}</span>
                 <button id={format!("{}-{}", does.words().0, id.0)} class="act main" on:click={press(move |n| does.does(n, id))}>{does.words().1}</button>
             </div>

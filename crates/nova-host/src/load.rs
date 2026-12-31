@@ -217,6 +217,20 @@ mod system {
         *HOST.get_or_init(|| unsafe { libc::mach_host_self() })
     }
 
+    /// So many numbers about its memory the system is asked for: up to the last that is read here, and that one closes with the
+    /// eight bytes behind it. `HOST_VM_INFO64_COUNT` names more than macOS knows, and it wrote a warning for each time.
+    pub const PAGES: libc::mach_msg_type_number_t =
+        (std::mem::offset_of!(libc::vm_statistics64, swapped_count) / size_of::<libc::integer_t>()) as _;
+
+    /// How many of them it gave. Nothing when it does not say it.
+    pub fn asks(pages: &mut libc::vm_statistics64) -> Option<libc::mach_msg_type_number_t> {
+        let mut count = PAGES;
+        // SAFETY: there is room for at least `PAGES` numbers in `pages`.
+        let told =
+            unsafe { libc::host_statistics64(host(), libc::HOST_VM_INFO64, (&raw mut *pages).cast(), &mut count) };
+        (told == libc::KERN_SUCCESS).then_some(count)
+    }
+
     pub fn now() -> Option<(super::Clock, f32, f32)> {
         let mut ticks = [0u32; libc::HOST_CPU_LOAD_INFO_COUNT as usize];
         let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
@@ -225,11 +239,7 @@ mod system {
             unsafe { libc::host_statistics64(host(), libc::HOST_CPU_LOAD_INFO, ticks.as_mut_ptr().cast(), &mut count) };
         // SAFETY: a plain row of numbers, for which nothing but zeros is right as well.
         let mut pages: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
-        let mut count = libc::HOST_VM_INFO64_COUNT;
-        // SAFETY: `count` is the size of `pages`.
-        let held =
-            unsafe { libc::host_statistics64(host(), libc::HOST_VM_INFO64, (&raw mut pages).cast(), &mut count) };
-        if told != libc::KERN_SUCCESS || held != libc::KERN_SUCCESS {
+        if told != libc::KERN_SUCCESS || asks(&mut pages).is_none() {
             return None;
         }
         // SAFETY: both only read a number.
@@ -414,6 +424,16 @@ mod tests {
         assert_eq!((room.fits(0), room.fits(0)), (None, None), "nobody guesses");
         std::thread::sleep(FIRST + Duration::from_millis(200));
         assert!(room.fits(0).is_some());
+    }
+
+    /// It was asked for more than it knows, and wrote a line about that into its own log every two seconds.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_is_asked_only_for_numbers_that_it_knows() {
+        // SAFETY: a plain row of numbers, for which nothing but zeros is right as well.
+        let mut pages: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+        assert_eq!(system::asks(&mut pages), Some(system::PAGES));
+        assert!(pages.wire_count > 0 && pages.internal_page_count > 0, "what is read of them is among them");
     }
 
     #[test]

@@ -65,6 +65,8 @@ pub enum Tiny {
     #[default]
     No,
     Has(Arc<ImageData>),
+    /// It has no more dots itself.
+    Same,
     /// This is one.
     Is,
 }
@@ -101,6 +103,15 @@ impl Got {
         matches!(self, Got::Picture(Seen { tiny: Tiny::Is, .. }))
     }
 
+    /// All that it takes, the words of a text too. What a table or a model takes nobody counted.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Got::Words(it) => it.len(),
+            Got::Lines(it) => it.all.capacity() + it.begins.capacity() * size_of::<usize>(),
+            _ => self.weighs(),
+        }
+    }
+
     /// To let go of it gives nothing back: somebody else has it too, or it is small.
     pub fn is_held(&self) -> bool {
         match self {
@@ -113,8 +124,12 @@ impl Got {
 
 impl Kept for Seen {
     fn tiny(&self) -> Option<Self> {
-        let Tiny::Has(it) = &self.tiny else { return None };
-        Some(Self { is: Drawn::Dots(it.clone()), tiny: Tiny::Is, ..self.clone() })
+        let is = match &self.tiny {
+            Tiny::Has(it) => Drawn::Dots(it.clone()),
+            Tiny::Same => self.is.clone(),
+            Tiny::No | Tiny::Is => return None,
+        };
+        Some(Self { is, tiny: Tiny::Is, ..self.clone() })
     }
 }
 
@@ -162,7 +177,7 @@ impl Seen {
     /// It is made where the picture is read, and not on the thread of the window.
     fn with_tiny(mut self) -> Self {
         if let Drawn::Dots(it) = &self.is {
-            self.tiny = fits(it, [TINY; 2]).map_or(Tiny::No, |it| Tiny::Has(Arc::new(it)));
+            self.tiny = fits(it, [TINY; 2]).map_or(Tiny::Same, |it| Tiny::Has(Arc::new(it)));
         }
         self
     }
@@ -648,6 +663,30 @@ mod tests {
     use stencil_ui::color::Rgba8;
 
     use super::*;
+
+    /// Whatever its shape and however small its place, something of it stands there until it was read again.
+    #[test]
+    fn every_picture_has_a_tiny_one() {
+        for (width, height) in [(400, 800), (500, 500), (800, 400), (40, 90), (90, 90), (90, 40)] {
+            let it = || {
+                let (format, bytes) = (ImageFormat::Rgba8Premul, vec![200; (width * height * 4) as usize]);
+                let is = Drawn::Dots(Arc::new(ImageData { width, height, format, bytes }));
+                Seen { is, ..Seen::nothing() }
+            };
+            for place in [[102.0, 64.0], [56.0, 40.0], [1_000.0; 2]] {
+                for (how, seen) in [("fits", it().fitting(place)), ("fills", it().filling(place))] {
+                    let tiny = seen.tiny();
+                    let sides = tiny
+                        .as_ref()
+                        .and_then(|it| if let Drawn::Dots(it) = &it.is { Some([it.width, it.height]) } else { None });
+                    let what = format!("{width} by {height} {how} {place:?}: {sides:?}");
+                    assert!(sides.is_some_and(|it| it.iter().all(|side| (1..=TINY as u32).contains(side))), "{what}");
+                    assert_eq!((seen.weighs() > 0, tiny.map(|it| it.weighs())), (true, Some(0)), "{what}");
+                }
+                assert!(!Got::Picture(it().fitting(place)).is_held(), "nobody else has it");
+            }
+        }
+    }
 
     #[test]
     fn a_table_is_read_as_programs_write_it() {

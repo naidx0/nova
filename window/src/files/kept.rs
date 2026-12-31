@@ -4,9 +4,10 @@
 use nova_model::ThingId;
 use nova_model::files;
 use serde::{Deserialize, Serialize};
-use stencil_ui::{Document, Event, NodeId, ui};
+use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
 
 use super::card::{self, Things};
+use crate::gives;
 use crate::nova::Nova;
 use crate::press::{opens, press, soon};
 use crate::start::Icon;
@@ -81,14 +82,15 @@ pub fn pill(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     // Written again it is another picture.
     let when = files::file_path(&it.url).filter(|_| large).and_then(|it| std::fs::metadata(it).ok()?.modified().ok());
     let id = format!("large-{thing}-{when:?}-{}", it.url);
-    let (to, down, mut room) = (it.url.clone(), it.clone(), NodeId::default());
+    let (to, pulls, down, mut room) = (it.url.clone(), it.url.clone(), it.clone(), NodeId::default());
     let node = ui!(retain doc, at =>
         <div class="kept-place">
             if large {
                 <div class="glass kept-large" aria-hidden="true"><span class="made-picture"><i:{card::sign(&it.url)}/><span ref={&mut room} id={&id} class="made-small"></span></span></div>
             }
-            <div class="glass kept-pill" class:made-gone={gone}>
+            <div class="glass clear kept-pill" class:made-gone={gone}>
                 <button class="kept-go" disabled={gone} aria-label={if gone { format!("{}, {state}", it.name) } else { format!("Open {}", it.name) }} on:click={opens(move |n| { large_is(n, thing, false); follow(n, thing, &to); })}
+                    on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary && files::file_path(&pulls).is_some() { gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }}
                     on:pointerenter={move |doc: &mut Document, ev: &mut Event| rests(doc, ev.current, thing, true)}
                     on:pointerleave={move |doc: &mut Document, ev: &mut Event| rests(doc, ev.current, thing, false)}>
                     <span class="helper-sign"><i:{card::sign(&it.url)}/></span>

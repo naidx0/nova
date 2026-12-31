@@ -79,6 +79,7 @@ all! {
     with_memory_to_spare_every_tab_stays_as_it_is,
     a_page_says_what_it_weighs,
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
+    a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back,
     a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder,
     a_sleeping_page_does_what_it_is_told_and_may_be_closed,
     a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later,
@@ -117,6 +118,7 @@ all! {
     the_persons_hand_takes_the_page_from_an_agent_at_once,
     taking_back_a_page_cancels_a_delayed_second_press,
     the_persons_wheel_moves_an_agents_page_and_takes_nothing,
+    what_one_reads_holds_its_place_while_one_scrolls_up_a_page,
     what_an_agent_opens_puts_nothing_on_the_screen,
     an_agent_goes_on_in_a_window_that_is_folded_away,
     a_page_draws_for_its_agent_also_when_the_screen_is_locked,
@@ -1435,6 +1437,15 @@ fn a_page_that_an_agent_has_stays_in_its_window() {
     assert!(w.pages.hands(page, &other.pages));
 }
 
+/// Whether the engine's own words for the way back say that one stands so far down: across and down, as it writes both.
+fn stands_at(room: &Room, down: i32) -> bool {
+    let view = room.page().expect("it is there");
+    // SAFETY: a live view, on its own thread.
+    let state = unsafe { view.interactionState() }.and_then(|it| it.downcast::<NSData>().ok()).expect("its way back");
+    let place = [0i32.to_le_bytes(), down.to_le_bytes()].concat();
+    state.to_vec().windows(8).any(|it| it == place)
+}
+
 fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     let (_data, w) = world();
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
@@ -1444,7 +1455,8 @@ fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     w.pages.go(page, &w.site.at("/keeps"));
     w.hears(page, &News::Loaded { ok: true });
     w.js(&room, "scrollTo(0, 1200)");
-    w.wait(Duration::from_millis(300));
+    // The page says where it stands a moment later, and on a computer that is full that takes its time.
+    w.until("the engine knows where one reads", || stands_at(&room, 1200));
     let was = w.pages.was(page).expect("it is there");
     w.pages.close(page);
     let page = w.pages.open_again(Profile::Mine, &w.site.at("/keeps"), was);
@@ -1780,6 +1792,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.hears(*id, &News::Asleep(true));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     w.clear();
     seat(typed);
     assert_eq!(w.js(&room, "document.querySelector('input').value"), "x");
@@ -1794,6 +1808,25 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.hears(kept, &News::Title("/words".into()));
     w.pages.forward(kept);
     w.hears(kept, &News::Title("/keeps".into()));
+}
+
+/// With memory enough for all, so that nothing else ends its program.
+fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
+    let (_data, w) = world();
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.go(page, &w.site.at("/keeps"));
+    w.hears(page, &News::Title("/keeps".into()));
+    w.pages.put_away(page);
+    assert!(!w.pages.loses_nothing(page), "it is awake");
+    w.hears(page, &News::Asleep(true));
+    w.pages.put_away(page);
+    w.until("the end of its program", || w.pages.weighs(page).is_none());
+    w.clear();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    w.pages.place(page, room.place());
+    w.hears(page, &News::Loaded { ok: true });
+    w.pages.back(page);
+    w.hears(page, &News::Title("/words".into()));
 }
 
 fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
@@ -2796,6 +2829,55 @@ fn the_persons_wheel_moves_an_agents_page_and_takes_nothing() {
     assert_eq!((answer.end, answer.text.ends_with("10")), (End::Done, true), "each press once: {}", answer.text);
     let back = stands().split_off(before + went.len()).into_iter().min();
     assert!(back.is_some_and(|at| at < 200), "what it presses stands at the top, so it goes back there: {back:?}");
+}
+
+/// Up through a long talk in which heights are guessed until they are seen. From Safari 27 on the engine holds the place, and a
+/// site that does it itself is not pushed twice. An older one leaves that off, for good reason: switched on in WebKit 20621 it
+/// moved such a site by 280 points too few, threw the other by 793 points there and back, and did nothing under two fingers.
+/// `how_a_long_page_scrolls` has the numbers.
+fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
+    let (_data, w) = world();
+    w.draws();
+    let n = |it: &serde_json::Value| it.as_f64().expect("a number");
+    let measured = |path: &str| {
+        let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+        let page = w.open(path);
+        w.pages.place(page, room.place());
+        w.wait(Duration::from_millis(1500));
+        let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')") == "true";
+        w.js(&room, "(begins(), 1)");
+        for _ in 0..50 {
+            w.wheel(&room, (500.0, 400.0), 100);
+            w.wait(Duration::from_millis(60));
+        }
+        w.wait(Duration::from_millis(600));
+        let told = w.js(&room, "ends()");
+        println!("{path}, knows {knows}: {told}");
+        w.pages.close(page);
+        room.0.removeFromSuperview();
+        let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
+        (knows, is)
+    };
+    let mut faults = vec![];
+    for (path, most) in [("/chat?alone", 201.0), ("/chat?alone&itself", f64::MAX)] {
+        // A computer that stands still for a moment gives several turns of the wheel at once, and a site that holds its place
+        // by itself loses it then.
+        let stood_still = |(_, is): &(bool, serde_json::Value)| n(&is["gaps"][2]) > 250.0;
+        let mut it = measured(path);
+        for _ in 0..2 {
+            if stood_still(&it) {
+                it = measured(path);
+            }
+        }
+        let (knows, is) = it;
+        // On a slow computer two turns come in one picture.
+        let (asked, went, step) = (n(&is["asked"]), n(&is["went"]), n(&is["step"][2]));
+        let holds = knows || path.contains("itself");
+        if asked != 5000.0 || holds && ((went - asked).abs() > 60.0 || step > most) {
+            faults.push(format!("{path}: asked {asked:.0}, went {went:.0}, {step:.0} in one picture"));
+        }
+    }
+    assert!(faults.is_empty(), "{faults:?}");
 }
 
 fn what_an_agent_opens_puts_nothing_on_the_screen() {

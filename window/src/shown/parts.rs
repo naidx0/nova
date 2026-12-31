@@ -1,11 +1,13 @@
 //! Numbers, steps and colours in an answer. Each is a fence with one thing a line and its parts between `|`, so whoever does
 //! not draw them reads them all the same. While one is written each whole line stands, and none that is there moves.
 
+use nova_model::parts::{Form, cells, fences, forms};
 use stencil_kit::components::meter::paths;
 use stencil_markdown_view::{Builder, EmbedFence};
 use stencil_math::DVec2;
 use stencil_ui::{Document, Event, NodeId, Tag, ui};
 
+use super::card;
 use super::day::{self, Free};
 use super::picks::{self, Pick};
 use super::pictures::{self, Shot};
@@ -23,9 +25,10 @@ pub const LANGS: &[&str] = &[
     day::LANG,
     pictures::TWO,
     pictures::ROW,
+    card::LANG,
 ];
 /// Those that ask something.
-const ASKS: [&str; 4] = [picks::ONE, picks::MANY, slide::LANG, day::LANG];
+const ASKS: [&str; 5] = [picks::ONE, picks::MANY, slide::LANG, day::LANG, card::LANG];
 /// More than that nobody looks through.
 const MOST: usize = 40;
 /// Nor does a small line show more than so many numbers.
@@ -79,14 +82,14 @@ pub struct Colour {
 
 impl Number {
     fn read(line: &str) -> Option<Self> {
-        let mut all = line.split('|').map(str::trim);
-        let mut it = Self { name: all.next()?.into(), is: all.next()?.into(), ..Self::default() };
+        let mut all = cells(line).into_iter();
+        let mut it = Self { name: all.next()?, is: all.next()?, ..Self::default() };
         for more in all.filter(|it| !it.is_empty()) {
             let was = more.split(',').map(|it| it.trim().parse().ok().filter(|it: &f64| it.abs() < 1e15));
             match was.collect::<Option<Vec<_>>>() {
                 Some(was) if was.len() > MOST_BEFORE => return None,
                 Some(was) if was.len() > 2 && it.was.is_empty() => it.was = was,
-                _ if it.note.is_empty() => it.note = more.into(),
+                _ if it.note.is_empty() => it.note = more,
                 _ => return None,
             }
         }
@@ -103,9 +106,10 @@ impl Step {
             "next" => Stands::Next,
             _ => return None,
         };
-        let (name, note) = rest.split_once('|').unwrap_or((rest, ""));
-        let (name, note) = (name.trim().to_owned(), note.trim().to_owned());
-        (!name.is_empty()).then_some(Self { stands, name, note })
+        let mut all = cells(rest);
+        let name = all.remove(0);
+        all.retain(|it| !it.is_empty());
+        (!name.is_empty()).then(|| Self { stands, name, note: all.join(", ") })
     }
 
     fn heard(&self) -> &'static str {
@@ -162,19 +166,23 @@ pub fn may_ask(text: &str) -> bool {
 
 /// It asks something that is drawn. One with a mistake in it stands there as its words.
 pub fn asks(text: &str) -> bool {
-    fences(text).any(|(lang, it)| ASKS.contains(&lang) && Part::read(lang, it, true).is_some())
-}
-
-/// The language of each fence, and what is in it.
-fn fences(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.split("```")
-        .skip(1)
-        .step_by(2)
-        .map(|it| it.split_once('\n').unwrap_or((it, "")))
-        .map(|(lang, it)| (lang.trim(), it))
+    let reads = |lang: &str, it: &str| Part::read(lang, it, true).is_some();
+    fences(text).any(|(lang, it)| ASKS.contains(&lang) && lang != card::LANG && reads(lang, it))
+        || forms(text).next().is_some()
 }
 
 pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
+    if fence.lang == card::LANG {
+        let form = Form::read(fence.source, !fence.partial);
+        if form.is_none() && !fence.partial {
+            return None;
+        }
+        let figure = builder.el(parent, Tag::Figure, &["part"]);
+        if let Some(form) = form {
+            card::draw(builder.doc(), figure, form, !fence.partial);
+        }
+        return Some(figure);
+    }
     let part = Part::read(fence.lang, fence.source, !fence.partial);
     if part.is_none() && !fence.partial {
         return None;
@@ -205,6 +213,9 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
 
 /// So high it stands in for before it is drawn, in a talk of the usual width.
 pub fn height(fence: &EmbedFence<'_>) -> Option<f32> {
+    if fence.lang == card::LANG {
+        return Form::read(fence.source, !fence.partial).map(|it| card::height(&it));
+    }
     let (title, part) = Part::read(fence.lang, fence.source, !fence.partial)?;
     let rows = |many: usize, beside: usize, high: f32| many.div_ceil(beside) as f32 * high;
     let high = match &part {

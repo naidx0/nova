@@ -73,6 +73,13 @@ pub struct Engine {
     /// Its agent has the message, so it only says later whether that comes back.
     pub slow_back: bool,
     pub paces: Vec<nova_model::health::Pace>,
+    /// The newest first.
+    pub made: Vec<Piece>,
+    /// How often sessions were given what it remembers. None: it is from before one could ask for that.
+    pub times: Option<Given>,
+    /// What was done to what is remembered, the newest first. Nothing: it is of before that.
+    pub moments: Option<Vec<Moment>>,
+    pub asked_moments: Vec<AskMoments>,
     pub spent: Vec<nova_model::health::Spending>,
     pub logged: nova_model::health::Logged,
     pub takes: Vec<nova_model::health::Takes>,
@@ -96,6 +103,8 @@ pub struct Engine {
     pub came_old: bool,
     /// It still works out who wrote last in what is from before.
     pub came_sorting: bool,
+    /// It is from before one could ask for the older things that were made.
+    pub made_old: bool,
     /// The computer that the person is at, as it says. Nothing: it does not know that question.
     pub came_tells: Option<HostId>,
     /// What its agents did, and what was taken back of it.
@@ -122,6 +131,9 @@ pub struct Engine {
     pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
+    /// An `old` one tells nobody else of them.
+    pub plugins: Vec<servers::Plugin>,
+    pub asked_plugins: usize,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -197,9 +209,15 @@ impl Engine {
             room: false,
             old: false,
             parts: HashMap::new(),
+            plugins: vec![],
+            asked_plugins: 0,
             given: HashMap::new(),
             full: false,
             paces: vec![],
+            made: vec![],
+            times: Some(Given::default()),
+            moments: Some(vec![]),
+            asked_moments: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
             takes: vec![],
@@ -214,6 +232,7 @@ impl Engine {
             came_how: vec![],
             came_old: false,
             came_sorting: false,
+            made_old: false,
             came_tells: None,
             came_moved: vec![],
             came_back: vec![],
@@ -576,6 +595,14 @@ impl Engine {
                     }
                     return true;
                 }
+                if get == Get::Server(servers::AskServer::Plugins) {
+                    self.asked_plugins += 1;
+                    let words = "Open Nova on the computer that has this service.".into();
+                    let no = No { code: NoCode::Forbidden, words };
+                    let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
+                    line.down.push_back(Down::Got { id, got });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -637,11 +664,49 @@ impl Engine {
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
+                    Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
+                    Get::Held => Got::Held(Default::default()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
-                    Get::Library | Get::Made(_) | Get::MadeSince(_) => Got::Library(vec![]),
+                    Get::Library => Got::Library(self.made.iter().take(LIBRARY).cloned().collect()),
+                    Get::Given => match &self.times {
+                        Some(all) => Got::Given(all.clone()),
+                        None => {
+                            let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                            line.down.push_back(Down::Got { id, got: Err(no) });
+                            return true;
+                        }
+                    },
+                    Get::Moments(it) => {
+                        self.asked_moments.push(it.clone());
+                        match &self.moments {
+                            Some(all) => {
+                                // As on Windows, where the engine writes a folder in its own way.
+                                let key =
+                                    |it: &Option<String>| it.as_ref().map(|it| it.replace('/', "\\").to_lowercase());
+                                let all = all.iter().filter(|one| key(&one.folder) == key(&it.folder));
+                                let all = all.filter(|one| it.before.is_none_or(|last| (one.at, one.id) < last));
+                                Got::Moments(all.take(it.count as usize).cloned().collect())
+                            }
+                            None => {
+                                let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                                line.down.push_back(Down::Got { id, got: Err(no) });
+                                return true;
+                            }
+                        }
+                    }
+                    Get::LibraryAfter(..) if self.made_old => {
+                        let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                        line.down.push_back(Down::Got { id, got: Err(no) });
+                        return true;
+                    }
+                    Get::LibraryAfter(at, _) => {
+                        let rest = self.made.iter().skip_while(|it| it.at >= at);
+                        Got::Library(rest.take(LIBRARY).cloned().collect())
+                    }
+                    Get::Made(_) | Get::MadeSince(_) => Got::Library(vec![]),
                     Get::Shelve { .. } => Got::Shelved(0),
                     Get::Inbox(brain::AskBrain::Look(look)) => {
                         let is = |it: &&brain::Talk| match look.which {
@@ -787,7 +852,10 @@ impl Engine {
                     | Get::Check(_)
                     | Get::Server(_)
                     | Get::Shared { .. }
+                    | Get::Showed { .. }
                     | Get::Folders(_)
+                    | Get::Places(_)
+                    | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
@@ -812,6 +880,8 @@ impl Engine {
             | Up::Soon(_)
             | Up::Paged { .. }
             | Up::Yours(_)
+            | Up::Uses(_)
+            | Up::Rests(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -956,10 +1026,27 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Tidy { .. } if self.old => no(NoCode::Invalid),
+            Act::Tidy { id, tidy } => {
+                self.change(id, |t| {
+                    if t.tidy.is_none_or(|it| it.at <= tidy.at) {
+                        t.tidy = Some(tidy)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::Face { id, face } => {
                 self.change(id, |t| {
                     if t.face.as_ref().map(|it| it.at) <= face.as_ref().map(|it| it.at) {
                         t.face = face
+                    }
+                });
+                Outcome::Ok
+            }
+            Act::Panels { id, panels } => {
+                self.change(id, |t| {
+                    if t.panels.as_ref().is_none_or(|it| it.at <= panels.at) {
+                        t.panels = Some(panels)
                     }
                 });
                 Outcome::Ok
@@ -1120,6 +1207,12 @@ impl Engine {
                 }
                 _ => no(NoCode::Missing),
             },
+            Act::TakeBackMoment { moment, line, again } => {
+                let one = self.moments.iter_mut().flatten().find(|it| it.id == moment);
+                let lines = one.into_iter().flat_map(|it| &mut it.did);
+                lines.filter(|it| line.is_none_or(|n| n == it.n)).for_each(|it| it.back = !again);
+                Outcome::Ok
+            }
             Act::Plan(it) => {
                 let mut plan = match row(&self.file, PlanId::of(it.thing()).0) {
                     Some(Fact::Plan(plan)) => plan,
@@ -1366,7 +1459,7 @@ pub fn chance(c: &mut Engine, rng: &mut Rng) {
             c.write(vec![], vec![item]);
         }
         17 => {
-            let step = Step { text: "Look".into(), state: StepState::Now };
+            let step = Step { text: "Look".into(), state: StepState::Now, at: None };
             c.add(thing, Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps: vec![step] }] }));
         }
         18 => {
@@ -1471,7 +1564,7 @@ impl Link {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1528,6 +1621,7 @@ impl Link {
             | Down::Again { .. }
             | Down::SetHere(_)
             | Down::PageCut { .. }
+            | Down::ShowLent { .. }
             | Down::PageMay { .. } => true,
             Down::Devices(_)
             | Down::Plans(_)
@@ -1820,7 +1914,7 @@ impl App {
             link.old.clear();
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: "Nova's engine is not answering.".into() });
+            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
         }
     }
 
