@@ -16,6 +16,8 @@ pub struct Turn {
     t: ThingId,
     run: Option<RunId>,
     pub ended: Ended,
+    /// Where the next step says that it is.
+    pub at: String,
 }
 
 const BAD: &str = "✕ a basket of three breads adds up like the till (4 ms)\n✕ a whole week adds up like the till (9 ms)\n\nTests: 2 failed, 46 passed, 48 total";
@@ -35,10 +37,13 @@ impl Turn {
         let mut w = World::new(1);
         let t = w.thread(0, "Till");
         let run = Some(RunId(w.all[0].id()));
-        Self { w, t, run, ended: Ended { why: Why::Done, took: 27_000, ..Ended::default() } }
+        Self { w, t, run, ended: Ended { why: Why::Done, took: 27_000, ..Ended::default() }, at: String::new() }
     }
 
-    fn put(&mut self, body: Body) -> &mut Self {
+    fn put(&mut self, mut body: Body) -> &mut Self {
+        if let Body::Call(call) = &mut body {
+            call.at = std::mem::take(&mut self.at);
+        }
         self.w.all[0].now += 2_000;
         let item = self.w.all[0].item(self.t, self.run, body);
         self.w.all[0].write(vec![], vec![item]);

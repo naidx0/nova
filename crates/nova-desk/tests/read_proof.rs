@@ -402,6 +402,8 @@ fn without_a_count_the_tests_only_ran() {
         ("make test", "Done: 40 passed"),
         ("npx jest", "Tests: 9 passed, 9 total\nError: the worker did not stop"),
         ("npx jest", "Tests: 9 passed, 9 total\nerror Command failed with exit code 1."),
+        ("npx jest", "FAIL src/week.test.ts\n  the worker ran out of memory\nTests: 9 passed, 9 total"),
+        ("npx jest", "Tests: 9 passed, 9 total\nexit 1\nTests: 9 passed, 9 total"),
         ("npm test; echo $?", "Tests: 9 passed, 9 total\n1"),
         ("npm test; echo \"rc=$?\"", "Tests: 9 passed, 9 total\nrc=1"),
     ] {
@@ -474,6 +476,7 @@ fn what_writes_in_a_command_that_looks_is_seen() {
         "ls; (cd src && rm week.ts)",
         "if true; then rm src/week.ts; fi",
         "cat <(rm src/week.ts)",
+        "echo \\\"; rm src/week.ts; echo \\\"",
         "npx jest && npx prettier --write src",
         "npx jest; npx prettier --write src",
         "npx jest || python3 fix.py",
@@ -496,4 +499,45 @@ fn what_writes_in_a_command_that_looks_is_seen() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Codex says with each command and with each file where it is, and goes nowhere with `cd`.
+#[test]
+fn tests_are_of_the_folder_of_the_work_where_the_agent_says_both() {
+    let of = |wrote: &[(&str, &str, &str)], ran: &str| {
+        let mut t = Turn::new();
+        t.ended.seen = Some(true);
+        for (at, target, out) in wrote {
+            t.at = (*at).into();
+            t.wrote(target, 3, 1, out);
+        }
+        if wrote.is_empty() {
+            t.at = "/shop".into();
+            runs(&mut t, "python3 fix.py", "1 line", 0, true);
+            t.ended.wrote = vec![nova_model::Wrote { path: "src/till.ts".into(), added: 3, removed: 0, new: false }];
+            t.ended.changed_at = Some(t.now());
+        }
+        t.at = ran.into();
+        runs(&mut t, "npm test", GOOD, 0, true);
+        stands(&mut t)
+    };
+    let one = ("/shop/src/till.ts", "src/till.ts", "");
+    let two = ("/shop/web/a.ts", "2 files", "@@ web/a.ts\n+x\n@@ api/b.ts\n+y");
+    let far = ("/other/a.ts", "/other/a.ts", "");
+    let windows = ("C:\\shop\\src\\till.ts", "src\\till.ts", "");
+    for (wrote, ran) in [(&[one][..], "/shop"), (&[one], "/shop/"), (&[two], "/shop"), (&[windows], "C:\\shop")] {
+        assert_eq!(of(wrote, ran), "Passed: 9 tests passed", "{wrote:?} in {ran}");
+    }
+    let not = [
+        (&[one][..], "/shop/src"),
+        (&[one], "/other"),
+        (&[one], "/sho"),
+        (&[two], "/shop/web"),
+        (&[one, far], "/shop"),
+        // Nobody says where that is.
+        (&[], "/shop"),
+    ];
+    for (wrote, ran) in not {
+        assert_eq!(of(wrote, ran), "Unsaid: The tests ran", "{wrote:?} in {ran}");
+    }
 }
