@@ -244,6 +244,14 @@ fn beats(doc: &mut Document) {
         doc.set_state(root, beat);
         return;
     }
+    // The clock of the pictures was a little ahead of the wall. To draw what is due now would be to draw twice for one second.
+    // Where the wall stands still nothing is waited for.
+    if wall > beat.wall && (1..=AHEAD).contains(&(beat.next - wall)) {
+        let next = std::mem::replace(&mut beat.next, Ms::MAX);
+        beat.wall = wall;
+        doc.set_state(root, beat);
+        return comes(doc, next);
+    }
     // It was put back, so what was to come next comes later.
     let back = wall < beat.wall;
     // What was asked for is due, also where the two clocks do not go on together.
@@ -466,6 +474,8 @@ pub fn sleeps(doc: &mut Document) {
 
 /// The two clocks do not go by the same milliseconds, and to wake a little too early would be to wake twice.
 const LATER: f64 = 20.0;
+/// What wakes the window no more than this before its second was meant for that second.
+const AHEAD: Ms = 50;
 
 /// Count the same wall-clock boundaries while running and when the final duration arrives.
 pub fn seconds(start: Ms, end: Ms) -> Ms {
