@@ -40,7 +40,15 @@ impl<'a> Doing<'a> {
         let first = |far: &Far| steps.iter().position(|(is, _)| is == far);
         let at = [Far::Waits, Far::Works, Far::Stopped, Far::ToCome].iter().find_map(first).unwrap_or(0);
         let named = !it.title.is_empty() && (it.over() || !it.begun());
-        let says = if named { plain(&it.title) } else { steps.get(at)?.1.clone() };
+        // Nobody is at the next step until somebody presses Start.
+        let rests = it.begun() && !goes(it) && steps.get(at)?.0 == Far::ToCome;
+        let says = if named {
+            plain(&it.title)
+        } else if rests {
+            words::left(steps.iter().filter(|(far, _)| *far == Far::ToCome).count())
+        } else {
+            steps.get(at)?.1.clone()
+        };
         (!steps.is_empty()).then_some(Self { steps, at, says, page: true, parts: vec![] })
     }
 
@@ -60,6 +68,11 @@ impl<'a> Doing<'a> {
         let at = now.unwrap_or(done.min(steps.len().saturating_sub(1)));
         let says = steps.get(at)?.1.clone();
         Some(Self { steps, at, says, page: false, parts })
+    }
+
+    /// Each step is done.
+    pub fn over(&self) -> bool {
+        self.steps.iter().all(|(far, _)| *far == Far::Done)
     }
 
     /// How far each step is, those around the one it is at when there are many.
@@ -171,12 +184,12 @@ fn past_says(step: &Step) -> Option<String> {
 }
 
 impl Desk {
-    /// Nothing when nothing is left to do.
+    /// What goes on by a plan or a list. Nothing when nothing of it is left to do.
     pub fn doing(&self, thing: ThingId) -> Option<Doing<'_>> {
         if let Some(it) = self.plan(thing).filter(|it| !it.over()).and_then(Doing::of) {
             return Some(it);
         }
-        Doing::of_list(self.plan_now(thing)?.1)
+        Doing::of_list(self.plan_now(thing)?.1).filter(|it| !it.over())
     }
 
     /// The list that the agent keeps for itself, also when all of it is done.
