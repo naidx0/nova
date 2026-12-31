@@ -19,7 +19,7 @@ pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
-    NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, parts, plain_line,
+    NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, parts, plain_line, sources::Read,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -53,6 +53,10 @@ pub enum Part {
     /// One of the steps in such a row.
     Step,
     Item,
+    /// The pages of the web behind an answer, under all else of it, and what is no page of that list. The second has no row: it
+    /// is only open or shut.
+    Read,
+    Unread,
     /// What came out of a turn to be looked at, right under its last words.
     Made,
     /// The pictures that its agent looked at since it changed something last, while its steps are put away.
@@ -528,6 +532,11 @@ pub(crate) struct Away {
 
 fn is_work(item: &Item) -> bool {
     matches!(item.body, Body::Call(_) | Body::Thought { .. })
+}
+
+/// What was looked up for this answer, when it says under itself where it comes from.
+pub(crate) fn read_for(ended: &Ended) -> Option<&Read> {
+    ended.read.as_deref().filter(|it| it.stands)
 }
 
 pub(crate) fn is_end(item: &Item) -> bool {
@@ -1255,6 +1264,8 @@ impl Chat {
             | Part::Bunch
             | Part::Step
             | Part::Item
+            | Part::Read
+            | Part::Unread
             | Part::Made
             | Part::Saw
             | Part::Files
@@ -1293,6 +1304,13 @@ impl Chat {
         } else if id.part == Part::Item && self.at(n).is_some_and(crate::story::is_thought) {
             // Closed again it goes to its work.
             self.refresh(n, n, &[n], &[])
+        } else if id.part == Part::Read
+            && let Some((from, ..)) = self.turn_of(n)
+        {
+            // The line that is pressed stands under the last words.
+            let words = |n: &u64| self.at(*n).is_some_and(|it| matches!(it.body, Body::Words { .. }));
+            let all: Vec<_> = (from..n).rev().find(words).into_iter().chain([n]).collect();
+            self.refresh(all[0], n, &all, &[])
         } else {
             self.touch(id.item)
         }
@@ -2277,7 +2295,7 @@ impl Chat {
         let come = |new: &mut Vec<Slot>, behind: u64| {
             let before = new.len();
             new.extend(
-                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+                (END + 5..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
             );
             new.len() > before
         };
@@ -2372,6 +2390,9 @@ impl Chat {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
+                }
+                if read_for(ended).is_some() {
+                    new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
             } else if starts(item)
                 && let all = self.job(n)
@@ -3378,7 +3399,7 @@ impl Chat {
         });
         for (call, changes) in wrote.collect::<Vec<_>>().into_iter().rev() {
             let at = *seen.entry(&call.target).or_insert_with(|| {
-                files.push(File { path: call.target.clone(), added: 0, removed: 0 });
+                files.push(File { path: call.target.clone(), added: 0, removed: 0, new: false });
                 files.len() - 1
             });
             files[at].added += changes.added;

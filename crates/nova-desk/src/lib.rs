@@ -73,6 +73,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
@@ -3647,6 +3648,15 @@ impl Desk {
             says_took: !done || ended.is_some(),
             end: ended,
         })
+    }
+
+    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
+    /// open. Nothing: this answer does not say where it comes from.
+    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
+        let chat = self.chat(thing)?;
+        let (end, it) = chat.ended_with(row)?;
+        let id = RowId { item: end.id, part: Part::Read };
+        Some((chat::read_for(it)?, id, chat.is_open(id)))
     }
 
     /// The files that stand as made under the turn that ends here.

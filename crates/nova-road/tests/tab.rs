@@ -1772,6 +1772,66 @@ async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
     assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
 }
 
+/// Under an answer that was looked up on the web the phone says how many pages that was, and one tap lists them.
+#[tokio::test]
+async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
+    use nova_model::{Body, Ended, Item, ItemId, RunId, sources};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let page = |n, address: &str, title: &str, no| sources::Page {
+        n,
+        address: address.into(),
+        title: title.into(),
+        no,
+        ..serde_json::from_value(json!({"address":"", "at":1})).unwrap()
+    };
+    let read = |stands| sources::Read {
+        pages: vec![
+            page(1, "https://harbour.example/ferry", "The ferry to the island", None),
+            page(2, "https://town.example/old", "", Some(sources::Unread::NotThere)),
+        ],
+        own: sources::Own { many: 2, what: vec!["ferry prices".into(), "https://sea.example/boats".into()] },
+        stands,
+        ..Default::default()
+    };
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let hears = |phone: &mut Window, rev, read| {
+        let all = [
+            Body::Words { text: "It costs 4 euros.".into(), done: true },
+            Body::Ended(Ended { took: 90_000, read: Some(Box::new(read)), ..Ended::default() }),
+        ];
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+        phone.screen()["rows"].as_array().unwrap().clone()
+    };
+    let none = hears(&mut phone, 900, read(false));
+    assert!(none.iter().all(|it| it["pages"].is_null()), "work on code has no such line: {none:?}");
+    let rows = hears(&mut phone, 901, read(true));
+    let line = rows.last().unwrap().clone();
+    assert_eq!(
+        (&line["pages"], &line["open"], &line["all"]),
+        (&json!("2 pages"), &json!(false), &Value::Null),
+        "{rows:?}"
+    );
+    phone.press(json!({"action":"unfold","thread":thread,"row":line["id"]}));
+    let line = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
+    let all = json!([
+        {"name":"The ferry to the island", "site":"harbour.example", "url":"https://harbour.example/ferry"},
+        {"name":"sea.example/boats", "site":null, "url":"https://sea.example/boats"}
+    ]);
+    assert_eq!((&line["open"], &line["all"]), (&json!(true), &all), "{line}");
+    assert_eq!(line["rest"], "1 could not be read, 1 search");
+    assert_eq!(line["not"], json!(["town.example/old: Not there", "ferry prices"]));
+}
+
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.
 #[tokio::test]
 async fn what_agents_say_to_each_other_is_one_line_on_the_phone() {
