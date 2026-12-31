@@ -817,6 +817,9 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
 
 /// Out of a new tab, which stays as an empty one.
 fn send_behind(nova: &mut Nova, thing: ThingId) {
+    if fresh::goes_again(nova, thing) {
+        return;
+    }
     nova.act(|d| d.begins_behind(thing, true));
     send_as(nova, thing, None, None);
 }

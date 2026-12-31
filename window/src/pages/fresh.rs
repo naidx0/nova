@@ -22,6 +22,7 @@ pub const HINT: &str = "Address, or words to look for";
 /// Seconds until it looks again what runs here, and when nobody touched the window for a while. On a Mac each look starts a program.
 const LOOKS: f64 = 3.0;
 const RESTS: f64 = 60.0;
+const ALREADY: &str = "Open already, go there";
 /// So many pages are offered below the box of a new tab.
 const OFFERS: usize = 4;
 
@@ -36,11 +37,21 @@ pub struct Here {
 /// Everything there is to choose, in the order in which it stands there.
 pub fn all(nova: &Nova, thing: ThingId) -> Vec<Hit> {
     let web = seen(nova);
-    hits::hits(nova.desk.paper(thing).text, &web.known, &web.here.all, &nova.desk, now(), None)
+    let typed = nova.desk.paper(thing).text;
+    let mut all = hits::hits(typed, &web.known, &web.here.all, &nova.desk, now(), None);
+    // In the half of a split it would be torn out of its tab, so there it is only offered.
+    if !typed.trim().is_empty() && is_alone(nova, thing) && nova.desk.in_a_tab().is_none() {
+        hits::already(&mut all, &nova.desk);
+    }
+    all
+}
+
+fn is_alone(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.tab().is_some_and(|t| t.views() == [View::New(thing)])
 }
 
 pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
-    let alone = nova.desk.tab().is_some_and(|t| t.views() == [View::New(thing)]);
+    let alone = is_alone(nova, thing);
     match hit.is {
         _ if nova.desk.in_a_tab().is_some() => {
             nova.act(|d| d.typed(thing, ""));
@@ -53,7 +64,7 @@ pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
             nova.act(|d| d.typed(thing, ""));
             nova.act(|d| d.finds_into(thing, page));
         }
-        Is::Open(page) => {
+        Is::Open(page) | Is::There(page) => {
             let empty = nova.desk.tab().map(|t| t.id);
             nova.act(|d| {
                 d.typed(thing, "");
@@ -145,10 +156,13 @@ fn line(
 ) -> NodeId {
     let address = bare(&hit.address);
     let with = nova.desk.searches().0;
+    let twice = format!("{ALREADY}. {} opens it again", crate::keys::here("Ctrl Enter"));
     let (first, second) = match hit.is {
         Is::Look => (format!("Search {with}"), &*hit.name),
         Is::Typed => (format!("Open {address}"), ""),
         Is::Open(_) => (hit.name.clone(), there),
+        Is::There(_) if chosen => (hit.name.clone(), &*twice),
+        Is::There(_) => (hit.name.clone(), ALREADY),
         _ => (hit.name.clone(), address),
     };
     // What says the same twice says it once.
