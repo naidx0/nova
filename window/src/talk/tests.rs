@@ -6995,6 +6995,46 @@ fn who_helps_is_watched_in_the_session_where_the_person_chose_it() {
     );
 }
 
+/// The letters of Windows make a glass of so and so many dots and a half. The talk went up by one for that, each time that it
+/// was opened (#730).
+#[test]
+fn the_glass_with_who_helps_moves_no_talk_whatever_height_its_letters_have() {
+    let mut s = talk(&format!(
+        "say {}\n{}wait",
+        "One more line of what was found out about the till.\\n\\n".repeat(30),
+        many(3).1
+    ));
+    s.until("a sign", |s| s.says(".talk-says") == "Waits for 3 helpers" && !s.all(".answer p").is_empty());
+    let mut wrong = vec![];
+    for scale in [1.0, 1.5] {
+        s.window.ui.set_viewport(1440.0, 900.0, scale);
+        for more in 0..6 {
+            let more = more as f32 / 6.0;
+            s.window.ui.add_sheet("letters", &format!(".crew-glass {{ padding-bottom: {}px; }}", 6.0 + more));
+            s.run(900.0);
+            let y = |s: &mut Screen| {
+                let it = *s.all(".answer p").last().unwrap();
+                s.rect(it)[1]
+            };
+            let was = y(&mut s);
+            assert!(s.all(".crew-glass").is_empty());
+            for open in [true, false] {
+                let switch = s.one(".crew-switch");
+                s.press_with(switch, PointerButton::Primary);
+                s.over_nothing();
+                for _ in 0..60 {
+                    s.run(8.0);
+                    let now = y(&mut s);
+                    if now != was && !wrong.contains(&(scale, more, open, was, now)) {
+                        wrong.push((scale, more, open, was, now));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "scale, more, opens, was, is: {wrong:#?}");
+}
+
 /// The page of the helper that asks, beside its session. Its question stands there then, and the row is over the box.
 fn beside_who_asks(s: &mut Screen) {
     s.until("its question", |s| !s.all(".question-of").is_empty());
