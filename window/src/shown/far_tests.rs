@@ -16,10 +16,14 @@ const ROAD: &str = "other";
 const AWAY: &str = "On Studio, which is away";
 
 fn png(wide: u32, high: u32) -> Vec<u8> {
+    tinted(wide, high, [236, 190, 84, 255])
+}
+
+fn tinted(wide: u32, high: u32, ground: [u8; 4]) -> Vec<u8> {
     let tone = |at: u32| {
         let (x, y) = (at % wide, at / wide);
         let edge = x < 6 || y < 6 || x >= wide - 6 || y >= high - 6 || x / 40 == 3;
-        stencil_ui::color::Rgba8(if edge { [40, 44, 58, 255] } else { [236, 190, 84, 255] })
+        stencil_ui::color::Rgba8(if edge { [40, 44, 58, 255] } else { ground })
     };
     let mut to = vec![];
     stencil_image::encode_png(wide, high, &(0..wide * high).map(tone).collect::<Vec<_>>(), &mut to).unwrap();
@@ -346,10 +350,18 @@ fn pictures_of_pictures_from_afar() {
         let Get::Picture { name, dots, .. } = get else { panic!("{get:?}") };
         match name.trim_start_matches("/shop/") {
             "gone.png" => a.no(id, NoCode::Missing),
+            "was.png" => a.gives_whole(id, &tinted(1_440, 900, [150, 160, 172, 255])),
             "three.png" => a.gives_whole(id, &png(200, 300)),
             _ => a.gives_whole(id, &png(dots[0].min(1_440), dots[1].min(900))),
         }
         left -= 1;
+    }
+    // They are read beside the window, and the large ones take a while.
+    if left == 0 {
+        a.s.until("all five stand there", |s| stand(s) == 5);
+        a.swipes(true);
+        a.s.run(600.0);
+        a.s.shots("pictures-afar-swiped", &[(1440.0, 1000.0)], 500.0);
     }
     a.swipes(false);
     a.s.run(600.0);
