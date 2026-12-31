@@ -949,9 +949,13 @@ fn pictures_of_what_pops_up() {
             }
             s.over_nothing();
             s.run(600.0);
-            for (name, open) in
-                [("slash", "/"), ("at", "@"), ("models", ".model"), ("menu", "[id^=\"more-\"][title=\"More\"]")]
-            {
+            for (name, open) in [
+                ("slash", "/"),
+                ("at", "@"),
+                ("models", ".model"),
+                ("plus", "[id^=\"plus-\"]"),
+                ("menu", "[id^=\"more-\"][title=\"More\"]"),
+            ] {
                 if open.len() == 1 {
                     s.types(open);
                 } else if s.all(open).is_empty() {
@@ -967,6 +971,9 @@ fn pictures_of_what_pops_up() {
                 }
                 s.run(500.0);
             }
+            s.window.nova.tell_undo("Session settled", |_| ());
+            s.run(600.0);
+            s.still(&format!("pops-{look}-{over}-note"));
         }
     }
 }
