@@ -18,7 +18,10 @@ const WORKS: Mark = Mark::Working { work: Work::Think };
 fn opens(host: &mut Engine, of: ThingId, line: &str) -> BatchId {
     let item = ItemId::new();
     let (id, by) = (BatchId::of(of, item.0), Some(StartedBy::Said { item, n: 3, line: line.into() }));
-    host.write(vec![Fact::Batch(nova_model::Batch { id, rev: 0, of, by, made: 40, away: vec![] })], vec![]);
+    host.write(
+        vec![Fact::Batch(nova_model::Batch { id, rev: 0, of, by, made: 40, away: vec![], settled: vec![] })],
+        vec![],
+    );
     id
 }
 
@@ -92,7 +95,7 @@ fn helpers_of_whom_nobody_knows_the_message_are_told_apart_by_when_they_were_sta
         let host = &mut w.all[0];
         let batch = row.then(|| BatchId::of(boss, boss.0));
         for id in batch {
-            let its = nova_model::Batch { id, rev: 0, of: boss, by: None, made: 1, away: vec![] };
+            let its = nova_model::Batch { id, rev: 0, of: boss, by: None, made: 1, away: vec![], settled: vec![] };
             host.write(vec![Fact::Batch(its)], vec![]);
         }
         let mut helper = |name: &str, from, at: i64| {
@@ -161,7 +164,10 @@ fn the_page_of_helpers_has_its_batches_in_one_order() {
     helper(gone, "G", now - MINUTE, Mark::Seen, over(now - MINUTE));
     for (id, name) in ids.into_iter().zip(names) {
         let by = Some(StartedBy::Named(name.into()));
-        host.write(vec![Fact::Batch(nova_model::Batch { id, rev: 0, of: boss, by, made: 1, away: vec![] })], vec![]);
+        host.write(
+            vec![Fact::Batch(nova_model::Batch { id, rev: 0, of: boss, by, made: 1, away: vec![], settled: vec![] })],
+            vec![],
+        );
     }
     w.rest();
     let its = w.app.desk.batches(boss).into_iter().find(|it| it.id == Some(gone)).unwrap();
@@ -236,7 +242,7 @@ fn who_begins_next_comes_from_the_plan_and_from_nothing_else() {
     plan.starts = 1;
     let batch = BatchId::of_plan(&plan);
     let by = Some(StartedBy::Named("Open on Sundays".into()));
-    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] };
+    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![], settled: vec![] };
     w.all[0].write(vec![Fact::Batch(row)], vec![]);
     let its = [0, 1].map(|at| {
         let id = w.all[0].thread(space, words[at]);
@@ -388,9 +394,11 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[works, ends], DoBatch::Stop)]);
     assert!(w.app.desk.thing(stays).unwrap().busy() && w.app.desk.thing(works).unwrap().line == STOPPED);
 
-    // The last one ends, and one of them was put away before by itself.
+    // The last one ends. Each of them was settled before, by the person or because nobody looked at it for long: that puts no
+    // batch away.
     w.all[0].change(stays, |it| it.mark = Mark::Seen);
     w.app.desk.settle(done, true);
+    w.app.desk.settle(works, true);
     w.rest();
     assert!(!w.app.desk.batches(boss)[0].away);
     let its = w.app.desk.batches(boss).remove(0);
@@ -398,7 +406,7 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     w.rest();
     assert!(w.app.desk.batches(boss)[0].away);
     let pressed = std::mem::take(&mut w.all[0].batched);
-    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[works, ends, stays], DoBatch::PutAway)]);
+    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[done, works, ends, stays], DoBatch::PutAway)]);
     let Act::Batch { at: Some(_), .. } = pressed[0] else { panic!("without its time: {pressed:?}") };
     // One of them works again, so it is in sight.
     w.all[0].change(ends, |it| it.mark = WORKS);
@@ -409,9 +417,34 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
     w.app.desk.bring_batch_back(&its);
     w.rest();
     let pressed = std::mem::take(&mut w.all[0].batched);
-    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[works, ends, stays], DoBatch::BringBack)]);
+    assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[done, works, ends, stays], DoBatch::BringBack)]);
     let settled = |id| w.app.desk.thing(id).unwrap().settled;
-    assert_eq!((settled(works), settled(done), w.app.desk.batches(boss)[0].away), (false, true, false));
+    assert_eq!((settled(works), settled(done), w.app.desk.batches(boss)[0].away), (true, true, false));
+}
+
+/// All of them were settled before one by one. The batch is in sight, one press puts it away, and one brings it back with each
+/// of them as it was.
+#[test]
+fn only_the_press_puts_a_batch_away_and_not_that_its_helpers_are_settled() {
+    let mut w = World::new(1);
+    let boss = w.thread(0, "Boss");
+    let space = w.all[0].spaces()[0];
+    let batch = opens(&mut w.all[0], boss, "Build the page");
+    let its = ["One", "Two"].map(|name| w.all[0].thread(space, name));
+    for id in its {
+        w.all[0].change(id, |it| (it.from, it.batch, it.settled) = (Some(boss), Some(batch), true));
+    }
+    w.rest();
+    let away = |w: &World| (w.app.desk.batches(boss)[0].away, its.map(|id| w.app.desk.thing(id).unwrap().settled));
+    assert_eq!(away(&w), (false, [true; 2]));
+    for (press, is) in [(Desk::put_batch_away as fn(&mut Desk, &Batch), true), (Desk::bring_batch_back, false)] {
+        let it = w.app.desk.batches(boss).remove(0);
+        press(&mut w.app.desk, &it);
+        w.act();
+        assert_eq!(away(&w), (is, [true; 2]), "at once");
+        w.rest();
+        assert_eq!(away(&w), (is, [true; 2]));
+    }
 }
 
 /// What one asks for the page looks at the helpers of that session and at nobody else, a few times each. Half of them are on
@@ -498,7 +531,7 @@ fn the_page_hears_of_a_press_and_a_stop_that_came_too_late_leaves_nobody_stoppin
     assert!(!w.app.desk.stopping(one), "it still works, and can be stopped once more");
     w.all[0].no_batch = false;
     w.app.shows.clear();
-    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by: None, made: 1, away: vec![one] };
+    let row = nova_model::Batch { id: batch, rev: 0, of: boss, by: None, made: 1, away: vec![one], settled: vec![] };
     w.all[0].write(vec![Fact::Batch(row)], vec![]);
     w.rest();
     assert!(w.app.shows.contains(&Show::Thing(boss)), "{:?}", w.app.shows);

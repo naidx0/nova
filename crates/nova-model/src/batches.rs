@@ -21,6 +21,9 @@ pub struct Batch {
     /// them that works again is not away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<ThingId>,
+    /// Those of them that were settled already. They stay so when the batch comes back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<ThingId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

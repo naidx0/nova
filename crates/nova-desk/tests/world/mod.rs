@@ -1002,12 +1002,18 @@ impl Engine {
                     BringBack => its.away.extract_if(.., |it| things.is_empty() || things.contains(it)).collect(),
                     _ => things.clone(),
                 };
-                for id in &things {
+                let was = |id: &ThingId| self.things().iter().any(|t| t.id == *id && t.settled && !t.inside);
+                if does == PutAway {
+                    its.settled.extend(things.iter().copied().filter(was));
+                }
+                let stay = std::mem::take(&mut its.settled);
+                for id in things.iter().filter(|id| does == Stop || !stay.contains(id)) {
                     self.change(*id, |t| match does {
                         Stop => (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into()),
                         does => t.pressed(does == PutAway, at),
                     });
                 }
+                its.settled = stay.into_iter().filter(|id| does != BringBack || !things.contains(id)).collect();
                 if does == PutAway {
                     its.away.extend(things);
                 }

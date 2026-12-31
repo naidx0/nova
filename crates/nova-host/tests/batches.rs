@@ -240,7 +240,9 @@ async fn what_one_press_puts_away_one_press_brings_back() {
     p.w.ok(Act::Batch { batch, things: vec![one, two, three], does: DoBatch::PutAway, at: Some(at) }).await;
     let is = |w: &Window, away: &[ThingId]| all.iter().all(|id| w.thing(*id).settled == away.contains(id));
     p.w.until("they are away", |w| is(w, &[one, two, three])).await;
-    assert_eq!((&p.batch(one).away[..], p.w.thing(two).settled_at), (&[two, three][..], Some(at)));
+    let its = p.batch(one);
+    assert_eq!((&its.away[..], &its.settled[..]), (&[one, two, three][..], &[one][..]));
+    assert_eq!(p.w.thing(two).settled_at, Some(at));
     p.again().await;
     p.w.until("the same after a kill", |w| w.things.contains_key(&late) && is(w, &[one, two, three])).await;
 
@@ -318,7 +320,7 @@ fn fill(folder: &Path, count: usize, before: bool) -> (ThingId, BatchId, Vec<Thi
             w.put_workspace(Workspace::new(workspace, "Work".into(), None, 1))?;
             w.put_thing(Thing::new(boss, workspace, kind(), "Boss".into(), 1))?;
             if !before {
-                w.put_batch(Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![] })?;
+                w.put_batch(Batch { id: batch, rev: 0, of: boss, by, made: 1, away: vec![], settled: vec![] })?;
             }
             let run = Some(RunId(uuid::Uuid::now_v7()));
             let (text, sent) = ("Look at every part".into(), Sent::Taken);

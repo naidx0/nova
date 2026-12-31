@@ -167,7 +167,7 @@ fn started_by(w: &Write, session: &Thing, item: &Item) -> Result<Option<StartedB
 fn opens(w: &mut Write, of: ThingId, what: Uuid, by: Option<StartedBy>, made: Ms) -> Result<BatchId> {
     let id = BatchId::of(of, what);
     match w.batch(id)? {
-        None => w.put_batch(Batch { id, rev: 0, of, by, made, away: vec![] })?,
+        None => w.put_batch(Batch { id, rev: 0, of, by, made, away: vec![], settled: vec![] })?,
         // Another one of it was started since the update, before this one of before had its turn.
         Some(it) if it.made > made => w.put_batch(Batch { made, ..it })?,
         Some(_) => {}
