@@ -187,15 +187,20 @@ def once(program, turn, port):
     finally: ends(win.at)
 
 
-def main(programs, rounds):
-    test()
+def serves():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_port
+
+
+def main(programs, rounds):
+    test()
+    port = serves()
     got = {it.name: [] for it in programs}
     for turn in range(rounds):
         for it in programs if turn % 2 else programs[::-1]:
-            got[it.name].append(once(it, turn, server.server_port))
+            got[it.name].append(once(it, turn, port))
     middle = lambda them: f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})"
     for name, runs in got.items():
         print(f"\n== {name}: the middle, and each run")
