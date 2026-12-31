@@ -514,6 +514,70 @@ fn the_terminal_of_github_comes_by_itself_without_the_keyboard() {
     a.run(16.0);
 }
 
+/// Whoever went somewhere else stays there, as with an agent, and the line leads to its question.
+#[test]
+fn the_terminal_of_github_stays_behind_for_who_went_somewhere_else() {
+    let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
+    b.until("GitHub of the Desk", |s| s.says("#whole").contains("2 need a sign-in"));
+    std::fs::write(makers.at.join("gh.asks"), "").unwrap();
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("grok.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.window.nova.focus_box();
+    b.run(64.0);
+    b.types("half a word");
+    b.run(400.0);
+    let front = b.window.nova.desk.front();
+    makers.yes("grok");
+    waits(&mut b, "it runs", |_| makers.has("github.came"));
+    for _ in 0..40 {
+        b.jump(0.5);
+        b.run(32.0);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(b.window.nova.desk.front(), front, "{}", b.text());
+    }
+    assert_eq!(b.window.nova.desk.paper(front.thing().unwrap()).text, "half a word");
+    assert!(b.says(ROUND).contains("Sign in to GitHub"), "{}", b.says(ROUND));
+    b.press("#round-shows");
+    b.until("its terminal", |s| !s.all(".term").is_empty());
+    b.run(300.0);
+    b.key(Key::Enter, Modifiers::default());
+    waits(&mut b, "the end", |s| makers.has("gh.heard") && s.all(ROUND).is_empty());
+    a.run(16.0);
+}
+
+/// Nothing comes after the last one, so there is nothing to wait for: it is said at once, and no line stands there without words.
+#[test]
+fn the_last_one_that_fails_is_said_at_once_also_while_somebody_writes() {
+    let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)], None);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    makers.yes("codex");
+    waits(&mut b, "the last one", |_| makers.has("grok.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.window.nova.focus_box();
+    b.run(64.0);
+    makers.no("grok");
+    for _ in 0..200 {
+        b.types("w");
+        b.run(250.0);
+        if b.all(ROUND).is_empty() {
+            break;
+        }
+        assert!(!b.says(".round-says").is_empty(), "it says nothing");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(b.all(ROUND).is_empty(), "{}", b.says(ROUND));
+    assert!(
+        b.window.nova.notes.iter().any(|it| it.contains("Grok Build did not sign in")),
+        "{:?}",
+        b.window.nova.notes
+    );
+    a.run(16.0);
+}
+
 /// A web page keeps its letters to itself. While one has the keyboard it counts when this computer was last touched, and in a
 /// test that is always now.
 #[test]
