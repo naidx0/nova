@@ -127,10 +127,20 @@ pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     None
 }
 
+/// It is one of the sheet beside the slim list, which has what is settled.
+fn in_sheet(nova: &Nova) -> bool {
+    let on = nova.see::<Rests>().on.as_ref().map(|(id, _)| *id);
+    nova.slim() && nova.is_open(words::SETTLED) && on.and_then(|id| nova.desk.thing(id)).is_some_and(|it| it.settled)
+}
+
 /// Where it stands beside the list, and how wide it is. None: there is no room for it, or no list.
 fn place(nova: &Nova) -> Option<(f32, f32)> {
     let lies_over = nova.is_open(OVER) || edge::is_out(nova, Edge::List);
-    let list = if lies_over { FREE + nova.list_wide() } else { nova.left_wide() };
+    let list = match lies_over {
+        true => FREE + nova.list_wide(),
+        false if in_sheet(nova) => nova.left_wide() + GAP + nova.list_wide(),
+        false => nova.left_wide(),
+    };
     let left = list + GAP;
     let wide = (nova.wide - left - FREE).min(WIDE);
     // Of a list that went from under the pointer nothing says so.
@@ -231,9 +241,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
             }
         </div>
     );
-    // Over the sheet that the list is in a narrow window.
+    // Over the sheet that the list is in a narrow window, or that has what is settled.
     if comes
-        && nova.is_open(OVER)
+        && (nova.is_open(OVER) || in_sheet(nova))
         && let Some(card) = doc.get_element_by_id("about")
     {
         doc.show_top_layer(card, LayerTier::Tooltip, InputTrap::None);
@@ -242,7 +252,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
 
 /// As high as its session, unless there is no room for it down there. `was`: how high it stood.
 pub fn fit(doc: &mut Document, nova: &Nova, was: &mut f32) {
-    let line = now(nova).and_then(|(_, line)| doc.get_element_by_id(line));
+    let on = now(nova);
+    let line = on.and_then(|(_, line)| doc.get_element_by_id(line));
+    // Its row went, and of a row that is taken out nobody hears that the pointer or the keyboard left it.
+    if on.is_some() && line.is_none() {
+        soon(doc, away);
+    }
     let (Some(card), Some(line)) = (doc.get_element_by_id("about"), line) else { return *was = f32::NAN };
     let part = nova.larger();
     let foot = doc.get_element_by_id("foot").map_or(doc.viewport.h, |foot| doc.rect(foot).raw().y);
