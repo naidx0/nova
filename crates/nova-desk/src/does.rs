@@ -217,7 +217,14 @@ impl Desk {
             )
             .chain(settings.into_iter().filter_map(set))
             .chain(taken)
-            .chain(PLACES.iter().chain(here).filter_map(|(to, name, other)| plain(Doable::Go(*to), name, other)))
+            .chain(
+                PLACES
+                    .iter()
+                    .chain(here)
+                    // Nobody who has none is led to where they would stand.
+                    .filter(|it| it.0 != Where::Routines || !self.routines().is_empty())
+                    .filter_map(|(to, name, other)| plain(Doable::Go(*to), name, other)),
+            )
             .collect();
         all.sort_by_key(|it| it.0);
         all.into_iter().map(|it| it.1).collect()

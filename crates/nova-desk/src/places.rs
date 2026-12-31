@@ -741,6 +741,8 @@ pub(crate) struct Places {
     /// Of the two that stand there the person chose what Nova made, last.
     #[serde(default)]
     pub library: bool,
+    #[serde(default)]
+    pub made_by: crate::table::MadeBy,
     /// The last number that a tab, a pane or a split got.
     last: u64,
     /// How far back Ctrl+Tab has gone while Ctrl is held.

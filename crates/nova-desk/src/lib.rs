@@ -78,6 +78,7 @@ mod steers;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
 pub use story::{BLOCK, Tally};
+pub mod panels;
 mod swap;
 pub mod table;
 mod takes;
@@ -90,6 +91,7 @@ mod usage;
 mod uses;
 mod waits;
 pub mod went;
+pub mod whence;
 pub mod words;
 pub mod works;
 
@@ -405,9 +407,18 @@ pub(crate) struct Host {
     logged: Logged,
     /// What takes it, as long as somebody looks at that.
     takes: takes::Heard,
+    /// How often sessions were given there what is remembered, once it has said so, and how it stood when that was asked for.
+    given: Option<nova_model::Given>,
+    given_of: Option<panels::Stood>,
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
+    /// More of it lies there after this one.
+    library_to: Option<own::Last>,
+    /// The older ones are here, and are looked at once more from here on: some may be gone since.
+    library_again: Option<own::Last>,
+    /// An older Nova is there. It has more, and cannot say what.
+    library_short: bool,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -501,8 +512,12 @@ enum Asked {
     /// What takes that computer, or with true its disk.
     Takes(bool),
     Library,
+    /// How often sessions were given what is remembered.
+    Given,
     Came(came::Of),
+    LibraryAfter(own::Last),
     Made(String),
+    Showed(ItemId),
     /// How far this one knows what that computer has, and what it was told last.
     Shelve(usize, Option<Ms>),
     /// What this one has that is new to that computer.
@@ -533,6 +548,9 @@ impl Luck {
         uuid::Builder::from_unix_timestamp_millis(now.max(0) as u64, &bytes).into_uuid()
     }
 }
+
+/// So many of those are kept.
+const SHOWED: usize = 80;
 
 #[derive(Default)]
 pub struct Desk {
@@ -567,6 +585,13 @@ pub struct Desk {
     /// The person closed the page where these ask for their Allow.
     shut_allow: std::collections::HashSet<ServerId>,
     pub(crate) hosts: Vec<Host>,
+    /// Another one after each change of what was made or found.
+    library_rev: u64,
+    /// What agents only showed in their talks, for the small pictures of the library: the last that came first.
+    showed: std::collections::VecDeque<(ItemId, String)>,
+    asks_showed: std::collections::HashSet<ItemId>,
+    /// What the person looks for in the library now.
+    pub(crate) seeks_made: String,
     /// Every row as it shows: what the host said, with what was asked for here laid over it.
     pub(crate) rows: held::Rows,
     /// What the host said about rows that have something laid over them.
@@ -1003,6 +1028,18 @@ impl Desk {
         self.hosts[h].watching = false;
         self.server_lost(h);
         self.came_lost(h);
+        // What was not answered is asked for once more.
+        if self.asked.values().any(|(at, it)| *at == h && matches!(it, Asked::Library)) {
+            self.hosts[h].library_of = None;
+        }
+        if self.asked.values().any(|(at, it)| *at == h && matches!(it, Asked::Given)) {
+            self.hosts[h].given_of = None;
+        }
+        for (_, it) in self.asked.values().filter(|it| it.0 == h) {
+            if let Asked::Showed(item) = it {
+                self.asks_showed.remove(item);
+            }
+        }
         self.asked.retain(|_, (at, _)| *at != h);
         self.came_unlinked(h);
         self.soon.take_if(|(at, ..)| *at == h);
@@ -1530,6 +1567,9 @@ impl Desk {
                 if a.face != b.face {
                     [Show::List, Show::Tabs, Show::Control].into_iter().for_each(|it| self.show(it));
                 }
+                if a.panels != b.panels {
+                    self.show(Show::Control);
+                }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
                     b.from.into_iter().chain([thing]).for_each(|it| self.show(Show::Box(it)));
@@ -1763,15 +1803,36 @@ impl Desk {
             }
             (Asked::Came(of), got) => self.came_came(h, id, of, got),
             (Asked::Library, Ok(Got::Library(all))) => {
-                self.hosts[h].library = Some(all);
+                self.library_came(h, all);
                 self.show(Show::Control);
             }
-            (Asked::Made(words), Ok(Got::Library(all))) => {
-                self.hosts[h].found = (words, all);
+            (Asked::Given, Ok(Got::Given(all))) => {
+                self.hosts[h].given = Some(all);
                 self.show(Show::Control);
+            }
+            (Asked::LibraryAfter(after), got) => {
+                self.hosts[h].library_short = matches!(&got, Err(no) if no.code == nova_model::NoCode::Invalid);
+                self.older_library_came(h, after, if let Ok(Got::Library(all)) = got { Some(all) } else { None });
+                self.show(Show::Control);
+            }
+            // The broad words of before can take longer than the last ones.
+            (Asked::Made(words), got) => {
+                if words == self.seeks_made {
+                    self.hosts[h].found = (words, if let Ok(Got::Library(all)) = got { all } else { vec![] });
+                    self.library_rev += 1;
+                    self.show(Show::Control);
+                }
+            }
+            (Asked::Showed(item), got) => {
+                if let Ok(Got::Shared(words)) = got {
+                    self.asks_showed.remove(&item);
+                    self.showed.push_front((item, words));
+                    self.showed.truncate(SHOWED);
+                    self.show(Show::Control);
+                }
             }
             (Asked::Library, _) => _ = self.hosts[h].library.get_or_insert_default(),
-            (Asked::Spent | Asked::Logged | Asked::Made(_), _) => {}
+            (Asked::Spent | Asked::Logged | Asked::Given, _) => {}
             // An older computer does not know these two, and then it does without.
             (Asked::Shelve(from, last), Ok(Got::Shelved(knows))) => self.knows_until(h, from, last, knows),
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),
@@ -3826,6 +3887,15 @@ impl Desk {
     /// What Nova made stands there, and not what it does.
     pub fn at_library(&self) -> bool {
         self.places.library
+    }
+
+    /// In which order what was made stands.
+    pub fn made_by(&self) -> table::MadeBy {
+        self.places.made_by
+    }
+
+    pub fn sort_made(&mut self, by: table::MadeBy) {
+        self.places.made_by = by;
     }
 
     pub fn show_library(&mut self, library: bool) {

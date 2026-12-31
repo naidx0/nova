@@ -1,10 +1,12 @@
 //! The kinds of rows that are only kept: one of them, all of them, a new or changed one, and one that goes.
 
-use crate::{Result, Write, missing};
+use crate::{Finder, Result, Write, column, missing};
 use nova_model::{
-    Errand, ErrandId, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server, ServerId,
+    Errand, ErrandId, Given, GivenDay, Gone, Memory, MemoryId, Ms, Routine, RoutineId, Row, Rule, RuleId, Server,
+    ServerId,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::BTreeMap;
 
 macro_rules! kinds {
     ($($kind:ident $id:ident: $one:ident $all:ident $put:ident $delete:ident,)*) => {
@@ -125,6 +127,34 @@ pub(crate) fn sums_given(db: &Connection, now: Ms) -> Result<()> {
         [],
     )?;
     Ok(())
+}
+
+impl Finder {
+    /// How often sessions were given what is remembered, in the four weeks that end today.
+    pub fn given(&self, today: i64) -> Result<Given> {
+        let first = today + 1 - GIVEN;
+        let (mut of, mut days) = (vec![], BTreeMap::<_, u64>::new());
+        // The words of a sentence are read once, and not for each of its days.
+        let mut all = self.0.prepare_cached("SELECT memory, sum(times) FROM given WHERE day >= ? GROUP BY memory")?;
+        let all = all.query_map([first], |r| Ok((MemoryId(r.get(0)?), r.get::<_, u64>(1)?)))?;
+        let all = all.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut row = self.0.prepare_cached("SELECT json FROM rows WHERE id = ?")?;
+        let mut each =
+            self.0.prepare_cached("SELECT day, sum(times) FROM given WHERE memory = ? AND day >= ? GROUP BY day")?;
+        for (id, times) in all {
+            let Some(Row::Memory(it)) = row.query_row([id.0], column::<Row>).optional()? else { continue };
+            if it.gone() {
+                continue;
+            }
+            of.push((id, times));
+            for one in each.query_map(params![id.0, first], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u64>(1)?)))? {
+                let (day, times) = one?;
+                *days.entry((it.folder.clone(), day)).or_default() += times;
+            }
+        }
+        let day = |((folder, day), times)| GivenDay { folder, day, times };
+        Ok(Given { of, days: days.into_iter().map(day).collect() })
+    }
 }
 
 impl Write<'_> {

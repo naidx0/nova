@@ -120,6 +120,13 @@ pub struct Sentence<'a> {
     pub computer: Option<&'a str>,
 }
 
+impl<'a> Sentence<'a> {
+    /// The folder that it is about, for as long as the desk has it.
+    pub(crate) fn folder_words(&self) -> Option<&'a str> {
+        self.it.folder.as_deref()
+    }
+}
+
 impl std::ops::Deref for Sentence<'_> {
     type Target = Memory;
 

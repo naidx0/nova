@@ -27,9 +27,7 @@ pub const SHEET: Sheet = sheet!("reach.css");
 pub const NAME: &str = "Nova";
 const NOT_YET: &str = "Nova is there as soon as its computer answers.";
 /// What one could begin with. The words go into the box and nothing is sent.
-const FIRST: [&str; 3] = ["What is everybody doing?", EVERY_DAY, "Look something up for me on the web."];
-/// Only where something can run by itself.
-const EVERY_DAY: &str = "Tell me every morning at 8 what is new.";
+const FIRST: [&str; 2] = ["What is everybody doing?", "Look something up for me on the web."];
 
 #[derive(Default)]
 pub struct Mine {
@@ -366,7 +364,7 @@ pub fn first(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                     // In its own place its face stands over the list already.
                     if nova.narrow || !nova.desk.at_nova() { {|doc: &mut Document, at| signs::nova(doc, at, nova, 64)} }
                     <p>"What shall I do?"</p>
-                    for says in FIRST.into_iter().filter(|it| *it != EVERY_DAY || nova.desk.works_alone()), key = says {
+                    for says in FIRST, key = says {
                         <button class="act bare large" on:click={press(move |n| {
                             if n.desk.paper(thing).text.trim().is_empty() { n.act(|d| d.typed(thing, says)); }
                             n.focus_box();

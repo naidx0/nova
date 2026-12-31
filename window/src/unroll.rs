@@ -66,9 +66,9 @@ mod tests {
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
         ("control/connected.rs", 2, "rolls, and the list: glide"),
-        ("control/itself.rs", 2, "rolls"),
-        ("control/library.rs", 1, "rolls"),
+        ("control/itself.rs", 3, "rolls"),
         ("control/looks.rs", 1, "a sheet"),
+        ("control/memory.rs", 1, "rolls"),
         ("control/row.rs", 1, "rolls"),
         ("control/skills.rs", 1, "rolls"),
         (

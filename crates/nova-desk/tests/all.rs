@@ -18,13 +18,16 @@ mod helpers;
 mod hints;
 mod inbox;
 mod learns;
+mod library;
 mod listed;
 mod names;
 mod notice;
 mod opens;
+mod panels;
 mod picker;
 mod plans;
 mod real;
+mod routines;
 mod saw;
 mod sees;
 mod shots;
@@ -36,6 +39,7 @@ mod turns;
 mod unused;
 mod uses;
 mod waits;
+mod whence;
 mod works;
 
 #[test]

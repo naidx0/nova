@@ -112,10 +112,11 @@ fn act_kind(act: &Act) -> usize {
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
-        Act::GoOn { .. } => 69,
+        Act::GoOn { .. } => 70,
+        Act::Panels { .. } => 71,
     }
 }
-const ACTS: usize = 70;
+const ACTS: usize = 72;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -253,6 +254,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
         69 => Act::Tidy { id: thing, tidy: nova_model::Tidy { hours: 6, tabs: None, at: 1 } },
+        71 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -301,7 +303,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Check(_) => 8,
         Get::Names { .. } | Get::Slashes { .. } => 9,
         Get::Skills(_) => 10,
-        Get::SkillWays(_) => 31,
+        Get::SkillWays(_) => 34,
         Get::SkillLinks { .. } => 11,
         Get::Plans => 12,
         Get::Paces => 13,
@@ -321,13 +323,16 @@ fn get_kind(get: &Get) -> usize {
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
-        Get::Renew(_) => 30,
-        Get::Running => 31,
-        Get::Places(_) => 32,
-        Get::Show { .. } => 33,
+        Get::Showed { .. } => 30,
+        Get::LibraryAfter(..) => 31,
+        Get::Renew(_) => 32,
+        Get::Given => 33,
+        Get::Running => 35,
+        Get::Places(_) => 36,
+        Get::Show { .. } => 37,
     }
 }
-const GETS: usize = 34;
+const GETS: usize = 38;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -345,10 +350,9 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         8 => Get::Check([Part::Here, Part::Agent("pretend".into()), Part::Github, Part::Relay][luck.to(4)].clone()),
         9 => Get::Names { workspace: WorkspaceId(id), thing },
         10 => Get::Skills(WorkspaceId(id)),
-        31 => Get::SkillWays(WorkspaceId(id)),
+        34 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
-        31 => Get::Running,
         13 => Get::Paces,
         14 => Get::Bring { id, name: "note.txt".into(), at: 0, piece: "VGVh".into(), last: true },
         15 => Get::Folders(String::new()),
@@ -366,11 +370,15 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             Get::Inbox(brain::AskBrain::Look(brain::Look { words: SECRET.into(), count: 9, ..brain::Look::default() }))
         }
         27 => Get::Logged { since: 0 },
+        31 => Get::LibraryAfter(0, PieceId(id)),
+        30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
-        30 => Get::Renew("pretend".into()),
-        32 => Get::Places(own),
-        33 => Get::Show { thing: own, what: InFront::Page(own) },
+        32 => Get::Renew("pretend".into()),
+        33 => Get::Given,
+        35 => Get::Running,
+        36 => Get::Places(own),
+        37 => Get::Show { thing: own, what: InFront::Page(own) },
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

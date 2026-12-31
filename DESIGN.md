@@ -55,6 +55,8 @@ typography:
   second: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
+  hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
+  knows: { fontFamily: "Geist", fontSize: "18px", fontWeight: 400, lineHeight: "27px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"
@@ -110,6 +112,10 @@ Center drawings in the answer column. A drawing wider than the column scrolls fr
 A computer is its sign: what it is, 16 wide, and with a small moon when it is away. While all work is on the one where the person sits, nothing says so. From the first session on another one on both have their sign. A name stands beside it only where two look the same, and then what the person calls it, or the part of the name that differs. The whole name is under the pointer, comes beside the sign with the keys, and is what one hears. `Desk::machine_of` decides all of that, and `signs::computer` draws it.
 
 How full something is is a ring of 14 with a line of 2, clockwise from its top. The sign of what it counts stands before it, as a ring by itself says nothing. Its number is under the pointer and stands behind it only when it matters: that of the context from 70 % on. At the foot stand each plan, with the ring of its fullest stretch, the processor, the memory and the disk. A plan says its number from 90 % on, the disk when less than a tenth of it is free. The processor and the memory never do, because they go up and down all day and would push what stands beside them. The network has no end to be full of, so it stays a number.
+
+## Memory
+
+What is remembered is a page to read and no list. It begins with what is new this week, then "You", then each project, and what waits for the person's yes stands over that for as long as there is something. Each sentence is large (`knows`), and one quiet line under it (`interface`) says where it comes from and who had it last. The names in that line lead there and are a step brighter. What the engine does not know is left out, never called unknown. The names of the groups are `hello`, and there is no fourth size. One measure of about 68 letters, no cards and no lines: 4 between a sentence and its line, 28 to the next one, 64 before a group. A press turns a sentence into a field with the same letters in the same place, and one that is forgotten leaves its place as high as it was for ten seconds, with the way back in it. "Forget" comes with the pointer or the keys, beside the measure where there is room. What Nova decides and what agents may do stand far below, without a plate, because those are ways and no memory.
 
 ## Pages in an answer
 

@@ -322,8 +322,9 @@ pub fn made(url: &str) -> (String, &'static str) {
 }
 
 /// The ends of names that are text or a program's own, also with no folder before them. `desk.rows` is none.
-const FILES: &str = " c cc cpp cs css docx go h heic java js json jsx kt lock log mjs php plist pptx ps1 py rb rs sh sql swift toml \
-    ts tsx txt vue xlsx xml yaml yml zip ";
+const FILES: &str = " docx heic lock log pptx txt xlsx zip ";
+
+pub use nova_model::files::is_code;
 
 /// Whether these words are nothing but the name of a file: `notes.md`, `src/pay.ts:12`.
 pub fn is_file(text: &str) -> bool {
@@ -331,7 +332,9 @@ pub fn is_file(text: &str) -> bool {
     let end = file.rsplit_once('.').map(|(_, end)| format!(" {} ", end.to_ascii_lowercase()));
     let known = files::FileKind::of(&file) != files::FileKind::Text;
     let away = text.trim_start_matches("file://").contains("://");
-    !away && !text.contains(char::is_whitespace) && end.is_some_and(|end| known || FILES.contains(&end))
+    !away
+        && !text.contains(char::is_whitespace)
+        && end.is_some_and(|end| known || FILES.contains(&end) || files::CODE.contains(&end))
 }
 
 /// Where the name begins that a file has in a sentence. Its folder is on its card. A name that many files have keeps the
@@ -923,6 +926,29 @@ pub fn comes(at: Ms, now: Ms, ahead: Ms) -> String {
         _ => crate::usage::date(days),
     };
     format!("{name} at {}", hour(wall))
+}
+
+/// A day that was, as one says it: "today", "on Tuesday", "on 3 December", and with the year when it was another one.
+pub fn on_day(at: Ms, now: Ms, ahead: Ms) -> String {
+    let [day, today] = [at, now].map(|it| (it + ahead).div_euclid(24 * HOUR));
+    match today - day {
+        ..=0 => "today".into(),
+        1 => "yesterday".into(),
+        2..=6 => format!("on {}", weekday(day)),
+        _ => format!("on {}", crate::usage::dated(day, today)),
+    }
+}
+
+/// How long ago it was as long as that is hours, and then the day.
+pub fn used_ago(at: Ms, now: Ms, ahead: Ms) -> String {
+    let many = |n: Ms, what: &str| format!("{n} {what}{} ago", if n == 1 { "" } else { "s" });
+    match (now - at) / 60_000 {
+        ..=0 => "just now".into(),
+        m @ 1..60 => many(m, "minute"),
+        m @ 60..1_440 => many(m / 60, "hour"),
+        // A whole day ago it was yesterday at the latest.
+        _ => on_day(at, now, ahead),
+    }
 }
 
 /// When a plan goes on: the hour, which one can plan with, and of one that is days away the days.

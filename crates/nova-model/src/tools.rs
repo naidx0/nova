@@ -816,6 +816,22 @@ pub struct Memory {
     pub over: Option<Box<Memory>>,
 }
 
+/// How often sessions were given what is remembered, in the last four weeks. Of what was forgotten nothing is said.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    pub of: Vec<(MemoryId, u64)>,
+    pub days: Vec<GivenDay>,
+}
+
+/// All sentences of one folder together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GivenDay {
+    pub folder: Option<String>,
+    /// Of the person's calendar, counted from 1970.
+    pub day: i64,
+    pub times: u64,
+}
+
 /// Where a sentence comes from. Its words cannot tell whether to trust it, this can.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

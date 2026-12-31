@@ -19,6 +19,8 @@ use tokio::task::spawn_blocking;
 /// The longest message, in bytes. Longer things belong in a file.
 pub const LONG: usize = 1 << 20;
 const NAME: usize = 200;
+/// More projects than anybody has: the names of so many panels have an order.
+const PANELS: usize = 2_000;
 /// The longest address, or program for a terminal. Each window gets it with every change of the row.
 const ADDRESS: usize = 8 << 10;
 const NEWER: &str = "This was made with a newer Nova. Update Nova on this computer to use it.";
@@ -214,6 +216,19 @@ pub fn perform(
             // One that was chosen earlier can come later, from a window that was away.
             if thing.tidy.is_none_or(|old| old.at <= tidy.at) {
                 w.put_thing(Thing { tidy: Some(*tidy), ..thing })?;
+            }
+        }
+        Act::Panels { id, panels } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has these panels.");
+            }
+            if panels.hand.len() > PANELS || panels.hand.iter().any(|name| name.len() > 1_000) {
+                return refuse(NoCode::Invalid, "That is more than there can be.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was put earlier can come later.
+            if thing.panels.as_ref().is_none_or(|old| old.at <= panels.at) {
+                w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,

@@ -190,12 +190,46 @@ async fn what_an_older_nova_made_is_in_it_after_the_update() {
     assert_eq!(now[1].line, "Tea in winter. Green sells best.");
 }
 
+/// A Nova from before knew no words of a file. After the update the person finds it by them all the same.
+#[tokio::test]
+async fn the_words_in_a_file_of_before_are_found_after_the_update() {
+    let (mut s, mut host) = Shop::new();
+    let maker = s.session().await;
+    s.tell(maker, "quiet report.md # Tea in winter\\n\\nGreen sells best.\\n\\nBlack sells in the morning.\\n\\nMint is out of season, and nobody asked for it since the summer went, not even once a week.\\n\\nThe harbour hotel asks for more.\\n\nsay In report.md.").await;
+    let all = s.list().await;
+    assert!(all.len() == 1 && !all[0].line.contains("harbour"), "{all:?}");
+    host.kill();
+    // The Nova of before had looked at all of its talks already.
+    let db = rusqlite::Connection::open(s.folder.path().join("nova.db")).unwrap();
+    db.execute("UPDATE kept SET json = ? WHERE kind = 'library'", [(all[0].at + 1_000_000).to_string()]).unwrap();
+    db.execute_batch("DROP TABLE made_in").unwrap();
+    drop(db);
+    host.start_again();
+    s.w = Window::open(s.folder.path());
+    for _ in 0..50 {
+        s.asks += 1;
+        let had = s.w.got.len();
+        s.w.send(Up::Get { id: s.asks, get: Get::Made("harbour".into()) });
+        s.w.until("what is found", |w| w.got.len() > had).await;
+        if matches!(s.w.got.last(), Some(Got::Library(all)) if all.len() == 1) {
+            return;
+        }
+        s.w.wait(100).await;
+    }
+    panic!("nobody read it");
+}
+
 #[tokio::test]
 async fn a_guest_sees_none_of_it() {
     let (house, mut owner) = House::new().await;
     let (_, mut guest) = house.guest(&mut owner, May::Ask, See::All, "Bo").await;
     let shelve = Get::Shelve { on: HostId::new(), name: "Mac".into(), pieces: vec![] };
-    for (n, get) in [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve].into_iter().enumerate() {
+    let after = Get::LibraryAfter(0, PieceId::new());
+    let showed = Get::Showed { thing: ThingId::new(), id: ItemId::new() };
+    for (n, get) in [Get::Library, Get::Made("tea".into()), Get::MadeSince(0), shelve, showed, after, Get::Given]
+        .into_iter()
+        .enumerate()
+    {
         let ask = 71 + n as u64;
         guest.up(&Up::Get { id: ask, get });
         let got = loop {
@@ -207,6 +241,25 @@ async fn a_guest_sees_none_of_it() {
         };
         assert_eq!(got.unwrap_err().code, NoCode::Forbidden);
     }
+}
+
+/// The start of a session gives it what is remembered. That counts, by the day of the person, and nothing else does.
+#[tokio::test]
+async fn how_often_sessions_were_given_a_sentence_can_be_asked_for() {
+    let (mut s, _host) = Shop::new();
+    let [told, never] = [MemoryId::new(), MemoryId::new()];
+    s.w.ok(Act::Remember { id: told, text: "Answers short, please".into(), folder: None, at: None }).await;
+    for _ in 0..2 {
+        let thing = s.session().await;
+        s.tell(thing, "say Yes.").await;
+    }
+    s.w.ok(Act::Remember { id: never, text: "Prices with tax".into(), folder: None, at: None }).await;
+    let had = s.w.got.len();
+    s.w.send(Up::Get { id: 699, get: Get::Given });
+    s.w.until("how often", |w| w.got.len() > had).await;
+    let Some(Got::Given(all)) = s.w.got.last() else { panic!("{:?}", s.w.got) };
+    assert_eq!(all.of, [(told, 2)]);
+    assert_eq!(all.days.iter().map(|it| (it.folder.as_deref(), it.times)).collect::<Vec<_>>(), [(None, 2)]);
 }
 
 /// What came of a page stays that, also when the talk that read it is gone: whoever reads the file has it in mind too.

@@ -194,9 +194,13 @@ impl Nova {
             };
             let (within, over) =
                 above.map_or((within, over), |it| (Some((it.x + it.w - size.w).max(0.0)), it.y - 4.0 * nova.larger()));
-            let upwards = above.is_some() || is.y + size.h > doc.viewport.h - nova.see::<Hangs>().1;
-            if upwards || within.is_some() {
-                let top = if upwards { (over - size.h).max(0.0) } else { is.y };
+            // What the row of a box or the line on top opens covers none of its buttons: it stands 8 under it.
+            let of_box = pressed.and_then(|it| doc.closest(it, ".box, .bar-top")).map(|it| doc.rect(it).raw());
+            let below = of_box.map_or(is.y, |it| it.y + it.h + 8.0 * nova.larger());
+            let upwards = above.is_some() || below + size.h > doc.viewport.h - nova.see::<Hangs>().1;
+            if upwards || within.is_some() || of_box.is_some() {
+                let top = if upwards { (over - size.h).max(0.0) } else { below };
+                let left = if upwards || within.is_some() { left } else { is.x };
                 stencil_kit::components::place_at(doc, menu.root, within.unwrap_or(left), top);
             }
             grows(doc, nova, menu.root, from);
