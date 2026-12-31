@@ -146,6 +146,8 @@ pub struct Worker {
     over: Option<String>,
     /// Messages waited for their plan as the turn began that runs now, so its end says nothing of them.
     stood: bool,
+    /// What was done for the answer to the question that it is at.
+    work: sources::Work,
 }
 
 struct Steering {
@@ -1244,6 +1246,7 @@ impl Worker {
                 ahead: false,
                 over: None,
                 stood: false,
+                work: sources::Work::default(),
             },
         )
     }
@@ -3093,15 +3096,20 @@ impl Worker {
         if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
             rows = Some(all.clone());
+            let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
+            let engine = host.clone();
             let looks = move || {
+                // Without it nothing says where the answer comes from, and the turn ends all the same.
+                _ = all.reads_more(&engine, &mut work, thing, run, at);
                 all.looks(&folder);
                 let (made, sites) = made::all(&told, &folder, t.at);
                 let seen = made.iter().filter_map(|url| library::look(url)).collect();
-                (all, made, sites, seen)
+                (all, made, sites, seen, work)
             };
-            if let Ok((all, made, sites, all_seen)) = spawn_blocking(looks).await {
+            if let Ok((all, made, sites, all_seen, work)) = spawn_blocking(looks).await {
                 (ended.made, ended.sites, seen) = (made, sites, all_seen);
                 rows = Some(all);
+                self.work = work;
             }
         }
         if let (Why::Done, Some(Spent { output: Some(tokens), .. })) = (&ended.why, ended.spent) {
@@ -3330,9 +3338,13 @@ impl Worker {
                 let Some((item, run)) = t.message else { return Ok(Some(why)) };
                 host.plan_after(&t.agent);
                 let ended = t.ended(why);
+                let (its, at) = (t.run, t.at);
+                let last = host.write(Keep::Soon, |w| w.newest(thing, 0, sources::BACK))?;
+                let mut rows = sources::rows(&last, its);
+                _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, None)?;
+                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;
