@@ -282,6 +282,9 @@ fn engine(
             paired: Duration::from_millis(300),
             // A copy is made also where the disk is nearly full.
             room: 0,
+            // Both computers are this one, and what else it works on says nothing about them: with all of its processors
+            // busy the sixth helper of a storm did not begin.
+            helpers: |_, _| Some(9),
             ..Limits::default()
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
