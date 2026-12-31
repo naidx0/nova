@@ -119,13 +119,25 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
         ("Your other computer".into(), vec!["Add".to_owned()])
     );
     assert_eq!(s.all(".start-card > .ribbon").len(), 1);
-    for (wide, high) in [(1440.0, 900.0), (480.0, 700.0)] {
+    // It has the free half over the box, and the box stands where it stands without it.
+    let sizes = [(1440.0, 900.0), (480.0, 800.0), (1440.0, 760.0), (480.0, 700.0)];
+    let place = |s: &mut Screen, (wide, high): (f32, f32)| {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
-        let (card, field) = (s.rect(s.one(".start-card")), s.rect(s.one("[id^=paper-]")));
-        assert!(card[1] >= field[1] + field[3], "{card:?} is under the box {field:?}");
-        assert!(card[0] >= 0.0 && card[0] + card[2] <= wide, "{card:?} at {wide}");
+        let all: Vec<_> = s.all(".start-card, .start-line").into_iter().filter(|it| s.rect(*it)[3] > 0.0).collect();
+        assert!(all.len() < 2, "the card or its line, not both at {wide} by {high}");
+        (all.first().map(|it| s.rect(*it)), s.rect(s.one("[id^=paper-]")))
+    };
+    let with: Vec<_> = sizes.map(|size| place(&mut s, size)).into();
+    for ((wide, high), (it, field)) in sizes.into_iter().zip(&with) {
+        let it = it.unwrap_or_else(|| panic!("nothing at {wide} by {high}"));
+        let head = s.rect(s.one(".top"));
+        assert!(it[1] >= head[1] + head[3], "{it:?} is all in sight at {wide} by {high}");
+        assert!(it[1] + it[3] <= field[1] - 12.0, "{it:?} is over the box {field:?} at {wide} by {high}");
+        assert!(it[0] >= 0.0 && it[0] + it[2] <= wide, "{it:?} at {wide}");
     }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
     // While somebody writes nothing stands there but what they write.
     s.types("plums");
     s.run(400.0);
@@ -135,6 +147,11 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     s.press(".start-later");
     s.run(400.0);
     assert!(s.all(".start-card").is_empty());
+    for (size, was) in sizes.into_iter().zip(&with) {
+        assert_eq!(place(&mut s, size).1, was.1, "the box moves for nothing at {size:?}");
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
     assert_eq!(s.says(".start-line"), "Set up, 3 left");
     let mut s = knows(s.again());
     assert_eq!(s.says(".start-line"), "Set up, 3 left", "also the next day");
@@ -148,6 +165,9 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     s.press("#settings-close");
     s.run(600.0);
     assert!(s.all(".start-line, .start-card").is_empty(), "nothing is left");
+    for (size, was) in sizes.into_iter().zip(&with) {
+        assert_eq!(place(&mut s, size), (None, was.1), "the box moves for nothing at {size:?}");
+    }
 }
 
 #[test]
