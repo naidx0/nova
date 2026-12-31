@@ -6898,6 +6898,46 @@ fn the_agent_of_a_session_comes_back_with_the_first_letters() {
     assert_eq!(soon(&w)[count..], [None]);
 }
 
+/// Two talks that stand in no tab: that of a helper in the place of the list, and Nova's on the glass. There each letter said it
+/// and took it back, so its agent began and ended with each.
+#[test]
+fn the_agent_of_a_talk_without_a_tab_is_asked_for_once_too() {
+    let mut w = World::new(1);
+    w.all[0].agents = agents();
+    w.app.die();
+    w.rest();
+    let nova = w.all[0].make_nova();
+    let t = w.thread(0, "The letter");
+    let helper = w.thread_behind("Till");
+    let its = Kind::Thread { pick: Some(Pick { agent: "codex".into(), model: None, effort: None }) };
+    w.all[0].change(helper, |it| (it.from, it.mark, it.kind) = (Some(t), Mark::Seen, its.clone()));
+    w.all[0].change(nova, |it| it.kind = its.clone());
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    w.app.desk.view_beside(t, View::Helpers(t));
+    w.app.desk.looks_at_helper(t, Some(helper));
+    w.rest();
+    let types = |w: &mut World, it: ThingId| {
+        let count = soon(w).len();
+        for text in ["G", "Go", "Go on"] {
+            w.app.desk.typed(it, text);
+            w.act();
+        }
+        soon(w).split_off(count)
+    };
+    assert_eq!(types(&mut w, helper), [Some((helper, "codex".to_owned()))]);
+    let count = soon(&w).len();
+    w.app.desk.looks_at_helper(t, None);
+    w.act();
+    assert_eq!(soon(&w)[count..], [None], "one looks at the list again");
+    w.app.desk.reach(true);
+    w.rest();
+    assert_eq!(types(&mut w, nova), [Some((nova, "codex".to_owned()))]);
+    w.app.desk.reach(false);
+    w.act();
+    assert_eq!(soon(&w).last(), Some(&None), "it is put away");
+}
+
 /// A file that is dropped into the box is a beginning, too. A draft from before is none, whatever is looked at or chosen.
 #[test]
 fn what_lies_in_the_box_from_before_brings_no_agent_back() {
