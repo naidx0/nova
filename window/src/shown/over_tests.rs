@@ -180,6 +180,22 @@ fn after_a_stop_what_was_given_is_over_the_box_again() {
     is(&mut s, "after a new start");
 }
 
+/// Its agent never heard "Not now" either, so it asks again, and as the whole card, not as the line that stands for one put away.
+#[test]
+fn after_a_stop_one_that_was_put_away_asks_again() {
+    let steps = format!("say {}\nran ls shop => 4 files\nhold\nsay Done.", EASTER.replace('\n', "\\n"));
+    let mut s = agent(&steps, &["cannot-steer"]);
+    stands(&mut s);
+    s.press(NOT_NOW);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.run(400.0);
+    assert!(s.all(".over-card").is_empty());
+    s.press(".box .send");
+    s.until("it stopped", |s| s.window.nova.desk.running().is_empty());
+    stands(&mut s);
+    assert_eq!((open(&s), s.all(&format!("{OVER} {SEND}")).len()), ("Which boxes?".into(), 1));
+}
+
 /// The same for the card of an answer before that: it was the last word there, and the person had begun something else since.
 #[test]
 fn after_a_stop_a_card_from_before_is_over_the_box_too() {
