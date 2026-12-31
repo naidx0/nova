@@ -220,7 +220,7 @@ pub fn list_of_a_day(s: &mut Screen) {
         ("Opening hours for the spring and the summer holidays", 1, Mark::Seen, "", 40),
         ("Photos for the catalogue", 0, Mark::Seen, "", 45),
         ("Move the old letters", 2, Mark::Seen, "", 900),
-        ("Names for the new teas", 1, run(Work::Write), "Writing teas.md", 7),
+        ("Names for the new teas and their labels", 1, run(Work::Write), "Writing teas.md", 7),
     ];
     let now = crate::nova::now();
     let all: [(&str, &str, Made, &[_]); 3] = [
@@ -301,11 +301,17 @@ pub fn row(s: &Screen, name: &str) -> stencil_ui::NodeId {
 fn the_list() {
     each("list", |s, shot| {
         list_of_a_day(s);
+        let small = s.all(".session").is_empty();
+        if small {
+            crate::left::come(&mut s.window.nova);
+        }
         for (lines, name) in [(Lines::Two, "two"), (Lines::One, "one"), (Lines::Three, "three")] {
             s.window.nova.act(|d| d.show_lines(lines));
             s.over_nothing();
             shot(s, name);
-            for (what, of) in [("Photos for the catalogue", "photos"), ("Order form on the phone", "helpers")] {
+            for (what, of) in
+                [("Names for the new teas and their labels", "away"), ("Order form on the phone", "helpers")]
+            {
                 let row = row(s, what);
                 s.over(row);
                 shot(s, &format!("{name}-pointer-{of}"));
@@ -318,7 +324,7 @@ fn the_list() {
             });
             s.over_nothing();
             shot(s, &format!("{name}-narrow"));
-            let row = row(s, "Opening hours for the spring and the summer holidays");
+            let row = row(s, "Names for the new teas and their labels");
             s.over(row);
             shot(s, &format!("{name}-narrow-pointer"));
         }
@@ -326,6 +332,10 @@ fn the_list() {
         s.over_nothing();
         s.press("#settled");
         shot(s, "settled");
+        if !small {
+            s.window.nova.act(|d| d.make_slim(true));
+            shot(s, "tiles");
+        }
     });
 }
 

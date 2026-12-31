@@ -159,7 +159,9 @@ fn nothing_pushes_out_the_sign_of_a_computer_that_is_away() {
                 d.show_lines(lines);
                 d.make_left(Some(wide));
             });
-            for name in [LONG, "Photos for the catalogue", "Names for the new teas", "Move the old letters"] {
+            for name in
+                [LONG, "Photos for the catalogue", "Names for the new teas and their labels", "Move the old letters"]
+            {
                 for how in ["alone", "pointer", "keys"] {
                     s.over_nothing();
                     let row = row(&s, name);
@@ -205,6 +207,9 @@ fn a_tile_has_the_sign_of_a_computer_that_is_away_too() {
     let [sign] = within(&s, photos, ".gone-is")[..] else { panic!("no sign on the tile") };
     let ([x, y, w, _], [rx, ry, rw, _]) = (s.rect(sign), s.rect(photos));
     assert!(x + w > rx + rw / 2.0 && y < ry + 10.0 && whole(&mut s, sign), "{:?}", [x, y, w]);
+    // Two look the same here, and a tile has no room for the name that tells them apart.
+    let far = s.part(photos, ".far");
+    assert!(s.rect(far)[2] < 24.0, "the sign alone: {:?}", s.rect(far));
     let labels = row(&s, "Labels for the honey jars");
     assert!(within(&s, labels, ".gone-is, .far").is_empty(), "one that is there has none");
 }
@@ -223,4 +228,20 @@ fn the_head_of_a_group_is_its_name_alone() {
         }
     }
     assert!(s.each(".list .head").iter().any(|it| it.starts_with(words::DEFAULT)));
+}
+
+/// Over a small window the list is at its narrowest, and "4 helpers" lay over the computer there.
+#[test]
+fn over_a_small_window_no_sign_lies_over_another() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.until("agents", |s| s.all(".agents-come").is_empty());
+    list_of_a_day(&mut s);
+    super::come(&mut s.window.nova);
+    s.run(800.0);
+    for name in ["Order form on the phone", "Search finds nothing", "Till for the market"] {
+        let row = row(&s, name);
+        let [count, far] = [".how-many", ".far"].map(|it| s.part(row, it)).map(|it| s.rect(it));
+        assert!(count[0] + count[2] <= far[0], "{name}: {count:?} {far:?}");
+    }
 }

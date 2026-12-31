@@ -267,6 +267,35 @@ fn a_helper_that_failed_before_the_last_wish_is_not_counted_once_that_is_read() 
     assert_eq!(one.seat.desk.who_helps(main.id), "");
 }
 
+/// Their signs stand in the list: who needs the person first, then who failed, then who works, each as they were sent. Who is
+/// done has none, and there are as many as the words beside them say.
+#[test]
+fn those_who_help_come_one_by_one_and_who_needs_the_person_is_the_first() {
+    let mut main = thing(1, "Make the upload page work", works(Work::Help));
+    main.times.note(&main.mark, T);
+    let helper = |n: u128, mark| Thing { from: Some(main.id), inside: true, ..thing(n, "Part", mark) };
+    let mut all = vec![
+        helper(2, works(Work::Read)),
+        helper(3, Mark::Stopped),
+        helper(4, works(Work::Run)),
+        helper(5, Mark::Asks),
+        helper(6, Mark::Seen),
+    ];
+    all.push(Thing { from: None, ..thing(7, "Another", works(Work::Read)) });
+    all.push(main.clone());
+    let mut one = One::new(&all);
+    one.seat.silent = true;
+    let crew = |one: &One| one.seat.desk.crew(main.id);
+    let failed = Fares::Stopped { failed: true };
+    assert_eq!(crew(&one), [(of(5), Fares::Needs), (of(3), failed), (of(2), Fares::Works), (of(4), Fares::Works)]);
+    // One takes the place of another, and the row of the session is drawn again though there are as many as before.
+    one.tell(&helper(2, Mark::Seen));
+    let (shows, _) = one.tell(&helper(8, works(Work::Read)));
+    assert!(shows.contains(&Show::Thing(main.id)), "{shows:?}");
+    assert_eq!(crew(&one)[2..], [(of(4), Fares::Works), (of(8), Fares::Works)]);
+    assert!(one.seat.desk.crew(of(7)).is_empty());
+}
+
 /// All that the lists say. What was found is none of them: a new line alone never looked for the words again.
 fn says(d: &Desk, all: &[ThingId]) -> Vec<String> {
     let groups: Vec<_> = (0..).map_while(|at| d.group(at)).collect();
@@ -283,6 +312,8 @@ fn says(d: &Desk, all: &[ThingId]) -> Vec<String> {
     for &it in all {
         let Some(entry) = d.entry(it) else { continue };
         let end = d.name_and_end(it, entry.name).1;
+        let works = d.crew(it).iter().filter(|it| it.1 == Fares::Works).count();
+        assert_eq!(works, d.helpers(it) as usize, "a sign for each that works");
         says.push(format!("{entry:?} {end:?} waits {} helped by {} {}", d.waits(it), d.helpers(it), d.who_helps(it)));
     }
     says
