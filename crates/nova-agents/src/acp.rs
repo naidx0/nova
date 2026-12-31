@@ -280,6 +280,17 @@ fn opens(name: &str, folder: &Path, servers: Vec<Value>) -> Value {
     open
 }
 
+/// Whether a program called a talk for Nova's words, which stand before those of the person in the first prompt: the name has
+/// one of those, and none that only the person said. "Initialize Nova agent session", of Antigravity.
+fn is_about(name: &str, nova: &str, said: &str) -> bool {
+    let words = |of: &str| -> HashSet<String> {
+        let all = of.split(|c: char| !c.is_alphanumeric()).filter(|it| it.chars().count() > 2);
+        all.map(str::to_lowercase).collect()
+    };
+    let (name, nova, said) = (words(name), words(nova), words(said));
+    !name.is_disjoint(&nova) && name.iter().all(|it| nova.contains(it) || !said.contains(it))
+}
+
 /// Without files and terminals of ours: it uses its own.
 fn hello() -> Value {
     json!({
@@ -625,6 +636,8 @@ struct Speaks {
     open: Value,
     resume: Option<String>,
     about: Option<String>,
+    /// What the first prompt was: Nova's words, and the beginning of the person's.
+    began: Option<(String, String)>,
     pictures: bool,
     hears: Hears,
     /// How many prompts have no answer yet, and how the last one ended that has one. The turn is over with the last.
@@ -1006,7 +1019,9 @@ impl Speaks {
         let slash = |word: &str| word.len() > 1 && !word[1..].contains(['/', '\\']);
         let calls = blocks[0]["text"].as_str().and_then(|it| it.strip_prefix('/').and(it.split_whitespace().next()));
         if let Some(about) = self.about.take_if(|_| !calls.is_some_and(slash)) {
+            let said = blocks[0]["text"].as_str().unwrap_or_default().chars().take(2000).collect();
             blocks.insert(0, json!({"type": "text", "text": about}));
+            self.began = Some((about, said));
         }
         self.stretch = None;
         // Those of a turn of its own that runs now are still told.
@@ -1263,7 +1278,10 @@ impl Speaks {
                     option["currentValue"] = update["currentModeId"].clone();
                 }
             }
-            "session_info_update" => update["title"].as_str().into_iter().for_each(|name| desk.named(name)),
+            "session_info_update" => {
+                let of_nova = |name: &&str| self.began.as_ref().is_some_and(|(nova, said)| is_about(name, nova, said));
+                update["title"].as_str().filter(|name| !of_nova(name)).into_iter().for_each(|name| desk.named(name));
+            }
             // Only the tail of a turn that is over.
             _ if !desk.busy() || self.prompt.is_some() && !desk.own() => {}
             "agent_message_chunk" => self.words(false, text(&update["content"]["text"]), desk),
