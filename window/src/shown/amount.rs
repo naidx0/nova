@@ -67,7 +67,7 @@ pub fn rail(
 ) -> NodeId {
     let node = ui!(retain doc, at =>
         <div class="ask-pull" class:is-nothing={is.is_none()} aria-hidden="true" on:pointerdown={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev, true)}
-            on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev, false)} on:lostpointercapture={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "is-held")}>
+            on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev, false)} on:pointerup={|doc: &mut Document, ev: &mut Event| let_go(doc, ev.current)} on:pointercancel={|doc: &mut Document, ev: &mut Event| let_go(doc, ev.current)}>
             <div class="ask-rail"><div class="ask-lit"></div></div>
             <div class="ask-run"><div class="ask-way"><i class="ask-knob"></i></div></div>
             <div class="ask-ends digits"><span>{all.says(all.low)}</span><span>{all.says(all.high)}</span></div>
@@ -75,6 +75,10 @@ pub fn rail(
     );
     doc.style(node).var("--at", is.map_or(0.0, |it| far(all, it)));
     node
+}
+
+fn let_go(doc: &mut Document, rail: NodeId) {
+    doc.remove_class(rail, "is-held");
 }
 
 /// The hand has the rail, and this is the number where it is. `down`: it takes it now, and the keyboard goes to `field`.
