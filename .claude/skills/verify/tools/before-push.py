@@ -78,7 +78,7 @@ def the_message(change):
         if part not in ("engine", "window"): continue
         if (on, part) not in known: known[on, part] = there.tests(ROOT, part, on)
         said = re.sub(r"^\((.*)\) - test\(/\(.*\)\$/\)$", r"\1", job["only"])
-        try: found = there.chosen(job["only"], known[on, part])
+        try: found = there.chosen(job["only"], known[on, part], there.programs(ROOT, part))
         except there.Wrong as why: raise Red(f"The filter of `{on}:{part}:{said}` cannot be read: {why}")
         runs = [it for it in found if job.get("look") or not it.ignored]
         if runs: continue

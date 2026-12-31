@@ -74,13 +74,26 @@ def targets(folder, name, on):
     return out
 
 
-def tests(root, part, on):
-    """All tests of `engine`, `window` or `kit` on that system."""
+def folders_of(root, part):
     if part == "engine": folders = [os.path.join(root, "crates", it) for it in sorted(os.listdir(os.path.join(root, "crates")))]
     else: folders = [os.path.join(root, "window" if part == "window" else "window/vendor/stencil-gfx")]
+    return [it for it in folders if os.path.exists(os.path.join(it, "Cargo.toml"))]
+
+
+def programs(root, part):
+    """The names of all crates and of all that holds tests. A filter with another one in it cannot be read."""
+    out = {"package": set(), "binary": set()}
+    for folder in folders_of(root, part):
+        name = parts(folder)["package"]["name"]
+        out["package"].add(name)
+        out["binary"].update(it[1] for it in targets(folder, name, "linux"))
+    return out
+
+
+def tests(root, part, on):
+    """All tests of `engine`, `window` or `kit` on that system."""
     out = []
-    for folder in folders:
-        if not os.path.exists(os.path.join(folder, "Cargo.toml")): continue
+    for folder in folders_of(root, part):
         name = parts(folder)["package"]["name"]
         if part == "engine" and on == "linux" and name in ("nova-windows", "nova-pages", "nova-chrome"): continue
         for kind, binary, path in targets(folder, name, on):
@@ -96,7 +109,7 @@ def read(root, path, module, is_root, maybe, on, whose, out, seen):
     here = os.path.dirname(path)
     if not is_root and os.path.basename(path) != "mod.rs": here = os.path.join(here, os.path.basename(path)[:-3])
     # Each open module: how far in it stands, its name, whether it is there at all.
-    stack, before, macros, making, line, counted = [], [], {}, None, 1, 0
+    stack, before, macros, making, line, counted = [], [], set(), None, 1, 0
     for it in ITEM.finditer(text):
         space, attribute, mod, opens, rest, fn, shut, _, macro, call = it.groups()
         depth = len(space)
@@ -112,9 +125,13 @@ def read(root, path, module, is_root, maybe, on, whose, out, seen):
         said, before = before, []
         if shut:
             if stack and stack[-1][0] == depth: stack.pop()
-            if making and making[0] == depth: making = None
+            if making == depth: making = None
             continue
-        if macro: making = (depth, macro); continue
+        if macro:
+            making = depth
+            body = text[it.end():text.find("\n" + space + "}", it.end())]
+            if re.search(r"#\[(tokio::)?test\b", body): macros.add(macro)
+            continue
         there = True
         for one in said:
             cfg = re.match(r"#\[cfg\((.*)\)\]$", one, re.S)
@@ -151,7 +168,7 @@ def read(root, path, module, is_root, maybe, on, whose, out, seen):
             marks += [one for one in said if (on_it := re.match(r"#\[cfg_attr\((.*),\s*(?:tokio::)?test\b", one, re.S)) and holds(on_it[1], on) is not False]
             # One without the usual frame names its tests somewhere in its own code: any function may be one.
             if not marks and whose[1] != "own": continue
-            if making: macros[making[1]] = True; continue
+            if making is not None: continue
             ignored = any(re.match(r"#\[ignore\b", one) or (off := re.match(r"#\[cfg_attr\((.*),\s*ignore\b", one, re.S)) and holds(off[1], on) is not False for one in said)
             if not dead: out.append(Test(*whose, fn if whose[1] == "own" else "::".join(module + inside + [fn]), ignored, os.path.relpath(path, root).replace(os.sep, "/"), line, unsure or whose[1] == "own"))
         elif call and not dead and call in macros:
@@ -165,8 +182,8 @@ class Wrong(Exception):
     pass
 
 
-def chosen(only, all_tests):
-    """What the filter names, or Wrong with what cannot be read in it."""
+def chosen(only, all_tests, known=None):
+    """What the filter names, or Wrong with what cannot be read in it. `known`: what `programs` said."""
     at, whole = 0, only.strip() or "all()"
     def blank():
         nonlocal at
@@ -205,6 +222,7 @@ def chosen(only, all_tests):
                 fits = lambda name, word=said.lstrip("#"): fnmatch.fnmatchcase(name, word)
             else: fits = lambda name, word=said: word in name
         if not takes(")"): raise Wrong(f"a bracket is not shut at: {whole[at:at + 40]}")
+        if known and what in known and not any(fits(it) for it in known[what]): raise Wrong(f"there is no {what} {said}")
         if what in ("all", "default"): return lambda it: True
         if what == "none": return lambda it: False
         if what == "test":
@@ -236,7 +254,7 @@ def chosen(only, all_tests):
 if __name__ == "__main__":
     if len(sys.argv) != 2: sys.exit(__doc__)
     on, part, only = (sys.argv[1].split(":", 2) + ["", ""])[:3]
-    try: found = chosen(only, tests(os.getcwd(), part, on))
+    try: found = chosen(only, tests(os.getcwd(), part, on), programs(os.getcwd(), part))
     except Wrong as why: sys.exit(str(why))
     for it in found: print(f"{it.package} {it.kind} {it.binary} {it.name}{'  only when asked for' if it.ignored else ''}  {it.file}:{it.line}")
     print(f"{len(found)} tests", file=sys.stderr)
