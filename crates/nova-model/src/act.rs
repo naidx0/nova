@@ -15,6 +15,18 @@ pub struct Pick {
     pub effort: Option<String>,
 }
 
+impl Act {
+    /// The session that a press on Stop is for, and whether it is "End now": also as versions before 0.0.12 say it.
+    pub fn halts(&self) -> Option<(ThingId, bool)> {
+        match self {
+            Act::Stop { thing } => Some((*thing, false)),
+            Act::End { thing } => Some((*thing, true)),
+            Act::Halt { thing, now, .. } => Some((*thing, *now)),
+            _ => None,
+        }
+    }
+}
+
 /// For a Stop that comes when the step, the plan or the server that it meant was begun anew.
 pub const BEGAN_SINCE: &str = "This was started again since then, so it goes on.";
 /// For one that comes when the work that it meant is over. The second when something else is at work there by now.

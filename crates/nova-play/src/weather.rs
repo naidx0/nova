@@ -84,6 +84,7 @@ impl Weather {
                                 Act::Answer { .. }
                                     | Act::Later { .. }
                                     | Act::Stop { .. }
+                                    | Act::Halt { .. }
                                     | Act::StopCall { .. }
                                     | Act::TakeBack { .. }
                                     | Act::SendNow { .. }

@@ -1126,6 +1126,28 @@ async fn a_stop_that_waited_for_the_line_ends_nothing_that_began_there_since() {
     }
 }
 
+/// Words go there, and Stop right after them, before that computer said that it is at them. Then "End now", which it knows too.
+#[tokio::test]
+async fn a_stop_right_behind_words_that_go_there_is_for_those_words() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    assert!(row.task > 0, "that computer counts");
+    near.does(say(id, "wait", How::Next)).await;
+    near.does(Act::Halt { thing: id, task: row.task + 1, now: false }).await;
+    // The words before it would wait for ever if they were still at work there.
+    asks(&mut near, id, "say Two").await;
+    until_row(&mut near, id, "the next words", |it| !it.busy() && it.line == "Two").await;
+    asks(&mut near, id, "deaf\nwait").await;
+    until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    let row = until_row(&mut near, id, "at work", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    near.does(row.halt(true)).await;
+    until_row(&mut far, id, "it is ended there", |it| !it.busy()).await;
+    until_row(&mut near, id, "it is ended", |it| !it.busy()).await;
+}
+
 /// The projects, each as often as this window heard of it.
 fn spaces(seat: &Seat) -> Vec<Workspace> {
     let rows = seat.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });

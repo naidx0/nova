@@ -705,9 +705,10 @@ impl Thing {
         self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
     }
 
-    /// New work begins here. The first number is any, because it tells a guest how much was done before they came.
+    /// New work begins here. The first number is any of four digits: a guest does not learn from it how much was done before
+    /// they came, and it goes along with each change of the row.
     pub fn next_task(&mut self) {
-        let next = || 1 + ThingId::new().0.as_u128() as u32 / 2;
+        let next = || 1_000 + (ThingId::new().0.as_u128() % 9_000) as u32;
         self.task = self.task.checked_add(1).filter(|it| *it > 1).unwrap_or_else(next);
     }
 

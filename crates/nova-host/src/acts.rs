@@ -58,6 +58,9 @@ pub fn perform(
 ) -> Result<Then> {
     if let Act::Halt { thing, task, now } = act {
         meant(w, *thing, *task, *now)?;
+        if let Some(then) = tools::afar::perform(w, act, &by)? {
+            return Ok(then);
+        }
         let act = if *now { Act::End { thing: *thing } } else { Act::Stop { thing: *thing } };
         return perform(w, &act, by, nova, there, agent_is_here);
     }
@@ -967,7 +970,9 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
 fn meant(w: &mut Write, thing: ThingId, task: u32, now: bool) -> Result<()> {
     let row = thing_of(w, thing)?;
     if row.busy() {
-        return if row.task == task { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED_GOES_ON) };
+        // One that works elsewhere began with a message, and that computer has not said so yet.
+        let begins = row.on.is_some() && row.task.checked_add(1) == Some(task);
+        return if row.task == task || begins { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED_GOES_ON) };
     }
     // Its turn is over, and a Stop is also for what it waits for.
     let waits = row.task == task && !now && !(row.commands.is_empty() && crate::commands::left(w, thing)?.is_empty());

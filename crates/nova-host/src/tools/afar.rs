@@ -417,11 +417,12 @@ fn task(it: &Far) -> Option<u32> {
     it.row.as_ref().map(|it| it.task).filter(|it| *it > 0)
 }
 
-/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left.
-fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool) -> Result<()> {
+/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left. `task`: what stood
+/// there for whoever pressed it.
+fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<u32>) -> Result<()> {
     let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
     // One of these can be at work there already, and the Stop is for that too.
-    let task = task(it).filter(|_| waits.is_empty());
+    let task = task.filter(|_| waits.is_empty());
     wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: false, turn, task })
 }
 
@@ -478,7 +479,8 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             times: nova_model::Times { later: mine.times.later, ..row.times.clone() },
             ..row.clone()
         },
-        None => mine.clone(),
+        // Its own computer counts, and has not said anything yet.
+        None => Thing { task: 0, ..mine.clone() },
     };
     // Nobody will say any more that what it waited for is over.
     if shut(far).is_some() {
@@ -574,6 +576,8 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     let Some(thing) = about(w, act)? else { return Ok(None) };
     let Some(it) = far(w, thing)? else { return Ok(None) };
     let name = called(&it.on);
+    // What the person saw there. A window of before says only whom it stops, and then it is what stands here.
+    let pressed = if let Act::Halt { task, .. } = act { Some(*task) } else { task(&it) };
     let there = |w: &mut Write| wants(w, it.on.host.id, thing, ToDo::Act(Box::new(act.clone())));
     match act {
         Act::Later { .. } => return Ok(None),
@@ -599,12 +603,13 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     if let Some(why) = shut(&it) {
         return refuse(NoCode::Failed, why);
     }
-    if matches!(act, Act::Stop { .. }) && goes_nowhere(w, thing)? {
+    let stops = act.halts().is_some_and(|(_, now)| !now);
+    if stops && goes_nowhere(w, thing)? {
         return Ok(Some(None));
     }
     given_there(w, act, &name)?;
     // A stop waits for it, and goes there before all else.
-    if it.on.away.is_some() && *by == Who::Me && !matches!(act, Act::Stop { .. }) {
+    if it.on.away.is_some() && *by == Who::Me && !stops {
         return refuse(NoCode::Failed, format!("{name} is away. Try again when it is back."));
     }
     match act {
@@ -621,7 +626,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
                 w.change_thing(id, |it| it.settled = false)?;
             }
         }
-        Act::Stop { .. } => {
+        Act::Stop { .. } | Act::Halt { now: false, .. } => {
             let (busy, left) = w.thing(thing)?.map_or((false, false), |it| (it.busy(), !it.commands.is_empty()));
             let guest = matches!(by, Who::Person(_));
             if !busy && !left {
@@ -630,9 +635,9 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             if !busy && guest {
                 return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
             }
-            wants_stop(w, &it, thing, guest)?;
+            wants_stop(w, &it, thing, guest, pressed)?;
         }
-        Act::End { .. } if let Some(task) = task(&it) => {
+        Act::End { .. } if let Some(task) = pressed => {
             wants(w, it.on.host.id, thing, ToDo::Act(Box::new(Act::Halt { thing, task, now: true })))?;
         }
         _ => there(w)?,
@@ -744,7 +749,7 @@ pub fn at_it(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
 /// The step of a plan that it does is to stop.
 pub fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(it) = far(w, thing)?.filter(|it| shut(it).is_none()) else { return Ok(()) };
-    wants_stop(w, &it, thing, false)?;
+    wants_stop(w, &it, thing, false, task(&it))?;
     keeps(w, thing, &it)
 }
 

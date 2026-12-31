@@ -549,7 +549,7 @@ fn closed(book: &Book, act: &nova_model::Act) -> bool {
                         })
                 })
         }
-        Act::Stop { thing } => {
+        Act::Stop { thing } | Act::Halt { thing, now: false, .. } => {
             cut(*thing) && matches!(book.rows.get(&thing.0),Some(Row::Thing(t)) if t.mark == nova_model::Mark::Stopped)
         }
         Act::StopCall { thing, call } => book.items.iter().any(|i| {
