@@ -3812,6 +3812,9 @@ impl Desk {
     /// The person went up in a talk to read there, or is at its end again. After a long break only the newest page of it
     /// comes. At the end that is what one sees, and who reads further up keeps the place until all between is there.
     pub fn reads_above(&mut self, thing: ThingId, above: bool) {
+        if above {
+            self.reads_no_more(thing);
+        }
         let chat = self.chats.iter_mut().find(|c| c.thing == thing);
         if chat.is_some_and(|c| c.reads(above)) {
             self.retype(thing);

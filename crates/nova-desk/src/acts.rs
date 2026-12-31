@@ -556,6 +556,7 @@ impl Desk {
         if self.is_nova(thing) {
             self.back_read();
         }
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let named = self.slips.get(&thing.0).map(|slip| self.named(thing, &slip.text)).unwrap_or_default();
         self.draft_sent(thing);
@@ -623,6 +624,7 @@ impl Desk {
     /// `waits`: also while a turn runs that would take it.
     fn generated(&mut self, thing: ThingId, words: &str, files: Vec<String>, waits: bool) {
         let Some((h, busy)) = self.thing_or_made(thing) else { return };
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
