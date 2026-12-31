@@ -306,6 +306,28 @@ fn a_line_that_stands_alone_over_the_box_is_on_the_page_too() {
     assert!(one.iter().all(|it| *it == 255), "{one:?}");
 }
 
+/// "It should just be a fluid transition": also with nothing said over the box, and over a question, no line of the talk is cut in
+/// half. It goes out over 20 before that, and the last words of the talk stand 24 above it.
+#[test]
+fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
+    for (then, on) in [("", ".box"), ("\nchoose Refund both, Only tell me", ".question")] {
+        let mut s = middle(then);
+        s.until("what stands there", |s| !s.all(on).is_empty());
+        s.window.ui.set_viewport(900.0, 700.0, 2.0);
+        white(&mut s);
+        s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
+        s.run(400.0);
+        let ([x, _, w, _], [_, y, ..], image) = (s.rect(s.one(".answer")), s.rect(s.one(on)), s.image());
+        let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 24.0, 23));
+        for one in &all {
+            assert!(one.iter().zip(&all[0]).all(|(a, b)| a.abs_diff(*b) <= 2), "{on}, at each place the same: {all:?}");
+        }
+        let one = &all[0];
+        assert!(one[..6].iter().all(|it| *it == 255) && is_soft(one), "{on}: {one:?}");
+        assert!(*one.last().unwrap() < 120, "{on}: what goes on there is cut in half, {one:?}");
+    }
+}
+
 /// "Just clean fading around that whole top part": in the pane and in Nova's glass, and at the very begin of a talk nothing is
 /// out of sight, so nothing fades.
 #[test]
