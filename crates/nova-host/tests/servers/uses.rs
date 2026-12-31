@@ -34,7 +34,7 @@ async fn a_service_says_how_often_which_agent_used_it_and_when_last() {
         assert_eq!(answer(&mut w, thread, &call(tool, "tea")).await, "find: tea");
         let now = uses(&mut w).await;
         let [(id, one)] = &now.uses[..] else { panic!("one service, not {now:?}") };
-        assert_eq!((*id, one.times, &*one.agent), (stand, n, "fine"));
+        assert_eq!((*id, one.times, &*one.agent), (stand, n, "pretend"));
         assert!(one.last >= begins && now.since == before.since);
     }
     w.ok(Act::Server(DoServer::Switch { id: stand, on: false })).await;

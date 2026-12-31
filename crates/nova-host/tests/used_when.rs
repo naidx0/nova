@@ -105,7 +105,7 @@ async fn a_skill_counts_once_for_a_turn_however_its_agent_took_it() {
     for (n, words) in takes.iter().enumerate() {
         says(&mut w, thread, n + 1, words).await;
         let uses = facts(&mut w, project, home("notes")).await.uses.unwrap_or_default();
-        assert_eq!((uses.times, &*uses.agent), (n as u32 + 1, "fine"), "{words}");
+        assert_eq!((uses.times, &*uses.agent), (n as u32 + 1, "pretend"), "{words}");
         assert!(uses.last >= begins);
     }
     assert_eq!(facts(&mut w, project, home("other")).await.uses, None);
