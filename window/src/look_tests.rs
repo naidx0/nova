@@ -2568,7 +2568,8 @@ fn day() -> Screen {
         it.kind = Kind::Thread { pick: Some(pick("high")) };
         if it.id == of {
             (it.name, it.mark, it.line) = ("Smaller pictures of the teas".into(), Mark::Seen, String::new());
-            it.touched = now - 26 * MINUTE;
+            (it.touched, it.made) = (now - 26 * MINUTE, now - 26 * MINUTE);
+            (it.moment, it.spoke) = (Some(it.touched), Some(it.touched));
         }
         Row::Thing(it)
     });
@@ -2625,6 +2626,8 @@ fn film_of_the_list_while_three_change() {
         ("Labels for the honey jars", Mark::Working { work: Work::Write }, "Writing labels.svg"),
     ] {
         let mut it = film.s.window.nova.desk.thing(named(&film.s, name)).unwrap().clone();
+        // As an engine writes it: this is a moment with the person (decided 131).
+        it.moment = if mark == Mark::Asks { Some(crate::nova::now()) } else { it.moment };
         (it.rev, it.mark, it.line) = (it.rev + 1000, mark, line.into());
         film.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
         film.rolls(1300.0);

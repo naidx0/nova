@@ -390,6 +390,17 @@ fn the_list() {
 #[test]
 #[ignore = "a measure"]
 fn two_thousand_sessions() {
+    many(false);
+}
+
+/// The same with six computers that are away, and all of them on one of those.
+#[test]
+#[ignore = "a measure"]
+fn two_thousand_sessions_that_are_away() {
+    many(true);
+}
+
+fn many(away: bool) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let (now, road, space) = (crate::nova::now(), "ssh:Many", WorkspaceId::new());
@@ -419,6 +430,18 @@ fn two_thousand_sessions() {
         d.link(road);
         d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
         d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+        for n in 0..if away { 5 } else { 0 } {
+            let (road, id, system) = (format!("ssh:{n}"), HostId::new(), "macos".into());
+            let name = format!("Studio {n}");
+            let host = Host { id, name, system, laptop: false, made: Some(Made::Studio), version: "1".into() };
+            d.link(&road);
+            d.hear(&road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+            d.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
+        }
+        if away {
+            d.hear(road, Down::Bye { words: nova_model::AWAY.into() });
+        }
+        d.show_lines(Lines::Two);
     });
     s.run(900.0);
     if s.all(".session").len() < 5 {
@@ -449,7 +472,12 @@ fn two_thousand_sessions() {
             (it.rev, it.touched) = (it.rev + 1, now + n as i64);
             it.line = format!("Another step {round} {n}");
             let rows = vec![Row::Thing(it.clone())];
-            s.window.nova.act(|d| d.hear(road, Down::Rows { rev: it.rev, rows, anew: false }));
+            if away {
+                // Nothing comes from there. With other lines each row is looked at anew.
+                s.window.nova.act(|d| d.show_lines(if n % 2 == 0 { Lines::One } else { Lines::Two }));
+            } else {
+                s.window.nova.act(|d| d.hear(road, Down::Rows { rev: it.rev, rows, anew: false }));
+            }
         });
         println!("MANY {round}: wheel {:.2} and {:.2}, change {:.2} and {:.2}", wheel.0, wheel.1, change.0, change.1);
     }
