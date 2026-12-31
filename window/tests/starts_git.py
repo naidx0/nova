@@ -23,7 +23,8 @@ def built(commit, room):
     if commit:
         at = room / f"at-{commit[:8]}"
         if subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=ROOT, capture_output=True).returncode:
-            run("git", "fetch", "-q", "--depth=1", "origin", commit, cwd=ROOT)
+            # Only a whole name can be fetched by itself.
+            run("git", "fetch", "-q", *(["--depth=1", "origin", commit] if len(commit) == 40 else ["--unshallow", "origin"]), cwd=ROOT)
         run("git", "worktree", "add", "-q", "--detach", at, commit, cwd=ROOT)
         (at / EXAMPLES).mkdir(exist_ok=True)
         for name in ["starts.rs", "rows.rs"]: shutil.copy(ROOT / EXAMPLES / name, at / EXAMPLES / name)
