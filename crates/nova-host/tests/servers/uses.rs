@@ -58,3 +58,32 @@ async fn a_guest_does_not_hear_what_was_used() {
     guest.up(&Up::Get { id: 47, get: Get::Server(AskServer::Uses) });
     guest.until("a no", |s| s.heard.iter().any(|it| matches!(it, Down::Got { id: 47, got: Err(_) }))).await;
 }
+
+/// Some hundred calls in a turn are one write, when it ends.
+#[tokio::test]
+async fn the_calls_of_a_turn_are_written_down_together() {
+    let (folder, shop) = (tempfile::tempdir().unwrap(), Shop::new());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    added(&mut w, at, &shop.config("stand")).await;
+    let thread = w.thread().await;
+    let tool = call(&find(&mut w, thread, "stand find").await[0], "tea");
+    let written = || {
+        let db = rusqlite::Connection::open(at.join("nova.db")).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        db.query_row("SELECT count(*) FROM kept WHERE kind = 'service used'", [], |row| row.get::<_, u32>(0)).unwrap()
+    };
+    w.say(thread, &format!("{}hold", format!("{tool}\n").repeat(20))).await;
+    let end = Instant::now() + LONG_ENOUGH;
+    while shop.times("call find") < 20 {
+        assert!(Instant::now() < end, "the calls");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(written(), 0, "not one for each call");
+    // Who looks in between sees them all the same.
+    assert_eq!(uses(&mut w).await.uses[0].1.times, 20);
+    fs::write(at.join("go"), "").unwrap();
+    w.ended(thread, 2).await;
+    assert_eq!((written(), uses(&mut w).await.uses[0].1.times), (1, 20));
+}

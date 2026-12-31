@@ -4,7 +4,7 @@ use crate::desk;
 
 use desk::{Engine, Window};
 use nova_model::*;
-use std::{fs, path::Path, path::PathBuf};
+use std::{fs, path::Path, path::PathBuf, time::Duration};
 
 const WORDS: &str = "---\nname: notes\ndescription: Take short notes.\n---\nWrite them down.\n";
 
@@ -200,4 +200,70 @@ async fn a_skill_that_comes_back_still_knows_when_it_was_used() {
     assert!(ways(&mut w, project).await.facts.is_empty());
     w.ok(Act::BringSkill { id, workspace: project }).await;
     assert_eq!(facts(&mut w, project, home("notes")).await, was);
+}
+
+/// What is written down, without asking the engine, which would write first.
+fn written(home: &Path) -> Vec<Uses> {
+    let db = rusqlite::Connection::open(home.join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let mut all = db.prepare("SELECT json FROM kept WHERE kind = 'skill used'").unwrap();
+    let all = all.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    all.map(|it| serde_json::from_str(&it.unwrap()).unwrap()).collect()
+}
+
+/// Two agents and a helper within one of them are at one thing: it counts once, for the one that was last.
+#[tokio::test]
+async fn a_turn_with_its_helpers_counts_a_skill_once_and_names_who_was_last() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS).display().to_string();
+    let other = serde_json::json!([{"name": "other", "label": "Other", "version": "1", "talks": true,
+        "accounts": false, "signed_in": true, "models": ["big"]}]);
+    fs::write(data.path().join("agents.json"), other.to_string()).unwrap();
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let start = serde_json::json!({"name": "Hotel", "words": format!("read {file}\nsay Child"), "agent": "other"});
+    let words = format!(
+        "read {file}\nhelp one asks x | Look | Look\nhelp one read {file}\nhelp one done\ntool start {start}\nhold"
+    );
+    w.say(thread, &words).await;
+    let child = |w: &Window| w.things.values().find(|it| it.name == "Hotel").map(|it| it.id);
+    w.until("the other agent", |w| child(w).is_some()).await;
+    let child = child(&w).unwrap();
+    w.look_at(child).await;
+    w.ended(child, 1).await;
+    assert!(written(data.path()).is_empty(), "nothing is written while the turn goes on");
+    fs::write(data.path().join("go"), "").unwrap();
+    w.ended(thread, 1).await;
+    let uses = facts(&mut w, project, home("notes")).await.uses.expect("it was used");
+    assert_eq!((uses.times, &*uses.agent), (1, "other"));
+}
+
+/// Many folders of agents can lead to one skill, and it is one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_skill_that_several_folders_lead_to_is_one() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS);
+    let linked = data.path().join(".claude/skills");
+    fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(file.parent().unwrap(), linked.join("notes")).unwrap();
+    let project = data.path().join("till");
+    fs::create_dir_all(project.join(".agents")).unwrap();
+    std::os::unix::fs::symlink(data.path().join(".agents/skills"), project.join(".agents/skills")).unwrap();
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let id = WorkspaceId::new();
+    w.ok(Act::MakeWorkspace { id, name: "Till".into(), folder: Some(project.display().to_string()) }).await;
+    let (thread, kind) = (ThingId::new(), Kind::Thread { pick: Some(desk::pick("fine")) });
+    w.ok(Act::Make { id: thread, workspace: id, kind, name: None }).await;
+    w.look_at(thread).await;
+    let (here, there) = (file.display(), linked.join("notes/SKILL.md"));
+    let below = project.join(".agents/skills/notes/SKILL.md");
+    says(&mut w, thread, 1, &format!("read {here}\nread {}\nread {}", there.display(), below.display())).await;
+    says(&mut w, thread, 2, &format!("read {}", below.display())).await;
+    assert_eq!(facts(&mut w, id, SkillId::Project("notes".into())).await.uses.expect("used").times, 2);
+    assert_eq!(facts(&mut w, id, home("notes")).await.uses.expect("the same one").times, 2);
+    assert_eq!(written(data.path()).len(), 1);
 }
