@@ -125,6 +125,42 @@ fn half_a_page_does_not_light_up_when_the_hand_only_passes_its_edge() {
     assert!(bright(&mut s) > before + 8, "{before}, then {}", bright(&mut s));
 }
 
+/// A letter is written by a stranger, and its page elsewhere has the sign-ins of the person. To let it go opens it in Nova: in
+/// the whole Inbox over the row of tabs, and at the side of a session over that side.
+#[test]
+fn a_letter_that_is_let_go_opens_in_nova_and_not_its_page_elsewhere() {
+    let mut s = beside_a_session();
+    let tabs = s.window.nova.desk.tabs().len();
+    let row = row_of(&s, "The boat");
+    let from = middle(&mut s, row);
+    let line = s.one(".session .what");
+    let on = middle(&mut s, line);
+    let strip = s.one("#tabs");
+    let [x, y, w, h] = s.rect(strip);
+    let to = (x + w - 20.0, y + h / 2.0);
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "Open in the Inbox");
+    lets_go(&mut s, to);
+    s.until("the letter", |s| {
+        s.says(".centre.inbox").contains("Nine metres") || s.says(".centre.inbox").contains("whole week")
+    });
+    assert_eq!((page_in_front(&s), s.window.nova.desk.tabs().len()), (None, tabs), "no page and no new tab");
+    // Held over the session that one opens, and at its right side the letter is read beside it.
+    let row = row_of(&s, "The boat");
+    let from = middle(&mut s, row);
+    s.carries(from, on);
+    s.run(900.0);
+    let pane = s.one(".pane.on");
+    let [x, y, w, h] = s.rect(pane);
+    let to = (x + w * 0.95, y + h * 0.4);
+    moves_to(&mut s, to);
+    assert_eq!(s.says(".gives-to"), "Open beside");
+    lets_go(&mut s, to);
+    s.until("the letter at its side", |s| s.says(".inbox.aside").contains("whole week"));
+    assert_eq!((page_in_front(&s), s.window.nova.desk.tabs().len()), (None, tabs));
+    assert!(s.all(".chip-letter").is_empty(), "it is read, and nobody got it");
+}
+
 /// A session here, and the Inbox in front with a letter that only the other computer has.
 fn with_a_far_letter() -> (Screen, Beside) {
     let mut s = Screen::with(|data| week(data, 6));
