@@ -7,6 +7,7 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "only a lent tab is there"))]
 
 pub mod chrome;
+mod crosses;
 pub mod extension;
 mod far;
 pub mod fresh;
@@ -42,6 +43,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+pub use crosses::Asking;
 pub use far::{Lacks, Part, Wants};
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};
@@ -332,6 +334,9 @@ pub enum News {
     /// The person did something in it and it does not answer, or it does again. Loading it again ends what it is at.
     Hangs(bool),
     Asleep(bool),
+    /// It was put away and loads again, and now it has drawn itself where one stood on it. Until then `Pages::last` is what one
+    /// saw of it.
+    Drawn,
     /// Something in it is to be heard, or would be if it was not silenced.
     Sound {
         plays: bool,
