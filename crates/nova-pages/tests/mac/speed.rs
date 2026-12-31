@@ -8,7 +8,7 @@ use nova_pages::*;
 use crate::world;
 use crate::world::ACCOUNT;
 #[cfg(target_os = "macos")]
-use crate::world::Room;
+use crate::world::{Data, Room, World, main_thread};
 
 #[cfg(target_os = "macos")]
 pub const ALL: &[(&str, fn())] = &[
