@@ -30,6 +30,7 @@ struct List {
     at: Option<usize>,
     /// One went through it, with the keys or the hand: no row goes to another place until the next letter.
     held: bool,
+<<<<<<< the-base
     /// Who is in a room stands here, and not what the project has.
     room: bool,
     /// In a room: every agent of its owner stands here.
@@ -40,6 +41,10 @@ struct List {
     lost: bool,
     /// How high it stays while it is held and rows come or go, so that no edge of it moves. 0: as high as its rows.
     tall: f32,
+||||||| e0998650b7
+=======
+    adding: bool,
+>>>>>>> as-it-was
     /// How wide it stands there. 0: it does not yet.
     wide: f32,
     over: NodeId,
@@ -125,6 +130,7 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     // Who went away from it is done with it, and it does not come again by itself.
     it.sign = it.sign.filter(|_| here);
     let before = &text[..caret];
+<<<<<<< the-base
     let sign = it.sign.filter(|_| still);
     let company = nova.desk.company(thing);
     let typed = sign.and_then(|at| nova_desk::sign(before).filter(|it| it.0 == at)).map(|it| it.2);
@@ -148,6 +154,23 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
         all = stay(&it.all, all);
         high = if it.tall > 0.0 || all == it.all { it.tall } else { tall };
     } else if it.held && !all.is_empty() {
+||||||| e0998650b7
+    let found = it.sign.filter(|_| still).and_then(|sign| nova.desk.offers(thing, before).filter(|it| it.0 == sign));
+    let mut all = found.map(|it| it.1).unwrap_or_default();
+    let new = before != it.before || it.all.is_empty();
+    it.held &= !new;
+    if it.held && !all.is_empty() {
+=======
+    let found = it.sign.filter(|_| still).and_then(|sign| nova.desk.offers(thing, before).filter(|it| it.0 == sign));
+    let mut all = found.map(|it| it.1).unwrap_or_default();
+    it.adding &= it.sign.is_some() && still;
+    if it.adding {
+        all = nova.desk.room(thing).map(|room| nova.desk.room_names(room, "", true)).unwrap_or_default();
+    }
+    let new = before != it.before || it.all.is_empty();
+    it.held &= !new;
+    if it.held && !all.is_empty() && nova.desk.room(thing).is_none() {
+>>>>>>> as-it-was
         // What came since stands under them, and none goes because another one is newer now.
         let mut stay = it.all.clone();
         for one in all {
@@ -161,6 +184,7 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
     if !letters && !other && (wide, high) == (it.wide, it.tall) && all == it.all {
         return;
     }
+<<<<<<< the-base
     it.lost |= it.room && sign.is_some() && !new && all.is_empty();
     let first = || all.iter().position(Row::can);
     let was = it.at.and_then(|at| it.all.get(at));
@@ -176,6 +200,20 @@ pub fn looks(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
         followed.filter(|_| it.at > Some(0)).or_else(first)
     };
     (it.all, it.before, it.wide, it.tall) = (all, before.into(), wide, high);
+||||||| e0998650b7
+    // Other files can come while one chooses: the same row stays chosen, once somebody went to it.
+    let was = it.all.get(it.at).filter(|_| !new && it.at > 0);
+    it.at = was.and_then(|was| all.iter().position(|it| same(it, was))).unwrap_or(0);
+    (it.all, it.before, it.wide) = (all, before.into(), wide);
+=======
+    // Other files can come while one chooses: the same row stays chosen, once somebody went to it.
+    let was = it.all.get(it.at).filter(|_| !new && it.at > 0);
+    it.at = was.and_then(|was| all.iter().position(|it| same(it, was))).unwrap_or(0);
+    if all.get(it.at).is_some_and(|o| o.is == Offered::Unavailable) {
+        it.at = all.iter().position(|o| o.is != Offered::Unavailable).unwrap_or(0);
+    }
+    (it.all, it.before, it.wide) = (all, before.into(), wide);
+>>>>>>> as-it-was
     draw(doc, field, nova, thing);
     if new {
         shows(doc, field, thing);
@@ -214,6 +252,7 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
         if !all.is_empty() {
             <div ref={&mut here} class="glass names scrolls" role="listbox" aria-label="What fits" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
                 on:pointermove={move |doc: &mut Document, _: &mut Event| holds(doc, field)} on:wheel={move |doc: &mut Document, _: &mut Event| holds(doc, field)}>
+<<<<<<< the-base
                 for (i, Row { it, gone }) in all.iter().enumerate(), key = i {
                     <button id={row(i)} class="row" class:name-row={!gone} class:name-gone={*gone} disabled={*gone || it.is == Offered::Unavailable} class:on={Some(i) == at} class:apart={i > 0 && all[i - 1].it.group != it.group}
                         role="option" aria-selected={(Some(i) == at).to_string()} aria-hidden={gone.to_string()} tabindex="-1" on:click={move |doc: &mut Document, _: &mut Event| takes(doc, field, thing, i)}>
@@ -221,6 +260,19 @@ fn draw(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId) {
                             if let Some(icon) = icon(nova, it) { <i:{icon}/> }
                             <span class="is fades">{&it.name}</span><span class="tells fades">{&it.about}if let Some(then) = it.touched { ", "{|doc: &mut Document, at| clock::brief(doc, at, then)} }</span><span class="whose">{&it.group}</span>
                         }
+||||||| e0998650b7
+                for (i, it) in all.iter().enumerate(), key = i {
+                    <button id={row(i)} class="row name-row" class:on={i == at} class:apart={i > 0 && all[i - 1].group != it.group}
+                        role="option" aria-selected={(i == at).to_string()} tabindex="-1" on:click={move |doc: &mut Document, _: &mut Event| takes(doc, field, thing, i)}>
+                        if let Some(icon) = icon(nova, it) { <i:{icon}/> }
+                        <span class="is fades">{&it.name}</span><span class="tells fades">{&it.about}if let Some(then) = it.touched { ", "{|doc: &mut Document, at| clock::brief(doc, at, then)} }</span><span class="whose">{&it.group}</span>
+=======
+                for (i, it) in all.iter().enumerate(), key = i {
+                    <button id={row(i)} class="row name-row" disabled={it.is == Offered::Unavailable} class:on={i == at} class:apart={i > 0 && all[i - 1].group != it.group}
+                        role="option" aria-selected={(i == at).to_string()} tabindex="-1" on:click={move |doc: &mut Document, _: &mut Event| takes(doc, field, thing, i)}>
+                        if let Some(icon) = icon(nova, it) { <i:{icon}/> }
+                        <span class="is fades">{&it.name}</span><span class="tells fades">{&it.about}if let Some(then) = it.touched { ", "{|doc: &mut Document, at| clock::brief(doc, at, then)} }</span><span class="whose">{&it.group}</span>
+>>>>>>> as-it-was
                     </button>
                 }
             </div>
@@ -269,6 +321,7 @@ fn dismiss(doc: &mut Document, field: NodeId, thing: ThingId) {
 
 /// Only what is named has a picture. What is done says what it is by its word.
 fn icon(nova: &Nova, it: &Offer) -> Option<Icon> {
+<<<<<<< the-base
     match it.group.as_str() {
         "Agent" => return Some(marks::agent(it.writes.trim_start_matches('@'))),
         "Person" => return Some(Icon::Person),
@@ -276,6 +329,16 @@ fn icon(nova: &Nova, it: &Offer) -> Option<Icon> {
         _ if it.is == Offered::AddAgent => return Some(Icon::Plus),
         _ => {}
     }
+||||||| e0998650b7
+=======
+    match it.group.as_str() {
+        "Agent" => return Some(marks::agent(it.writes.trim_start_matches('@'))),
+        "Person" => return Some(Icon::Users),
+        "Shared" => return Some(Icon::FileText),
+        _ if it.is == Offered::AddAgent => return Some(Icon::Plus),
+        _ => {}
+    }
+>>>>>>> as-it-was
     if it.group == "Computer" {
         let its = nova.desk.own_computers().into_iter().find(|(_, computer)| computer.name == it.name);
         return Some(marks::computer(its.map(|it| it.1.made).unwrap_or_default()));
@@ -362,6 +425,12 @@ pub fn key(doc: &mut Document, ev: &Event, thing: ThingId) -> bool {
         }
         _ => return false,
     }
+    for _ in 0..many {
+        if it.all[it.at].is != Offered::Unavailable {
+            break;
+        }
+        it.at = (it.at + if ev.key == Some(Key::Down) { 1 } else { many - 1 }) % many;
+    }
     holds(doc, field);
     hand(doc, move |n| {
         n.later(move |doc, n| {
@@ -376,6 +445,7 @@ pub fn key(doc: &mut Document, ev: &Event, thing: ThingId) -> bool {
 fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
     let input = doc.node(field).input();
     let (caret, more) = (input.caret(), input.value()[input.caret()..].starts_with(char::is_whitespace));
+<<<<<<< the-base
     let Some(state) = list(doc, field) else { return };
     let Some(it) = state.all.get(i).filter(|it| it.can()).map(|it| it.it.clone()) else { return };
     if it.is == Offered::AddAgent {
@@ -386,6 +456,22 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
         if sign + 1 < caret {
             doc.replace_misspelling(field, sign + 1..caret, "");
         }
+||||||| e0998650b7
+    let Some((sign, it)) = list(doc, field).and_then(|it| Some((it.sign.take()?, it.all.get(i)?.clone()))) else {
+=======
+    let Some(state) = list(doc, field) else { return };
+    match state.all.get(i).map(|o| &o.is) {
+        Some(Offered::Unavailable) => return,
+        Some(Offered::AddAgent) => {
+            state.adding = true;
+            state.at = 0;
+            hand(doc, move |n| n.later(move |doc, n| looks(doc, field, n, thing)));
+            return;
+        }
+        _ => state.adding = false,
+    }
+    let Some((sign, it)) = list(doc, field).and_then(|it| Some((it.sign.take()?, it.all.get(i)?.clone()))) else {
+>>>>>>> as-it-was
         return;
     }
     state.adding = false;
@@ -396,9 +482,16 @@ fn takes(doc: &mut Document, field: NodeId, thing: ThingId, i: usize) {
         format!("{}{}", it.writes, if more { "" } else { " " })
     };
     hand(doc, move |n| {
+<<<<<<< the-base
         if let Offered::Calls(_) = it.is {
             return n.act(|d| d.chooses(thing, sign, &it));
         }
+||||||| e0998650b7
+=======
+        if n.desk.room(thing).is_some() {
+            return;
+        }
+>>>>>>> as-it-was
         n.act(|d| d.takes(thing, &it));
         if it.is == Offered::Done
             && let Some(wish) = n.desk.act_of(thing, &it.writes)

@@ -55,12 +55,18 @@ pub enum Offered {
     Done,
     /// The new session begins on this computer.
     Sits(usize),
+<<<<<<< the-base
     /// Somebody or something of a room: see `Desk::chooses`.
     Calls(Called),
     /// It opens the list of agents.
     AddAgent,
     /// It stands there with its reason, and cannot be taken.
     Unavailable,
+||||||| e0998650b7
+=======
+    AddAgent,
+    Unavailable,
+>>>>>>> as-it-was
 }
 
 /// What Nova does when a message is only that. The window does it.
@@ -160,11 +166,21 @@ impl Desk {
     pub fn offers(&self, thing: ThingId, before: &str) -> Option<(usize, Vec<Offer>)> {
         let (at, sign, typed) = sign(before)?;
         // In a room the sign calls people. What is named already is not looked for again.
+<<<<<<< the-base
         if let Some(room) = self.company(thing) {
             let all = self.room_names(room, typed, false);
             return (sign == '@' && !all.is_empty()).then_some((at, all));
         }
         let room = self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
+||||||| e0998650b7
+        let room = self.room(thing).is_some() || self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
+=======
+        if let Some(room) = self.room(thing).filter(|r| !r.alone()) {
+            let all = self.room_names(room, typed, false);
+            return (sign == '@' && !all.is_empty()).then_some((at, all));
+        }
+        let room = self.hosts.get(self.host_for(thing)).is_none_or(crate::Host::room);
+>>>>>>> as-it-was
         if room || self.named(thing, before).iter().any(|it| it.0.start == at) {
             return None;
         }

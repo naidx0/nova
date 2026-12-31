@@ -70,6 +70,7 @@ impl Desk {
         })
     }
 }
+<<<<<<< the-base
 
 /// The words behind the row that opens the list of agents.
 const ADD: &str = "Add an agent";
@@ -180,3 +181,80 @@ impl Desk {
         all
     }
 }
+||||||| e0998650b7
+=======
+
+impl Desk {
+    pub fn room_names(&self, room: &Room, typed: &str, adding: bool) -> Vec<crate::Offer> {
+        use crate::{Offer, Offered};
+        use nova_model::{Body, Kind};
+        let mut all = vec![];
+        let needle = typed.to_lowercase();
+        let mut add = |group: &str, name: String, writes: String, why: &str, is| {
+            if name.to_lowercase().contains(&needle) || writes.to_lowercase().contains(&needle) {
+                all.push(Offer { group: group.into(), name, about: why.into(), touched: None, writes, is });
+            }
+        };
+        let thing = room.thing;
+        let agents = self.agents_for(thing);
+        let told = agents.iter().any(|a| a.can.rooms);
+        let mut seen = std::collections::HashSet::new();
+        let mut agent = |id: &str| {
+            let id = nova_model::of_account(id).0;
+            if !seen.insert(id.to_owned()) {
+                return;
+            }
+            let info = agents.iter().find(|a| a.name == id);
+            let why = match info {
+                _ if room.may() < May::Ask => "Only writing",
+                Some(a) if a.version.is_none() => "Not installed",
+                Some(a) if a.signed_in == Some(false) => "Signed out",
+                Some(a) if !a.can.alone && !a.can.rooms => "Can leave the folder",
+                Some(a) if told && !a.can.rooms => "Shares personal instructions",
+                _ => "",
+            };
+            let is = if why.is_empty() { Offered::Word } else { Offered::Unavailable };
+            add("Agent", self.maker(id), format!("@{id}"), why, is);
+        };
+        if adding {
+            if room.me.is_some() {
+                return vec![];
+            }
+            for a in agents {
+                agent(&a.name);
+            }
+            return all;
+        }
+        if let Some(Kind::Thread { pick: Some(pick) }) = self.thing(thing).map(|t| &t.kind) {
+            agent(&pick.agent);
+        }
+        let recent = || self.chat(thing).into_iter().flat_map(|chat| chat.newest().take(1000));
+        for item in recent() {
+            if let Body::Said(said) = &item.body
+                && let Some(pick) = &said.pick
+            {
+                agent(&pick.agent);
+            }
+        }
+        for who in std::iter::once(&room.owner).chain(room.guests.iter().map(|g| &g.who)) {
+            add("Person", who.name.clone(), format!("@{}", who.name), "", Offered::Word);
+        }
+        let mut shared = |it: &nova_model::rooms::Shared| {
+            if it.open {
+                add("Shared", it.name.clone(), format!("@{}", it.name), "", Offered::Word);
+            }
+        };
+        if room.me.is_some() {
+            for item in recent() {
+                if let Body::Shared(it) = &item.body {
+                    shared(it);
+                }
+            }
+        } else {
+            room.shared.iter().for_each(shared);
+            add("", "Add an agent".into(), String::new(), "", Offered::AddAgent);
+        }
+        all
+    }
+}
+>>>>>>> as-it-was

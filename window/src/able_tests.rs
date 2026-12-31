@@ -353,6 +353,7 @@ fn a_routine_is_offered_only_where_one_can_run() {
         s.still(&format!("able-routines-{can}"));
     }
 }
+<<<<<<< the-base
 
 #[test]
 fn room_names_explain_why_an_invitation_is_unavailable() {
@@ -383,3 +384,20 @@ fn room_names_invitation_pictures() {
         assert!(s.says(".pop .mi").contains("Shares personal instructions"));
     }
 }
+||||||| e0998650b7
+=======
+
+#[test]
+fn room_names_explain_why_an_invitation_is_unavailable() {
+    let mut s = screen(&[]);
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    s.key(Key::Char('t'), CTRL);
+    s.run(300.0);
+    s.say("say Here");
+    s.until("the answer", |s| s.says(".pane.on .answer").contains("Here"));
+    s.press(".pane.on [aria-label=More]");
+    s.run(400.0);
+    assert!(s.says(".pop .mi").contains("Invite somebody"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("Shares personal instructions"), "{}", s.text());
+}
+>>>>>>> as-it-was

@@ -822,6 +822,7 @@ async fn room_tools_with_all_history_keep_earlier_matches_and_reads() {
     assert!(read.contains("privatemarker") && read.contains("publicmarker"), "{read}");
     assert!(first.contains("ambertitle") && !first.contains("publicmarker"), "{first}");
 }
+<<<<<<< the-base
 
 /// Second reader: the list behind `@` writes the name of a person as it is, and calls them so a person.
 #[tokio::test]
@@ -1519,3 +1520,49 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
     assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
 }
+||||||| e0998650b7
+=======
+
+#[tokio::test]
+async fn partner_sees_settled_history_and_works_in_one_project() {
+    let (house, mut owner) = House::new().await;
+    let (thing, old, private, outside) = (house.thread, ThingId::new(), ThingId::new(), WorkspaceId::new());
+    owner.does(Act::MakeWorkspace { id: outside, name: "Elsewhere".into(), folder: None }).await;
+    let make =
+        |id, workspace| Act::Make { id, workspace, kind: Kind::Thread { pick: None }, name: Some("Review".into()) };
+    owner.does(make(private, outside)).await;
+    owner.does(make(old, house.space)).await;
+    owner.does(Act::Settle { id: old, settled: true }).await;
+    owner.says(thing, "say earlier answer").await;
+    owner.until_said("earlier answer").await;
+    owner.until_over().await;
+    let starts = || house.log().lines().filter(|l| l.starts_with("start ")).count();
+    let before = starts();
+    let may = serde_json::from_str(r#""partner""#).unwrap();
+    let (id, mut peer) = house.guest(&mut owner, may, See::FromNow, "Peer").await;
+    peer.until_said("earlier answer").await;
+    assert!(peer.all().contains(&old.to_string()));
+    assert!(!peer.all().contains(&private.to_string()));
+    peer.does(Act::Rename { id: old, name: "Updated".into() }).await;
+    peer.does(Act::Settle { id: old, settled: false }).await;
+    assert_eq!(peer.says(thing, "@agent say together").await, Outcome::Ok);
+    peer.until_said("together").await;
+    assert_eq!(starts(), before);
+    let workspace = WorkspaceId(uuid::Uuid::new_v5(&id.0, b"shared"));
+    let new = ThingId::new();
+    peer.does(make(new, workspace)).await;
+    peer.open(new);
+    assert_eq!(peer.says(new, "@agent say new answer").await, Outcome::Ok);
+    peer.until_said("new answer").await;
+    for act in [
+        make(ThingId::new(), outside),
+        Act::Rename { id: private, name: "Changed".into() },
+        Act::Settle { id: private, settled: true },
+        Act::Stop { thing: private },
+    ] {
+        assert!(matches!(peer.act(act).await, Outcome::No(no) if no.code == NoCode::Forbidden));
+    }
+    owner.does(Act::Room(DoRoom::End { guest: id })).await;
+    while peer.hear().await.is_ok() {}
+}
+>>>>>>> as-it-was
