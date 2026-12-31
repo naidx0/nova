@@ -83,6 +83,11 @@ async fn is_over(far: &mut Seat, id: Uuid) {
     until(far, "the question goes", |s| s.heard.iter().any(|it| *it == Down::PageCut { id })).await;
 }
 
+/// As a window that is closed: it sends nothing more and hears nothing more. On Windows a line ends only with both.
+fn closes(seat: Seat) {
+    seat.line.end(None);
+}
+
 fn yes(ask: &PasswordsAsk) -> AskPasswords {
     AskPasswords::Says { id: ask.id, gives: Some(Gives::Sealed(seals(ask.wish.as_ref().unwrap()))) }
 }
@@ -286,9 +291,9 @@ async fn what_ends_in_the_middle_leaves_nothing_behind() {
     // The window that asked is closed, and with it the only key that opens.
     let (_, _, _) = brings(&beside);
     let ask = question(&mut far, 2).await;
-    // Whoever is only dropped here goes on sending, so it hangs up. The question goes with it and not after its four seconds.
+    // The question goes with it, and not after its four seconds.
     let began = tokio::time::Instant::now();
-    beside.line.end(None);
+    closes(beside);
     is_over(&mut far, ask.id).await;
     assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
     assert_eq!(gets(&mut far, yes(&ask)).await.unwrap_err().code, NoCode::Missing);
@@ -296,7 +301,7 @@ async fn what_ends_in_the_middle_leaves_nothing_behind() {
     // Nova is closed there while it asks, and one that is not open asks nobody.
     let (_, _, id) = brings(&near);
     question(&mut far, 3).await;
-    far.line.end(None);
+    closes(far);
     assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
     let (_, _, id) = brings(&near);
     assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
