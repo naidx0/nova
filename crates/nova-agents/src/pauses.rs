@@ -210,19 +210,24 @@ fn next(most: Option<usize>, short: bool, many: usize, cores: usize) -> Option<u
 fn waiting(look: &Look, folder: &impl Fn(u32) -> Option<PathBuf>) -> Vec<Option<PathBuf>> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |it| it.as_millis() as Ms);
     let place = |it: &Proc| {
-        if runs::line(it.id).iter().any(|it| it.contains("target-dir") || it.contains("--config")) {
-            return None;
-        }
-        let with = runs::environment(it.id)?;
-        let named = with.split(|c| *c == 0).filter(|it| it.starts_with(b"CARGO_")).find_map(|it| {
-            let it = String::from_utf8_lossy(it);
-            Some(it.split_once("TARGET_DIR=")?.1.to_owned())
-        });
+        let named = names(&runs::line(it.id), &runs::environment(it.id)?)?;
         let from = folder(it.id)?;
         let place = named.map_or(from.clone(), |it| from.join(it));
         Some(files::real(&place).unwrap_or(place))
     };
     look.idle().filter(|it| now - it.born >= YOUNG && is_cargo(it.id)).map(place).collect()
+}
+
+/// The folder that the environment of a cargo names for what it makes. Nothing at all: its words name one, and nobody reads
+/// those as it does.
+fn names(line: &[String], with: &[u8]) -> Option<Option<String>> {
+    if line.iter().any(|it| it.contains("target-dir") || it.contains("--config")) {
+        return None;
+    }
+    Some(with.split(|c| *c == 0).filter(|it| it.starts_with(b"CARGO_")).find_map(|it| {
+        let it = String::from_utf8_lossy(it);
+        Some(it.split_once("TARGET_DIR=")?.1.to_owned())
+    }))
 }
 
 fn is_cargo(id: u32) -> bool {
@@ -709,6 +714,27 @@ mod tests {
         sleep(Duration::from_millis(2_500));
         assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![true, false]) });
         drop(fifth);
+    }
+
+    #[test]
+    fn a_cargo_that_was_told_of_another_folder_counts_as_one_of_any_folder() {
+        let of = |line: &str, with: &str| {
+            let line: Vec<String> = line.split(' ').map(Into::into).collect();
+            names(&line, with.replace(' ', "\0").as_bytes())
+        };
+        assert_eq!(of("cargo test", "PATH=/bin CARGO_HOME=/c"), Some(None));
+        assert_eq!(of("cargo test", "CARGO_TARGET_DIR=/all A=b"), Some(Some("/all".into())));
+        assert_eq!(of("cargo test", "CARGO_BUILD_TARGET_DIR=out"), Some(Some("out".into())));
+        for line in [
+            "--target-dir=/all",
+            "--config x",
+            "--manifest-path /shop/Cargo.toml",
+            "--manifest-path=/shop/C",
+            "-C /shop",
+        ] {
+            assert_eq!(of(&format!("cargo test {line}"), ""), None, "{line}");
+        }
+        assert_eq!(of("cargo test", "CARGO_BUILD_BUILD_DIR=/all"), None, "where newer ones put most of it");
     }
 
     /// Where a program is, as `nova-terminal` finds it out.
