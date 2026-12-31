@@ -94,6 +94,8 @@ pub struct Nova {
     pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
+    /// Some time ago there was a picture, and somebody looks whether another one came since: `Window::goes`.
+    pub was_long: bool,
     /// This picture is the first one that somebody sees again.
     pub returns: bool,
     /// Seconds since the window opened, as the pictures count them.
@@ -284,6 +286,7 @@ impl Nova {
             unseen: false,
             rests: false,
             undrawn: false,
+            was_long: false,
             returns: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,

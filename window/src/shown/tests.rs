@@ -1215,6 +1215,7 @@ fn a_window_that_nobody_sees_lets_go_of_the_copies_too() {
     s.run(400.0);
     s.window.rate.covered = Some(|_| true);
     s.window.ui.set_occluded(true);
+    (s.window.goes, s.window.looks) = (std::time::Duration::from_millis(50), false);
     s.frame();
     assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
     // The last picture was five minutes ago. From here on the kit only asks what is new when something wakes it.
