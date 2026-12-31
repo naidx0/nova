@@ -377,20 +377,27 @@ fn lies(
     draws.render_to_image(gpu, &scene, &mut Document::new().fonts, w, h, scale as f32, Rgba::BLACK)
 }
 
-/// Not a test: what the first ribbon of all takes, and what each takes that is drawn anew, with one, two and three samples along each edge of a dot, and what the same
-/// picture takes without it. For a look at each system: `Look: windows:window:test(what_a_ribbon_takes)`.
+/// Not a test: what the first ribbon of all takes, and what each takes that is drawn anew, with one, two and three samples along
+/// each edge of a dot, and what the same picture takes without it. `Look: windows:window:test(what_a_ribbon_takes)` writes it down.
 #[test]
 #[ignore = "it only measures"]
 fn what_a_ribbon_takes() {
     let gpu = crate::tests::gpu();
-    println!("{} over {}, by the processor: {}", gpu.info.name, gpu.info.backend, gpu.info.software);
+    // A green test at GitHub keeps no words, only pictures and what lies beside them.
+    let mut told = String::new();
+    let mut says = |it: String| {
+        println!("{it}");
+        told.push_str(&it);
+        told.push('\n');
+    };
+    says(format!("{} over {}, by the processor: {}", gpu.info.name, gpu.info.backend, gpu.info.software));
     let mut draws = Renderer::new(&gpu);
     let mut fonts = Document::new().fonts;
     let its = super::numbers::member("looks").unwrap();
     for what in ["with its program", "after that"] {
         let begins = std::time::Instant::now();
         lies((&gpu, &mut draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
-        println!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0);
+        says(format!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0));
     }
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
@@ -419,9 +426,12 @@ fn what_a_ribbon_takes() {
             for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
             {
                 let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples))) - without);
-                println!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}");
+                says(format!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}"));
             }
         }
+    }
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::write(std::path::Path::new(&folder).join("what-a-ribbon-takes.txt"), told).unwrap();
     }
 }
 
