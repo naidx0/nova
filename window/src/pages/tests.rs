@@ -4958,6 +4958,61 @@ fn the_sign_of_a_page_that_comes_steps_back_and_is_whole_when_it_is_there() {
     assert_eq!(comes(&s), (0, 0));
 }
 
+/// Seen in the pictures of an hour: of the light edge round a dark sign only the four corners were left while its page came.
+#[test]
+fn the_edge_round_a_dark_sign_steps_back_with_it() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 700.0, 2.0);
+    s.window.ui.set_reduced_motion(true);
+    page(&mut s);
+    came(&mut s, "Bread");
+    let icon = icon_of(&s, 32, |_, _| [10, 10, 10, 255]);
+    says(&mut s, News::Icon(Some(icon)));
+    s.over_nothing();
+    let edge = |s: &mut Screen| {
+        s.run(500.0);
+        let [x, y, w, h] = s.rect(s.one(".tab.on .site-mark"));
+        let image = s.image();
+        let dot = |x: f32, y: f32| image.pixels[(y * 2.0) as usize * image.width as usize + (x * 2.0) as usize].0[0];
+        [dot(x - 0.5, y + h / 2.0), dot(x + w + 0.5, y + h / 2.0), dot(x + w / 2.0, y - 0.5), dot(x - 3.0, y + h / 2.0)]
+    };
+    let [left, right, top, below] = edge(&mut s);
+    assert!(left > 200 && right > 200 && top > 200 && below < 60, "{left} {right} {top} on {below}");
+    says(&mut s, News::Loading);
+    let [left, right, top, below] = edge(&mut s);
+    assert!([left, right, top].iter().all(|it| (below + 50..160).contains(it)), "{left} {right} {top} on {below}");
+}
+
+/// Seen in the pictures of an hour: with 25 tabs a link that opened behind went from its place beside the page into "15 more".
+#[test]
+fn a_link_that_opens_behind_is_seen_beside_its_page_where_not_all_have_room() {
+    let mut s = Screen::new();
+    page(&mut s);
+    for n in 0..14 {
+        new_page(&mut s);
+        s.say(&format!("site-{n}.test"));
+        s.run(48.0);
+    }
+    let all = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect::<Vec<_>>();
+    go(&mut s, all[1]);
+    s.window.ui.set_viewport(1100.0, 700.0, 1.0);
+    s.run(600.0);
+    let row = |s: &Screen| s.each(".tab-place:not(.bye) .tab");
+    let (before, more) = (row(&s), s.says("#more-tabs"));
+    for name in ["one", "two"] {
+        hears(&mut s, all[1], News::Link { address: format!("https://{name}.example/"), front: false });
+        s.run(600.0);
+    }
+    let now = row(&s);
+    assert_eq!(before.len(), now.len(), "{before:?} {more} {now:?}");
+    let at = now.iter().position(|it| it.contains("one.example")).unwrap_or_else(|| panic!("{now:?}"));
+    assert!(at > 0 && now[at + 1].contains("two.example") && now[at - 1] == before[at - 1], "{now:?}");
+    // Who goes to another one changes nothing about which stand here.
+    go(&mut s, all[0]);
+    s.run(600.0);
+    assert_eq!(row(&s), now);
+}
+
 /// Read an hour with 25 tabs: Enter on the address of an open page made a second tab of it, and "Go to that tab" stood below.
 #[test]
 fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
