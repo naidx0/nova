@@ -129,7 +129,14 @@ pub fn is_copy(original: &str, now: &str) -> bool {
 
 /// Said when it is none.
 pub fn no_copy(label: &str) -> String {
-    format!("{label} made no copy of this session. Nova stopped it, so that nothing goes into the original.")
+    format!("{label}{NO_COPY} Nova stopped it, so that nothing goes into the original.")
+}
+
+const NO_COPY: &str = " made no copy of this session.";
+
+/// Whether that is why it ended.
+pub fn made_no_copy(why: &str) -> bool {
+    why.contains(NO_COPY)
 }
 
 /// Whether these words of a program say that there is no such talk, and nothing else. What it does not find can also be who
