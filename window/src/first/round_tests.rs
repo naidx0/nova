@@ -10,7 +10,7 @@ use stencil_ui::{Key, Modifiers};
 
 use crate::control::orchard::{Orchard, allow};
 use crate::control::places_tests::{agents, joins, no, under};
-use crate::control::tests::connected;
+use crate::control::tests::{connected, zero::wants_a_key};
 use crate::devices::tests::screen_with;
 use crate::terminal::tests::{SH, SHELL};
 use crate::tests::Screen;
@@ -378,6 +378,61 @@ fn whoever_goes_somewhere_else_still_has_skip_and_stop() {
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     b.run(1000.0);
     assert!(b.all(ROUND).is_empty());
+    a.run(16.0);
+}
+
+/// Nobody pressed for what it asks after its first press. The keyboard stands on Cancel, also beside a field, so an Enter that was
+/// meant for something else is no yes, and while somebody writes nothing comes up. It took the keyboard in the middle of a word.
+#[test]
+fn what_it_asks_by_itself_waits_while_somebody_writes_and_is_no_yes_by_accident() {
+    let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out)], None);
+    b.press("#connect");
+    b.types(&wants_a_key());
+    b.key(Key::Enter, Modifiers::default());
+    b.until("what it needs", |s| s.says(".plugs").contains("so it needs a key"));
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.window.nova.focus_box();
+    b.run(64.0);
+    makers.yes("codex");
+    waits(&mut b, "it is done", |s| s.says(ROUND).contains("Codex works here now"));
+    for _ in 0..8 {
+        b.types("word ");
+        b.run(1_000.0);
+        assert!(b.all("#yes-field").is_empty(), "somebody writes");
+    }
+    waits(&mut b, "its question", |s| !s.all("#yes-field").is_empty());
+    b.run(300.0);
+    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    assert!(b.all("#yes-field").is_empty());
+    let here = b.window.nova.here().unwrap();
+    assert_eq!(b.window.nova.desk.paper(here).text, "word ".repeat(8));
+    a.run(16.0);
+}
+
+/// One that asks in its terminal takes nobody away from where they went meanwhile. The line leads there.
+#[test]
+fn one_that_asks_in_its_terminal_stays_behind_for_who_went_somewhere_else() {
+    let here = [("codex", "Codex", Is::Out), ("devin", "Devin", Is::Out)];
+    let (mut a, mut b, makers) = two(&[], &here, None);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    b.press("#settings-close");
+    b.press("#whole-close");
+    b.run(400.0);
+    makers.yes("codex");
+    waits(&mut b, "the second one", |_| makers.has("devin.began"));
+    b.run(600.0);
+    assert!(b.all(".term").is_empty(), "{}", b.text());
+    assert!(b.says(ROUND).contains("Sign in to Devin in its terminal"), "{}", b.says(ROUND));
+    b.press("#round-shows");
+    b.until("its terminal", |s| !s.all(".term").is_empty());
+    makers.yes("devin");
+    waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && terminals(s) == 0);
     a.run(16.0);
 }
 

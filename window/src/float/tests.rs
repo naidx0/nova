@@ -2,7 +2,7 @@ use nova_desk::{Opens, Side, View};
 use stencil_ui::css::Property;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton};
 
-use super::Ask;
+use super::{Ask, Writes};
 use crate::start::Icon;
 use crate::tests::Screen;
 
@@ -623,6 +623,20 @@ fn enter_is_yes_and_it_goes_by_itself_and_the_keyboard_is_where_it_was() {
     assert!(s.all(YES).is_empty());
     s.types(" more");
     assert!(s.window.nova.here().is_some_and(|it| s.window.nova.desk.paper(it).text == "half a word more"));
+}
+
+/// An Enter that was meant for something else is no answer to one that came without a press, also where something is to be written.
+#[test]
+fn one_that_comes_by_itself_stands_on_cancel_also_beside_a_field() {
+    for writes in [None, Some(Writes { name: "Key", secret: true })] {
+        let mut s = Screen::new();
+        let has = writes.is_some();
+        let ask = Ask { title: "Shop".into(), writes, yes: "Connect", by_itself: true, ..Ask::default() };
+        s.window.nova.yes_or_no(ask);
+        s.run(300.0);
+        assert_eq!(s.all("#yes-field").len(), usize::from(has));
+        assert!(has_keys(&s, "#yes-no"), "with a field: {has}");
+    }
 }
 
 #[test]

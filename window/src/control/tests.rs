@@ -10,7 +10,7 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
-mod zero;
+pub mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
     s.key(Key::Char(letter), Modifiers::default());

@@ -428,7 +428,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
         soon(doc, |n| {
-            n.presses = 1;
+            (n.presses, n.typed) = (1, n.clock);
             n.act(nova_desk::Desk::somebody_is_here);
         });
         let root = doc.root();
@@ -445,6 +445,8 @@ pub fn listen(doc: &mut Document) {
             });
         }
     });
+    // What is spoken or put together from several keys comes without one.
+    doc.on_capture_event(root, EventKind::Input, |doc, _| soon(doc, |n| n.typed = n.clock));
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
         soon(doc, |n| n.pressed = n.clock);

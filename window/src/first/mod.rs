@@ -171,6 +171,8 @@ pub fn github(nova: &mut Nova, command: &str) {
         nova.act(|d| d.under_all(|d| d.settle(id, true)));
     }
     let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
+    // Whoever went somewhere else meanwhile stays there until it needs them.
+    let shown = shown && !round::is_alone(nova);
     let terminal = if shown {
         terminal::beside(nova, command.into(), Some(NAME))
     } else {
@@ -212,7 +214,7 @@ fn github_goes_on(nova: &mut Nova) {
     let over = terminal::rests(nova, id).then(|| it.over.unwrap_or(clock));
     let asks = terminal::asks(nova, id).then(|| it.asks.unwrap_or(clock));
     let needs = is == Some(Is::SignedOut) || asks.is_some_and(|at| clock >= at + ASKS);
-    let shows = needs && !it.shown && over.is_none();
+    let shows = needs && !it.shown && over.is_none() && clock >= nova.typed + round::WRITES;
     let closed = nova.desk.thing(id).is_some_and(|it| it.settled);
     let said = terminal::said(nova, id);
     // It was looked at again since, and it is as it was.
