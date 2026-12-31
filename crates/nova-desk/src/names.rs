@@ -493,7 +493,15 @@ impl Desk {
 
     /// Whether the agent of `thing` works where `it` lies.
     pub fn on_one_computer(&self, it: ThingId, thing: ThingId) -> bool {
-        self.host_of(it.0) == Some(self.host_for(thing))
+        let Some(h) = self.host_of(it.0) else { return false };
+        // A helper that an engine here holds can work on another computer, and that is where its files are.
+        let place = |it: ThingId, h: usize| {
+            let on = self.thing(it).and_then(|it| it.on.as_ref()).map(|on| on.host.id);
+            on.or_else(|| self.hosts.get(h)?.id)
+        };
+        let there = self.host_for(thing);
+        let (a, b) = (place(it, h), place(thing, there));
+        if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.
