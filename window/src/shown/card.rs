@@ -562,7 +562,7 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
     });
     let stood_at = |node: Option<NodeId>| stood.iter().find(|it| Some(it.0) == node).copied();
     let (Some((slot, was, high)), Some((_, stands, low))) = (stood_at(slot), stood_at(line)) else { return };
-    if doc.reduced_motion {
+    if crate::pace::at_once(doc) {
         return;
     }
     let (down, more) = (to > from, high - low);
@@ -895,7 +895,7 @@ fn stood(doc: &mut Document, at: NodeId) -> Option<((NodeId, f32), Stood)> {
 /// It got lower. The lines under the one that was open, its edge, and what stands under it in this answer go up together, as the
 /// rows of the talk under that do.
 fn draws_up(doc: &mut Document, at: NodeId, was: Stood) {
-    let Some(card) = drawn_in(doc, at, ".ask-card").filter(|_| !doc.reduced_motion) else { return };
+    let Some(card) = drawn_in(doc, at, ".ask-card").filter(|_| !crate::pace::at_once(doc)) else { return };
     // Asked for where it stands it is laid out first.
     let by = was.high - doc.rect(card).raw().h;
     for row in was.rows.into_iter().filter(|it| doc.contains(*it)).collect::<Vec<_>>() {
