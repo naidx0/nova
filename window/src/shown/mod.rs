@@ -14,6 +14,8 @@ pub mod pictures;
 mod slide;
 mod sort;
 #[cfg(test)]
+pub mod sums_tests;
+#[cfg(test)]
 pub mod tests;
 
 use std::borrow::Cow;

@@ -1,0 +1,567 @@
+use nova_desk::Is;
+use nova_model::Body;
+use stencil_ui::css::Property;
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
+
+use super::card_tests::{Film, written};
+use super::tests::{answer, says};
+use crate::talk::rows::say;
+use crate::talk::tests::thing;
+use crate::tests::{Screen, worked};
+
+const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+
+pub const PARTY: &str = "Twenty-four come to €2,082, and the food is half of it.\n\n```numbers\ntitle Your summer party\nGuests | 10 to 60 by 2, *24\nFood, a head | €25 to €70 by 5, *45\n*Together | Guests * Food, a head + Guests * 18 + 570\n```\n\n```chart\ntitle Where the money goes\nFood | Guests * Food, a head\nDrinks | Guests * €18\nRoom | €320\nMusic | €250\n```\n\n```numbers\nWith {Guests} guests it is {Together}, so {round(Together / Guests)} a head.\n```\n";
+/// What goes to its agent with 30 guests.
+const THIRTY: &str =
+    "Your summer party\nGuests | 30 | changed\nFood, a head | €45 | as you guessed\nTogether | €2,460 | follows";
+/// A bar that one can pull, and one that takes what the others leave.
+const POTS: &str = "```chart\ntitle Where the €3,000 go\nPost | €0 to €3,000 by €50, *1200\nPaper | €800\n*Web | max(0, €3,000 - Post - Paper)\n```\n";
+
+const SEND: &str = "[data-does=send-numbers]";
+const BACK: &str = "[data-does=as-it-was]";
+const FIELD: &str = ".part-number .ask-number";
+
+/// An agent says this, so what is sent goes to it.
+fn asked(text: &str) -> Screen {
+    asks(Screen::new(), text)
+}
+
+fn asks(mut s: Screen, text: &str) -> Screen {
+    s.say(&format!("say {}", text.replace('\n', "\\n")));
+    s.until("it answers", |s| !s.all("[role=slider]").is_empty() && s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    s
+}
+
+/// All that the person said, as its agent reads it.
+fn told(s: &Screen) -> Vec<String> {
+    let (desk, thing) = (&s.window.nova.desk, thing(s));
+    let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
+    all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.text.to_owned()) } else { None }).collect()
+}
+
+/// The digits in each field, the numbers that follow, those on the bars and those in the sentence.
+fn stands(s: &Screen) -> String {
+    let fields = s.all(FIELD).into_iter().map(|it| s.window.ui.input_value(it).to_owned()).collect::<Vec<_>>();
+    let mut all = vec![fields, s.each(".part-number > b"), s.each(".sum-cap")];
+    let chips = s.all(".sum-chip input").into_iter().map(|it| s.window.ui.input_value(it).to_owned()).collect();
+    all.extend([chips, s.each(".sum-says b")]);
+    all.iter().filter(|it| !it.is_empty()).map(|it| it.join(" ")).collect::<Vec<_>>().join(" / ")
+}
+
+const BEGINS: &str = "24 45 / €2,082 / €1,080 €432 €320 €250 / 24 / €2,082 €87";
+const WITH_30: &str = "30 45 / €2,460 / €1,350 €540 €320 €250 / 30 / €2,460 €82";
+
+fn attr(s: &Screen, node: NodeId, name: &str) -> String {
+    s.window.ui.attr(node, name).and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+}
+
+fn field(s: &mut Screen, n: usize) -> NodeId {
+    let it = s.all(FIELD)[n];
+    s.window.ui.focus(it);
+    s.frame();
+    it
+}
+
+/// The hand is down there and moves to these places, one picture each.
+fn holds(s: &mut Screen, from: (f32, f32), to: &[(f32, f32)], mut each: impl FnMut(&mut Screen)) {
+    use stencil_ui::{InputEvent, Pointer};
+    let (pointer, button, mods) = (Pointer::default(), PointerButton::Primary, PLAIN);
+    s.does(InputEvent::PointerMove { x: from.0, y: from.1, pointer, mods });
+    s.does(InputEvent::PointerDown { x: from.0, y: from.1, button, clicks: 1, pointer, mods });
+    for (x, y) in to.iter().copied() {
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.frame();
+        each(s);
+    }
+    let (x, y) = to.last().copied().unwrap_or(from);
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.frame();
+}
+
+/// By key, typed or pulled: the tile, the bars and the sentence change in the same picture. Its agent hears nothing of it.
+#[test]
+fn all_that_hangs_on_a_number_changes_in_the_same_picture() {
+    let mut s = asked(PARTY);
+    assert_eq!(stands(&s), BEGINS);
+    field(&mut s, 0);
+    for _ in 0..3 {
+        s.key(Key::Up, PLAIN);
+    }
+    s.frame();
+    assert_eq!(stands(&s), WITH_30);
+    s.key(Key::Down, PLAIN);
+    s.key(Key::PageUp, PLAIN);
+    s.frame();
+    assert_eq!(s.window.ui.input_value(s.all(FIELD)[0]), "32", "Page goes a tenth of the way");
+    // Typed. A 3 on the way to 30 is none of its numbers yet, so nothing jumps to its end.
+    s.instead("3");
+    s.frame();
+    assert!(stands(&s).starts_with("3 45 / €2,586 /"), "{}", stands(&s));
+    s.types("0");
+    s.frame();
+    assert_eq!(stands(&s), WITH_30);
+    // What is no number is none of its numbers, and with Enter the last one stands there again.
+    s.instead("many");
+    s.key(Key::Enter, PLAIN);
+    s.frame();
+    assert_eq!(stands(&s), WITH_30);
+    s.instead("900");
+    s.key(Key::Enter, PLAIN);
+    s.frame();
+    assert!(stands(&s).starts_with("60 45 / €4,350 /"), "never past its ends: {}", stands(&s));
+    // Pulled along its rail, in one picture as well.
+    let run = s.all(".part-number .ask-run")[0];
+    let [x, y, w, h] = s.rect(run);
+    let at = |far: f32| (x + w * far, y + h / 2.0);
+    let mut seen = vec![];
+    holds(&mut s, at(1.0), &[at(0.8), at(0.4)], |s| seen.push(stands(s)));
+    assert!(seen[0].starts_with("50 45 / €3,720 / €2,250 €900"), "{seen:?}");
+    assert_eq!(seen[1], WITH_30);
+    assert_eq!(told(&s).len(), 1, "nothing goes to its agent by itself");
+}
+
+/// In the middle of a sentence: pulled sideways, 240 points are the whole way, and it begins after three. A press alone is for
+/// who wants to type.
+#[test]
+fn a_number_in_a_sentence_is_pulled_and_typed_too() {
+    let mut s = asked(PARTY);
+    let chip = s.one(".sum-chip");
+    let (x, y) = s.middle(chip);
+    let mut seen = vec![];
+    holds(&mut s, (x, y), &[(x + 2.0, y), (x + 28.8, y + 40.0)], |s| seen.push(stands(s)));
+    assert_eq!(seen, [BEGINS, WITH_30]);
+    s.press(".sum-chip input");
+    s.types("40");
+    s.frame();
+    assert!(stands(&s).contains("/ 40 / €3,090 €77"), "all of it is chosen, so one types over it: {}", stands(&s));
+    s.key(Key::Escape, PLAIN);
+    s.frame();
+    assert_eq!(stands(&s), WITH_30, "as it was when one began");
+    // It is as high as its line and moves nothing in it.
+    let line = s.one(".sum-says");
+    let [_, _, _, high] = s.rect(line);
+    assert!(high <= 30.0, "{high}");
+}
+
+/// Escape gives back what was there when one began, Enter takes it. "As it was" and "Send" are there only once something is
+/// changed, and nothing moves when they come.
+#[test]
+fn one_gets_back_what_was_there() {
+    let mut s = asked(PARTY);
+    let foot = s.one(".sum-foot");
+    let stood = s.rect(foot);
+    assert!(s.all(SEND).is_empty() && s.all(BACK).is_empty());
+    assert_eq!(s.says(".sum-foot"), "Drag a number, the rest follows");
+    field(&mut s, 0);
+    s.key(Key::Up, PLAIN);
+    s.key(Key::Enter, PLAIN);
+    s.key(Key::Up, PLAIN);
+    s.key(Key::Escape, PLAIN);
+    s.frame();
+    assert!(stands(&s).starts_with("26 45"), "Enter took the 26: {}", stands(&s));
+    s.run(100.0);
+    assert_eq!((s.all(SEND).len(), s.all(BACK).len(), s.rect(foot)), (1, 1, stood));
+    s.press(BACK);
+    s.run(100.0);
+    assert_eq!(stands(&s), BEGINS);
+    assert!(s.all(SEND).is_empty() && s.all(BACK).is_empty());
+    // Changed by hand to what it was, it is not changed.
+    field(&mut s, 1);
+    s.key(Key::Up, PLAIN);
+    s.key(Key::Down, PLAIN);
+    s.run(100.0);
+    assert!(s.all(SEND).is_empty());
+    // With nothing to give back Escape goes to the box, as from a card.
+    s.key(Key::Enter, PLAIN);
+    s.key(Key::Escape, PLAIN);
+    s.run(100.0);
+    assert!(s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".dock").is_some()));
+}
+
+/// Its agent reads facts, and every other window begins with what was sent.
+#[test]
+fn what_was_changed_is_sent_with_one_press_and_stays() {
+    let mut s = asked(PARTY);
+    field(&mut s, 0);
+    s.instead("30");
+    s.run(100.0);
+    let talk = thing(&s);
+    s.press(SEND);
+    s.until("it was said", |s| told(s).len() == 2);
+    assert_eq!(told(&s)[1], THIRTY);
+    s.until("it was heard", |s| s.window.nova.desk.running().is_empty());
+    s.run(600.0);
+    let bubble = s.each(".row-mine .bubble").pop().unwrap();
+    assert_eq!(bubble, "Guests30Together€2,460The rest as it was");
+    let mut b = s.beside();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    for s in [&mut s, &mut b] {
+        s.until("the answer", |s| s.all(".sum-foot").len() == 1);
+        s.run(400.0);
+        assert_eq!(stands(s), WITH_30);
+        assert!(s.all(SEND).is_empty(), "nothing is changed since");
+    }
+    // One goes on from there, and back to there.
+    field(&mut b, 1);
+    b.key(Key::Up, PLAIN);
+    b.run(100.0);
+    assert!(stands(&b).starts_with("30 50"));
+    b.press(BACK);
+    b.run(100.0);
+    assert_eq!(stands(&b), WITH_30);
+}
+
+/// The round arrow of an empty box is not white beside "Send". Once one said something else, "Send" is not white either.
+#[test]
+fn one_button_is_white_at_a_time_with_numbers_too() {
+    let mut s = asked(PARTY);
+    let white = |s: &Screen| (s.all(&format!("{SEND}.main")).len(), s.all(".send.send-below").is_empty());
+    assert_eq!(white(&s), (0, true));
+    field(&mut s, 0);
+    s.key(Key::Up, PLAIN);
+    s.run(100.0);
+    assert_eq!(white(&s), (1, false));
+    s.key(Key::Enter, PLAIN);
+    s.key(Key::Escape, PLAIN);
+    s.say("say Good.");
+    s.until("it says more", |s| s.all(".row-answer").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    assert_eq!((white(&s), s.all(SEND).len()), ((0, true), 1));
+}
+
+/// Taken back before its agent read it, it is in the numbers again and nowhere else.
+#[test]
+fn numbers_that_are_taken_back_are_where_they_were_changed() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say(&format!("say {}\nhold", PARTY.replace('\n', "\\n")));
+    s.until("it answers and works", |s| s.all("[role=slider]").len() == 3);
+    s.run(300.0);
+    for press in [".waits-says", ".waits-away"] {
+        field(&mut s, 0);
+        s.instead("30");
+        s.run(100.0);
+        s.press(SEND);
+        s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+        s.run(400.0);
+        assert!(s.all(SEND).is_empty());
+        s.over(s.one(".waits-line"));
+        s.run(200.0);
+        s.press(press);
+        s.until("it can be sent again", |s| !s.all(SEND).is_empty());
+        s.run(400.0);
+        assert_eq!(stands(&s), WITH_30);
+        assert!(s.all(".waits-line, .waits-edit").is_empty());
+        assert_eq!(s.window.nova.desk.paper(thing(&s)).text, "", "and not in the box");
+        let (foot, dock) = (s.one(".sum-foot"), s.one(".dock"));
+        assert!(s.rect(foot)[1] + 30.0 < s.rect(dock)[1], "and in sight");
+        s.press(BACK);
+        s.run(100.0);
+        assert_eq!(stands(&s), BEGINS);
+    }
+}
+
+/// What is changed and not sent is there after the talk was scrolled away, and in the next Nova.
+#[test]
+fn what_is_changed_and_not_sent_stays() {
+    let mut s = asked(PARTY);
+    field(&mut s, 0);
+    s.instead("30");
+    s.key(Key::Enter, PLAIN);
+    s.key(Key::Escape, PLAIN);
+    s.run(100.0);
+    let more: String = (0..80).map(|n| format!("Line {n}.\\n\\n")).collect();
+    s.say(&format!("say {more}"));
+    s.until("much more", |s| s.each(".answer").iter().any(|it| it.contains("Line 79.")));
+    s.run(900.0);
+    assert!(s.all(".sum-foot").is_empty(), "it is out of sight");
+    let mut s = s.again();
+    s.until("the talk", |s| !s.all(".answer").is_empty());
+    s.run(400.0);
+    for _ in 0..60 {
+        s.wheel(".talk-scroll", -900.0);
+    }
+    s.until("the numbers", |s| !s.all(".sum-foot").is_empty());
+    s.run(300.0);
+    assert_eq!((stands(&s), s.all(SEND).len()), (WITH_30.into(), 1));
+}
+
+/// A bar is as high as its number, by layout and with the next picture. The axis stands still while one pulls.
+#[test]
+fn a_bar_is_as_high_as_its_number_and_its_axis_stands_still() {
+    let mut s = asked(PARTY);
+    let highs = |s: &mut Screen| s.all(".sum-bar").into_iter().map(|it| s.rect(it)[3]).collect::<Vec<_>>();
+    let was = highs(&mut s);
+    let one = was[0] / 1080.0;
+    let fits = |all: &[f32], is: [f32; 4]| all.iter().zip(is).all(|(high, is)| (high - is * one).abs() < 0.6);
+    assert!(was[0] > 50.0 && fits(&was, [1080.0, 432.0, 320.0, 250.0]), "{was:?}");
+    let feet: Vec<_> = s.all(".sum-bar").into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3]).collect();
+    assert!(feet.iter().all(|it| (it - feet[0]).abs() < 0.1), "{feet:?}");
+    let run = s.all(".part-number .ask-run")[0];
+    let [x, y, w, h] = s.rect(run);
+    let at = |far: f32| (x + w * far, y + h / 2.0);
+    let mut seen = vec![];
+    holds(&mut s, at(0.28), &[at(0.4), at(0.2)], |s| seen.push(highs(s)));
+    assert!(fits(&seen[0], [1350.0, 540.0, 320.0, 250.0]), "{seen:?}");
+    assert!(fits(&seen[1], [900.0, 360.0, 320.0, 250.0]), "{seen:?}");
+    // Nothing of it goes there by a movement of its own.
+    for it in s.all(".sum-bar, .sum-cap") {
+        let is = |what| s.window.ui.node(it).style().computed.get(what).to_string();
+        assert!(!is(Property::TransitionProperty).contains("height"), "{}", is(Property::TransitionProperty));
+    }
+}
+
+/// A free bar is pulled at its upper end, and is a slider for who hears it.
+#[test]
+fn a_bar_can_be_pulled_and_stepped() {
+    let mut s = asked(POTS);
+    assert_eq!(s.each(".sum-cap"), ["€1,200", "€800", "€1,000"]);
+    let bar = s.one(".sum-bar[role=slider]");
+    let [x, y, w, high] = s.rect(bar);
+    let (x, y) = (x + w / 2.0, y + 4.0);
+    let up = high / 1200.0 * 600.0;
+    let mut seen = vec![];
+    holds(&mut s, (x, y), &[(x, y - 2.0), (x, y - up)], |s| seen.push(s.each(".sum-cap")));
+    assert_eq!(seen, [["€1,200", "€800", "€1,000"], ["€1,800", "€800", "€400"]]);
+    assert!((s.rect(bar)[3] - high * 1.5).abs() < 1.0, "its end is under the hand");
+    assert_eq!(s.window.ui.focused(), Some(bar));
+    s.key(Key::Down, PLAIN);
+    s.key(Key::Left, PLAIN);
+    s.frame();
+    assert_eq!(s.each(".sum-cap"), ["€1,700", "€800", "€500"]);
+    s.key(Key::Escape, PLAIN);
+    s.frame();
+    assert_eq!(s.each(".sum-cap"), ["€1,200", "€800", "€1,000"]);
+}
+
+/// A screen reader hears a slider with its name, its number and its two ends, and a chart as a table.
+#[test]
+fn who_hears_it_hears_sliders() {
+    let mut s = asked(&format!("{PARTY}\n{POTS}"));
+    let hears = |s: &Screen, it: NodeId| {
+        ["aria-label", "aria-valuetext", "aria-valuenow", "aria-valuemin", "aria-valuemax"]
+            .map(|name| attr(s, it, name))
+    };
+    let all: Vec<_> = s.all("[role=slider]").into_iter().map(|it| hears(&s, it)).collect();
+    let guests = ["Guests", "24", "24", "10", "60"].map(String::from);
+    assert_eq!(all[..2], [guests.clone(), ["Food, a head", "€45", "45", "25", "70"].map(String::from)]);
+    assert_eq!(all[2..], [guests, ["Post", "€1,200", "1200", "0", "3000"].map(String::from)]);
+    let chart = s.all(".sum-chart")[0];
+    assert_eq!(
+        attr(&s, chart, "aria-label"),
+        "Where the money goes\nFood\t€1,080\nDrinks\t€432\nRoom\t€320\nMusic\t€250"
+    );
+    field(&mut s, 0);
+    s.key(Key::Up, PLAIN);
+    s.frame();
+    assert!(attr(&s, chart, "aria-label").contains("Food\t€1,170"));
+    assert_eq!(hears(&s, s.all("[role=slider]")[2])[1], "26");
+    // Tab goes through them in their order, and to what one does with them.
+    let mut names = vec![];
+    for _ in 0..5 {
+        s.key(Key::Tab, PLAIN);
+        let at = s.window.ui.focused().unwrap();
+        names.push(attr(&s, at, "aria-label") + &attr(&s, at, "data-does"));
+    }
+    assert_eq!(names, ["Food, a head", "Guests", "Post", "as-it-was", "send-numbers"]);
+}
+
+/// In a narrow pane nothing lies beside each other that has no room there: no name on another one, nothing over an edge.
+#[test]
+fn it_has_its_room_in_a_narrow_window() {
+    let mut s = asked(PARTY);
+    for (wide, lies) in [(1440.0, false), (860.0, false), (480.0, false), (400.0, false)] {
+        s.window.ui.set_viewport(wide, 1800.0, 1.0);
+        s.run(400.0);
+        let [left, _, w, _] = s.rect(s.all(".answer").last().copied().unwrap());
+        for what in [".part-number", ".sum-name", ".sum-cap", ".sum-foot", ".ask-ends span", ".sum-says"] {
+            let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).collect();
+            assert!(!all.is_empty(), "{what}");
+            for (n, a) in all.iter().enumerate() {
+                assert!(a[0] >= left - 0.5 && a[0] + a[2] <= left + w + 0.5, "{wide}: {what} {n} {a:?} in {left} {w}");
+                for b in &all[n + 1..] {
+                    let over = |i: usize| a[i] + a[i + 2] > b[i] + 0.5 && b[i] + b[i + 2] > a[i] + 0.5;
+                    assert!(!(over(0) && over(1)), "{wide}: {what} {a:?} {b:?}");
+                }
+            }
+        }
+        let names: Vec<_> = s.all(".sum-name").into_iter().map(|it| s.rect(it)[1]).collect();
+        assert_eq!(names[0] != names[1], lies, "{wide}: {names:?}");
+    }
+    // Long names lie below each other, everywhere or where it is narrow.
+    let long = "```chart\nEverything that we eat and drink on that evening | €1 to €9, *5\nThe room and the garden | €4\n```\n";
+    let some = "```chart\nFood | €1 to €9, *5\nDrinks | €4\nThe room | €3\nThe music | €2\nThe helpers | €2\nThe flowers | €1\n```\n";
+    for (text, wide, lies) in [(long, 1440.0, true), (some, 1440.0, false), (some, 480.0, true)] {
+        let mut s = asked(text);
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        let names: Vec<_> = s.all(".sum-name").into_iter().map(|it| s.rect(it)).collect();
+        assert_eq!(names[0][1] != names[1][1], lies, "{wide}: {names:?}");
+        let bars: Vec<_> = s.all(".sum-bar").into_iter().map(|it| s.rect(it)).collect();
+        let long = if lies { 2 } else { 3 };
+        assert!((bars[1][long] / bars[0][long] - 0.8).abs() < 0.03, "{wide}: {bars:?}");
+    }
+}
+
+/// While it is written its numbers are words, and none that is there moves. Half a rule is never seen.
+#[test]
+fn while_it_is_written_it_is_words() {
+    let mut s = answer("Good");
+    let row = s.one(".row-answer");
+    let at = s.window.ui.create(stencil_ui::Tag::Div);
+    s.window.ui.append(row, at);
+    let mut stood: Vec<f32> = vec![];
+    for end in (1..PARTY.len()).filter(|end| PARTY.is_char_boundary(*end)) {
+        say(&mut s.window.ui, at, &PARTY[..end], Some(""));
+        assert!(s.all("[role=slider], .sum-foot").is_empty(), "{}", &PARTY[..end]);
+        let text = s.says(".answer");
+        assert!(!text.contains("title ") && !text.contains(" | ") && !text.contains('*'), "{text}");
+        if PARTY[..end].ends_with('\n') {
+            s.run(16.0);
+            let now: Vec<_> = s.all(".part-number, .part-title").into_iter().map(|it| s.rect(it)[1]).collect();
+            assert!(now.len() >= stood.len() && stood.iter().zip(&now).all(|(a, b)| a == b), "{stood:?} {now:?}");
+            stood = now;
+        }
+    }
+}
+
+/// What the window cannot read stays as the agent wrote it, beside what it can.
+#[test]
+fn what_cannot_be_read_stands_there_as_it_was_written() {
+    for (text, stays) in [
+        ("```chart\nFood | €4\nDrinks | many\n```\n", "Drinks | many"),
+        ("```chart\nFood | Guests * 3\n```\n", "Food | Guests * 3"),
+        ("```numbers\nOnly words.\n```\n", "Only words."),
+        ("```numbers\nGuests | 10 to 60, *24\nTogether | Guests * price\n```\n", "Guests * price"),
+        (
+            "```numbers\nGuests | 10 to 60, *24\nWith {nobody} it is {Guests ^ 2}.\n```\n",
+            "With {nobody} it is {Guests ^ 2}.",
+        ),
+    ] {
+        let s = answer(text);
+        assert!(s.says(".answer").contains(stays), "{text}: {}", s.says(".answer"));
+        assert!(!s.all(".answer pre").is_empty() || !s.all("[role=slider]").is_empty(), "{text}");
+    }
+    // One that is not there any more takes its numbers along.
+    let mut s = answer(PARTY);
+    s.run(100.0);
+    says(&mut s, "```numbers\nPrice | €5 to €9, *7\nTwice | Price * 2\n```\n");
+    s.run(100.0);
+    assert_eq!(s.each(".part-number > b").last().map(String::as_str), Some("€14"));
+}
+
+/// The first one stands with the next picture, fifty hold up none, and one that nobody touches costs nothing.
+#[test]
+fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
+    let mut s = answer("Good");
+    let begun = worked();
+    says(&mut s, PARTY);
+    s.frame();
+    let first = worked() - begun;
+    assert!(!s.all(".sum-chart").is_empty() && first < 0.1, "the first took {first} s of work");
+    s.run(600.0);
+    s.moment();
+    for n in 0..10 {
+        let it = s.moment();
+        assert_eq!((it.drawn, it.laid), (false, 0), "picture {n}");
+    }
+    let many: Vec<_> = (0..50).map(|_| Body::Words { text: PARTY.into(), done: true }).collect();
+    let mut all = [std::time::Duration::MAX; 100];
+    for _ in 0..3 {
+        let mut s = answer("Good");
+        crate::talk::tests::hears(&mut s, many.clone());
+        let scroll = s.one(".talk-scroll");
+        for (n, frame) in all.iter_mut().enumerate() {
+            let begun = std::time::Instant::now();
+            s.window.ui.set_scroll(scroll, 0.0, n as f32 * 40.0);
+            s.frame();
+            *frame = begun.elapsed().min(*frame);
+        }
+    }
+    all.sort();
+    println!("the first {first} s; a picture of 100 while scrolling, middle and worst: {:?} {:?}", all[50], all[99]);
+    assert!(all[99].as_millis() < 50, "{:?}", all[99]);
+}
+
+/// One asks what a party costs, and the answer comes. `looks`: how the window looks.
+fn party(look: &str, wide: f32, high: f32) -> Screen {
+    let wants = "What does our summer party cost? About 24 of us.";
+    let sent = "Your summer party\nGuests | 36 | changed\nFood, a head | €40 | changed\nTogether | €2,658 | follows";
+    let plays = serde_json::json!({
+        wants: written(PARTY),
+        sent: "sleep 900\nsay Then I ask for a table for 36 at €40 a head. The room holds 50, so nobody has to stand.",
+    });
+    let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
+    s.window.nova.act(|d| d.set("frame", look));
+    s.window.ui.set_viewport(wide, high, 2.0);
+    s.say(wants);
+    s
+}
+
+/// `NOVA_PICTURES=<folder>`: as it comes, changed by hand, and sent, wide and narrow.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_party() {
+    for (look, wide, high) in
+        [("night", 1440.0, 900.0), ("black", 1440.0, 900.0), ("night", 480.0, 1000.0), ("dusk", 860.0, 900.0)]
+    {
+        let mut s = party(look, wide, high);
+        s.until("it answers", |s| !s.all(".sum-foot").is_empty() && s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        s.still(&format!("party-1-{look}-{wide}"));
+        field(&mut s, 0);
+        s.instead("36");
+        s.frame();
+        s.still(&format!("party-2-{look}-{wide}"));
+        field(&mut s, 1);
+        s.key(Key::Down, PLAIN);
+        s.press(SEND);
+        s.until("it goes on", |s| s.all(".row-answer").len() == 2 && s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        s.still(&format!("party-3-{look}-{wide}"));
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: the answer comes, one pulls the guests, steps the food by key, pulls the number in the sentence,
+/// takes it back and sends it. All of it with the real engine.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_party() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let mut s = party("night", 1440.0, 900.0);
+    s.until("it answers", |s| !s.all(".answer").is_empty());
+    let folder = folder.join("film-party");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut it = Film { s, folder, hand: (1000.0, 780.0), down: false, key: "", out: String::new() };
+    while it.s.all(".sum-foot").is_empty() || !it.s.window.nova.desk.running().is_empty() {
+        it.runs(1);
+        assert!(it.out.lines().count() < 900, "it comes to its end: {}", it.s.text());
+    }
+    it.runs(40);
+    let pulled = |it: &mut Film, what: &str, by: &[f32]| {
+        let node = it.s.all(what)[0];
+        let (x, y) = it.s.middle(node);
+        it.moves((x, y), 30);
+        it.runs(6);
+        it.hold(true);
+        for by in by {
+            it.moves((x + by, y + 2.0), 50);
+            it.runs(12);
+        }
+        it.hold(false);
+        it.runs(24);
+    };
+    let run = it.s.all(".part-number .ask-run")[0];
+    let way = it.s.rect(run)[2];
+    pulled(&mut it, ".part-number .ask-knob", &[way * 0.62, way * 0.12, way * 0.24]);
+    it.presses(FIELD, 1, 14);
+    it.keys(Key::Up, "\u{2191}", 6);
+    it.keys(Key::Down, "\u{2193}", 6);
+    it.keys(Key::Down, "\u{2193}", 20);
+    pulled(&mut it, ".sum-chip", &[70.0]);
+    it.keys(Key::Escape, "Esc", 30);
+    assert_eq!(stands(&it.s), "36 40 / €2,658 / €1,440 €648 €320 €250 / 36 / €2,658 €74");
+    it.presses(SEND, 0, 170);
+    std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
+}

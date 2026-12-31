@@ -1613,18 +1613,18 @@ fn pictures_of_the_card() {
 
 /// The window at work, picture by picture. Beside them stands where the hand was and which key went down, for whoever makes a
 /// film of them.
-struct Film {
-    s: Screen,
-    folder: std::path::PathBuf,
-    hand: (f32, f32),
-    down: bool,
-    key: &'static str,
-    out: String,
+pub struct Film {
+    pub s: Screen,
+    pub folder: std::path::PathBuf,
+    pub hand: (f32, f32),
+    pub down: bool,
+    pub key: &'static str,
+    pub out: String,
 }
 
 impl Film {
     /// 60 in a second, so many of them.
-    fn runs(&mut self, pictures: usize) {
+    pub fn runs(&mut self, pictures: usize) {
         for _ in 0..pictures {
             let (n, (x, y)) = (self.out.lines().count(), self.hand);
             self.s.pictures.invalidate();
@@ -1634,7 +1634,7 @@ impl Film {
         }
     }
 
-    fn moves(&mut self, to: (f32, f32), pictures: usize) {
+    pub fn moves(&mut self, to: (f32, f32), pictures: usize) {
         let from = self.hand;
         for n in 1..=pictures {
             let far = n as f32 / pictures as f32;
@@ -1646,7 +1646,7 @@ impl Film {
         }
     }
 
-    fn hold(&mut self, down: bool) {
+    pub fn hold(&mut self, down: bool) {
         let ((x, y), button, pointer, mods) =
             (self.hand, PointerButton::Primary, stencil_ui::Pointer::default(), PLAIN);
         self.down = down;
@@ -1658,7 +1658,7 @@ impl Film {
     }
 
     /// The hand goes there and presses, and then one looks at it for a while.
-    fn presses(&mut self, what: &str, nth: usize, rests: usize) {
+    pub fn presses(&mut self, what: &str, nth: usize, rests: usize) {
         let node = self.s.all(what)[nth];
         let to = self.s.middle(node);
         self.moves(to, 26);
@@ -1668,7 +1668,7 @@ impl Film {
         self.runs(rests);
     }
 
-    fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
+    pub fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
         self.key = name;
         self.s.key(key, PLAIN);
         self.runs(16);
@@ -1677,16 +1677,8 @@ impl Film {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
-/// and sent. Then the same put away. All of it with the real engine.
-#[test]
-#[ignore = "pictures to look at"]
-fn film_of_the_card() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let wants = "Make a page where people can order our Easter boxes.";
-    let says = format!(
-        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
-    );
+/// The pretend agent writes this as a real one does, a few letters at a time.
+pub fn written(says: &str) -> String {
     // A step loses the spaces at its ends, so it is not parted there.
     let mut bits = vec![String::new()];
     for letter in says.chars() {
@@ -1700,10 +1692,22 @@ fn film_of_the_card() {
     let step = |(n, it): (usize, &String)| {
         format!("{} {}\nsleep 90", if n == 0 { "say" } else { "more" }, it.replace('\n', "\\n"))
     };
-    let steps: Vec<_> = bits.iter().enumerate().map(step).collect();
+    bits.iter().enumerate().map(step).collect::<Vec<_>>().join("\n")
+}
+
+/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
+/// and sent. Then the same put away. All of it with the real engine.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_card() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let wants = "Make a page where people can order our Easter boxes.";
+    let says = format!(
+        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
+    );
     let back = "Before I begin\nWhich boxes? | Small, Family, Office | changed\nOrder until | 2027-03-18 | changed\nHow many at most? | 95 | changed\nHow do they get them? | By post | changed\nA picture for the top | | left open";
     let plays = serde_json::json!({
-        wants: steps.join("\n"),
+        wants: written(&says),
         back: "sleep 900\nsay Good, I begin with the page. The first one is there in ten minutes.",
         AWAY: "sleep 900\nsay I go on with Small and Family until 20 March, 120 at most.",
     });
