@@ -2036,6 +2036,15 @@ impl Desk {
                 self.hosts[h].no_tidy = true;
                 self.show(Show::Control);
             }
+            // It is too old to know this, so it counts here alone, as it did before.
+            (Some(_), &Act::Plan(DoPlan::PutOff { thing, version, away })) => {
+                // Not when that was taken back meanwhile.
+                let last = slip.acts.iter().rev().find(|it| matches!(it.act, Act::Plan(DoPlan::PutOff { .. })));
+                let counts = away && last.is_some_and(|it| it.id == id);
+                self.off_only_here.extend(counts.then_some((thing, version)));
+                slip.acts.remove(at);
+                self.acts.remove(&id);
+            }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {
                     self.stopped.remove(thing);
@@ -2192,6 +2201,17 @@ impl Desk {
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
                 row = apply(&sending.act, row, sending.at);
+            }
+            // It asked more than this one thing, and goes on asking when this is answered.
+            let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));
+            if self.slips.get(&about).is_some_and(answers)
+                && let Some(Some(Row::Thing(was))) = self.under.get(&about)
+                && was.mark == Mark::Asks
+                && self.open_asks(ThingId(about)).next().is_some()
+                && let Some(Row::Thing(thing)) = &mut row
+                && matches!(thing.mark, Mark::Working { .. })
+            {
+                thing.mark = Mark::Asks;
             }
             self.put(about, h, row);
         } else if let Some(row) = self.under.remove(&about) {

@@ -200,10 +200,23 @@ pub fn weighs(nova: &Nova) -> Weight {
     Weight { what: "pictures in answers", many, bytes }
 }
 
+/// Drawings that nobody asked for from one of these times to the next go, in seconds. A little less than from one time that a
+/// window at rest is woken to the next: `start::rules_go`.
+const DRAWINGS: f64 = 290.0;
+
+/// When they were looked through last.
+#[derive(Default)]
+struct Drawings(f64);
+
 /// Before each picture.
 pub fn rest(nova: &mut Nova) {
     let now = nova.clock;
     nova.quiet::<Shots>().0.rests(now, |_| false);
+    let last = nova.quiet::<Drawings>();
+    if now - last.0 >= DRAWINGS {
+        last.0 = now;
+        stencil_diagram_view::rests();
+    }
 }
 
 fn came(nova: &mut Nova, wants: Wants, is: Is) {

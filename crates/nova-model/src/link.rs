@@ -705,6 +705,7 @@ pub enum Got {
     /// In the order they stood in.
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
+    ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.
