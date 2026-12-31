@@ -87,8 +87,8 @@
 :root.afar { --slides: 0ms; --turns: 0ms; --changes: 0ms; --glides: 0ms; }
 
 /* Glass, in three kinds and no fourth, the same on both systems. Small pills and what opens are clear, as 0.0.10 had it on a Mac:
-   one sees softly what lies behind. Through the box comes a colour and never a shape. What one reads for minutes is deep, nearly
-   solid. Each has the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
+   one sees softly what lies behind. The box is dark, and colours and a hint of words come through. What one reads for minutes is
+   deep, nearly solid. Each has the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
 :root {
   /* How much colour comes through what one reads for minutes: 0 is none, and as much as 0.0.10 let through was 2.6. Every word is
      read and no line of a talk is a shape up to 1.35. More colour needs more blur, and more blur takes longer, so Settings blur
