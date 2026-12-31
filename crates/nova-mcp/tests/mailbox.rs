@@ -522,3 +522,30 @@ fn a_letter_says_what_is_attached_and_gives_a_file_when_it_is_asked() {
         assert_eq!(post.changes(), [""; 0]);
     }
 }
+
+/// The computer slept, or it is on another network: nobody presses anything, and what came meanwhile is said.
+#[test]
+fn a_line_that_was_lost_is_there_again_by_itself_and_says_what_came_meanwhile() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    let count = |what: &str| post.heard().iter().filter(|it| *it == what).count();
+    let until = |what: &str, many: usize| {
+        for _ in 0..1_800 {
+            if count(what) >= many {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("no {what}: {:?}", post.heard());
+    };
+    until("IDLE", 1);
+    post.goes_away(true);
+    post.comes(PRINTER);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    post.goes_away(false);
+    until("IDLE", 2);
+    let mut line = String::new();
+    it.from.read_line(&mut line).unwrap();
+    assert!(line.contains("notifications/mail"), "{line}");
+}
