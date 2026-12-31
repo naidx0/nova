@@ -106,6 +106,8 @@ pub struct Nova {
     pub down: f64,
     /// When somebody last typed, wherever in the window.
     pub typed: f64,
+    /// When somebody last pressed or typed here, by the time of day: `clock` stands while nobody sees the window.
+    pub hand: Ms,
     /// The second of two quick presses is a 2. The first may have done what one wanted, and another button is there now.
     pub presses: u32,
     /// It was pressed where one of the same kind was pressed before, and the pointer lay still between the two.
@@ -292,6 +294,7 @@ impl Nova {
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
             typed: f64::NEG_INFINITY,
+            hand: now(),
             down: f64::NEG_INFINITY,
             presses: 1,
             again: false,
@@ -653,6 +656,13 @@ impl Nova {
             .collect()
     }
 
+    /// What this window told the engine here of its way to the newest Nova, and has not sent yet.
+    #[cfg(test)]
+    pub(crate) fn queued_newest(&self) -> Vec<nova_model::HowNew> {
+        let far = |out: &Out| if let Out::Say { up: Up::Newest(far), .. } = out { Some(far.clone()) } else { None };
+        self.todo.iter().filter_map(far).collect()
+    }
+
     /// What was asked of computers that nobody has: the scene answers it itself.
     #[cfg(feature = "harness")]
     pub fn asked(&mut self) -> Vec<Up> {
@@ -844,6 +854,7 @@ impl Nova {
                     pages::signed::said(self, by, &site, may)
                 }
                 Down::Busy(load) => foot::heard(self, road, load),
+                Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
                 Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
                 Down::Got { id, got } if id > terminal::MINE => terminal::taken(self, id, got),
@@ -977,6 +988,7 @@ impl Nova {
         // One that was stopped can be started again until then.
         let again = self.desk.again_until().map(|at| self.clock + (at - now()).max(0) as f64 / 1000.0);
         foot::turn(self);
+        crate::setup::turn(self);
         alerts::turn(self);
         talk::sends(self);
         talk::sees::turn(self);

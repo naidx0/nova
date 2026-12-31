@@ -1,10 +1,10 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Batch, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory,
-    MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId,
-    Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, Weight, WindowAsk, Workspace, WorkspaceId,
-    Yours,
+    ActId, Batch, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, HowNew, Item, ItemId, Job, Lent,
+    Memory, MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule,
+    RuleId, Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, Weight, WindowAsk, Workspace,
+    WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -19,6 +19,9 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
+pub const STRANGE: &str = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
+                           it does not, close Nova everywhere and open it again.";
 /// For whoever comes to a room with a key that opens nothing any more, or never did.
 pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
@@ -89,6 +92,8 @@ pub enum Up {
     Uses(Uses),
     /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
     Rests(Vec<ThingId>),
+    /// How far this computer is on its way to the newest Nova, from the window that heard `ComesNewest`.
+    Newest(HowNew),
 }
 
 /// So that nothing goes away by itself that somebody used a moment ago.
@@ -209,6 +214,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So does the page of Nova on a phone.
+pub const TAB: &str = "tab";
 /// So do the commands that are typed in a terminal, and are no window.
 pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
@@ -223,6 +230,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
+    /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
+    ComesNewest,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.
