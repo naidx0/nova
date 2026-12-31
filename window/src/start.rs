@@ -696,7 +696,6 @@ impl Doc for Window {
         let away = hidden || self.ui.occluded();
         if std::mem::replace(&mut self.away, away) && !away {
             crate::signs::go_on(&mut self.ui);
-            crate::clock::goes_on(&mut self.ui);
         }
         if away {
             crate::clock::sleeps(&mut self.ui);
