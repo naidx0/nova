@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>ways</title>
+<style>
+@font-face{font-family:Geist;src:local("Geist"),url(GeistVariable.ttf);font-weight:100 900}
+@font-face{font-family:"Geist Mono";src:url(../../../window/fonts/GeistMono.ttf),url(GeistMono.ttf);font-weight:100 900}
+:root{--page:#111;--raised:#242424;--words:#f5f5f5;--words2:#cdcdcd;--words3:#a6a6a6;--quiet:#8c8c8c;--good:#1fb85c;--stopped:#ff6b57;--box:#2d2d2d}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:480px;height:760px;background:#070707;color:var(--words);font:400 14.5px/22px Geist;overflow:hidden;-webkit-font-smoothing:antialiased}
+.name{position:absolute;left:24px;right:24px;top:0;height:64px;display:flex;align-items:center;gap:12px;font:600 19px/24px Geist}
+.name b{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#f5f5f5;color:#0b0b0b;font:600 17px/30px Geist}
+.name span{color:var(--words3);font:400 14px/20px Geist;margin-left:auto}
+.pane{position:absolute;left:8px;right:8px;top:64px;bottom:8px;background:var(--page);border-radius:16px;overflow:hidden}
+.talk{position:absolute;left:0;right:0;top:0;height:530px;overflow:hidden;-webkit-mask-image:linear-gradient(transparent,#000 26px)}
+.flow{position:absolute;left:20px;right:20px;top:0}
+.me{margin:22px 0 16px auto;width:max-content;max-width:88%;padding:11px 15px;border-radius:16px;background:var(--raised)}
+.row{overflow:hidden}
+.in{position:relative;display:flow-root}
+.line{display:flex;align-items:center;gap:10px;height:30px;font:400 13.5px/18px Geist;color:var(--words2);white-space:nowrap}
+.line svg.i{flex:none;width:16px;height:16px;color:var(--words3)}
+.line .w{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.line .r{margin-left:auto;padding-left:14px;color:var(--words3);font-variant-numeric:tabular-nums;flex:none}
+.line .r.bad,.bad{color:var(--stopped)!important}
+.line .chev{width:11px;height:11px;color:var(--quiet);flex:none;margin-left:-3px}
+.plus{color:var(--good)}.minus{color:var(--stopped)}
+.say{padding:9px 0 5px;color:var(--words)}
+.think{color:var(--words3);font:400 13.5px/21px Geist;padding:3px 0 7px}
+.head{display:flex;align-items:center;gap:10px;height:34px;font:500 14.5px/22px Geist;color:var(--words);white-space:nowrap}
+.head .sg{flex:none;width:16px;height:16px;display:grid;place-items:center}.head .sg svg{width:16px;height:16px}
+.head .w{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.head .r{margin-left:auto;padding-left:14px;font:400 13.5px/18px Geist;color:var(--words3);font-variant-numeric:tabular-nums;flex:none}
+.under{padding-left:26px}
+.out{font:400 12px/18px "Geist Mono";color:#a2a2a2;white-space:pre;overflow:hidden}
+.out div{height:18px;overflow:hidden;text-overflow:ellipsis}
+.live{margin:2px 0 8px;padding:7px 12px;border-radius:9px;background:#0b0b0b}
+.card{margin:8px 0 8px;border-radius:14px;background:#1b1b1b;overflow:hidden}
+.card .line{height:40px;padding:0 14px;color:var(--words)}
+.card .body{height:122px;padding:2px 0 10px;position:relative;overflow:hidden}
+.card .body .out div{padding:0 14px}
+.add{background:rgb(31 184 92/13%);color:#d9efe1}.del{background:rgb(255 107 87/12%);color:#b9a29f}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 4px}
+.chip{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:8px;background:#1d1d1d;font:400 12.5px/16px Geist;color:var(--words2);font-variant-numeric:tabular-nums}
+.chip svg{width:13px;height:13px;color:var(--words3)}
+.ans{padding:12px 0 6px;color:#ededed}
+.foot{display:flex;align-items:center;gap:10px;height:28px;font:400 12.5px/16px Geist;color:var(--words3)}
+.foot svg{width:15px;height:15px}
+.dock{position:absolute;left:12px;right:12px;bottom:12px}
+.now{display:flex;align-items:center;gap:10px;height:40px;padding:0 14px;font:400 13.5px/18px Geist;color:var(--words2)}
+.now .t{color:var(--words3);font-variant-numeric:tabular-nums;min-width:34px}
+.box{height:98px;border-radius:22px;background:var(--box);padding:14px 16px;color:var(--words3);position:relative}
+.box .plus1{position:absolute;left:14px;bottom:14px;width:18px;height:18px;color:var(--words2)}
+.box .m{position:absolute;right:58px;bottom:14px;font:400 13.5px/18px Geist;color:var(--words3)}.box .m b{font-weight:400;color:var(--words)}
+.stop{position:absolute;right:11px;bottom:11px;width:28px;height:28px;border-radius:50%;background:#fafafa;display:grid;place-items:center;color:#0b0b0b}
+.stop i{width:10px;height:10px;border-radius:2.5px;background:#0b0b0b}.stop svg{width:15px;height:15px}
+.shine{background:linear-gradient(100deg,#a6a6a6 38%,#fff 50%,#a6a6a6 62%);background-size:220% 100%;-webkit-background-clip:text;color:transparent}
+</style>
+<body><div class="name"><b id="L"></b><div id="N"></div><span id="H"></span></div>
+<div class="pane"><div class="talk"><div class="flow" id="F"></div></div>
+<div class="dock"><div class="now" id="W"></div><div class="box">Say something<div class="plus1" id="P"></div><div class="m"><b>Opus 5.6</b>&nbsp; High</div><div class="stop" id="S"><i></i></div></div></div></div>
+<script src="icons.js"></script><script src="ways.js"></script>
