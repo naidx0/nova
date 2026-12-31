@@ -692,8 +692,10 @@ pub fn removes(doc: &mut Document, at: NodeId, nova: &Nova, road: &str) -> NodeI
     // Also one that this engine knows no more, and of which something still stands here.
     let id = road.parse::<EndpointId>().ok();
     let sure = id.is_some() && it.sure == id;
+    let keeps = crate::pages::crossing::keeps(nova, road);
     ui!(retain doc, at =>
         <div class="centre-ways">
+            if let Some(keeps) = &keeps { <p class="connected-when device-keeps">{keeps}</p> }
             if let Some(id) = id {
                 <button data-does="remove" class="act bare need-quiet" class:device-sure={sure} on:click={press(move |n| remove(n, id))}>
                     {if sure { "Remove it now" } else { "Remove" }}

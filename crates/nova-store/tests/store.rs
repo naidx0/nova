@@ -2107,6 +2107,9 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(all.of, [(shop, 2), (ids[0], 6)]);
     let days: Vec<_> = all.days.iter().map(|it| (it.folder.as_deref(), it.day, it.times)).collect();
     assert_eq!(days, [(None, today - 27, 1), (None, today - 1, 1), (None, today, 4), (Some("/shop"), today, 2)]);
+    assert_eq!(all.agents, [("a".to_owned(), 7), ("b".to_owned(), 1)], "and which agents had it");
+    // "From when it counts": what is older has only its sum, and that is of before these weeks.
+    assert_eq!(all.since, Some(0));
     // A folder's sentence leaves no row behind, and so no numbers either.
     let id = MemoryId::new();
     store
@@ -2144,4 +2147,22 @@ fn only_a_committed_move_changes_which_project_can_find_a_session() {
     assert_eq!(moves.moved, [(it, a), (it, b)]);
     let (_, unchanged) = store.write(Keep::Soon, |w| w.change_thing(it, |t| t.workspace = b)).unwrap();
     assert!(unchanged.moved.is_empty());
+}
+
+/// An empty wave is not "never used" where nobody counted yet, so the engine says the first day that it knows of.
+#[test]
+fn how_often_sessions_were_given_it_says_from_when_it_counts() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let today = 20_000;
+    assert_eq!(store.finder().unwrap().given(today).unwrap().since, None, "nothing was counted");
+    let id = MemoryId::new();
+    store
+        .write(Keep::Soon, |w| {
+            w.put_memory(Memory::new(id, "Mint is out".into(), None, None, w.now))?;
+            w.gave(id, today - 5, "a")?;
+            w.gave(id, today, "a")
+        })
+        .unwrap();
+    assert_eq!(store.finder().unwrap().given(today).unwrap().since, Some(today - 5));
 }

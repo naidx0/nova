@@ -1020,6 +1020,7 @@ fn one_writes_on_several_lines_by_pulling_or_with_shift_or_by_key() {
         all.into_iter().map(|it| it.0).collect::<Vec<_>>().join("\n\n")
     };
     let (from, to) = (number(&s, "export function paymentId"), number(&s, "return cart.payment"));
+    s.opens_first(from);
     let (from, to) = (s.middle(from), s.middle(to));
     let three = "src/payment.ts, lines 2 to 4\n+ export function paymentId(cart) {\n+   cart.payment ??= crypto.randomUUID()\n+   return cart.payment";
     s.carries(from, to);
@@ -1832,7 +1833,7 @@ fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later
     for rests in [false, true] {
         let (s, engine) = apart();
         let (mut s, thing, _) = begin_on(s, |work| fs::write(work.join("prices.ts"), &long).unwrap());
-        s.press(".changed");
+        s.to_changes("");
         did(&mut s, thing, ALL);
         menu(&mut s, thing, "span");
         s.choose("Not committed");
