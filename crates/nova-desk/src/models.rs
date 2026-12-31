@@ -722,7 +722,7 @@ impl Desk {
     /// Somebody may have signed in or come since.
     pub fn look_again(&mut self) {
         for h in 0..self.hosts.len() {
-            if self.hosts[h].reach == crate::Reach::Here {
+            if self.answers(h) {
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);
             }
         }
