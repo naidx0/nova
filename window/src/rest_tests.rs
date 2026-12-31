@@ -1,0 +1,249 @@
+//! What a tab holds that nobody looks at. The engine of these is a program of its own, so what is counted is the window alone.
+
+use std::fmt::Write;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use nova_desk::View;
+use nova_model::ThingId;
+use stencil_ui::{InputEvent, Key, Modifiers};
+
+use crate::files::Stage;
+use crate::nova::{WALL, now};
+use crate::talk::tests::page_png;
+use crate::tests::{Screen, notes};
+
+/// What is alive in the heap of this program, in bytes.
+#[cfg(target_os = "linux")]
+fn holds() -> usize {
+    // SAFETY: it only counts.
+    let it = unsafe { libc::mallinfo2() };
+    it.uordblks + it.hblkhd
+}
+
+/// What is alive in the heap of this program, in bytes.
+#[cfg(target_os = "macos")]
+fn holds() -> usize {
+    // SAFETY: it only counts.
+    unsafe { libc::mstats() }.bytes_used
+}
+
+/// Not a test: this program again, as the engine of one.
+#[test]
+#[ignore = "a test starts it"]
+fn an_engine_apart() {
+    if let Some(data) = std::env::var_os("NOVA_ENGINE_AT") {
+        let tools = ["--exact", "--ignored", "tests::the_tools_of_an_agent"].map(|word| format!("--first={word}"));
+        let folder = data.to_string_lossy().into_owned();
+        nova_host::program([folder, "--pretend".into()].into_iter().chain(tools));
+        std::process::exit(0);
+    }
+}
+
+/// It ends with the test.
+struct Engine(Child);
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
+fn apart() -> (Screen, Engine) {
+    let data = tempfile::tempdir().unwrap();
+    let engine = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--ignored", "rest_tests::an_engine_apart"])
+        .env("NOVA_ENGINE_AT", data.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let engine = Engine(engine);
+    let mut s = Screen::on(data);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(500.0);
+    (s, engine)
+}
+
+/// One turn of a day of work: files that were read, commands that say much, code, a table and a picture.
+fn turn(talk: usize, n: usize, picture: &str) -> String {
+    let mut all = String::new();
+    for k in 0..6 {
+        let out: String = (0..80 + 140 * k)
+            .map(|line| format!("ok {line} till/{talk}/{n}/{k} takes the sum of the basket in 0.{line} ms\\n"))
+            .collect();
+        writeln!(all, "read src/part-{talk}-{n}-{k}.ts\nran npm test {talk} {n} {k} => {out}").unwrap();
+    }
+    let code: String = (0..40)
+        .map(|k| format!("    let sum_{k} = total(&basket[{k}..], Some(\"part {talk} {n}\"))?; // line {k}\\n"))
+        .collect();
+    let rows: String =
+        (0..12).map(|k| format!("| {talk}.{n}.{k} | takes a piece as soon as it is there | {k} ms |\\n")).collect();
+    let words = format!(
+        "The reader {talk}.{n} takes a piece as soon as it is there, and **never** waits, see `src/reader.rs`. "
+    )
+    .repeat(5);
+    all + &format!(
+        "read {picture}\nsay Part {talk}-{n}. {words}\\n\\n```rust\\n{code}```\\n\\n| Part | What | After |\\n|---|---|---:|\\n{rows}\\n![the shop]({picture})\\n\\n- {words}\\n\\n```pictures\\n{picture} | The shop\\n```\\n\\nThat is all."
+    )
+}
+
+/// A picture later. It goes as far as the scene, for the kit lets go of nothing that it has yet to draw.
+fn draws(s: &mut Screen) {
+    s.run(100.0);
+    s.scene();
+}
+
+/// So many seconds go by, on the clock of the pictures and on that of the wall.
+fn goes_by(s: &mut Screen, seconds: f64) {
+    WALL.set(Some(now() + (seconds * 1_000.0) as i64));
+    s.jump(seconds);
+    draws(s);
+}
+
+/// So many sessions with so many turns each, all in tabs, and each was looked at. What the agent does lies in a file, or the
+/// talk would hold the script too.
+fn tabs(s: &mut Screen, from: usize, many: usize, turns: usize) -> Vec<ThingId> {
+    let asks = |talk: usize, n: usize| format!("Look at part {n} of the till in the shop {talk}, please.");
+    let mut plays = serde_json::Map::new();
+    for (talk, n) in (from..from + many).flat_map(|talk| (0..turns).map(move |n| (talk, n))) {
+        let picture = page_png(s, &format!("shop-{talk}-{n}.png"), [40 + 7 * n as u8, 90, 160 + talk as u8, 255]);
+        plays.insert(asks(talk, n), turn(talk, n, &picture).into());
+    }
+    std::fs::write(s.folder().join("plays.json"), serde_json::to_vec(&plays).unwrap()).unwrap();
+    (from..from + many)
+        .map(|talk| {
+            s.press("#new-tab");
+            for n in 0..turns {
+                s.does(InputEvent::Text(asks(talk, n)));
+                s.for_an_agent();
+                s.key(Key::Enter, Modifiers::default());
+                s.until("a turn is over", |s| {
+                    s.window.nova.desk.running().is_empty() && s.says(".answer").contains(&format!("Part {talk}-{n}. "))
+                });
+            }
+            draws(s);
+            // Only a test keeps what was asked.
+            s.window.nova.asked.clear();
+            s.window.nova.here().unwrap()
+        })
+        .collect()
+}
+
+/// `NOVA_PICTURES=<folder>` writes the numbers there.
+#[test]
+#[ignore = "a measurement"]
+fn what_twenty_tabs_hold() {
+    let (mut s, _engine) = apart();
+    let mut says = String::new();
+    let mut note = |s: &mut Screen, what: &str| {
+        let line = format!(
+            "{what:44} {:7.2} MB, {} nodes, {} images\n",
+            holds() as f64 / 1e6,
+            s.window.ui.nodes.len(),
+            s.window.ui.images.len()
+        );
+        eprint!("{line}");
+        says += &line;
+        if std::env::var("NOVA_STOPS").is_ok_and(|it| what.starts_with(&it)) {
+            // For heaptrack: what is alive now is what it calls lost.
+            unsafe { libc::_exit(0) };
+        }
+    };
+    draws(&mut s);
+    note(&mut s, "at its start");
+    let warm = tabs(&mut s, 90, 1, 1);
+    s.press("#new-tab");
+    s.run(500.0);
+    note(&mut s, "one short talk behind an empty tab");
+    let all = tabs(&mut s, 0, std::env::var("NOVA_TABS").map_or(20, |it| it.parse().unwrap()), 8);
+    note(&mut s, "twenty long ones, the last in front");
+    s.press("#new-tab");
+    draws(&mut s);
+    note(&mut s, "an empty tab in front");
+    goes_by(&mut s, 61.0);
+    note(&mut s, "a minute later");
+    goes_by(&mut s, 240.0);
+    note(&mut s, "five minutes later");
+    goes_by(&mut s, crate::lately::STAYS);
+    note(&mut s, "a quarter of an hour later");
+    notes("what-twenty-tabs-hold", &says);
+}
+
+/// All that one sees of the talk in front, but how long ago it was: what it says, where it stands and whether a picture is
+/// there.
+fn sees(s: &Screen) -> Vec<String> {
+    let ui = &s.window.ui;
+    let (mut all, mut open) = (vec![], vec![s.one(".talk")]);
+    while let Some(node) = open.pop() {
+        let it = ui.node(node);
+        if it.is_text() || ui.has_class(node, "told") {
+            continue;
+        }
+        let r = ui.rect_now(node).raw();
+        if r.y < 900.0 && r.y + r.h > 0.0 && !ui.has_class(node, "talk-rows") {
+            let words = it.children.iter().filter(|it| ui.node(**it).is_text()).map(|it| ui.text_content(*it));
+            let stage = ui.painted::<Stage>(node);
+            let look = crate::talk::sees::drawn(ui, node);
+            let picture = stage.is_some() || look.is_some();
+            let [x, y, w, h] = [r.x, r.y, r.w, r.h].map(f32::round);
+            all.push(format!("{} at {x} {y}, {w} by {h}, a picture: {picture}", words.collect::<String>()));
+        }
+        open.extend(it.children.iter().rev());
+    }
+    all
+}
+
+/// However long it lay behind another tab: nothing of a talk comes later than its first picture, and nothing moves.
+#[test]
+fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
+    let (mut s, _engine) = apart();
+    let all = tabs(&mut s, 0, 2, 3);
+    s.until("its pictures", |s| sees(s).iter().any(|it| it.ends_with("true")));
+    let comes_back = |s: &mut Screen, after: f64| {
+        s.window.nova.act(|d| d.go(View::Thing(all[0])));
+        s.run(300.0);
+        goes_by(s, after);
+        s.window.nova.act(|d| d.go(View::Thing(all[1])));
+        s.frame();
+    };
+    comes_back(&mut s, 1.0);
+    let was = sees(&s);
+    let pictures = was.iter().filter(|it| it.ends_with("true")).count();
+    assert!(was.len() > 100 && pictures > 0, "{} parts, {pictures} pictures", was.len());
+    for after in [61.0, 301.0, 3_600.0] {
+        comes_back(&mut s, after);
+        let is = sees(&s);
+        let other: Vec<_> = is.iter().filter(|it| !was.contains(it)).collect();
+        assert!(other.is_empty() && is.len() == was.len(), "after {after} s: {other:#?}");
+    }
+}
+
+/// So much one tab may hold that nobody looked at for five minutes.
+const MOST: usize = 300_000;
+
+#[test]
+fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
+    let (mut s, _engine) = apart();
+    // What the last picture needed goes a few pictures later.
+    let settled = |s: &mut Screen| {
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(50));
+            draws(s);
+        }
+        holds()
+    };
+    let mut rests = |from: usize, many: usize| {
+        tabs(&mut s, from, many, 8);
+        s.press("#new-tab");
+        let at_once = settled(&mut s);
+        goes_by(&mut s, 301.0);
+        [at_once, settled(&mut s)]
+    };
+    // The first ones also fill what is there once for all.
+    let [_, was, is] = [(0, 4), (4, 4), (8, 8)].map(|(from, many)| rests(from, many));
+    let [at_once, later] = [0, 1].map(|n| is[n].saturating_sub(was[n]) / 8);
+    println!("each talk holds {at_once} bytes at once, and {later} after five minutes");
+    assert!(later < MOST, "each talk holds {later} bytes after five minutes, and {at_once} before");
+}

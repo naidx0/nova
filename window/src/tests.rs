@@ -876,6 +876,12 @@ impl Screen {
         drawn(&mut self.window.ui, gpu, renderer)
     }
 
+    /// The next picture is made up to where the card would draw it: what that holds is there, and it is quick.
+    pub fn scene(&mut self) {
+        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
+        self.window.ui.scene(gpu, renderer);
+    }
+
     /// The folder of this name, in the sheet for the project.
     pub fn works_in(&mut self, name: &str) {
         let button = self.all("[id^=project-], #new-project")[0];
