@@ -634,7 +634,7 @@ fn stands(s: &mut Screen, does: impl FnOnce(&mut Screen)) -> [f64; 2] {
 #[ignore]
 fn how_long_memory_takes_to_open() {
     let mut says = String::new();
-    for projects in [40, 1] {
+    for projects in [40, 7, 1] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         let given = knows_much(&mut s, projects);
@@ -684,7 +684,7 @@ fn two_thousand_sentences_make_the_window_hardly_heavier() {
     let mb = |now: usize, before: usize| (now as f64 - before as f64) / 1e6;
     let mut says = String::new();
     let mut most = 0.0_f64;
-    for projects in [40, 1] {
+    for projects in [40, 7, 1] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         let empty = alive();
@@ -739,14 +739,18 @@ fn the_panels_are_put_together_once_for_a_picture() {
     // Each has its sign, its name, how many there are, four sentences and its days.
     let boxes = s.all(".knows-panels *").len();
     assert!(boxes <= 40 * 16, "{boxes} boxes for 40 panels");
-    PUT_TOGETHER.set(0);
-    s.window.nova.act(|_| ());
-    s.frame();
-    assert_eq!(PUT_TOGETHER.get(), 1);
+    // Something changed, so all of the page is drawn again.
+    let again = |s: &mut Screen| {
+        PUT_TOGETHER.set(0);
+        super::super::change(&mut s.window.nova, |_, _| ());
+        s.frame();
+        PUT_TOGETHER.get()
+    };
+    assert_eq!(again(&mut s), 1);
     s.press("#panel-0");
     s.run(1_000.0);
-    PUT_TOGETHER.set(0);
-    s.window.nova.act(|_| ());
-    s.frame();
-    assert_eq!(PUT_TOGETHER.get(), 1, "of one that is open");
+    assert_eq!(again(&mut s), 1, "of one that is open");
+    // It has fifty, and only those near the sight are made.
+    let made = s.all("[id^=\"knows-\"]").len();
+    assert!((5..40).contains(&made), "{made} rows are made");
 }
