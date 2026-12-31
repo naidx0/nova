@@ -635,6 +635,7 @@
 }
 @container pane (max-width: 520px) {
   .nova-about { padding: 0; }
+  .panel-open .first .on-panel .knows-says { font: var(--title); }
   .panel-place, .panel-place.row-0, .panel-place.row-1 { flex-basis: 100%; }
   .panel-asks { flex-wrap: wrap; gap: 4px; }
   .panel-asked { flex-basis: 100%; }
