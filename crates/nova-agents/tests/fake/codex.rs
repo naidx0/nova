@@ -393,6 +393,22 @@ impl Fake for Codex {
             {
                 fail(&self.id, "Invalid request: unknown variant `auto_review`, expected `user`")
             }
+            "thread/fork" => {
+                self.open = params.clone();
+                let from = params["threadId"].as_str().unwrap_or_default();
+                self.open["threadId"] = format!("copy of {from}").into();
+                assert_eq!(params["excludeTurns"], true, "it would send back all that was ever said");
+                let id = match &*self.names {
+                    "the same" => from.into(),
+                    "without a name" => Value::Null,
+                    _ => json!("t1"),
+                };
+                reply(
+                    &self.id,
+                    json!({"thread": {"id": id, "forkedFromId": from}, "model": "big",
+                    "approvalsReviewer": params["approvalsReviewer"], "sandbox": {"type": "dangerFullAccess"}}),
+                );
+            }
             "thread/start" | "thread/resume" => {
                 self.open = params.clone();
                 let holds = match params["sandbox"].as_str() {
@@ -412,6 +428,9 @@ impl Fake for Codex {
             "turn/start" => {
                 self.turns += 1;
                 self.turn = params.clone();
+                if self.open["threadId"].as_str().is_some_and(|it| it.starts_with("copy of ")) {
+                    std::fs::write("heard", "").expect("the folder");
+                }
                 for word in ["approvalPolicy", "approvalsReviewer"].into_iter().filter(|it| !params[it].is_null()) {
                     self.open[word] = params[word].clone();
                 }
