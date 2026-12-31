@@ -8955,7 +8955,7 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
 /// one order: the words of the plan, then the keys beside who waits. The strokes that say how far the plan is stay.
 #[test]
 fn what_runs_now_has_the_room_of_the_line_over_the_box() {
-    let mut s = talk("ask rm -r build");
+    let mut s = talk("choose Red, Blue");
     s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
     s.press("#new-tab");
     s.run(300.0);
@@ -8984,20 +8984,20 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
 /// ends them.
 #[test]
 fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
-    let mut s = talk(&format!("{}hold", many(2).1));
+    let mut s = talk(&format!("{}help h0 behind\nhelp h1 behind\nhold", many(2).1));
     s.until("both help", |s| s.window.nova.desk.helping(thing(s)).iter().filter(|it| it.took.is_none()).count() == 2);
     let id = thing(&s);
     s.window.nova.act(|d| d.stop(id));
     s.until("its own turn is over", |s| s.says(".told-end").starts_with("Stopped"));
     s.run(400.0);
     assert_eq!(
-        (s.says(".talk-says").as_str(), s.each(".talk-now .helpers-end")),
+        (s.says(".talk-says").as_str(), s.each(".talk-now .stops-them")),
         ("2 helpers go on", vec!["Stop them".into()])
     );
-    s.press(".talk-now .helpers-end");
+    s.press(".talk-now .stops-them");
     s.until("nobody works any more", |s| s.window.nova.desk.waits_for_help(id).is_empty());
     s.run(400.0);
-    assert!(s.all(".talk-now .helpers-end").is_empty(), "{}", s.says(".talk-now"));
+    assert!(s.all(".talk-now .stops-them").is_empty(), "{}", s.says(".talk-now"));
 }
 
 /// "See all" opens the page with all of them beside the talk. The card that has the same ones over the box goes (#747).
