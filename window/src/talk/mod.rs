@@ -39,6 +39,7 @@ mod lacks;
 #[cfg(test)]
 mod lacks_tests;
 pub(crate) mod large;
+pub mod leaving;
 mod left;
 #[cfg(test)]
 mod left_tests;

@@ -787,6 +787,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             })
         }),
         Some(item(larger, fills, move |n| n.act_then_type(|d| d.fill(id))).keys(&here("Ctrl+Shift+Enter"))),
+        thing.and_then(|it| crate::talk::leaving::line(nova, it, under.clone())),
     ];
     let ends = [
         thing.map(|it| item(Icon::Settle, words::SETTLE, move |n| n.act(|d| d.settle(it, true))).keys(&here("Ctrl+E"))),
