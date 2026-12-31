@@ -370,12 +370,12 @@ pub fn sign(sign: Sign) -> &'static str {
     match sign {
         Sign::None => "",
         Sign::Works(shape) => doing(shape),
-        Sign::Waits => "Waiting",
+        Sign::Waits => "Waits",
         Sign::NeedsYou => "Needs you",
         Sign::New => "Done, new",
         Sign::Seen => "Done, seen",
         Sign::Limit => "Limit",
-        Sign::Stopped => "Error",
+        Sign::Stopped => "Failed",
     }
 }
 
@@ -1326,9 +1326,13 @@ pub fn waits_for_help(all: &[Helper]) -> String {
     match (&needs[..], all) {
         ([one], _) => format!("{} needs you", one.does),
         ([_, ..], _) => format!("{} helpers need you", needs.len()),
-        ([], [one]) => format!("Waits for {}", one.does),
-        _ => format!("Waits for {} helpers", all.len()),
+        ([], [one]) => waits_for_it(&one.does),
+        _ => waits_for_it(&format!("{} helpers", all.len())),
     }
+}
+
+pub fn waits_for_it(it: &str) -> String {
+    format!("Waits for {it}")
 }
 
 /// The first of these words alone, for the end of a line: "48 s", "5 min", "3 h".

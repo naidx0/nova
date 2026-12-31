@@ -330,6 +330,14 @@ const COMMANDS: usize = 3;
 /// A command of at most so many letters is a name.
 const NAMED: usize = 40;
 
+/// Whether a person reads this command as a name. Several in one line of a shell have none.
+pub(crate) fn is_a_name(command: &str) -> bool {
+    let command = command.trim();
+    !command.is_empty()
+        && !command.contains(['|', '&', ';', '>', '<', '$', '`', '\n'])
+        && command.chars().count() <= NAMED
+}
+
 /// Nothing: it stands for itself. So does all that runs, that failed or that says nothing of what it was about.
 pub(crate) fn kind(item: &Item) -> Option<Kind<'_>> {
     let Body::Call(call) = &item.body else { return None };
@@ -416,14 +424,10 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
         Tool::Web => format!("{} {}", words::verb(&last.tool, CallState::Done), names(calls().map(short))),
         Tool::Write => newest.did.clone(),
         _ if same => format!("{}, {n} times", words_of(last, &newest)),
-        _ => {
-            // Several in one line of a shell have no name that a person reads.
-            let plain = |it: &String| !it.contains(['|', '&', ';', '>', '<', '$', '`']) && it.chars().count() <= NAMED;
-            match words::purpose(last).map(Into::into).or_else(|| Some(short(last)).filter(plain)) {
-                Some(named) => format!("Ran {n} commands, last {named}"),
-                None => format!("Ran {n} commands"),
-            }
-        }
+        _ => match words::purpose(last).map(Into::into).or_else(|| Some(short(last)).filter(|it| is_a_name(it))) {
+            Some(named) => format!("Ran {n} commands, last {named}"),
+            None => format!("Ran {n} commands"),
+        },
     };
     let changes = crate::story::changes(items.iter().copied()).filter(|it| it.added + it.removed > 0);
     let came = if matches!(last.tool, Tool::Run) { came(items[n - 1]) } else { String::new() };

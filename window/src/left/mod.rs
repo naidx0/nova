@@ -513,7 +513,7 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
     ui!(retain doc, at =>
         <div class="opened" class:on={tab.here} class:lives={live.is_some()}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Auxiliary { hand(doc, move |n| top::close(n, id)) }}>
-            <button id={format!("web-{id}")} class="opened-go" tabindex="-1" title={called.clone()} aria-label={marks::heard(&called, tab.look.sign)} aria-current={tab.here.then_some("page")}
+            <button id={format!("web-{id}")} class="opened-go" tabindex="-1" title={called.clone()} aria-label={marks::heard(nova, tab.main.thing(), &called, tab.look.sign)} aria-current={tab.here.then_some("page")}
                 on:click={press(move |n| leads(n, |d| d.go_tab(id)))}>
                 {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = &whose { <span class="opened-whose fades from-right">{it}</span> }
             </button>
@@ -619,7 +619,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let ((light, picture), stands) = (marks::looks(sign), entry.stands(sign));
     let picture = picture.filter(|_| !settled);
     let busy = matches!(sign, Sign::Works(_));
-    let state = if entry.halted { STOPPED } else { words::sign(sign) };
+    // Whoever hears it hears the same words: for whom it waits, and until when.
+    let state = match sign {
+        _ if entry.halted => STOPPED,
+        Sign::NeedsYou | Sign::New | Sign::Waits | Sign::Limit | Sign::Stopped if !stands.is_empty() => stands,
+        _ => words::sign(sign),
+    };
     // Of two that stand side by side it is the one with the keyboard.
     let front = nova.desk.front();
     let session = |view: View| {
@@ -627,11 +632,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             .and_then(|it| nova.desk.thing(it))
             .is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside)
     };
-    // What stands over its name with three lines is what one hears with any.
-    let calls = match sign {
-        Sign::NeedsYou => Some("Asks you"),
-        Sign::Stopped => Some("Failed"),
-        _ => None,
+    // Whoever looks reads it, and does not have to know the signs: "not just an icon". What works has the Comb, which turns, and
+    // what rests has its dot.
+    let word = match sign {
+        Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Waits if !settled => stands,
+        _ => "",
     };
     // First whether it is in that tab at all: each line once looked through every tab.
     let main = || {
@@ -650,18 +655,20 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
+    // What it asks and what went wrong say that themselves.
+    let says = if wants.is_some() && sign != Sign::New { "" } else { word };
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
     // How many help never gives way to a long name of the project.
-    let counts = !settled && !helpers.is_empty();
+    let counts = !settled && !helpers.is_empty() && !says.ends_with(&*helpers);
     // The head of its folder says that name for all in it, and to be in no project is nothing to say.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     // With nothing before it the computer begins its line.
-    let alone = wants.is_none() && project.is_none() && !counts;
+    let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
-    let before = marks::listed(&[entry.name, calls.unwrap_or(state), waits.map_or("", |it| it.short), does]);
+    let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
@@ -738,7 +745,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 if lines == Lines::Three {
                     <span class="works-in">
                         <span class="grows fades">{project.unwrap_or_default()}</span>
-                        if let Some(calls) = calls { <span class="comes-for">{calls}</span> }
+                        if !word.is_empty() { <span class="comes-for">{word}</span> }
                     </span>
                 }
                 <span class="first">
@@ -746,22 +753,26 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     else {
                         <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name grows fades" class:from-right={marks::from_right(entry.name)} class:parted={!ends.is_empty()}>if ends.is_empty() { {entry.name} } else { <span ref={&mut part} class="name-begins">{begins}</span><span class="name-ends">{ends}</span> }</span>
                         if !with.is_empty() { <i:{Icon::Users} class="shared-with"/> }
+                        if lines == Lines::One && !word.is_empty() { <span class="how">{if sign == Sign::Waits { "Waits" } else { word }}</span> }
                         if lines != Lines::Three { {|doc: &mut Document, at| end(doc, at)} }
                     }
                 </span>
                 if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">
-                            if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
+                            if !says.is_empty() { <span class="how" class:fades={sign == Sign::Waits}>{says}</span> }
+                            // For whom it waits has all of the line, or a long name would leave half a word of it.
+                            if sign == Sign::Waits {}
+                            else if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
-                        <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span></span>
                     </span>
                 }
                 if lines == Lines::Three {
                     <span class="works-in at-foot">
-                        <span class="far alone"><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        <span class="far alone"><i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span></span>
                         <span class="grows"></span>
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>

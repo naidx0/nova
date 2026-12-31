@@ -40,7 +40,7 @@ impl Desk {
             Fares::Stopped { failed: false } => "Stopped",
             Fares::Aside => words::ASIDE,
             _ if it.away.is_some() => "Away",
-            Fares::Waits => "Waiting",
+            Fares::Waits => "Waits",
             Fares::Quiet => "Quiet",
             Fares::Works => match mark {
                 Some(Mark::Working { work: Work::Think }) => "Thinking",

@@ -746,6 +746,8 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
         }
         _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
         _ if it.took.is_some() => Far::Done,
+        // It has nothing in hand itself, as a session that waits, and has the same sign.
+        Fares::Waits if it.away.is_none() => return ui!(retain doc, at => <i:waits class="sign-shape"/>),
         _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
         _ => return signs::works(doc, at, it.who),
     };

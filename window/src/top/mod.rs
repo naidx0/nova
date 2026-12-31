@@ -791,7 +791,7 @@ fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says
     let (called, main) = (tab.look.name.to_string(), tab.main);
     ui!(retain doc, at =>
         <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()}
-            title={told(nova, tab)} aria-label={marks::heard(tab.look.name, state)}
+            title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| match ev.button {
                 // As in a browser it comes when the button goes down, and not when it comes up again.
                 PointerButton::Primary => {
@@ -856,12 +856,15 @@ pub fn close(nova: &mut Nova, id: TabId) {
     nova.act_then_type(|d| d.close_tab(id));
 }
 
-/// What a pointer that rests on a tab is told: all of its name, where it works, and what happens there.
+/// What a pointer that rests on a tab is told: all of its name, how it stands, where it works, and what happens there. On the
+/// tab itself there is no room for a word.
 fn told(nova: &Nova, tab: &Open) -> String {
     let thing = tab.main.thing();
     let folder = thing.and_then(|t| nova.desk.project_at(t)).and_then(|p| p.folder.map(str::to_owned));
-    let line = thing.and_then(|t| nova.desk.entry(t)).map(|e| e.line).filter(|line| line != tab.look.name);
+    let entry = thing.and_then(|t| nova.desk.entry(t));
+    let state = entry.as_ref().map(|it| it.stands(stands(nova, tab)).to_owned());
+    let line = entry.map(|e| e.line).filter(|line| line != tab.look.name && state.as_ref() != Some(line));
     let whole = thing.and_then(|t| crate::terminal::began(nova, t)).filter(|it| *it != tab.look.name);
-    let all = [Some(tab.look.name.to_string()), whole.map(str::to_owned), folder, line];
+    let all = [Some(tab.look.name.to_string()), whole.map(str::to_owned), state, folder, line];
     all.into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")
 }

@@ -154,10 +154,12 @@ pub struct Entry<'a> {
     pub since: Option<Ms>,
     /// The person stopped it, and nothing was said there since.
     pub halted: bool,
-    /// It stands at the limit of its plan: when it goes on, "until 9:40", or the word for that when nobody knows or it is far.
+    /// It stands at the limit of its plan: when it goes on, "Until 9:40", or the word for that when nobody knows or it is far.
     pub limit: Option<String>,
     /// When that is over, and the words for it until then. They change by themselves too.
     pub until: Option<(Ms, String)>,
+    /// Its turn is over, and it waits for this: "Waits for Explore". Empty for one that does not.
+    pub waits: String,
 }
 
 impl Entry<'_> {
@@ -167,7 +169,8 @@ impl Entry<'_> {
             Sign::Works(_) => "",
             Sign::New => "Done",
             Sign::Limit => self.limit.as_deref().unwrap_or_default(),
-            Sign::NeedsYou | Sign::Waits | Sign::Stopped => words::sign(sign),
+            Sign::Waits => &self.waits,
+            Sign::NeedsYou | Sign::Stopped => words::sign(sign),
             Sign::None | Sign::Seen if self.seen.is_some() => words::AWAY,
             Sign::None | Sign::Seen => {
                 if self.halted {
@@ -565,7 +568,7 @@ impl Desk {
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
         let halted = halted(thing);
         let until = thing.limit.and_then(|it| it.until).filter(|_| sign == Sign::Limit);
-        let until = until.map(|at| (at, format!("until {}", words::hour(at + self.ahead))));
+        let until = until.map(|at| (at, format!("Until {}", words::hour(at + self.ahead))));
         let limit = (sign == Sign::Limit).then(|| match &until {
             // As it is now. Who shows it for longer has `until`, and `due` wakes the desk when that has come.
             Some((at, says)) => {
@@ -597,11 +600,31 @@ impl Desk {
             halted,
             limit,
             until,
+            waits: if sign == Sign::Waits { self.waits_on(thing) } else { String::new() },
             nick,
         })
     }
 
     /// Its helpers are at work and it waits for them: how many, and what the newest of them does.
+    /// Whom or what it waits for while it does nothing itself.
+    pub(crate) fn waits_on(&self, thing: &Thing) -> String {
+        let works = |it: &&Thing| it.from == Some(thing.id) && matches!(it.mark, Mark::Working { .. });
+        let mut helpers = self.rows.kin(thing.id).filter(works);
+        match (helpers.next(), helpers.count()) {
+            (Some(one), 0) => return words::waits_for_it(&one.name),
+            (Some(_), more) => return words::waits_for_it(&words::many(more + 1, "helper", "helpers")),
+            _ => {}
+        }
+        let behind = thing.background.as_ref().filter(|it| !it.serves);
+        let names = behind.map_or(&thing.commands, |it| &it.names);
+        let count = behind.map_or(names.len(), |it| it.count);
+        match &names[..] {
+            _ if count > 1 => words::waits_for_it(&words::many(count, "command", "commands")),
+            [name] if crate::deeds::is_a_name(name) => words::waits_for_it(name),
+            _ => words::waits_for_it("a command"),
+        }
+    }
+
     fn helped_line(&self, thing: &Thing) -> Option<String> {
         let count = self.helpers(thing.id) as usize;
         let own = match thing.mark {
