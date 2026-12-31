@@ -216,20 +216,27 @@ fn words_of(own: &str) -> Vec<&str> {
     own.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|it| it.chars().any(char::is_alphabetic)).collect()
 }
 
-/// Whether these own words, in small letters, say that it is over: thanks, "never mind", or only a yes.
-fn ends(own: &str) -> bool {
-    let plain = format!(" {} ", words_of(own).join(" "));
+/// What they wrote themselves, in small letters.
+fn small(text: &str) -> String {
+    own(text).to_lowercase().replace('\u{2019}', "'")
+}
+
+/// Whether what they wrote says that it is over: thanks, "never mind", or only a yes.
+pub(crate) fn ends(text: &str) -> bool {
+    let own = small(text);
+    let plain = format!(" {} ", words_of(&own).join(" "));
     let mut parts = own.split([',', '!', '.', '\n']).map(str::trim).filter(|it| !it.is_empty());
     THANKS.iter().any(|it| plain[1..].starts_with(&format!("{it} ")))
         || CLOSES.iter().any(|it| plain.contains(&format!(" {it} ")))
-        || parts.all(|it| OVER.contains(&it) || THANKS.contains(&it))
+        // One without words, as with only a picture, says nothing of it.
+        || !own.trim().is_empty() && parts.all(|it| OVER.contains(&it) || THANKS.contains(&it))
 }
 
 /// A question that waits stays open when whoever asked it adds a line, unless that says that it is over.
 pub(crate) fn still_waits(w: &Connection, talk: i64, text: &str) -> Result<bool> {
     let open: bool =
         w.prepare_cached("SELECT waits AND stand < 3 FROM talks WHERE id = ?")?.query_row([talk], |r| r.get(0))?;
-    Ok(open && !ends(&own(text).to_lowercase().replace('\u{2019}', "'")))
+    Ok(open && !ends(text))
 }
 
 /// `whom`: to how many it went, if that is known. `answers`: somebody else wrote before in this conversation.
@@ -242,13 +249,13 @@ fn wants(title: &str, text: &str, whom: Option<i64>, answers: bool) -> Wants {
     if asks(text).any {
         return Wants::Now;
     }
-    let own = own(text).to_lowercase().replace('\u{2019}', "'");
+    let own = small(text);
     let words = words_of(&own);
     let has = |all: &[&str]| words.iter().filter(|it| all.contains(it)).count();
     let plain = format!(" {} ", words.join(" "));
     // Only what is surely English can be read. In every other language, only a question is one.
     let english = has(ENGLISH) > 0 && has(ENGLISH) * 8 >= words.len();
-    if ends(&own) || !english {
+    if ends(text) || !english {
         return Wants::Ends;
     }
     if whom != Some(1) || has(BILL) > 0 || BILL.iter().any(|it| title.split_whitespace().any(|word| word == *it)) {

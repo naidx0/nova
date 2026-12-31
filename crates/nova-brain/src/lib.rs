@@ -940,9 +940,13 @@ impl Brain {
         let how = |talk: i64| -> Result<(Ms, bool)> {
             w.query_row("SELECT at, waits FROM talks WHERE id = ?", [talk], |r| Ok((r.get(0)?, r.get(1)?)))
         };
-        // Whoever had the newest message says whether somebody waits, and a question that nobody answered since is still open.
+        // Whoever had the newest message says whether somebody waits. And a question is still open that nobody answered since,
+        // that was not cleared, and of which the last word does not say that it is over.
+        let open = |talk: i64| -> Result<Option<Ms>> {
+            w.query_row("SELECT at FROM talks WHERE id = ? AND waits AND stand < 3", [talk], |r| r.get(0)).optional()
+        };
         let (mut newest, mut from) = (how(id)?, std::collections::BTreeSet::new());
-        let mut asked = Some(newest).filter(|it| it.1);
+        let mut asked = open(id)?;
         for it in &all {
             let had: Option<(i64, i64)> = w
                 .prepare_cached("SELECT id, talk FROM entries WHERE feed = ? AND ext = ? AND talk <> ?")?
@@ -950,8 +954,7 @@ impl Brain {
                 .optional()?;
             let Some((entry, talk)) = had else { continue };
             if from.insert(talk) {
-                let one = how(talk)?;
-                (newest, asked) = (newest.max(one), asked.max(Some(one).filter(|it| it.1)));
+                (newest, asked) = (newest.max(how(talk)?), asked.max(open(talk)?));
                 // What was open there is open here.
                 w.execute(
                     "UPDATE talks SET stand = min(stand, (SELECT stand FROM talks WHERE id = ?2)) WHERE id = ?1",
@@ -962,10 +965,16 @@ impl Brain {
         }
         if !from.is_empty() {
             from.iter().chain([&id]).try_for_each(|it| latest(&w, *it))?;
+            let last: Option<String> = w
+                .query_row("SELECT text FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let asked = asked.filter(|_| !last.is_some_and(|it| rules::ends(&it)));
             w.execute(
                 "UPDATE talks SET waits = NOT mine AND (?2 OR ?3 IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?3)) WHERE id = ?1",
-                params![id, newest.1, asked.map(|it| it.0)],
+                params![id, newest.1, asked],
             )?;
         }
         w.commit()
