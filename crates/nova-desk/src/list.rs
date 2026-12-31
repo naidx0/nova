@@ -536,9 +536,9 @@ impl Desk {
         own || self.is_nova(parent)
     }
 
-    /// Each computer that one can reach has said once what it has.
+    /// Each computer on which that session could be has said once what it has.
     fn each_said(&self) -> bool {
-        self.hosts.iter().all(|it| it.said_all() || it.road.is_none())
+        self.hosts.iter().all(|it| it.said_all() || !it.may_say())
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {

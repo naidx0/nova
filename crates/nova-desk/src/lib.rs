@@ -472,6 +472,13 @@ impl Host {
         self.since.is_some() && !self.half
     }
 
+    /// The session of one of the person's helpers can still be in what it has not said. Not in a room of somebody else, and
+    /// nobody waits for one that lets this window in no more.
+    fn may_say(&self) -> bool {
+        let closed = self.reach != Reach::Here && self.trouble == nova_model::CLOSED;
+        self.road.is_some() && !self.over && !self.room() && !self.refused() && !closed
+    }
+
     /// The same, also while the news since then come in.
     fn said_all(&self) -> bool {
         self.since.is_some() && self.named.is_none()
