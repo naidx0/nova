@@ -143,6 +143,9 @@ fn cards(doc: &mut Document, at: NodeId, title: &str, all: &[Pick]) -> NodeId {
 
 /// One press takes it and sends it. Where its answer asks something else too it waits for that.
 fn takes(doc: &mut Document, pick: NodeId) {
+    if doc.attr(pick, "disabled").is_some() {
+        return;
+    }
     picks(doc, pick);
     if doc.closest(pick, ".row-answer").is_some_and(|row| first_open(doc, row).is_none()) {
         sends(doc, pick);
@@ -419,7 +422,9 @@ pub fn stands(
     doc.remove_class(row, "picks-rest");
     doc.add_class(row, "picks-open");
     for button in within(doc, row, ".part-asks button") {
-        locks(doc, button, false);
+        // One press takes a card and sends it, and more of the answer may ask something else.
+        let waits = !whole && doc.closest(button, ".is-cards").is_some();
+        locks(doc, button, waits);
     }
     for asks in all {
         stops(doc, asks);
