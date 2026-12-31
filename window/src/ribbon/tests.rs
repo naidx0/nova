@@ -260,6 +260,27 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
     assert_eq!(it.ui.next_timer_due(), None, "nor for one later");
 }
 
+/// The first ribbon of all has its program made, and the window stands still for that. So it lets its sheet come first, and its
+/// place has its plain ground until then. A second place begins to wait anew, and once it is made nobody waits.
+#[test]
+fn the_first_ribbon_of_all_waits_until_its_sheet_has_come() {
+    let gpu = crate::tests::gpu();
+    <Ribbon as Plugin>::register();
+    let mut it = Alone { ui: Document::new(), draws: Renderer::new(&gpu), gpu };
+    it.ui.set_viewport(1000.0, 400.0, 1.0);
+    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
+    for now in [0.0, 16.0, 100.0, 180.0] {
+        assert_eq!(it.goes_on(now).1.canvases, 0, "it was made in the picture at {now}");
+    }
+    it.ui.remove(ribbon);
+    it.lays("looks", "\"beside\"", [764, 148]);
+    assert_eq!(it.goes_on(5_000.0).1.canvases, 0, "closed too soon and opened again it waits again");
+    assert_eq!(it.ui.next_timer_due(), Some(5_000.0 + RESTS), "nobody has to touch anything for it");
+    assert_eq!(it.goes_on(5_000.0 + RESTS).1.canvases, 1);
+    it.lays("files", "\"beside\"", [700, 148]);
+    assert_eq!(it.goes_on(5_300.0).1.canvases, 1, "the next one comes at once");
+}
+
 /// It has a node of its own, and what is kept goes with that: also when what it lay in stays.
 #[test]
 fn what_is_kept_of_a_ribbon_goes_with_it() {
@@ -462,10 +483,14 @@ fn what_the_first_ribbon_takes() {
         for n in 0..3 {
             draws.render_to_image(&gpu, &Scene::new(Rgba8([n, 0, 0, 255])), &mut fonts, 764, 148, 1.0, Rgba::BLACK);
         }
-        let begins = std::time::Instant::now();
         let its = super::numbers::member("looks").unwrap();
-        lies((&gpu, &mut draws), its, [764.0, 148.0], 2.0, Words::Beside, 0.0);
-        return println!("took {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0);
+        let mut takes = |turned: f64| {
+            let begins = std::time::Instant::now();
+            lies((&gpu, &mut draws), its, [764.0, 148.0], 2.0, Words::Beside, turned);
+            begins.elapsed().as_secs_f64() * 1000.0
+        };
+        let (first, next) = (takes(0.0), takes(0.001).min(takes(0.002)));
+        return println!("took {first:.1} ms, and one after it {next:.1} ms");
     }
     let [new, setup, again] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
     let runs = |does: &str, dir: &tempfile::TempDir| {
@@ -477,6 +502,7 @@ fn what_the_first_ribbon_takes() {
         words.lines().find_map(|it| it.split_once("took ").map(|it| it.1.to_owned())).unwrap_or_default()
     };
     let mut told = String::new();
+    std::env::var_os("NOVA_PICTURES").iter().for_each(|it| std::fs::create_dir_all(it).unwrap());
     if cfg!(target_os = "macos") {
         told += &format!("new: {}\n", runs("draws", &new));
         runs("makes", &setup);
