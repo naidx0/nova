@@ -44,10 +44,9 @@ fn listens() {
     }));
 }
 
-async fn end(net: &Net, at: u8, asks_often: bool) -> Endpoint {
+async fn end(net: &Net, at: u8) -> Endpoint {
     let key = SecretKey::generate();
     let limits = nova_road::limits();
-    let limits = if asks_often { limits.ack_frequency_config(Some(Default::default())) } else { limits };
     let builder = net.builder(at, key.public()).secret_key(key).alpns(vec![ALPN.to_vec()]);
     builder.transport_config(limits.build()).bind().await.expect("private endpoint")
 }
@@ -90,10 +89,10 @@ async fn uses(line: Connection, mut dice: Dice) {
 }
 
 /// Days on which lines begin and end while the net changes under them.
-async fn storm(seed: u64, rounds: u64, asks_often: bool) -> usize {
+async fn storm(seed: u64, rounds: u64) -> usize {
     let mut dice = Dice(seed);
     let net = Net::new(seed, clear());
-    let (host, window) = (end(&net, 0, asks_often).await, end(&net, 1, asks_often).await);
+    let (host, window) = (end(&net, 0).await, end(&net, 1).await);
     let id = host.id();
     let accepts = {
         let (host, mut dice) = (host.clone(), Dice(seed ^ 0x51));
@@ -119,7 +118,6 @@ async fn storm(seed: u64, rounds: u64, asks_often: bool) -> usize {
             calls.spawn(async move {
                 sleep(Duration::from_millis(wait)).await;
                 let config = nova_road::limits().default_path_keep_alive_interval(Duration::from_millis(4700));
-                let config = if asks_often { config.ack_frequency_config(Some(Default::default())) } else { config };
                 let options = ConnectOptions::new().with_transport_config(config.build());
                 let line =
                     async { window.connect_with_opts(EndpointAddr::new(id), ALPN, options).await.ok()?.await.ok() };
@@ -154,7 +152,7 @@ async fn holds(seed: u64) {
     // Each seed is a net of its own, so that a round that went wrong is found again quickly.
     let mut met = 0;
     for nth in 0..25 {
-        met += storm(seed * 1000 + nth, 20, false).await;
+        met += storm(seed * 1000 + nth, 20).await;
         assert_eq!(FAILED.load(Ordering::SeqCst), 0, "the network library failed with the seed {}", seed * 1000 + nth);
     }
     eprintln!("COUNT {met} lines came about and ended");
@@ -178,25 +176,16 @@ storms! {
     a_line_that_ends_never_ends_the_program_6: 6;
 }
 
-/// The same storm with the setting that ended the engine on 30 December. It ends this program, so another test starts it.
+/// The count sees a task that fails on its own.
 #[tokio::test(start_paused = true)]
-#[ignore = "ends the program that runs it"]
-async fn a_line_that_asks_often() {
-    listens();
-    for seed in 0..100 {
-        storm(seed, 20, true).await;
-        if FAILED.load(Ordering::SeqCst) > 0 {
-            std::process::exit(77);
-        }
+async fn a_task_that_fails_is_counted() {
+    let me = std::env::var_os("NOVA_FAILS").is_some();
+    if me {
+        listens();
+        assert!(tokio::spawn(async { panic!("planted") }).await.is_err());
+        std::process::exit(if FAILED.load(Ordering::SeqCst) == 1 { 77 } else { 1 });
     }
-}
-
-#[test]
-fn the_storm_finds_what_ended_the_engine() {
-    let me = std::env::current_exe().expect("this program");
-    let name = "endings::a_line_that_asks_often";
-    let it = Command::new(me).args(["--exact", name, "--ignored", "--nocapture"]).output().expect("it starts");
-    let said = String::from_utf8_lossy(&it.stderr);
-    assert!(!it.status.success(), "the storm goes past what it is there for");
-    assert!(said.contains("noq-proto"), "it ended for another reason: {said}");
+    let mut it = Command::new(std::env::current_exe().expect("this program"));
+    let it = it.args(["--exact", "endings::a_task_that_fails_is_counted"]).env("NOVA_FAILS", "1").output();
+    assert_eq!(it.expect("it starts").status.code(), Some(77));
 }

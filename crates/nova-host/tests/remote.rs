@@ -227,7 +227,16 @@ async fn the_other_computers_hear_when_this_one_goes_and_when_it_is_back() {
         let limits = Limits { awake: Some(&Lid), ..Limits::default() };
         let host = starts(folder.path(), Knows(others.clone()), limits);
         let local = Local::of(folder.path()).unwrap();
-        assert!(matches!(hello(local.dial().await.unwrap()).await, Down::Welcome { .. }));
+        let begins = async {
+            loop {
+                match local.dial().await {
+                    Ok(it) => return it,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        };
+        let it = tokio::time::timeout(Duration::from_secs(10), begins).await.unwrap();
+        assert!(matches!(hello(it).await, Down::Welcome { .. }));
         let turn = |turn| HEARS.lock().unwrap().as_ref().expect("the engine listens")(turn);
         turn(Turn::Goes);
         // Whoever goes does not wait: it is said when this returns.

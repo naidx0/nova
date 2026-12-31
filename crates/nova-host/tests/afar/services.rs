@@ -10,7 +10,7 @@ use nova_model::servers::Works;
 async fn a_service_there_waits_for_a_line_that_only_broke() {
     let (it, mut near, mut far) = Two::new().await;
     let shop = Shop::new();
-    add(it.folders[1].path(), &shop.config("shop")).await.unwrap();
+    add(it.folders[1].path(), &shop.plain()).await.unwrap();
     let works = |s: &Seat| {
         s.heard.iter().any(|it| {
             matches!(it, Down::Rows { rows, .. }

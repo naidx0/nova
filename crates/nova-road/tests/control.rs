@@ -179,10 +179,9 @@ async fn the_window_distinguishes_a_refused_connection_from_no_answer() {
     assert_eq!(timeout(Duration::from_secs(2), later.recv()).await.unwrap(), Some(refused));
     let absent = tempfile::tempdir().unwrap();
     let (_up, mut none) = nova_link::connect(Control::of(absent.path()).unwrap().road(id), "absent");
-    assert_eq!(
-        timeout(Duration::from_secs(2), none.recv()).await.unwrap(),
-        Some(Down::Bye { words: nova_link::AWAY.into() })
-    );
+    // Without an engine here nobody can know that the other computer is away, so nobody says it. That this engine is gone the
+    // window says by itself.
+    assert!(timeout(Duration::from_secs(2), none.recv()).await.is_err());
     let again = host.invite().await.unwrap();
     assert_eq!(window.pair(again.link(), again.digits()).await.unwrap(), id);
     assert!(matches!(timeout(HANGS, news.recv()).await.unwrap(), Some(Down::Welcome { .. })));
