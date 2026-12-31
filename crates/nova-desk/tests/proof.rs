@@ -284,6 +284,25 @@ fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() 
     assert_eq!(t.proof(), None);
 }
 
+/// The words of an output count only when the command ran tests. One that reads an old log ran none, whatever stands in it.
+#[test]
+fn a_command_that_only_reads_what_tests_said_ran_none() {
+    for reads in ["cat old.log", "tail -n 20 target/tests.log", "grep -n failed old.log", "gh run view 7 --log"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, reads, CallState::Done, "1 failed", BAD).ends();
+        assert!(t.tests().is_none_or(|it| it.0 == Stand::Never), "{reads}: {:?}", t.tests());
+        // The run before it still says how the tests stand.
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "");
+        t.call(Tool::Run, reads, CallState::Done, "1 failed", BAD).ends();
+        assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"), "{reads}");
+    }
+    // Real tests are red behind a tail too.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test | tail -n 5", "2 failed", BAD).ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+}
+
 /// What stands in the one line stands in no other.
 #[test]
 fn how_it_ended_and_the_tests_are_said_once() {
