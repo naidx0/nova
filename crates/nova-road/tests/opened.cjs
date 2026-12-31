@@ -113,3 +113,16 @@ test("each who helps says where it ran, or one line says it for all", async t =>
         await shot(page, "ran-" + says.length)
     }
 })
+
+test("a message that waits for its plan has the still sign of a limit and no clock", async t => {
+    const until = "Plan opens at 14:29", page = await talks(t, [{id:"1", by:"you", text:"Look."}], {running:true, now:[Date.now() - 65_000, until, "limit"]})
+    const at = () => page.evaluate(() => [document.querySelector("#now").textContent,
+        ...[".pause", "canvas", "time"].map(it => document.querySelectorAll("#now > :not([inert]) " + it).length)])
+    assert.deepEqual(await at(), [until, 1, 0, 0])
+    // Once its plan is open it works, in the same line.
+    await page.evaluate(async () => {
+        const {talk} = await import("./talk.mjs")
+        talk({current:"a", reach:"Here", rows:[], owner:true, running:true, now:[Date.now() - 65_000, "Thinking", "think"]}, {}, () => {}, () => {}, false)
+    })
+    assert.deepEqual((await at()).slice(1), [0, 1, 1])
+})
