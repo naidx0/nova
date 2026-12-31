@@ -46,6 +46,7 @@ mod limits;
 #[cfg(unix)]
 mod logs;
 mod loops;
+mod meetings;
 mod memory;
 mod models;
 mod now;

@@ -441,6 +441,40 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
     (mail, s)
 }
 
+/// After two seconds without a movement the pointer meant nothing any more, and with that its line was forgotten. So when an answer
+/// got ready then, the first press was for a question that nobody had read.
+#[test]
+fn a_letter_that_becomes_a_question_under_a_pointer_that_rests_takes_no_press_at_once() {
+    use nova_model::{Down, Row};
+    for rests in [400.0, 2_600.0] {
+        let (_mail, mut s) = mailbox();
+        let it = s.window.nova.desk.came_in().iter().find(|it| it.quiet).map(|it| (*it).clone()).unwrap();
+        let row = line(&s, "Your invoice");
+        let (x, y) = s.middle(row);
+        s.over(row);
+        s.run(rests);
+        assert!(s.all(".mail-open").is_empty());
+        let ready = nova_model::Decision { draft: "Paid, thank you.".into(), quiet: false, rev: it.rev + 1, ..it };
+        let rows = vec![Row::Decision(ready)];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+        // As long as the pointer moves now and then it is still a letter there.
+        if rests < 2_000.0 {
+            s.run(300.0);
+            s.window.nova.act(|d| d.hold_needs(false));
+        }
+        s.until("a question", |s| {
+            s.all(".mail-row").iter().any(|it| s.window.ui.text_content(*it).contains("Paid, thank you."))
+        });
+        s.run(50.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.run(100.0);
+        assert!(s.all(".mail-open").is_empty(), "after {rests}: that press was for the letter: {}", s.says(".centre"));
+        s.run(400.0);
+        s.press_at(x, y, PointerButton::Primary);
+        s.until("now it is meant", |s| !s.all(".mail-open").is_empty());
+    }
+}
+
 /// "Should be able to just clear all."
 #[test]
 fn clear_all_takes_what_needs_no_answer_and_undo_brings_it_back() {
@@ -6010,4 +6044,33 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let asks = s.window.nova.desk.session_of(asks).unwrap().id;
     let done = s.window.nova.desk.done_lately();
     assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
+}
+
+/// A session that waits for its plan was counted among those at work, with a comb that turned and a clock beside it, while the end
+/// of the same page said that one agent goes on.
+#[test]
+fn one_that_waits_for_its_plan_is_in_progress_without_a_clock_and_counts_for_nobody_at_work() {
+    let mut s = Screen::new();
+    let waits = thread(&mut s, "limit 95", |s| s.says(".session .end").starts_with("Until "));
+    inbox(&mut s);
+    // Nobody is at work, and it can still be found and stopped.
+    assert_eq!(apart(&mut s), ["In progress", "Done"]);
+    s.sifts(&["In progress"]);
+    s.run(300.0);
+    let row = |s: &Screen| {
+        s.all(".row-of").into_iter().find(|it| s.window.ui.text_content(*it).contains("Limit 95")).unwrap()
+    };
+    let one = row(&s);
+    assert_eq!(s.window.ui.query_all_in(one, ".held .ico").unwrap().len(), 1, "the sign that it has in the list");
+    assert!(s.window.ui.query_all_in(one, ".glyph").unwrap().is_empty(), "nothing turns");
+    let says = s.window.ui.text_content(one);
+    assert!(says.contains("Until "), "until when: {says}");
+    let before = says;
+    s.run(5_000.0);
+    let one = row(&s);
+    assert_eq!(s.window.ui.text_content(one), before, "no second is counted");
+    s.over(one);
+    let stop = s.part(one, "[data-does=\"stop\"]");
+    s.press_with(stop, PointerButton::Primary);
+    s.until("it is taken back", |s| s.window.nova.desk.waits_for_plan(waits).is_none());
 }

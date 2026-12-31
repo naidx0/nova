@@ -249,6 +249,9 @@ pub struct Page {
     late: RefCell<Vec<(f64, table::Held)>>,
     /// The letter under the pointer. It stays one there when its answer gets ready, so that no button becomes another one.
     points: Option<Id>,
+    /// The letter on which the pointer lies for so long that it means nothing any more, and when such a one became a question.
+    lies: Option<Id>,
+    turned: f64,
     /// More places are there than the few that one sees at first, and the person wants all of them.
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
@@ -295,7 +298,7 @@ impl Page {
         } else if matches!(self.list, List::Inbox | List::Nova) {
             self.show(if self.begins_new { List::SetUp } else { List::General });
         }
-        self.hides(d);
+        self.hides(d, clock);
         let Self { through, begun, .. } = self;
         through.owns(d, |it| begun.get(&inbox::own_of(it)).is_some_and(|it| !it.trim().is_empty()));
         let answered = self.through.turn(d);
@@ -303,7 +306,7 @@ impl Page {
         let look = &d.came().look;
         self.plain = came::is_plain(look);
         self.later = look.which == Which::Later && came::is_plain(&Look { which: Which::Open, ..look.clone() });
-        self.hides(d);
+        self.hides(d, clock);
         self.through.needs_only = self.mail && self.only == Some(Only::Waits);
         let now = d.now();
         // Its row, with the way back, is in the settings. Who leaves them finds nothing of it in the Inbox.
@@ -407,7 +410,7 @@ impl Page {
     }
 
     /// Letters that stand as talks are not here as questions, too.
-    fn hides(&mut self, d: &Desk) {
+    fn hides(&mut self, d: &Desk, clock: f64) {
         if !self.mail {
             (self.through.hides, self.hidden) = Default::default();
             return;
@@ -418,6 +421,11 @@ impl Page {
             let until = until.filter_map(|id| d.decision(*id)?.later).filter(|at| *at > d.now()).min();
             self.through.hides = Rc::new(came::as_talks(d, self));
             self.hidden = Some((of, until.unwrap_or(Ms::MAX)));
+        }
+        // It has other buttons in other places now, under a pointer that nobody moves.
+        let card = self.lies.and_then(|id| d.came().of(id)?.card);
+        if card.is_some_and(|it| !self.through.hides.contains(&it) && came::open_card(d, self) != Some(it)) {
+            (self.lies, self.turned) = (None, clock);
         }
     }
 

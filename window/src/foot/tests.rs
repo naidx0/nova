@@ -1964,3 +1964,21 @@ fn the_card_and_the_sheet_are_blurred_from_their_first_picture_to_their_last() {
     let goes = films(&mut s, ".foot-sheet");
     assert!(goes.iter().any(|it| it.0 < 1.0) && goes.len() < 30, "it fades and is gone: {goes:?}");
 }
+
+/// One that waits for its plan had no Stop there any more, and the box beside it, the Inbox and the phone had theirs.
+#[test]
+fn a_session_that_waits_for_its_plan_is_stopped_from_the_activity_too() {
+    let mut s = Screen::new();
+    s.say("limit 95");
+    let thing = s.window.nova.here().unwrap();
+    s.until("it waits", |s| s.window.nova.desk.waits_for_plan(thing).is_some());
+    s.window.nova.act(|d| d.go(View::Usage));
+    s.until("the line of the foot", |s| !s.all("#says-memory").is_empty());
+    s.press("#says-memory");
+    s.until("the engine said it", |s| !s.all("#activity .foot-run").is_empty());
+    busy_with(&mut s, thing, nova_model::JobId::new());
+    s.press("#activity .foot-with [aria-label^=Stop]");
+    s.until("it does not wait any more", |s| s.window.nova.desk.waits_for_plan(thing).is_none());
+    busy_with(&mut s, thing, nova_model::JobId::new());
+    assert!(s.all("#activity .foot-with [aria-label^=Stop]").is_empty(), "there is nothing to stop");
+}

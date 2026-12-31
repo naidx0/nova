@@ -8,6 +8,10 @@ pub mod card_tests;
 pub mod chart;
 mod day;
 mod drawing;
+#[cfg(test)]
+mod over_look;
+#[cfg(test)]
+mod over_tests;
 pub mod parts;
 pub mod picks;
 pub mod pictures;
