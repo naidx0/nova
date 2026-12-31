@@ -11,7 +11,7 @@ use stencil_canvas::camera::Camera;
 use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::{Editor, Measure};
 use stencil_canvas::geom::{self, DRect};
-use stencil_canvas::model::{Change, Id, Kind, Look, Op, Shape, Snapshot, TextStyle};
+use stencil_canvas::model::{Change, Id, Kind, Look, Op, Shape, Snapshot, Text};
 use stencil_canvas::render::{self, Renderer};
 use stencil_canvas::text::{TextLayout, layout};
 use stencil_canvas::view::CanvasView;
@@ -307,7 +307,7 @@ pub struct Sight {
     /// How much light the upper one has, and since when and from where that changes.
     light: f32,
     turns: Option<(f64, f32)>,
-    words: HashMap<Id, (String, TextStyle, Look, TextLayout)>,
+    words: HashMap<Id, (Text, Look, TextLayout)>,
     /// The names of frames in this picture, and where they are in the pane, in px.
     names: Vec<(Frame, DRect)>,
     flies: Option<Flies>,
@@ -411,12 +411,12 @@ impl Sight {
             if wide.cmplt(NARROW).any() {
                 continue;
             }
-            let has = self.words.get(&id).is_some_and(|it| it.0 == text.text && it.1 == text.style && it.2 == look);
+            let has = self.words.get(&id).is_some_and(|it| it.0 == *text && it.1 == look);
             if !has {
-                let laid = layout(cx.fonts, &text.text, &text.style, look, None);
-                self.words.insert(id, (text.text.clone(), text.style, look, laid));
+                let laid = layout(cx.fonts, text.styled(), look, None);
+                self.words.insert(id, (text.clone(), look, laid));
             }
-            let laid = &self.words[&id].3;
+            let laid = &self.words[&id].2;
             let high = |least: f64| camera.zoom.max(least / f64::from(text.style.size));
             let far = high(AFAR).min(wide.x / laid.width.max(1.0)).max(high(NAME));
             let units = high(NAME) + (far - high(NAME)) * f64::from(self.light);

@@ -12,7 +12,7 @@ use std::{
 
 use parking_lot::Mutex;
 #[cfg(any(windows, test))]
-use stencil_color::Rgb8;
+use stencil_color::LcdInk;
 use stencil_color::{Rgba, Rgba8};
 use stencil_hash::HashSet;
 use stencil_math::Affine2;
@@ -700,11 +700,10 @@ pub trait GlyphSource {
 		}
 	}
 
-	/// The subpixel (`ClearType`) variant of grayscale glyph `key` for text in
-	/// `ink`: the key of a [`GlyphFormat::Lcd`] image the renderer draws
-	/// instead where each of a pixel's color stripes can blend on its own
-	/// (an opaque backing, on the display's pixel grid), keeping `key`
-	/// elsewhere. `None` (the default) draws `key` everywhere.
+	/// The subpixel (`ClearType`) variant of grayscale glyph `key` for the
+	/// LCD ink bucket: a [`GlyphFormat::Lcd`] image drawn where the pixel's
+	/// stripes can blend on their own (an opaque backing on the display's
+	/// pixel grid). `None` (the default) draws `key` everywhere.
 	#[cfg(any(windows, test))]
 	fn subpixel(&mut self, _key: GlyphKey, _ink: LcdInk) -> Option<GlyphKey> {
 		None
@@ -723,27 +722,6 @@ pub struct RunGlyphs<'a> {
 	/// subpixel variants are for (`GlyphSource::subpixel`).
 	#[cfg(windows)]
 	pub ink:    Option<LcdInk>,
-}
-
-/// The ink bucket for LCD text coverage, using the top three bits of each sRGB
-/// channel. Nova: in the kit from 94792a0ae on it stands in `stencil-color`.
-#[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LcdInk([u8; 3]);
-
-#[cfg(any(windows, test))]
-impl LcdInk {
-	/// The red, green and blue pre-blend table indices, each in `0..=7`.
-	pub const fn tables(self) -> [u8; 3] {
-		self.0
-	}
-}
-
-#[cfg(any(windows, test))]
-impl From<Rgb8> for LcdInk {
-	fn from(ink: Rgb8) -> Self {
-		Self(ink.0.map(|channel| channel >> 5))
-	}
 }
 
 /// A positioned glyph.

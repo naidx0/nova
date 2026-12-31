@@ -1,6 +1,6 @@
 # stencil-gfx
 
-`lib/gfx` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at b95936d41, without its examples
+`lib/gfx` of [StencilKit](https://github.com/stencil-hq/tern) (MIT, Stencil Labs, Inc.) at 17a8e817a (1.0.8), without its examples
 and its `tests` folder, but for the one file there that the unit tests need. `locales` and `build.rs` are as they are there.
 `Cargo.toml` names its dependencies itself, because it is no part of the kit's workspace here.
 
@@ -17,8 +17,7 @@ it can go to a newer kit, or to them.
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
-- The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on
-  (`subpixel` in `atlas.rs`). They went by the exact colour, and stayed. `Memory` says how many letters and names there are.
+- `Memory` says how many letters there are, and how many names lead to those of Windows (`counts` in `atlas.rs`).
 - The textures for letters grow with them on Direct3D 11 too, where they had their full size from the first letter on (`Sheet::new` in `atlas.rs`).
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with

@@ -17,7 +17,7 @@ use stencil_canvas::doc::Doc;
 use stencil_canvas::editor::{Batch, Editor, End, Inspect, Make, Measure, StyleEdit};
 use stencil_canvas::export;
 use stencil_canvas::geom::DRect;
-use stencil_canvas::model::{Color, Form, Head, Id, Look, Snapshot, Swatch, TextStyle};
+use stencil_canvas::model::{Color, Form, Head, Id, Look, Snapshot, Styled, Swatch};
 use stencil_canvas::view::CanvasView;
 use stencil_math::DVec2;
 use stencil_ui::Document;
@@ -597,8 +597,8 @@ pub fn called(all: &Doc, id: Id) -> Option<(String, String)> {
 pub(super) struct Letters<'a>(pub(super) &'a mut FontSystem);
 
 impl Measure for Letters<'_> {
-    fn measure(&mut self, text: &str, style: &TextStyle, look: Look, width: Option<f64>) -> DVec2 {
-        let it = stencil_canvas::text::layout(self.0, text, style, look, width);
+    fn measure(&mut self, text: Styled<'_>, look: Look, width: Option<f64>) -> DVec2 {
+        let it = stencil_canvas::text::layout(self.0, text, look, width);
         DVec2::new(it.width, it.height)
     }
 }

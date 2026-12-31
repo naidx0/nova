@@ -107,6 +107,20 @@ pub fn under(host: &Host, ground: Ground, at: (f32, f32)) -> Stood {
         .at(at, &screens)
 }
 
+/// Where a window that fills its screen goes back to.
+#[cfg(windows)]
+fn goes_back(host: &Host) -> Option<(Size, Vec2)> {
+    use stencil_platform::WindowAnchor::WindowsPixels;
+    let (size, WindowsPixels([x, y, ..]), true) = host.windowed_place()? else { return None };
+    let points = |n: i32| (f64::from(n) / host.scale()) as f32;
+    Some((size.as_size(), Vec2::new(points(x), points(y))))
+}
+
+#[cfg(not(windows))]
+fn goes_back(host: &Host) -> Option<(Size, Vec2)> {
+    host.restored_place()
+}
+
 /// Follows the window while it is open.
 #[derive(Default)]
 pub struct Stands {
@@ -151,7 +165,7 @@ impl Stands {
         if self.seen.replace((frame, inside, ground)) == Some((frame, inside, ground)) {
             return;
         }
-        let back = host.restored_place();
+        let back = goes_back(host);
         let (size, at) = back.unwrap_or((inside, frame.origin()));
         self.now = Some(Stood {
             x: at.x,
