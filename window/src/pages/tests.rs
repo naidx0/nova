@@ -5222,8 +5222,8 @@ fn what_lies_on_the_glass_is_read_over_a_white_picture_too() {
     assert!(quiet >= 4.5, "quiet words over white: {quiet}");
     for (ground, behind) in [("black", 0.0), ("rgb(90 90 90)", 90.0)] {
         let (is, _) = over(&mut s, ground);
-        // What opens is frosted on both systems (#729).
-        let frost = 0.62 * 48.0 + 0.38 * 0.3 * behind;
+        // What opens is frosted on both systems (#729), "a bit more transparent" than at first: `--frost-colour`.
+        let frost = 0.62 * 48.0 + 0.38 * 0.42 * behind;
         assert!((f32::from(is) - frost).abs() < 3.0, "{ground} comes through as {is}, not as {frost}");
     }
 }

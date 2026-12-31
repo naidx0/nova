@@ -568,6 +568,8 @@
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
 .dock { position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; padding: var(--fades) 16px 16px; pointer-events: none; }
+/* The talk fades at its foot, beside the box and behind it. */
+.dock::before { content: ""; position: absolute; inset: auto 0 0; height: 84px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px); }
 /* Stop behind the box. Allow 36px for the footer and 4px where pictures meet the round corners. */
 .talk:has(.talk-footer) .talk-scroll { clip-path: inset(0 0 40px); }
 /* A sign that stands there alone is on a small piece of glass, and the words beside it still belong to the talk. */
@@ -611,17 +613,35 @@
 /* In a narrow one the computer is its sign alone, with its name in the hint. */
 @container pane (max-width: 640px) { .word-computer .fades { display: none; } }
 .box-above { position: relative; }
-/* The row over the box has no ground of its own. The talk ends above it and begins again behind the box, whose glass shows its
-   colour. As at the top it is a strip in the tone of the page and no mask, which draws the whole talk into a picture first. It
-   is as wide as a row of the talk. */
-.box-above:has(> :is(.talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before {
-  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -24px; bottom: var(--goes-on, -30px); pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--page) 24px, var(--page) calc(100% - var(--softly, 22px)), transparent);
+/* What is said over the box has no slab behind it. Each group has a soft piece of glass around its words, down to the box: the
+   talk is blurred there, in the tone of the page, so over an empty page nothing is seen of it. */
+.talk-now { z-index: 0; }
+.talk-now > * { position: relative; }
+.talk-now:not(.only-signs)::before, .talk-now:not(.only-signs) > :not(.with-grows)::before {
+  content: ""; position: absolute; z-index: -1; inset: -12px -36px -16px; pointer-events: none;
+  background: var(--around-fill); backdrop-filter: var(--around-filter);
+  mask-image: linear-gradient(to right, transparent, rgb(0 0 0 / 40%) 14px, #000 36px, #000 calc(100% - 36px), rgb(0 0 0 / 40%) calc(100% - 14px), transparent), linear-gradient(to bottom, transparent, rgb(0 0 0 / 40%) 7px, #000 17px, #000 calc(100% - 8px), transparent);
+  mask-composite: intersect;
+}
+/* In a narrow pane they stand so close that only scraps of words were left between them: there it is one for all. */
+.talk-now:not(.only-signs)::before { display: none; inset: -12px -52px -16px; }
+@container pane (max-width: 560px) { .talk-now:not(.only-signs)::before { display: block; } .talk-now:not(.only-signs) > :not(.with-grows)::before { display: none; } }
+.over-view.open + .talk-now.talk-now::before, .over-view.open + .talk-now > ::before, .talk-on-glass .talk-now.talk-now::before, .talk-on-glass .talk-now > ::before { display: none; }
+/* With a row there the talk fades over the box as it does at its foot, and is gone where the box begins: half a line stood
+   between the two. Behind the box it goes on, whose glass shows its colour. A strip and no mask, which draws the whole talk into
+   a picture first. */
+.box-above:has(> .talk-now:not(.only-signs)):not(:has(> .over-view.open))::before {
+  content: ""; position: absolute; z-index: -1; left: -16px; right: var(--to-bar, -16px); top: -12px; bottom: var(--goes-on, -30px); pointer-events: none;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--page) 36%, transparent) 18px, color-mix(in srgb, var(--page) 80%, transparent) 34px, var(--page) 48px, var(--page) calc(100% - var(--softly, 22px)), transparent);
 }
 /* A solid box shows nothing of it. */
 @media (prefers-reduced-transparency: reduce) { .box-above { --goes-on: 0px; --softly: 0px; } }
 /* In a narrow pane the bar one scrolls with is within that. */
 @container pane (max-width: 740px) { .box-above { --to-bar: -4px; } }
+/* Of a helper the line of what it does stands in the place of the box, and its talk ends above that. */
+.box-above:has(> .looks-now):not(:has(> .over-view.open))::before {
+  content: ""; position: absolute; z-index: -1; inset: -24px -16px 0; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--page) 24px);
+}
 /* One shape with the box: it stands on its straight edge, within its round corners, so that no two corners follow each other. */
 .over-box > .question-place:not(:empty), .box-above > .over-view { position: relative; margin: 0 22px; border-radius: 18px 18px 0 0; box-shadow: none; }
 /* It is narrower than the words behind it: they end before its sides, or single letters stood there. */
@@ -630,7 +650,7 @@
   background: linear-gradient(to right, var(--page) 22px, transparent 22px, transparent calc(100% - 22px), var(--page) calc(100% - 22px));
   mask-image: linear-gradient(to bottom, transparent, #000 6px);
 }
-.talk-on-glass :is(.over-view, .box-above)::before { display: none; }
+.talk-on-glass :is(.over-view, .box-above, .dock)::before { display: none; }
 /* What is open over the line comes out of the box as a question does. Its glass goes on behind the line (28 and 8), which is
    its last one and stands still. It grows upwards, so what is in it hangs at its lower edge. */
 .box-above > .over-view { margin-bottom: -36px; padding-bottom: 36px; opacity: 0; pointer-events: none; transition: opacity var(--unrolls) var(--lands); }
@@ -895,7 +915,7 @@
 /* The faintest ink in the box must hold over a white picture. */
 /* No outline or shadow. */
 .box { position: relative; border-radius: var(--r-box); box-shadow: none; --words2: var(--on-glass); --words3: var(--writes-quiet); }
-.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 68%, transparent); --pop-filter: var(--writes-filter); }
+.box.glass { --pop-fill: color-mix(in srgb, var(--writes) 78%, transparent); --pop-filter: var(--writes-filter); }
 @media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
 .question-place:not(.glass) { background: var(--page); }
 .talk-now { --calm: var(--on-glass); --words2: var(--on-glass); }
