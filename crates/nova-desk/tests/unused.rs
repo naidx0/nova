@@ -4,7 +4,11 @@
 use nova_desk::*;
 use nova_model::*;
 
-use crate::{sees::World, uses::later, world::road};
+use crate::{
+    sees::World,
+    uses::{ago, later},
+    world::road,
+};
 
 const SECOND: Ms = 1_000;
 const MINUTE: Ms = 60 * SECOND;
@@ -599,7 +603,7 @@ fn the_tab_of_a_session_that_nobody_used_closes_and_the_session_does_not_settle(
 #[test]
 fn the_tab_of_a_session_stays_that_works_asks_waits_or_is_not_read() {
     type Does = fn(&mut World, ThingId);
-    let keeps: [(&str, Does); 10] = [
+    let keeps: [(&str, Does); 11] = [
         ("a server runs for it", |w, it| {
             let (id, folder) = (JobId::new(), String::new());
             let (kind, words, state) = (JobKind::Server, "npm run dev".into(), JobState::Runs);
@@ -631,6 +635,10 @@ fn the_tab_of_a_session_stays_that_works_asks_waits_or_is_not_read() {
                 (new.from, new.mark) = (Some(it), Mark::Working { work: Work::Think });
             });
         }),
+        ("one that helps asks", |w, it| {
+            let helper = w.thread(0, "Helper");
+            w.all[0].change(helper, |new| (new.from, new.mark) = (Some(it), Mark::Asks));
+        }),
         ("words were not sent", |w, it| w.app.desk.typed(it, "And the prices?")),
         ("a terminal stands beside it", |w, it| {
             w.app.desk.go(View::Thing(it));
@@ -661,6 +669,112 @@ fn what_came_into_a_session_counts_as_used() {
     here(&mut w, 12);
     later(&mut w, 10 * SECOND);
     assert_eq!(open(&w, &[till, shop]), [true, false]);
+}
+
+/// Whoever brings a session back wants it. Its tab would else go again after three seconds, and the session with it.
+#[test]
+fn a_session_that_is_brought_back_counts_as_used_however_that_was_done() {
+    type Does = fn(&mut World, ThingId);
+    let ways: [(&str, Does); 4] = [
+        ("the line", |w, _| w.app.desk.bring_back_tidied()),
+        ("all of today", |w, _| w.app.desk.bring_back_today()),
+        ("its row", |w, it| w.app.desk.settle(it, false)),
+        ("another window", |w, it| {
+            w.all[0]
+                .change(it, |it| (it.settled, it.settled_at, it.tidied, it.by_itself) = (false, None, false, false));
+        }),
+    ];
+    for (way, does) in ways {
+        let (mut w, [till, _, stock]) = three();
+        w.app.desk.go(View::Thing(stock));
+        w.rest();
+        later(&mut w, 13 * 60 * MINUTE);
+        goes(&mut w, till);
+        here(&mut w, 12);
+        later(&mut w, 10 * SECOND);
+        assert!(!w.app.desk.has_tab(View::Thing(till)), "{way}");
+        let since = w.app.ups.len();
+        does(&mut w, till);
+        w.rest();
+        assert_eq!(ago(&w, since, till), Some(0), "{way}: its computer hears it at once");
+        here(&mut w, 5);
+        later(&mut w, 10 * SECOND);
+        assert!(w.app.desk.has_tab(View::Thing(till)), "{way}");
+    }
+}
+
+/// What the person closed comes first, and what Nova closed after it.
+#[test]
+fn the_key_opens_what_the_person_closed_last_and_not_what_went_by_itself() {
+    let (mut w, all, stock) = bar(&["news", "maps", "mail"]);
+    let tab = |w: &World, it| w.app.desk.tabs().iter().find(|tab| tab.main == View::Thing(it)).unwrap().id;
+    let hand = tab(&w, all[1]);
+    w.app.desk.close_tab(hand);
+    w.app.desk.go(View::Thing(stock));
+    w.rest();
+    night(&mut w);
+    assert_eq!(open(&w, &all), [false; 3]);
+    w.app.desk.run(Command::Reopen);
+    w.rest();
+    assert_eq!(open(&w, &all), [false, true, false]);
+    // Also once the person has heard of them.
+    w.app.desk.heard_of_tidied();
+    w.app.desk.close_tab(hand);
+    w.rest();
+    // The two sessions that were closed by hand before stand between.
+    let own = [false, true, false];
+    for stands in [own, own, own, [false, true, true], [true; 3]] {
+        w.app.desk.run(Command::Reopen);
+        w.rest();
+        assert_eq!(open(&w, &all), stands);
+    }
+}
+
+/// Fifty that the person closed are kept, however many went by themselves, and all of these come back.
+#[test]
+fn many_that_went_by_themselves_push_out_nothing_and_all_come_back() {
+    let names: Vec<_> = (0..71).map(|n| format!("page{n}")).collect();
+    let (mut w, all, stock) = bar(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    let hand = w.app.desk.tabs().iter().find(|tab| tab.main == View::Thing(all[0])).unwrap().id;
+    w.app.desk.close_tab(hand);
+    w.app.desk.go(View::Thing(stock));
+    w.rest();
+    night(&mut w);
+    assert_eq!(line(&w).unwrap(), "Closed 70 tabs");
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert!(w.app.desk.closed_tabs().iter().any(|it| it.main == View::Thing(all[0])));
+    w.app.desk.bring_back_tidied();
+    w.rest();
+    assert_eq!(open(&w, &all).iter().filter(|it| **it).count(), 70);
+    w.app.desk.run(Command::Reopen);
+    w.rest();
+    assert_eq!(open(&w, &all[..1]), [true]);
+}
+
+/// The engine from before the update runs on beside the new window while agents work, and knows no such choice.
+#[test]
+fn never_holds_beside_an_engine_that_does_not_know_it_and_reaches_the_next_one() {
+    let (mut w, all, _) = bar(&["news"]);
+    w.all[0].old = true;
+    w.app.desk.never_tidy();
+    w.rest();
+    assert_eq!((w.app.desk.closes_tabs_after(), w.app.desk.settles_after()), (0, 0));
+    for row in ["tidy-tabs", "tidy-sessions"] {
+        let it = w.app.desk.setting(row).unwrap();
+        assert_eq!((&*it.now, &*it.about), ("0", "PC 0 needs a newer Nova for it"), "{row}");
+    }
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    here(&mut w, 1);
+    night(&mut w);
+    assert_eq!((open(&w, &all), w.app.desk.closes_tabs_after()), (vec![true], 0));
+    w.away(0);
+    w.all[0].old = false;
+    w.rest();
+    let kept = w.app.desk.nova().and_then(|it| w.app.desk.thing(it)?.tidy).unwrap();
+    assert_eq!((kept.hours, kept.tabs()), (0, 0));
+    assert_eq!(w.app.desk.setting("tidy-tabs").unwrap().about, "");
 }
 
 /// Name, whether it went by itself, and how long ago.

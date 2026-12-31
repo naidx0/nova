@@ -13,7 +13,7 @@ fn told(w: &World, since: usize) -> Vec<Uses> {
     w.app.ups[since..].iter().filter_map(|up| if let Up::Uses(it) = up { Some(it.clone()) } else { None }).collect()
 }
 
-fn ago(w: &World, since: usize, thing: ThingId) -> Option<Ms> {
+pub fn ago(w: &World, since: usize, thing: ThingId) -> Option<Ms> {
     let all = told(w, since);
     all.iter().rev().flat_map(|it| &it.things).find(|it| it.0 == thing).map(|it| it.1)
 }

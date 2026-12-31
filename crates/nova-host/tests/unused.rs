@@ -73,7 +73,6 @@ async fn in_the_morning_what_was_used_stands_there_and_the_rest_goes_once_somebo
     assert!(!w.thing(used).settled && !w.thing(seen).settled);
     // One press brings it back, and then it is new again.
     w.ok(Act::Settle { id: old, settled: false, at: None }).await;
-    uses(&w, vec![(old, 0)]);
     there(&mut w, used, 5).await;
     assert!(!w.thing(old).settled);
 }
