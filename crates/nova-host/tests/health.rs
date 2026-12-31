@@ -783,6 +783,130 @@ async fn what_a_talk_of_the_account_before_says_of_its_plan_is_not_said_of_the_o
     w.until("more of the same", |w| percent(w) == Some(18)).await;
 }
 
+/// What a program that goes on with a talk says of the plan before anything else, as Claude Code does. It is known a moment later
+/// whose that is, so it waits for that. Until 31 December the plan was asked once more for each such start, with a program of its
+/// own.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_says_before_it_is_known_whose_it_is_counts_once_that_is_known() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let waits = a.who_waits.lock().await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.tell(nova_agents::Event::Used(week(33).unwrap().spans, String::new())).await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    assert_eq!(percent(&w), None, "nobody knows yet whose it is");
+    drop(waits);
+    w.until("what it said, and whose it is", |w| percent(w) == Some(33) && w.used[0].of == Some(71)).await;
+    assert_eq!(a.plan_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "and nobody had to ask for that");
+}
+
+/// Found by a reader, 31 December. Codex says nothing that tells one team from another, so nobody can name whose such a session
+/// is. It still ran when somebody else had signed in and was found, and its next word about the plan stood there as that of the
+/// one who is in now.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_that_nobody_can_name_says_is_not_said_of_somebody_who_was_found_since() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let team = w.thread_with(pick_of("a")).await;
+    w.say(team, "go").await;
+    let mut of_team = programs.next().await;
+    of_team.answer("Done").await;
+    of_team.tell(nova_agents::Event::Used(week(91).unwrap().spans, String::new())).await;
+    w.until("what the team used", |w| percent(w) == Some(91)).await;
+    // Somebody with a name signs in, and begins to talk.
+    let own = Some(Who { mail: 72, mark: Some(72), ..Who::default() });
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, week(17));
+    let new = w.thread_with(pick_of("a")).await;
+    w.say(new, "go").await;
+    programs.next().await.answer("Done").await;
+    w.until("that of who is in now", |w| percent(w) == Some(17)).await;
+    w.say(team, "go on").await;
+    let key = of_team.begin().await;
+    of_team.tell(nova_agents::Event::Used(week(92).unwrap().spans, String::new())).await;
+    of_team.words(&key, "Done").await;
+    of_team.end(key, Why::Done).await;
+    w.ended(team, 2).await;
+    assert_eq!((percent(&w), w.used[0].of), (Some(17), Some(72)));
+}
+
+/// The other way round: the person went over to a team, and a session with their own account still runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_with_a_name_says_is_not_said_of_a_team_that_has_none() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    // They look at the plans, or begin another talk, and by that Nova finds out.
+    for looks in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+        *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let old = w.thread_with(pick_of("a")).await;
+        w.say(old, "go").await;
+        let mut before = programs.next().await;
+        before.answer("Done").await;
+        w.ended(old, 1).await;
+        says_whose_it_is(&mut w, &before, 71).await;
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, week(92));
+        if looks {
+            looks_at_plans(&mut w, Some(92)).await;
+        } else {
+            let team = w.thread_with(pick_of("a")).await;
+            w.say(team, "go").await;
+            let mut now = programs.next().await;
+            now.answer("Done").await;
+            w.ended(team, 1).await;
+            for new in (91..=92).cycle() {
+                now.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
+                w.until("what the team used", |w| percent(w) == Some(new)).await;
+                if new == 92 && w.used[0].of.is_none() {
+                    break;
+                }
+            }
+        }
+        w.say(old, "go on").await;
+        let key = before.begin().await;
+        before.tell(nova_agents::Event::Used(week(18).unwrap().spans, String::new())).await;
+        before.words(&key, "Done").await;
+        before.end(key, Why::Done).await;
+        w.ended(old, 2).await;
+        assert_eq!((percent(&w), w.used[0].of), (Some(92), None), "looks: {looks}");
+    }
+}
+
+/// Grok Build and Antigravity say it when a talk begins. What was used stood at the foot until somebody looked at that agent by
+/// hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_that_says_nobody_is_in_leaves_no_numbers_behind() {
+    use crate::desk::{Window, puppet::*};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.plan.lock().unwrap() = week(92);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    assert_eq!(percent(&w), Some(92));
+    program.tell(nova_agents::Event::Who { signed_in: false, models: vec![] }).await;
+    w.until("they are gone", |w| w.used.is_empty()).await;
+}
+
 /// OMP prints them beside its limits. The answer that nobody can read is that of a program that was ended in the middle, and
 /// in the last one it stands in what it complains of.
 #[cfg(unix)]

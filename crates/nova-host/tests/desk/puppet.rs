@@ -113,6 +113,8 @@ pub struct Puppet {
     pub plan_asked: AtomicU64,
     pub plan_waits: tokio::sync::Mutex<()>,
     pub who: Mutex<Option<health::Who>>,
+    /// While the test holds this, who that is comes no further.
+    pub who_waits: tokio::sync::Mutex<()>,
     /// Nobody is signed in to it, as its program says when it is looked at.
     pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
@@ -144,7 +146,7 @@ impl Puppet {
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
         let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, plan_asked, plan_waits, who, out) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, who_waits, out) = Default::default();
         let new = Self {
             name,
             broken,
@@ -160,6 +162,7 @@ impl Puppet {
             plan_asked,
             plan_waits,
             who,
+            who_waits,
             out,
             started,
         };
@@ -241,7 +244,10 @@ impl Agent for Puppet {
     }
 
     fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async { *self.who.lock().unwrap() })
+        Box::pin(async {
+            drop(self.who_waits.lock().await);
+            *self.who.lock().unwrap()
+        })
     }
 
     fn plan_after(&self) -> bool {
