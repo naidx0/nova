@@ -1879,17 +1879,19 @@ impl Chat {
         };
         // One that waits has something behind it, so it is not the next.
         let wait = items().skip_while(|i| !waits(i)).any(|i| !waits(i));
-        let mut starting = None;
+        let mut starting = HashSet::new();
         let (mut late, mut sure, mut stays, mut needs) = (vec![], from, true, 0);
         for i in items() {
-            // A queued message keeps its old place, before the previous turn's end.
-            // Only work or an end of its own run closes that gap, not another message.
-            if let Body::Said(it) = &i.body {
-                if i.run.is_some() && i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
-                    starting = i.run;
+            // A resend or a reordered message can start before an older turn in the
+            // transcript. Only work or an end of its own run closes that gap.
+            if let Some(run) = i.run {
+                if let Body::Said(it) = &i.body {
+                    if i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
+                        starting.insert(run);
+                    }
+                } else {
+                    starting.remove(&run);
                 }
-            } else if i.run == starting {
-                starting = None;
             }
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
@@ -1914,11 +1916,11 @@ impl Chat {
                 stays &= !waits(i) && (i.run.is_none() || begins.is_some() || i.stands.is_some());
                 needs = needs.max(begins.unwrap_or(0)).max(i.stands.unwrap_or(0));
             }
-            if is_end(i) && starting.is_none() && stays && needs <= i.n {
+            if is_end(i) && starting.is_empty() && stays && needs <= i.n {
                 sure = i.n + 1;
             }
         }
-        (late, sure, starting.is_some())
+        (late, sure, !starting.is_empty())
     }
 
     fn is_late(&self, n: u64) -> bool {
@@ -3172,6 +3174,39 @@ mod tests {
         chat.take(vec![item(6, 1, Some(2), Body::Ended(Ended::default()))]);
         chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
         assert!(chat.listed().is_empty());
+    }
+
+    #[test]
+    fn a_follow_up_waits_after_an_older_message_is_resent_or_reordered() {
+        for resend in [true, false] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            let mut rows = if resend {
+                vec![item(1, 1, Some(1), said(Sent::NotSent)), item(2, 1, Some(1), Body::Ended(Ended::default()))]
+            } else {
+                vec![item(1, 1, Some(1), said(Sent::Taken)), item(2, 1, None, said(Sent::Waiting))]
+            };
+            let first = if resend { 1 } else { 2 };
+            rows.push(item(3, 1, Some(2), said(Sent::Taken)));
+            if resend {
+                rows.push(item(4, 1, Some(2), Body::Words { text: "One".into(), done: true }));
+            } else {
+                rows.push(item(4, 1, Some(1), Body::Ended(Ended::default())));
+            }
+            rows.push(item(5, 1, Some(2), Body::Words { text: "Done".into(), done: true }));
+            rows.push(item(6, 1, Some(2), Body::Ended(Ended::default())));
+            chat.take(rows);
+            chat.take(vec![item(first, 2, Some(3), said(Sent::Starting))]);
+            let next = item(7, 1, None, said(Sent::Waiting));
+            chat.take(vec![next.clone()]);
+            assert_eq!(chat.listed(), &[next.id], "resent: {resend}");
+            assert_eq!(chat.goes, None);
+            chat.take(vec![
+                item(first, 3, Some(3), said(Sent::Unsure)),
+                item(8, 1, Some(3), Body::Ended(Ended::default())),
+            ]);
+            chat.take(vec![item(7, 2, Some(4), said(Sent::Starting))]);
+            assert!(chat.listed().is_empty());
+        }
     }
 
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.
