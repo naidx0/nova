@@ -1,4 +1,110 @@
-//! What this window takes in memory, by owner.
+//! What this window takes in memory, by owner, for whoever wonders why it is so much: the person, who can send the file, and
+//! `window/tests/starts.py`. Kinds, how many and how large. Never a word of a person, a name or a path.
+
+use std::fmt::Write;
+
+use nova_desk::{Strip, Weight};
+use nova_model::{Kind, Profile};
+use stencil_ui::{Document, Node, NodeId, NodeKind};
+
+use crate::nova::Nova;
+use crate::{changes, files, pages, shown, talk};
+
+const FILE: &str = "memory.txt";
+const MB: f64 = 1e6;
+
+/// What of the heap is in use, and what was given back and stays with the program all the same. In bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Heap {
+    used: usize,
+    free: usize,
+}
+
+#[cfg(target_os = "macos")]
+fn heap() -> Option<Heap> {
+    // SAFETY: it only counts.
+    let all = unsafe { libc::mstats() };
+    Some(Heap { used: all.bytes_used, free: all.bytes_free })
+}
+
+/// Of the first thread, which is the one that draws. The others have heaps of their own there.
+#[cfg(target_os = "linux")]
+fn heap() -> Option<Heap> {
+    // SAFETY: it only counts.
+    let all = unsafe { libc::mallinfo2() };
+    Some(Heap { used: all.uordblks + all.hblkhd, free: all.fordblks })
+}
+
+#[cfg(windows)]
+fn heap() -> Option<Heap> {
+    use windows::Win32::System::Memory::{GetProcessHeap, HEAP_SUMMARY, HeapSummary};
+    let mut all = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..HEAP_SUMMARY::default() };
+    // SAFETY: the heap of this program lives as long as it does, and the summary is as large as it says.
+    unsafe { HeapSummary(GetProcessHeap().ok()?, Default::default(), &raw mut all) }.ok().ok()?;
+    Some(Heap { used: all.cbAllocated, free: all.cbCommitted.saturating_sub(all.cbAllocated) })
+}
+
+/// All that stands in the window now, seen or not, without what the kit works out for it.
+fn pieces(doc: &Document) -> Weight {
+    let one = |it: &Node| {
+        let words = if let NodeKind::Text(words) = &it.kind { words.capacity() } else { 0 };
+        size_of::<Node>() + it.children.capacity() * size_of::<NodeId>() + words
+    };
+    Weight { what: "pieces of the window", many: doc.nodes.len(), bytes: doc.nodes.iter().map(|(_, it)| one(it)).sum() }
+}
+
+/// Every owner that is known, the largest first.
+fn owners(doc: &Document, nova: &Nova) -> Vec<Weight> {
+    let mut all = nova.desk.weighs();
+    all.extend(files::weighs(nova));
+    all.extend([
+        pieces(doc),
+        shown::pictures::weighs(nova),
+        talk::sees::weighs(nova),
+        pages::tiny::weighs(nova),
+        changes::weighs(nova),
+    ]);
+    all.retain(|it| it.many > 0);
+    all.sort_by_key(|it| std::cmp::Reverse(it.bytes));
+    all
+}
+
+/// A line for each, and what none of them names.
+fn says(all: &[Weight], heap: Option<Heap>) -> String {
+    let mut to = String::new();
+    let mut line = |bytes: usize, what: &str| _ = writeln!(to, "{:9.2} MB  {what}", bytes as f64 / MB);
+    if let Some(it) = heap {
+        line(it.used, "in use, of that:");
+    }
+    let known: usize = all.iter().map(|it| it.bytes).sum();
+    all.iter().for_each(|it| line(it.bytes, &format!("{} ({})", it.what, it.many)));
+    if let Some(it) = heap {
+        line(it.used.saturating_sub(known), "what is not named here");
+        line(it.free, "given back, and still with Nova");
+    }
+    to
+}
+
+/// Writes it into Nova's own folder and shows that file.
+pub fn show(nova: &mut Nova) {
+    nova.shut();
+    let post = nova.post();
+    nova.later(move |doc, nova| {
+        let to = nova.data.join(FILE);
+        let head = format!("Nova {}, {}\n\n", env!("CARGO_PKG_VERSION"), nova_setup::runs_on());
+        let wrote = std::fs::write(&to, head + &says(&owners(doc, nova), heap()));
+        post.send(move |n: &mut Nova| {
+            if let Err(why) = wrote {
+                return n.tell(format!("Nova cannot write into its folder: {why}"));
+            }
+            let Some((url, name)) = nova_model::files::there(&to) else { return };
+            n.act(|d| {
+                let new = d.new_tab(Strip::Browser);
+                d.start(new, Kind::Page { url, profile: Profile::Mine }, &name);
+            });
+        });
+    });
+}
 
 #[cfg(test)]
 mod tests {

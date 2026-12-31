@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nova_desk::{Over, Show, View, words as says};
+use nova_desk::{Over, Show, View, Weight, words as says};
 use nova_model::files::{self, FileKind};
 use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
@@ -242,6 +242,18 @@ pub fn comes(nova: &mut Nova) {
             came(nova, thing, &path, FileKind::Markdown, it);
         }
     }
+}
+
+/// What is kept of files: those that are open, small pictures, and what came from other computers.
+pub fn weighs(nova: &Nova) -> [Weight; 3] {
+    let files = nova.see::<Files>();
+    let open = || files.open.values().chain(files.left.values()).filter_map(|it| it.got.as_ref());
+    let ((small, bytes), (far, theirs)) = (files.small.weighs(), files.far.weighs());
+    [
+        Weight { what: "open files and pictures", many: open().count(), bytes: open().map(Got::bytes).sum() },
+        Weight { what: "small pictures on cards", many: small, bytes },
+        Weight { what: "files of other computers", many: far, bytes: theirs },
+    ]
 }
 
 /// Of a closed file only stays how one left it. Of the pictures in tabs that nobody sees those stay whole that were seen last,

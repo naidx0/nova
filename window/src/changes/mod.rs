@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use nova_desk::{LineNote, View};
+use nova_desk::{LineNote, View, Weight, written};
 use nova_model::changes::{
     AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Is, Kept, Line, Look, Part, Span, What,
 };
@@ -296,6 +296,16 @@ fn row_of(pane: &Pane, id: &str) -> Option<usize> {
     }
     let at = pane.files().iter().position(|f| f.id == id)?;
     pane.rows.heads.get(at).copied()
+}
+
+/// The lines of changes that somebody looked at, and the lists of files they belong to.
+pub fn weighs(nova: &Nova) -> Weight {
+    let panes = || nova.see::<Changes>().panes.values();
+    let lines = || panes().flat_map(|it| it.lines.values().flatten().flatten());
+    let looks = panes().filter_map(|it| it.look.as_deref()).map(written).sum::<usize>();
+    let rows: usize = panes().map(|it| it.rows.all.capacity() * size_of::<rows::Row>()).sum();
+    let bytes = looks + rows + lines().map(|it| size_of::<Line>() + it.text.capacity()).sum::<usize>();
+    Weight { what: "lines of changes", many: lines().count(), bytes }
 }
 
 pub fn page_id(thing: ThingId) -> String {

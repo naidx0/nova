@@ -62,7 +62,7 @@ pub mod slack;
 #[cfg(test)]
 mod slack_tests;
 mod small;
-mod tiny;
+pub mod tiny;
 mod took;
 mod typed;
 mod view;

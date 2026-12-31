@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use nova_desk::{Is, Line, RowId, Shot, View};
+use nova_desk::{Is, Line, RowId, Shot, View, Weight};
 use nova_model::{ItemId, Kind, Mark, ThingId, What};
 use stencil_image::Limits;
 use stencil_kit::drag::{Arm, Axis};
@@ -616,6 +616,11 @@ pub fn came_small(nova: &Nova, (path, asked): (String, usize), bytes: Vec<u8>) {
         let all: Vec<_> = [asked].into_iter().chain(rests).map(|at| (at, in_place(it.clone(), at, fine))).collect();
         post.send(move |n| all.into_iter().for_each(|(at, seen)| was_read(n, (path.clone(), at), Some(seen))));
     });
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Read>().0.weighs();
+    Weight { what: "pictures that agents looked at", many, bytes }
 }
 
 pub fn was_read(nova: &mut Nova, path: (String, usize), seen: Option<Seen>) {

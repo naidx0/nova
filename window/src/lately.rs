@@ -79,6 +79,11 @@ impl<K: Clone + Eq + Hash, V, const MANY: usize, const BYTES: usize> Lately<K, V
         gone
     }
 
+    /// How many there are, and how large they are together.
+    pub fn weighs(&self) -> (usize, usize) {
+        (self.all.len(), self.all.values().map(|one| one.weighs).sum())
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.all.len()
