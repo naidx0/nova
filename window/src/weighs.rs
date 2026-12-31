@@ -177,6 +177,21 @@ mod tests {
         drop(last);
     }
 
+    /// On Windows more than half of a day's growth lay beside the heap, and the count did not even say that it was there.
+    #[cfg(windows)]
+    #[test]
+    fn what_lies_beside_the_heap_is_counted() {
+        use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        let of = |what: &str| super::beside().iter().find(|it| it.what == what).map_or(0, |it| it.bytes);
+        let before = of("memory that is in no heap");
+        assert!(of("what threads work on") > 0, "this one has its own");
+        // SAFETY: a new piece, that nobody else knows.
+        let new = unsafe { VirtualAlloc(None, 40_000_000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+        assert!(!new.is_null());
+        let after = of("memory that is in no heap");
+        assert!(after > before + 30_000_000, "{before}, then {after}");
+    }
+
     /// Somebody whose Nova takes a lot finds this, and sends the file that opens.
     #[test]
     fn what_takes_the_memory_is_in_a_file_that_opens_and_names_nobody() {
