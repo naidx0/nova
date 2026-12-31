@@ -1,0 +1,21 @@
+# For one proof, and gone again after it: a planted fault of each kind.
+name: plants
+on: { push: { branches: ["naid/check-before-push"], paths: ["tools/cloud/plants.py"] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { CARGO_TERM_COLOR: never, GIT_LFS_SKIP_SMUDGE: "1" }
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-color-emoji
+          curl -LsSf --retry 5 --retry-all-errors https://get.nexte.st/0.9/linux | tar zxf - -C ~/.cargo/bin
+          chmod o+x "$HOME"
+          echo "##### the test of the check, on Linux"; python3 tools/cloud/test_before_push.py; sudo python3 tools/cloud/test_before_push.py
+          cp tools/cloud/plants.py "$RUNNER_TEMP/plants.py"
+          python3 "$RUNNER_TEMP/plants.py"
