@@ -146,8 +146,7 @@ impl Client {
     ) -> Result<Self, Fault> {
         let both = matches!(ready.reach, Reach::Program { .. }) && alone != Some(true);
         match Self::begin(ready, renew.clone(), on_loading.clone(), both).await {
-            // Some old ones end when their first word is another than hello. That one gets the hello alone. The other way
-            // round does not work: those that speak both go by their first word, and would all be old.
+            // Some old ones end when their first word is another than hello. That one gets the hello alone.
             Err(Fault::Lost(_)) if both && alone.is_none() => Self::begin(ready, renew, on_loading, false).await,
             came => came,
         }
@@ -236,7 +235,9 @@ impl Client {
     async fn hello(&mut self, silent: Duration, both: bool) -> Result<Vec<Value>, Fault> {
         let old = self.ask_with(HELLO, hello(), silent);
         let said = if both {
-            // The first yes counts. So nobody waits for one that says nothing to what it does not know.
+            // `server/discover` goes out first, and that is not to be turned round: those that speak both go by the first word
+            // they hear, and after a hello all of them are old. The first yes counts, so nobody waits for one that says
+            // nothing to what it does not know.
             let new = self.ask_with(DISCOVER, json!({}), silent);
             let knows = |came: Answer| {
                 let all = came.ok()?;
