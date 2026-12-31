@@ -37,13 +37,18 @@ pub(super) const DONE: &str = "brought-over";
 #[derive(Default)]
 pub(super) struct Brings {
     /// So many are read now.
-    comes: usize,
+    pub comes: usize,
     /// It lies there that agents may look up where the person was.
     shown: bool,
     done: bool,
     /// Whose browsers these are, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
+    /// Where they put what one downloads, and what Nova asked them for.
+    #[cfg(test)]
+    pub downloads: Option<PathBuf>,
+    #[cfg(test)]
+    pub opened: Vec<(&'static str, &'static str)>,
 }
 
 /// The engine looks whether this is there: see `visits.rs` of `nova-host`.

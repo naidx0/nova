@@ -448,6 +448,10 @@ fn setting_up_this_computer() {
             std::fs::create_dir_all(home.join(it).join("Default")).unwrap();
             std::fs::write(home.join(it).join("Default/Bookmarks"), "{}").unwrap();
         }
+        std::fs::create_dir_all(home.join("programs")).unwrap();
+        for it in ["Chrome", "Edge"] {
+            std::fs::write(home.join("programs").join(it), "").unwrap();
+        }
         super::web(&mut s.window.nova).brings.home = Some(home);
         s.window.nova.act(|d| _ = d.new_tab(Strip::Agent));
         s

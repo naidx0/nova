@@ -57,6 +57,10 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
+#[cfg(test)]
+mod set_up;
+#[cfg(test)]
+mod set_up_tests;
 pub mod signed;
 pub mod slack;
 #[cfg(test)]

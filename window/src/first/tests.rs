@@ -1333,7 +1333,7 @@ fn setup_here_does_not_need_a_local_agent_or_sign_in() {
         s.shot(&format!("setup-first-{look}"));
         s.press(".minute [id^='setup-start-']");
         s.run(300.);
-        s.choose("Use another computer");
+        s.press("#set-computer");
         s.until("the link field", |s| !s.all("#join-link").is_empty());
         assert!(s.window.nova.desk.servers().is_empty());
     }

@@ -586,7 +586,8 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.run(400.);
     b.press("#setup-here");
     b.run(300.);
-    b.choose("New session on Desk");
+    assert!(b.says("#set-session-0").contains("New session on Desk"));
+    b.press("#set-session-0");
     b.run(400.);
     let desk = &b.window.nova.desk;
     assert_eq!(desk.over(), nova_desk::Over::Nothing);
