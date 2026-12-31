@@ -215,7 +215,16 @@ fn a_small_page_has_the_keys_only_by_a_press() {
     let room = Room::new(w.window);
     let html = "<body style='margin:0;height:300px'><input autofocus>
         <button style='position:fixed;left:0;top:100px;width:200px;height:80px' onclick=\"nova.say('pressed')\">Say</button>
-        <script>setInterval(() => { window.focus(); document.querySelector('input').focus() }, 30)</script>";
+        <script>setInterval(() => { window.focus(); document.querySelector('input').focus() }, 30);
+        // What it felt, one digit each, so that a red says it: 1 down, 2 up, 3 click, 4 cancelled, 5 the page lost the keys, 6 got
+        // them, 7 the pointer was let go. Said once a second, so that it changes nothing of the press.
+        let felt = 0;
+        ['pointerdown', 'pointerup', 'click', 'pointercancel', 'blur', 'focus', 'lostpointercapture'].forEach((it, n) =>
+            addEventListener(it, (at) => {
+                if ((n === 4 || n === 5) && at.target !== window) return;
+                felt = felt * 10 + n + 1;
+            }, true));
+        setInterval(() => parent.postMessage({ did: felt }, '*'), 1000);</script>";
     // SAFETY: both ask of this thread's own window.
     let window_has = || unsafe { GetFocus() } == w.window;
     unsafe { SetFocus(Some(w.window)) }.expect("the window writes");

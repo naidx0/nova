@@ -45,6 +45,7 @@ const may = () => performance.now() - pressed < 5000 && navigator.userActivation
 const is = { high: 0, said: 0, words: '', wheel: 0, opens: 0, did: 0 };
 const tells = () => { document.title = 'nova ' + encodeURIComponent(JSON.stringify(is)); };
 const asks = ({ data: { press, back, say, open } }) => {
+    is.log = (is.log ?? '') + (press ? 'press' : back ? 'back' : 'say') + (navigator.userActivation?.isActive ? '+' : '-');
     if (press) return void (pressed = performance.now());
     if (back) return void (pressed = -1e9);
     if (open && may()) is.opens += 1;
