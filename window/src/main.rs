@@ -109,6 +109,7 @@ mod six;
 mod slides;
 mod start;
 mod stood;
+mod table;
 mod talk;
 mod terminal;
 #[cfg(test)]

@@ -6,6 +6,7 @@ use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
 mod pulled;
+mod put;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
@@ -3439,7 +3440,7 @@ fn a_letter_is_pulled_into_a_session_and_goes_with_the_next_words() {
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
     assert!(s.says(".carried.gives").contains("The boat for the week in May"), "{}", s.says(".carries"));
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".gives-to"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".gives-to"));
     lets_go(&mut s, to);
     assert!(s.all(".carried").is_empty() && s.window.nova.desk.front() == View::Control, "one stays where one is");
     assert_eq!((s.all(".mail-one").len(), s.all(".mail-one.unseen").len()), (3, unseen));
@@ -3632,7 +3633,7 @@ fn a_session_over_the_box_of_another_is_a_chip_in_it() {
     let to = middle(&mut s, paper);
     let tabs = s.window.nova.desk.tabs().len();
     s.carries(from, to);
-    assert!(s.says(".lands").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".lands").starts_with("Give to "), "{}", s.says(".carries"));
     lets_go(&mut s, to);
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".pane").len()), (tabs, 1), "it moved nowhere");
     assert!(s.says(".taken .chip").contains("harbour"), "{}", s.says(".pane.on"));
@@ -3727,7 +3728,7 @@ fn held_still_over_a_session_it_opens_and_one_goes_on_pulling() {
     let to = middle(&mut s, pane);
     moves_to(&mut s, to);
     s.until("the light over the chat", |s| s.all(".lands.in-pane").len() == 1);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
     plain(&mut s, Key::Escape);
     lets_go(&mut s, to);
     s.run(300.0);
@@ -3745,7 +3746,7 @@ fn a_letter_stays_in_the_hand_when_its_line_goes() {
     s.until("its line is gone", |s| !s.says(".mail-list").contains("Search finds nothing"));
     moves_to(&mut s, (to.0 + 4.0, to.1));
     s.run(32.0);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.text());
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.text());
     assert_eq!(s.all(".carried .logo-linear").len(), 1, "it keeps its sign too");
     lets_go(&mut s, to);
     s.press(".session .what");
@@ -3765,7 +3766,7 @@ fn several_that_are_chosen_go_together_into_a_new_session() {
     let (row, new) = (row_of(&s, "The boat"), s.one("#new-tab"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, new));
     s.carries(from, to);
-    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session");
+    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session with these 2");
     lets_go(&mut s, to);
     s.until("both", |s| s.all(".chip-letter").len() == 2);
     presses(&mut s, ".chip-away");
@@ -3780,7 +3781,7 @@ fn from_the_menu_of_a_line_it_goes_into_a_chat_too() {
     let row = row_of(&s, "Search finds nothing");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("New session");
     s.until("the chip", |s| s.says(".chip-letter").contains("Search finds nothing"));
@@ -3793,7 +3794,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     let row = row_of(&s, "The boat");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("Search sessions");
     s.until("the session", |s| s.all(".hit").len() == 1);
@@ -3802,7 +3803,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     // Nothing else is offered that could not take it: no command, and not to ask Nova for the word.
     assert_eq!(s.all(".hit").len(), 1, "{}", s.says(".hits"));
     plain(&mut s, Key::Enter);
-    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Added to")));
+    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Given to ")));
     assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
     s.window.nova.act(|d| d.run(nova_desk::Command::Find));

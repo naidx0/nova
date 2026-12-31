@@ -16,7 +16,7 @@ use stencil_ui::{Document, Event, EventKind, Key, NodeId, Sheet, sheet, ui};
 use crate::areas::Area;
 use crate::gives::{self, Given};
 use crate::glide;
-use crate::left::change;
+use crate::left::{self, change};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::over::{hand as under, larges};
@@ -144,6 +144,8 @@ struct Offers {
     plate: Vec2,
     over: Option<gives::Over>,
     back: Option<Back>,
+    /// In a window that has no room for it the list came for this, and goes with it.
+    list: bool,
 }
 
 /// It was let go where nobody takes it: it goes back to its line, and is no more from then on.
@@ -235,8 +237,10 @@ pub fn listen(doc: &mut Document) {
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
                     let given = Given::new(n, of(n)).map(Rc::new);
+                    // Nothing changes its place under the hand.
+                    n.act(|d| d.hold(true));
                     n.my::<Offered>().0 =
-                        given.map(|given| Offers { given, plate: Vec2::ZERO, over: None, back: None });
+                        given.map(|given| Offers { given, plate: Vec2::ZERO, over: None, back: None, list: false });
                 }
             });
         }
@@ -269,6 +273,10 @@ fn ends(doc: &mut Document, lands: bool) {
         all.into_iter().for_each(|it| doc.remove_class(it, "lifted"));
         return hand(doc, move |n| {
             let Some(mut it) = n.my::<Offered>().0.take() else { return };
+            n.act(|d| d.hold(false));
+            if it.list {
+                left::hides(n);
+            }
             let to = it.over.take().filter(|_| lands).map(|it| it.to);
             if to.is_none_or(|to| !gives::lets_go(n, &it.given, to, it.plate)) {
                 goes_back(n, it, line);
@@ -314,6 +322,9 @@ fn ends(doc: &mut Document, lands: bool) {
                         (Hold::Tab(tab), Onto::Strip(before), Some(of)) => d.put_in_bundle(tab, of, before),
                         _ => d.put_down(held.hold, onto),
                     });
+                    if let (Hold::Tab(id), Onto::Strip(_)) = (held.hold, onto) {
+                        top::moved(n, id);
+                    }
                 }
                 _ => held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it))),
             }
@@ -515,6 +526,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     if let Some(it) = nova.my::<Offered>().0.as_mut() {
         it.over = None;
+        it.list |= matches!(over.to, gives::To::List);
     }
     // The hand did not move, and something else is under it now.
     nova.later(|doc, _| over_again(doc));
@@ -523,6 +535,19 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 
 fn over_again(doc: &mut Document) {
     over(doc, true);
+}
+
+/// The hand did not move, but what is under it did.
+fn stands_still(doc: &mut Document, nova: &Nova) {
+    let Some(over) = nova.see::<Offered>().0.as_ref().and_then(|it| it.over.as_ref()) else { return };
+    let light = gives::light(doc, over).unwrap_or_default();
+    if light != over.light {
+        let to = over.to.clone();
+        soon(doc, move |n| {
+            let over = n.my::<Offered>().0.as_mut().and_then(|it| it.over.as_mut());
+            over.into_iter().filter(|it| it.to == to).for_each(|it| it.light = light);
+        });
+    }
 }
 
 /// What is held in another window is over this one, which gets no word of the pointer itself: a gap opens in its row, where
@@ -760,6 +785,11 @@ impl Area for Moving {
             doc.hide_top_layer(it);
             doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None);
         }
+        // The hand holds still, and what is under it went or came.
+        let stands = |show: &Show| matches!(show, Show::List | Show::Tabs | Show::Computers);
+        if nova.see::<Offered>().0.as_ref().is_some_and(|it| it.back.is_none()) && news.any(stands) {
+            soon(doc, |n| n.later(stands_still));
+        }
         if !news.own::<Mine>() && !news.own::<Offered>() {
             return;
         }
@@ -786,7 +816,7 @@ impl Area for Moving {
                 if let Some((_, says, r)) = held.and_then(|it| it.room.as_ref()) {
                     <div class="lands in-room" style={place(*r)}>{says}</div>
                 }
-                if let Some(it) = over { <div class={it.like} style={place(it.light)}></div> }
+                if let Some(it) = over.filter(|it| it.to != gives::To::No) { <div class={it.like} style={place(it.light)}></div> }
                 if let Some(it) = offers {
                     <div id="in-hand" class="carried gives glass" class:returns={it.back.is_some()} style={format!("transform: translate({}px, {}px)", it.plate.x / part, it.plate.y / part)}>
                         <span class="sign">{|doc: &mut Document, at| gives::sign(doc, at, nova, it.given.letters.first().map_or("", |it| &it.feed))}</span>
@@ -807,10 +837,16 @@ impl Area for Moving {
                 }
             </div>
         );
-        self.held = drawn_in(doc, node, ".carried");
-        if let Some(it) = self.held {
-            doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None);
+        // The light too lies over a list that came for the hand, and under what that holds.
+        let had = self.held.take().is_some();
+        self.held = drawn_in(doc, node, ".carried").map(|_| node);
+        match self.held {
+            Some(it) => doc.show_top_layer(it, LayerTier::Tooltip, InputTrap::None),
+            None if had => doc.hide_top_layer(node),
+            None => {}
         }
+        let all = doc.root();
+        doc.toggle_class(all, "hand-full", offers.is_some_and(|it| it.back.is_none()) || held.is_some());
     }
 }
 
