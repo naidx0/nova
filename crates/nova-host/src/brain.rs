@@ -707,6 +707,7 @@ impl Host {
         let from = core.store.write(Keep::Soon, from).map_err(lost)?.0;
         let cursor = format!("{of}{}", core.store.rev());
         drop(core);
+        crate::loops::held(self, "inbox", || "cards".into());
         // A letter waits as long as its card stands open, also when its server does not count now.
         let open: Vec<_> = mails.iter().filter(|it| it.state == Decided::Open).map(|it| it.id.to_string()).collect();
         let mut mails: Vec<_> = mails.iter().zip(from).collect();

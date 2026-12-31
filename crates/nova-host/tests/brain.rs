@@ -541,6 +541,41 @@ async fn a_look_reads_no_card_again_that_did_not_change() {
     assert_eq!(it.state, "open");
 }
 
+/// A look had read which cards stand open, and closed after "Bring back" what was not among them.
+#[tokio::test]
+async fn letters_taken_back_while_nova_looks_stay_there() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let letter = |n: usize| json!({"id": format!("m{n}"), "from": "Ada <ada@example.com>", "subject": format!("Plums {n}"), "text": "They are ripe."});
+    std::fs::write(other.path().join("mail.json"), json!([letter(1), letter(2)]).to_string()).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let args = json!(["pretend-server", other.path(), "mail"]);
+    let text = json!({"command": env!("CARGO_BIN_EXE_nova-host"), "args": args}).to_string();
+    s.w.send(Up::Get { id: 8, get: Get::Server(AskServer::Add { text, mail: true }) });
+    let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
+    s.w.until("two letters", |w| open(w) == 2).await;
+    s.asked(AskBrain::Now).await;
+    let talks: Vec<_> = s.stream(Which::Open).await.talks.iter().map(|it| it.id).collect();
+    assert_eq!(talks.len(), 2);
+    let done = AskBrain::Do { talks: talks.clone(), does: DoTalk::Done, how: How::default() };
+    let GotBrain::Did(batch) = s.asked(done).await else { panic!("nothing was done") };
+    s.w.until("their cards are done, too", |w| open(w) == 0).await;
+
+    std::fs::write(at.join("holds-inbox"), "cards").unwrap();
+    let mut looks = Post::open(at);
+    let look = tokio::spawn(async move { looks.asked(AskBrain::Now).await });
+    s.w.until("it has read the cards", |_| at.join("held-inbox").exists()).await;
+    s.asked(AskBrain::Undo(batch)).await;
+    std::fs::remove_file(at.join("holds-inbox")).unwrap();
+    look.await.unwrap();
+    for _ in 0..2 {
+        let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.len(), 2, "{seen:?}");
+        s.asked(AskBrain::Now).await;
+    }
+}
+
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.
 #[tokio::test]
 async fn what_gmail_calls_important_comes_first_and_its_categories_come_last() {
