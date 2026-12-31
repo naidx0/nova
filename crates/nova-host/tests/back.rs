@@ -347,7 +347,7 @@ async fn the_time_of_a_limit_can_move() {
     assert!(programs.none());
 }
 
-/// The engine was started again meanwhile, and refused a second time it is for the person to decide.
+/// The engine was started again meanwhile, and refused a second time it waits for the time that is said then.
 #[tokio::test]
 async fn what_waits_at_a_limit_waits_on_after_a_start_and_goes_once() {
     let folder = tempfile::tempdir().unwrap();
@@ -371,10 +371,9 @@ async fn what_waits_at_a_limit_waits_on_after_a_start_and_goes_once() {
     assert!(text.ends_with("I am back"), "{text}");
     p.tell(Event::Began(Some(key.clone()))).await;
     p.end(key, Why::Limit { until: Some(until + 9 * HOUR) }).await;
-    w.until("the card", |w| w.decisions.len() == 1).await;
-    assert_eq!((w.thing(thing).mark, w.thing(thing).waits), (Mark::Stopped, false));
-    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Taken), Some(Sent::NotSent)]);
-    assert!(programs.none() && no_message(&mut p));
+    w.until("the other time", |w| stands_until(w, thing, until + 9 * HOUR)).await;
+    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting); 2]);
+    assert!(w.decisions.is_empty() && programs.none() && no_message(&mut p));
 }
 
 /// Another model has a plan of its own, and the person can say that it goes all the same.

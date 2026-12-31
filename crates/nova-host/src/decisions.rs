@@ -399,6 +399,7 @@ fn resume(
             again.push((*id, item.run.take()));
             let n = item.n;
             w.put_item(item)?;
+            crate::turn::refused_no_more(w, *id)?;
             crate::rooms::asks_again(w, *thing, n)?;
         }
         if !again.is_empty() {

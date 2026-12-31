@@ -851,7 +851,7 @@ pub fn end(why: &Why, now: Ms, ahead: Ms) -> Option<String> {
         Why::Limit { until: Some(until) } if *until > now => {
             format!("The plan's limit is reached. {}", opens(*until, now, ahead))
         }
-        Why::Limit { until: Some(_) } => "The plan's limit was reached. It is open again.".into(),
+        Why::Limit { until: Some(_) } => "The plan's limit was reached.".into(),
         Why::Limit { until: None } => "The plan's limit is reached.".into(),
     })
 }
@@ -913,8 +913,9 @@ pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
 pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
     let says = opens(until, now, ahead);
     // A narrow window has room for this and "Switch account", and the hour stands at the end.
-    if until <= now {
-        "Plan is open again".into()
+    // Then it is tried, and tried again when it was refused all the same.
+    if until - now < 60_000 {
+        "Plan opens soon".into()
     } else {
         says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
     }
