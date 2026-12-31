@@ -103,7 +103,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
-pub use jobs::LeftBehind;
+pub use jobs::{LeftBehind, holds, job_name};
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -388,6 +388,8 @@ pub(crate) struct Host {
     logged: Logged,
     /// What takes it, as long as somebody looks at that.
     takes: takes::Heard,
+    /// What each job there holds, as long as somebody looks.
+    weights: jobs::Weights,
     /// What Nova and its errands made there, once it has said so, and how it stood with them when that was asked for.
     library: Option<Vec<nova_model::Piece>>,
     library_of: Option<(usize, Ms)>,
@@ -617,6 +619,8 @@ pub struct Desk {
     tidied: Option<holds::Tidied>,
     /// What goes on in what was closed just now, until the person was told.
     going_on: Option<holds::GoesOn>,
+    /// The jobs that were stopped here, and when each was gone.
+    jobs_stopped: HashMap<nova_model::JobId, Option<Ms>>,
     /// The main agent's talk lies over the window, whatever is in front.
     reached: Option<ThingId>,
     folds: folds::Folds,
@@ -875,6 +879,7 @@ impl Desk {
     /// The time now. Say it before anything else that happened.
     pub fn time(&mut self, now: Ms) {
         self.now = now;
+        self.again_is_over();
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
