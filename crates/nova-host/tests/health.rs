@@ -750,6 +750,31 @@ async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_i
     }
 }
 
+/// Who signed in as somebody else within Nova is looked at right after that. The numbers of the plan before stood there until the
+/// next talk began a program.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_signs_in_as_somebody_else_sees_that_plan_before_any_talk() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    use std::sync::atomic::Ordering::SeqCst;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    let looks = |w: &mut Window, id| w.send(Up::Get { id, get: Get::Check(agent("a")) });
+    // The same one: nothing is asked of the plan again.
+    looks(&mut w, 7);
+    w.until("it was looked at", |w| w.got.iter().any(|it| matches!(it, Got::Checked(_)))).await;
+    let asked = a.plan_asked.load(SeqCst);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(3));
+    looks(&mut w, 8);
+    w.until("that of who is in now", |w| percent(w) == Some(3)).await;
+    assert_eq!((asked, a.plan_asked.load(SeqCst)), (1, 2));
+}
+
 /// A session of the account before goes on in its program, and says after each turn what is used of its plan.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_a_talk_of_the_account_before_says_of_its_plan_is_not_said_of_the_one_that_is_in_now() {
