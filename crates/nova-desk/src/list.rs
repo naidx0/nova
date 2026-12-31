@@ -723,6 +723,7 @@ impl Desk {
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)
+            .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
             .min()
     }

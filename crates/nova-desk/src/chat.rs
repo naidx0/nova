@@ -444,6 +444,8 @@ pub(crate) struct Chat {
     pub(crate) kept: crate::kept::Kept,
     /// What failed, and nothing in its turn put right.
     pub(crate) wrong: HashSet<ItemId>,
+    /// The lines that name the hour at which a plan opens, until then.
+    hours: Vec<(Ms, ItemId)>,
     tick: u32,
     /// Another one for each talk that was ever opened here, also for the same one.
     pub(crate) born: u32,
@@ -845,6 +847,11 @@ impl Chat {
                 // A hole. The newest counts; the rest is there when someone scrolls up to it.
                 self.below.extend(self.items.drain(..).map(|i| (i.n, i)));
                 self.forgets();
+            }
+            if let Body::Ended(Ended { why: Why::Limit { until: Some(until) }, .. }) = &item.body
+                && !self.hours.contains(&(*until, item.id))
+            {
+                self.hours.push((*until, item.id));
             }
             if n == self.end() || self.items.is_empty() {
                 self.items.push_back(item);
@@ -2306,6 +2313,17 @@ impl Chat {
             }
         }
         dirty.into_iter().for_each(|n| self.refresh(n, n, &[n], &[]));
+    }
+
+    /// When the first of its lines says something else.
+    pub(crate) fn next_hour(&self) -> Option<Ms> {
+        self.hours.iter().map(|it| it.0).min()
+    }
+
+    /// The time went on, so a line that names an hour that is over is written again.
+    pub(crate) fn time(&mut self, now: Ms) {
+        let over: Vec<_> = self.hours.extract_if(.., |it| it.0 <= now).collect();
+        over.into_iter().for_each(|(_, id)| self.touch(id));
     }
 
     /// What waits says who answers it or what it waits for, and that is another one now.
