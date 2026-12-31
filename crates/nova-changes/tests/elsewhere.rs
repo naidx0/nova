@@ -286,3 +286,63 @@ fn drop_says_in_which_branch_it_is() {
     assert!(no.words.contains("the branch feature"), "{no:?}");
     assert_eq!((w.read("own.txt"), exists(&w, "fresh.txt")), (TEN.as_bytes().to_vec(), false));
 }
+
+/// Whatever a turn and the person did with branches: one press brings no file and no line that the folder does not have, and
+/// takes none away that it has.
+#[test]
+fn one_press_commits_only_what_the_folder_has_wherever_it_went() {
+    for seed in 0..40 {
+        let w = apart();
+        let mut dice: u64 = seed * 7_919 + 13;
+        let mut roll = |sides: u64| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (dice >> 33) % sides
+        };
+        let mut told = vec![];
+        let mut step = |w: &World| {
+            let path = ["own.txt", "draft.txt", "new.txt", "theirs/1.txt"][roll(4) as usize];
+            let branch = ["main", "other", "feature"][roll(3) as usize];
+            let does = roll(7);
+            told.push((does, path, branch));
+            // What git refuses is no step.
+            let git = |args: &[&str]| {
+                std::process::Command::new("git").args(args).current_dir(&w.root).output().unwrap();
+            };
+            match does {
+                0 | 1 => w.write(path, TEN.replace(&format!("{}\n", roll(9) + 1), &format!("{branch}\n"))),
+                2 => _ = std::fs::remove_file(w.root.join(path)),
+                3 => {
+                    git(&["add", "-A"]);
+                    git(&["commit", "-qm", "Mine"]);
+                }
+                4 | 5 => {
+                    git(&["branch", "feature"]);
+                    git(&["checkout", "-q", branch]);
+                }
+                _ => {
+                    git(&["merge", "-q", "--no-edit", branch]);
+                    git(&["merge", "--abort"]);
+                }
+            }
+        };
+        turn(&w, |w| (0..6).for_each(|_| step(w)));
+        (0..seed % 4).for_each(|_| step(&w));
+        let look = w.look(Span::Last);
+        let before = w.git(&["rev-parse", "HEAD"]);
+        let done = w.book.commit_all(w.thing, Span::Last, "All", &look.id);
+        assert_eq!(done.is_ok(), before != w.git(&["rev-parse", "HEAD"]), "{seed}: {done:?}");
+        // What moved takes along what was committed at its old place.
+        if done.is_ok() && look.files.iter().all(|it| it.became != Became::Moved) {
+            let took = w.git(&["show", "--no-renames", "--name-only", "--format=", "HEAD"]);
+            for path in took.lines() {
+                let lies = std::fs::read_to_string(w.root.join(path)).ok();
+                let there = w.git(&["ls-tree", "--name-only", "HEAD", "--", path]);
+                let says = || format!("{seed}: {path}\n{look:#?}\n{told:?}");
+                assert_eq!(!there.is_empty(), lies.is_some(), "{}", says());
+                let came = w.git(&["show", "--no-renames", "--format=", "HEAD", "--", path]);
+                let mut came = came.lines().filter(|it| !it.starts_with("+++")).filter_map(|it| it.strip_prefix('+'));
+                assert!(came.all(|it| lies.iter().any(|all| all.lines().any(|line| line == it))), "{}", says());
+            }
+        }
+    }
+}

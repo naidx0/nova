@@ -260,7 +260,7 @@ impl Book {
             return no(NoCode::Invalid, why);
         }
         let was = it.state.kept.clone();
-        for (file, _) in shown.files.iter().zip(&shown.from).filter(|(_, from)| from.is_some()) {
+        for (file, _) in shown.files.iter().zip(&shown.from).filter(|(it, from)| from.is_some() && it.away.is_none()) {
             let ids = file.parts.iter().map(|p| &p.id).chain(file.parts.is_empty().then_some(&file.id));
             it.state.kept.extend(ids.map(|id| (id.clone(), None)));
         }
@@ -449,7 +449,9 @@ impl Inner {
     /// What a commit of everything that was kept changes, and the ids of it.
     fn kept(&self, shown: &Shown, head: &Entries) -> Result<(Edits, BTreeSet<String>)> {
         let (mut changes, mut ids) = (BTreeMap::new(), BTreeSet::new());
-        for at in shown.from.iter().flatten() {
+        // What this folder does not have is of another branch, and stays there.
+        for (_, at) in shown.files.iter().zip(&shown.from).filter(|(it, _)| it.away.is_none()) {
+            let Some(at) = at else { continue };
             let file = &shown.patch.files[*at];
             let mine: Vec<&String> = file
                 .parts

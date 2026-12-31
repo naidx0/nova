@@ -5,7 +5,7 @@
 use crate::{
     git::Result,
     out::Edits,
-    patch::{self, Side},
+    patch::{self, File as Changed, Side},
     repo::{Moment, Repo},
 };
 use std::{
@@ -63,6 +63,13 @@ struct Stood {
     how: How,
     at: i64,
     log: Option<u64>,
+    /// Another branch was chosen, and this is the name of the one before.
+    left: Option<String>,
+}
+
+/// `checkout: moving from <this> to <that>`.
+fn branch_left(says: &str) -> Option<String> {
+    Some(says.strip_prefix("checkout: moving from ")?.split_once(" to ")?.0.to_owned())
 }
 
 /// How long git's log of this folder is. Its times are whole seconds, and this says which of its lines were there.
@@ -82,7 +89,7 @@ fn log(repo: &Repo) -> Option<Vec<Stood>> {
             let mut parts = line.splitn(3, '\t');
             let (head, at, says) = (parts.next()?, parts.next()?, parts.next().unwrap_or_default());
             let at: i64 = at.split_once("@{")?.1.trim_end_matches('}').parse().ok()?;
-            Some(Stood { head: head.to_owned(), how: how(says), at: at * 1000, log: None })
+            Some(Stood { head: head.to_owned(), how: how(says), at: at * 1000, log: None, left: branch_left(says) })
         };
         return repo.git.word(&ask).ok()?.lines().map(one).collect();
     };
@@ -94,7 +101,8 @@ fn log(repo: &Repo) -> Option<Vec<Stood>> {
         let (about, says) = line.trim_end().split_once('\t').unwrap_or((line.trim_end(), ""));
         let (who, at) = about.rsplit_once("> ")?;
         let at: i64 = at.split(' ').next()?.parse().ok()?;
-        Some(Stood { head: who.split(' ').nth(1)?.to_owned(), how: how(says), at: at * 1000, log: Some(end) })
+        let head = who.split(' ').nth(1)?.to_owned();
+        Some(Stood { head, how: how(says), at: at * 1000, log: Some(end), left: branch_left(says) })
     };
     let mut all: Vec<_> = text.split_inclusive(|b| *b == b'\n').map(one).collect::<Option<_>>()?;
     all.reverse();
@@ -112,16 +120,18 @@ fn end_of(path: &Path) -> Option<(u64, Vec<u8>)> {
     Some((from + cut as u64, text.split_off(cut)))
 }
 
+/// The line of the log at which the folder stood in this moment.
+fn place(all: &[Stood], moment: &Moment) -> Option<usize> {
+    let head = moment.head.as_ref()?;
+    let line = moment.log.and_then(|long| all.iter().position(|it| it.log == Some(long) && it.head == *head));
+    // Git shortens the log sometimes.
+    line.or_else(|| all.iter().position(|it| it.at <= moment.at && it.head == *head))
+}
+
 /// Where the folder went between two moments, oldest first. Nothing when git does not know the whole way.
 fn way(repo: &Repo, before: &Moment, now: &Moment) -> Option<Vec<(String, How)>> {
     let mut all = log(repo)?;
-    let place = |moment: &Moment| {
-        let head = moment.head.as_ref()?;
-        let line = moment.log.and_then(|long| all.iter().position(|it| it.log == Some(long) && it.head == *head));
-        // Git shortens the log sometimes.
-        line.or_else(|| all.iter().position(|it| it.at <= moment.at && it.head == *head))
-    };
-    let (to, from) = (place(now)?, place(before)?);
+    let (to, from) = (place(&all, now)?, place(&all, before)?);
     all.truncate(from);
     let (mut way, mut at) = (vec![], before.head.clone()?);
     for it in all.into_iter().skip(to).rev() {
@@ -139,6 +149,115 @@ pub fn went(repo: &Repo, before: &Moment, now: &Moment) -> bool {
     way(repo, before, now).is_some_and(|way| way.iter().any(|it| !matches!(it.1, How::Made)))
 }
 
+/// The same, and when git does not know the way: whether it stands elsewhere now.
+pub fn left(repo: &Repo, before: &Moment, now: &Moment) -> bool {
+    way(repo, before, now).map_or(before.head != now.head, |way| way.iter().any(|it| !matches!(it.1, How::Made)))
+}
+
+/// In which branch the folder was at each commit since then. One that is no branch has no name.
+fn branches(repo: &Repo, since: &Moment, here: Option<&str>) -> HashMap<String, String> {
+    let mut named = HashMap::new();
+    let Some((all, from)) = log(repo).and_then(|all| place(&all, since).map(|from| (all, from))) else { return named };
+    let mut open: Vec<_> = since.head.iter().cloned().collect();
+    let mut names = |open: &mut Vec<String>, name: &str| {
+        let name = if name.len() >= 40 && name.bytes().all(|b| b.is_ascii_hexdigit()) { "" } else { name };
+        open.drain(..).for_each(|it| _ = named.entry(it).or_insert_with(|| name.to_owned()));
+    };
+    for it in all.into_iter().take(from).rev() {
+        if let Some(left) = &it.left {
+            names(&mut open, left);
+        }
+        open.push(it.head);
+    }
+    names(&mut open, here.unwrap_or_default());
+    named
+}
+
+/// By path, the commits in which a turn changed it.
+pub type By = BTreeMap<String, Vec<String>>;
+
+/// What a turn did that may not be here any more, because the folder went elsewhere in it or after it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Away {
+    pub by: By,
+    /// Commits that this branch does not have, and the branch of each, if that is known.
+    pub strange: BTreeMap<String, String>,
+    /// Where the folder stood when the turn was over, if it is elsewhere now.
+    pub ended: Option<String>,
+    /// What neither the folder nor its last commit has as the turn left it, and the branch that does, if that is known.
+    pub files: BTreeMap<String, String>,
+}
+
+impl Away {
+    /// The branch in which this one is and not here. Without a name: nobody knows it.
+    pub fn of(&self, file: &Changed) -> Option<&str> {
+        [&*file.path, file.from()].into_iter().find_map(|path| self.files.get(path)).map(String::as_str)
+    }
+}
+
+/// `trees`: what is shown as it was and as it became, and the folder as it lies now. `by`: nothing when only what came after
+/// the turn went elsewhere.
+pub fn away(
+    repo: &mut Repo,
+    began: &Moment,
+    ended: Option<String>,
+    trees: [&str; 3],
+    by: Option<By>,
+    last: &mut Last,
+) -> Result<Away> {
+    let here = repo.here(false);
+    let stands = Stands {
+        head: here.head.clone(),
+        branch: here.branch.clone(),
+        log: long(repo),
+        since: began.at,
+        trees: trees.map(str::to_owned),
+        ended: ended.clone(),
+        by: by.clone(),
+    };
+    if let Some((_, known)) = last.away.as_ref().filter(|it| it.0 == stands) {
+        return Ok(known.clone());
+    }
+    let mut tree = |commit: &Option<String>| match commit {
+        Some(commit) => repo.tree_of(commit),
+        None => Ok(Repo::empty(trees[0])),
+    };
+    let [head, from, to] =
+        [tree(&here.head)?, tree(&began.head)?, tree(ended.as_ref().map_or(&began.head, |_| &ended))?];
+    let [was, is, lies] = trees;
+    let mut said = differs(repo, &[(was, is), (is, lies), (is, &head), (&from, &to)])?.into_iter();
+    let mut next = || said.next().unwrap_or_default();
+    let (changed, lies, committed, made) = (next(), next(), next(), next());
+    let by = by.unwrap_or_else(|| {
+        let one = |path| Some((path, vec![ended.clone()?]));
+        made.into_keys().filter_map(one).collect()
+    });
+    let commits: BTreeSet<_> = by.values().flatten().chain(&ended).collect();
+    let ask: String =
+        commits.iter().map(|it| format!("{it}\n")).chain(here.head.iter().map(|it| format!("^{it}\n"))).collect();
+    // One that git does not know any more is not here for sure.
+    let far = repo.mine.run(&["rev-list", "--stdin"], ask.as_bytes()).ok();
+    let far = far.map(|it| String::from_utf8_lossy(&it).lines().map(str::to_owned).collect::<BTreeSet<_>>());
+    let named = branches(repo, began, here.branch.as_deref());
+    let name = |commit: &String| named.get(commit).cloned().unwrap_or_default();
+    // A commit that was made anew, say by a pull, is still of this branch.
+    let ours = |commit: &String| here.branch.is_some() && named.get(commit) == here.branch.as_ref();
+    let strange: BTreeMap<_, _> = commits
+        .into_iter()
+        .filter(|it| far.as_ref().is_none_or(|far| far.contains(*it)) && !ours(it))
+        .map(|it| (it.clone(), name(it)))
+        .collect();
+    let branch = |path: &String| by.get(path).and_then(|all| all.iter().rev().find_map(|it| strange.get(it)));
+    let files = changed
+        .into_keys()
+        .filter(|path| lies.contains_key(path) && committed.contains_key(path))
+        .map(|path| (path.clone(), branch(&path).cloned().unwrap_or_default()))
+        .collect();
+    let away = Away { by, strange, ended, files };
+    last.away = Some((stands, away.clone()));
+    Ok(away)
+}
+
 /// A turn's own work.
 pub struct Work {
     /// The two moments, with nothing else different between them.
@@ -146,8 +265,7 @@ pub struct Work {
     pub now: Moment,
     /// So many other files are not as they were.
     pub came: u32,
-    /// What it did before the folder went elsewhere: it may be of another branch than the one that is here.
-    pub apart: BTreeSet<String>,
+    pub by: By,
 }
 
 type Sides = BTreeMap<String, [Option<Side>; 2]>;
@@ -160,9 +278,9 @@ struct Made {
     hand: bool,
 }
 
-/// The commits that the turn made and did not give up, in how many stretches, and whether the last move went behind where it
-/// began, on the same branch.
-fn made(from: &str, way: Vec<(String, How)>) -> (Vec<Made>, usize, bool) {
+/// The commits that the turn made and did not give up, and whether the last move went behind where it began, on the same
+/// branch.
+fn made(from: &str, way: Vec<(String, How)>) -> (Vec<Made>, bool) {
     let (mut all, mut run, mut back, mut at): (Vec<Made>, _, _, _) = (vec![], 0, false, from.to_owned());
     // What a rebase makes once more, and what it was before.
     let mut again: Option<(Vec<Made>, Vec<Made>)> = None;
@@ -205,13 +323,13 @@ fn made(from: &str, way: Vec<(String, How)>) -> (Vec<Made>, usize, bool) {
         at = to;
     }
     settles(&mut all, &mut again);
-    (all, run, back)
+    (all, back)
 }
 
 struct One {
     was: Option<Side>,
     is: Option<Side>,
-    run: usize,
+    by: Vec<String>,
 }
 
 /// What is different between two trees each, all of it asked at once.
@@ -248,7 +366,22 @@ fn trees(repo: &Repo, commits: BTreeSet<String>) -> Option<HashMap<String, Strin
 
 /// What was found last for a turn: a look asks for it again each time that something changes.
 #[derive(Default)]
-pub struct Last(Option<(Asked, Arc<Found>)>);
+pub struct Last {
+    work: Option<(Asked, Arc<Found>)>,
+    away: Option<(Stands, Away)>,
+}
+
+/// Where the folder stands and how it lies, and what is shown of it.
+#[derive(PartialEq)]
+struct Stands {
+    head: Option<String>,
+    branch: Option<String>,
+    log: Option<u64>,
+    since: i64,
+    trees: [String; 3],
+    ended: Option<String>,
+    by: Option<By>,
+}
 
 #[derive(PartialEq)]
 struct Asked {
@@ -263,7 +396,7 @@ struct Found {
     /// What was and is there, with nothing else different between them.
     trees: [String; 2],
     came: u32,
-    apart: BTreeSet<String>,
+    by: By,
     /// Paths that lay in another way when it began than the first of these trees says.
     others: BTreeSet<String>,
 }
@@ -277,12 +410,12 @@ pub fn work(repo: &Repo, before: &Moment, now: &Moment, last: &mut Last) -> Resu
     let merges = repo.git_dir.as_ref().and_then(|it| std::fs::read_to_string(it.join("MERGE_HEAD")).ok());
     let merges = merges.and_then(|it| it.split_whitespace().next().map(str::to_owned));
     let asked = Asked { trees: [before.tree.clone(), now.tree.clone()], from: from.clone(), way, merges };
-    let known = last.0.as_ref().filter(|it| it.0 == asked).map(|it| it.1.clone());
+    let known = last.work.as_ref().filter(|it| it.0 == asked).map(|it| it.1.clone());
     let found = match known {
         Some(found) => found,
         None => {
             let Some(found) = find(repo, &asked, head)? else { return Ok(None) };
-            last.0.insert((asked, Arc::new(found))).1.clone()
+            last.work.insert((asked, Arc::new(found))).1.clone()
         }
     };
     let (mut old, mut new) = (before.clone(), now.clone());
@@ -302,12 +435,12 @@ pub fn work(repo: &Repo, before: &Moment, now: &Moment, last: &mut Last) -> Resu
     for moment in [&mut old, &mut new] {
         moment.large.retain(|path, _| !has.contains(path));
     }
-    Ok(Some(Work { before: old, now: new, came: found.came, apart: found.apart.clone() }))
+    Ok(Some(Work { before: old, now: new, came: found.came, by: found.by.clone() }))
 }
 
 fn find(repo: &Repo, asked: &Asked, head: &str) -> Result<Option<Found>> {
     let Asked { trees: [began, now], from, way, merges } = asked;
-    let (made, last, back) = made(from, way.clone());
+    let (made, back) = made(from, way.clone());
     let second = |step: &Made| format!("{}^2", step.to);
     let commits =
         made.iter().flat_map(|it| [it.from.clone(), it.to.clone()].into_iter().chain(it.hand.then(|| second(it))));
@@ -341,10 +474,15 @@ fn find(repo: &Repo, asked: &Asked, head: &str) -> Result<Option<Found>> {
         for (path, [was, is]) in sides {
             let theirs = theirs.get(&path).map(|it| &it[1]);
             match all.get_mut(&path) {
-                Some(one) if one.is == was => one.is = is,
+                Some(one) if one.is == was => {
+                    one.is = is;
+                    one.by.push(step.to.clone());
+                }
                 None if theirs == Some(&is) => drop(passed.insert(path)),
-                None => drop(all.insert(path, One { was: theirs.cloned().unwrap_or(was), is, run: step.run })),
-                Some(one) => *one = One { was, is, run: step.run },
+                None => {
+                    drop(all.insert(path, One { was: theirs.cloned().unwrap_or(was), is, by: vec![step.to.clone()] }))
+                }
+                Some(one) => *one = One { was, is, by: vec![step.to.clone()] },
             }
         }
     }
@@ -354,14 +492,14 @@ fn find(repo: &Repo, asked: &Asked, head: &str) -> Result<Option<Found>> {
             (Some(one), _) if one.is == *was => one.is.clone_from(is),
             // It lies there as it did when the turn began.
             (None, Some(None)) => {}
-            (None, Some(Some(began))) => drop(all.insert(path.clone(), One { was: began, is: is.clone(), run: last })),
-            _ => drop(all.insert(path.clone(), One { was: was.clone(), is: is.clone(), run: last })),
+            (None, Some(Some(began))) => drop(all.insert(path.clone(), One { was: began, is: is.clone(), by: vec![] })),
+            _ => drop(all.insert(path.clone(), One { was: was.clone(), is: is.clone(), by: vec![] })),
         }
     }
     // What the person had in no commit, and the turn put back.
     for path in theirs.keys().filter(|it| !left.contains_key(*it) && !passed.contains(*it)) {
         if let (false, Some([was, is])) = (all.contains_key(path), since.get(path)) {
-            all.insert(path.clone(), One { was: was.clone(), is: is.clone(), run: last });
+            all.insert(path.clone(), One { was: was.clone(), is: is.clone(), by: vec![] });
         }
     }
     all.retain(|_, one| one.was != one.is);
@@ -371,9 +509,7 @@ fn find(repo: &Repo, asked: &Asked, head: &str) -> Result<Option<Found>> {
         repo.with(now, &edits, INDEX)
     };
     let trees = [laid(|one| &one.was)?, laid(|one| &one.is)?];
-    let mut said = differs(repo, &[(began, &trees[0]), (tree(head), &trees[0])])?.into_iter();
-    let mut paths = || said.next().unwrap_or_default().into_keys().collect::<BTreeSet<_>>();
-    let (others, here) = (paths(), paths());
-    let apart = all.into_iter().filter(|(path, one)| one.run < last && here.contains(path)).map(|it| it.0).collect();
-    Ok(Some(Found { trees, came, apart, others }))
+    let others = differs(repo, &[(began, &trees[0])])?.pop().unwrap_or_default().into_keys().collect();
+    let by = all.into_iter().filter(|it| !it.1.by.is_empty()).map(|(path, one)| (path, one.by)).collect();
+    Ok(Some(Found { trees, came, by, others }))
 }

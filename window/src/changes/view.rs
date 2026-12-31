@@ -156,7 +156,7 @@ impl Page {
         };
         let (id, row) = match *pane.rows.all.get(row)? {
             Row::Line(f, p, _) | Row::Pair(f, p, ..) => {
-                let (_, part) = pane.part(f, p).filter(|(_, it)| it.kept != Kept::Committed)?;
+                let (_, part) = pane.part(f, p).filter(|(_, it)| it.kept != Kept::Committed && pane.is_here(&it.id))?;
                 let place = pane.rows.place(f, p)?;
                 // Its first line may have gone by, or stand under the name that stays.
                 let r = doc.rect(self.to.scroll).raw();
@@ -166,7 +166,8 @@ impl Page {
             }
             Row::About(f) => {
                 let file = &pane.files()[f as usize];
-                let could = file.parts.is_empty() && file.holds != Holds::Large && !file.committed;
+                let could =
+                    file.parts.is_empty() && file.holds != Holds::Large && !file.committed && file.away.is_none();
                 (could.then(|| file.id.clone())?, row)
             }
             _ => return None,
@@ -711,6 +712,7 @@ impl<'a> Stamps<'a> {
                     picked(it),
                     decided(it),
                     it.committed,
+                    &it.away,
                     is_done(pane, it),
                     it.added,
                     it.removed,
@@ -937,10 +939,13 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
         Became::Moved => it.was.as_ref().map(|was| format!("Was {was}")),
         Became::OtherKind => Some("Other kind".into()),
     };
-    let state = became.or_else(|| is_done(pane, it).then(|| "Committed".into()));
+    let done = is_done(pane, it) && it.away.is_none();
+    let state = became.or_else(|| done.then(|| "Committed".into()));
+    let away = it.away.as_ref().map(|it| if it.is_empty() { "Not here".into() } else { format!("In {it}") });
     // One part has an Undo of its own, and that says the same.
     let can = may
         && it.holds != Holds::Large
+        && it.away.is_none()
         && it.parts.len() > 1
         && !it.parts.iter().any(|p| p.kept == Kept::Committed)
         && !pane.goes(&it.id);
@@ -966,6 +971,7 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
                 <span class="ch-name fades">{name}</span>
                 if !folder.is_empty() { <span class="ch-folder fades">{folder}</span> }
                 if let Some(state) = &state { <span class="ch-folder fades">{state}</span> }
+                if let Some(away) = &away { <span class="ch-folder ch-elsewhere fades">{away}</span> }
             </button>
             if can {
                 <button class="act ch-undo ch-undo-file" aria-label={format!("Undo {name}")} on:click={press(move |n| { drop_it(n, thing, &id); n.focus_box(); })}>"Undo"</button>

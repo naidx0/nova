@@ -235,6 +235,12 @@ impl Pane {
         }
     }
 
+    /// The folder has it, and not only another branch. Under its name stands which.
+    fn is_here(&self, id: &str) -> bool {
+        let of = |f: &&FileChange| f.id == id || f.parts.iter().any(|p| p.id == id);
+        self.files().iter().find(of).is_none_or(|f| f.away.is_none())
+    }
+
     /// Everything of a file, or of a part. Of the part with chosen lines only those.
     fn what(&self, id: &str) -> Option<What> {
         if let Some(file) = self.files().iter().find(|f| f.id == id) {
@@ -304,9 +310,10 @@ impl Pane {
     }
 }
 
-/// Nobody has to look at it again.
+/// Nobody has to look at it again, or nothing can be done with it here.
 fn decided(file: &FileChange) -> bool {
     match &file.parts[..] {
+        _ if file.away.is_some() => true,
         [] => file.kept || file.committed,
         parts => parts.iter().all(|p| matches!(p.kept, Kept::All | Kept::Committed)),
     }
@@ -975,7 +982,7 @@ pub fn done(nova: &mut Nova, id: ActId, outcome: Outcome) {
 /// Picks a part, a file or the chosen lines for the commit, or no longer, and goes on to the next. It shows at once, before the engine has said so.
 fn keep(nova: &mut Nova, thing: ThingId, id: &str) {
     let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing) else { return };
-    let Some(what) = pane.what(id) else { return };
+    let Some(what) = pane.what(id).filter(|_| pane.is_here(id)) else { return };
     let kept = !pane.stops().any(|(i, done)| i == id && done);
     if what.lines.is_none()
         && let Some(look) = &mut pane.look
@@ -1009,7 +1016,7 @@ fn look_span(pane: &Pane) -> Span {
 
 fn drop_it(nova: &mut Nova, thing: ThingId, id: &str) {
     let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing) else { return };
-    let Some(what) = pane.what(id).filter(|_| !pane.goes(id)) else { return };
+    let Some(what) = pane.what(id).filter(|_| !pane.goes(id) && pane.is_here(id)) else { return };
     (pane.some, pane.at) = (None, Some(id.to_owned()));
     let span = look_span(pane);
     act(nova, DoChanges::Drop { thing, span, what });

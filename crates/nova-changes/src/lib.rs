@@ -440,10 +440,13 @@ impl Book {
         // Whoever hears that the turn is over may take the folder away.
         it.repo.hushes();
         let there = |it: &Inner| it.state.jobs.iter().rposition(|j| j.run == run);
-        if there(&it).is_none() {
-            return Ok(vec![]);
+        let Some(before) = there(&it).map(|job| it.state.jobs[job].before.clone()) else { return Ok(vec![]) };
+        let mut after = it.repo.moment()?;
+        // All lies as it did, and git's log says that the folder was elsewhere meanwhile.
+        if before.tree == after.tree && (before.log.is_none() || before.log != after.log) {
+            let own = came::work(&it.repo, &before, &after, &mut Last::default())?;
+            after.made = own.is_some_and(|own| own.before.tree != own.now.tree);
         }
-        let after = it.repo.moment()?;
         it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
         let wrote = there(&it).map_or(Ok(vec![]), |job| it.wrote(&it.state.jobs[job]));

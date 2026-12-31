@@ -220,7 +220,7 @@ impl State {
                 let Some(at) = self.jobs.iter().rposition(|it| it.run == run) else { return };
                 let job = &mut self.jobs[at];
                 let same = job.before.tree == after.tree && job.before.large == after.large;
-                if same && (job.late || job.steps.is_empty()) {
+                if same && !after.made && (job.late || job.steps.is_empty()) {
                     let job = self.jobs.remove(at);
                     self.missed.extend(job.late.then_some(job.thing));
                 } else {

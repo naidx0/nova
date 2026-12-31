@@ -59,6 +59,9 @@ pub struct Moment {
     /// How long git's log of where the folder stood was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<u64>,
+    /// The turn that ended so left all as it was, and made commits that lie in another branch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
 }
 
 /// What tools build or get, and can again. Beside what is known by a mark (`Repo::is_left_over`).
@@ -355,7 +358,7 @@ impl Repo {
         };
         self.known.tree = Some(tree.clone());
         let Known { raw, large, .. } = &self.known;
-        Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed, log })
+        Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed, log, made: false })
     }
 
     /// The names of all that Nova's index of this folder has, and of what goes with it. No book names these yet.

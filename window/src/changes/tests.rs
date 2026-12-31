@@ -448,7 +448,7 @@ fn what_is_in_another_branch_says_so_and_only_the_rest_is_committed() {
     s.run(400.0);
     s.press(".changed");
     s.until("the change", |s| quiet(s, thing) && s.all(".ch-head").len() == 2 && s.all(".ch-row").len() > 1);
-    assert_eq!((s.all(".ch-away").len(), &*s.says(".ch-away")), (1, "In feature"));
+    assert_eq!((s.all(".ch-elsewhere").len(), &*s.says(".ch-elsewhere")), (1, "In feature"));
     assert!(
         s.says(".changes").contains("This is in the branch feature and not in this folder."),
         "{}",
