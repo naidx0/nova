@@ -8,7 +8,7 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, List, Mine, Page, What, change, connected, memory, skills, written};
+use super::{At, Field, Gone, Mine, Page, What, change, connected, memory, skills, written};
 use crate::areas::few_spare;
 use crate::clock;
 use crate::float::Under;
