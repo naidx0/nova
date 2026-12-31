@@ -393,7 +393,7 @@ pub fn turn(doc: &mut Document) {
         return;
     }
     // Its second is over, or the clock was put back, or it was asked for too late: nobody saw the window, or the computer slept.
-    let late = |it: &Beat| it.asked.is_none_or(|(at, _)| at - clock > (it.next - wall) as f64 + 1_000.0);
+    let late = |it: &Beat| it.asked.is_none_or(|(at, _)| at - clock > (it.next - wall) as f64 + 100.0);
     if doc.state::<Beat>(root).is_some_and(|it| wall < it.wall || wall >= it.next || it.next < Ms::MAX && late(it)) {
         beats(doc);
     }

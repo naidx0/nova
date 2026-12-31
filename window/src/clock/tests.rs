@@ -729,6 +729,26 @@ fn what_counts_is_right_in_the_first_picture_after_a_sleep() {
     WALL.set(None);
 }
 
+/// The clock at the wall was put right by less than a second, between two pictures.
+#[test]
+fn what_counts_is_not_late_after_a_small_step_of_the_wall() {
+    let (mut s, _, place) = still();
+    let since = crate::nova::now() - 20 * MINUTE - 30_000;
+    let node = super::waits(&mut s.window.ui, place, since);
+    // It rests until its next minute by now.
+    wakes_itself(&mut s, 3_000, |_, _| ());
+    WALL.set(Some(crate::nova::now() + 900));
+    s.frame();
+    let mut all = vec![];
+    wakes_itself(&mut s, MINUTE, |s, wall| {
+        let (says, right) = (s.window.ui.text_content(node), words::no_answer(super::seconds(since, wall)));
+        all.push((wall - since, says == right, says));
+    });
+    WALL.set(None);
+    assert!(all.iter().any(|it| it.2.contains("21 min")), "it went on: {all:?}");
+    assert!(all.iter().all(|it| it.1), "{all:?}");
+}
+
 /// One that is gone is forgotten with the next that changes.
 #[test]
 fn a_row_that_went_wakes_nobody() {
