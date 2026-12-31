@@ -27,6 +27,8 @@ mod down_tests;
 pub mod going;
 #[cfg(test)]
 mod going_tests;
+#[cfg(test)]
+mod half_tests;
 pub mod runs;
 #[cfg(test)]
 mod tests;
