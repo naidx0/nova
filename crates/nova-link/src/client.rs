@@ -347,7 +347,11 @@ impl<R: Road, T: Send> Client<R, T> {
             match &down {
                 Down::Welcome { .. } => {
                     self.welcomes += 1;
-                    (self.away, self.broke) = (None, None);
+                    // Whoever pressed there was told that this computer is away, and went on. Nothing comes in front there now.
+                    if self.away.take().is_some_and(|words| words != COMING) {
+                        self.kept.gets.retain(|it| !matches!(it.1, Get::Show { .. }));
+                    }
+                    self.broke = None;
                 }
                 Down::Bye { words } => (self.away, self.broke) = (Some(words.clone()), None),
                 _ => {}

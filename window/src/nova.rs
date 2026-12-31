@@ -875,6 +875,9 @@ impl Nova {
                     if matches!(down, Down::Bye { .. } | Down::Welcome { .. }) {
                         windows::left(self, road);
                     }
+                    if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
+                        talk::there::away(self, road);
+                    }
                     if let Down::Welcome { host, .. } = &down {
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);

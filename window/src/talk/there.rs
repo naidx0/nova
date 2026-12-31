@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use nova_desk::{Line, View};
+use nova_desk::{Line, Reach, View};
 use nova_model::{Get, Got, HostId, InFront, Kind, LentId, No, NoCode, ThingId, Tool, Up, files};
 
 use stencil_ui::{Document, NodeId, ui};
@@ -119,7 +119,8 @@ fn shows(nova: &mut Nova, thing: ThingId, what: InFront, then: &'static str) {
     let Some(road) = nova.desk.road_to(thing).map(str::to_owned) else {
         return nova.tell(format!("It is on {name}. Open it there"));
     };
-    if !nova.desk.computer_at(&road).is_some_and(|it| it.reach == nova_desk::Reach::Here) {
+    // While its line is made anew the question waits for that.
+    if nova.desk.computer_at(&road).is_none_or(|it| it.reach == Reach::Away) {
         return nova.tell(format!("{name} is away"));
     }
     let it = nova.my::<There>();
@@ -128,6 +129,14 @@ fn shows(nova: &mut Nova, thing: ThingId, what: InFront, then: &'static str) {
     // Only the last press is told what came of it.
     it.waits = HashMap::from([(id, (road.clone(), thing, what, then))]);
     nova.ask_road(&road, Up::Get { id, get: Get::Show { thing, what } });
+}
+
+/// That computer is away after all. The press is over, also once it is back.
+pub fn away(nova: &mut Nova, road: &str) {
+    let gone = nova.my::<There>().waits.extract_if(|_, it| it.0 == road).next();
+    if let Some((_, (_, thing, ..))) = gone {
+        nova.tell(format!("{} is away", called(nova, thing)));
+    }
 }
 
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {

@@ -3667,13 +3667,13 @@ impl Desk {
     pub fn lacks_lines(&self, thing: ThingId, row: RowId) -> Option<(String, bool)> {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
         let host = &self.hosts[self.host_of(thing.0)?];
-        let here = host.reach == Reach::Here;
-        let why = match (here, no) {
-            (false, _) => format!("come when {} is back", host.called()),
-            (true, true) => "could not be read".into(),
-            (true, false) => "are on their way".into(),
+        let (why, comes) = match (host.reach, no) {
+            (Reach::Away, _) => (format!("come when {} is back", host.called()), false),
+            (Reach::Here, true) => ("could not be read".into(), false),
+            // Also while its line is made anew: nobody knows then that it is away.
+            _ => ("are on their way".into(), true),
         };
-        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), here && !no))
+        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
