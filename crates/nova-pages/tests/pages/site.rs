@@ -157,6 +157,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
         "/try" => page(&tries::page(query, port)),
+        // A harmless address that leads on: to another site, or out.
+        "/hop" if query == "away" => (format!("Location: http://localhost:{port}/there?acted\r\n"), String::new()),
+        "/hop" => ("Location: /sign-out?acted\r\n".into(), String::new()),
         // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
         "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
         "/pic.svg" => {

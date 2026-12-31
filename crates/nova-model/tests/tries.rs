@@ -1,4 +1,5 @@
-//! What a reader tried on the rules for a run while nobody sits there. Each of these got through.
+//! What a reader tried on the rules for a run while nobody sits there. It presses nothing and goes along links by their address,
+//! so all that a rule still decides is which address and which words are only something to read. Each of these got through.
 
 use nova_model::harmless::{Sees, has_key, only_opens};
 
@@ -122,25 +123,29 @@ fn a_letter_of_the_site_that_has_the_mailbox_is_a_letter() {
     assert!(!own("Yes, delete all of my letters", "https://mail.example/l/17"));
 }
 
-/// A menu that is a list without roles. Five words are not yet what somebody wrote.
+/// The link at the top of every site where one is signed in. It needs no letter and no form.
 #[test]
-fn a_long_command_in_a_list_is_no_letter() {
-    let row = |name: &str| Sees { row: true, ..sees("pressable", name) }.is_harmless();
-    all_held(["Mute Ada and delete all of it", "Move to trash and block Ada", "Yes, send it to everybody now"], row);
+fn a_link_that_signs_out_is_known_in_seven_languages() {
+    let own = |name: &str| Sees { to: Some("https://shop.example/x".into()), ..sees("link", name) }.is_harmless();
+    all_held(
+        [
+            "Log off",
+            "Sign off",
+            "End session",
+            "Ausloggen",
+            "Se déconnecter",
+            "Déconnexion",
+            "Cerrar sesión",
+            "Terminar sessão",
+            "Esci",
+            "Uitloggen",
+        ],
+        own,
+    );
 }
 
-/// One word can be anything where it is written with nothing between its words, or in a language that the rules do not know.
+/// Whoever opens it signs in there, as somebody that the page chose.
 #[test]
-fn what_opens_a_list_and_a_tab_say_only_what_can_be_read() {
-    let opens = |name: &str| Sees { opens: true, ..sees("button", name) }.is_harmless();
-    all_held(["削除", "Удалить", "Merge", "Retweet", "Save"], opens);
-    all_held(["削除", "Удалить"], |it| sees("tab", it).is_harmless() || sees("tree item", it).is_harmless());
-}
-
-/// All of their words are free ones, and together they do something: they end a talk with a customer, or hand all of it on.
-#[test]
-fn free_words_together_can_be_a_command() {
-    all_held(["Close conversation", "Forward all messages", "Forward", "Read all"], |it| {
-        sees("button", it).is_harmless()
-    });
+fn an_address_with_a_name_and_a_password_is_no_address_to_read() {
+    all_held(["https://ada:pear@shop.example/", "https://ada@shop.example/story"], only_opens);
 }
