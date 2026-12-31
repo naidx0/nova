@@ -859,7 +859,8 @@
 .crew-list .helper-sign { align-self: center; }
 .crew-list .helper-name { font: var(--row-name); }
 .crew-list .helper-role { color: var(--words3); }
-.crew-list .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; }
+/* Here it is always seen, so it counts at once. */
+.crew-list .helps .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }
 .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
