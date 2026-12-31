@@ -537,8 +537,11 @@ impl Pages {
     /// What one saw of it last, as JPEG, while it is put away and until it has drawn itself again. In memory only: mail can
     /// stand there.
     pub fn last(&self, id: PageId) -> Option<Vec<u8>> {
-        let page = self.0.page(id).filter(|page| page.away.get() || page.draws_again.get())?;
-        page.last_of_here(Clone::clone)
+        let page = self.0.page(id)?;
+        if page.away.get() {
+            return page.last_of_here(Clone::clone);
+        }
+        page.last.borrow().as_ref().filter(|_| page.is_behind_its_picture()).map(|it| it.1.clone())
     }
 
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
@@ -1152,6 +1155,8 @@ pub struct Page {
     pub sat: Cell<Option<(f64, f64)>>,
     /// It loads again after it was put away, and has not drawn itself yet.
     draws_again: Cell<bool>,
+    /// The window shows what it looked like for so long, also when its address changes meanwhile.
+    behind: Cell<bool>,
     /// Where the person stood on it when they left, while it was as wide as they had it. Out of sight its lines run otherwise.
     left_at: RefCell<Option<Value>>,
     /// Where one stood on it, in the words of Nova's corner.
@@ -1227,6 +1232,7 @@ impl Page {
             #[cfg(target_os = "macos")]
             sat: Default::default(),
             draws_again: Default::default(),
+            behind: Default::default(),
             left_at: Default::default(),
             stood: Default::default(),
             storage: Default::default(),
@@ -1530,6 +1536,7 @@ impl Page {
         #[cfg(target_os = "macos")]
         self.state.take();
         self.gave_back();
+        self.has_drawn();
     }
 
     /// `found`: `origin` and `all`, as the page has them.
@@ -1647,7 +1654,7 @@ impl Page {
 
     /// The person sees what it was, not what is there now. A press or a key would go to something that they do not see.
     pub fn is_behind_its_picture(&self) -> bool {
-        self.draws_again.get() && self.last_of_here(|_| ()).is_some()
+        self.draws_again.get() && self.behind.get()
     }
 
     /// The person wants another page here, so nothing of the one before comes back.
@@ -1691,6 +1698,7 @@ impl Page {
         #[cfg(target_os = "macos")]
         self.looked.set(false);
         if away {
+            self.behind.set(self.last_of_here(|_| ()).is_some());
             self.draws_again.set(true);
             return inner.start(self);
         }
