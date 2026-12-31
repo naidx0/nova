@@ -107,7 +107,15 @@ async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_tal
     let _host = Engine::quick(folder.path());
     let mut s = Desk::open(folder.path(), &post).await;
     let talk = s.talk("The proof").await;
-    let stream = s.stream(Which::Open).await;
+    // Its question comes a moment after the letter itself.
+    let mut stream = s.stream(Which::Open).await;
+    for _ in 0..400 {
+        if !stream.letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        stream = s.stream(Which::Open).await;
+    }
     assert_eq!((stream.writes, stream.letters.len()), (true, 1));
     let it = s.begins(Begins::Answer, Some(talk.id)).await;
     assert_eq!((&*it.says.to, &*it.says.subject), (&["Ada Byron <ada@example.com>".to_owned()][..], "Re: The proof"));

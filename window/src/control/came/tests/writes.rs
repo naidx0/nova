@@ -305,6 +305,8 @@ fn film_of_a_letter_from_the_first_key_to_sent() {
     let Some(mut film) = pulled::Film::new("letter-film-", (1440.0, 900.0), 2) else { return };
     let (_post, mut s) = with(&[PROOF, LUNCH, LEASE, LADDERS]);
     s.window.nova.act(|d| _ = d.set("frame", "night"));
+    let thing = s.window.nova.desk.things().next().map(|it| it.id).unwrap();
+    s.window.nova.act(|d| d.rename(thing, "Plan the harvest"));
     film.begins(&mut s, "A letter, from the first key to Sent");
     film.runs(&mut s, 60);
     let writes = |s: &mut Screen, film: &mut pulled::Film, words: &str| {
