@@ -492,7 +492,8 @@ async fn a_change_long_ago_in_the_turn_and_one_by_a_command_are_work_on_code() {
     assert!(read.is_some() && !stands(read.as_ref()), "{read:?}");
 
     // As for a step that says what it wrote: a new document is none, a longer one is, and so is a program.
-    for (file, text, stood) in [("list.txt", "one\n", true), ("list.txt", "one\ntwo\n", false), ("a.sh", "ls\n", false)] {
+    for (file, text, stood) in [("list.txt", "one\n", true), ("list.txt", "one\ntwo\n", false), ("a.sh", "ls\n", false)]
+    {
         let mut talk = p.says("Make a list of the harbours.").await;
         p.reads(&talk, &site()[0], FERRY).await;
         p.step(&talk, Tool::Run, "harbours", CallState::Running).await;

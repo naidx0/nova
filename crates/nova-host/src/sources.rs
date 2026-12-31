@@ -4,7 +4,8 @@
 
 use crate::{Host, tools, words};
 use nova_model::{
-    Body, CallState, Ended, Item, Ms, RunId, Thing, ThingId, Tool, Who,
+    Body, Call, CallState, Ended, Item, Ms, NEW_FILE, RunId, Thing, ThingId, Tool, Who,
+    files::is_document,
     sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
     tools::What,
 };
@@ -12,6 +13,7 @@ use nova_store::{Keep, Result, Turn, Write};
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap, HashSet},
+    path::Path,
     sync::Arc,
 };
 
@@ -114,6 +116,7 @@ pub fn bare(text: &mut String) {
 }
 
 /// What the end of a turn needs from its rows, which are read once for all that asks.
+#[derive(Clone)]
 pub struct Rows {
     marks: Vec<Mark>,
     did: Did,
@@ -125,6 +128,8 @@ pub struct Rows {
     helped: bool,
     /// The first of these rows. Nothing: there is none before it.
     first: Option<(u64, Ms)>,
+    /// When each file was made that it wrote as a new one, by the disk.
+    there: HashMap<String, Ms>,
 }
 
 /// What an agent did that says whether its answer comes from the web.
@@ -132,13 +137,36 @@ pub struct Rows {
 struct Did {
     /// What its program looked up with a tool of its own.
     looked: Vec<(Ms, String)>,
-    /// When a file was changed last.
-    changed: Option<Ms>,
+    /// What it wrote: when, the number of that row, which file, and whether that is a new document.
+    wrote: Vec<(Ms, u64, String, bool)>,
+}
+
+/// The files that this step wrote, by what its program says of it, and whether each is one that was not there: then it only
+/// gave lines. What nobody can tell was there.
+fn written(call: &Call) -> Vec<(String, bool)> {
+    let gave = |line: &str| line.starts_with('+') || line == "@@ And more" || line == "\u{2026}";
+    let files = call.target.strip_suffix(" files").and_then(|it| it.parse::<usize>().ok());
+    let Some(files) = files.filter(|_| call.out.starts_with("@@ ")) else {
+        let new = call.result == NEW_FILE || !call.out.is_empty() && call.out.lines().all(gave);
+        return vec![(call.target.clone(), new)];
+    };
+    // Codex tells of several at once, each under its name.
+    let mut all: Vec<(String, bool)> = vec![];
+    for line in call.out.lines() {
+        match line.strip_prefix("@@ ").filter(|it| !it.starts_with("Line ") && !gave(line)) {
+            Some(path) => all.push((path.into(), true)),
+            None => all.iter_mut().last().into_iter().for_each(|it| it.1 &= gave(line)),
+        }
+    }
+    if all.len() < files {
+        all.push((String::new(), false));
+    }
+    all
 }
 
 impl Did {
     fn takes(&mut self, item: &Item) {
-        let changed = match &item.body {
+        let wrote = match &item.body {
             Body::Call(call) => {
                 let target = call.target.trim();
                 let is_site = target.contains("://") || nova_model::files::local(target).is_some();
@@ -149,15 +177,33 @@ impl Did {
                     let what = if is_site { shown(target) } else { words::clip(&words::line(target), 120) };
                     self.looked.push((item.at, what));
                 }
-                call.changes.is_some() || call.tool == Tool::Write && call.state == CallState::Done
+                let wrote = call.changes.is_some() || call.tool == Tool::Write && call.state == CallState::Done;
+                if wrote { written(call) } else { vec![] }
             }
-            Body::Did(did) => did.what == What::TookOver && did.no.is_none(),
-            Body::Ended(it) => !it.wrote.is_empty(),
-            _ => false,
+            // The work of a helper in a copy of the project.
+            Body::Did(did) if did.what == What::TookOver && did.no.is_none() => vec![(String::new(), false)],
+            Body::Ended(it) => it.wrote.iter().map(|it| (it.path.clone(), it.new)).collect(),
+            _ => vec![],
         };
-        if changed {
-            self.changed = self.changed.max(Some(item.at));
-        }
+        self.wrote.extend(wrote.into_iter().map(|(path, new)| {
+            let new = new && is_document(&path);
+            (item.at, item.n, path, new)
+        }));
+    }
+
+    /// Whether this was work on code: more than new documents. One that was made since then is still new when it is written
+    /// again.
+    fn is_code(&mut self, since: Ms, there: &HashMap<String, Ms>) -> bool {
+        self.wrote.sort_by_key(|it| (it.0, it.1));
+        let mut made = HashSet::new();
+        self.wrote.iter().filter(|it| it.0 >= since).any(|(_, _, path, new)| {
+            // Not every program says that a file was there when it writes all of it. The disk knows.
+            let new = *new && there.get(path).is_none_or(|at| *at >= since);
+            if new {
+                made.insert(path);
+            }
+            !made.contains(path)
+        })
     }
 
     /// All that was done in a session since then, in the rows before this one.
@@ -182,6 +228,7 @@ pub fn rows(items: &[Item], run: RunId) -> Rows {
         before: None,
         helped: false,
         first: items.last().filter(|_| items.len() == BACK as usize).map(|it| (it.n, it.at)),
+        there: HashMap::new(),
     };
     for item in items.iter().rev() {
         rows.did.takes(item);
@@ -200,6 +247,16 @@ pub fn rows(items: &[Item], run: RunId) -> Rows {
 }
 
 impl Rows {
+    /// Asks the disk about the documents that were written below this folder. Nobody who writes may wait for that.
+    pub fn looks(&mut self, folder: &Path) {
+        let made = |path: &String| {
+            let made = std::fs::metadata(folder.join(path)).ok()?.created().ok()?;
+            let ms = made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+            Some((path.clone(), Ms::try_from(ms).ok()?))
+        };
+        self.there = self.did.wrote.iter().filter(|it| it.3).filter_map(|it| made(&it.2)).collect();
+    }
+
     /// From when on what was done is for this answer. With the words of a helper a turn goes on with the question for which
     /// that one worked, and one that begins by itself with what came since the turn before it.
     fn since(&self, w: &Write, thing: ThingId, turn: &Turn) -> Result<Ms> {
@@ -227,7 +284,7 @@ impl Rows {
 }
 
 /// The turn is over. It says what was read for its answer, what its words name, and whether the answer says where it comes from:
-/// what was looked up on the web does, work on code does not.
+/// what was looked up on the web does, also when it was written down in new documents. Work on code does not.
 pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut Ended) -> Result<()> {
     let mut all = kept(w, thing.id)?;
     let named = |mark: &Mark| mark.all().filter(|n| all.page(*n).is_some()).collect::<Vec<_>>();
@@ -265,7 +322,10 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut 
     if !read.is_empty() {
         // Where it was signed in as the person it did something for them, and nobody else could look there.
         let looked = read.own.many > 0 || read.now().any(|it| it.no.is_none() && !it.signed);
-        read.stands = looked && ended.wrote.is_empty() && did.changed.is_none_or(|at| at < since);
+        // What its commands wrote is not in a row yet.
+        did.wrote
+            .extend(ended.wrote.iter().map(|it| (w.now, u64::MAX, it.path.clone(), it.new && is_document(&it.path))));
+        read.stands = looked && !did.is_code(since, &rows.there);
         ended.read = Some(read.into());
     }
     Ok(())

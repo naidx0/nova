@@ -717,7 +717,7 @@ fn what_it_did_is_told_in_full_and_put_away_when_it_is_done() {
     assert!(matches!(&w.rows(t)[4], Is::Live { it, .. } if it.open.is_some()));
 
     add(&mut w, ended(Why::Done));
-    let card = nova_desk::File { path: "src/send.ts".into(), added: 40, removed: 17 };
+    let card = nova_desk::File { path: "src/send.ts".into(), added: 40, removed: 17, new: false };
     let away = |open| Is::Fold { took: 9_000, about: "Ran the tests, edited send.ts, read 2 files", open };
     let broken = Is::Quiet { says: "Ran the tests", figure: "failed", wrong: true, reads: vec![], open: false };
     let last = Is::Words { text: "Six times smaller.", live: false };
@@ -4609,7 +4609,7 @@ fn what_a_command_wrote_stands_under_the_answer_like_what_a_step_wrote() {
     let mut w = World::new(1);
     let t = w.thread(0, "Prices");
     let run = Some(RunId(w.all[0].id()));
-    let file = |path: &str, added, removed| nova_desk::File { path: path.into(), added, removed };
+    let file = |path: &str, added, removed| nova_desk::File { path: path.into(), added, removed, new: false };
     let mut add = |body| {
         let item = w.all[0].item(t, run, body);
         w.all[0].write(vec![], vec![item]);
@@ -4628,7 +4628,7 @@ fn what_a_command_wrote_stands_under_the_answer_like_what_a_step_wrote() {
         ..Call::default()
     }));
     add(Body::Words { text: "Done.".into(), done: true });
-    let wrote = vec![Wrote { path: "prices.txt".into(), added: 1, removed: 2 }];
+    let wrote = vec![Wrote { path: "prices.txt".into(), added: 1, removed: 2, new: false }];
     add(Body::Ended(Ended { why: Why::Done, took: 9_000, wrote, ..Ended::default() }));
     let rows = w.rows(t);
     assert_eq!(rows.last(), Some(&Is::Files(&[file("shop/a.txt", 3, 0), file("prices.txt", 1, 2)])), "{rows:?}");
@@ -4640,7 +4640,7 @@ fn what_came_out_of_a_turn_stands_right_under_its_last_words() {
     let t = w.thread(0, "Report");
     let run = Some(RunId(w.all[0].id()));
     let made = vec!["file:///shop/report.md".to_owned(), "http://localhost:3000/".to_owned()];
-    let wrote = vec![Wrote { path: "report.md".into(), added: 9, removed: 0 }];
+    let wrote = vec![Wrote { path: "report.md".into(), added: 9, removed: 0, new: false }];
     for body in [
         call(Tool::Read, "a.ts", None),
         Body::Words { text: "It is in report.md.".into(), done: true },
@@ -4702,7 +4702,7 @@ fn one_server_is_one_thing_and_what_runs_stands_before_what_one_reads() {
 fn what_came_out_says_how_many_lines_this_turn_changed_in_it() {
     let mut w = World::new(1);
     let t = w.thread(0, "Report");
-    let wrote = |path: &str, added, removed| Wrote { path: path.into(), added, removed };
+    let wrote = |path: &str, added, removed| Wrote { path: path.into(), added, removed, new: false };
     let ended = Ended {
         made: ["report.md", "old/report.md", "shop.png"].map(|it| format!("file:///shop/{it}")).to_vec(),
         wrote: vec![

@@ -3338,7 +3338,7 @@ impl Chat {
         });
         for (call, changes) in wrote.collect::<Vec<_>>().into_iter().rev() {
             let at = *seen.entry(&call.target).or_insert_with(|| {
-                files.push(File { path: call.target.clone(), added: 0, removed: 0 });
+                files.push(File { path: call.target.clone(), added: 0, removed: 0, new: false });
                 files.len() - 1
             });
             files[at].added += changes.added;

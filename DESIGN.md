@@ -124,7 +124,7 @@ Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `
 
 ## Where an answer comes from
 
-**An answer that was looked up says so, and work on code does not.** What was done in the turn decides that, never its words: something was looked up on the web, by the agent, its helpers or Nova, and no file was changed. The engine asks this once, at the end of the turn ([sources.rs](crates/nova-host/src/sources.rs)), and writes it down with that end. So a turn that is over never gets or loses its line. A page that was used with a sign-in is an errand and does not count.
+**An answer that was looked up says so, and work on code does not.** What was done in the turn decides that, never its words: something was looked up on the web, by the agent, its helpers or Nova, and no more was written than new documents: a text, a table, a page, a picture. A file that was there before, or one of code, is work on code. The engine asks this once, at the end of the turn ([sources.rs](crates/nova-host/src/sources.rs)), and writes it down with that end. So a turn that is over never gets or loses its line. A page that was used with a sign-in is an errand and does not count.
 
 In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `4 pages`. Where only searches are known: `2 searches`. As quiet as the rest of that line.
 
