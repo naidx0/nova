@@ -367,6 +367,17 @@ fn pictures_of_a_letter_that_one_writes() {
     s.types("b");
     s.until("another one", |s| !s.all(".letter-name").is_empty());
     both_looks(&mut s, "letter-new", &sizes);
+    wide(&mut s);
+    plain(&mut s, Key::Escape);
+    post.goes_away(true);
+    let row = row_of(&s, "Lunch on Friday");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("by the river"));
+    plain(&mut s, Key::Char('a'));
+    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("does not answer"));
+    s.press("#letter-text");
+    s.types("Noon is fine. I bring the cheese.");
+    both_looks(&mut s, "letter-without-names", &sizes);
 }
 
 /// A letter from the first key to "Sent": `NOVA_PICTURES=<folder>`, and

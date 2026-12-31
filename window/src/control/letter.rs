@@ -530,7 +530,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         for it in all[..some].iter(), key = it.it.id {
             <div>{|doc: &mut Document, at| one(doc, at, page, it)}</div>
         }
-        if more > 0 { <button class="act bare letter-more" on:click={press(|n| change(n, |page, _| page.letter.all = !page.letter.all))}>{if page.letter.all { "Show fewer".to_owned() } else { format!("{more} more drafts") }}</button> }
+        if more > 0 { <button class="act bare letter-more" on:click={press(|n| change(n, |page, _| page.letter.all = !page.letter.all))}>{if page.letter.all { "Show fewer".to_owned() } else { format!("{more} more {}", if more == 1 { "draft" } else { "drafts" }) }}</button> }
     </div>)
 }
 
