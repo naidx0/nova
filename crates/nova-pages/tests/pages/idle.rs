@@ -97,6 +97,7 @@ fn what_comes_down_comes_to_its_end_before_the_engine_goes() {
     w.pages.idle_after(Duration::from_millis(1));
     is_ready(&w);
     w.pages.close(page);
+    w.until("half of it", || has(|it| matches!(it, Download::Comes(50..))));
     w.until("its end", || has(|it| matches!(it, Download::Done | Download::Stopped)));
     let file = data.path().join("down").join("huge.bin");
     assert_eq!(std::fs::metadata(file).map(|it| it.len()).ok(), Some(700_000));

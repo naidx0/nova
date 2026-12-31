@@ -10,6 +10,7 @@ use super::{Engine, Inner};
 use crate::{PageId, Pages};
 
 const IDLE: Duration = Duration::from_secs(600);
+const AGAIN: Duration = Duration::from_secs(2);
 
 pub struct Idle {
     after: Cell<Duration>,
@@ -72,12 +73,14 @@ impl Inner {
 
     /// The time is over. What a site keeps only until the engine ends lasts, as when Nova is closed.
     pub fn idles(self: &Rc<Self>, page: &Rc<Page>) {
-        if self.spare.get() != Some(page.id) || !self.may_idle() || !matches!(&*self.engine.borrow(), Engine::On(_)) {
+        if self.spare.get() != Some(page.id) || !self.may_idle() {
             return;
         }
         if self.idle.kept.get() == Some(page.id) {
             return self.goes_idle(page.id);
         }
+        // An engine that does not answer is asked again, so also one that only begins.
+        self.timer(page.id, Timer::Idle, self.idle.after.get().max(AGAIN));
         // One that sleeps answers nobody.
         page.wake();
         let (up, id) = (Rc::downgrade(self), page.id);
