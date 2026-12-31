@@ -16,10 +16,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Once};
 
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::css::{Property, Value};
 use stencil_ui::{Document, NodeId, PaintCx, Plugin, gfx};
 
-use numbers::{Ask, Words, member, record};
+pub use numbers::Words;
+use numbers::{Ask, member, record};
 
 #[cfg(test)]
 pub mod tests;
@@ -88,11 +90,12 @@ struct Drawn {
     pulled: bool,
 }
 
-/// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be.
+/// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be. It sinks into the ground
+/// where these words stand.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn lies(doc: &mut Document, at: NodeId, member: &str) -> NodeId {
+pub fn lies(doc: &mut Document, at: NodeId, member: &str, words: Words) -> NodeId {
     let it = stencil_ui::ui!(retain doc, at => <div class="pull"></div>);
-    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", head(member));
+    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", ground(member, words));
     if doc.state::<String>(it) == Some(&style) {
         return it;
     }
@@ -151,10 +154,41 @@ fn size(doc: &mut Document, at: NodeId) -> [f32; 2] {
     [size.w / zoom, size.h / zoom]
 }
 
-/// The style of a ribbon under a head, whose words stand at its left.
+fn ground(member: &str, words: Words) -> String {
+    let words = match words {
+        Words::Nowhere => String::new(),
+        Words::Beside => ", \"beside\"".into(),
+        Words::Below(high) => format!(", {high}"),
+    };
+    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\"{words})")
+}
+
+/// Lays a sign over a ribbon, with its shadow: 40 large on a card and 72 on one that invites. `at` lies in the place of the
+/// ribbon, behind it. The middle of what one sees of the sign stands at 73% of the width, where the ribbon does, and so far down.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn head(member: &str) -> String {
-    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", \"beside\")")
+pub fn floats(doc: &mut Document, at: NodeId, sign: impl IconSet, size: f32, down: f32) -> NodeId {
+    let sign = sign.any();
+    let place = floating(doc, at, size, down, middle(sign));
+    use AnyIcon as Icon;
+    stencil_ui::ui!(retain doc, place => <i:{sign}/>);
+    place
+}
+
+/// The place for a sign that is no drawing of the set, as Nova's face. `off`: where the middle of what one sees of it lies, from
+/// that of its box, which is 1 large.
+pub fn floating(doc: &mut Document, at: NodeId, size: f32, down: f32, off: [f32; 2]) -> NodeId {
+    let [x, y] = off.map(|it| size * (0.5 + it));
+    let style = format!("--s: {size}px; left: calc(73% - {x}px); top: {}px", down - y);
+    stencil_ui::ui!(retain doc, at => <i class="over-ribbon" style={style} aria-hidden="true"></i>)
+}
+
+/// Where the middle of what one sees of a sign lies, from that of its box, which is 1 large. A computer stands on its foot and the
+/// arrow of a page hangs below it, so both lie lower than their box says.
+fn middle(sign: AnyIcon) -> [f32; 2] {
+    let Some(svg) = sign.svg() else { return [0.0; 2] };
+    let (size, ink) = (svg.size(), svg.tree().root.stroke_bounding_box);
+    let edge = size.w.max(size.h);
+    [ink.x + (ink.w - size.w) / 2.0, ink.y + (ink.h - size.h) / 2.0].map(|it| it / edge)
 }
 
 /// The kit knows how many dots of the screen one px has, and the rows get it from there.

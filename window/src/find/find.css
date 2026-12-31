@@ -14,7 +14,7 @@
 .hit:hover { background: rgb(255 255 255 / 6%); }
 .hit.on { background: rgb(255 255 255 / 10%); }
 /* As a lit row of every sheet: over white there is room for white words only. */
-.hit:is(.on, :hover) { color: var(--row-light); --words: var(--row-light); }
+.hit:hover, .hit.on { color: var(--row-light); --words: var(--row-light); }
 .hit .mark { width: 18px; flex: none; }
 .hit .says { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .hit .name { color: var(--words); font: var(--name); }

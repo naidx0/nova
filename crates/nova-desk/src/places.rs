@@ -761,6 +761,8 @@ pub(crate) struct Places {
     pub library: bool,
     #[serde(default)]
     pub made_by: crate::table::MadeBy,
+    #[serde(default)]
+    pub memory_as: crate::table::MemoryAs,
     /// The last number that a tab, a pane or a split got.
     last: u64,
     /// How far back Ctrl+Tab has gone while Ctrl is held.
@@ -1225,6 +1227,28 @@ impl Places {
             self.now = self.used.first().copied().filter(|id| *id != CENTRE);
         }
         tab
+    }
+
+    /// The open tabs, the one used last first.
+    pub(crate) fn last_used(&self) -> impl Iterator<Item = &Tab> {
+        self.used.iter().filter_map(|id| self.tab(*id))
+    }
+
+    /// All of this tab stands where that pane of the other one was, as large as it.
+    pub(crate) fn instead(&mut self, to: TabId, pane: PaneId, from: TabId) {
+        self.walk = None;
+        let Some(at) = self.tabs.iter().position(|it| it.id == from && it.id != to) else { return };
+        if self.tab(to).is_none_or(|it| it.tree.find(pane).is_none()) {
+            return;
+        }
+        let Tab { tree, at: front, .. } = self.remove(at);
+        self.go(to);
+        if let Some(tab) = self.here_mut() {
+            if let Some(part) = tab.tree.part(pane) {
+                *part = tree;
+            }
+            (tab.at, tab.full) = (front, None);
+        }
     }
 
     /// Out of this window, and not among what was closed: it is open in another one.
