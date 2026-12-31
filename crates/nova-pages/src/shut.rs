@@ -37,22 +37,26 @@ const ADDRESS: usize = 2_000_000;
 /// theirs, which the kit in the frame saw: for the engine it is also one when the window runs something here. All that needs a
 /// press comes on a line that the kit alone holds. Its end is the first thing that the frame sends, before anything of the
 /// agent is there, and no word of it stands anywhere: the frame can read the address of this page.
+/// Where the frame has a program of its own the engine can hear of the press after that line does, so a word waits for it.
 /// What the window tells takes back the press before, so no word can come from new data. The kit says so on that same line
 /// before the page hears it.
 const AROUND: &str = "
-let pressed = -1e9, line;
-const may = () => performance.now() - pressed < 5000 && navigator.userActivation?.isActive;
+let pressed = -1e9, line, waits = [];
 const is = { high: 0, said: 0, words: '', wheel: 0, opens: 0, did: 0 };
 const tells = () => { document.title = 'nova ' + encodeURIComponent(JSON.stringify(is)); };
+const goes = (left) => {
+    if (navigator.userActivation?.isActive) waits.forEach((does) => (does(), tells()));
+    else if (left) return void setTimeout(goes, 20, left - 1);
+    waits = [];
+};
 const asks = ({ data: { press, back, say, open } }) => {
     if (press) return void (pressed = performance.now());
     if (back) return void (pressed = -1e9);
-    if (open && may()) is.opens += 1;
-    if (typeof say === 'string' && may()) {
-        is.said += 1;
-        is.words = say.slice(0, 2000);
-    }
-    tells();
+    if (performance.now() - pressed > 5000) return;
+    const none = !waits.length;
+    if (open) waits.push(() => { is.opens += 1; });
+    if (typeof say === 'string') waits.push(() => { is.said += 1; is.words = say.slice(0, 2000); });
+    if (none) goes(50);
 };
 addEventListener('message', (it) => {
     if (it.source !== document.querySelector('iframe')?.contentWindow) return;
