@@ -747,7 +747,11 @@ impl Look<'_, '_> {
             Some((Why::Done, _)) if needs => {
                 it.today.1 = it.today.1.saturating_sub(1);
                 self.came(it, Came::LeftOut { why: OPEN_NOVA.into(), times: 1 });
-                self.tell(it, Some(id), OPEN_NOVA)?;
+                // Whoever shuts the window in the middle of the next one has heard it.
+                let before = it.runs.get(1).map(|run| &run.came);
+                if !matches!(before, Some(Came::LeftOut { why, .. }) if why == OPEN_NOVA) {
+                    self.tell(it, Some(id), OPEN_NOVA)?;
+                }
             }
             Some((Why::Done, run)) => {
                 let says = last(run).unwrap_or_else(|| "Done.".into());
