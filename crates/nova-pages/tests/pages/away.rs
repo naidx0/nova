@@ -109,13 +109,14 @@ fn a_column_of_a_page_is_where_it_was_too() {
 fn what_nobody_could_get_back_stays() {
     let (data, w) = crate::world();
     begins(&w);
-    std::fs::write(data.path().join("a.txt"), "words").expect("a file");
+    w.pages.downloads_into(&data.path().join("down"));
     let stays = [
         ("one with words in a field", left(&w, "/count", r#"type("Note", "not sent")"#)),
         ("one that writes each letter itself", left(&w, "/writes", r#"press("Note"); key("a"); key("b")"#)),
         ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
         ("one that thinks about it for longer than a second", left(&w, "/ponders", r#"press("Think")"#)),
         ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
+        ("one that loads a file", left(&w, "/brings", r#"press("Get it")"#)),
         ("one that an agent has", {
             let page = w.open_as(Profile::Mine, "/count");
             w.does(page, r#"press("Add")"#);
@@ -138,6 +139,28 @@ fn what_nobody_could_get_back_stays() {
     for (what, page) in stays {
         assert!(!w.pages.is_away(page), "{what} was put away");
     }
+}
+
+/// The microphone is made up by the engine. On a Mac this bare program has none.
+#[cfg(windows)]
+#[test]
+fn one_in_a_call_stays() {
+    // SAFETY: this test has its process for itself, and no other thread runs yet.
+    unsafe { std::env::set_var("NOVA_PAGES_MADE_UP", "1") };
+    let (_data, w) = crate::world();
+    begins(&w);
+    let plain = left(&w, "/me", "");
+    assert!(w.engine_says("--use-fake-device-for-media-stream"), "or it would open the real one");
+    w.pages.lets(&format!("http://127.0.0.1:{}", w.site.port), May::Hear, true);
+    let call = left(&w, "/hears#audio", "");
+    w.until("the microphone", || w.heard(call, |n| *n == News::Title("made up audio".into())));
+    three(&w);
+    goes(&w, plain, "a plain one");
+    w.wait(Duration::from_secs(20));
+    assert!(!w.pages.is_away(call), "it was put away");
+    assert!(
+        w.news.borrow().iter().rev().any(|(id, n)| *id == call && matches!(n, News::Listens(it) if !it.is_empty()))
+    );
 }
 
 /// Another window counts with this one: the computer has one memory, and the person one way to go to and fro.

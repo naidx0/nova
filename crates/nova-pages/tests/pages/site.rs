@@ -562,6 +562,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"huge.bin\"\r\n".into(),
             vec!["x".repeat(100_000); 7].join(DROP),
         ),
+        // Thirty, the last one after seven minutes.
+        "/endless" => (
+            "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"endless.bin\"\r\n".into(),
+            vec!["x".repeat(1_000); 30].join(DROP),
+        ),
+        "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),
         "/keys" => page("<input autofocus aria-label=Box><p id=out></p><script>onkeydown=e=>out.textContent+=e.key+(e.isTrusted?'+ ':'- ')</script>"),
