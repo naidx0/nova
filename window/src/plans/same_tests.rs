@@ -173,7 +173,7 @@ fn start_wins_over_dismiss_and_nothing_runs_twice() {
         }
         two.go("it is done", |it| it.each(|s| s.window.nova.desk.plan(it.home).is_some_and(Plan::over)));
         assert_eq!(two.plan().starts, 1);
-        assert!(two.each(|s| s.says(".step-now").contains("Live bench")), "{:?}", two.b.says(".talk-now"));
+        assert!(two.each(|s| Both::is_quiet(s) && s.all(".plan-off").is_empty()), "{:?}", two.b.says(".talk-now"));
     }
 }
 

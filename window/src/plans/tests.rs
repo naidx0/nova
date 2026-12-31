@@ -816,7 +816,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
         ([false, true, false], "4 stepsOpen the shop on Sundays too".into())
     );
     shop.press(&format!("#dismiss-{home}"));
-    assert_eq!(there(&shop), [false; 3]);
+    assert_eq!((there(&shop), shop.s.says(".step-now")), ([false, true, false], "Plan".into()));
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&format!("#{}", box_id(home)))));
 }
 
