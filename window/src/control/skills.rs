@@ -515,9 +515,12 @@ fn removes(doc: &mut Document, at: NodeId, d: &Desk, skill: &Skill, project: Wor
     if on.name.is_none() {
         heard = listed(&[&heard, &on.heard]);
     }
-    let skill = skill.clone();
-    let does = press(move |n| change(n, |_, d| d.remove_skill(project, &skill)));
-    ui!(retain doc, at => <button class="act bare" data-does="remove" aria-label={&heard} on:click={does}>"Remove"</button>)
+    ui!(retain doc, at =>
+        <button class="act bare" data-does="remove" aria-label={&heard} on:click={press({
+            let skill = skill.clone();
+            move |n| change(n, |_, d| d.remove_skill(project, &skill))
+        })}>"Remove"</button>
+    )
 }
 
 /// One line: which computer, and the one thing that one can do there. What was removed stands in the same line until one
