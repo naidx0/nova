@@ -510,6 +510,137 @@ fn a_page_with_many_pictures_is_still_loaded_again_when_its_style_is_written() {
     assert_eq!(again(&s, two), 1);
 }
 
+/// More than are looked at at once. Each has its turn, and no style waits long because of pictures.
+#[test]
+fn each_of_many_files_beside_a_page_is_looked_at_in_its_turn() {
+    let (mut s, talk) = far();
+    let named = |many: usize, end: &str| (0..many).map(|n| format!("{n}.{end}")).collect::<Vec<_>>();
+    let (styles, pictures) = (named(11, "css"), named(30, "png"));
+    let mut files: Vec<(&str, &[u8])> = styles.iter().chain(&pictures).map(|it| (it.as_str(), &b"one"[..])).collect();
+    files.push(("index.html", b"<h1>Boats</h1>"));
+    let studio = Studio::new(&files);
+    let page = studio.opens(&mut s, talk, "index.html");
+    styles.iter().chain(&pictures).for_each(|it| _ = studio.gets(&mut s, page, it).unwrap());
+    studio.takes();
+    let mut rounds = vec![];
+    for _ in 0..15 {
+        studio.looks(&mut s, page);
+        rounds.push(studio.takes().into_iter().map(|it| it.0).collect::<Vec<_>>());
+    }
+    assert!(rounds.iter().all(|it| it.len() == 10), "{rounds:?}");
+    for it in &styles {
+        assert!(rounds.windows(2).all(|two| two.concat().contains(it)), "{it} waits: {rounds:?}");
+    }
+    for it in &pictures {
+        assert!(rounds.concat().contains(it), "{it} is never looked at: {rounds:?}");
+    }
+    assert_eq!(again(&s, page), 0);
+    // Whichever of them is written: it has to stand still for one more look, and that one comes at once.
+    for (many, name) in ["0.css", "10.css", "29.png"].into_iter().enumerate() {
+        studio.writes(name, 8, b"two");
+        let mut looks = 0;
+        while again(&s, page) == many {
+            studio.looks(&mut s, page);
+            looks += 1;
+            assert!(looks <= if name.ends_with("css") { 3 } else { 16 }, "{name} was written, and nobody sees it");
+        }
+        assert_eq!(again(&s, page), many + 1);
+        studio.gets(&mut s, page, name).unwrap();
+    }
+}
+
+#[test]
+fn a_script_with_the_other_ending_counts_as_one_too() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<script type=module src=app.mjs>"), ("app.mjs", b"1")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    studio.gets(&mut s, page, "app.mjs").unwrap();
+    studio.writes("app.mjs", 8, b"2");
+    (0..2).for_each(|_| studio.looks(&mut s, page));
+    assert_eq!(again(&s, page), 1);
+}
+
+/// It is looked at whether somebody wrote the page itself, and what came is there.
+fn looks_at_it(s: &mut Screen, studio: &Studio, page: ThingId) {
+    afar::looks(&mut s.window.nova, page);
+    studio.reads(s, page);
+    s.run(48.0);
+}
+
+/// The engine has the page from before for as long as one reads its code.
+#[test]
+fn a_page_far_away_that_was_written_while_one_read_its_code_is_the_new_one_when_one_turns_back() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let code = |s: &mut Screen, says: &str| s.until("its code", |s| s.says(".file-room").contains(says));
+    let is_page = |s: &mut Screen| s.until("the page", |s| !s.all(".file-room .web").is_empty());
+    s.press(".file-turns");
+    code(&mut s, "Boats");
+    s.press(".file-turns");
+    is_page(&mut s);
+    assert_eq!(again(&s, page), 0, "nobody wrote it");
+    s.press(".file-turns");
+    code(&mut s, "Boats");
+    studio.writes("index.html", 8, b"<h1>Ships</h1>");
+    looks_at_it(&mut s, &studio, page);
+    code(&mut s, "Ships");
+    assert_eq!(again(&s, page), 0, "nobody sees it yet");
+    s.press(".file-turns");
+    is_page(&mut s);
+    assert_eq!(again(&s, page), 1);
+    assert_eq!(studio.gets(&mut s, page, "index.html"), whole(b"<h1>Ships</h1>"));
+    looks_at_it(&mut s, &studio, page);
+    assert_eq!(again(&s, page), 1, "it is that one now");
+}
+
+/// The page went there by itself: a link was pressed, or the arrow back.
+fn goes_to(s: &mut Screen, page: ThingId, name: &str, after: &str) {
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    let at = far_page::address(far_page::place(on, HOME), name) + after;
+    hears(s, page, News::Address(at));
+    hears(s, page, News::Title(name.into()));
+    hears(s, page, News::Loaded { ok: true });
+    s.jump(30.0);
+    assert_eq!(path(&s.window.nova, page).unwrap().to_string_lossy(), format!("{HOME}/{name}"));
+}
+
+/// The engine may bring it back as it kept it, without asking for the file.
+#[test]
+fn a_page_far_away_that_was_written_while_one_was_on_the_next_one_is_loaded_again_when_one_goes_back() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<a href=two.html>"), ("two.html", b"<h1>Two</h1>")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    goes_to(&mut s, page, "two.html", "");
+    studio.reads(&mut s, page);
+    goes_to(&mut s, page, "index.html", "");
+    studio.reads(&mut s, page);
+    assert_eq!(again(&s, page), 0, "nobody wrote any of them");
+    goes_to(&mut s, page, "two.html", "");
+    studio.reads(&mut s, page);
+    studio.writes("index.html", 8, b"<h1>Ships</h1>");
+    goes_to(&mut s, page, "index.html", "");
+    studio.reads(&mut s, page);
+    assert_eq!(again(&s, page), 1);
+}
+
+#[test]
+fn a_page_far_away_comes_back_to_where_it_was_in_itself() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let own = afar::lies(&s.window.nova, page).unwrap();
+    for after in ["?tab=2", "#prices", "?tab=2#prices"] {
+        goes_to(&mut s, page, "index.html", after);
+        assert_eq!(afar::lies(&s.window.nova, page).unwrap(), format!("{own}{after}"));
+        pages::anew(&mut s.window.nova, page);
+        let went = did(&s.window.nova).iter().rev().find(|it| it.1.starts_with("anew")).unwrap().1.clone();
+        assert_eq!(went, format!("anew {own}{after}"));
+    }
+    goes_to(&mut s, page, "index.html", "");
+    assert_eq!(afar::lies(&s.window.nova, page), Some(own));
+}
+
 /// It was opened for what lies in its folder. Under a name that leads to another one now stands another page.
 #[test]
 fn a_page_whose_name_leads_out_of_its_folder_now_is_not_shown_until_it_is_there_again() {
@@ -517,14 +648,9 @@ fn a_page_whose_name_leads_out_of_its_folder_now_is_not_shown_until_it_is_there_
     let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
     let page = studio.opens(&mut s, talk, "index.html");
     let on = s.window.nova.desk.host_on("other").unwrap();
-    let is_new = |s: &mut Screen| {
-        afar::looks(&mut s.window.nova, page);
-        studio.reads(s, page);
-        s.run(48.0);
-    };
     studio.leads.borrow_mut().insert("/home/ada/shop/index.html", "/home/ada/private/index.html");
     studio.writes("index.html", 8, b"<h1>Secret</h1>");
-    is_new(&mut s);
+    looks_at_it(&mut s, &studio, page);
     assert!(s.says(".file-not").contains("leads out of its folder"), "{}", s.text());
     let it = Wants { no: 99, place: far_page::place(on, "/home/ada/private"), name: "index.html".into(), part: None };
     hears(&mut s, page, News::Wants(it));
@@ -532,7 +658,7 @@ fn a_page_whose_name_leads_out_of_its_folder_now_is_not_shown_until_it_is_there_
     assert_eq!(again(&s, page), 0);
     studio.leads.borrow_mut().clear();
     studio.writes("index.html", 9, b"<h1>Ships</h1>");
-    is_new(&mut s);
+    looks_at_it(&mut s, &studio, page);
     assert!(s.all(".file-not").is_empty(), "{}", s.text());
     assert_eq!(studio.gets(&mut s, page, "index.html"), whole(b"<h1>Ships</h1>"));
     assert_eq!(again(&s, page), 1, "the engine still has the one from before");
