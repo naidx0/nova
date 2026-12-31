@@ -420,7 +420,8 @@ fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
             [("far left", x + 4.0), ("left", left - 8.0), ("right", left + across + 8.0), ("far right", x + w - 4.0)]
         {
             let one = downwards(&image, at, from, (y + h - from) as usize - 1);
-            let below = one.iter().enumerate().skip(150).filter(|it| it.1.abs_diff(page) > 1).collect::<Vec<_>>();
+            // The ground of the pane is no even one: without a graphics card Windows draws it in dots from 16 to 19.
+            let below = one.iter().enumerate().skip(150).filter(|it| it.1.abs_diff(page) > 2).collect::<Vec<_>>();
             if one[0] != 255 || !is_soft(&one) || (half(&one) - over).abs() > 3.0 || !below.is_empty() {
                 let (gone, all) = (half(&one), one.len());
                 wrong.push(format!("{wide}{then:?}, {name}: half gone at {gone}, over the box at {over}; of {all} dots these beside the box show it: {below:?}"));
