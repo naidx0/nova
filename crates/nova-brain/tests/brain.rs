@@ -376,6 +376,22 @@ fn a_source_that_is_away_is_seen_counted_and_found_nowhere_and_is_whole_when_it_
     assert_eq!(it.ask("", "ripe", None).unwrap().rows, 0, "agents are let in anew");
 }
 
+/// A newsletter of today is not looked for at the end of the week.
+#[test]
+fn everything_goes_by_time_also_what_went_to_many() {
+    let (_folder, mut it) = brain();
+    let one = |n: i64, bulk: bool| Came {
+        bulk,
+        ..came(&n.to_string(), &n.to_string(), &format!("{n}@example.com"), n * HOUR, "It is news.")
+    };
+    let mut all_of: Vec<_> = (1..80).map(|n| one(n, n % 4 == 1)).collect();
+    all_of.reverse();
+    it.put("mail", &all_of, None, NOW).unwrap();
+    let look = Look { count: 60, ..Look::default() };
+    let seen: Vec<_> = it.stream(&look, NOW).unwrap().talks.into_iter().map(|it| it.title).collect();
+    assert_eq!(seen, (1..=60).map(|n| format!("About {n}")).collect::<Vec<_>>());
+}
+
 #[test]
 fn machines_letters_to_many_and_what_is_old_wait_for_nobody() {
     let (_folder, mut it) = brain();
@@ -386,7 +402,6 @@ fn machines_letters_to_many_and_what_is_old_wait_for_nobody() {
     it.put("mail", &all_of, None, NOW).unwrap();
     let seen = all(&it);
     assert_eq!((seen.open, seen.waits), (3, 0), "{:?}", seen.talks);
-    assert!(seen.talks.last().unwrap().bulk, "what went to many stands last");
     assert_eq!(which(&it, Which::Done), ["About old"]);
 }
 
