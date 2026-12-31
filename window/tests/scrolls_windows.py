@@ -116,6 +116,7 @@ def scrolls(programs, rounds, room, out):
             if frames: its = drawn()[before:]; got |= {"drawn": len(its), "cost": of([(float(it[4]) - float(it[3])) * 1000 for it in its])}
             all_.setdefault((hand, name), []).append(got)
             print(row(f"{hand}, {name}", got), flush=True)
+            if not by: print(f"    it lies at {[round(it) for it in room_]}, and it says that it is {got['size']}", flush=True)
             if got["seen"] != "visible": raise SystemExit("it was a page that nobody sees")
 
     def nova(program, kind, works):

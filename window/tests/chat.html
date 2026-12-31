@@ -98,7 +98,12 @@ if (!STILL) setInterval(() => {
 // What came, and what one saw. A picture is looked at after it was made: only then stands what is really drawn.
 let frames = [], wheels = [], tasks = []
 // `?tells`: once the wheel rests, its title says it all, and the next turn begins anew.
-let rests = 0
+let rests = 0, stands = 0
+// And with `?tells=place` how far down it stands, of how much, once it does.
+if (location.search.includes('tells=place')) box.addEventListener('scroll', () => {
+  clearTimeout(stands)
+  stands = setTimeout(() => { document.title = `stands ${Math.round(box.scrollTop)} ${box.scrollHeight - box.clientHeight} ${box.offsetWidth - box.clientWidth}` }, 150)
+})
 if (location.search.includes('tells')) box.addEventListener('wheel', () => {
   if (rests) clearTimeout(rests); else begins()
   rests = setTimeout(() => { rests = 0; document.title = 'scrolled ' + ends() }, 700)
