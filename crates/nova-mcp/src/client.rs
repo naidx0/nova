@@ -132,23 +132,23 @@ fn only_installer_commands_get_longer_without_progress() {
 impl Client {
     /// Starts it, says hello and asks for its tools.
     pub async fn open(ready: &Ready) -> Result<Self, String> {
-        Self::opening(ready, None).await.map_err(Fault::words)
-    }
-
-    pub async fn opening(ready: &Ready, renew: Option<Renew>) -> Result<Self, Fault> {
-        Self::opening_with(ready, renew, None).await
+        Self::opening(ready, None, None, None).await.map_err(Fault::words)
     }
 
     /// Allow up to five start intervals for installers or a program that keeps printing progress.
-    pub async fn opening_with(
+    ///
+    /// `alone`: what `alone` said of this server before, if it ever spoke.
+    pub async fn opening(
         ready: &Ready,
+        alone: Option<bool>,
         renew: Option<Renew>,
         on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
     ) -> Result<Self, Fault> {
-        let both = matches!(ready.reach, Reach::Program { .. });
+        let both = matches!(ready.reach, Reach::Program { .. }) && alone != Some(true);
         match Self::begin(ready, renew.clone(), on_loading.clone(), both).await {
-            // Some old ones end when their first word is another than hello. That one gets the hello alone.
-            Err(Fault::Lost(_)) if both => Self::begin(ready, renew, on_loading, false).await,
+            // Some old ones end when their first word is another than hello. That one gets the hello alone. The other way
+            // round does not work: those that speak both go by their first word, and would all be old.
+            Err(Fault::Lost(_)) if both && alone.is_none() => Self::begin(ready, renew, on_loading, false).await,
             came => came,
         }
     }

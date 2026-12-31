@@ -2,8 +2,13 @@
 no path and no word of a setting is printed.
 
     python window/tests/servers_count.py                      this computer, as it is now (needs `pip install psutil`)
-    python window/tests/servers_count.py made <nova> [10 20] [newest]  so many made-up sessions that use three made-up servers each, on a Mac
-                                                              and on Linux. <nova> is `nova-host` with `--features pretend`, or `nova-window`
+    python window/tests/servers_count.py made <nova> [10 20] [newest]
+                                                              so many made-up sessions that use three made-up servers each, on a Mac
+                                                              and on Linux. <nova> is `nova-host` with `--features pretend`, or `nova-window`.
+                                                              newest: servers that say that they keep nothing for a session
+    python window/tests/servers_count.py waits <nova> [5] [newest]
+                                                              how long so many sessions that ask at once wait for their answers, from a
+                                                              server that needs a second to start
 
 A server is what was started for it and all below: `npx` starts a shell, and that the server. `different` are those that were
 started with other words or in another folder, so what stands above it is there more than once. MB is what counts against the
@@ -11,7 +16,7 @@ computer's memory: `phys_footprint` on a Mac, `private` on Windows, and on Linux
 What stands in an agent's own settings is known by what runs below the agent and has `mcp` in the words it was started with, so
 a server that calls itself otherwise is counted with its commands.
 """
-import collections, ctypes, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
+import collections, contextlib, ctypes, json, os, pathlib, re, shutil, signal, socket, subprocess, sys, tempfile, time, uuid
 
 import psutil
 
@@ -153,39 +158,84 @@ class Line:
         return id_
 
 
+@contextlib.contextmanager
+def runs(nova, data):
+    """An engine that only pretends, and the line of a window to it."""
+    (data / "host.sock").unlink(missing_ok=True)
+    engine = subprocess.Popen([str(nova), *([] if nova.stem == "nova-host" else ["host"]), str(data), "--pretend"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.time() + 30
+        while not (data / "host.sock").exists() and time.time() < end: time.sleep(0.05)
+        yield engine, Line(data)
+    finally:
+        engine.send_signal(signal.SIGTERM)
+        try: engine.wait(10)
+        except subprocess.TimeoutExpired: engine.kill()
+
+
+def begins(line, room):
+    (room / "work").mkdir()
+    place = str(uuid.uuid4()); line.does({"make_workspace": {"id": place, "name": "Made", "folder": str(room / "work")}})
+    return place
+
+
+def adds(line, servers):
+    line.say({"get": {"id": 1, "get": {"server": {"add": {"text": json.dumps({"mcpServers": servers}), "mail": False}}}}})
+    time.sleep(6)
+
+
+def session(line, place):
+    thing = str(uuid.uuid4()); line.does({"make": {"id": thing, "workspace": place, "kind": {"thread": {"pick": {"agent": "pretend"}}}, "name": None}})
+    return thing
+
+
+def says(line, thing, words):
+    line.does({"say": {"thing": thing, "item": str(uuid.uuid4()), "text": words, "files": [], "pick": None, "how": "next"}})
+
+
 def made(nova, counts, rests, newest):
     """What so many sessions hold that all are at work, and used each server once."""
     for many in counts:
-        room = pathlib.Path(tempfile.mkdtemp(prefix="count-")); data = room / "data"
-        engine = subprocess.Popen([str(nova), *([] if nova.stem == "nova-host" else ["host"]), str(data), "--pretend"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            end = time.time() + 30
-            while not (data / "host.sock").exists() and time.time() < end: time.sleep(0.05)
-            line = Line(data); (room / "work").mkdir()
-            place = str(uuid.uuid4()); line.does({"make_workspace": {"id": place, "name": "Made", "folder": str(room / "work")}})
-            servers = {}
+        room = pathlib.Path(tempfile.mkdtemp(prefix="count-"))
+        with runs(nova, room / "data") as (engine, line):
+            place, servers = begins(line, room), {}
             for name, script in SCRIPTS.items():
                 file = room / f"{name}.txt"; file.write_text(script)
                 servers[name] = {"command": shutil.which(name) or shutil.which("python3"), "args": [str(file), *newest]}
             servers["shell"] = {"command": "sh", "args": ["-c", f"{servers['node']['command']} {' '.join([str(room / 'node.txt'), *newest])}; true"]}
-            line.say({"get": {"id": 1, "get": {"server": {"add": {"text": json.dumps({"mcpServers": servers}), "mail": False}}}}})
-            time.sleep(6)
+            adds(line, servers)
             table(looks(engine.pid), f"{many} sessions, before the first: the engine alone")
-            words = "\n".join([*(f"use {name} find {{}}" for name in servers), "wait"])
-            for _ in range(many):
-                thing = str(uuid.uuid4()); line.does({"make": {"id": thing, "workspace": place, "kind": {"thread": {"pick": {"agent": "pretend"}}}, "name": None}})
-                line.does({"say": {"thing": thing, "item": str(uuid.uuid4()), "text": words, "files": [], "pick": None, "how": "next"}})
+            for _ in range(many): says(line, session(line, place), "\n".join([*(f"use {name} find {{}}" for name in servers), "wait"]))
             time.sleep(rests)
             table(looks(engine.pid), f"{many} sessions at work, each used {len(servers)} servers once")
-        finally:
-            engine.send_signal(signal.SIGTERM)
-            try: engine.wait(10)
-            except subprocess.TimeoutExpired: engine.kill()
-            shutil.rmtree(room, ignore_errors=True)
+        shutil.rmtree(room, ignore_errors=True)
+
+
+def waits(nova, many, newest):
+    """From the first of so many questions to the last answer: soon after it was added, and as the first thing that a new engine does."""
+    room = pathlib.Path(tempfile.mkdtemp(prefix="count-")); calls = room / "calls"
+    file = room / "slow.txt"; file.write_text("import time; time.sleep(1)\n" + SCRIPTS["python"] + f"    if how == 'tools/call': print(time.time(), file=open({str(calls)!r}, 'a'), flush=True)\n")
+    def asks(line, place):
+        all = [session(line, place) for _ in range(many)]
+        calls.write_text(""); began = time.time()
+        for one in all: says(line, one, "use slow find {}\nwait")
+        while len(came := calls.read_text().split()) < many:
+            if time.time() > began + 60: raise SystemExit("no answer")
+            time.sleep(0.02)
+        return max(map(float, came)) - began
+    with runs(nova, room / "data") as (_, line):
+        place = begins(line, room)
+        adds(line, {"slow": {"command": shutil.which("python3"), "args": [str(file), *newest]}})
+        print(f"{many} sessions ask at once: all answered after {asks(line, place):.1f} s", flush=True)
+    with runs(nova, room / "data") as (_, line): print(f"the same as the first thing after a restart: {asks(line, place):.1f} s", flush=True)
+    shutil.rmtree(room, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["made"]: 
+    if sys.argv[1:2] == ["waits"]:
+        newest = [it for it in sys.argv[3:] if it == "newest"]
+        waits(pathlib.Path(sys.argv[2]).resolve(), int(next((it for it in sys.argv[3:] if it not in newest), 5)), newest)
+    elif sys.argv[1:2] == ["made"]: 
         newest = [it for it in sys.argv[3:] if it == "newest"]
         made(pathlib.Path(sys.argv[2]).resolve(), [int(it) for it in sys.argv[3:] if it not in newest] or [10, 20], 20, newest)
     elif len(sys.argv) == 1:

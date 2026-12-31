@@ -3,7 +3,6 @@
 //!
 //! Only the program is shared. What a session may is asked for each call, before it comes here.
 use super::*;
-use nova_mcp::client::Renew;
 use std::sync::Weak;
 
 /// A server that runs. It ends when no session holds it any more, and one for all also when nobody asks it for a while.
@@ -104,6 +103,26 @@ impl Lines {
 }
 
 impl Host {
+    /// Starts one, and remembers which way it speaks.
+    pub(super) async fn opens(
+        &self,
+        id: ServerId,
+        ready: &Ready,
+        renew: Option<Renew>,
+        on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
+    ) -> std::result::Result<Client, Fault> {
+        let alone = crate::lock(&self.servers.alone).get(&id).copied();
+        let came = Client::opening(ready, alone, renew, on_loading).await;
+        let mut all = crate::lock(&self.servers.alone);
+        match &came {
+            Ok(client) => _ = all.insert(id, client.alone()),
+            // It lives and says no: a newer one may know the old way no more. The next try asks in both.
+            Err(Fault::Says(_)) => _ = all.remove(&id),
+            Err(_) => {}
+        }
+        came
+    }
+
     /// One that runs, if there is one for everybody, and otherwise a new one.
     pub(super) async fn one_for(
         self: &Arc<Self>,
@@ -111,7 +130,9 @@ impl Host {
         ready: &Ready,
         renew: Option<Renew>,
     ) -> std::result::Result<Use, Fault> {
-        if matches!(ready.reach, Reach::Address(_)) {
+        // Nobody waits for one that is not for them.
+        let alone = || crate::lock(&self.servers.alone).get(&it.id) == Some(&true);
+        if matches!(ready.reach, Reach::Address(_)) || alone() {
             return self.new_line(it, ready, renew).await;
         }
         let place = self.servers.lines.place(it.id, ready);
@@ -122,20 +143,17 @@ impl Host {
         {
             return Err(why.clone());
         }
-        if let Some(line) = last.line.upgrade() {
-            if line.client.alone() {
-                // Nobody waits for one that is not for them.
-                drop(last);
-                let new = self.new_line(it, ready, renew).await?;
-                place.lock().await.line = Arc::downgrade(&new.0);
-                return Ok(new);
-            }
-            if let Some(it) = line.used() {
-                return Ok(it);
-            }
+        // The first one that was started since the engine runs has said it only now.
+        if alone() {
+            drop(last);
+            return self.new_line(it, ready, renew).await;
+        }
+        if let Some(line) = last.line.upgrade().as_ref().and_then(Line::used) {
+            return Ok(line);
         }
         let new = self.new_line(it, ready, renew).await;
         match &new {
+            Ok(new) if new.alone() => {}
             Ok(new) => last.line = Arc::downgrade(&new.0),
             Err(why) => last.no = Some((Instant::now(), why.clone())),
         }
@@ -148,7 +166,7 @@ impl Host {
         ready: &Ready,
         renew: Option<Renew>,
     ) -> std::result::Result<Use, Fault> {
-        let client = Client::opening(ready, renew).await?;
+        let client = self.opens(it.id, ready, renew, None).await?;
         if client.tools != ready.tools {
             self.checked(it, Ok(&client)).map_err(|e| Fault::Says(crate::failed(e).words))?;
         }

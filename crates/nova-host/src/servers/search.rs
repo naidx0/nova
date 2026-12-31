@@ -1,6 +1,6 @@
 //! Bring back only the choices that match. A new connection needs no restart of the agent.
 use super::*;
-use nova_mcp::client::{Renew, allowed};
+use nova_mcp::client::allowed;
 use nova_model::{ItemId, What, servers::DirectTool};
 use serde_json::json;
 

@@ -23,7 +23,7 @@ use crate::{
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::{
-    client::{self, Client, Fault},
+    client::{self, Client, Fault, Renew},
     mailbox::is_not_taken,
 };
 use nova_model::{
@@ -168,6 +168,8 @@ pub struct Servers {
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
     lines: once::Lines,
+    /// Whether one keeps something for a session, of those that spoke since this engine runs. How it is asked goes by that.
+    alone: Mutex<HashMap<ServerId, bool>>,
 }
 
 impl Servers {
@@ -182,6 +184,7 @@ impl Servers {
             adds: tokio::sync::Mutex::new(()),
             grants: Mutex::default(),
             lines: once::Lines::default(),
+            alone: Mutex::default(),
         }
     }
 
@@ -579,7 +582,7 @@ impl Host {
         _ = fs::create_dir_all(&folder);
         let ready = self.ready(it, folder, false, None).await?;
         let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-        Client::opening(&ready, renew).await
+        self.opens(it.id, &ready, renew, None).await
     }
 
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
@@ -611,7 +614,7 @@ impl Host {
                         rev_loading.store(next_rev, Ordering::Relaxed);
                     }
                 });
-                Client::opening_with(&ready, renew, Some(on_loading)).await
+                self.opens(it.id, &ready, renew, Some(on_loading)).await
             }
             Ok(Err(why)) => Err(Fault::Says(why)),
             Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),

@@ -103,6 +103,18 @@ async fn an_old_one_that_takes_no_other_word_first_is_started_twice_only_once() 
     assert_eq!(h.shop.times("start in "), tried + 2);
 }
 
+/// A new version can know the hello no more. Then the next try finds the new way, and not only the next start of Nova.
+#[tokio::test]
+async fn one_that_was_old_and_is_new_works_with_the_next_press() {
+    let mut h = House::new("", 1, Engine::start).await;
+    h.shop.behave("modern");
+    h.w.ok(Act::Server(DoServer::Try { id: h.id })).await;
+    fails(&mut h.w, h.id, "Unsupported protocol version").await;
+    h.w.ok(Act::Server(DoServer::Try { id: h.id })).await;
+    works(&mut h.w, h.id).await;
+    assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
+}
+
 /// Each needs its own, so nobody waits until that of another one has said so.
 #[tokio::test]
 async fn five_that_need_one_each_start_them_at_the_same_moment() {
