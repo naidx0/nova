@@ -623,11 +623,12 @@ fn the_settings_of_who_sets_up_nova() {
     };
     let half = || {
         let mut s = starts(|_| ());
+        // They came over once.
+        super::web(&mut s.window.nova).brings = super::brings::Brings::read(&[("brought-over".into(), b"1".to_vec())]);
         with_browsers(&mut s);
         for (address, title) in [("https://news.example/", "News"), ("https://recipes.example/", "Recipes")] {
             _ = super::web(&mut s.window.nova).known.marks(address, title, true);
         }
-        super::brings::done(&mut s.window.nova);
         s
     };
     let opens = |it: &mut Look, moment: &str| {
