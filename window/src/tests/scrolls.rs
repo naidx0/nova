@@ -138,9 +138,15 @@ fn the_page_keys_go_through_a_talk() {
         press(&mut s, Key::PageUp, 1);
         assert_eq!(at(&s), 0.0, "and no further");
         press(&mut s, Key::End, 1);
-        // What was not seen yet is taken for higher or lower than it is, and the end with it.
-        let end = s.window.ui.max_scroll(talk).y;
-        assert!(at(&s) >= end - 1.0, "and to its end: {} of {end}", at(&s));
+        // What was not seen yet is taken for higher or lower than it is, and the end with it. Its agent writes on, and a line
+        // that came with this very picture is followed in the next ones.
+        let left = |s: &Screen| s.window.ui.max_scroll(talk).y - at(s);
+        let mut lefts = vec![left(&s)];
+        while lefts.last().is_some_and(|it| *it > 1.0) && lefts.len() < 40 {
+            s.frame();
+            lefts.push(left(&s));
+        }
+        assert!(lefts.last().is_some_and(|it| *it <= 1.0), "and to its end: so far from it in each picture {lefts:?}");
         assert_eq!(s.window.ui.focused().is_some(), boxed, "who writes still writes");
     }
     // Space is a letter in the box, and presses a button that has the keyboard.

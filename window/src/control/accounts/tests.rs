@@ -285,13 +285,19 @@ fn at_its_limit_nothing_moves() {
         assert_eq!(s.all(".pane.on .send.stops").len(), 1, "{says}: the button takes it back");
         assert!(s.says(".session .end").starts_with("Until "), "{}", s.says(".session"));
         // Nova's face looks about for half a minute after the last news. Then only the line where one types goes on and off,
-        // twice a second. With a sign that turns it never comes to that.
+        // twice a second. With a sign that turns, or a second that is counted, it never comes to that.
         let mut all = vec![];
         while all.last().is_none_or(|it| *it > 22) {
             assert!(all.len() < 12, "{says}: nobody works, and in each ten seconds so many pictures: {all:?}");
             all.push(crate::tests::asked(&mut s, 10_000.0));
         }
-        assert!(!s.window.rate.at_work());
+        // Before the pictures that this test asks for itself, one close behind the other.
+        assert!(!s.window.rate.at_work(), "{says}: the window rests");
+        let moves = (0..250).filter(|_| {
+            s.frame();
+            s.window.ui.animating()
+        });
+        assert_eq!(moves.count(), 0, "{says}: of 250 pictures");
     }
 }
 

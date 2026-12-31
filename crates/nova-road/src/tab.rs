@@ -4,7 +4,7 @@ use nova_desk::{
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
-    Answer, AskId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId, Who,
+    Answer, AskId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId, Tool, Who,
     WorkspaceId, called, does, first_line, plain,
     plans::{By, DoPlan, State},
     rooms::May,
@@ -750,7 +750,7 @@ fn runs(desk: &Desk, thread: ThingId) -> Option<Value> {
     if inside(desk, thread) {
         return None;
     }
-    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":it.is, "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
+    let front = desk.commands(thread).into_iter().map(|it| json!({"call":it.id, "is":words::short(&Tool::Run, it.is), "stops":!it.stops && !it.stays, "note":if it.stops { words::STOPPING } else if it.stays { NOT_ENDED } else { "" }}));
     let behind = desk.helping(thread).into_iter().filter_map(|it| {
         let (call, stops) = it.runs?;
         let note = if stops {

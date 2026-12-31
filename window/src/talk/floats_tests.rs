@@ -415,6 +415,38 @@ fn the_line_before_a_table_is_whole() {
     }
 }
 
+/// The arrow behind the word of the last column stands beside the table, and the ring of a head cell that has the keyboard goes
+/// around it. What ends the cover of the rows cut both.
+#[test]
+fn the_arrow_and_the_ring_at_the_head_of_a_table_are_whole() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 2.0);
+    let rows = [("Monday", 214), ("Tuesday", 187), ("Friday", 342)].map(|it| format!("\\n| {} | {} |", it.0, it.1));
+    send(&mut s, format!("say Every day:\\n\\n| Day | Orders |\\n|---|---|{}", rows.concat()));
+    s.until("all of it", |s| s.all(".answer th.sorts").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.over_nothing();
+    s.run(600.0);
+    let last = s.all(".answer th.sorts")[1];
+    let [x, y, w, h] = s.rect(last);
+    let place = [x - 6.0, y - 5.0, w + 20.0, h + 10.0];
+    let looks = |s: &mut Screen| {
+        s.stands();
+        crate::tests::dots(&s.image(), place)
+    };
+    let bare = looks(&mut s);
+    s.window.ui.focus(last);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    let seen = looks(&mut s);
+    let table = ".reads:not(.messenger) .talk-scroll .md .even:not(.broad)";
+    s.window.ui.add_sheet("bare", &format!("{table} {{ clip-path: none; }} {table} thead {{ box-shadow: none; }}"));
+    let whole = looks(&mut s);
+    let other = |a: &[Rgba8], b: &[Rgba8]| a.iter().zip(b).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 2).count();
+    assert!(other(&bare, &whole) > 100, "there is a ring, and an arrow");
+    let cut = other(&seen, &whole);
+    assert!(cut == 0, "{cut} dots of them are cut off");
+}
+
 /// In a narrow pane the groups stand close to each other, and no scrap of a word is left between or beside them.
 #[test]
 fn in_a_narrow_pane_no_scrap_of_a_word_stands_in_the_row_over_the_box() {
