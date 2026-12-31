@@ -328,8 +328,17 @@ fn the_list() {
             s.over(row);
             shot(s, &format!("{name}-narrow-pointer"));
         }
-        s.window.nova.act(|d| d.make_left(None));
+        s.window.nova.act(|d| {
+            d.show_lines(Lines::Two);
+            d.make_left(None);
+        });
         s.over_nothing();
+        // The light is in the middle of its way over the names at work.
+        s.jump((24_000.0 - s.now % 23_000.0) / 1000.0);
+        shot(s, "light");
+        s.window.ui.set_reduced_motion(true);
+        shot(s, "light-less-motion");
+        s.window.ui.set_reduced_motion(false);
         s.press("#settled");
         shot(s, "settled");
         if !small {
@@ -338,9 +347,6 @@ fn the_list() {
         }
     });
 }
-
-/// What a list of 2,000 costs: a step of the wheel, and one session of them that changes. The middle and the slowest twentieth
-/// of 120 steps, in milliseconds. It says something only beside another version on the same machine.
 
 /// What a list of 2,000 costs: a step of the wheel, and one session of them that changes. The middle and the slowest twentieth
 /// of 120 steps, in milliseconds. It says something only beside another version on the same machine.
