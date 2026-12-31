@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
-    Body, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Mark, Ms, PROTOCOL, Port, Row, Said, Sent, StartId, Thing, ThingId,
-    Who, Work, Workspace, WorkspaceId,
+    Body, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind, Mark, Ms, PROTOCOL, Port, Row,
+    Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace, WorkspaceId,
 };
 use nova_pages::{Form, News};
 use serde_json::{Value, json};

@@ -383,7 +383,7 @@ fn session(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId) -> NodeId {
         None if project.is_empty() => far.unwrap_or_default().to_owned(),
         None => from(project, far),
     };
-    let picture = |doc: &mut Document, at| ui!(retain doc, at => <span class="goes-picture">{|doc: &mut Document, at| marks::draw(doc, at, it.sign, marks::kind(it.kind))}</span>);
+    let picture = |doc: &mut Document, at| ui!(retain doc, at => <span class="goes-picture"><span class="now-on-sign">{|doc: &mut Document, at| marks::small(doc, at, it.sign, marks::kind(it.kind))}</span></span>);
     let goes = opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id))));
     pages::leads(doc, at, false, picture, [it.name, &second], End::of(&it), goes)
 }
