@@ -334,7 +334,10 @@ impl Host {
             AskServer::Install { folder, id, selected } => self.install(folder, id, selected).await,
             AskServer::RemovePlugin { id } => self.remove_plugin(id).await,
             AskServer::Plugins => self.plugins(),
-            AskServer::Uses => self.write(Keep::Soon, |w| uses::servers(w)).map(Got::ServerUses).map_err(crate::failed),
+            AskServer::Uses => {
+                self.writes_uses();
+                self.write(Keep::Soon, |w| uses::servers(w)).map(Got::ServerUses).map_err(crate::failed)
+            }
             AskServer::Preview { folder } => self.preview(folder).await.map(|p| Got::Plugins(vec![p])),
             AskServer::List { proof } => self.direct_tools(&proof).await.map(Got::DirectTools).map_err(crate::failed),
             AskServer::SignIn { server } => self.sign_in(server).await.map(Got::Visit),

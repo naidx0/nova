@@ -308,6 +308,8 @@ struct Host {
     skill_site: Option<String>,
     /// Held while a skill is put aside or comes back.
     skills_move: Mutex<()>,
+    counts: uses::Counts,
+    skill_words: skills::facts::Read,
     agents: Vec<Arc<dyn Agent>>,
     limits: Limits,
     /// How many programs may start at the same time.
@@ -554,6 +556,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             Some("https://api.github.com".into())
         },
         skills_move: Mutex::default(),
+        counts: Default::default(),
+        skill_words: Default::default(),
         agents,
         limits,
         starts: Semaphore::new(STARTS),

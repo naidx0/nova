@@ -1,15 +1,14 @@
 //! How often agents used each skill and each service of this computer, and which one did last. Kept here alone: no row says it,
 //! and no other computer hears it.
-use crate::Host;
+use crate::{Host, lock};
 use nova_agents::{Event, SkillFile};
-use nova_model::{
-    Call, CallState, Ms, Pick, ServerId, ServerUses, SkillId, Tool, Uses, WorkspaceId, files, of_account,
-};
-use nova_store::{Keep, Result, Write};
+use nova_model::{Call, CallState, Ms, ServerId, ServerUses, ThingId, Tool, Uses, files, of_account};
+use nova_store::{Keep, Result, Write, now};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use uuid::Uuid;
 
@@ -30,26 +29,14 @@ pub fn since(w: &Write) -> Result<Option<Ms>> {
     w.kept(SINCE, Uuid::nil())
 }
 
-fn key(project: WorkspaceId, skill: &SkillId) -> Uuid {
-    match skill {
-        SkillId::Home(path) => Uuid::new_v5(&Uuid::nil(), path.as_bytes()),
-        SkillId::Project(path) => Uuid::new_v5(&project.0, path.as_bytes()),
-    }
+/// One skill is one by its real folder, however many others lead to it.
+fn key(file: &Path) -> Uuid {
+    let real = files::real(file).unwrap_or_else(|_| file.into());
+    Uuid::new_v5(&Uuid::nil(), spelled(&real).as_bytes())
 }
 
-pub fn of_skill(w: &Write, project: WorkspaceId, skill: &SkillId) -> Result<Option<Uses>> {
-    w.kept(SKILL, key(project, skill))
-}
-
-fn one_more(w: &mut Write, kind: &str, id: Uuid, agent: &str) -> Result<()> {
-    let was = w.kept::<Uses>(kind, id)?.unwrap_or_default();
-    let agent = of_account(agent).0.into();
-    w.keep(kind, id, Some(&Uses { times: was.times.saturating_add(1), last: w.now, agent }))
-}
-
-/// `by` is who works there now. Nothing: another computer asked for it.
-pub fn server(w: &mut Write, id: ServerId, by: Option<Pick>) -> Result<()> {
-    one_more(w, SERVER, id.0, by.as_ref().map_or("", |it| &it.agent))
+pub fn of_skill(w: &Write, file: &Path) -> Result<Option<Uses>> {
+    w.kept(SKILL, key(file))
 }
 
 pub fn server_goes(w: &mut Write, id: ServerId) -> Result<()> {
@@ -61,42 +48,148 @@ pub fn servers(w: &Write) -> Result<ServerUses> {
     Ok(ServerUses { since: since(w)?.unwrap_or(w.now), uses })
 }
 
-/// What one program took in this turn. Each counts once, whatever it does with it.
+/// What was used in the turns that go on now, each by the session at the top of those that work for it. Nothing: a session on
+/// another computer. It is written down when that turn ends, after a minute, or when somebody looks.
 #[derive(Default)]
-pub struct Taken(HashSet<SkillId>);
+pub struct Counts(Mutex<HashMap<Option<ThingId>, Turn>>);
 
-/// The program of a session, as far as it matters here.
-pub struct Works<'a> {
-    pub project: WorkspaceId,
-    pub agent: &'a str,
-    pub folder: &'a Path,
-    pub skills: &'a [SkillFile],
+#[derive(Default)]
+struct Turn {
+    all: HashMap<(&'static str, Uuid), Use>,
+    /// Somebody writes it down within a minute.
+    awaited: bool,
 }
 
-impl Taken {
-    pub fn anew(&mut self) {
-        self.0.clear();
-    }
+struct Use {
+    /// So many are not written down yet.
+    times: u32,
+    last: Ms,
+    agent: String,
+    written: bool,
+}
 
-    pub fn takes<'a>(&mut self, host: &Arc<Host>, by: &Works, skills: impl IntoIterator<Item = &'a SkillFile>) {
-        let new: Vec<_> = skills.into_iter().map(|it| &it.skill.id).filter(|id| self.0.insert((*id).clone())).collect();
-        if new.is_empty() {
-            return;
+const LATEST: Duration = Duration::from_secs(60);
+
+/// The session for whose turn this one works.
+fn top(w: &Write, thing: ThingId) -> Result<ThingId> {
+    let mut at = thing;
+    // No more than so many: a row could be wrong.
+    for _ in 0..16 {
+        let Some(from) = w.thing(at)?.and_then(|it| it.from) else { break };
+        if w.turn(from)?.is_none() {
+            break;
         }
-        // A count that is lost holds no work up.
-        let _ =
-            host.write(Keep::Soon, |w| new.iter().try_for_each(|id| one_more(w, SKILL, key(by.project, id), by.agent)));
+        at = from;
+    }
+    Ok(at)
+}
+
+impl Host {
+    /// A skill counts once for a turn, a service with each call.
+    fn notes_uses(self: &Arc<Self>, by: Option<ThingId>, kind: &'static str, ids: &[Uuid], agent: &str) {
+        let at = by.map(|it| self.write(Keep::Soon, |w| top(w, it)).unwrap_or(it));
+        let agent = of_account(agent).0;
+        let mut all = lock(&self.counts.0);
+        let turn = all.entry(at).or_default();
+        for id in ids {
+            let new = || Use { times: 0, last: 0, agent: String::new(), written: true };
+            let first = !turn.all.contains_key(&(kind, *id));
+            let one = turn.all.entry((kind, *id)).or_insert_with(new);
+            one.times += u32::from(first || kind == SERVER);
+            (one.last, one.agent, one.written) = (now(), agent.into(), false);
+        }
+        if !std::mem::replace(&mut turn.awaited, true) {
+            let host = Arc::downgrade(self);
+            self.spawn(async move {
+                tokio::time::sleep(LATEST).await;
+                if let Some(host) = host.upgrade() {
+                    host.writes_uses();
+                }
+            });
+        }
     }
 
-    /// Also what a helper within its program does.
-    pub fn hears(&mut self, host: &Arc<Host>, by: &Works, mut event: &Event) {
+    /// A call is on its way to this service. No session: another computer asked for it.
+    pub(crate) fn uses_server(self: &Arc<Self>, by: Option<ThingId>, id: ServerId, agent: &str) {
+        self.notes_uses(by, SERVER, &[id.0], agent);
+    }
+
+    pub(crate) fn uses_skills<'a>(self: &Arc<Self>, by: &Works, skills: impl IntoIterator<Item = &'a SkillFile>) {
+        let mut ids: Vec<_> = skills.into_iter().map(|it| key(&it.file)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if !ids.is_empty() {
+            self.notes_uses(Some(by.thing), SKILL, &ids, by.agent);
+        }
+    }
+
+    /// What this event of a program took, also when a helper within it did.
+    pub(crate) fn uses_by(self: &Arc<Self>, by: &Works, mut event: &Event) {
         while let Event::Helper { event: inner, .. } = event {
             event = inner;
         }
         if let Event::Call { call, .. } = event {
-            self.takes(host, by, taken(by.skills, by.folder, host.home.as_deref(), call));
+            self.uses_skills(by, taken(by.skills, by.folder, self.home.as_deref(), call));
         }
     }
+
+    /// All that is not written down yet. The turns that go on still know what counted in them.
+    pub(crate) fn writes_uses(self: &Arc<Self>) {
+        let mut new = vec![];
+        lock(&self.counts.0).retain(|at, turn| {
+            turn.awaited = false;
+            new.extend(turn.news());
+            // Between turns nobody would clear it.
+            at.is_some_and(|it| matches!(self.write(Keep::Soon, |w| w.turn(it)), Ok(Some(_))))
+        });
+        self.puts_uses(new);
+    }
+
+    /// A turn is over, and the next one counts anew.
+    pub(crate) fn ends_uses(self: &Arc<Self>, thing: ThingId) {
+        let turn = lock(&self.counts.0).remove(&Some(thing));
+        self.puts_uses(turn.into_iter().flat_map(|mut it| it.news()).collect());
+    }
+
+    fn puts_uses(self: &Arc<Self>, new: Vec<((&'static str, Uuid), Uses)>) {
+        if new.is_empty() {
+            return;
+        }
+        // A count that is lost holds no work up.
+        let _ = self.write(Keep::Soon, |w| {
+            for ((kind, id), uses) in &new {
+                // Dropped meanwhile.
+                if *kind == SERVER && w.server(ServerId(*id))?.is_none() {
+                    continue;
+                }
+                let was = w.kept::<Uses>(kind, *id)?.unwrap_or_default();
+                let times = was.times.saturating_add(uses.times);
+                // Of two turns that end together the one that used it last is named.
+                let last = if was.last > uses.last { was } else { uses.clone() };
+                w.keep(kind, *id, Some(&Uses { times, ..last }))?;
+            }
+            Ok(())
+        });
+    }
+}
+
+impl Turn {
+    fn news(&mut self) -> Vec<((&'static str, Uuid), Uses)> {
+        let new = self.all.iter_mut().filter(|it| !it.1.written);
+        new.map(|(is, it)| {
+            it.written = true;
+            (*is, Uses { times: std::mem::take(&mut it.times), last: it.last, agent: it.agent.clone() })
+        })
+        .collect()
+    }
+}
+
+/// The program of a session, as far as it matters here.
+pub struct Works<'a> {
+    pub thing: ThingId,
+    pub agent: &'a str,
+    pub folder: &'a Path,
+    pub skills: &'a [SkillFile],
 }
 
 /// The skills that this call took: its program names one, or reads the file that says how it is done.
@@ -116,11 +209,14 @@ fn taken<'a>(skills: &'a [SkillFile], folder: &Path, home: Option<&Path>, call: 
                 let name = name.split(':').next().unwrap_or_default();
                 return named(name.strip_suffix("/SKILL.md").unwrap_or(name));
             }
-            let at = folder.join(without_lines(&call.target));
-            if at.extension().is_none_or(|it| !it.eq_ignore_ascii_case("md")) {
+            // This stands in the way of every call, so the end of the path comes first, and the disk only for a skill.
+            let target = without_lines(&call.target);
+            let ends = |it: &&SkillFile| ends_as(target, &it.file);
+            if !on().any(|it| ends(&it)) {
                 return vec![];
             }
-            let same: Vec<_> = on().filter(|it| spelled(&it.file) == spelled(&at)).collect();
+            let at = folder.join(target);
+            let same: Vec<_> = on().filter(ends).filter(|it| spelled(&it.file) == spelled(&at)).collect();
             if !same.is_empty() {
                 return same;
             }
@@ -132,10 +228,20 @@ fn taken<'a>(skills: &'a [SkillFile], folder: &Path, home: Option<&Path>, call: 
         }
         Tool::Run if call.target.contains(".md") => {
             let command = plain(&call.target);
-            on().filter(|it| ways(&it.file, folder, home).iter().any(|at| shows(&command, at))).collect()
+            let named = |it: &&SkillFile| name_of(&it.file).is_some_and(|it| command.contains(&plain(it)));
+            on().filter(named).filter(|it| ways(&it.file, folder, home).iter().any(|at| shows(&command, at))).collect()
         }
         _ => vec![],
     }
+}
+
+fn name_of(file: &Path) -> Option<&str> {
+    file.file_name()?.to_str()
+}
+
+fn ends_as(path: &str, file: &Path) -> bool {
+    let last = path.rsplit(if cfg!(windows) { &['/', '\\'][..] } else { &['/'][..] }).next();
+    last.zip(name_of(file)).is_some_and(|(a, b)| if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b })
 }
 
 /// Some programs write which lines behind the path.

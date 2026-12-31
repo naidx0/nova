@@ -1,18 +1,47 @@
 //! What one finds out about a skill by looking into its folder. Nothing in it is run, and no link is followed.
 use super::{FILES, HEADER};
+use crate::lock;
 use nova_agents::SkillFile;
 use nova_model::{Ms, SkillFacts};
 use std::{
+    collections::HashMap,
     fs,
-    io::{self, Read},
-    path::Path,
-    time::UNIX_EPOCH,
+    io::{self, Read as _},
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 /// So many names of what lies at the top.
 const NAMES: usize = 12;
 /// More than anybody writes for an agent.
 const WORDS: u64 = 1 << 20;
+
+/// How many words each file held when it was read, and how it looked then. One that looks so still is not read again.
+#[derive(Default)]
+pub(crate) struct Read(Mutex<HashMap<PathBuf, (Looks, u32)>>);
+
+type Looks = (Option<SystemTime>, u64);
+
+impl Read {
+    fn words(&self, file: &Path) -> u32 {
+        let looks = file.metadata().map(|it| (it.modified().ok(), it.len())).ok();
+        let known = lock(&self.0).get(file).filter(|it| it.0.0.is_some() && Some(it.0) == looks).map(|it| it.1);
+        known.unwrap_or_else(|| {
+            let words = words(file).as_deref().map_or(0, |text| count(body(text)));
+            let mut all = lock(&self.0);
+            if all.len() >= FILES {
+                all.clear();
+            }
+            looks.map(|looks| all.insert(file.into(), (looks, words)));
+            words
+        })
+    }
+}
+
+fn count(text: &str) -> u32 {
+    text.split_whitespace().count() as u32
+}
 
 /// All the skills of one list together look at so many files at most.
 pub(super) struct Left(usize);
@@ -23,13 +52,12 @@ impl Default for Left {
     }
 }
 
-pub(super) fn of(it: &SkillFile, left: &mut Left) -> SkillFacts {
-    let count = |text: &str| text.split_whitespace().count() as u32;
+pub(super) fn of(it: &SkillFile, read: &Read, left: &mut Left) -> SkillFacts {
     let mut facts = SkillFacts {
         here: None,
         files: 1,
         adds: count(&it.skill.name) + count(&it.skill.description),
-        reads: words(&it.file).as_deref().map_or(0, |text| count(body(text))),
+        reads: read.words(&it.file),
         ..SkillFacts::default()
     };
     // A command of a plugin is one file, and has no folder of its own.

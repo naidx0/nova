@@ -341,10 +341,10 @@ impl Host {
             if !active() || !service.enabled(w)? || !may_now(w, it.id, &old)? {
                 return tools::refuse(NoCode::Forbidden, search::OFF);
             }
-            remember(w, id)?;
-            uses::server(w, it.id, None)
+            remember(w, id)
         })
         .map_err(crate::failed)?;
+        self.uses_server(None, it.id, "");
         let call = async {
             match service.client.call(name, &arguments).await {
                 Ok(result) => Ok(FromService::Answer(nova_model::tools::ToolResult(result))),

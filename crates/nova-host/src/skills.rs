@@ -1,5 +1,5 @@
 //! Read the headings in the two skill folders, without executing anything from them.
-mod facts;
+pub(crate) mod facts;
 pub(crate) mod gone;
 mod link;
 use crate::{Host, tools};

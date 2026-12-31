@@ -589,10 +589,14 @@ impl Host {
         let plugins = self.skill_plugins()?;
         let local = all.iter().any(|it| matches!(it.skill.id, SkillId::Project(_)));
         let tracked = if local { tracked(&project) } else { HashSet::new() };
+        self.writes_uses();
         let mut left = facts::Left::default();
         let known = |it: &&SkillFile| it.skill.switchable() && !it.file.as_os_str().is_empty();
-        let mut facts: Vec<_> =
-            all.iter().filter(known).map(|it| (it.skill.id.clone(), facts::of(it, &mut left))).collect();
+        let mut facts: Vec<_> = all
+            .iter()
+            .filter(known)
+            .map(|it| (it.file.clone(), it.skill.id.clone(), facts::of(it, &self.skill_words, &mut left)))
+            .collect();
         let goes = |it: SkillFile| {
             let id = it.skill.id;
             let way = match (&id, it.skill.notice) {
@@ -606,8 +610,8 @@ impl Host {
         };
         let goes = all.into_iter().filter_map(goes).collect();
         let read = |w: &mut Write| {
-            for (id, it) in &mut facts {
-                it.uses = uses::of_skill(w, workspace, id)?;
+            for (file, _, it) in &mut facts {
+                it.uses = uses::of_skill(w, file)?;
             }
             Ok((w.all_kept::<Gone>(GONE)?, uses::since(w)?))
         };
@@ -620,7 +624,12 @@ impl Host {
         };
         let mut gone: Vec<_> = kept.into_iter().filter_map(mine).collect();
         gone.sort_by_key(|it| std::cmp::Reverse((it.0, it.1.id)));
-        Ok(SkillWays { goes, gone: gone.into_iter().map(|it| it.1).collect(), facts, counts })
+        Ok(SkillWays {
+            goes,
+            gone: gone.into_iter().map(|it| it.1).collect(),
+            facts: facts.into_iter().map(|it| (it.1, it.2)).collect(),
+            counts,
+        })
     }
 }
 
