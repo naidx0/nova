@@ -548,3 +548,58 @@ fn tests_are_of_the_folder_of_the_work_where_the_agent_says_both() {
         assert_eq!(of(wrote, ran), "Unsaid: The tests ran", "{wrote:?} in {ran}");
     }
 }
+
+/// The usual end of a piece of work stays green: checks that write nothing into the sources. Each stands beside its sister that
+/// writes there, or can.
+#[test]
+fn checks_after_the_tests_leave_them_green_and_what_mends_does_not() {
+    let mut wrong = vec![];
+    for (checks, writes) in [
+        ("cargo check --all-targets", "cargo fix"),
+        ("cargo build --release", "cargo build --config build.toml"),
+        ("cargo clippy -p shop -- -D warnings", "cargo clippy --fix --allow-dirty"),
+        ("cargo +nightly clippy 2>&1 | tail -5", "cargo +nightly clippy --fix"),
+        ("cargo fmt --check", "cargo fmt"),
+        ("cargo fmt --all -- --check", "cargo fmt --all"),
+        ("npx tsc --noEmit", "npx tsc --init"),
+        ("tsc -p .", "tsc -b"),
+        ("tsc --noEmit -p web", "tsc --OutDir src"),
+        ("npx eslint src", "npx eslint --fix src"),
+        ("eslint .", "eslint . -o src/list.ts"),
+        ("npx biome check src", "npx biome check --write src"),
+        ("biome check .", "biome check --apply ."),
+        ("ruff check .", "ruff check --fix ."),
+        ("ruff check src", "ruff check --add-noqa src"),
+        ("npx prettier --check .", "npx prettier --write ."),
+        ("prettier --check src", "prettier --check --write src"),
+        ("prettier -c src", "prettier src"),
+        ("mypy src", "mypy --install-types src"),
+        ("python3 -m mypy .", "stubgen src"),
+        ("pyright", "pyright --createstub shop"),
+        ("go build ./...", "go build -mod=mod ./..."),
+        ("go vet ./...", "go vet -fix ./..."),
+        ("cargo fmt --check && cargo clippy && git status", "cargo clippy && cargo fmt"),
+    ] {
+        let after = |does: &str| then(|t| runs(t, does, "2 lines", 0, true));
+        if after(checks) != passed() {
+            wrong.push(format!("{checks}: {:?}", after(checks)));
+        }
+        if after(writes) != ran() {
+            wrong.push(format!("{writes}: {:?}", after(writes)));
+        }
+    }
+    // Nobody knows what these begin.
+    for other in ["npm run lint", "npm run typecheck", "yarn eslint .", "./tools/eslint .", "make check"] {
+        let is = then(|t| runs(t, other, "2 lines", 0, true));
+        if is != ran() {
+            wrong.push(format!("{other}: {is:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // They can write all the same, by the settings of a project. So the engine has to have looked at the folder after them.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "");
+    runs(&mut t, "npm test", GOOD, 0, true);
+    runs(&mut t, "npx tsc", "no output", 0, true);
+    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+}
