@@ -437,3 +437,50 @@ fn what_nobody_answers_says_so() {
     let auto: Vec<_> = got["mail"].as_array().unwrap().iter().map(|it| it["auto"] == true).collect();
     assert_eq!(auto, [true, true, false, false], "what came from others stays as it was: {got}");
 }
+
+/// #743, 80: Nova asked every two minutes, and so late was a letter here.
+#[test]
+fn a_mailbox_says_by_itself_that_something_came_or_was_read_elsewhere() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    let named = it.ask("tools/list", json!({})).to_string();
+    assert!(!named.contains("hear_mail"), "{named}");
+    let (ok, words) = it.call("hear_mail", json!({"on": true}));
+    assert!(ok, "{words}");
+    let waits = |many: usize| {
+        for _ in 0..400 {
+            if post.heard().iter().filter(|it| *it == "IDLE").count() >= many {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("it never listens: {:?}", post.heard());
+    };
+    waits(1);
+    // To say it twice is to say it once.
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    let hears = |it: &mut Program| {
+        let mut line = String::new();
+        it.from.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["method"].clone()
+    };
+    post.comes(PRINTER);
+    assert_eq!(hears(&mut it), "notifications/mail");
+    waits(2);
+    post.reads_one(1);
+    assert_eq!(hears(&mut it), "notifications/mail");
+    assert_eq!(post.heard().iter().filter(|it| *it == "LOGIN").count(), 1, "{:?}", post.heard());
+    assert_eq!(post.changes(), [""; 0], "to listen changes nothing");
+}
+
+#[test]
+fn a_mail_server_that_says_nothing_by_itself_is_left_alone() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    post.is_silent();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    post.comes(PRINTER);
+    assert_eq!(it.unread().len(), 2, "it answers as before, and nothing stands before the answer");
+    assert!(!post.heard().contains(&"IDLE".to_owned()), "{:?}", post.heard());
+}

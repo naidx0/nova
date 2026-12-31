@@ -262,6 +262,44 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
+/// #743, 80. The rounds are as seldom here as in the real one: every two minutes.
+#[tokio::test]
+async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_over_here() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    let open = |w: &Window, title: &str| {
+        w.decisions.iter().any(|it| it.source == MAIL && it.title == title && it.state == Decided::Open)
+    };
+    s.w.until("the first letter", |w| open(w, "Paper")).await;
+    s.w.until("it listens", |_| post.heard().contains(&"IDLE".to_owned())).await;
+    // A window that comes makes it look, too, at the most ten seconds later.
+    s.w.wait(12_000).await;
+
+    let began = std::time::Instant::now();
+    post.comes("From: Ada <ada@example.com>\nSubject: Plums\nMessage-ID: <plums@example.com>\n\nWhich day?\n");
+    s.w.until("the letter that came", |w| open(w, "Plums")).await;
+    let mut there = s.stream(Which::Open).await.talks;
+    while !there.iter().any(|it| it.title == "Plums") {
+        assert!(began.elapsed().as_secs() < 15, "{there:?}");
+        s.w.wait(100).await;
+        there = s.stream(Which::Open).await.talks;
+    }
+
+    // On the phone.
+    let head = "In-Reply-To: <plums@example.com>\nDate: Thu, 31 Dec 2026 10:00:00 +0000";
+    post.writes(&format!("From: me@example.com\nSubject: Re: Plums\nMessage-ID: <a1@example.com>\n{head}\n\nSaturday.\n"));
+    post.reads_one(2);
+    s.w.until("it is over", |w| !open(w, "Plums")).await;
+    assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    assert!(open(&s.w, "Paper"), "the other one still waits");
+    assert_eq!(post.changes(), [""; 0]);
+}
+
 fn sources(it: &Stream) -> Vec<(&str, &str)> {
     it.feeds.iter().filter(|it| it.kind == brain::Kind::Mail).map(|it| (&*it.key, &*it.name)).collect()
 }

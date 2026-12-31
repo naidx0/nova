@@ -6,6 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex, PoisonError},
     thread,
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -24,6 +25,8 @@ struct Post {
     marked: std::collections::BTreeMap<usize, bool>,
     /// Nobody can reach it.
     away: bool,
+    /// It does not know how to say by itself that something came.
+    silent: bool,
     /// It is Gmail: its number, whether it is important there, and in which category it lies.
     marks: Vec<(usize, bool, String)>,
     /// Which conversation a letter is in, by something that stands in it.
@@ -93,6 +96,16 @@ impl PostOffice {
     /// The person has read so many, from the oldest on.
     pub fn reads(&self, many: usize) {
         self.post().read = many;
+    }
+
+    /// They have read this one somewhere else.
+    pub fn reads_one(&self, number: usize) {
+        self.post().marked.insert(number, true);
+    }
+
+    /// It only answers, and never says anything by itself.
+    pub fn is_silent(&self) {
+        self.post().silent = true;
     }
 
     /// The numbers of those in the inbox that are read.
@@ -347,8 +360,43 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             let era = if folder == "all" || folder == "Archive" { 8 } else { lock(post).era };
             write!(wire, "* {} EXISTS\r\n* OK [UIDVALIDITY {era}] ok\r\n", lock(post).folder(&folder).len())?;
             write!(wire, "{tag} OK [READ-ONLY] looked\r\n")?;
-        } else if what == "CAPABILITY" && lock(post).is_gmail() {
-            write!(wire, "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\n{tag} OK those\r\n")?;
+        } else if what == "CAPABILITY" {
+            let more = {
+                let post = lock(post);
+                [(" IDLE", !post.silent), (" X-GM-EXT-1", post.is_gmail())]
+            };
+            let more: String = more.iter().filter(|it| it.1).map(|it| it.0).collect();
+            write!(wire, "* CAPABILITY IMAP4rev1{more}\r\n{tag} OK those\r\n")?;
+        } else if what == "IDLE" && !lock(post).silent {
+            write!(wire, "+ idling\r\n")?;
+            wire.set_read_timeout(Some(Duration::from_millis(10)))?;
+            let is = || {
+                let post = lock(post);
+                (post.letters.len(), post.marked.clone())
+            };
+            let mut had = is();
+            let mut ends = String::new();
+            while !ends.ends_with('\n') {
+                match lines.read_line(&mut ends) {
+                    Ok(0) => return Ok(()),
+                    Ok(_) => break,
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                    Err(e) => return Err(e),
+                }
+                if lock(post).away {
+                    return Ok(());
+                }
+                let now = is();
+                if now.0 != had.0 {
+                    write!(wire, "* {} EXISTS\r\n", now.0)?;
+                }
+                if now.1 != had.1 {
+                    write!(wire, "* 1 FETCH (FLAGS (\\Seen))\r\n")?;
+                }
+                had = now;
+            }
+            wire.set_read_timeout(None)?;
+            write!(wire, "{tag} OK done\r\n")?;
         } else if let Some((which, name)) =
             what.strip_prefix("UID SEARCH UID ").and_then(|it| it.split_once(" X-GM-RAW \"category:"))
         {
