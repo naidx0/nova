@@ -89,7 +89,7 @@ use std::{
     pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicI64},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -106,6 +106,7 @@ pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
+pub use nova_first::Turn;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
@@ -367,6 +368,8 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The person stopped it, and nothing comes in its place.
+    stops: AtomicBool,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
     /// A routine may be due, or one of its runs has ended.
@@ -614,6 +617,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
         routine: Notify::new(),
@@ -638,6 +642,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     host.pick_up().map_err(|e| e.to_string())?;
 
     servers::cut(&host);
+    awake::tells(&host);
 
     let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
@@ -701,6 +706,13 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             () = host.left.notified() => {
                 // The last words to the windows get a moment to arrive.
                 tokio::join!(sleep(Duration::from_millis(50)), host.terminals.finish());
+                // One that makes room for the next version is back in a moment, so that says no goodbye.
+                if host.stops.load(Ordering::Relaxed)
+                    && let Some(outside) = &host.outside
+                {
+                    outside.leaves();
+                    sleep(Duration::from_millis(50)).await;
+                }
                 return Ok(());
             }
         }

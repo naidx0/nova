@@ -2,7 +2,10 @@
 //! started, and not the Finder, has no role, and then its threads get no better class than that whatever they ask for:
 //! so it is with the engine, which the window starts.
 
+use std::ffi::{c_char, c_void};
+use std::ptr::null_mut;
 use std::sync::Once;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use libc::qos_class_t::{self, QOS_CLASS_USER_INITIATED, QOS_CLASS_USER_INTERACTIVE};
 use objc2::rc::Retained;
@@ -47,6 +50,49 @@ unsafe extern "C" {
     fn IOPSGetTimeRemainingEstimate() -> f64;
     fn IOPMAssertionCreateWithName(what: &NSString, level: u32, why: &NSString, id: &mut u32) -> i32;
     fn IOPMAssertionRelease(id: u32) -> i32;
+    fn IORegisterForSystemPower(of: *mut c_void, port: *mut *mut c_void, hears: Power, ends: *mut u32) -> u32;
+    fn IONotificationPortSetDispatchQueue(port: *mut c_void, queue: *mut c_void);
+    fn IOAllowPowerChange(root: u32, what: isize) -> i32;
+}
+
+unsafe extern "C" {
+    fn dispatch_queue_create(name: *const c_char, how: *mut c_void) -> *mut c_void;
+}
+
+type Power = extern "C" fn(*mut c_void, u32, u32, *mut c_void);
+
+/// What sleep is allowed at.
+static ROOT: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn power(_: *mut c_void, _: u32, what: u32, it: *mut c_void) {
+    /// `kIOMessageCanSystemSleep`, `kIOMessageSystemWillSleep` and `kIOMessageSystemHasPoweredOn` of `IOKit/IOMessage.h`.
+    const MAY: u32 = 0xe000_0270;
+    const GOES: u32 = 0xe000_0280;
+    const BACK: u32 = 0xe000_0300;
+    match what {
+        GOES => crate::turned(crate::Turn::Goes),
+        BACK => crate::turned(crate::Turn::Back),
+        _ => {}
+    }
+    if matches!(what, MAY | GOES) {
+        // SAFETY: the number that this was called with, to the one who called. Without it the system waits half a minute.
+        unsafe { IOAllowPowerChange(ROOT.load(Ordering::Relaxed), it as isize) };
+    }
+}
+
+pub fn turns() {
+    unix::ends();
+    let (mut port, mut ends) = (null_mut(), 0);
+    // SAFETY: both are filled in, and all of it stays until the program ends. Nothing is heard before the queue is set, and
+    // then the number for the answer is there.
+    unsafe {
+        let root = IORegisterForSystemPower(null_mut(), &mut port, power, &mut ends);
+        if root == 0 {
+            return;
+        }
+        ROOT.store(root, Ordering::Relaxed);
+        IONotificationPortSetDispatchQueue(port, dispatch_queue_create(c"nova.power".as_ptr(), null_mut()));
+    }
 }
 
 pub fn on_power() -> bool {

@@ -86,6 +86,14 @@ pub trait Outside: Send + Sync {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
     }
 
+    /// This computer goes to sleep, or its engine ends: who is connected hears that at once. Nothing is waited for.
+    fn leaves(&self) {}
+
+    /// It is awake again: the computers of the person hear that, and all that is looked for is dialled at once.
+    fn back(&self) -> Later<'_, ()> {
+        Box::pin(std::future::ready(()))
+    }
+
     /// Roads this engine is allowed to take. The far door still checks the grant on every line.
     fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
         Box::pin(async { Ok(vec![]) })

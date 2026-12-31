@@ -566,6 +566,20 @@ impl nova_link::Outside for Service {
         Box::pin(async move { self.pair(&link, &digits).await.map(drop) })
     }
 
+    fn leaves(&self) {
+        if let Some(device) = self.active.get() {
+            device.leaves();
+        }
+    }
+
+    fn back(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            if let Some(device) = self.active.get() {
+                device.back().await;
+            }
+        })
+    }
+
     fn paired(&self) -> Later<'_, io::Result<Vec<nova_link::Computer>>> {
         Box::pin(async {
             if !self.known()? {

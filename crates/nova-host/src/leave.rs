@@ -7,7 +7,7 @@ use nova_link::{Ear, Line, Out};
 use nova_model::{Down, MakeRoom, Stays, files};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, atomic::Ordering},
     time::{Duration, SystemTime},
 };
 use tokio::{sync::watch, time::sleep};
@@ -58,6 +58,7 @@ impl Host {
         let mut said = None;
         loop {
             let now = if room.stops {
+                self.stops.store(true, Ordering::Relaxed);
                 self.leaves(true, None, STOPPED)
             } else if !is_other(&room.program) {
                 Stays::Same
