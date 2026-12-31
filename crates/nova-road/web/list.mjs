@@ -19,7 +19,13 @@ export function entry(thread, open, gone) {
     item.append(node("span", "clip", thread.name), end, under)
     if (thread.far) {
         const far = node("small", "far")
+<<<<<<< the-base
         far.append(...gone ? [asleep({...gone, nick:thread.far, made:thread.made})] : [node("i", `computer-is ${thread.made}`), thread.far])
+||||||| b5c282f18e
+        far.append(node("i", thread.laptop ? "laptop" : "monitor"), thread.far)
+=======
+        far.append(node("i", `computer-is ${thread.made}`), thread.far)
+>>>>>>> as-it-was
         item.append(far)
     }
     return item
@@ -31,7 +37,13 @@ export function computers(others, choose) {
     for (const {id, name, made} of others) {
         const item = button("", () => choose(id), "computer")
         item.type = "button"
+<<<<<<< the-base
         item.append(node("i", `computer-is ${made ?? ""}`), node("span", "clip", name))
+||||||| b5c282f18e
+        item.append(icon("computer", "laptop"), node("span", "clip", name))
+=======
+        item.append(node("i", "computer-is"), node("span", "clip", name))
+>>>>>>> as-it-was
         items.append(item)
     }
     return items

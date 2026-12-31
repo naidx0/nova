@@ -2,6 +2,7 @@
 use iroh::{EndpointId, endpoint::Connection};
 use opaque_ke::{
     CipherSuite, ClientLogin, ClientLoginFinishParameters, CredentialResponse, Ristretto255, TripleDh, argon2::Argon2,
+    errors::ProtocolError,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use opaque_ke::{
@@ -22,6 +23,49 @@ impl CipherSuite for Suite {
     type OprfCs = Ristretto255;
     type KeyExchange = TripleDh<Ristretto255, sha2::Sha512>;
     type Ksf = Argon2<'static>;
+}
+
+/// Why two devices did not come together, as far as this side can know it. Whether the other one sleeps, is off or has no
+/// internet nobody can tell from here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Unpaired {
+    /// This side finds out by itself, before it tells the other one anything that it could use.
+    Digits,
+    /// The link was used, is too old, was taken back, or had three wrong tries.
+    Spent,
+    /// Nobody answers there.
+    Silent,
+    /// Nothing goes out from here.
+    Offline,
+}
+
+impl std::fmt::Display for Unpaired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Digits => "These are not the right digits",
+            Self::Spent => "This link works no more. Ask for a new one",
+            Self::Silent => "The other computer does not answer",
+            Self::Offline => "This computer has no internet",
+        })
+    }
+}
+
+impl std::error::Error for Unpaired {}
+
+impl Unpaired {
+    pub fn of(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref().copied()
+    }
+}
+
+impl From<Unpaired> for io::Error {
+    fn from(why: Unpaired) -> Self {
+        let kind = match why {
+            Unpaired::Digits | Unpaired::Spent => io::ErrorKind::PermissionDenied,
+            Unpaired::Silent | Unpaired::Offline => io::ErrorKind::TimedOut,
+        };
+        Self::new(kind, why)
+    }
 }
 
 pub(crate) fn refused<E>(_: E) -> io::Error {
@@ -106,7 +150,10 @@ impl Client {
     pub fn prove(self, digits: &[u8], bytes: &[u8], context: &Binding) -> io::Result<Vec<u8>> {
         let answer = CredentialResponse::deserialize(bytes).map_err(refused)?;
         let params = ClientLoginFinishParameters { context: Some(&context[..]), ..Default::default() };
-        let proof = self.0.finish(&mut UnwrapErr(SysRng), digits, answer, params).map_err(refused)?;
+        let proof = self.0.finish(&mut UnwrapErr(SysRng), digits, answer, params).map_err(|error| match error {
+            ProtocolError::InvalidLoginError => io::Error::from(Unpaired::Digits),
+            other => refused(other),
+        })?;
         Ok(proof.message.serialize().to_vec())
     }
 }
@@ -134,7 +181,11 @@ mod tests {
         wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
         let (window, first) = Client::start(&wrong[..]).expect("begin");
         let (_, reply) = host.respond(&first, &context).expect("answer");
-        assert!(window.prove(&wrong[..], &reply, &context).is_err());
+        let error = window.prove(&wrong[..], &reply, &context).expect_err("wrong");
+        assert_eq!(Unpaired::of(&error), Some(Unpaired::Digits));
+        let (window, _) = Client::start(&wrong[..]).expect("begin");
+        let error = window.prove(&wrong[..], &[1], &context).expect_err("no answer at all");
+        assert_eq!(Unpaired::of(&error), None, "nobody has looked at the digits");
         assert!(Client::start(&[]).is_err());
         assert!(host.respond(&[], &context).is_err());
     }

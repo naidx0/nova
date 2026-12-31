@@ -575,7 +575,15 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     };
     let mut all: Vec<_> = nova.desk.own_computers().into_iter().map(|(i, c)| one(i, c)).collect();
     all.push(MenuItem::separator());
+<<<<<<< the-base
     all.push(item(Icon::Plus, "Add a computer", |n| control::open(n, control::List::Connected)));
+||||||| b5c282f18e
+    all.push(item(Icon::Laptop, "Add a computer", |n| control::open(n, control::List::Connected)));
+=======
+    all.push(item(crate::marks::computer(Default::default()), "Add a computer", |n| {
+        control::open(n, control::List::Connected)
+    }));
+>>>>>>> as-it-was
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 

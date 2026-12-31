@@ -76,6 +76,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("paste", "carbon/document-import"),
     ("select-all", "carbon/checkbox-checked"),
     ("more-horizontal", "carbon/overflow-menu-horizontal"),
+<<<<<<< the-base
     // What a computer is, see `nova_model::computer::Kind`. A window or a screen is no computer.
     ("macbook", "own/macbook"),
     ("desktop", "own/desktop"),
@@ -85,6 +86,18 @@ const CHOSEN: &[(&str, &str)] = &[
     ("tower", "own/tower"),
     ("server", "own/server"),
     ("away", "own/away"),
+||||||| b5c282f18e
+    ("laptop", "own/computer"),
+=======
+    // What a computer is, see `nova_model::computer::Kind`. A window or a screen is no computer.
+    ("macbook", "own/macbook"),
+    ("desktop", "own/desktop"),
+    ("imac", "own/imac"),
+    ("studio", "own/studio"),
+    ("mini", "own/mini"),
+    ("tower", "own/tower"),
+    ("server", "own/server"),
+>>>>>>> as-it-was
     ("monitor", "own/monitor"),
     ("git-branch", "carbon/branch"),
     ("layout", "own/workspace"),

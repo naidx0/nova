@@ -576,11 +576,17 @@ impl Desk {
             }
             None => words::sign(sign).into(),
         });
+<<<<<<< the-base
         let Computer { name, laptop, made, .. } = self.computer(h);
         let its = || FarOn { name, laptop, made, nick: self.nick(h) };
         let seen = thing.on.as_ref().and_then(|it| it.away).unwrap_or(self.hosts[h].seen);
         let FarOn { name: on, laptop, made, nick } = far.unwrap_or_else(its);
         let name = &*thing.name;
+||||||| b5c282f18e
+        let Computer { name: on, laptop, .. } = self.computer(h);
+=======
+        let Computer { name: on, laptop, made, .. } = self.computer(h);
+>>>>>>> as-it-was
         Some(Entry {
             id,
             kind,
@@ -693,9 +699,18 @@ impl Desk {
         let reach = if h.reach == Reach::Here && !h.listed() { Reach::Coming } else { h.reach };
         // Until it answered for the first time it has only the name of its road.
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
+<<<<<<< the-base
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
         Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+||||||| b5c282f18e
+        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        Computer { name, laptop: h.laptop, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+=======
+        let name = if unknown { words::THIS_COMPUTER } else { &h.name };
+        let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
+        Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+>>>>>>> as-it-was
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.

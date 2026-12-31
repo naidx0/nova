@@ -276,6 +276,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         <button id={format!("project-{thing}")} class="icon mid with-tool" aria-haspopup="dialog" title="Choose a project" aria-label="Choose a project"
                             on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
                     }
+<<<<<<< the-base
                     if let Some((name, it)) = computer(nova, thing) {
                         {|doc: &mut Document, at| {
                             let gone = it.road.and_then(|road| nova.desk.absent_at(road)).filter(|it| !it.engine);
@@ -289,6 +290,15 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             signs::hears_gone(doc, button, format!("Computer {name}"), gone.as_ref());
                             button
                         }}
+||||||| b5c282f18e
+                    if nova.desk.own_computers().len() > 1 && let Some(it) = nova.desk.computer_for(thing) {
+                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {}", it.name)}
+                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.laptop)} class="small"/><span class="fades">{it.name}</span></button>
+=======
+                    if nova.desk.own_computers().len() > 1 && let Some(it) = nova.desk.computer_for(thing) {
+                        <button id={format!("computer-{thing}")} class="act bare word-computer" aria-haspopup="menu" title={it.name} aria-label={format!("Computer {}", it.name)}
+                            on:click={press(move |n| super::projects::computers(n, thing))}><i:{marks::computer(it.made)} class="small"/><span class="fades">{it.name}</span></button>
+>>>>>>> as-it-was
                     }
                 }
                 {|doc: &mut Document, at| reach::along(doc, at, nova, thing)}

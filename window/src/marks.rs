@@ -2,7 +2,13 @@
 //! that nothing else has, in the place of the picture. There are no dots.
 
 use nova_desk::{Sign, View, words};
+<<<<<<< the-base
 use nova_model::{Kind, ThingId, brain::LETTERS, computer};
+||||||| b5c282f18e
+use nova_model::{Kind, Ms, ThingId, brain::LETTERS};
+=======
+use nova_model::{Kind, Ms, ThingId, brain::LETTERS, computer};
+>>>>>>> as-it-was
 use stencil_ui::{Document, NodeId, ui};
 
 use crate::files;

@@ -107,9 +107,15 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let maker = nova.desk.pick_of(it.id).map_or(Icon::MessageSquare, |it| marks::agent(&it.agent));
                         // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
                         let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
+<<<<<<< the-base
                         let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
                         let on = if gone.is_some() { "" } else { on };
                         let facts = facts.map(|(sign, says)| if says == it.on { (sign, on) } else { (sign, says) });
+||||||| b5c282f18e
+                        let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.laptop), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
+=======
+                        let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
+>>>>>>> as-it-was
                         ui!(retain doc, at =>
                             <div>
                                 <p class="about-name">{it.name}</p>

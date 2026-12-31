@@ -84,11 +84,19 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 for it in uses.iter(), key = it.by.to_string() { <div>{|doc: &mut Document, at| one(doc, at, nova, it)}</div> }
                 if more > 0 { <button id="now-more" class="head" on:click={press(|n| itself::inbox(n, Only::Works))}>{format!("{more} more")}</button> }
                 if let Some(it) = &rests {
+<<<<<<< the-base
                     <div class="now-rests">
                         if let Some(who) = &it.absent { <span class="now-gone fades">{|doc: &mut Document, at| signs::gone(doc, at, who, true)}</span> }
                         else { <i:{marks::computer(it.made)}/><span class="fades">{it.on}</span>
                             <span class="now-state">{if matches!(it.sign, Sign::Works(_)) { "Works" } else { "Rests" }}</span> }
                     </div>
+||||||| b5c282f18e
+                    <div class="now-rests"><i:{marks::computer(it.laptop)}/><span class="fades">{it.on}</span>
+                        <span class="now-state">{if it.away { "Away" } else if matches!(it.sign, Sign::Works(_)) { "Works" } else { "Rests" }}</span></div>
+=======
+                    <div class="now-rests"><i:{marks::computer(it.made)}/><span class="fades">{it.on}</span>
+                        <span class="now-state">{if it.away { "Away" } else if matches!(it.sign, Sign::Works(_)) { "Works" } else { "Rests" }}</span></div>
+>>>>>>> as-it-was
                 }
             </div>
         </section>

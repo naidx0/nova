@@ -502,6 +502,7 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
     }
     let icon = match row {
         Row::Agent(at) => agent(d, at).map_or(Icon::MessageSquare, |it| marks::agent(&it.name)),
+<<<<<<< the-base
         Row::This => marks::computer(d.computer_at(HERE).map(|it| it.made).unwrap_or_default()),
         Row::Computer(at) => {
             let its = d.own_computers().into_iter().find(|it| it.0 == at);
@@ -509,6 +510,16 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
         }
         // A computer that only uses this one says no more of itself.
         Row::Phone(_) if !nova_desk::connected::is_phone(d, row) => marks::computer(Default::default()),
+||||||| b5c282f18e
+        Row::This => marks::computer(d.computer_at(HERE).is_some_and(|it| it.laptop)),
+        Row::Computer(at) => marks::computer(d.own_computers().iter().any(|(h, it)| *h == at && it.laptop)),
+=======
+        Row::This => marks::computer(d.computer_at(HERE).map(|it| it.made).unwrap_or_default()),
+        Row::Computer(at) => {
+            let its = d.own_computers().into_iter().find(|it| it.0 == at);
+            marks::computer(its.map(|it| it.1.made).unwrap_or_default())
+        }
+>>>>>>> as-it-was
         Row::Way | Row::Phone(_) | Row::Offer => Icon::Phone,
         Row::GitHub => Icon::ServiceGithub,
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,

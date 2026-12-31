@@ -15,7 +15,7 @@ use super::*;
 use crate::tests::Screen;
 
 #[derive(Default)]
-struct Memory(Mutex<Option<Zeroizing<Vec<u8>>>>);
+pub struct Memory(Mutex<Option<Zeroizing<Vec<u8>>>>);
 
 impl KeyStore for Memory {
     fn read(&self) -> io::Result<Option<Zeroizing<Vec<u8>>>> {
@@ -32,13 +32,13 @@ pub fn link() -> String {
     format!("nova://join/#{}.{}", "5d".repeat(32), "a0".repeat(16))
 }
 
-async fn device(book: &MemoryLookup) -> Device {
+async fn device(book: &MemoryLookup, keys: Arc<Memory>) -> Device {
     let builder = Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")
         .unwrap()
         .address_lookup(book.clone());
-    let identity = Identity::open(Arc::new(Memory::default())).unwrap();
+    let identity = Identity::open(keys).unwrap();
     let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
@@ -57,11 +57,25 @@ pub fn screen_with(name: &str, book: &MemoryLookup, before: impl FnOnce(&std::pa
 }
 
 fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
-    let (path, name, book) = (data.path().to_path_buf(), name.to_string(), book.clone());
+    std::mem::forget(runs(data.path(), name, book, Arc::default()));
+}
+
+/// The engine of a computer, for as long as one keeps what this gives.
+pub fn runs(data: &std::path::Path, name: &str, book: &MemoryLookup, keys: Arc<Memory>) -> std::sync::mpsc::Sender<()> {
+    let (path, name, book) = (data.to_path_buf(), name.to_string(), book.clone());
+    let (runs, ends) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
+<<<<<<< the-base
             let device = device(&book).await;
             let agents = nova_host::pretend_agents(&path);
+||||||| b5c282f18e
+            let device = device(&book).await;
+            let agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: path.join("pretend.log") })];
+=======
+            let device = device(&book, keys).await;
+            let agents: Vec<Arc<dyn nova_agents::Agent>> = vec![Arc::new(Pretend { log: path.join("pretend.log") })];
+>>>>>>> as-it-was
             let mut words = ["--exact", "--ignored", "tests::the_tools_of_an_agent", "mcp"].map(String::from).to_vec();
             words.push(path.display().to_string());
             let options = Options {
@@ -73,9 +87,14 @@ fn engine(data: &TempDir, name: &str, book: &MemoryLookup) {
                 outside: vec![],
                 keys: Some(Arc::new(PretendKeys { folder: path.clone(), all: Mutex::default() })),
             };
-            nova_host::run_with_door(options, Some(device.managed(&path))).await
+            let over = tokio::task::spawn_blocking(move || ends.recv());
+            tokio::select! {
+                it = nova_host::run_with_door(options, Some(device.managed(&path))) => it,
+                _ = over => Ok(()),
+            }
         })
     });
+    runs
 }
 
 fn connected(s: &mut Screen) {
@@ -154,8 +173,8 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     let field = b.one("#join-digits");
     assert_eq!(b.window.ui.input_value(field), "", "wrong digits do not stay");
     assert_eq!(b.window.ui.focused(), Some(field), "one types them again at once");
+    // The sixth connects by itself.
     b.types(&format!("{} {}", &digits[..3], &digits[3..]));
-    b.press("#device-connect");
     b.until("the session of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
     b.until("its row", |s| s.says(".set [id^=\"computer-\"]") == "DeskShort name");
     assert!(

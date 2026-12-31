@@ -32,6 +32,8 @@ const LEAVES: Duration = Duration::from_secs(10);
 #[derive(Clone, Debug)]
 pub struct Home {
     pub places: Places,
+    /// The person pressed Update, here or at another computer of theirs: see [`Self::asked`].
+    pub(crate) asked: bool,
 }
 
 /// Who asks: which of the programs in this folder.
@@ -99,7 +101,13 @@ pub fn went_back(bad: Version, now: Version) -> String {
 
 impl Home {
     pub fn new(places: Places) -> Self {
-        Self { places }
+        Self { places, asked: false }
+    }
+
+    /// The same for one press of the person. It goes also where updates do not come by themselves, and tries one again that
+    /// did not open. The switch stays as it is.
+    pub fn asked(self) -> Self {
+        Self { asked: true, ..self }
     }
 
     pub fn door(&self) -> PathBuf {
@@ -214,7 +222,7 @@ impl Home {
         Ok(now)
     }
 
-    fn write(&self, now: &Now) -> io::Result<()> {
+    pub(crate) fn write(&self, now: &Now) -> io::Result<()> {
         step();
         now.write(&self.file("now"))
     }
@@ -458,8 +466,17 @@ impl Home {
         loop {
             let ended = child.try_wait()?;
             let now = self.now()?;
+<<<<<<< the-base
             if now.now != Some(id) || now.tried.is_none() {
                 return Ok(Some(child));
+||||||| b5c282f18e
+            if now.now != Some(id) || now.tried.is_none() {
+                return Ok(true);
+=======
+            // It writes `Some(0)` itself, see `stands`.
+            if now.now != Some(id) || now.tried.is_none_or(|tried| tried == 0) {
+                return Ok(true);
+>>>>>>> as-it-was
             }
             if ended.is_some_and(|how| how.code() == Some(i32::from(HANDED))) {
                 count(|n| n.saturating_sub(1))?;
@@ -554,6 +571,19 @@ impl Home {
         Ok(())
     }
 
+    /// It runs in the tray, where no window ever comes by itself. Whoever watches is done, and the first window it shows is
+    /// watched like the first of any other.
+    pub fn stands(&self, me: &Path) -> io::Result<()> {
+        let own = self.own(&fs::canonicalize(me)?);
+        let _lock = self.lock("lock")?;
+        let mut now = self.now()?;
+        if now.tried.is_some() && now.now.is_some_and(|id| own == Own::Version(id)) {
+            now.tried = Some(0);
+            self.write(&now)?;
+        }
+        Ok(())
+    }
+
     fn settle(&self, id: Id) -> io::Result<()> {
         let _lock = self.lock("lock")?;
         let mut now = self.now()?;
@@ -587,7 +617,7 @@ impl Home {
     }
 
     /// Versions that nobody can come back to go, except one that still runs: the engine changes later than the window.
-    fn sweep(&self, now: &Now) {
+    pub(crate) fn sweep(&self, now: &Now) {
         let _ = (fs::remove_file(self.file(system::GOES)), fs::remove_file(self.comes()));
         self.tidies();
         let mut runs = None;

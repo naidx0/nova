@@ -2,7 +2,7 @@
 use crate::{
     Device, Door, EndpointId, Identity, Invitation, Invited, KeyStore, Peer, RelayMode, Road, SystemStore,
     dial::{JOIN_LIMIT, parse},
-    exchange::refused,
+    exchange::{Handle, Unpaired, refused},
     wire::gone,
 };
 use iroh::{Endpoint, endpoint::presets};
@@ -10,6 +10,7 @@ use nova_link::{Door as _, Later, Local, Road as _, Stream};
 use nova_model::ThingId;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
+    collections::VecDeque,
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -49,6 +50,8 @@ enum Ask {
     Connect(EndpointId),
     InviteThread(ThingId),
     Guests,
+    /// Why pairing with this link failed last. A question of its own: an older window knows only that it did.
+    Why(Handle),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -62,6 +65,7 @@ enum Answer {
     Guests(Vec<(EndpointId, ThingId)>),
     /// Its key lies where only the person can open it.
     Closed,
+    Why(Option<Unpaired>),
 }
 
 async fn send(stream: &mut dyn Stream, message: impl Serialize) -> io::Result<()> {
@@ -151,11 +155,16 @@ impl Control {
     }
 
     pub async fn pair(&self, link: &str, digits: &str) -> io::Result<EndpointId> {
-        parse(link, digits)?;
-        let (Answer::Paired(id), _) = self.ask(Ask::Pair(link.into(), Zeroizing::new(digits.into()))).await? else {
-            return Err(refused(()));
-        };
-        Ok(id)
+        let (_, about) = parse(link, digits)?;
+        match self.ask(Ask::Pair(link.into(), Zeroizing::new(digits.into()))).await {
+            Ok((Answer::Paired(id), _)) => Ok(id),
+            Ok(_) => Err(refused(())),
+            // An older engine does not know the question and ends the line.
+            Err(error) => match self.ask(Ask::Why(about)).await {
+                Ok((Answer::Why(Some(why)), _)) => Err(why.into()),
+                _ => Err(error),
+            },
+        }
     }
 
     pub async fn devices(&self) -> io::Result<Vec<Peer>> {
@@ -260,11 +269,19 @@ struct Service {
     door: mpsc::Sender<Door>,
     first: Mutex<Option<(EndpointId, Road)>>,
     opening: Mutex<u64>,
+    whys: Mutex<Whys>,
 }
 
 impl Service {
     fn new(source: Source, door: mpsc::Sender<Door>) -> Self {
-        Self { source, active: OnceCell::new(), door, first: Mutex::new(None), opening: Mutex::new(0) }
+        Self {
+            source,
+            active: OnceCell::new(),
+            door,
+            first: Mutex::new(None),
+            opening: Mutex::new(0),
+            whys: Mutex::default(),
+        }
     }
     // Sheet requests can arrive before the key store opens. Transfer cancellation to
     // the device under the same lock, before releasing the worker to register the offer.
@@ -347,8 +364,22 @@ impl Service {
     }
 
     async fn pair(&self, link: &str, digits: &str) -> io::Result<EndpointId> {
-        let (id, _) = parse(link, digits)?;
-        let road = self.opened(true).await?.pair(link, digits).await?;
+        let (id, about) = parse(link, digits)?;
+        self.whys.lock().map_err(gone)?.put(about, None);
+        let device = self.opened(true).await?;
+        let road = match device.pair(link, digits).await {
+            Ok(road) => road,
+            Err(error) => {
+                let mut why = unpaired(&error);
+                let lost =
+                    why == Some(Unpaired::Silent) || why.is_none() && error.kind() != io::ErrorKind::PermissionDenied;
+                if lost && device.relays() > 0 && !device.relay_answers().await.unwrap_or(true) {
+                    why = Some(Unpaired::Offline);
+                }
+                self.whys.lock().map_err(gone)?.put(about, why);
+                return Err(error);
+            }
+        };
         *self.first.lock().map_err(gone)? = Some((id, road));
         Ok(id)
     }
@@ -375,6 +406,7 @@ impl Service {
             }
             Ask::List if !self.known()? => Answer::List(vec![]),
             Ask::List => Answer::List(self.get().await?.devices()?),
+            Ask::Why(about) => Answer::Why(self.whys.lock().map_err(gone)?.of(about)),
             Ask::Guests if !self.known()? => Answer::Guests(vec![]),
             Ask::Guests => Answer::Guests(self.get().await?.guests()?),
             Ask::Connect(_) | Ask::Remove(_) if !self.known()? => return Err(refused(())),
@@ -463,6 +495,27 @@ impl Service {
             }
         }
     }
+}
+
+/// Of the last links that somebody tried here, for the window that comes back to ask: several can pair at once.
+#[derive(Default)]
+struct Whys(VecDeque<(Handle, Option<Unpaired>)>);
+
+impl Whys {
+    fn put(&mut self, link: Handle, why: Option<Unpaired>) {
+        self.0.retain(|(of, _)| *of != link);
+        self.0.push_front((link, why));
+        self.0.truncate(16);
+    }
+
+    fn of(&self, link: Handle) -> Option<Unpaired> {
+        self.0.iter().find(|(of, _)| *of == link)?.1
+    }
+}
+
+/// Only a wait that ran out is silence. A line that was closed may have been a no.
+fn unpaired(error: &io::Error) -> Option<Unpaired> {
+    Unpaired::of(error).or((error.kind() == io::ErrorKind::TimedOut).then_some(Unpaired::Silent))
 }
 
 async fn forward(mut local: Box<dyn Stream>, remote: Box<dyn Stream>) -> io::Result<()> {
@@ -685,6 +738,46 @@ mod tests {
             assert!(all.starts_with(begun));
             assert_eq!(all.len() > begun.len(), says, "{:?}", String::from_utf8_lossy(&all));
         }
+    }
+
+    #[test]
+    fn only_who_was_waited_for_in_vain_is_silent() {
+        assert_eq!(unpaired(&io::ErrorKind::TimedOut.into()), Some(Unpaired::Silent));
+        assert_eq!(unpaired(&gone(())), None, "it may have answered with a no");
+        assert_eq!(unpaired(&Unpaired::Digits.into()), Some(Unpaired::Digits));
+        assert_eq!(unpaired(&io::Error::other("The key store is locked.")), None);
+        assert_eq!(unpaired(&refused(())), None, "nobody knows why");
+    }
+
+    #[test]
+    fn what_was_wrong_with_one_link_is_never_said_of_another() {
+        let mut whys = Whys::default();
+        whys.put([1; 16], Some(Unpaired::Digits));
+        whys.put([2; 16], Some(Unpaired::Spent));
+        assert_eq!((whys.of([1; 16]), whys.of([2; 16])), (Some(Unpaired::Digits), Some(Unpaired::Spent)));
+        whys.put([1; 16], None);
+        assert_eq!((whys.of([1; 16]), whys.of([2; 16])), (None, Some(Unpaired::Spent)), "tried anew");
+        (3..40).for_each(|n| whys.put([n; 16], None));
+        assert_eq!(whys.0.len(), 16);
+    }
+
+    /// The engine runs for days, so it can be older than the window.
+    #[tokio::test]
+    async fn an_engine_that_cannot_say_why_is_no_other_trouble() {
+        let folder = tempfile::tempdir().expect("folder");
+        fs::create_dir(folder.path().join("road")).expect("road");
+        let mut door = Local::of(&folder.path().join("road")).expect("local").listen().expect("door");
+        let old = tokio::spawn(async move {
+            let mut pairs = door.next().await.expect("the window");
+            let _: Ask = read(&mut *pairs).await.expect("asks");
+            send(&mut *pairs, Answer::Refused).await.expect("says no");
+            drop(door.next().await.expect("and asks why"));
+        });
+        let id = Identity::open(Arc::new(Temporary::default())).expect("key").id();
+        let link = format!("{}{id}.{:032x}", crate::dial::PREFIX, 1);
+        let error = Control::of(folder.path()).expect("control").pair(&link, "123456").await.expect_err("refused");
+        assert_eq!(error.to_string(), "Nova could not pair these devices.");
+        old.await.expect("done");
     }
 
     #[tokio::test]

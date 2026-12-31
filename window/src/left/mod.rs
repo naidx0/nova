@@ -769,6 +769,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
+<<<<<<< the-base
                         {|doc: &mut Document, at| far(doc, at, alone)}
                     </span>
                 }
@@ -777,6 +778,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                         {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
                         {|doc: &mut Document, at| end(doc, at)}
+||||||| b5c282f18e
+                        <span class="far" class:alone={alone}><i:{marks::computer(entry.laptop)}/>{&entry.nick}</span>
+=======
+                        <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+>>>>>>> as-it-was
                     </span>
                 }
                 }

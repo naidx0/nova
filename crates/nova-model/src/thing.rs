@@ -734,9 +734,16 @@ pub struct Host {
     /// One with a lid and a battery: it is drawn as one.
     #[serde(default)]
     pub laptop: bool,
+<<<<<<< the-base
     /// What it is, as far as its maker says that. An older one says nothing.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::computer::known")]
     pub made: Option<crate::computer::Kind>,
+||||||| b5c282f18e
+=======
+    /// What it is, as far as its maker says that. An older one says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<crate::computer::Kind>,
+>>>>>>> as-it-was
     pub version: String,
 }
 

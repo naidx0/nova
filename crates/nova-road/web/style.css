@@ -66,6 +66,7 @@ i svg {display:block;width:100%;height:100%}
 .cell.done {mask-image:url(icons/cell-done.svg);color:var(--good)}
 .cell.error {mask-image:url(icons/cell-error.svg);color:var(--alert)}
 .cell.pause {mask-image:url(icons/cell-pause.svg)}
+<<<<<<< the-base
 /* What a computer is. What nothing is known of is a screen on a foot. */
 .computer-is {mask-image:url(icons/desktop.svg)}
 .computer-is.macbook {mask-image:url(icons/macbook.svg)}
@@ -80,6 +81,19 @@ i svg {display:block;width:100%;height:100%}
 .gone-is>.computer-is {display:block;opacity:.5}
 .gone-is::after {content:"";position:absolute;right:-4px;bottom:-1px;width:7px;height:7px;background:currentColor;mask:url(icons/away.svg) center/contain no-repeat}
 #notice .gone {margin-right:8px;color:var(--ink)}
+||||||| b5c282f18e
+.monitor:empty {mask-image:url(icons/monitor.svg)}
+.laptop:empty {mask-image:url(icons/computer.svg)}
+=======
+/* What a computer is. What nothing is known of is a screen on a foot. */
+.computer-is {mask-image:url(icons/desktop.svg)}
+.computer-is.macbook {mask-image:url(icons/macbook.svg)}
+.computer-is.imac {mask-image:url(icons/imac.svg)}
+.computer-is.studio {mask-image:url(icons/studio.svg)}
+.computer-is.mini {mask-image:url(icons/mini.svg)}
+.computer-is.tower {mask-image:url(icons/tower.svg)}
+.computer-is.server {mask-image:url(icons/server.svg)}
+>>>>>>> as-it-was
 small,#place,#note,#notice,#saving {font:var(--goes);color:var(--hint)}
 small {display:block}
 .clip,#title,#where,#model {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

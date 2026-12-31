@@ -693,8 +693,15 @@ impl Desk {
         last.sort_by_key(|i| (chosen != Some(*i), used[*i]));
         last.truncate(if all.iter().filter(|m| m.signed_in).count() > LONG { LAST } else { 0 });
         let (providers, asks) = (self.providers_in(thing), self.who_should(thing));
+<<<<<<< the-base
         let known = |h: usize| (h, self.hosts[h].called.clone(), self.computer(h).made);
         let mut computers: Vec<_> = self.offering(thing).into_iter().map(known).collect();
+||||||| b5c282f18e
+        let mut computers: Vec<_> = self.offering(thing).into_iter().map(|h| (h, self.hosts[h].name.clone())).collect();
+=======
+        let known = |h: usize| (h, self.hosts[h].name.clone(), self.computer(h).made);
+        let mut computers: Vec<_> = self.offering(thing).into_iter().map(known).collect();
+>>>>>>> as-it-was
         if computers.iter().all(|it| it.0 == self.home()) {
             computers.clear();
         }
