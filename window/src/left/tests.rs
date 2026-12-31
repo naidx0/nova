@@ -2629,10 +2629,103 @@ fn who_helps_a_session_stands_in_its_row_as_small_signs() {
     assert_eq!(s.window.ui.node(crew).style().computed.number(Property::Opacity), Some(0.0));
 }
 
+/// It stands like that now, and says this.
+fn turns_to(s: &mut Screen, name: &str, mark: nova_model::Mark, says: &str) {
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    let link = if name.starts_with("Letter") { "ssh:mini" } else { nova_desk::HERE };
+    (it.rev, it.mark, it.line) = (it.rev + 1, mark, says.into());
+    let changed = nova_model::Down::Rows { rev: it.rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| d.hear(link, changed));
+    s.run(400.0);
+}
+
+const LONG: &str = "May I change the till too, and with it all of the receipts of the last year?";
+
+/// Decided 88: with two lines a row that has nothing to say is one line, and a long question has two for itself.
+#[test]
+fn a_row_with_two_lines_is_as_high_as_what_it_has_to_say() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(300.0);
+    let high = |s: &mut Screen, name: &str| s.window.ui.rect(row(s, name)).raw().h;
+    for (name, tall) in [
+        ("Plan for the spring market", 36.0),
+        ("Labels for the honey jars", 36.0),
+        ("Names for the new teas and their labels", 36.0),
+        ("Letter to all customers", 58.0),
+        ("Order form on the phone", 58.0),
+        ("Send the invoices", 58.0),
+        ("Prices for the summer", 58.0),
+        ("Receipt one cent off", 58.0),
+    ] {
+        assert_eq!(high(&mut s, name), tall, "{name}");
+        // The name and its sign stand at the same place in each of them.
+        let it = row(&s, name);
+        let [_, top, ..] = s.rect(it);
+        let [[_, name_at, _, name_high], [_, sign, _, sign_high]] =
+            [".first", ".stands"].map(|of| s.rect(s.part(it, of)));
+        assert_eq!((name_at - top, sign - top), (9.0, 11.0), "{name}");
+        assert_eq!(name_at + name_high / 2.0, sign + sign_high / 2.0, "{name}");
+        assert_eq!(s.window.ui.query_all_in(it, ".works-in, .asks-whole").unwrap().len(), usize::from(tall > 36.0));
+    }
+    for says in [LONG.to_owned(), LONG.repeat(3)] {
+        turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, &says);
+        assert_eq!(high(&mut s, "Receipt one cent off"), 75.0);
+        let part = s.part(row(&s, "Receipt one cent off"), ".asks-whole");
+        let asks = s.rect(part);
+        assert!(asks[3] == 34.0 && asks[2] > 200.0, "{asks:?}");
+    }
+    turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Seen, "");
+    assert_eq!(high(&mut s, "Receipt one cent off"), 36.0);
+}
+
+/// Decided 88: while the pointer is in the list no row changes its height. What needs more shows as much as fits.
+#[test]
+fn no_row_changes_its_height_while_the_pointer_is_in_the_list() {
+    use nova_model::Mark;
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(300.0);
+    let [rests, asks, works] = ["Labels for the honey jars", "Receipt one cent off", "Letter to all customers"];
+    let rows = |s: &mut Screen| {
+        let all = s.all(".list .session").into_iter().map(|it| s.window.ui.rect(it).raw());
+        all.map(|it| [it.y, it.h]).collect::<Vec<_>>()
+    };
+    let count = |s: &Screen, name: &str, of: &str| s.window.ui.query_all_in(row(s, name), of).unwrap().len();
+    let before = rows(&mut s);
+    let at = row(&s, "Search finds nothing");
+    s.over(at);
+    turns_to(&mut s, rests, Mark::Asks, LONG);
+    turns_to(&mut s, asks, Mark::Asks, LONG);
+    turns_to(&mut s, works, Mark::Seen, "");
+    assert_eq!(rows(&mut s), before);
+    assert_eq!(
+        (count(&s, rests, ".stands .glyph, .stands .needs"), count(&s, rests, ".asks-whole, .works-in")),
+        (1, 0)
+    );
+    let part = s.part(row(&s, asks), ".asks-whole");
+    assert_eq!(s.rect(part)[3], 17.0, "one line of it");
+    assert_eq!(count(&s, works, ".works-in"), 0, "the room is empty");
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!([rests, asks, works].map(|it| s.window.ui.rect(row(&s, it)).raw().h), [75.0, 75.0, 36.0]);
+    // And down again.
+    let at = row(&s, "Search finds nothing");
+    s.over(at);
+    turns_to(&mut s, asks, Mark::Asks, "May I?");
+    assert_eq!(s.window.ui.rect(row(&s, asks)).raw().h, 75.0);
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!(s.window.ui.rect(row(&s, asks)).raw().h, 58.0);
+}
+
 /// Decided 88: a row is as high as what it says. With few lines and with so many that only those in sight are drawn, each stands
 /// right under the one before, and who goes to the end sees the last one whole.
 #[test]
 fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
+    use nova_model::{Down, Mark, Row};
     for count in [12, 60] {
         let mut s = Screen::new();
         s.window.nova.act(|d| crate::crowd::elsewhere(d, "studio", "Studio", false, 0..1, count, d.now()));
@@ -2640,10 +2733,20 @@ fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
         let ids: Vec<_> = s.window.nova.desk.things().filter(|it| it.pinned || !it.inside).map(|it| it.id).collect();
         s.window.nova.act(|d| ids.iter().for_each(|it| d.pin(*it, true)));
         s.run(300.0);
-        let highs =
-            ids.iter().enumerate().map(|(n, it)| (*it, [36, 91][n % 2])).collect::<std::collections::HashMap<_, _>>();
-        s.window.nova.my::<super::Mine>().highs = highs.clone();
+        let all: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| {
+                let mut it = s.window.nova.desk.thing(*id).unwrap().clone();
+                it.rev = 2;
+                (it.mark, it.line) = if n % 2 == 0 { (Mark::Seen, String::new()) } else { (Mark::Asks, LONG.into()) };
+                Row::Thing(it)
+            })
+            .collect();
+        s.window.nova.act(|d| d.hear("studio", Down::Rows { rev: 2, rows: all, anew: false }));
         s.run(300.0);
+        let highs: std::collections::HashMap<_, _> =
+            ids.iter().enumerate().map(|(n, it)| (*it, [36, 75][n % 2])).collect();
         let rows = s.window.nova.desk.left().iter().filter(|it| matches!(it, super::Line::One(_))).count();
         assert_eq!((rows > super::MOST, s.all(".left-lines").is_empty()), (count == 60, count == 12), "{rows}");
         let list = s.one(".list");
@@ -2667,11 +2770,6 @@ fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
         let last = s.all(".list .line.holds").last().copied().unwrap();
         let ([_, y, _, h], [_, top, _, room]) = (s.rect(last), s.rect(list));
         assert!(y + h <= top + room + 0.6, "the last one is whole: {y} and {h} in {top} and {room}");
-        // And back to what the list says.
-        s.window.nova.my::<super::Mine>().highs.clear();
-        s.run(300.0);
-        let all: Vec<_> = s.all(".list .line.holds .session").into_iter().map(|it| s.rect(it)[3]).collect();
-        assert!(!all.is_empty() && all.iter().all(|it| *it == 56.0), "{all:?}");
     }
 }
 
