@@ -158,8 +158,11 @@ mod tests {
         assert_eq!(name(shop).as_deref(), Some("The shop & more"));
         assert_eq!(name(six).as_deref(), Some("Six"), "it stands on the newer address only");
         assert_eq!([name(data), name(other), name(closed)], [None, None, None]);
-        all.look();
-        assert_eq!(asked.load(SeqCst), 1);
+        // The Nova that somebody has open on this computer asks each new server too, in the same words, but once. Who asks
+        // with each look has asked five times more.
+        let once = asked.load(SeqCst);
+        (0..5).fold(all, |it, _| it.look());
+        assert!((once..once + 5).contains(&asked.load(SeqCst)), "{once}, and then {}", asked.load(SeqCst));
 
         // A name that stands far down, and the newest first. Here, because a second test would ask the doors of this one.
         let late = format!(
