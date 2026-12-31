@@ -12,11 +12,25 @@ jobs:
     if: ${{ vars.CHECK_FIRST == 'on' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions: { contents: read, issues: write }
     steps:
       # All branches and no files of old commits: it asks what is new here.
       - uses: actions/checkout@v5
         with: { fetch-depth: 0, filter: "blob:none" }
-      - run: git update-ref -d "refs/remotes/origin/$GITHUB_REF_NAME"; .claude/skills/verify/tools/before-push.py --quick
+      - run: |
+          git update-ref -d "refs/remotes/origin/$GITHUB_REF_NAME"
+          .claude/skills/verify/tools/before-push.py --quick 2>&1 | tee "$RUNNER_TEMP/said.txt"
+      # Then no test begins and `tells` has nothing to say. Who waits for a comment would wait for ever.
+      - if: failure()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          issue="$(git log -1 --format=%B | sed -nE 's/^Issue: *#?([0-9]+) *$/\1/p' | head -1)"
+          if [ -z "$issue" ]; then exit; fi
+          {
+            echo "TESTS: \`${GITHUB_SHA::9}\` on \`$GITHUB_REF_NAME\`: **refused before any test**. [Run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            printf '\n```\n%s\n```\n' "$(tail -c 3000 "$RUNNER_TEMP/said.txt" | sed "s/\`\`\`/'''/g")"
+          } > "$RUNNER_TEMP/said.md"
+          gh issue comment "$issue" -R "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/said.md"
   asks:
     needs: checks
     if: ${{ !failure() && !cancelled() }}
