@@ -17,9 +17,12 @@ that says nothing any more while its tab is there sleeps, or was let go, and whi
 So each page is one of the three and never two. One whose tab was closed is none of them.
 No address and no title is printed.
 
+After the minute it waits for `AWAY` seconds more, which stand for half an hour out of sight. With `--heavy` each page holds 60 MB and 200
+pictures.
+
 With `--ways` one program goes a shorter way once for each word to the engine of the pages in `WAYS`, so that each stands by itself.
 """
-import collections, http.server, statistics, sys, threading, time
+import collections, functools, http.server, random, statistics, struct, sys, threading, time, zlib
 
 import psutil
 
@@ -48,6 +51,20 @@ const holds = Array.from({length: 20}, (_, n) => new Uint8Array(1e6).fill(n + 1)
 document.body.innerHTML = Array.from({length: 1500}, (_, n) => `<p>Line ${n} of a page that somebody made up for this.</p>`).join('');
 setInterval(() => fetch('/beat/%s').catch(() => {}), 500)</script>"""
 
+# As people have them: 60 MB of the script, and 200 pictures, no two alike.
+HEAVY = PAGE.replace("length: 20}", "length: 60}").replace("setInterval", """document.body.insertAdjacentHTML('afterbegin', Array.from({length: 200}, (_, n) => `<img src="/picture/${n}" width=320 height=180>`).join(''));
+setInterval""")
+
+
+@functools.cache
+def picture(n, wide=640, high=360, dot=8):
+    """A PNG of coloured squares, each time the same."""
+    some = random.Random(n)
+    rows = (b"\0" + b"".join(some.randbytes(3) * dot for _ in range(wide // dot)) for _ in range(high // dot))
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    head = struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", zlib.compress(b"".join(row * dot for row in rows))) + part(b"IEND", b"")
+
 
 class Site(http.server.BaseHTTPRequestHandler):
     beats = {}
@@ -55,9 +72,9 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         what, _, name = self.path.strip("/").partition("/")
         if what == "beat": Site.beats[name] = time.time()
-        said = (PAGE % name if what == "page" else "").encode()
-        self.send_response(200 if what in ("page", "beat") else 404)
-        self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(said))); self.end_headers()
+        said = picture(int(name)) if what == "picture" and name.isdigit() else ({"page": PAGE, "heavy": HEAVY}[what] % name if what in ("page", "heavy") else "").encode()
+        self.send_response(200 if what in ("page", "heavy", "picture", "beat") else 404)
+        self.send_header("Content-Type", "image/png" if what == "picture" else "text/html"); self.send_header("Content-Length", str(len(said))); self.end_headers()
         # The engine now and then lets go of a line that it opened ahead.
         try: self.wfile.write(said)
         except ConnectionError: pass
@@ -149,7 +166,7 @@ def beats(names):
     return sum(now - Site.beats.get(it, 0) < SILENT for it in names)
 
 
-def once(program, turn, port, way=None):
+def once(program, turn, port, way=None, page="page"):
     kind = f"parts-{turn}" + (f"-{list(WAYS).index(way)}" if way else "")
     # Half an hour out of sight, in seconds. One from before does not know the word.
     win = program.start(kind, {"NOVA_PAGES_SWITCHES": WAYS[way]} if way else {"NOVA_PAGES_AWAY": str(AWAY)})
@@ -177,7 +194,7 @@ def once(program, turn, port, way=None):
             time.sleep(60)
             says("a minute later", 0)
         for n, name in enumerate(names):
-            does('click "#new-tab"', 'click "#new-page"', f'type "http://made-up-{0 if way and "one site" in way else n}.localhost:{port}/page/{name}"', "key Enter", rest=0.15)
+            does('click "#new-tab"', 'click "#new-page"', f'type "http://made-up-{0 if way and "one site" in way else n}.localhost:{port}/{page}/{name}"', "key Enter", rest=0.15)
             end = time.time() + 40
             while name not in Site.beats:
                 if time.time() > end: raise SystemExit(f"page {n + 1} never came")
@@ -258,13 +275,13 @@ def ways(program, rounds, which):
         print(f"| {way} | " + " | ".join(f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})" if (them := sums(runs, moment)) else "-" for moment in moments) + " |")
 
 
-def main(programs, rounds):
+def main(programs, rounds, page="page"):
     test()
     port = serves()
     got = {it.name: [] for it in programs}
     for turn in range(rounds):
         for it in programs if turn % 2 else programs[::-1]:
-            got[it.name].append(once(it, turn, port))
+            got[it.name].append(once(it, turn, port, page=page))
     middle = lambda them: f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})"
     for name, runs in got.items():
         print(f"\n== {name}: the middle, and each run")
