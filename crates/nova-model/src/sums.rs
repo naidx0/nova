@@ -1093,8 +1093,12 @@ impl Sums {
     /// what counts, or all that has a name when nothing does.
     pub fn back(&self, now: &[f64]) -> Back {
         let named = |it: &str| if it.is_empty() { "?".to_owned() } else { it.to_owned() };
+        // Of a part that still comes nobody can change anything yet, so nothing of it is said.
+        let parts = self.parts.iter().position(|it| !it.whole).unwrap_or(self.parts.len());
+        let end = self.parts.get(parts).map_or(self.all.len(), |it| it.from.0);
         let mut lines: Vec<_> = self
             .free()
+            .take_while(|it| it.0 < end)
             .map(|(id, name, it)| {
                 let is = it.says(now[id]);
                 let how = if it.guess.is_some_and(|it2| it.says(it2) == is) { How::Guessed } else { How::Changed };
@@ -1102,14 +1106,14 @@ impl Sums {
             })
             .collect();
         let follows = |it: &&(usize, &Known)| it.1.moves && it.1.called.is_some() && matches!(it.1.is, Is::Follows(..));
-        let all: Vec<_> = self.all.iter().enumerate().filter(|it| follows(&it)).collect();
+        let all: Vec<_> = self.all[..end].iter().enumerate().filter(|it| follows(&it)).collect();
         let counts = all.iter().any(|it| it.1.star);
         lines.extend(all.into_iter().filter(|it| it.1.star || !counts).map(|(id, it)| Told {
             asks: it.name.clone(),
             is: self.says(id, now),
             how: How::Follows,
         }));
-        Back { title: self.title(self.parts.len()).into(), not_now: false, lines }
+        Back { title: self.title(parts).into(), not_now: false, lines }
     }
 
     /// The numbers in what was sent, when that was sent from here: from all of it, or from its first parts while the others

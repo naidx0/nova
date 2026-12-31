@@ -118,7 +118,7 @@ fn cards(doc: &mut Document, at: NodeId, title: &str, all: &[Pick]) -> NodeId {
     // One colour goes through the chart above them and the cards.
     let coloured = sums::lines_above(doc, at) == many;
     ui!(retain doc, at =>
-        <div class="part-asks is-cards" data-is={title} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+        <div class="part-asks is-cards" data-is={title} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)} on:pointerdown={|doc: &mut Document, ev: &mut Event| sums::presses(doc, ev)}>
             <div class="pick-cards" role="group" aria-label={title}>
                 for (n, (it, (is, more))) in all.iter().filter(|it| it.is_card()).filter_map(|it| Some((it, it.amount()?))).enumerate(), key = n {
                     <div class="pick-card" class:pick-star={it.advice} class:pick-past={n % 2 == 1} role="group" aria-label={&it.name}>
@@ -144,7 +144,7 @@ fn cards(doc: &mut Document, at: NodeId, title: &str, all: &[Pick]) -> NodeId {
 
 /// One press takes it and sends it. Where its answer asks something else too it waits for that.
 fn takes(doc: &mut Document, pick: NodeId) {
-    if doc.attr(pick, "disabled").is_some() {
+    if doc.attr(pick, "disabled").is_some() || sums::halts(doc, pick) {
         return;
     }
     picks(doc, pick);
@@ -159,7 +159,7 @@ pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], (many, wh
     }
     let role = if many { "checkbox" } else { "radio" };
     ui!(retain doc, at =>
-        <div class="part-asks" class:is-many={many} data-is={title} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+        <div class="part-asks" class:is-many={many} data-is={title} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)} on:pointerdown={|doc: &mut Document, ev: &mut Event| sums::presses(doc, ev)}>
             <div class="part-picks" role={if many { "group" } else { "radiogroup" }} aria-label={title}>
                 for (n, it) in all.iter().enumerate(), key = n {
                     <button class="part-pick part-takes" role={role} aria-checked="false" data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| picks(doc, ev.current)}>
@@ -354,6 +354,9 @@ fn words(doc: &Document, row: NodeId) -> String {
 fn sends(doc: &mut Document, from: NodeId) {
     let Some(row) = doc.closest(from, ".row-answer:not(.picks-rest)") else { return };
     let Some(Asks(thing, id)) = doc.state::<Asks>(row).copied() else { return };
+    if sums::halts(doc, from) {
+        return;
+    }
     let chosen = chosen(doc, row);
     rests(doc, row);
     // Numbers that are changed in the same answer go with it.

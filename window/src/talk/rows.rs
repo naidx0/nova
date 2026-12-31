@@ -841,9 +841,8 @@ fn replied(nova: &Nova, thing: ThingId, item: ItemId, words: &str) -> Option<Str
         }
         _ => None,
     };
-    let sums = std::cell::LazyCell::new(|| nova_model::sums::Sums::of(words));
     for text in nova.desk.below(thing, item).filter_map(mine) {
-        let Some(back) = nova_model::parts::Back::read(&text).filter(|it| sums.hears(it).is_some()) else {
+        let Some(back) = nova_model::parts::Back::read(&text).filter(|it| shown::sums::hears(nova, words, it)) else {
             return Some(text);
         };
         let taken: Vec<_> = back.taken().collect();

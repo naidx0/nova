@@ -64,6 +64,13 @@ fn field(s: &mut Screen, n: usize) -> NodeId {
     it
 }
 
+/// "Send" by key: what was said since can have moved it out of sight.
+fn enters(s: &mut Screen) {
+    s.window.ui.focus(s.one(SEND));
+    s.frame();
+    s.key(Key::Enter, PLAIN);
+}
+
 /// The hand is down there and moves to these places, one picture each.
 fn holds(s: &mut Screen, from: (f32, f32), to: &[(f32, f32)], mut each: impl FnMut(&mut Screen)) {
     use stencil_ui::{InputEvent, Pointer};
@@ -542,7 +549,7 @@ fn a_press_that_changes_the_number_shows_it_first() {
     s.run(600.0);
     field(&mut s, 1);
     s.instead("€50");
-    s.press(SEND);
+    enters(&mut s);
     s.until("it was said", |s| told(s).len() == 3);
 }
 
@@ -651,22 +658,17 @@ fn what_another_one_sends_leaves_what_i_pulled() {
         s.instead(mine);
         if n == 1 {
             s.key(Key::Enter, PLAIN);
-            s.key(Key::Escape, PLAIN);
-            s.key(Key::Escape, PLAIN);
-            field(&mut s, 1);
-            s.instead(mine);
-            s.key(Key::Enter, PLAIN);
             s.window.nova.focus_box();
         }
         s.run(100.0);
         field(&mut b, 0);
         b.instead(theirs);
         b.run(100.0);
-        b.press(SEND);
+        enters(&mut b);
         s.until("the other one said it", |s| told(s).len() == 2 + 2 * n && s.window.nova.desk.running().is_empty());
         s.run(600.0);
         assert!(stands(&s).starts_with(both), "{both}: {}", stands(&s));
-        s.press(SEND);
+        enters(&mut s);
         s.until("both are said", |s| told(s).len() == 3 + 2 * n && s.window.nova.desk.running().is_empty());
         let all = told(&s);
         let [guests, seat] = [0, 1].map(|n| both.split(' ').nth(n).unwrap());
@@ -710,7 +712,7 @@ fn an_older_answer_with_the_same_names_stays_as_it_is() {
     field(&mut s, 2);
     s.instead("30");
     s.run(100.0);
-    s.press(SEND);
+    enters(&mut s);
     s.until("it was said", |s| told(s).len() == 3 && s.window.nova.desk.running().is_empty());
     s.run(600.0);
     let mut fields = vec![];

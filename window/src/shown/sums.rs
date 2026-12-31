@@ -5,8 +5,9 @@
 //! While an answer is written its numbers are words. Its row makes them live once all of it is there (`stands`), so where nobody
 //! can be asked they stay words. An answer in which nothing can be changed has nothing of this.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use nova_desk::{CameBack, IN_NUMBERS, RowId};
@@ -64,6 +65,8 @@ struct Tries {
     over: bool,
     /// Somebody waits for that it can be sent again.
     wanted: bool,
+    /// This press changes a number before it is a press on what sends, so the number is only shown.
+    halts: bool,
     /// What one is at, by hand or by key.
     at: Option<At>,
     grabs: Option<Grab>,
@@ -75,6 +78,8 @@ struct Tries {
 
 struct At {
     id: usize,
+    /// How many letters of its field stand before the caret.
+    caret: Option<usize>,
     /// What was given to it when one began there.
     before: Option<f64>,
     /// What stands in its field, when that is not the number it is.
@@ -117,6 +122,26 @@ struct Held {
 #[cfg(test)]
 thread_local! { pub static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+/// Whether these words were sent from that answer, for each two that were asked. While more streams below it is asked thirty
+/// times a second.
+#[derive(Default)]
+struct Asked(RefCell<HashMap<u64, bool>>);
+
+/// This was sent from this answer, or from another one with the same names.
+pub fn hears(nova: &Nova, text: &str, back: &Back) -> bool {
+    let mut hash = DefaultHasher::new();
+    (text, back).hash(&mut hash);
+    let mut all = nova.see::<Asked>().0.borrow_mut();
+    if all.len() > 1_000 {
+        all.clear();
+    }
+    *all.entry(hash.finish()).or_insert_with(|| {
+        #[cfg(test)]
+        READ.set(READ.get() + 1);
+        Sums::of(text).hears(back).is_some()
+    })
+}
+
 /// What became of the numbers of one answer.
 pub struct Heard {
     back: Option<Back>,
@@ -144,12 +169,16 @@ impl Heard {
             }
             _ => None,
         };
-        let all: Vec<_> = nova.desk.below(thing, id.item).filter_map(told).collect();
-        // Most of what a person says is none of this, and then nobody has to read the numbers here.
-        #[cfg(test)]
-        READ.set(READ.get() + usize::from(!all.is_empty()));
-        let sums = (!all.is_empty()).then(|| Sums::of(text));
-        let back = sums.and_then(|sums| all.into_iter().rev().find(|it| sums.hears(it).is_some()));
+        // Of two answers with the same names it was sent from the one that stands closer above it.
+        let closer = |n: usize, back: &Back| {
+            nova.desk.below(thing, id.item).take(n).any(|it| match &it.body {
+                Body::Words { text, .. } => may_change(text) && hears(nova, text, back),
+                _ => false,
+            })
+        };
+        let all: Vec<_> =
+            nova.desk.below(thing, id.item).enumerate().filter_map(|(n, it)| Some((n, told(it)?))).collect();
+        let back = all.into_iter().rev().find(|(n, it)| hears(nova, text, it) && !closer(*n, it)).map(|it| it.1);
         let mut held = nova.desk.in_cards(thing, id.item);
         Some(Self {
             back,
@@ -219,10 +248,23 @@ impl Tries {
         reach
     }
 
-    /// As it would be written down.
+    /// What the person changed and has not sent.
+    fn changed(&self) -> Given {
+        let all = self.sums.free().filter_map(|(id, ..)| Some((id, self.value(&self.now, id)?)));
+        all.filter(|(id, is)| self.value(&self.was, *id) != Some(*is)).collect()
+    }
+
+    /// The same as it is written down. What another one sends in the meantime lies below it.
     fn held(&self) -> Option<String> {
-        let it = Held { numbers: self.now.iter().map(|(id, is)| (*id, *is)).collect(), came: None };
-        self.is_changed().then(|| serde_json::to_string(&it).ok()).flatten()
+        let numbers: Vec<_> = self.changed().into_iter().collect();
+        if numbers.is_empty() { None } else { serde_json::to_string(&Held { numbers, came: None }).ok() }
+    }
+
+    /// What stands in the field that one is at is not the number that everything else shows.
+    fn differs(&self) -> bool {
+        let Some((at, typed)) = self.at.as_ref().and_then(|it| Some((it, it.typed.as_ref()?))) else { return false };
+        let is = self.value(&self.now, at.id);
+        self.sums.number(at.id).is_none_or(|it| it.typed(typed) != is)
     }
 }
 
@@ -421,7 +463,7 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
     ui!(retain doc, at =>
         <div on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)} on:focusin={|doc: &mut Document, ev: &mut Event| comes(doc, ev)}
             on:focusout={|doc: &mut Document, ev: &mut Event| goes(doc, ev)} on:pointerup={|doc: &mut Document, ev: &mut Event| lets_go(doc, ev)}
-            on:pointercancel={|doc: &mut Document, ev: &mut Event| lets_go(doc, ev)}>
+            on:pointercancel={|doc: &mut Document, ev: &mut Event| lets_go(doc, ev)} on:pointerdown={|doc: &mut Document, ev: &mut Event| presses(doc, ev)}>
             if !sheet.title.is_empty() { <p class="part-title">{&sheet.title}</p> }
             for (n, block) in blocks(&sheet.lines).iter().enumerate(), key = n {
                 <div class="sum-block">{|doc: &mut Document, at| match block {
@@ -626,7 +668,7 @@ fn begins(doc: &mut Document, root: NodeId, id: usize) {
     if let Some(tries) = doc.state_mut::<Tries>(root)
         && tries.at.as_ref().is_none_or(|it| it.id != id)
     {
-        tries.at = Some(At { id, before: tries.now.get(&id).copied(), typed: None });
+        tries.at = Some(At { id, caret: None, before: tries.now.get(&id).copied(), typed: None });
         // The axis has room for what this one can do, from its first step.
         if tries.reach_of.replace(id).is_some_and(|it| it != id) {
             tries.reach.clear();
@@ -661,6 +703,33 @@ fn takes(doc: &mut Document, root: NodeId) {
     }
 }
 
+/// In `on:pointerdown` around what sends. The field loses the keyboard with this press, and before the click it says something
+/// else than it did.
+pub fn presses(doc: &mut Document, ev: &mut Event) {
+    let (Some(root), Some(_)) = (numbers_of(doc, ev.current), doc.closest(ev.target, "button")) else { return };
+    if let Some(tries) = doc.state_mut::<Tries>(root) {
+        tries.halts = tries.differs();
+    }
+}
+
+/// Where the numbers are of the answer that this stands in, in whatever part of it.
+fn numbers_of(doc: &Document, node: NodeId) -> Option<NodeId> {
+    root_of(doc, node)
+        .or_else(|| within(doc, doc.closest(node, ".row-answer")?, FIGURE).first().and_then(|it| root_of(doc, *it)))
+}
+
+/// What was typed is the number from now on. True: that is another one than what stood there, so nobody has seen yet what
+/// would be sent. It is shown, and the next press sends it.
+pub fn halts(doc: &mut Document, from: NodeId) -> bool {
+    let Some(root) = numbers_of(doc, from) else { return false };
+    let Some(tries) = doc.state_mut::<Tries>(root) else { return false };
+    let halts = std::mem::take(&mut tries.halts) | tries.differs();
+    if tries.at.as_ref().is_some_and(|it| it.typed.is_some()) {
+        takes(doc, root);
+    }
+    halts
+}
+
 /// The keyboard leaves one. A hand can be at another one by then, or at the same one in another place, and is not done there.
 fn goes(doc: &mut Document, ev: &Event) {
     let (Some(root), Some(id)) = (root_of(doc, ev.current), id_of(doc, ev.target)) else { return };
@@ -687,6 +756,10 @@ fn types(doc: &mut Document, ev: &mut Event) {
     let is_end = |is: f64| is == all.low || is == all.high;
     let is = all.of(&text).filter(|is| !is_end(*is) || bare(all, *is) == text.trim());
     let is = is.or(tries.now.get(&id).copied());
+    let caret = text.get(..doc.node(ev.current).input().caret()).map(|it| it.chars().count());
+    if let Some(at) = doc.state_mut::<Tries>(root).and_then(|it| it.at.as_mut()) {
+        at.caret = caret;
+    }
     gives(doc, root, id, is, Some(text));
 }
 
@@ -739,8 +812,16 @@ fn grabs(doc: &mut Document, ev: &mut Event) {
     }
 }
 
+/// The hand is still down on what it took. A number that is drawn once more is another one, and hears nothing of the button.
+fn is_held(doc: &Document, root: NodeId) -> bool {
+    !within(doc, root, ".sum-chip:active, .sum-bar:active").is_empty()
+}
+
 fn drags(doc: &mut Document, ev: &mut Event) {
     let Some(root) = root_of(doc, ev.current) else { return };
+    if !doc.matches(ev.current, ":active") {
+        return;
+    }
     let Some(tries) = doc.state_mut::<Tries>(root) else { return };
     let Some(it) = tries.grabs.as_mut() else { return };
     let (right, up) = (ev.x - it.from.0, it.from.1 - ev.y);
@@ -788,11 +869,7 @@ fn keys(doc: &mut Document, ev: &mut Event) {
     let to = match ev.key {
         Some(Key::Enter) => {
             taken(ev);
-            takes(doc, root);
-            if mods.primary {
-                sends(doc, ev.target);
-            }
-            return;
+            return if mods.primary { sends(doc, ev.target) } else { takes(doc, root) };
         }
         Some(Key::Escape) => {
             taken(ev);
@@ -843,6 +920,9 @@ pub fn goes_with(doc: &mut Document, row: NodeId) -> Option<Back> {
 
 /// What was changed goes to its agent, with what was left and what follows.
 fn sends(doc: &mut Document, from: NodeId) {
+    if halts(doc, from) {
+        return;
+    }
     let Some(root) = root_of(doc, from) else { return };
     let Some(tries) = doc.state_mut::<Tries>(root).filter(|it| it.may && it.is_changed()) else { return };
     let Some((thing, id)) = tries.place else { return };
@@ -859,17 +939,21 @@ fn sends(doc: &mut Document, from: NodeId) {
     });
 }
 
-/// The row of an answer was drawn. Its numbers can be changed from when each part that is there is whole. `over`: nothing more
-/// of it comes.
+/// The row of an answer was drawn. Its numbers can be changed from when each part that is there is whole, and then they stay so
+/// while more comes. `over`: nothing more of it comes.
 pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over: bool) {
     let all = within(doc, row, FIGURE);
-    if all.iter().any(|it| doc.state::<Figure>(*it).is_some_and(|it| !it.whole)) {
-        return;
-    }
+    let is_whole = |doc: &Document, it: NodeId| doc.state::<Figure>(it).is_some_and(|it| it.whole);
+    let whole = all.iter().all(|it| is_whole(doc, *it));
     let Some(root) = all.first().and_then(|it| root_of(doc, *it)) else { return };
     let last = all.iter().filter_map(|it| doc.state::<Figure>(*it)).map(|it| it.n).max().unwrap_or(0);
     let asks = doc.has_class(row, "picks-open") && drawn_in(doc, row, ".pick-card .act.main").is_some();
+    let held = is_held(doc, root);
     let Some(tries) = doc.state_mut::<Tries>(root) else { return };
+    let stood = tries.place == Some(place);
+    if !whole && !stood {
+        return;
+    }
     tries.asks = asks;
     tries.sums.keeps(last + 1);
     if tries.sums.free().next().is_none() {
@@ -878,18 +962,26 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
     let sums = &tries.sums;
     let given = |back: &Back| sums.hears(back).map(|it| it.into_iter().collect::<Given>());
     let was = heard.back.as_ref().and_then(given).unwrap_or_default();
-    let came = heard.held.as_ref().is_some_and(|it| it.came.is_some());
-    // More of it came while one is at a number: that one stays under the hand.
-    let holds =
-        tries.place == Some(place) && tries.was == was && !came && (tries.grabs.is_some() || tries.at.is_some());
-    if !holds {
-        let now = heard.held.map(|it| match it.came.and_then(|it| Back::read(&it.words)) {
-            Some(back) => given(&back).unwrap_or_else(|| was.clone()),
-            None => it.numbers.into_iter().filter(|it| sums.is_free(it.0)).collect(),
-        });
-        tries.now = now.unwrap_or_else(|| was.clone());
+    // What this person changed and has not sent lies over what was sent last, whoever sent that.
+    let is_mine = stood && (tries.at.is_some() || tries.is_changed());
+    let now = match heard.held {
+        Some(Held { came: Some(it), .. }) => {
+            Back::read(&it.words).as_ref().and_then(given).unwrap_or_else(|| was.clone())
+        }
+        Some(it) if !is_mine => {
+            let it = it.numbers.into_iter().filter(|it| sums.is_free(it.0));
+            was.clone().into_iter().chain(it).collect()
+        }
+        _ => was.clone().into_iter().chain(if is_mine { tries.changed() } else { Given::new() }).collect(),
+    };
+    let same = (tries.now == now, tries.was == was) == (true, true);
+    (tries.now, tries.was, tries.place) = (now, was, Some(place));
+    (tries.may, tries.next, tries.over) = (heard.may, !heard.past, over);
+    // The hand had a number that was drawn once more.
+    let lost = tries.grabs.is_some() && !held;
+    if lost {
+        tries.grabs = None;
     }
-    (tries.was, tries.place, tries.may, tries.next, tries.over) = (was, Some(place), heard.may, !heard.past, over);
     // What hangs on nothing that one can change stands as it is.
     let ends = |it: &Figure| {
         let cells = |line: &Line| match line {
@@ -905,9 +997,13 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
         .copied()
         .filter(|at| {
             let ids = doc.state::<Figure>(*at).map(&ends).unwrap_or_default();
-            doc.state::<Tries>(root).is_some_and(|it| ids.iter().any(|id| it.sums.moves(*id)))
+            is_whole(doc, *at) && doc.state::<Tries>(root).is_some_and(|it| ids.iter().any(|id| it.sums.moves(*id)))
         })
         .collect();
+    // Of what still comes nothing is new here with most of its words.
+    if !whole && same && moves.iter().all(|it| doc.state::<Figure>(*it).is_some_and(|it| it.live)) {
+        return;
+    }
     // Under what one takes there is a button already.
     let is_choice = |at: &NodeId| doc.state::<Figure>(*at).is_some_and(|it| it.kind == Kind::Choice);
     let foot = moves.iter().copied().rfind(|it| !is_choice(it));
@@ -917,9 +1013,29 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
         }
     }
     shows(doc, root, &moves);
+    if lost {
+        notes(doc, root);
+    }
+    keeps_keys(doc, root);
     let wanted = doc.state_mut::<Tries>(root).is_some_and(|it| it.is_changed() && std::mem::take(&mut it.wanted));
     if let Some(foot) = drawn_in(doc, row, ".sum-foot").filter(|_| wanted) {
         super::card::comes_up(doc, foot);
+    }
+}
+
+/// The number that one was at was drawn once more, and nothing has the keyboard: it is there again, or the next digits would
+/// land in the box.
+fn keeps_keys(doc: &mut Document, root: NodeId) {
+    let Some((id, caret)) = doc.state::<Tries>(root).and_then(|it| it.at.as_ref()).map(|it| (it.id, it.caret)) else {
+        return;
+    };
+    if doc.focused().is_some() || is_held(doc, root) {
+        return;
+    }
+    let Some(slider) = within(doc, root, SLIDER).into_iter().find(|it| id_of(doc, *it) == Some(id)) else { return };
+    doc.focus(slider);
+    if let Some(caret) = caret.filter(|_| doc.matches(slider, "input")) {
+        doc.select_input_range(slider, caret, caret);
     }
 }
 

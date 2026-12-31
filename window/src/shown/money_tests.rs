@@ -104,7 +104,7 @@ fn what_is_taken_goes_with_the_numbers_that_are_changed() {
     s.until("it was said", |s| told(s).len() == 2);
     let says = &told(&s)[1];
     assert!(says.contains("Repair it or buy a new one? | Repair the old one | answered"), "{says}");
-    assert!(says.contains("Repairs | €500 | changed"), "{says}");
+    assert!(says.contains("The old one costs … each month. | €500 | changed"), "{says}");
     s.run(400.0);
     assert_eq!(s.each(".pick-card.on b"), ["Repair the old one"]);
     assert!(s.all("[data-does=send-numbers]").is_empty(), "nothing is left to send");
@@ -125,7 +125,7 @@ fn a_card_is_not_taken_with_a_number_that_nobody_saw() {
     assert_eq!(s.window.ui.input_value(s.one(".sum-chip input")), "450");
     s.press_with(s.all(TAKE)[1], PointerButton::Primary);
     s.until("it was said", |s| told(s).len() == 2);
-    assert!(told(&s)[1].contains("Repairs | €450 | changed"), "{}", told(&s)[1]);
+    assert!(told(&s)[1].contains("The old one costs … each month. | €450 | changed"), "{}", told(&s)[1]);
 }
 
 /// Who sends the numbers alone has taken nothing yet.
@@ -221,14 +221,14 @@ fn a_list_shows_its_numbers_too() {
 /// Another window was not there when it was pressed, and has only the words.
 #[test]
 fn another_window_shows_what_was_taken_with_the_numbers() {
-    let says = "What it costs all together\nRepair it or buy a new one? | Repair the old one | answered\nRepairs | €500 | changed";
+    let says = "What it costs all together\nRepair it or buy a new one? | Repair the old one | answered\nThe old one costs … each month. | €500 | changed";
     let mut s = answer("Good");
     hears(&mut s, [wrote(MONEY), said(says), wrote("It is ordered.")]);
     s.run(400.0);
     assert_eq!(s.each(".pick-card.on b"), ["Repair the old one"]);
     assert_eq!(cards(&s)[1], "Repair the old one €3,900 today Each month €500 In six years €39,900");
     // Those that only changed the numbers have taken nothing.
-    let says = "What it costs all together\nRepairs | €500 | changed";
+    let says = "What it costs all together\nThe old one costs … each month. | €500 | changed";
     let mut s = answer("Good");
     hears(&mut s, [wrote(MONEY), said(says), wrote("Then it is nearly the same.")]);
     s.run(400.0);
@@ -382,7 +382,7 @@ fn pictures_of_the_money() {
 /// The same talk in each of the pictures.
 fn money(look: &str, wide: f32, high: f32) -> Screen {
     let wants = "The roaster broke down again. Repair it or buy a new one?";
-    let taken = "What it costs all together\nRepair it or buy a new one? | Buy the new one | answered\nRepairs | €550 | changed";
+    let taken = "What it costs all together\nRepair it or buy a new one? | Buy the new one | answered\nThe old one costs … each month. | €550 | changed";
     let plays = serde_json::json!({
         wants: written(MONEY),
         taken: "sleep 900\nsay Then I order it today. It comes on Thursday, and they take the old one along.",
