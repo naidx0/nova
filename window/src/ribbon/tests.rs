@@ -23,6 +23,7 @@ fn the_numbers_are_those_of_the_drawing() {
             turned: 0.0,
             samples: 3.0,
             own: None,
+            whole: 1.0,
         };
         for ask in [
             Ask { wide: 96.0, high: 96.0, scale: 2.0, words: Words::Nowhere, ..card },
@@ -555,7 +556,8 @@ fn lies(
     words: Words,
     turned: f64,
 ) -> Image {
-    let rows = record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None });
+    let rows =
+        record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None, whole: 1.0 });
     let mut scene = Scene::new(Rgba8([0, 0, 0, 255]));
     scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(&rows));
     let [w, h] = [wide, high].map(|it| (it * scale) as u32);
@@ -584,17 +586,20 @@ fn what_a_ribbon_takes() {
         lies((&gpu, &mut draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
         says(format!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0));
     }
+    // It is made beside the window, and until then nothing is drawn.
+    made(&gpu, &mut draws);
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
-            let mut ms = |fills: Option<(Member, f64)>| {
+            let mut ms = |fills: Option<(Member, f64, f64)>| {
                 let mut all: Vec<f64> = (0..7)
                     .map(|n| {
                         let mut scene = Scene::new(Rgba8([n, 0, 0, 255]));
-                        if let Some((member, samples)) = fills {
+                        if let Some((member, samples, whole)) = fills {
                             // Each a hair further turned, or the kit sees that it has it already.
                             let turned = f64::from(n) / 1000.0;
                             let words = Words::Beside;
-                            let ask = Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None };
+                            let ask =
+                                Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None, whole };
                             let ribbon = filled(&record(member, &ask));
                             scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &ribbon);
                         }
@@ -610,8 +615,10 @@ fn what_a_ribbon_takes() {
             let without = ms(None);
             for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
             {
-                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples))) - without);
+                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples, 1.0))) - without);
                 says(format!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}"));
+                let half = ms(Some((*its, 3.0, 0.5))) - without;
+                says(format!("  half of it, with three: {half:.1} ms"));
             }
         }
     }
@@ -1020,7 +1027,7 @@ fn a_ribbon_grows_strand_by_strand_until_it_is_whole() {
             match step {
                 0 => assert!((0.03..0.35).contains(&is), "{of} begins with {is}"),
                 5 => assert!(image.pixels == whole.pixels, "{of} is not whole at the end"),
-                _ => assert!(is > had + 0.04, "{of}: nothing came with step {step}, {had} and then {is}"),
+                _ => assert!(is > had + 0.09, "{of}: nothing came with step {step}, {had} and then {is}"),
             }
             had = is;
         }

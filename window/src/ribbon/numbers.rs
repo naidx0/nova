@@ -66,6 +66,8 @@ pub struct Ask<'a> {
     pub samples: f64,
     /// One of many of a kind has the paints of its kind and a way of its own, from its name.
     pub own: Option<&'a str>,
+    /// How much of it is there. Less than 1 while it still grows.
+    pub whole: f64,
 }
 
 #[rustfmt::skip]
@@ -223,7 +225,7 @@ pub fn record(mut m: Member, ask: &Ask) -> [[f32; 4]; 14] {
         [m.lie.to_radians(), m.twist, m.sway, ask.samples],
         [m.bend, m.fold, m.bands, m.phase],
         [m.roll, m.feather, m.hairs, m.light],
-        [m.many.min(least * 0.5).max(9.0).round(), (least / 180.0).clamp(0.55, 0.9), grain, 0.0],
+        [m.many.min(least * 0.5).max(9.0).round(), (least / 180.0).clamp(0.55, 0.9), grain, 1.0 - ask.whole],
         [from, to, m.dry, 0.0],
         [m.at[0], -m.at[1], 0.0, 0.0],
         words,

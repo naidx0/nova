@@ -7,7 +7,7 @@
 //  2 lie (radians), twist, sway, samples along each edge of a dot (3, while it moves 2)
 //  3 bend, fold, bands, phase
 //  4 roll, feather, hairs, light
-//  5 how many lines, how wide a line is in logical px, grain, 0
+//  5 how many lines, how wide a line is in logical px, grain, how much of the ribbon is still missing (0 whole, 1 threads)
 //  6 from, to, dry, 0
 //  7 focus x, focus y, 0, 0
 //  8 where words stand: from, to, how much is left there, side (0 down the height, 1 along the width)
@@ -77,6 +77,21 @@ fn rb_light(n: vec3f, tang: vec3f) -> vec2f {
 	let an = pow(sqrt(max(0.0, 1.0 - th * th)), 18.0) * pow(clamp(dot(n, h), 0.0, 1.0), 14.0);
 	let rim = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.2) * clamp(dot(n, l) * 0.8 + 0.45, 0.0, 1.0);
 	return vec2f(an * 0.9 + rim, dif);
+}
+// How much of the strand over this dot is there while the ribbon grows. Each is a thread at first and gets its width in its own
+// turn, some here and some there, and with all of them the ribbon is whole.
+const RB_STRANDS = 24.0;
+fn rb_there(u: f32, t: f32, per: f32) -> f32 {
+	let lacks = rb[5].w;
+	if lacks <= 0.0 { return 1.0; }
+	let x = u + 0.018 * (rb_n2(vec2f(u * 11.0, t * 0.7 + 3.0)) - 0.5);
+	let f = x * RB_STRANDS;
+	let id = floor(f);
+	let turn = fract(id * 0.61803 + 0.37 + rb[1].w * 0.13);
+	let wide = clamp((1.0 - lacks) * 1.2 - turn, 0.0, 0.2) / 0.2;
+	let edge = 0.10 + per * RB_STRANDS;
+	let hair = 0.30 * (rb_n2(vec2f(u * 160.0, t * 1.6)) - 0.5) * (1.0 - wide);
+	return 1.0 - rb_ss(wide - edge * (1.0 - wide), wide + edge * (1.0 - wide) + 1e-3, abs(fract(f) - 0.5) * 2.0 + hair);
 }
 // Hairs along it: they go before they are finer than a dot.
 fn rb_fine(s: f32, t: f32, per: f32) -> f32 {
@@ -179,7 +194,7 @@ fn rb_sheet(q: vec2f, px: f32) -> vec4f {
 			let p = rb_paint_at(u + 0.12 * sin(t * 1.2) + 0.05 * (rb_h1(id) - 0.5));
 			let deep = rb_ss(-rb[1].z, rb[1].z * 0.9, h.z);
 			let ends = rb_ss(0.0, 0.10, u) * rb_ss(0.0, 0.10, 1.0 - u);
-			let pull = rb_pull_line(id, t);
+			let pull = rb_pull_line(id, t) * rb_there(u, t, per);
 			let g = (0.10 + 0.95 * dif * dif + 0.6 * sheen) * mix(0.22, 1.0, deep) * (0.72 + 0.56 * rb_h1(id + 3.0)) * mix(0.5, 1.0, ends) * pull;
 			let q3 = mix(mix(mix(deep_c, body_c, 0.6), p, rb_ss(0.08, 0.5, dif)), light_c, clamp(sheen * 0.5, 0.0, 0.7)) * g * 2.05 * line;
 			line *= pull;
@@ -187,7 +202,7 @@ fn rb_sheet(q: vec2f, px: f32) -> vec4f {
 			al = max(al, line);
 		} else {
 			let fi = rb_fine(h.s, t, per);
-			let pull = rb_pull(h.s, t, per);
+			let pull = rb_pull(h.s, t, per) * rb_there(u, t, per);
 			if way < 0.5 { // silk
 				let ed = rb[4].y;
 				let a1 = rb_ss(0.0, 1.0, rb_ss(0.0, ed, u + (rb_n2(vec2f(h.s * 9.0, t * 0.8)) - 0.5) * ed * 0.5 + fi * ed * 0.16)) * rb_ss(0.0, 0.012 + per, 1.0 - u);
@@ -236,7 +251,7 @@ fn rb_stroke(q: vec2f, px: f32) -> vec4f {
 	let soft = 0.10 + 0.05 * (1.0 - left);
 	let gap = rb_ss(-soft, soft, left * 0.86 + 0.02 - mixed * 0.86 + select(0.0, 1.0, left > 0.98) + rb_ss(0.75, 1.0, left) * 0.5);
 	let side = 1.0 - rb_ss(0.0, 0.045 + per, abs(s) - 0.955 + 0.05 * (hair - 0.5) + 0.035 * (thin - 0.5) - 0.03 * tuft + 0.10 * (1.0 - left));
-	let al = begins * gap * side * (1.0 - rb_ss(1.0, 1.07, r));
+	let al = begins * gap * side * (1.0 - rb_ss(1.0, 1.07, r)) * rb_there(s * 0.5 + 0.5, t, per);
 	let u = 0.46 + 0.40 * s + 0.50 * (rb_n2(vec2f(s * 2.6 + 31.0, t * 0.55)) - 0.5) + 0.24 * (tuft - 0.5) + 0.20 * (hair - 0.5) + 0.08 * (thin - 0.5) + 0.10 * sin(t * 1.3);
 	let p = rb_paint_at(u);
 	let e = 0.004;
