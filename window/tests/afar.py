@@ -169,12 +169,13 @@ class Line:
             except OSError: return
 
 
-def films(told, pid, out, over):
-    """What the window of the client shows, 25 times a second, with the clock of that film in its corner."""
+def films(told, pid, out):
+    """What the window of the client shows, 25 times a second, with the clock of that film in its corner. In a process of its own:
+    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not."""
     from PIL import ImageDraw
     os.environ["NOVA_SEEN"] = "1"
     import hidden
-    while not over.is_set():
+    while True:
         told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
         begun = [it for it in told_ if "began" in it]
         if len(begun) * 2 == len(told_):
@@ -294,11 +295,11 @@ def main(exes):
     # What Windows itself counts, by the same command that a person can give at a real computer.
     counts = subprocess.Popen(["typeperf", *(rf"\RemoteFX Graphics(*)\{it}" for it in COUNTS), "-si", "1", "-f", "CSV", "-o", str(out / "counts.csv"), "-y"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    told, end, ends = room / "told.txt", time.time() + 1800, threading.Event()
-    threading.Thread(target=films, args=(told, client.pid, out, ends), daemon=True).start()
+    told, end = room / "told.txt", time.time() + 1800
+    film = subprocess.Popen([sys.executable, "-B", str(here), "--films", str(told), str(client.pid), str(out)], stdin=subprocess.DEVNULL)
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
     while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
-    ends.set()
+    film.kill()
     counts.kill()
     client.kill()
     client.wait()
@@ -315,6 +316,7 @@ def main(exes):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--films": sys.exit(films(pathlib.Path(sys.argv[2]), int(sys.argv[3]), pathlib.Path(sys.argv[4])))
     room = pathlib.Path(sys.argv[1])
     try: works(room)
     finally: (room / "told.txt").open("a", encoding="utf-8").write('{"over": true}\n')
