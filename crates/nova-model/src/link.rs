@@ -1080,10 +1080,10 @@ impl ModelInfo {
         Some(crate::Pick { model: Some(it.id.clone()), effort, ..pick })
     }
 
-    /// A choice can carry over to another model only if that model offers a matching effort.
+    /// A choice can carry over to another model only if that model offers a matching effort. While nobody knows the list, it does.
     pub fn inherited_effort(all: &[Self], parent: &crate::Pick, next: &crate::Pick) -> Option<String> {
         let effort = parent.effort.clone()?;
-        if parent.model == next.model {
+        if parent.model == next.model || all.is_empty() {
             return Some(effort);
         }
         let named = |id: &String| all.iter().find(|it| &it.id == id);

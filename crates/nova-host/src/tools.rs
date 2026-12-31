@@ -3246,10 +3246,13 @@ impl Host {
     fn meant_for(&self, pick: Pick, named: bool, parent: Option<&Pick>) -> Result<Pick> {
         let models = crate::lock(&self.models);
         let all = models.get(&pick.agent).map(Vec::as_slice).unwrap_or_default();
+        let own_first = self.agents.iter().any(|it| it.name() == pick.agent && it.own_first());
+        // As the list calls it, too: a parent on "default" has the model that stands behind that.
+        let parent = parent.map(|it| ModelInfo::as_listed(all, own_first, it.clone()));
         // Resolve the model and any explicit effort first, against the same list.
         let chosen = |mut it: Pick| {
             if it.effort.is_none()
-                && let Some(parent) = parent.filter(|p| p.agent == it.agent)
+                && let Some(parent) = parent.as_ref().filter(|p| p.agent == it.agent)
             {
                 it.effort = ModelInfo::inherited_effort(all, parent, &it);
             }
@@ -3258,7 +3261,6 @@ impl Host {
         if all.is_empty() {
             return chosen(pick);
         }
-        let own_first = self.agents.iter().any(|it| it.name() == pick.agent && it.own_first());
         let pick = ModelInfo::as_listed(all, own_first, pick);
         let Some(model) = &pick.model else { return chosen(pick) };
         if let Some(it) = ModelInfo::meant(all, pick.clone()) {
