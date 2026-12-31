@@ -368,6 +368,17 @@ mod tests {
         }
     }
 
+    /// As in the window: small, and it leads to the page. A word is a word.
+    #[test]
+    fn a_number_that_an_agent_wrote_for_a_page_is_small_on_the_phone() {
+        let text = "Good [1](https://harbour.example/a?b=1)[[2]](https://town.example/). See [the town](https://town.example/) and [3](a.rs).";
+        let html = read(text, false).concat();
+        assert!(html.contains("<a class=\"cites\" href=\"https://harbour.example/a?b=1\">1</a>"), "{html}");
+        assert!(html.contains("<a class=\"cites\" href=\"https://town.example/\">[2]</a>"), "{html}");
+        assert!(html.contains("<a class=\"goes\" href=\"https://town.example/\">the town</a>"), "{html}");
+        assert!(html.contains("data-file=\"a.rs\">3</span>"), "a file is one also with such a name: {html}");
+    }
+
     #[test]
     fn what_an_agent_signals_is_a_line_on_the_phone() {
         let text = "Good.\n\n::browser-complete{title=\"Checked the shop\"}\n\n:codex-followup[Print it]{prompt=\"Print the letter.\"}";
