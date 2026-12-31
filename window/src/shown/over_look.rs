@@ -145,7 +145,7 @@ pub fn two_beside() -> Screen {
 pub fn helper_beside() -> Screen {
     let starts = r#"tool start {"words": "Cut the labels", "name": "Labels"}"#;
     let mut s = played(&serde_json::json!({
-        ASKS: format!("say {}\n{starts}\nran ls shop => 4 files\nhold", line(&format!("{WORDS}\n\n{EASTER}"))),
+        ASKS: format!("say {}\n{starts}\nsay Labels cuts them. I build the page meanwhile.\nran ls shop => 4 files\nhold", line(&format!("{WORDS}\n\n{EASTER}"))),
         "Cut the labels": "say I looked at the four sizes.\nalso Which paper? White, Cream\nalso Who cuts them? The printer, We do\nsay The rest is ready.\nhold",
     }));
     s.say(ASKS);
@@ -173,7 +173,7 @@ fn sees(name: &str, s: &mut Screen) {
 #[ignore = "pictures to look at"]
 fn pictures_of_a_card_while_its_agent_works() {
     let steps = "ran ls shop => 4 files\nread shop/orders.csv, shop/boxes.csv\nran npm test => 48 passed\nhold";
-    sees("1-works-on", &mut easter(steps, "npm test"));
+    sees("1-works-on", &mut easter(steps, "48 passed"));
 }
 
 #[test]
@@ -202,43 +202,52 @@ fn pictures_of_two_cards() {
 }
 
 /// Its agent goes on for three steps, the person answers two of the questions and sends.
+fn film(look: Ground, wide: u16, high: u16) {
+    let name = format!("8-film-{}-{wide}", look.key());
+    let steps = "hold\nran ls shop => 4 files\nhold second\nread shop/orders.csv, shop/boxes.csv\nhold third\nran npm test => 48 passed\nhold fourth";
+    let s = easter(steps, "I filled in");
+    let mut film = Film::of(&name, s, look.key(), (wide, high), 2);
+    film.rolls(1200.0);
+    for next in ["go", "second", "third"] {
+        film.s.goes_on(next);
+        // By the clock of the film, and the engine has its own.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        film.rolls(1300.0);
+    }
+    // From here on nothing over the card moves until it is sent.
+    let over = |s: &Screen| -> Vec<(NodeId, [f32; 4])> {
+        let all = s.all(".talk-scroll .talk-row, .talk-now").into_iter();
+        all.map(|it| (it, s.seen(it))).collect()
+    };
+    let had = over(&film.s);
+    for says in [".over-card .ask-body.is-open .ask-one", ".over-card .ask-body.is-open .ask-day"] {
+        let at = film.s.all(says)[1];
+        film.taps(at);
+        film.rolls(700.0);
+        if says.ends_with("one") {
+            let next = film.s.one(".over-card [data-does=next]");
+            film.taps(next);
+            film.rolls(900.0);
+        }
+        for (it, was) in &had {
+            let is = film.s.seen(*it);
+            assert!((is[1] - was[1]).abs() < 0.01 && (is[3] - was[3]).abs() < 0.01, "{name}: {was:?} is at {is:?}");
+        }
+    }
+    let send = film.s.one(".over-card [data-does=send-card]");
+    film.taps(send);
+    film.rolls(1800.0);
+    film.is_whole();
+}
+
 #[test]
 #[ignore = "a film to look at"]
-fn film_of_a_card_while_its_agent_works() {
-    for (name, look, (wide, high)) in [("night-1440", "night", (1440, 900)), ("ultra-480", "black", (480, 700))] {
-        let steps = "hold\nran ls shop => 4 files\nhold second\nread shop/orders.csv, shop/boxes.csv\nhold third\nran npm test => 48 passed\nhold fourth";
-        let s = easter(steps, "I filled in");
-        let mut film = Film::of(&format!("card-{name}"), s, look, (wide, high), 2);
-        film.rolls(1200.0);
-        for next in ["go", "second", "third"] {
-            film.s.goes_on(next);
-            // By the clock of the film, and the engine has its own.
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            film.rolls(1300.0);
-        }
-        // From here on nothing over the card moves until it is sent.
-        let over = |s: &Screen| -> Vec<(NodeId, [f32; 4])> {
-            let all = s.all(".talk-scroll .talk-row, .talk-now").into_iter();
-            all.map(|it| (it, s.seen(it))).collect()
-        };
-        let had = over(&film.s);
-        for says in [".over-card .ask-body.is-open .ask-one", ".over-card .ask-body.is-open .ask-day"] {
-            let at = film.s.all(says)[1];
-            film.taps(at);
-            film.rolls(700.0);
-            if says.ends_with("one") {
-                let next = film.s.one(".over-card [data-does=next]");
-                film.taps(next);
-                film.rolls(900.0);
-            }
-            for (it, was) in &had {
-                let is = film.s.seen(*it);
-                assert!((is[1] - was[1]).abs() < 0.01 && (is[3] - was[3]).abs() < 0.01, "{name}: {was:?} is at {is:?}");
-            }
-        }
-        let send = film.s.one(".over-card [data-does=send-card]");
-        film.taps(send);
-        film.rolls(1800.0);
-        film.is_whole();
-    }
+fn film_of_a_card_in_a_wide_window() {
+    film(Ground::Night, 1440, 900);
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_a_card_in_a_small_window() {
+    film(Ground::Black, 480, 700);
 }

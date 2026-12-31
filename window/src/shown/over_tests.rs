@@ -366,6 +366,30 @@ fn nothing_jumps_when_its_agent_goes_on() {
     }
 }
 
+/// In each picture while one answers one question after the other, what is said and done over the card stands where it stood, and
+/// so do the edges of the card.
+#[test]
+fn nothing_over_it_moves_while_one_answers() {
+    for (wide, high) in [(1440.0, 900.0), (480.0, 700.0)] {
+        for mut s in [works_on(), asks_three()] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.run(900.0);
+            let over = |s: &Screen| -> Vec<[f32; 4]> {
+                let all = [".talk-scroll .talk-row", ".talk-now", OVER].into_iter().flat_map(|it| s.all(it));
+                all.map(|it| s.seen(it)).map(|it| [it[0], it[1], it[2], it[3]]).collect()
+            };
+            let had = over(&s);
+            for nth in 0..2 {
+                s.press(".over-card [data-does=next]");
+                for n in 0..40 {
+                    s.moment();
+                    assert_eq!(over(&s), had, "{wide} by {high}, answer {nth}, picture {n}");
+                }
+            }
+        }
+    }
+}
+
 /// One button is white, and that is "Send". The other one stops the work, as always.
 #[test]
 fn one_button_is_white_while_it_works() {
