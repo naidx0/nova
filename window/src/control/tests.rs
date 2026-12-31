@@ -1441,7 +1441,7 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
 }
 
 /// What the made-up programs read from now on, in one step.
-fn tells(data: &Path, file: &str, all: &Value) {
+pub fn tells(data: &Path, file: &str, all: &Value) {
     std::fs::write(data.join("new"), all.to_string()).unwrap();
     std::fs::rename(data.join("new"), data.join(file)).unwrap();
 }
@@ -1470,7 +1470,7 @@ fn agrees(s: &mut Screen) {
     key(s, Key::Enter);
 }
 
-fn connects(s: &mut Screen, words: &str) {
+pub fn connects(s: &mut Screen, words: &str) {
     if s.all("#connect").is_empty() {
         s.press("#shop-add");
         s.run(300.0);
@@ -1486,7 +1486,7 @@ pub fn phones_go_to(s: &mut Screen, page: &str) {
 }
 
 /// The browser opened so many times by now, and there the person presses Allow.
-fn allows(s: &mut Screen, times: usize) {
+pub fn allows(s: &mut Screen, times: usize) {
     s.until("the browser", |s| s.window.nova.went.len() == times);
     allow(&s.window.nova.went[times - 1]);
 }
