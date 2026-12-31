@@ -28,7 +28,7 @@ base64 = "0.22"
 # An extension that Nova fetches is the very file that was tried. In the program already.
 sha2 = "0.11"
 # Where another browser of the person was, in the file that it keeps. In the program already.
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "serialize"] }
 # What Safari saves is an archive. In the program already.
 flate2 = "1.1"
 

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use nova_desk::SignIns as SignInsFor;
 use nova_pages::others::Login;
 use nova_pages::signins::{Named, No, Person, SignIns, Took, Why};
 use stencil_ui::{Document, NodeId, ui};
@@ -38,6 +39,11 @@ pub(super) struct SignsIn {
     pub theirs: Option<Box<dyn FnOnce() -> Result<SignIns, Why> + Send>>,
     #[cfg(test)]
     pub took: Option<Took>,
+    /// The engine takes its time: what comes then lies here until the test says it.
+    #[cfg(test)]
+    pub slow: Option<Box<dyn FnOnce() + Send>>,
+    #[cfg(test)]
+    pub is_slow: bool,
     /// Whose were asked for.
     #[cfg(test)]
     pub whose: Vec<String>,
@@ -82,6 +88,10 @@ fn asks_whose(nova: &mut Nova, at: usize) {
 
 /// Beside the window: the system waits there for the person.
 fn opens(nova: &mut Nova) {
+    // Turned off in another window while the question stood here.
+    if !set_up::straight(nova) {
+        return set_up::shuts(nova);
+    }
     let all = mine(nova);
     let Keys::Straight(Is::Asks(people, which)) = &all.keys else { return };
     let person = people.get(*which).cloned();
@@ -90,10 +100,7 @@ fn opens(nova: &mut Nova) {
     mine(nova).keys = Keys::Straight(Is::Opens);
     let name = from.name;
     #[cfg(not(test))]
-    let get = {
-        let data = nova.data.clone();
-        move || from.sign_ins(&person, &data, true)
-    };
+    let get = move || from.sign_ins(&person, true);
     #[cfg(test)]
     let get = {
         let signs = &mut web(nova).brings.signs;
@@ -126,19 +133,37 @@ fn says(name: &str, why: Why) -> String {
     }
 }
 
-/// Into the engine first. Only what it really has counts.
+/// Who has to say that passwords may be sealed is asked first. After a no there nothing came, as after the other two.
 fn comes(nova: &mut Nova, from: &'static str, it: SignIns) {
     ends(nova, Is::Comes);
-    let (post, logins) = (nova.post(), it.logins);
+    if it.logins.is_empty() {
+        return goes_in(nova, from, it);
+    }
+    signed::seals(nova, move |n, opened| match opened {
+        Ok(()) => goes_in(n, from, it),
+        Err(why) => ends(n, Is::Wrong(why)),
+    });
+}
+
+/// Into the engine first. Only what it really has counts.
+fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
+    let (post, logins, left) = (nova.post(), it.logins, it.left);
     let then = move |took: Result<Took, String>| {
         post.send(move |n: &mut Nova| match took {
-            Ok(took) => came(n, from, took, logins),
+            Ok(took) => came(n, from, took, logins, left),
             Err(why) => ends(n, Is::Wrong(why)),
         });
     };
     #[cfg(test)]
-    if let Some(took) = web(nova).brings.signs.took.take() {
-        return then(Ok(took));
+    {
+        let signs = &mut web(nova).brings.signs;
+        if let Some(took) = signs.took.take() {
+            if signs.is_slow {
+                signs.slow = Some(Box::new(move || then(Ok(took))));
+                return;
+            }
+            return then(Ok(took));
+        }
     }
     start(nova);
     match &seen(nova).pages {
@@ -147,48 +172,60 @@ fn comes(nova: &mut Nova, from: &'static str, it: SignIns) {
     }
 }
 
-fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>) {
-    let nothing = match took.kept.is_empty() {
-        true => format!("There are no sign-ins in {from}."),
-        false => "You are signed in here already.".into(),
+/// `left`: so many did not open.
+fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, left: usize) {
+    let its = signed::logins(nova);
+    let is_new = |it: &&Login| !its.names(&it.origin).is_ok_and(|names| names.contains(&it.name));
+    let new: Vec<_> = logins.iter().filter(is_new).map(|it| (it.origin.clone(), it.name.clone())).collect();
+    let (kept, passwords, lost) = match its.keep_all(logins) {
+        _ if new.is_empty() => (vec![], 0, None),
+        Ok((doors, many)) => {
+            signed::doors(nova, doors);
+            (new, many, None)
+        }
+        Err(why) => (vec![], 0, Some(why)),
     };
-    let signs: Vec<_> = took.sites.into_iter().filter(|it| !it.marks.is_empty()).collect();
+    // Of the others nothing says whether one is signed in there. They came all the same.
+    let (signs, others): (Vec<_>, Vec<_>) = took.sites.into_iter().partition(|it| !it.marks.is_empty());
     let sites: Vec<_> = signs.iter().map(|it| it.site.clone()).collect();
     signed::all_came(nova, signs);
-    let all = &mut web(nova).brings.signs.came;
-    // What was brought before can still be undone with this.
-    let all = all.get_or_insert(Came { from, cookies: vec![], sites: vec![], kept: vec![] });
-    all.cookies.extend(took.cookies);
-    all.sites.extend(sites.iter().cloned());
-    signed::seals(nova, move |n, opened| {
-        let its = signed::logins(n);
-        let is_new = |it: &&Login| !its.names(&it.origin).is_ok_and(|names| names.contains(&it.name));
-        let new: Vec<_> = logins.iter().filter(is_new).map(|it| (it.origin.clone(), it.name.clone())).collect();
-        match opened.and_then(|()| its.keep_all(logins)) {
-            // The sign-ins are there all the same.
-            Err(why) => ends(n, Is::Wrong(why)),
-            Ok((doors, many)) => {
-                signed::doors(n, doors);
-                web(n).brings.signs.came.iter_mut().for_each(|it| it.kept.extend(new.iter().cloned()));
-                stands(n, &sites, many, nothing);
-            }
-        }
-    });
-}
-
-/// `nothing`: why, if there is none of either.
-fn stands(nova: &mut Nova, sites: &[String], passwords: usize, nothing: String) {
+    let any = !took.cookies.is_empty() || !sites.is_empty() || !kept.is_empty();
+    if any {
+        // What was brought before can still be undone with this.
+        let empty = || Came { from, cookies: vec![], sites: vec![], kept: vec![] };
+        let all = web(nova).brings.signs.came.get_or_insert_with(empty);
+        all.cookies.extend(took.cookies);
+        all.sites.extend(sites.iter().cloned());
+        all.kept.extend(kept);
+    }
     let all = [(sites.len(), "sites"), (passwords, "passwords")];
     let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
-    if all.is_empty() {
-        return ends(nova, Is::Wrong(nothing));
-    }
+    let (says, tells) = match all.join(", ") {
+        all if !sites.is_empty() => (all.clone(), format!("Signed in at {all}")),
+        all if !all.is_empty() => (all.clone(), format!("{all} came")),
+        _ if any && !others.is_empty() => {
+            let all = count(others.len(), "sites");
+            (format!("{all}. See if you are signed in there"), format!("{all} came"))
+        }
+        _ => {
+            let why = match (lost, took.kept.is_empty()) {
+                (Some(why), _) => why,
+                (None, true) => format!("There are no sign-ins in {from}."),
+                (None, false) => "You are signed in here already.".into(),
+            };
+            return ends(nova, Is::Wrong(why));
+        }
+    };
     brings::done(nova);
-    let came = all.join(", ");
-    nova.tell_undo(if sites.is_empty() { format!("{came} came") } else { format!("Signed in at {came}") }, undoes);
-    // It ties a sign-in to the browser in which it was made.
-    let google = sites.iter().any(|it| it == "google.com");
-    ends(nova, Is::Came(if google { format!("{came}. Google may ask you again") } else { came }));
+    nova.tell_undo(tells, undoes);
+    // Google ties a sign-in to the browser in which it was made.
+    let more = match lost {
+        Some(why) => format!(". The passwords stayed there: {why}"),
+        None if left + took.missing > 0 => ". Some sites may ask you again".into(),
+        None if sites.iter().any(|it| it == "google.com") => ". Google may ask you again".into(),
+        None => String::new(),
+    };
+    ends(nova, Is::Came(says + &more));
 }
 
 fn undoes(nova: &mut Nova) {
@@ -198,6 +235,16 @@ fn undoes(nova: &mut Nova) {
     if matches!(its(nova).keys, Keys::Straight(Is::Came(_))) {
         mine(nova).keys = Keys::Rests;
     }
+}
+
+/// What a yes means, in the question of Nova.
+fn means(nova: &Nova, from: &str) -> String {
+    let agents = match nova.desk.sign_ins() {
+        SignInsFor::Everywhere => "Your agents can use them too.",
+        SignInsFor::Ask => "An agent asks you before it uses one.",
+        SignInsFor::Never => "No agent uses them.",
+    };
+    format!("macOS asks you once. Passkeys stay in {from}, and where you are signed in here nothing changes. {agents}")
 }
 
 /// The line of the passwords, as long as it is about this. None: they come over a file.
@@ -226,7 +273,7 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> Option<NodeId
                         let each = people.iter().enumerate().map(|(n, it)| (format!("set-who-{n}"), it.name.clone(), n));
                         rove::several(doc, at, "Whose", "several set-from set-who", each, *which, asks_whose)
                     }} }
-                    <p class="set-under">"macOS asks you once. Your agents can use them too."</p>
+                    <p class="set-under">{means(nova, from)}</p>
                     <div class="set-ways">
                         <button id="set-by-file" class="act bare" on:click={press(by_file)}>"From a file"</button>
                         <button id="set-signs" class="act main" disabled={people.is_empty()} on:click={press(opens)}>"Bring in"</button>

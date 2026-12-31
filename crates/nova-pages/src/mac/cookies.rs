@@ -1,9 +1,9 @@
 //! What the system's engine keeps for a site, told and taken in the words that `signing.rs` has for it on every system.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashSet};
 use std::ptr::NonNull;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -105,8 +105,13 @@ impl Inner {
 
 impl Pages {
     /// Takes in what the person has in another browser. A site where they are signed in here stays as it is. The answer comes
-    /// when the engine was asked for all of them again, and only then a copy may be forgotten.
+    /// when the engine was asked for all of them again.
     pub fn takes_in(&self, new: Vec<Cookie>, done: impl FnOnce(Result<Took, String>) + 'static) {
+        let Some(alone) = alone() else { return done(Err("Sign-ins come in already.".into())) };
+        let done = move |it| {
+            drop(alone);
+            done(it);
+        };
         let inner = self.0.clone();
         let store = match inner.store(Profile::Mine) {
             // SAFETY: a live store, on the main thread.
@@ -120,16 +125,9 @@ impl Pages {
                 let known = inner.sites.borrow().at(&format!("https://{site}")).is_some();
                 known || own.get(site).is_some_and(|its| !signed_in(&json!({ "cookies": its })).is_empty())
             };
-            let (mut took, mut goes) = (Took::default(), vec![]);
-            for it in new {
-                match site_at(&it.host) {
-                    Some(site) if is_in(&site) => took.kept.push(site),
-                    _ => goes.push(it),
-                }
-            }
-            took.kept.sort();
-            took.kept.dedup();
-            puts(to, goes, vec![], took, true, done);
+            let there = all.iter().map(|it| named(it)).collect();
+            let (goes, kept) = parts(new, is_in, &there);
+            puts(to, goes, vec![], Took { kept, ..Took::default() }, true, done);
         });
     }
 
@@ -139,14 +137,47 @@ impl Pages {
         let Ok(store) = self.0.store(Profile::Mine).map(|it| unsafe { it.httpCookieStore() }) else { return };
         let from = store.clone();
         has(&store, move |there| {
-            let all: std::collections::HashSet<_> = all.into_iter().collect();
-            let named = |it: &NSHTTPCookie| [it.domain(), it.path(), it.name()].map(|it| it.to_string());
+            let all: HashSet<_> = all.into_iter().collect();
             there.iter().filter(|it| all.contains(&named(it))).for_each(|it| {
                 // SAFETY: as above.
                 unsafe { from.deleteCookie_completionHandler(it, None) }
             });
         });
     }
+}
+
+/// Held by whoever takes some in. Two windows at once would both find a site free, and the later one would take it.
+fn alone() -> Option<Rc<()>> {
+    thread_local!(static NOW: RefCell<Weak<()>> = const { RefCell::new(Weak::new()) });
+    NOW.with_borrow_mut(|now| {
+        let it = now.upgrade().is_none().then(Rc::default)?;
+        *now = Rc::downgrade(&it);
+        Some(it)
+    })
+}
+
+/// Those that go in, and the sites that stay as they are: where one is signed in here, and where one of them would take the
+/// place of what is there and nothing says whether that is a sign-in.
+fn parts(new: Vec<Cookie>, is_in: impl Fn(&str) -> bool, there: &HashSet<Named>) -> (Vec<Cookie>, Vec<String>) {
+    let mut each: BTreeMap<_, Vec<Cookie>> = BTreeMap::new();
+    for it in new {
+        each.entry(site_at(&it.host)).or_default().push(it);
+    }
+    let (mut goes, mut kept) = (vec![], vec![]);
+    for (site, its) in each {
+        let told = |it: &Cookie| json!({ "name": it.name, "value": it.value.words(), "httpOnly": it.http_only });
+        let unknown = || signed_in(&json!({ "cookies": its.iter().map(told).collect::<Vec<_>>() })).is_empty();
+        let takes = its.iter().any(|it| there.contains(&[&it.host, &it.path, &it.name].map(String::from)));
+        match site.filter(|site| is_in(site) || takes && unknown()) {
+            Some(site) => kept.push(site),
+            None => goes.extend(its),
+        }
+    }
+    (goes, kept)
+}
+
+fn named(it: &NSHTTPCookie) -> Named {
+    [it.domain(), it.path(), it.name()].map(|it| it.to_string())
 }
 
 fn site_at(host: &str) -> Option<String> {
@@ -326,4 +357,52 @@ fn told(cookie: &NSHTTPCookie) -> Value {
         "session": cookie.isSessionOnly(),
         "expires": cookie.expiresDate().map(|ends| ends.timeIntervalSince1970()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::signs::Secret;
+
+    fn cookie(host: &str, name: &str) -> Cookie {
+        Cookie {
+            host: host.into(),
+            path: "/".into(),
+            name: name.into(),
+            value: Secret::new("made up".into()),
+            ends: None,
+            secure: true,
+            http_only: true,
+            same_site: None,
+        }
+    }
+
+    /// "sid" can be a sign-in or the number that every visitor gets. With another one in its place the person could be out, and
+    /// nothing brings theirs back.
+    #[test]
+    fn what_can_be_a_sign_in_of_mine_is_never_replaced() {
+        let new = vec![
+            cookie("in.example", "auth_token"),
+            cookie("doubt.example", "sid"),
+            cookie(".doubt.example", "wide"),
+            cookie("known.example", "auth_token"),
+            cookie("known.example", "sid"),
+            cookie("free.example", "sid"),
+        ];
+        let there = ["doubt.example", "known.example"].map(|host| [host, "/", "sid"].map(String::from)).into();
+        let (goes, kept) = parts(new, |site| site == "in.example", &there);
+        assert_eq!(kept, ["doubt.example", "in.example"]);
+        let goes: Vec<_> = goes.iter().map(|it| (&*it.host, &*it.name)).collect();
+        // Here its own mark says that nobody is signed in, so its number of a visitor may go.
+        assert_eq!(goes, [("free.example", "sid"), ("known.example", "auth_token"), ("known.example", "sid")]);
+    }
+
+    #[test]
+    fn two_windows_never_take_some_in_at_once() {
+        let first = alone();
+        assert!(first.is_some() && alone().is_none());
+        drop(first);
+        assert!(alone().is_some(), "also when it broke off");
+    }
 }

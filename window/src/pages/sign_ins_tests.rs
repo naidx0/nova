@@ -14,6 +14,7 @@ use super::look_tests::Film;
 use super::set_up_tests::{PLAIN, begins, browser, folder_of, marked, opened};
 use super::{seen, signed, web};
 use crate::tests::Screen;
+use nova_pages::Hello;
 
 const DOOR: &str = "https://bread.example";
 
@@ -99,7 +100,9 @@ fn my_passwords_and_sign_ins_come_with_one_yes_and_go_with_undo() {
     assert_eq!(s.says("#set-passwords .set-says"), "From Chrome");
     asked(&mut s);
     let says = s.says("#set-passwords-part");
-    assert!(says.contains("macOS asks you once") && says.contains("agents can use them"), "{says}");
+    for it in ["macOS asks you once", "Passkeys stay in Chrome", "where you are signed in here nothing changes"] {
+        assert!(says.contains(it), "{it}: {says}");
+    }
     assert_eq!(s.each(".set-who button"), ["Work", "Ada"], "the one who used it last is first");
     assert!(whose(&s).is_empty() && signed_at(&s).is_empty(), "nothing before I say so");
     s.press("#set-who-1");
@@ -158,6 +161,122 @@ fn my_no_brings_nothing_and_the_line_says_why_until_i_try_again() {
     s.press("#set-signs");
     s.until("the tick", |s| s.says("#set-passwords").contains("1 site"));
     assert_eq!(signed_at(&s), ["shop.example"]);
+}
+
+/// What Nova asks is so, whatever I set for my agents.
+#[test]
+fn the_question_says_what_my_agents_may_do_with_it() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    for (set, says) in
+        [("everywhere", "Your agents can use them too."), ("ask", "asks you before"), ("never", "No agent uses them.")]
+    {
+        s.window.nova.act(|d| _ = d.set("sign-ins", set));
+        opened(&mut s);
+        asked(&mut s);
+        assert!(s.says("#set-passwords-part").contains(says), "{set}: {}", s.says("#set-passwords-part"));
+        s.key(Key::Escape, PLAIN);
+        s.run(600.0);
+    }
+}
+
+/// Touch ID asks when the first password is to be sealed. My no there came after the sign-ins were in, and the line said that
+/// nothing was kept.
+#[test]
+fn a_no_to_the_last_question_brings_nothing_either() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["shop.example"], &[(DOOR, "ada")]);
+    web(&mut s.window.nova).signed.hello.0.push_back(Hello::Closed);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("it says why", |s| s.says("#set-passwords").contains("nothing was kept"));
+    assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
+    assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
+    assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());
+}
+
+#[test]
+fn without_a_password_nobody_asks_for_my_finger() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["shop.example"], &[]);
+    web(&mut s.window.nova).signed.hello.0.push_back(Hello::Closed);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    assert_eq!((signed_at(&s), web(&mut s.window.nova).signed.hello.1), (vec!["shop.example".to_owned()], 0));
+}
+
+/// The first press is still at work. A second one opened the question anew, and what it brought was lost without a word.
+#[test]
+fn a_press_while_it_comes_in_does_nothing() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["shop.example"], &[(DOOR, "ada")]);
+    web(&mut s.window.nova).brings.signs.is_slow = true;
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("it comes in", |s| s.says("#set-passwords").contains("Comes in"));
+    s.until("the engine is asked", |s| seen(&s.window.nova).brings.signs.slow.is_some());
+    s.press("#set-passwords");
+    s.run(300.0);
+    assert!(s.all("#set-passwords-part").is_empty() && s.says("#set-passwords").contains("Comes in"));
+    let there = web(&mut s.window.nova).brings.signs.slow.take().unwrap();
+    there();
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    assert_eq!((signed_at(&s), whose(&s).len()), (vec!["shop.example".to_owned()], 1));
+}
+
+/// In another window I changed my mind, and the question still stands in this one.
+#[test]
+fn turned_off_meanwhile_the_system_is_not_asked() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["shop.example"], &[]);
+    opened(&mut s);
+    asked(&mut s);
+    let press = s.one("#set-signs");
+    s.window.nova.act(|d| _ = d.set("brings", "off"));
+    s.press_with(press, stencil_ui::PointerButton::Primary);
+    s.run(300.0);
+    assert!(whose(&s).is_empty() && signed_at(&s).is_empty());
+    assert_eq!(s.says("#set-passwords .set-name"), "Passwords");
+}
+
+/// What Nova does not know as a sign-in came all the same, and what did not come is not kept from me.
+#[test]
+fn the_line_says_what_came_and_what_did_not() {
+    let came = |name: &str| [name, "/", "sid"].map(String::from);
+    let none = |site: &str| Came { site: site.into(), address: format!("https://{site}"), marks: vec![] };
+    let (mut s, _) = begins_with(&["Ada"]);
+    let brings = |s: &mut Screen, took: Took| {
+        has(s, &[], &[]);
+        web(&mut s.window.nova).brings.signs.took = Some(took);
+        opened(s);
+        asked(s);
+        s.press("#set-signs");
+        let tick = |s: &Screen| !s.all("#set-passwords .set-tick").is_empty();
+        s.until("it is over", |s| tick(s) || s.says("#set-passwords").contains("Try again"));
+        let says = s.says("#set-passwords");
+        s.key(Key::Escape, PLAIN);
+        s.run(600.0);
+        says
+    };
+    let nothing = brings(&mut s, Took { sites: vec![none("a.example")], ..Took::default() });
+    assert!(nothing.contains("There are no sign-ins in Chrome."), "{nothing}");
+    let kept = brings(&mut s, Took { kept: vec!["a.example".into()], ..Took::default() });
+    assert!(kept.contains("You are signed in here already."), "{kept}");
+    assert!(s.window.nova.way().is_none(), "there is nothing to undo");
+    let sites = vec![none("a.example"), none("b.example")];
+    let unknown =
+        brings(&mut s, Took { sites, cookies: vec![came("a.example"), came("b.example")], ..Took::default() });
+    assert!(unknown.contains("2 sites. See if you are signed in there"), "{unknown}");
+    assert!(signed_at(&s).is_empty() && s.window.nova.way().is_some(), "and it can be undone");
+    // The line of the new tab goes with the first that came.
+    let (mut s, _) = begins_with(&["Ada"]);
+    let marks = vec!["auth_token".into()];
+    let sites = vec![Came { marks, ..none("c.example") }];
+    let some = brings(&mut s, Took { sites, cookies: vec![came("c.example")], missing: 1, ..Took::default() });
+    assert!(some.contains("1 site. Some sites may ask you again"), "{some}");
 }
 
 /// The question of the system still stands there, and the answer to it comes when nobody wants it any more.

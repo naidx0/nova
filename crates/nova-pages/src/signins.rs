@@ -1,12 +1,11 @@
 //! The sign-ins and the passwords that the person has in another browser of this Mac, for the one time that they press for
-//! it. The browser's own files are only copied, the copy goes as soon as it is read, and no value is ever told: not in an
-//! error, not in a log.
+//! it. The browser's own files are read into memory and nowhere else, and no value is ever told: not in an error, not in a
+//! log.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use aes::Aes128;
 use cbc::cipher::block_padding::Pkcs7;
@@ -14,7 +13,7 @@ use cbc::cipher::{BlockModeDecrypt, KeyIvInit};
 use hmac::{Hmac, KeyInit, Mac};
 pub use nova_keys::No;
 use nova_keys::opens_theirs;
-use rusqlite::Connection;
+use rusqlite::{Connection, MAIN_DB};
 use sha2::Digest;
 use zeroize::Zeroizing;
 
@@ -22,10 +21,11 @@ use crate::origin_of;
 use crate::others::{Login, Other};
 use crate::signs::Secret;
 
-/// Below Nova's own folder. What a Nova that was ended in the middle left there goes with the next start: `clears`.
-const COPIES: &str = "from-browser";
 /// Nobody has more cookies or passwords than fit in this.
 const LARGE: u64 = 256 << 20;
+/// So often a file is read again that its browser wrote in that moment. It is done with it in some thousandths of a second.
+const TRIES: usize = 40;
+const AGAIN: Duration = Duration::from_millis(25);
 /// From the first day of their clock to the first of ours, in seconds.
 const THEIRS: i64 = 11_644_473_600;
 /// From this form of the file on each value says for which host it is.
@@ -108,18 +108,13 @@ pub struct Took {
 
 type Key = Zeroizing<[u8; 16]>;
 
-/// Takes away what a Nova that was ended in the middle left behind.
-pub fn clears(data: &Path) {
-    _ = fs::remove_dir_all(data.join(COPIES));
-}
-
 impl Other {
     /// Asks the system for the key of this browser, which asks the person, and brings what it opens. Waits for them, so never
-    /// where the window draws. `data`: Nova's own folder.
-    pub fn sign_ins(&self, person: &Person, data: &Path, asks: bool) -> Result<SignIns, Why> {
+    /// where the window draws.
+    pub fn sign_ins(&self, person: &Person, asks: bool) -> Result<SignIns, Why> {
         let (name, of) = self.key_name();
         let key = opens_theirs(name, of, asks).map_err(Why::Key)?;
-        self.opened(person, data, &key)
+        self.opened(person, &key)
     }
 
     fn key_name(&self) -> (&'static str, &'static str) {
@@ -147,20 +142,18 @@ impl Other {
         all.into_iter().map(|it| it.1).collect()
     }
 
-    fn opened(&self, person: &Person, data: &Path, secret: &[u8]) -> Result<SignIns, Why> {
+    fn opened(&self, person: &Person, secret: &[u8]) -> Result<SignIns, Why> {
         let person = &person.folder;
         let (key, mut all, mut opened, mut any) = (key(secret), SignIns::default(), 0, false);
         // Newer ones have them a folder deeper. There are two of passwords for who is signed in to the browser itself.
         let cookies = ["Network/Cookies", "Cookies"].map(|it| person.join(it));
         if let Some(from) = cookies.iter().find(|it| it.is_file()) {
-            let copy = Copy::of(from, data).map_err(|_| Why::Strange)?;
-            opened += cookies_in(&copy.open()?, &key, &mut all).map_err(|_| Why::Strange)?;
+            opened += cookies_in(&reads(from)?, &key, &mut all).map_err(|_| Why::Strange)?;
             any = true;
         }
         for from in ["Login Data", "Login Data For Account"].map(|it| person.join(it)).iter().filter(|it| it.is_file())
         {
-            let copy = Copy::of(from, data).map_err(|_| Why::Strange)?;
-            opened += logins_in(&copy.open()?, &key, &mut all).map_err(|_| Why::Strange)?;
+            opened += logins_in(&reads(from)?, &key, &mut all).map_err(|_| Why::Strange)?;
             any = true;
         }
         // One that is broken stays there. When most do not open it is the key, and what seems to open is chance.
@@ -172,47 +165,115 @@ impl Other {
     }
 }
 
-/// A copy that only this person can read, and that goes with it.
-struct Copy(PathBuf);
-
-impl Copy {
-    fn of(from: &Path, data: &Path) -> io::Result<Self> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let one = format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        let folder = data.join(COPIES).join(one);
-        DirBuilder::new().recursive(true).mode(0o700).create(&folder)?;
-        let copy = Self(folder);
-        // What the browser wrote last can still stand beside the file.
-        for end in ["", "-journal", "-wal"] {
-            let mut its = from.as_os_str().to_owned();
-            its.push(end);
-            let mut its = match File::open(its) {
-                Err(why) if why.kind() == io::ErrorKind::NotFound && !end.is_empty() => continue,
-                its => its?,
-            };
-            if its.metadata()?.len() > LARGE {
-                return Err(io::ErrorKind::FileTooLarge.into());
+/// What the browser has written, in memory alone: an old form of it has values that are not sealed, and a copy on the disk
+/// would have them too.
+fn reads(from: &Path) -> Result<Connection, Why> {
+    for _ in 0..TRIES {
+        if let Some(all) = whole(from).map_err(|_| Why::Strange)? {
+            let mut store = Connection::open_in_memory().map_err(|_| Why::Strange)?;
+            let there = store.deserialize_read_exact(MAIN_DB, &all[..], all.len(), true);
+            let sound =
+                there.and_then(|()| store.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0)));
+            if sound.is_ok_and(|it| it == "ok") {
+                return Ok(store);
             }
-            let to = copy.0.join(format!("all{end}"));
-            io::copy(&mut its, &mut OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?)?;
         }
-        Ok(copy)
+        std::thread::sleep(AGAIN);
     }
-
-    /// The browser may write while it is copied, and what is torn is not read.
-    fn open(&self) -> Result<Connection, Why> {
-        let all = Connection::open(self.0.join("all")).map_err(|_| Why::Strange)?;
-        let whole = all.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
-        if whole.is_ok_and(|it| it == "ok") { Ok(all) } else { Err(Why::Strange) }
-    }
+    Err(Why::Strange)
 }
 
-impl Drop for Copy {
-    fn drop(&mut self) {
-        _ = fs::remove_dir_all(&self.0);
-        // Goes only when nothing else is in there.
-        _ = self.0.parent().map(fs::remove_dir);
+/// The file with all that is done, also what stands only beside it. Nothing when its browser wrote just now or is in the
+/// middle of it, for then it is torn.
+fn whole(from: &Path) -> io::Result<Option<Vec<u8>>> {
+    let beside = |end: &str| {
+        let mut it = from.as_os_str().to_owned();
+        it.push(end);
+        PathBuf::from(it)
+    };
+    let (late, undo) = (beside("-wal"), beside("-journal"));
+    let stands = || {
+        let its = fs::metadata(from)?;
+        io::Result::Ok((its.modified()?, its.len(), first(&late, HEAD)?))
+    };
+    // As long as this one begins with something, the file is not what it is meant to be.
+    let is_done = || Ok::<_, io::Error>(first(&undo, 8)?.iter().all(|it| *it == 0));
+    let before = stands()?;
+    let mut all = first(from, LARGE)?;
+    if !all.starts_with(b"SQLite format 3\0") || all.len() < 100 {
+        return Err(io::ErrorKind::InvalidData.into());
     }
+    let new = first(&late, LARGE)?;
+    if [&all, &new].iter().any(|it| it.len() as u64 == LARGE) {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    if !is_done()? || stands()? != before {
+        return Ok(None);
+    }
+    takes_up(&mut all, &new);
+    // It is one file now, and says so. With a word of the other one SQLite would look for that.
+    all[18..20].fill(1);
+    Ok(Some(all))
+}
+
+/// So much of its beginning, and nothing of one that is not there.
+fn first(from: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let from = match File::open(from) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        from => from?,
+    };
+    let mut all = vec![];
+    from.take(most).read_to_end(&mut all)?;
+    Ok(all)
+}
+
+/// Of the file beside the store: about all of it, and before each page about that one.
+const HEAD: u64 = 32;
+const PAGE: usize = 24;
+
+/// Puts each page into the store that was written beside it, up to the last change that is done. Its form is SQLite's own:
+/// "WAL-Mode File Format" in https://sqlite.org/walformat.html.
+fn takes_up(all: &mut Vec<u8>, late: &[u8]) -> Option<()> {
+    let (head, late) = late.split_at_checked(HEAD as usize)?;
+    let says = |it: &[u8], at: usize| Some(u32::from_be_bytes(*it.get(at..)?.first_chunk()?));
+    let reads = match says(head, 0)? {
+        0x377f_0682 => u32::from_le_bytes,
+        0x377f_0683 => u32::from_be_bytes,
+        _ => return None,
+    };
+    let size = says(head, 8).map(|it| it as usize).filter(|it| it.is_power_of_two() && (512..=65_536).contains(it))?;
+    // Each says that all before it is as it was written. The first that does not is older, or half there.
+    let adds = |sum: [u32; 2], of: &[u8]| {
+        of.as_chunks::<4>().0.as_chunks::<2>().0.iter().fold(sum, |[a, b], [one, two]| {
+            let a = a.wrapping_add(reads(*one)).wrapping_add(b);
+            [a, b.wrapping_add(reads(*two)).wrapping_add(a)]
+        })
+    };
+    let mut sum = adds([0; 2], &head[..24]);
+    if [says(head, 24)?, says(head, 28)?] != sum {
+        return None;
+    }
+    let mut open = vec![];
+    for one in late.chunks_exact(PAGE + size) {
+        let (its, page) = one.split_at(PAGE);
+        sum = adds(adds(sum, &its[..8]), page);
+        if its[8..16] != head[16..24] || [says(its, 16)?, says(its, 20)?] != sum {
+            break;
+        }
+        open.push((says(its, 0)? as usize, page));
+        // Only the last page of a change says how many there are now.
+        let many = says(its, 4)? as usize;
+        if many > 0 && many <= LARGE as usize / size {
+            all.resize(many * size, 0);
+            for (no, page) in open.drain(..) {
+                // One behind the end was given up in the same change.
+                if let Some(to) = no.checked_sub(1).and_then(|no| all.get_mut(no * size..(no + 1) * size)) {
+                    to.copy_from_slice(page);
+                }
+            }
+        }
+    }
+    Some(())
 }
 
 /// As the browsers make it from the words in the keychain. The numbers are theirs. One block of it is more than a key.
@@ -390,14 +451,14 @@ mod tests {
     }
 
     impl Other {
-        fn first(&self, data: &Path, secret: &[u8]) -> Result<SignIns, Why> {
-            self.opened(&self.people()[0], data, secret)
+        fn first(&self, secret: &[u8]) -> Result<SignIns, Why> {
+            self.opened(&self.people()[0], secret)
         }
     }
 
     #[test]
     fn of_two_people_the_one_who_used_it_last_is_first_and_nothing_of_the_other_comes() {
-        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let home = tempfile::tempdir().unwrap();
         let chrome = chrome(home.path(), 24);
         let names = || chrome.people().into_iter().map(|it| it.name).collect::<Vec<_>>();
         assert_eq!(names(), ["Default"], "nobody gave them a name");
@@ -412,7 +473,7 @@ mod tests {
         fs::write(chrome.folder.join("Local State"), state.to_string()).unwrap();
         assert_eq!(names(), ["Work", "Ada"]);
         let all = chrome.people();
-        let many = |at: usize| chrome.opened(&all[at], data.path(), SECRET).unwrap();
+        let many = |at: usize| chrome.opened(&all[at], SECRET).unwrap();
         assert_eq!((many(0).cookies.len(), many(0).logins.len()), (1, 0));
         assert_eq!((many(1).cookies.len(), many(1).logins.len()), (4, 1));
     }
@@ -427,8 +488,8 @@ mod tests {
     #[test]
     fn all_cookies_come_with_all_that_belongs_to_them() {
         for form in [23, 24] {
-            let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-            let all = chrome(home.path(), form).first(data.path(), SECRET).unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let all = chrome(home.path(), form).first(SECRET).unwrap();
             let one =
                 |host: &str, path: &str, name: &str, value: &str, ends, [secure, http_only]: [bool; 2], same_site| {
                     Cookie {
@@ -457,35 +518,33 @@ mod tests {
             let logins: Vec<_> = all.logins.iter().map(|it| (&*it.origin, &*it.name, it.secret.words())).collect();
             assert_eq!(logins, [("https://bread.example", "ada", "made up one")]);
             assert!(!format!("{:?}", all.cookies).contains("warm"));
-            assert_eq!(fs::read_dir(data.path()).unwrap().count(), 0, "a copy stays behind");
         }
     }
 
     #[test]
     fn a_wrong_key_says_so_and_brings_nothing() {
         for form in [23, 24] {
-            let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let home = tempfile::tempdir().unwrap();
             let chrome = chrome(home.path(), form);
-            assert_eq!(chrome.first(data.path(), b"another").err(), Some(Why::WrongKey), "form {form}");
-            assert_eq!(fs::read_dir(data.path()).unwrap().count(), 0, "a copy stays behind");
+            assert_eq!(chrome.first(b"another").err(), Some(Why::WrongKey), "form {form}");
         }
     }
 
     /// A value that was moved to another host is not taken: it says for whom it is.
     #[test]
     fn one_that_is_broken_is_left_and_the_others_come() {
-        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let home = tempfile::tempdir().unwrap();
         let chrome = chrome(home.path(), 24);
         let all = Connection::open(chrome.folder.join("Default/Cookies")).unwrap();
         all.execute("UPDATE cookies SET host_key = 'evil.example' WHERE name = 'sid'", []).unwrap();
-        let all = chrome.first(data.path(), SECRET).unwrap();
+        let all = chrome.first(SECRET).unwrap();
         assert_eq!((all.cookies.len(), all.left), (3, 1));
         assert!(all.cookies.iter().all(|it| it.host != "evil.example"));
     }
 
     #[test]
     fn the_browser_goes_on_writing_and_its_files_stay_as_they_are() {
-        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let home = tempfile::tempdir().unwrap();
         let chrome = chrome(home.path(), 24);
         let file = chrome.folder.join("Default/Cookies");
         let theirs = Connection::open(&file).unwrap();
@@ -493,27 +552,140 @@ mod tests {
         // Open, and not yet in the file itself.
         theirs.execute("UPDATE cookies SET path = '/new' WHERE name = 'sid'", []).unwrap();
         let before = fs::read(&file).unwrap();
-        let all = chrome.first(data.path(), SECRET).unwrap();
+        let all = chrome.first(SECRET).unwrap();
         assert_eq!(all.cookies[0].path, "/new");
         assert_eq!(fs::read(&file).unwrap(), before);
         theirs.execute("UPDATE cookies SET path = '/' WHERE name = 'sid'", []).unwrap();
     }
 
+    /// Also what the browser did not end, and what lies half written behind it. Each page is of the store as it was once.
     #[test]
-    fn what_an_ended_nova_left_goes_with_the_next_start() {
-        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fn what_is_not_done_yet_is_not_read() {
+        let home = tempfile::tempdir().unwrap();
         let chrome = chrome(home.path(), 24);
-        std::mem::forget(Copy::of(&chrome.folder.join("Default/Cookies"), data.path()).unwrap());
-        assert_eq!(fs::read_dir(data.path()).unwrap().count(), 1);
-        clears(data.path());
-        assert_eq!(fs::read_dir(data.path()).unwrap().count(), 0);
+        let file = chrome.folder.join("Default/Cookies");
+        let theirs = Connection::open(&file).unwrap();
+        _ = theirs.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
+        let sid = |chrome: &Other| {
+            let all = chrome.first(SECRET).unwrap().cookies;
+            all.iter().find(|it| it.name == "sid").map(|it| it.path.clone()).unwrap()
+        };
+        theirs.execute("UPDATE cookies SET path = '/one' WHERE name = 'sid'", []).unwrap();
+        let late = chrome.folder.join("Default/Cookies-wal");
+        let whole = fs::metadata(&late).unwrap().len();
+        // More than fits into its memory, so it is in the file long before it is done.
+        theirs.execute_batch("PRAGMA cache_size = 2; BEGIN; UPDATE cookies SET path = '/two';").unwrap();
+        for n in 0..200 {
+            let row = rusqlite::params![format!("many{n}.example"), "x".repeat(900)];
+            theirs.execute("INSERT INTO cookies (host_key, value) VALUES (?1, ?2)", row).unwrap();
+        }
+        assert!(fs::metadata(&late).unwrap().len() > whole + 50_000, "none of it is in the file");
+        assert_eq!(sid(&chrome), "/one");
+        theirs.execute_batch("ROLLBACK; UPDATE cookies SET path = '/three' WHERE name = 'sid';").unwrap();
+        assert_eq!(sid(&chrome), "/three", "the pages that were given up lie before it");
+        // The same files after the light went out in the middle of the last page.
+        let cut = tempfile::tempdir().unwrap();
+        for it in ["", "-wal"] {
+            fs::copy(format!("{}{it}", file.display()), cut.path().join(format!("Cookies{it}"))).unwrap();
+        }
+        let torn = File::options().write(true).open(cut.path().join("Cookies-wal")).unwrap();
+        torn.set_len(whole - 10).unwrap();
+        let there = reads(&cut.path().join("Cookies")).unwrap();
+        let path: String =
+            there.query_row("SELECT path FROM cookies WHERE name = 'sid'", [], |row| row.get(0)).unwrap();
+        assert_eq!(path, "/", "half a page is none");
+    }
+
+    /// The other form: what it was lies beside the file until the change is done.
+    #[test]
+    fn it_waits_until_the_browser_is_done() {
+        let home = tempfile::tempdir().unwrap();
+        let chrome = chrome(home.path(), 24);
+        let undo = chrome.folder.join("Default/Cookies-journal");
+        fs::write(&undo, [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7, 0, 0]).unwrap();
+        let (sees, its) = std::sync::mpsc::channel();
+        std::thread::scope(|all| {
+            all.spawn(|| sees.send(chrome.first(SECRET).map(|it| it.cookies.len())).unwrap());
+            assert!(its.recv_timeout(Duration::from_millis(150)).is_err(), "it read half a change");
+            // As the browsers end it: they write nothing over its beginning.
+            fs::write(&undo, [0; 28]).unwrap();
+            assert_eq!(its.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(4));
+        });
+    }
+
+    /// Two values that change together, a few hundred times a second, and each look sees them alike.
+    #[test]
+    fn whenever_one_looks_it_is_whole() {
+        for form in ["WAL", "TRUNCATE", "PERSIST", "DELETE"] {
+            let home = tempfile::tempdir().unwrap();
+            let file = home.path().join("Cookies");
+            let theirs = Connection::open(&file).unwrap();
+            _ = theirs.query_row(&format!("PRAGMA journal_mode = {form}"), [], |_| Ok(()));
+            // So that it begins the file beside it anew again and again.
+            _ = theirs.query_row("PRAGMA wal_autocheckpoint = 20", [], |_| Ok(()));
+            // Far apart, so that they are never on one page.
+            theirs.execute_batch("CREATE TABLE all_of_it (no INTEGER PRIMARY KEY, much TEXT);").unwrap();
+            for no in 0..40 {
+                let row = rusqlite::params![no, format!("0 {}", "x".repeat(2000))];
+                theirs.execute("INSERT INTO all_of_it VALUES (?1, ?2)", row).unwrap();
+            }
+            let ends = std::sync::atomic::AtomicBool::new(false);
+            std::thread::scope(|all| {
+                let ends = &ends;
+                all.spawn(move || {
+                    let mut n = 0;
+                    while !ends.load(std::sync::atomic::Ordering::Relaxed) {
+                        n += 1;
+                        let sets =
+                            "UPDATE all_of_it SET much = ?1 || substr(much, instr(much, ' ')) WHERE no IN (0, 39)";
+                        theirs.execute(sets, [n.to_string()]).unwrap();
+                        std::thread::sleep(Duration::from_millis(3));
+                    }
+                });
+                let look = || {
+                    let it = reads(&file).unwrap();
+                    let says = |no: i64| -> String {
+                        let its = "SELECT substr(much, 1, instr(much, ' ') - 1) FROM all_of_it WHERE no = ?1";
+                        it.query_row(its, [no], |row| row.get(0)).unwrap()
+                    };
+                    (says(0), says(39))
+                };
+                let looks: Vec<_> = (0..60).map(|_| look()).collect();
+                ends.store(true, std::sync::atomic::Ordering::Relaxed);
+                assert!(looks.iter().all(|(one, two)| one == two), "{form}: {looks:?}");
+                assert!(looks.iter().any(|it| *it != looks[0]), "{form}: it wrote nothing meanwhile");
+            });
+        }
+    }
+
+    /// From before browsers sealed them. It comes too, and lies in no other file afterwards or meanwhile.
+    #[test]
+    fn one_that_was_never_sealed_comes_and_no_file_is_made() {
+        let home = tempfile::tempdir().unwrap();
+        let chrome = chrome(home.path(), 24);
+        let all = Connection::open(chrome.folder.join("Default/Cookies")).unwrap();
+        all.execute("UPDATE cookies SET value = 'as it is', encrypted_value = x'' WHERE name = 'sid'", []).unwrap();
+        drop(all);
+        let files = || {
+            let its = fs::read_dir(chrome.folder.join("Default")).unwrap();
+            let mut all: Vec<_> = its
+                .map(|it| it.unwrap())
+                .map(|it| (it.file_name(), it.metadata().unwrap().modified().unwrap()))
+                .collect();
+            all.sort();
+            all
+        };
+        let before = files();
+        let its = chrome.first(SECRET).unwrap().cookies;
+        assert_eq!(its[0].value.words(), "as it is");
+        assert_eq!(files(), before);
     }
 
     #[test]
     fn a_file_that_is_no_store_brings_nothing() {
-        let (home, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let home = tempfile::tempdir().unwrap();
         let chrome = chrome(home.path(), 24);
         fs::write(chrome.folder.join("Default/Cookies"), "nothing of that kind").unwrap();
-        assert_eq!(chrome.first(data.path(), SECRET).err(), Some(Why::Strange));
+        assert_eq!(chrome.first(SECRET).err(), Some(Why::Strange));
     }
 }

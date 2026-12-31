@@ -133,6 +133,15 @@ pub(super) enum Keys {
 }
 
 impl Keys {
+    fn comes(&self) -> bool {
+        match self {
+            Keys::Takes => true,
+            #[cfg(target_os = "macos")]
+            Keys::Straight(it) => matches!(it, sign_ins::Is::Comes),
+            _ => false,
+        }
+    }
+
     /// It came or comes now. All else goes with the glass.
     fn stays(&self) -> bool {
         match self {
@@ -347,8 +356,17 @@ fn takes_all(nova: &mut Nova) {
     all.into_iter().for_each(|name| takes(nova, name));
 }
 
-/// The line of the passwords opens, or shuts.
+/// Whoever waits there waits no more.
+#[cfg(target_os = "macos")]
+pub(super) fn shuts(nova: &mut Nova) {
+    mine(nova).shuts();
+}
+
+/// The line of the passwords opens, or shuts. While they come in it does neither.
 pub(super) fn asks(nova: &mut Nova) {
+    if its(nova).keys.comes() {
+        return;
+    }
     if its(nova).waits.is_some() {
         return mine(nova).shuts();
     }
