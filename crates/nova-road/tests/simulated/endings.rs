@@ -54,6 +54,7 @@ async fn end(net: &Net, at: u8, asks_often: bool) -> Endpoint {
 
 /// Says a little and lets go of the line in one of the orders in which a program can.
 async fn uses(line: Connection, mut dice: Dice) {
+    let long = Duration::from_millis(dice.to(20_000));
     let talk = async {
         let (mut to, mut from) = if dice.to(2) == 0 { line.open_bi().await } else { line.accept_bi().await }.ok()?;
         for _ in 0..dice.to(6) {
@@ -65,7 +66,7 @@ async fn uses(line: Connection, mut dice: Dice) {
         let _ = timeout(Duration::from_millis(dice.to(3000)), from.read(&mut some)).await;
         Some((to, from))
     };
-    let streams = timeout(Duration::from_millis(dice.to(20_000)), talk).await.ok().flatten();
+    let streams = timeout(long, talk).await.ok().flatten();
     match dice.to(5) {
         0 => drop((streams, line)),
         1 => drop((line, streams)),
