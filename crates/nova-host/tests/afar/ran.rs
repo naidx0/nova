@@ -166,7 +166,7 @@ async fn one_press_stops_a_batch_over_two_computers_also_when_one_is_away() {
 /// that moment the helper was back in the list, or new again.
 #[tokio::test]
 async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_does_it() {
-    let (it, mut near, _far) = Two::new().await;
+    let (it, mut near, mut far) = Two::new().await;
     asks(&mut near, it.boss, &starts("Count", "say One")).await;
     let id = helper(&mut near, it.boss, "Count").await.id;
     until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
@@ -177,12 +177,13 @@ async fn what_was_pressed_here_is_not_undone_for_a_moment_as_the_other_computer_
         (Act::Settle { id, settled: false, at: None }, |it| !it.settled),
     ];
     let mut undone = vec![];
-    for (n, (act, is)) in all.into_iter().enumerate() {
-        let (had, name) = (near.heard.len(), format!("Count {n}"));
+    for (act, is) in all {
+        let had = near.heard.len();
         near.does(act.clone()).await;
-        // Only its row from there has this name, and it is made after the press.
-        near.does(Act::Rename { id, name: name.clone() }).await;
-        until_row(&mut near, id, "its row came anew", |it| it.name == name).await;
+        until_row(&mut far, id, "it is so there", is).await;
+        // That it is done comes here now, and its row after that. The answer to the last press comes behind both.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        near.does(Act::Seen { id: it.boss }).await;
         let rows =
             near.heard[had..].iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
         let said = rows.flatten().filter_map(|it| if let Row::Thing(it) = it { Some(it) } else { None });
