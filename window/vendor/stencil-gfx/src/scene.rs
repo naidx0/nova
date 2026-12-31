@@ -11,7 +11,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use stencil_color::Rgb8;
 use stencil_color::{Rgba, Rgba8};
 use stencil_hash::HashSet;
@@ -705,7 +705,7 @@ pub trait GlyphSource {
 	/// instead where each of a pixel's color stripes can blend on its own
 	/// (an opaque backing, on the display's pixel grid), keeping `key`
 	/// elsewhere. `None` (the default) draws `key` everywhere.
-	#[cfg(windows)]
+	#[cfg(any(windows, test))]
 	fn subpixel(&mut self, _key: GlyphKey, _ink: Rgb8) -> Option<GlyphKey> {
 		None
 	}
