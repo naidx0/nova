@@ -115,7 +115,8 @@ mod hears {
         }
         // As the window does: what rolls the numbers has some of its own.
         <stencil_effects::Effects as stencil_ui::Plugin>::register();
-        super::ribbon::knows();
+        // Not beside, as the window has it: here somebody waits for it, for one sample and for several.
+        gfx::register_paint(super::ribbon::program());
         gfx::set_shader_cache(room.join("kept"));
         // What a card can do decides some of them. The one that Windows draws without a card stands for the others.
         for choice in [GpuChoice::Auto { avoid: vec![] }, GpuChoice::Cpu] {
