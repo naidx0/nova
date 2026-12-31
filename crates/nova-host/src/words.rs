@@ -1,6 +1,6 @@
 //! The few words Nova writes itself: names, what is happening, what came of it.
 
-use crate::turn::{LEFT, WITH_IT};
+use crate::turn::{LEFT, LEFT_LONG, WITH_IT};
 use nova_model::{
     AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
     Why, Work, by_name, command, first_line, first_name, given_name, own_name, plain_line,
@@ -189,7 +189,8 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool)
     let mut last = true;
     for item in items {
         let itself = by_itself(&item);
-        let noted = matches!(&item.body, Body::Note(it) if it != LEFT && !it.starts_with(WITH_IT));
+        let ends = |it: &str| it == LEFT || it.starts_with(LEFT_LONG) || it.starts_with(WITH_IT);
+        let noted = matches!(&item.body, Body::Note(it) if !ends(it));
         let part = match item.body {
             Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {
                 Who::Me => format!("Person: {text}{}", crate::tools::along(&files)),

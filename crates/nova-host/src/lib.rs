@@ -236,8 +236,8 @@ impl Default for Limits {
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
             nobody: Duration::from_secs(60),
-            // By the made-up day in `tests/alive.rs`: five were there for no more messages than two.
-            ready: 2,
+            // The made-up days in `tests/alive.rs` count it: the fewest that find nine of ten that five find.
+            ready: 4,
             idle: Duration::from_secs(10 * 60),
             // Whoever starts to write has it back before they send, see `Host::soon`.
             unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
@@ -438,6 +438,8 @@ struct Core {
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
     door: door::Lines,
+    /// The threads that a window showed a while ago or shows now.
+    sight: HashMap<ThingId, Sight>,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
 }
@@ -451,6 +453,14 @@ struct Steps {
     rev: Rev,
     told: Option<Instant>,
     more: Arc<Notify>,
+}
+
+struct Sight {
+    /// When it came into sight, or went out of it.
+    at: Instant,
+    shows: bool,
+    /// Somebody came back to it soon after they had left it.
+    back: bool,
 }
 
 struct Window {
@@ -598,6 +608,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans_asked: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
+            sight: HashMap::new(),
             leaves: false,
         }),
         terminals: terminal::Terminals::default(),
@@ -871,6 +882,7 @@ async fn serve(host: Arc<Host>, Accepted { stream, thread, who, active }: Accept
     {
         let mut core = host.core();
         let was = core.windows.remove(&id);
+        was.iter().flat_map(|it| &it.open).for_each(|it| core.sees(*it, host.limits.idle));
         core.not_soon(id);
         // What waited for the person there still says so.
         core.yours.retain(|_, it| it.window != id);
@@ -1360,13 +1372,15 @@ impl Host {
                     }
                 }
                 window.open.insert(thing);
+                core.sees(thing, self.limits.idle);
                 if !guest {
                     self.notes_branch(thing);
                 }
             }
             Up::Close { thing } => {
-                if let Some(window) = self.core().windows.get_mut(&id) {
-                    window.open.remove(&thing);
+                let core = &mut *self.core();
+                if core.windows.get_mut(&id).is_some_and(|it| it.open.remove(&thing)) {
+                    core.sees(thing, self.limits.idle);
                 }
                 self.ready.send_modify(|_| {});
             }
@@ -1434,14 +1448,16 @@ impl Host {
     /// any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
-        // Between the old account and the new one a program would begin with neither.
-        let out = self.is_out(&soon.pick.agent);
+        // Between the old account and the new one a program would begin with neither. And with a plan that is used up the
+        // message waits, so its program would, too.
+        let out = self.is_out(&soon.pick.agent) || self.at_its_limit(&soon.pick);
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
         let begins = match core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon)) {
             Ok((None, _)) => self.agents.iter().any(unseen),
-            Ok((Some(back), _)) => back,
+            // Where memory is short a program is there for who sends, and not for who may.
+            Ok((Some(back), _)) => back && !self.is_short(),
             Err(_) => false,
         } && !out;
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
@@ -2120,6 +2136,18 @@ pub(crate) fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Core {
+    /// A window shows a thread now, or one shows it no more. What nobody comes back to within `soon` is forgotten.
+    fn sees(&mut self, thing: ThingId, soon: Duration) {
+        let shows = self.windows.values().any(|it| it.open.contains(&thing));
+        self.sight.retain(|_, it| it.shows || it.at.elapsed() < soon);
+        let was = self.sight.get(&thing).map(|it| (it.shows, it.back));
+        if was.is_none_or(|(was, _)| was != shows) {
+            // Shown again it is still there only when that was soon.
+            let back = was.is_some_and(|(_, back)| back || shows);
+            self.sight.insert(thing, Sight { at: Instant::now(), shows, back });
+        }
+    }
+
     /// Somebody has a window of Nova open on this computer. Pages live only there.
     fn has_window(&self) -> bool {
         self.windows.values().any(Window::is_here)

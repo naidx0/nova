@@ -23,7 +23,7 @@ use nova_model::{
 };
 use nova_store::{Error, Keep, News, Result, Turn, Write, now};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io,
     path::{Path, PathBuf},
     pin::pin,
@@ -47,6 +47,8 @@ const READY_WHERE_SHORT: usize = 2;
 /// Before the names of what went with a program that had nothing to do. Only talks from before have it.
 pub const WITH_IT: &str = "Ended with it: ";
 pub const LEFT: &str = "The agent's program has ended, and with it what it had left running. Say something to go on.";
+/// The same after `Limits::inside`, before the names of what ended.
+pub const LEFT_LONG: &str = "After 4 hours without work the agent's program has ended, and with it ";
 /// Kept while a thread makes the memory of its agent shorter: that is no turn, and who starts next has to know.
 const SHORTENS: &str = "shortens";
 /// Below so many tokens a talk with Nova is not worth shortening: that costs a reading of all of it.
@@ -134,6 +136,8 @@ pub struct Worker {
     aside: Vec<Live>,
     /// Its program begins because somebody writes, and not for a message. What goes wrong is then no news.
     ahead: bool,
+    /// What still goes on in a program that ends now, after all the time that it had.
+    over: Option<String>,
 }
 
 struct Steering {
@@ -158,8 +162,8 @@ struct Live {
     /// How many commands and helpers run on after its turn. Nothing when it started some and does not say.
     left: Option<usize>,
     /// Calls of one that does not say, of which something may go on where the system cannot see it: helpers, and tools of its
-    /// own, say a timer. Whether something does, as far as it said.
-    hides: HashMap<String, bool>,
+    /// own, say a timer. And what does, as far as it said: "" when that has no name.
+    hides: HashMap<String, Option<&'static str>>,
     /// The same, as the row of its thread says it.
     runs: Background,
     /// Others can have spoken here meanwhile, and it did not hear them.
@@ -198,9 +202,18 @@ struct Live {
 }
 
 impl Live {
-    /// As far as it said something still goes on in it that ends with it.
-    fn holds_open(&self) -> bool {
-        self.left.is_none() && (self.inside.any() || self.hides.values().any(|it| *it))
+    /// As far as it said this still goes on in it and ends with it: "a browser and 2 timers".
+    fn holds_open(&self) -> Option<String> {
+        let mut all: BTreeMap<&str, usize> = BTreeMap::new();
+        // Some are known in both ways.
+        let inside = self.inside.kinds().filter(|(part, _)| !self.hides.contains_key(*part)).map(|it| it.1);
+        let known = inside.chain(self.hides.values().flatten().copied());
+        known.filter(|_| self.left.is_none()).for_each(|it| *all.entry(it).or_default() += 1);
+        let nameless = all.remove("").map(|_| "something that still ran".to_owned());
+        let named = all.into_iter().map(|(it, n)| if n == 1 { format!("a {it}") } else { format!("{n} {it}s") });
+        let mut all: Vec<_> = named.chain(nameless).collect();
+        let last = all.pop()?;
+        Some(if all.is_empty() { last } else { format!("{} and {last}", all.join(", ")) })
     }
 
     fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
@@ -564,7 +577,7 @@ fn end_turn(
 }
 
 /// What the agent left running has ended with its program. It may have promised to come back when that is done.
-fn left_ended(w: &mut Write, thing: ThingId) -> Result<()> {
+fn left_ended(w: &mut Write, thing: ThingId, over: Option<&str>) -> Result<()> {
     // Of each command that it waited for that is said by itself.
     let runs = |it: Item| matches!(it.body, Body::Call(call) if call.behind && call.tool == Tool::Run && call.state == CallState::Running);
     let answered = w.turn(thing)?.is_none()
@@ -578,16 +591,14 @@ fn left_ended(w: &mut Write, thing: ThingId) -> Result<()> {
             take(w, Some(item.id), Sent::Unsure)?;
         }
     }
-    if !w.left(thing)? {
-        return Ok(());
+    let left = w.left(thing)?;
+    if left {
+        w.set_left(thing, false)?;
+        w.change_thing(thing, |it| it.background = None)?;
     }
-    w.set_left(thing, false)?;
-    w.change_thing(thing, |it| it.background = None)?;
-    if answered {
-        return Ok(());
-    }
-    w.add(thing, ItemId::new(), None, Body::Note(LEFT.into()))?;
-    show(w, thing, Mark::Stopped, Some(words::line(LEFT)))
+    let Some(says) = over.or((left && !answered).then_some(LEFT)) else { return Ok(()) };
+    w.add(thing, ItemId::new(), None, Body::Note(says.into()))?;
+    show(w, thing, Mark::Stopped, Some(words::line(says)))
 }
 
 /// It is at work from the press on, so a second press is refused: it is done once.
@@ -657,7 +668,7 @@ pub fn cut_off(w: &mut Write, thing: ThingId) -> Result<()> {
 }
 
 fn nobody_runs(w: &mut Write, thing: ThingId, why: Why) -> Result<()> {
-    left_ended(w, thing)?;
+    left_ended(w, thing, None)?;
     let Some(turn) = w.turn(thing)? else { return Ok(()) };
     let last = w.newest(thing, 0, 1)?.first().map_or(turn.at, |i| i.at);
     // What it did since then nobody knows, and the computer may have been off.
@@ -1073,6 +1084,7 @@ impl Worker {
                 early: vec![],
                 aside: vec![],
                 ahead: false,
+                over: None,
             },
         )
     }
@@ -1201,10 +1213,11 @@ impl Worker {
     /// The same for somebody who waits until it is gone: see `Session::ends`.
     fn lets_go(&mut self) -> Option<Session> {
         let gone = self.live.take()?;
+        let over = self.over.take().map(|it| format!("{LEFT_LONG}{it}. Say something to go on."));
         if self.aside.is_empty() {
             let _ = self.host.write(Keep::Soon, |w| {
                 gone.inside.forget_unknown(w)?;
-                left_ended(w, self.thing)
+                left_ended(w, self.thing, over.as_deref())
             });
             self.host.nothing_comes(self.thing);
         } else {
@@ -1563,7 +1576,7 @@ impl Worker {
         let early = self.live.as_ref().is_some_and(|l| l.early.is_some() || l.ahead);
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
         let inside = Instant::now() + host.limits.inside;
-        let mut unseen = Instant::now() + host.limits.unseen;
+        let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen);
         let rest_services = Instant::now() + (host.limits.idle / 2).min(Duration::from_secs(5 * 60));
         let answers = Instant::now() + RECEIPT;
         let tidy = Instant::now() + host.limits.tidy;
@@ -1791,21 +1804,30 @@ impl Worker {
                 }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
                 () = sleep_until(unseen), if idle && thing != host.nova => {
-                    unseen = Instant::now() + host.limits.unseen;
-                    if !host.shows(thing) {
+                    let stays = host.stays_unseen(thing, rests);
+                    unseen = if stays > Instant::now() {
+                        stays
+                    } else {
                         looks = self.goes_if_free(&mut ran).await;
-                        unseen = looks;
-                    }
+                        looks
+                    };
                 }
                 // What it left running is work, however long that takes.
                 () = sleep_until(until), if last.is_none() && live.left.is_none_or(|count| count == 0) => {
                     // What it started may end with it, and nobody wants to find their server or their long test gone. Nor
                     // the timer that they wait for, of which the system knows nothing.
-                    until = if live.holds_open() && Instant::now() < inside {
+                    let holds = live.holds_open();
+                    let stays = host.stays_for_who_comes_back(thing, rests).filter(|it| *it > Instant::now());
+                    until = if holds.is_some() && Instant::now() < inside {
                         inside
+                    } else if let Some(stays) = stays {
+                        stays
                     } else {
+                        // Somebody counts on it: "look again in an hour".
+                        self.over = holds;
                         self.goes_if_free(&mut ran).await
                     };
+                    self.over = None;
                 }
             }
         }
@@ -2825,7 +2847,7 @@ impl Worker {
         let mut ended = t.ended(why);
         // What was cut off says no more that it is over.
         if ended.why != Why::Done {
-            self.live.iter_mut().for_each(|live| live.hides.values_mut().for_each(|goes| *goes = false));
+            self.live.iter_mut().for_each(|live| live.hides.values_mut().for_each(|goes| *goes = None));
         }
         if let Some(pieces) = t.pieces.take() {
             pieces.ends();
@@ -3111,13 +3133,18 @@ impl Worker {
                         Tool::Other(name) => !crate::foreign::leaves_nothing(name),
                         tool => *tool == Tool::Agent || call.titled,
                     };
+                    let still = |what| (call.state == CallState::Running).then_some(what);
+                    let goes = match &call.tool {
+                        Tool::Other(name) => crate::foreign::goes_on(name).or(still("")),
+                        Tool::Agent => still("helper"),
+                        _ => still("command"),
+                    };
                     // Many say what a call is only a moment after it began.
                     if hides {
-                        let named = matches!(&call.tool, Tool::Other(name) if crate::foreign::goes_on(name));
-                        live.hides.insert(part.clone(), named || call.state == CallState::Running)
+                        live.hides.insert(part.clone(), goes);
                     } else {
-                        live.hides.remove(&part)
-                    };
+                        live.hides.remove(&part);
+                    }
                     if starts {
                         live.left = None;
                     }
@@ -3894,7 +3921,23 @@ impl Host {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
-    fn is_short(&self) -> bool {
+    /// Until when one that rests since then stays though no window shows it.
+    fn stays_unseen(&self, thing: ThingId, rests: Instant) -> Instant {
+        if self.shows(thing) {
+            return Instant::now() + self.limits.unseen;
+        }
+        let gone = self.core().sight.get(&thing).map_or(rests, |it| it.at.max(rests));
+        self.stays_for_who_comes_back(thing, rests).unwrap_or(gone + self.limits.unseen)
+    }
+
+    /// The same for one that somebody goes to and fro with. It would begin anew each time, so it has as long since it was
+    /// seen as others have since they worked.
+    fn stays_for_who_comes_back(&self, thing: ThingId, rests: Instant) -> Option<Instant> {
+        let core = self.core();
+        core.sight.get(&thing).filter(|it| it.back).map(|it| it.at.max(rests) + self.limits.idle)
+    }
+
+    pub(crate) fn is_short(&self) -> bool {
         self.short.load(std::sync::atomic::Ordering::Relaxed)
     }
 

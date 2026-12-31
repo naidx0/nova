@@ -440,7 +440,7 @@ impl Host {
     }
 
     /// Whether the plan that this one takes from is used up, for all models or for this one.
-    fn at_its_limit(self: &Arc<Self>, pick: &Pick) -> bool {
+    pub(crate) fn at_its_limit(self: &Arc<Self>, pick: &Pick) -> bool {
         let key = self.key_in_use(&pick.agent);
         used_up(&self.core().plans, &key, pick.model.as_deref().unwrap_or_default(), now())
     }

@@ -517,10 +517,10 @@ fn out_of_sight_an_agent_rests_for_two_minutes() {
     assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
 }
 
-/// Two stay beside those that somebody looks at. With two minutes out of sight five were there for as many messages as two:
-/// see `a_day_of_programs`.
+/// Four stay beside those that somebody looks at. They are there for nine of ten messages that found one of five, and three
+/// are too few for whoever goes to and fro between four sessions: see `a_day_of_programs`.
 #[tokio::test]
-async fn two_stay_ready() {
+async fn four_stay_ready() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
     let _host = Here::with(folder.path(), &[&a], Limits::default());
@@ -528,13 +528,13 @@ async fn two_stay_ready() {
     let mut other = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
     other.look_at(all[0].0).await;
-    for _ in 0..3 {
+    for _ in 0..5 {
         all.push(worked(&mut w, &mut programs).await);
     }
-    timeout(Duration::from_secs(5), all[1].1.events.closed()).await.expect("three stay");
+    timeout(Duration::from_secs(5), all[1].1.events.closed()).await.expect("five stay");
     w.wait(300).await;
     let there: Vec<_> = all.iter().map(|(_, p)| !p.events.is_closed()).collect();
-    assert_eq!(there, [true, false, true, true]);
+    assert_eq!(there, [true, false, true, true, true, true]);
 }
 
 /// Each of the seven, as their drivers are: gone after its rest, and back with its own talk before the person sends.
@@ -774,7 +774,8 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
 
 /// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back
 /// to later, two windows and a phone that show one session each. On a calm day a session begins every 14 minutes, on a full
-/// one every 3. Helpers are not in it: their programs go as soon as they are done.
+/// one every 3. The third is a person who goes to and fro between four sessions, two or three minutes with each, for two
+/// hours. Helpers are not in it: their programs go as soon as they are done.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
 /// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
 /// "Before" is ten minutes out of sight and nothing before Enter, as it was on a Mac and Linux.
@@ -788,16 +789,14 @@ async fn a_day_of_programs() {
     println!("|---|---|---|---|---|---|---|---|");
     let real = Limits::default();
     let mut sums = vec![];
-    for (day_is, apart, minutes_long, unseen, ready) in [
-        ("calm", 14, 480, 10, 5),
-        ("calm", 14, 480, 2, 5),
-        ("calm", 14, 480, 2, 2),
-        ("full", 3, 210, 10, 5),
-        ("full", 3, 210, 2, 5),
-        ("full", 3, 210, 2, 2),
-        ("full, memory is short", 3, 210, 10, 5),
-        ("full, memory is short", 3, 210, 2, 5),
-    ] {
+    let mut all = vec![];
+    for (day_is, minutes_long) in [("calm", 480), ("full", 210), ("to and fro", 150)] {
+        all.extend(
+            [(10, 5), (2, 5), (2, 4), (2, 3), (2, 2)].map(|(unseen, ready)| (day_is, minutes_long, unseen, ready)),
+        );
+    }
+    all.extend([10, 2].map(|unseen| ("full, memory is short", 210, unseen, if unseen == 2 { real.ready } else { 5 })));
+    for (day_is, minutes_long, unseen, ready) in all {
         let folder = tempfile::tempdir().unwrap();
         let lives = Lives::default();
         let agents = seven(&lives);
@@ -829,8 +828,8 @@ async fn a_day_of_programs() {
         }
         let began = Instant::now();
         let mut alive: Vec<(usize, usize)> = vec![];
-        let day = day(apart);
-        let later = day.len() - 30;
+        let day = day(day_is);
+        let later = later(&day);
         let mut next = day.into_iter().peekable();
         for minute in 0..minutes_long {
             while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
@@ -883,9 +882,9 @@ async fn a_day_of_programs() {
     );
     println!("| day | out of sight | 1 | 2 | 3 | 4 | 5 | 6 | 8 |");
     println!("|---|---|---|---|---|---|---|---|---|");
-    for (day_is, apart) in [("calm", 14), ("full", 3)] {
+    for day_is in ["calm", "full", "to and fro"] {
         for most in [2, 10, u32::MAX] {
-            let day = day(apart);
+            let day = day(day_is);
             let found = |stay: usize| {
                 let there = |at: usize| {
                     let (minute, n, _) = day[at];
@@ -897,14 +896,18 @@ async fn a_day_of_programs() {
             };
             let all = [1, 2, 3, 4, 5, 6, 8].map(|it| found(it).to_string()).join(" | ");
             let most = if most == u32::MAX { "no end".into() } else { format!("{most} min") };
-            println!("| {day_is}, {} later messages | {most} | {all} |", day.len() - 30);
+            println!("| {day_is}, {} later messages | {most} | {all} |", later(&day));
         }
     }
 }
 
 /// Who is worked with in which minute: each session four times within half an hour, two others in between, and every third
 /// once more an hour later.
-fn day(apart: u32) -> Vec<(u32, usize, &'static str)> {
+fn day(is: &str) -> Vec<(u32, usize, &'static str)> {
+    if is == "to and fro" {
+        return (0..48).map(|n| (n * 5 / 2, n as usize % 4, "test it")).collect();
+    }
+    let apart = if is == "calm" { 14 } else { 3 };
     let mut day = vec![];
     for n in 0..30 {
         let from = apart * n as u32;
@@ -918,6 +921,11 @@ fn day(apart: u32) -> Vec<(u32, usize, &'static str)> {
     }
     day.sort_unstable();
     day
+}
+
+/// How many messages of a day go to a session that has an agent already.
+fn later(day: &[(u32, usize, &str)]) -> usize {
+    day.len() - day.iter().map(|it| it.1).collect::<std::collections::HashSet<_>>().len()
 }
 
 /// Somebody comes back to a session whose agent has gone, types for two seconds and sends. "Before" is without a word to the

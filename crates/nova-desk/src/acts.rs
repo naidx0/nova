@@ -408,17 +408,24 @@ impl Desk {
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
         nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
+        // A draft that a box shows again is nobody's writing.
+        let writes = slip.text != text;
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
         }
-        self.soon(thing);
+        if writes {
+            self.soon(thing);
+        }
         self.ask_names(thing);
     }
 
     /// The files that go with the next message.
     pub fn attach(&mut self, thing: ThingId, files: Vec<String>) {
-        self.slip(thing).files = files;
+        let was = std::mem::replace(&mut self.slip(thing).files, files);
+        if self.slip(thing).files.iter().any(|it| !was.contains(it)) {
+            self.soon(thing);
+        }
         self.show(Show::Box(thing));
     }
 
@@ -442,7 +449,10 @@ impl Desk {
         let slip = self.slip(thing);
         slip.pick = Some(pick);
         slip.picked = true;
-        self.soon(thing);
+        // In a session a draft can lie there from before.
+        if self.thing(thing).is_none() || self.soon.as_ref().is_some_and(|(_, it, _)| it.thing == thing) {
+            self.soon(thing);
+        }
         // The box says who answers, and so do the tabs and the list.
         [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
@@ -451,7 +461,7 @@ impl Desk {
     /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
     /// nothing more. Whether the one of a session has gone at all only the computer knows.
     fn soon(&mut self, thing: ThingId) {
-        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty()) {
+        if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty() && s.files.is_empty()) {
             return;
         }
         let Some((h, next)) = self.becomes(thing) else {

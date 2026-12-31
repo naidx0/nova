@@ -126,12 +126,17 @@ pub fn leaves_nothing(name: &str) -> bool {
     of_nova(name).is_some() || name.ends_with(" for nova") || name.to_lowercase().contains("todo")
 }
 
-/// Whether what this tool began goes on after the call by its name: a timer, or a browser that stays open.
-pub fn goes_on(name: &str) -> bool {
+/// What this tool began that goes on after the call, by its name: a timer, or a browser that stays open.
+pub fn goes_on(name: &str) -> Option<&'static str> {
     let name = name.to_lowercase();
-    ["timer", "schedul", "cron", "remind", "wakeup", "wake_up", "browser", "chrome", "playwright", "puppeteer"]
-        .iter()
-        .any(|it| name.contains(it))
+    let has = |all: &[&str]| all.iter().any(|it| name.contains(it));
+    if has(&["timer", "schedul", "cron", "remind", "wakeup", "wake_up"]) {
+        Some("timer")
+    } else if has(&["browser", "chrome", "playwright", "puppeteer"]) {
+        Some("browser")
+    } else {
+        None
+    }
 }
 
 /// Whether a tool of this name is one of a server that its own program knows. Nova's servers note it themselves.
