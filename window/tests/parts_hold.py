@@ -42,7 +42,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         said = (PAGE % name if what == "page" else "").encode()
         self.send_response(200 if what in ("page", "beat") else 404)
         self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(said))); self.end_headers()
-        self.wfile.write(said)
+        # The engine now and then lets go of a line that it opened ahead.
+        try: self.wfile.write(said)
+        except ConnectionError: pass
 
     def log_message(self, *_): pass
 
@@ -205,4 +207,4 @@ def main(programs, rounds):
                   + f" | {of('webview', 1)} | {of('webview', 2)} | {middle([sum(row[1] for row in it['held'].values()) for it in at])} | " + " / ".join(f"{it['live']}, {it['asleep']}, {it['let go']}" for it in at) + " |")
         other = {moment: [run[moment]["held"]["other"][0] for run in runs] for moment in runs[0]}
         if any(map(any, other.values())): print("Other programs that Nova started, in the sum:", other)
-    print("\nNOT MEASURED: a page of an agent, one of an extension and one within an answer, for none was opened. What WebView2 holds on a real graphics card.")
+    print("\nWhat stays after the last page: Nova keeps one empty page ready for the next (`Pages::warm`), and with it the engine of the pages.\nNOT MEASURED: a page of an agent, one of an extension and one within an answer, for none was opened. What WebView2 holds on a real graphics card.")
