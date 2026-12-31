@@ -500,6 +500,13 @@ impl Inner {
                 _ => clash(),
             };
         }
+        if from != path && !file.parts.is_empty() && !self.has_all(file, head.get(from))? {
+            let words = format!(
+                "{from} has lines in the last commit that {path} does not have here. \
+                 Look at everything that is not committed, and commit it there."
+            );
+            return no(NoCode::Invalid, words);
+        }
         let mode = file.new.as_ref().or(file.old.as_ref()).map_or("100644", |s| &s.mode).to_owned();
         let id = match (&file.new, there, &file.old) {
             (Some(new), Some(there), Some(old)) if all && (there.id == old.id || there.id == new.id) => {
@@ -516,6 +523,17 @@ impl Inner {
         }
         changes.insert(path.into(), Some(Side { mode, id }));
         Ok(())
+    }
+
+    /// Whether a file that moved has here what was committed at its old place meanwhile: `there` is how it is in the last commit.
+    fn has_all(&self, file: &File, there: Option<&Side>) -> Result<bool> {
+        let (Some(there), Some(old), Some(new)) = (there, &file.old, &file.new) else { return Ok(true) };
+        if there.id == old.id || there.id == new.id {
+            return Ok(true);
+        }
+        let [there, old, new] = [there, old, new].map(|it| self.repo.object(&it.id));
+        let new = new?;
+        Ok(merge(&self.repo.own, &there?, &old?, &new, &self.repo.git)?.is_some_and(|it| it == new))
     }
 
     /// The object, also in the person's own repository. Another repository has its commit itself.
