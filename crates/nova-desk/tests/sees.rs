@@ -14587,7 +14587,7 @@ fn left(w: &World) -> Vec<String> {
     let name = |id: ThingId| format!("{}{}", desk.entry(id).unwrap().name, if desk.waits(id) { "!" } else { "" });
     let folds = |open: bool| if open { "" } else { "+" };
     let line = |l: &Left| match *l {
-        Left::Default { asks, works, open } => format!("{}Default {asks} {works}", folds(open)),
+        Left::Default { asks, works, open, .. } => format!("{}Default {asks} {works}", folds(open)),
         Left::One(id) => format!("  {}", name(id)),
         Left::More(more) => format!("{more} more"),
         Left::Group(at) => {

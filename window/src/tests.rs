@@ -3468,10 +3468,11 @@ fn who_asks_has_the_question_in_the_place_of_its_picture_and_the_inbox_says_how_
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
     s.until("the list says it", |s| !s.all(".session.asks .stands .ico").is_empty());
-    assert_eq!(s.says("#default"), "Default1", "its line says it, and the head only how many there are");
+    // The head says it, folded or open: in a long list its line can be out of sight (decided 88).
+    assert_eq!(s.says(".first-head"), "Default1 needs you");
     s.press("#default");
     s.run(400.0);
-    assert_eq!(s.says("#default"), "Default1 needs you", "folded nothing else would");
+    assert_eq!(s.says(".first-head"), "Default1 needs you", "folded nothing else would");
     s.press("#default");
     s.run(400.0);
     let rect = |s: &mut Screen, what: &str| {

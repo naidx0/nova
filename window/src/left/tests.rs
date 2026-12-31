@@ -622,6 +622,89 @@ fn the_head_of_a_group_says_how_many_are_in_it_and_folded_who_waits_there() {
     assert_eq!(nova_desk::words::in_group(2, 7, false), "2 need you");
 }
 
+/// Nobody goes up because it asks or failed, so the head says it, folded or open, and a press on that leads to the row: also
+/// where it is out of sight, where only those in sight are drawn, and in a group that is folded.
+#[test]
+fn a_head_says_who_asks_and_who_failed_and_a_press_on_that_leads_there() {
+    use nova_model::{Down, Mark, Row, Thing, ThingId, WorkspaceId};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 460.0, 1.0);
+    list_of_a_day(&mut s);
+    let head = ".first-head .stuck";
+    let at = |s: &Screen| {
+        s.window
+            .nova
+            .desk
+            .things()
+            .find(|it| {
+                let line = s.window.ui.get_element_by_id(&super::line_of(&s.window.nova, it.id));
+                line.is_some() && s.window.ui.focused() == line
+            })
+            .map(|it| it.name.clone())
+    };
+    let leads = |s: &mut Screen, press: &str, to: &str| {
+        // It went out of sight with the last press, when the row stands far below.
+        let head = s.one(press);
+        s.window.ui.scroll_into_view(head, stencil_ui::ScrollBlock::Nearest);
+        s.run(100.0);
+        s.press(press);
+        s.run(600.0);
+        assert_eq!(at(s).as_deref(), Some(to), "{press}");
+        let (row, list) = (row(s, to), s.one(".left .list"));
+        let (row, list) = (s.rect(row), s.rect(list));
+        assert!(row[1] >= list[1] - 1.0 && row[1] + row[3] <= list[1] + list[3] + 1.0, "{to}: {row:?} in {list:?}");
+    };
+    assert_eq!(s.says(head), "1 needs you1 failed");
+    let ink = |s: &Screen, of: &str| s.window.ui.node(s.one(of)).style().computed.color(Property::Color);
+    assert_ne!(ink(&s, ".stuck .asks"), ink(&s, ".stuck .fails"));
+    // Who asks is first, and each press goes to the next.
+    for to in ["Receipt one cent off", "Send the invoices", "Receipt one cent off"] {
+        leads(&mut s, head, to);
+        // The pointer is on the head: what one presses stays where it is.
+        assert_eq!(s.says(head), "1 needs you1 failed");
+    }
+    s.press("#default");
+    s.run(400.0);
+    assert_eq!(s.says(head), "1 needs you1 failed", "folded too");
+    leads(&mut s, head, "Send the invoices");
+    // In a group of the person, folded, and behind more lines than are drawn.
+    s.window.nova.act(|d| {
+        let id = d.things().find(|it| it.name == "Send the invoices").unwrap().id;
+        d.put_in_group(id, Some("Launch"));
+    });
+    let more: Vec<_> = (0..60)
+        .map(|n| Thing {
+            rev: 1,
+            mark: Mark::Seen,
+            group: Some("Launch".into()),
+            ..Thing::new(
+                ThingId::new(),
+                WorkspaceId::new(),
+                Kind::Thread { pick: None },
+                format!("Page {n}"),
+                crate::nova::now() + n,
+            )
+        })
+        .map(Row::Thing)
+        .collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 2, rows: more, anew: false }));
+    s.over_nothing();
+    s.run(400.0);
+    if !s.all("#group-Launch[aria-expanded=true]").is_empty() {
+        s.press("#group-Launch");
+        s.run(400.0);
+    }
+    assert_eq!(s.says(".group-head .stuck"), "1 failed");
+    leads(&mut s, ".group-head .stuck", "Send the invoices");
+    // By key: Right goes to it as to what one can do with a row.
+    s.wheel(".left .list", -50_000.0);
+    s.run(400.0);
+    let line = s.one("#default");
+    s.window.ui.focus(line);
+    s.key(Key::Right, Modifiers::default());
+    assert_eq!(s.window.ui.focused(), Some(s.one(head)));
+}
+
 /// Its line closes where it stood, and what is under it comes up by as much.
 #[test]
 fn a_session_that_is_settled_goes_from_its_place_and_the_others_follow() {
