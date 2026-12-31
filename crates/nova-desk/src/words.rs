@@ -1065,7 +1065,7 @@ pub fn no_change(away: &str) -> String {
 }
 
 pub fn lost(computer: &str) -> String {
-    format!("{} is away. It goes on when that is back", or_computer(computer))
+    format!("{} is away. This goes on when it is back", or_computer(computer))
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1089,8 +1089,7 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Away";
 /// What that means, and the same as short as it stands at the box.
-pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
-pub const WAITS_HERE: &str = "Your words wait here";
+pub const GOES_LATER: &str = "What you write goes out when it is back";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {

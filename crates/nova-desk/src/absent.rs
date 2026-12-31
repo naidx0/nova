@@ -31,7 +31,7 @@ impl Absent {
     pub(crate) fn means(&self) -> &str {
         match () {
             () if !self.why.is_empty() => self.why.trim_end_matches('.'),
-            () if self.waits => words::WAITS_HERE,
+            () if self.waits => words::GOES_LATER,
             () => "",
         }
     }
@@ -41,7 +41,7 @@ impl Absent {
         let since = if self.seen > 0 { words::last_seen(ms) } else { String::new() };
         let means = match () {
             () if !self.why.is_empty() => self.why.trim_end_matches('.'),
-            () if self.waits => words::WAITS_FOR_IT,
+            () if self.waits => words::GOES_LATER,
             () => return format!("{}{since}", self.says()),
         };
         format!("{}{since}. {means}", self.says())
