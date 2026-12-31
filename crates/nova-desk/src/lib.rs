@@ -1642,7 +1642,7 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if (a.again, a.plan_off) != (b.again, b.plan_off) {
+                if (a.again, a.plan_off, &a.elsewhere) != (b.again, b.plan_off, &b.elsewhere) {
                     self.show(Show::Box(thing));
                 }
                 if a.nick != b.nick {
