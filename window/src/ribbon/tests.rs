@@ -118,7 +118,11 @@ impl Alone {
 impl Alone {
     /// One picture as a window makes it, at this time in ms. Whether it asks for another one, and what was drawn for it.
     fn goes_on(&mut self, now: f64) -> (bool, FrameTimings) {
+        // As a window does it: what is due, and who watches a size hears of it before it is drawn.
+        self.ui.begin_layout_batch();
         let more = self.ui.update(now);
+        self.ui.run_callbacks();
+        self.ui.finish_layout(|_| ());
         self.ui.scene(&self.gpu, &mut self.draws);
         let (size, scale, ground) = (self.ui.viewport, self.ui.scale, self.ui.canvas_color());
         let (scene, fonts) = self.ui.last_frame();
@@ -149,10 +153,31 @@ pub fn made(gpu: &Gpu, draws: &mut Renderer) {
     }
 }
 
+/// The same for a window, whose head has it then.
+pub fn comes(s: &mut crate::tests::Screen) {
+    super::knows();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        s.frame();
+        let [x, y, wide, high] = s.rect(s.one(".set-head > .ribbon")).map(|it| (it * s.window.ui.scale) as u32);
+        let image = s.image();
+        let all = (y..y + high).flat_map(|y| (x..x + wide).map(move |x| (x, y)));
+        if all.filter(|(x, y)| colour(image.pixel(*x, *y))).count() > 2_000 {
+            return s.run(300.0);
+        }
+        assert!(std::time::Instant::now() < end, "it never came");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn colour(it: Rgba8) -> bool {
+    let it = it.rgb().0;
+    it.iter().max().unwrap() - it.iter().min().unwrap() > 40
+}
+
 /// How many dots are no grey.
 fn coloured(image: &Image) -> usize {
-    let far = |it: [u8; 3]| it.iter().max().unwrap() - it.iter().min().unwrap();
-    image.pixels.iter().filter(|it| far(it.rgb().0) > 40).count()
+    image.pixels.iter().filter(|it| colour(**it)).count()
 }
 
 /// The mean of each eight by eight dots.
@@ -246,6 +271,7 @@ fn longest_run(image: &Image, rows: std::ops::Range<u32>) -> u32 {
 fn a_ribbon_that_fades_shows_no_steps() {
     let gpu = crate::tests::gpu();
     let mut draws = Renderer::new(&gpu);
+    made(&gpu, &mut draws);
     let mut wrong = vec![];
     for (name, member) in MEMBERS {
         for scale in [1.0, 2.0] {
@@ -316,10 +342,18 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
 /// the head has its plain ground. Then the ribbon comes over that ground, slowly, and at once for who wants less motion.
 #[test]
 fn no_picture_waits_for_the_first_ribbon() {
+    first(false);
+}
+
+#[test]
+fn the_first_ribbon_comes_at_once_for_who_wants_less_motion() {
+    first(true);
+}
+
+fn first(less: bool) {
     let pool = stencil_thread::pool(stencil_thread::Qos::User);
     let (open, gate) = std::sync::mpsc::sync_channel::<()>(0);
     let gate = std::sync::Arc::new(std::sync::Mutex::new(gate));
-    let less = std::env::var_os("NOVA_TEST_LESS").is_some();
     let mut s = crate::tests::Screen::new();
     s.image();
     for _ in 0..pool.current_num_threads() {
@@ -331,8 +365,8 @@ fn no_picture_waits_for_the_first_ribbon() {
     let head = |s: &mut crate::tests::Screen| {
         let [x, y, wide, high] = s.rect(s.one(".set-head > .ribbon")).map(|it| it as u32);
         let image = s.image();
-        // Without its edge, and without the cross.
-        let all = (y + 40..y + high - 4).flat_map(|y| (x + wide / 2..x + wide - 4).map(move |x| (x, y)));
+        // Without its edge and its corners, and without the cross.
+        let all = (y + 40..y + high - 16).flat_map(|y| (x + wide / 2..x + wide - 16).map(move |x| (x, y)));
         all.map(|(x, y)| image.pixel(x, y).rgb().0).collect::<Vec<_>>()
     };
     let far =
@@ -429,7 +463,7 @@ fn without_a_card_it_keeps_its_picture_while_it_is_pulled() {
         }
         assert_eq!(once, 1, "{what}: once it rests, and never again");
         let size = it.ui.box_size(ribbon);
-        assert_eq!([size.w, size.h], [650.0, 165.0], "{what}: drawn for the size that it has now");
+        assert_eq!([size.w, size.h], [640.0, 165.0], "{what}: drawn for the size that it has now");
         assert_eq!(it.goes_on(now + 5_000.0).1.canvases, 0);
     }
 }
@@ -473,6 +507,7 @@ fn worst(image: &Image, ink: [u8; 3], [x, y, wide, high]: [f64; 4]) -> f64 {
 fn words_can_be_read_on_every_ribbon() {
     let gpu = crate::tests::gpu();
     let mut draws = Renderer::new(&gpu);
+    made(&gpu, &mut draws);
     let mut wrong = vec![];
     let mut nowhere = f64::MAX;
     for (name, member) in MEMBERS {
@@ -578,10 +613,11 @@ fn what_a_ribbon_takes() {
     }
 }
 
-/// Not a test: how long the settings wait for their first ribbon, once the window is there. `setup` is what a person has: on a Mac
-/// setup ran `nova-window shaders`, and on Windows the program brings the finished ones. A Mac has two controls: `new` finds
-/// nothing, and `again` only what the system kept of its own accord. `Look: mac:window:test(what_the_first_ribbon_takes)`.
-#[cfg(any(windows, target_os = "macos"))]
+/// Not a test: the settings open for the first time after a start, on a screen of two dots for a px. How long the longest picture
+/// takes the thread of the windows with the program made in it, as it was (`before`), beside it (`now`), and with a plain ground in
+/// place of the ribbon (`without`), by turns; when the ribbon is there; and how long the pictures take while the window is pulled. On
+/// a Mac setup ran `nova-window shaders` before, and Windows brings the finished ones.
+/// `Look: windows:window:test(what_the_first_ribbon_takes)`.
 #[test]
 #[ignore = "it only measures"]
 fn what_the_first_ribbon_takes() {
@@ -589,54 +625,102 @@ fn what_the_first_ribbon_takes() {
     const DOES: &str = "NOVA_TEST_FIRST_RIBBON";
     if let Ok(does) = std::env::var(DOES) {
         let (does, dir) = does.split_once(' ').unwrap();
-        let dir = std::path::Path::new(dir).join("this");
-        #[cfg(windows)]
-        assert!(std::fs::create_dir_all(&dir).is_ok() && crate::shaders::give(&dir));
-        stencil_ui::gfx::set_shader_cache(dir);
-        let wishes = stencil_ui::gfx::GpuOptions { never_msaa: true, ..Default::default() };
-        if does == "makes" {
-            return crate::shaders::make(wishes, true).unwrap();
-        }
-        let gpu = Gpu::with_options(wishes).unwrap();
-        gpu.warm();
-        gpu.warm_background();
-        let mut draws = Renderer::new(&gpu);
-        let mut fonts = Document::new().fonts;
-        for n in 0..3 {
-            draws.render_to_image(&gpu, &Scene::new(Rgba8([n, 0, 0, 255])), &mut fonts, 764, 148, 1.0, Rgba::BLACK);
-        }
-        let its = super::numbers::member("looks").unwrap();
-        let mut takes = |turned: f64| {
-            let begins = std::time::Instant::now();
-            lies((&gpu, &mut draws), its, [764.0, 148.0], 2.0, Words::Beside, turned);
-            begins.elapsed().as_secs_f64() * 1000.0
-        };
-        let (first, next) = (takes(0.0), takes(0.001).min(takes(0.002)));
-        return println!("took {first:.1} ms, and one after it {next:.1} ms");
+        return opens_once(does, std::path::Path::new(dir).join("this"));
     }
-    let [new, setup, again] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
-    let runs = |does: &str, dir: &tempfile::TempDir| {
+    let dir = tempfile::tempdir().unwrap();
+    let runs = |does: &str| {
         let mut me = std::process::Command::new(std::env::current_exe().unwrap());
         me.args(["--exact", "ribbon::tests::what_the_first_ribbon_takes", "--ignored", "--nocapture"]);
         let said = me.env(DOES, format!("{does} {}", dir.path().display())).output().unwrap();
         let words = String::from_utf8_lossy(&said.stdout).into_owned();
         assert!(said.status.success(), "{words}{}", String::from_utf8_lossy(&said.stderr));
-        words.lines().find_map(|it| it.split_once("took ").map(|it| it.1.to_owned())).unwrap_or_default()
+        words
+            .lines()
+            .filter_map(|it| it.split_once("took "))
+            .map(|it| format!("{does}: {}\n", it.1))
+            .collect::<String>()
     };
-    let mut told = String::new();
-    std::env::var_os("NOVA_PICTURES").iter().for_each(|it| std::fs::create_dir_all(it).unwrap());
     if cfg!(target_os = "macos") {
-        told += &format!("new: {}\n", runs("draws", &new));
-        runs("makes", &setup);
+        runs("makes");
     }
-    told += &format!("setup: {}\nsetup, the second time: {}\n", runs("draws", &setup), runs("draws", &setup));
-    if cfg!(target_os = "macos") {
-        told += &format!("again: {}\n", runs("draws", &again));
-    }
+    let told: String = ["before", "now", "without"].repeat(4).into_iter().map(runs).collect();
     println!("{told}");
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(std::path::Path::new(&folder).join("what-the-first-ribbon-takes.txt"), told).unwrap();
     }
+}
+
+fn opens_once(does: &str, dir: std::path::PathBuf) {
+    use std::time::{Duration, Instant};
+    #[cfg(windows)]
+    assert!(std::fs::create_dir_all(&dir).is_ok() && crate::shaders::give(&dir));
+    stencil_ui::gfx::set_shader_cache(dir);
+    let wishes = stencil_ui::gfx::GpuOptions { never_msaa: true, ..Default::default() };
+    if does == "makes" {
+        return crate::shaders::make(wishes, true).unwrap();
+    }
+    if does == "without" {
+        let plain = "fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }";
+        stencil_ui::gfx::register_paint(stencil_ui::gfx::PaintDesc { wgsl: plain.into(), ..super::program() });
+    }
+    let gpu = Gpu::with_options(wishes).unwrap();
+    gpu.warm();
+    gpu.warm_background();
+    drawn_by(&gpu.info);
+    let mut draws = Renderer::new(&gpu);
+    let mut s = crate::tests::Screen::new();
+    s.window.ui.set_viewport(1000.0, 800.0, 2.0);
+    // One picture after the other as a screen shows them, and the ms that each took this thread.
+    let mut picture = |s: &mut crate::tests::Screen| {
+        let begins = Instant::now();
+        s.frame();
+        let ui = &mut s.window.ui;
+        ui.scene(&gpu, &mut draws);
+        let (size, scale, ground) = (ui.viewport, ui.scale, ui.canvas_color());
+        let (scene, fonts) = ui.last_frame();
+        let [w, h] = [size.w, size.h].map(|it| (it * scale) as u32);
+        draws.render_offscreen(&gpu, scene, fonts, w, h, scale, ground);
+        let takes = begins.elapsed();
+        std::thread::sleep(Duration::from_millis(16).saturating_sub(takes));
+        takes.as_secs_f64() * 1000.0
+    };
+    let longest = |all: &[f64]| all.iter().copied().fold(0.0, f64::max);
+    (0..20).for_each(|_| _ = picture(&mut s));
+    if does == "before" {
+        stencil_ui::gfx::register_paint(super::program());
+    }
+    s.press("#settings");
+    let (begins, mut all, mut there) = (Instant::now(), vec![], None);
+    while begins.elapsed() < Duration::from_secs(3) {
+        all.push(picture(&mut s));
+        if super::ready() {
+            there.get_or_insert(begins.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    println!(
+        "took {:.1} ms for the longest picture, and the ribbon was there after {:.0} ms",
+        longest(&all),
+        there.unwrap()
+    );
+    let ribbon = s.one(".set-head > .ribbon");
+    if does == "before" {
+        s.window.ui.unobserve_size(ribbon);
+    }
+    let (begins, mut all) = (Instant::now(), vec![]);
+    for n in 1..=30 {
+        s.window.ui.set_viewport(1000.0 - 6.0 * n as f32, 800.0, 2.0);
+        all.push(picture(&mut s));
+    }
+    // What the graphics still have to do is waited for here.
+    s.window.ui.scene(&gpu, &mut draws);
+    let (scene, fonts) = s.window.ui.last_frame();
+    draws.render_to_image(&gpu, scene, fonts, 820 * 2, 1600, 2.0, Rgba::BLACK);
+    let pulled = begins.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "took {:.1} ms for the longest picture while it is pulled, and {pulled:.0} ms for 30 of them",
+        longest(&all)
+    );
 }
 
 /// The head of the settings, as it stands in the window: in all four looks, narrow and wide, its words and its cross.
@@ -650,6 +734,7 @@ fn the_head_of_the_settings_can_be_read_in_every_look() {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.press("#settings");
             s.run(600.0);
+            comes(&mut s);
             let ribbon = s.one(".set-head > .ribbon");
             let [_, _, across, tall] = s.rect(ribbon);
             assert!(across > 400.0 && tall == 148.0, "{across} by {tall} at {wide}");

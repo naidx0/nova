@@ -100,6 +100,11 @@ pub fn make(options: GpuOptions, all: bool) -> Result<(), String> {
     // A Mac writes everything at once at the end, and it is done in two seconds.
     if all || !cfg!(windows) {
         gpu.warm_background();
+        // That of the ribbon has a thread of its own there.
+        let until = Instant::now() + Duration::from_secs(20);
+        while !crate::ribbon::ready() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     gpu.device.keep_pipelines();
     drop(gpu);

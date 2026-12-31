@@ -2128,6 +2128,7 @@ fn the_head_of_the_settings() {
             s.run(600.0);
             let mut it = Look { s, entry: "745-ribbon", look, wide };
             it.opens(List::General);
+            crate::ribbon::tests::comes(&mut it.s);
             it.shot("1-settings");
             it.to(&["#show-work"]);
             it.shot("2-settings-end");
