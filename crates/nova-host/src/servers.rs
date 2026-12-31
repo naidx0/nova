@@ -28,7 +28,7 @@ use nova_mcp::{
     mailbox::is_not_taken,
 };
 use nova_model::{
-    Got, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
+    Got, MAIL, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
     servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
@@ -597,6 +597,12 @@ impl Host {
         self.opens_server(it.id, &ready, renew, None).await
     }
 
+    /// One at a time says the password of a mailbox: when it is refused to one, no other says it after that.
+    pub(crate) async fn at_mailbox(&self, it: &Server) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        it.reach.mailbox()?;
+        Some(self.servers.grant(it.id).lock_owned().await)
+    }
+
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
     /// unless it runs an installer or keeps printing progress (up to five times `start`).
     async fn try_server(self: Arc<Self>, mut it: Server) {
@@ -605,6 +611,7 @@ impl Host {
         let span = || if start.as_secs() <= 1 { "a second".into() } else { format!("{} seconds", start.as_secs()) };
         let folder = self.folder.join("work");
         _ = fs::create_dir_all(&folder);
+        let _one = self.at_mailbox(&it).await;
         let rev = Arc::new(AtomicU64::new(it.rev));
         let came = match tokio::time::timeout(start, self.ready(&it, folder, false, None)).await {
             Ok(Ok(ready)) => {
@@ -666,7 +673,8 @@ impl Host {
         let tried = self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
             let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(None) };
-            let tried = Which::of(&now).filter(|_| now.works != Works::Yes && came.is_ok());
+            let there = now.works != Works::Yes && came.is_ok();
+            let tried = Which::of(&now).map(Which::name).or(now.reach.mailbox().map(|_| MAIL)).filter(|_| there);
             (now.trying, now.loading) = (None, false);
             match came {
                 Ok(server) => {
@@ -697,8 +705,12 @@ impl Host {
             w.put_server(now)?;
             Ok(tried)
         })?;
-        if let Some(which) = tried {
-            self.control.was_tried(which.name());
+        if let Some(name) = tried {
+            self.control.was_tried(name);
+        }
+        if tried == Some(MAIL) {
+            // Its letters come into the Inbox now, too, and from then on it says itself what is new.
+            self.inbox.asked.notify_one();
         }
         Ok(())
     }

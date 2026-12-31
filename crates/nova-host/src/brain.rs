@@ -10,7 +10,7 @@ use crate::{
     words,
 };
 use nova_brain::{Brain, Came, ask, page, read};
-use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
+use nova_mcp::mailbox::{BRINGS, HEARS as HEARS_MAIL, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
@@ -82,6 +82,8 @@ const READER: &str = "reader";
 /// In the night, or with the first look after it.
 const NIGHT: u32 = 4;
 const FAR: u32 = 5;
+/// What a mailbox says within so long is one look.
+const TOGETHER: Duration = Duration::from_millis(300);
 const CLOSED: &str = "Nova may not read your messages yet. Allow it in System Settings, Privacy & Security, Full Disk Access, and start Nova again.";
 
 /// What was deleted of the talks with agents. It is said in the middle of other work, which must not wait for the file.
@@ -119,6 +121,8 @@ pub struct Inbox {
     open: Mutex<Vec<String>>,
     /// When what lies on this computer itself was looked at last.
     near: AtomicI64,
+    /// The programs of mailboxes that say by themselves what is new, so that each is heard once.
+    heard: Mutex<HashMap<nova_model::ServerId, std::sync::Weak<nova_mcp::client::Client>>>,
     /// One look at a time.
     looks: tokio::sync::Mutex<()>,
     /// One at a time tells the mailboxes what is read.
@@ -234,6 +238,7 @@ impl Inbox {
             told: Mutex::default(),
             closed: Mutex::default(),
             gone: Mutex::default(),
+            heard: Mutex::default(),
             looks: tokio::sync::Mutex::default(),
             marks: tokio::sync::Mutex::default(),
             judges: tokio::sync::Mutex::default(),
@@ -381,8 +386,18 @@ pub async fn keep(host: Arc<Host>) {
         loops::point(&host, "letters");
         host.judges().await;
         let near = host.limits.mail;
-        let every = if host.core().windows.is_empty() { near * FAR } else { near };
-        _ = timeout(every, host.inbox.asked.notified()).await;
+        let mut comes = host.control.looks();
+        let empty = host.core().windows.is_empty();
+        let every = if empty { near * FAR } else { near };
+        // Who opens a window does not wait for the round that was so far away while there was none.
+        let comes = async { if empty { _ = comes.changed().await } else { std::future::pending().await } };
+        _ = timeout(every, async {
+            tokio::select! {
+                () = host.inbox.asked.notified() => {}
+                () = comes => {}
+            }
+        })
+        .await;
     }
 }
 
@@ -903,9 +918,54 @@ impl Host {
         }
         self.marks_mail().await;
         for it in reads {
-            let wrong = self.letters(it).await.err().unwrap_or_default();
+            let looks = async {
+                // First, so that nothing comes between the look and this.
+                self.hears_mail(it).await?;
+                self.letters(it).await
+            };
+            let wrong = looks.await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
         }
+    }
+
+    /// While somebody could see it a mailbox says by itself that something came, or was read or put away elsewhere. Then
+    /// Nova looks at that moment, here and for the cards.
+    async fn hears_mail(self: &Arc<Self>, it: &Server) -> Result<(), String> {
+        let one = self.at_mailbox(it).await;
+        // The round began before its password was refused, say.
+        let now = self.write(Keep::Soon, |w| w.server(it.id)).map_err(|e| e.to_string())?;
+        if now.is_none_or(|it| it.works != Works::Yes) {
+            return Err(String::new());
+        }
+        let client = self.inbox.calls.client(self, it).await?;
+        let on = !self.core().windows.is_empty();
+        let said = self.inbox.calls.call(it, &client, HEARS_MAIL, &json!({"on": on})).await;
+        said.map_err(nova_mcp::client::Fault::words)?;
+        drop(one);
+        let mut news = client.news();
+        let first = {
+            let mut heard = crate::lock(&self.inbox.heard);
+            heard.retain(|_, it| it.strong_count() > 0);
+            let new = Arc::downgrade(&client);
+            let was = heard.insert(it.id, new.clone());
+            !was.is_some_and(|was| was.ptr_eq(&new))
+        };
+        if !first {
+            return Ok(());
+        }
+        // Only the news: held any longer the program would never end.
+        drop(client);
+        let host = self.clone();
+        self.spawn(async move {
+            while news.changed().await.is_ok() {
+                // Often several come at once.
+                tokio::time::sleep(TOGETHER).await;
+                news.mark_unchanged();
+                host.control.was_tried(MAIL);
+                host.inbox.asked.notify_one();
+            }
+        });
+        Ok(())
     }
 
     /// What the person cleared here is read in their mailbox, and unread again when they took that back. Nothing else is

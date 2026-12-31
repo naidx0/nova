@@ -19,7 +19,11 @@ use std::{
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     process::ExitCode,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
@@ -49,6 +53,13 @@ pub const BRINGS: &str = "bring_mail";
 /// Nova itself asks with this where a letter is on the web, and with that brings all of its conversation.
 pub const PLACE: &str = "place_mail";
 pub const WHOLE_TALK: &str = "bring_talk";
+/// Nova itself asks with this to be told when something comes or changes, and then hears `CHANGED` by itself.
+pub const HEARS: &str = "hear_mail";
+pub const CHANGED: &str = "notifications/mail";
+/// After so many times `PATIENCE` without a word it looks itself: not every server says what was read elsewhere.
+const LOOKS: usize = 3;
+/// So long it leaves a server alone that it could not reach.
+const RESTS: Duration = Duration::from_secs(30);
 /// So many letters of one conversation, by so many of those that are known, and so many looks for those that answer what
 /// was found.
 const TALK: usize = 100;
@@ -113,6 +124,8 @@ struct Mailbox {
     open: Option<Imap>,
     /// It stays when the connection goes.
     had: Had,
+    /// Whoever listens has the number that stands here. Even: nobody does.
+    listens: Arc<AtomicU64>,
 }
 
 fn host(of: &str) -> &str {
@@ -349,14 +362,44 @@ impl Imap {
         if let Some(is) = self.gmail {
             return Ok(is);
         }
-        let is = match self.ask("CAPABILITY") {
-            Ok(all) => all.iter().any(|it| it.words.to_uppercase().contains("X-GM-EXT-1")),
-            // One that does not know the question is none.
-            Err(Fault::No(_)) => false,
-            Err(lost) => return Err(lost),
-        };
+        let is = self.can("X-GM-EXT-1")?;
         self.gmail = Some(is);
         Ok(is)
+    }
+
+    /// Whether the server says that it knows this word.
+    fn can(&mut self, word: &str) -> Came<bool> {
+        match self.ask("CAPABILITY") {
+            Ok(all) => Ok(all.iter().any(|it| it.words.to_uppercase().split_whitespace().any(|it| it == word))),
+            // One that does not know the question knows none.
+            Err(Fault::No(_)) => Ok(false),
+            Err(lost) => Err(lost),
+        }
+    }
+
+    /// Waits until the server says that something is new or otherwise in the inbox, or for a while.
+    fn idles(&mut self, goes_on: &dyn Fn() -> bool) -> Came<()> {
+        let tag = self.begin("IDLE")?;
+        if !self.said()?.words.starts_with('+') {
+            return no("It does not listen.");
+        }
+        let mut line = vec![];
+        for _ in 0..LOOKS {
+            match self.wire.by_ref().take(TOO_LONG as u64).read_until(b'\n', &mut line) {
+                Ok(0) => return Err(Fault::Lost("The connection was lost.".into())),
+                // `* OK Still here` is no news.
+                Ok(_) if !line.starts_with(b"* OK") => break,
+                Ok(_) => line.clear(),
+                Err(why) if matches!(why.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                Err(why) => return Err(why.into()),
+            }
+            if !goes_on() {
+                break;
+            }
+        }
+        write!(self.wire.get_mut(), "DONE\r\n")?;
+        self.wire.get_mut().flush()?;
+        self.end(&tag).map(|_| ())
     }
 
     /// The numbers of those that this finds, the oldest first.
@@ -709,6 +752,76 @@ impl Smtp {
 }
 
 impl Mailbox {
+    /// Says by itself when something came into the inbox, or was read or put away elsewhere, on a line of its own. To say
+    /// `on` twice is to say it once. A password that is not taken is an answer, and it is not said again and again.
+    fn hears(&self, on: bool) -> Came<Value> {
+        let now = self.listens.load(Relaxed);
+        if on == (now % 2 == 1) {
+            return Ok(json!({}));
+        }
+        let me = now + 1;
+        self.listens.store(me, Relaxed);
+        if !on {
+            return Ok(json!({}));
+        }
+        let (address, imap, smtp) = (self.address.clone(), self.imap.clone(), self.smtp.clone());
+        let (password, listens) = (self.password.clone(), self.listens.clone());
+        let (begun, begins) = mpsc::channel();
+        std::thread::spawn(move || {
+            let me_too = Self { address, imap, smtp, password, open: None, had: Had::default(), listens };
+            _ = me_too.listens(me, &begun);
+            _ = me_too.listens.compare_exchange(me, me + 1, Relaxed, Relaxed);
+        });
+        begins.recv().unwrap_or_else(|_| no("It does not listen.")).map(|()| json!({}))
+    }
+
+    /// Ends when nobody wants it any more, or when the server says no. A line that was cut it draws anew.
+    fn listens(&self, me: u64, begun: &mpsc::Sender<Came<()>>) -> Came<()> {
+        let goes_on = || self.listens.load(Relaxed) == me;
+        let listen = |imap: &mut Imap, had: &mut Option<(String, Vec<u32>)>| -> Came<()> {
+            while goes_on() {
+                let now = Some((imap.inbox()?, imap.search("UNSEEN")?));
+                if had.is_some() && *had != now {
+                    tell(&json!({"jsonrpc": "2.0", "method": CHANGED}))?;
+                }
+                *had = now;
+                imap.idles(&goes_on)?;
+            }
+            Ok(())
+        };
+        let mut had = None;
+        let opened = Imap::open(self).and_then(|mut it| Ok(it.can("IDLE")?.then_some(it)));
+        let mut imap = match opened {
+            Ok(Some(imap)) => imap,
+            // One that says nothing by itself Nova asks now and then, as before.
+            Ok(None) => {
+                _ = begun.send(Ok(()));
+                while goes_on() {
+                    std::thread::park_timeout(PATIENCE);
+                }
+                return Ok(());
+            }
+            Err(why) => return begun.send(Err(why)).or(Ok(())),
+        };
+        _ = begun.send(Ok(()));
+        while goes_on() {
+            if let Err(Fault::No(why)) = listen(&mut imap, &mut had) {
+                return no(why);
+            }
+            while goes_on() {
+                match Imap::open(self) {
+                    Ok(new) => {
+                        imap = new;
+                        break;
+                    }
+                    Err(Fault::No(why)) if is_not_taken(&why) => return no(why),
+                    Err(_) => std::thread::sleep(RESTS),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// With the connection that is there, or once more with a new one: they do not last for ever.
     fn with<T>(&mut self, does: impl Fn(&mut Imap) -> Came<T>) -> Came<T> {
         if let Some(mut imap) = self.open.take()
@@ -1092,8 +1205,15 @@ pub fn program(args: &[String]) -> ExitCode {
         }
     };
     let password = std::env::var(PASSWORD).unwrap_or_default();
-    let mut mailbox =
-        Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None, had: Had::default() };
+    let mut mailbox = Mailbox {
+        address,
+        imap: imap.clone(),
+        smtp: smtp.clone(),
+        password,
+        open: None,
+        had: Had::default(),
+        listens: Arc::default(),
+    };
     // It may be asked in both ways what it speaks. A wrong password is said once.
     let mut well = None;
     for line in io::stdin().lock().split(b'\n') {
@@ -1129,6 +1249,7 @@ pub fn program(args: &[String]) -> ExitCode {
                             params["arguments"]["after"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0);
                         mailbox.brings(params["arguments"]["sent"] == true, told("era"), after)
                     }
+                    HEARS => mailbox.hears(params["arguments"]["on"] == true),
                     PLACE | WHOLE_TALK => {
                         let ids = params["arguments"]["ids"].as_array().into_iter().flatten();
                         let ids: Vec<_> = ids.filter_map(Value::as_str).map(flat).filter(|it| !it.is_empty()).collect();

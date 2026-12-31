@@ -292,7 +292,9 @@ async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_o
 
     // On the phone.
     let head = "In-Reply-To: <plums@example.com>\nDate: Thu, 31 Dec 2026 10:00:00 +0000";
-    post.writes(&format!("From: me@example.com\nSubject: Re: Plums\nMessage-ID: <a1@example.com>\n{head}\n\nSaturday.\n"));
+    post.writes(&format!(
+        "From: me@example.com\nSubject: Re: Plums\nMessage-ID: <a1@example.com>\n{head}\n\nSaturday.\n"
+    ));
     post.reads_one(2);
     s.w.until("it is over", |w| !open(w, "Plums")).await;
     assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
@@ -338,7 +340,7 @@ async fn a_mailbox_that_is_taken_away_is_gone_at_once_everywhere_and_connected_a
     let heard = post.heard();
     let reads = |it: &&String| {
         let it = it.split(' ').next().unwrap_or_default();
-        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY"].contains(&it)
+        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY", "IDLE"].contains(&it)
     };
     assert_eq!(heard.iter().find(reads), None, "{heard:?}");
     let changes = |it: &&String| ["STORE", "MOVE", "COPY", "EXPUNGE", " BODY["].iter().any(|word| it.contains(word));
