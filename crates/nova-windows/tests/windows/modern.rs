@@ -257,7 +257,7 @@ fn a_key_with_ctrl_arrives_in_the_background_and_nothing_stays_held() {
         let id = w.windows.lend(it.id()).expect("a window to lend");
         w.does(id, "key('Ctrl+S'); key('Ctrl+Shift+Z'); key('Ctrl+Home'); key('F2')");
         let did = until("all of them", || Some(it.did()).filter(|did| did.iter().any(|it| it == "key F2")));
-        assert_eq!(did, ["key S with Ctrl", "menu save", "key Z with Ctrl and Shift", "key Home with Ctrl", "key F2"]);
+        assert_eq!(did, ["menu save", "key Z with Ctrl and Shift", "key Home with Ctrl", "key F2"]);
     }
 }
 

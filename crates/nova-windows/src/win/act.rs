@@ -13,13 +13,19 @@ use windows::core::{BSTR, Interface, w};
 
 use super::list::{self, Kind, kind};
 use super::tree::{self, Eyes};
-use super::{front, mouse, old, picture};
+use super::{front, held, mouse, old, picture};
 use crate::line::{Line, No, Step};
 use crate::reach::{NEEDS_PERSON, Part, Picture, Press, Reach, Role, code};
 use crate::words::{even, number, pick};
 
 /// A window needs so long to show what a press did.
 const REACTS: Duration = Duration::from_millis(60);
+
+/// What Windows calls the keys that are named in `reach`.
+const CODES: [VIRTUAL_KEY; 15] = [
+    VK_RETURN, VK_TAB, VK_ESCAPE, VK_BACK, VK_DELETE, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END,
+    VK_PRIOR, VK_NEXT, VK_F2,
+];
 
 /// The lent window for one program.
 pub struct Win {
@@ -412,10 +418,6 @@ impl Reach for Win {
     }
 
     fn key(&self, part: Option<&Part>, key: &str) -> Step<()> {
-        const CODES: [VIRTUAL_KEY; 15] = [
-            VK_RETURN, VK_TAB, VK_ESCAPE, VK_BACK, VK_DELETE, VK_SPACE, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME,
-            VK_END, VK_PRIOR, VK_NEXT, VK_F2,
-        ];
         list::wait_for(self.root, &self.line)?;
         let ear = self.ear(part)?;
         // A list lets one write into a line only while it has the keyboard, and that comes with a press.
@@ -429,12 +431,23 @@ impl Reach for Win {
         })
     }
 
-    fn held_key(&self, _: Option<&Part>, _: &str, _: bool) -> Step<()> {
-        Err("No key can be held yet.".into())
+    fn held_key(&self, part: Option<&Part>, key: &str, shift: bool) -> Step<()> {
+        list::wait_for(self.root, &self.line)?;
+        let ear = self.ear(part)?;
+        // Letters and digits have the numbers of their signs.
+        let code =
+            code(key, &CODES.map(|it| it.0)).or_else(|| key.bytes().next().map(|it| it.to_ascii_uppercase().into()));
+        let code = code.ok_or("There is no such key.")?;
+        self.quietly(|| held::key(ear, code, shift, &self.line))
     }
 
-    fn drag(&self, _: (i32, i32), _: (i32, i32), _: &dyn Fn(bool) -> Step<()>) -> Step<()> {
-        Err("Nothing can be dragged yet.".into())
+    fn drag(&self, from: (i32, i32), to: (i32, i32), still: &dyn Fn(bool) -> Step<()>) -> Step<()> {
+        list::wait_for(self.root, &self.line)?;
+        still(false)?;
+        let (left, top) = self.corner();
+        let on = |at: (i32, i32)| (left + at.0, top + at.1);
+        self.line.shared.acts(|act| act.presses += 1);
+        self.quietly(|| held::drag(self.root, on(from), on(to), &self.line))
     }
 
     fn scroll(&self, part: Option<&Part>, down: bool) -> Step<bool> {

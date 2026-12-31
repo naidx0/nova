@@ -53,7 +53,8 @@ impl Reach for Pretend {
             vec![part(0, Role::Group("window"), "Shop"), save, part(2, Role::Thing("button"), "Break"), field];
         all[2].room = Room { left: left + 60, top: top + 10, right: left + 100, bottom: top + 30 };
         if self.0.shared.board().hidden.contains(&vec![9]) {
-            all.push(part(3, Role::Thing("button"), "Send"));
+            let room = Room { left: left + 60, top: top + 40, right: left + 100, bottom: top + 60 };
+            all.push(Part { room, ..part(3, Role::Thing("button"), "Send") });
         }
         if self.is(After::Gone) {
             all.remove(1);

@@ -206,6 +206,49 @@ pub fn is_final(name: &str) -> bool {
     name.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|word| FINAL.split(' ').any(|it| it == word))
 }
 
+/// Where things go that somebody throws away.
+pub fn is_bin(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|it| ["trash", "bin", "papierkorb"].contains(&it))
+}
+
+/// What is held for the usual keys of a program.
+pub const HELD: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
+pub fn upper(key: &str) -> String {
+    if key.len() == 1 { key.to_uppercase() } else { key.into() }
+}
+
+/// "Ctrl+S" and "Cmd+S" are the same here: each system holds its own. Gives the key, and whether Shift is held too.
+pub fn held(keys: &str) -> Step<(String, bool)> {
+    let no = |why: &str| Err(No::Why(format!("\"{}\" {why}", short(keys))));
+    let mut all: Vec<&str> = keys.split('+').map(str::trim).collect();
+    let last = all.pop().unwrap_or_default();
+    let is = |names: &[&str], it: &str| names.iter().any(|name| name.eq_ignore_ascii_case(it));
+    let (mut main, mut shift) = (false, false);
+    for it in all {
+        if is(&["ctrl", "control", "cmd", "command"], it) {
+            main = true;
+        } else if is(&["shift"], it) {
+            shift = true;
+        } else {
+            return no("cannot be pressed in the background. Only Ctrl or Cmd, and Shift with it, can go along.");
+        }
+    }
+    let named = crate::reach::KEYS.split(' ').find(|it| it.eq_ignore_ascii_case(last)).map(str::to_owned);
+    let one = || Some(last.to_lowercase()).filter(|it| it.len() == 1 && it.chars().all(|c| c.is_ascii_alphanumeric()));
+    if is(&["escape", "esc", "tab", "space"], last) {
+        return no("belongs to the system.");
+    }
+    let Some(key) = named.or_else(one).filter(|_| main) else {
+        return no("cannot be pressed in the background. Say one letter, one digit, or a key as Enter or Home.");
+    };
+    match &*key {
+        "q" | "w" => no("closes or quits, and that is for the person. Use yourTurn(\"why\")."),
+        "c" | "x" | "v" => no("uses the clipboard, and that is the person's. Use read() and type()."),
+        _ => Ok((key, shift)),
+    }
+}
+
 /// Long names are cut for reading; the whole one stays with the number.
 pub fn short(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
