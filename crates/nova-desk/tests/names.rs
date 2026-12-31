@@ -713,12 +713,12 @@ fn what_came_below_a_row_is_known_at_once() {
         _ => None,
     };
     let below = |text: &str| {
-        let at = (0..desk.rows(w.talk)).find(|i| match desk.row(w.talk, *i).map(|it| it.is) {
-            Some(Is::Said(it)) => it.text == text,
-            Some(Is::Words { text: it, .. }) => it == text,
+        let row = (0..desk.rows(w.talk)).filter_map(|i| desk.row(w.talk, i)).find(|it| match &it.is {
+            Is::Said(it) => it.text == text,
+            Is::Words { text: it, .. } => *it == text,
             _ => false,
         });
-        desk.below(w.talk, at.unwrap()).filter_map(says).collect::<Vec<_>>()
+        desk.below(w.talk, row.unwrap().id.item).filter_map(says).collect::<Vec<_>>()
     };
     assert_eq!(below("Which?"), ["Two", "Good.", "Three"]);
     assert_eq!(below("Two"), ["Good.", "Three"]);

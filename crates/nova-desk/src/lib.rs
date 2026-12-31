@@ -2807,7 +2807,7 @@ impl Desk {
     }
 
     /// What was said and done after this row, from the next one on.
-    pub fn below(&self, _thing: ThingId, _i: usize) -> impl Iterator<Item = &nova_model::Item> {
+    pub fn below(&self, _thing: ThingId, _id: ItemId) -> impl Iterator<Item = &nova_model::Item> {
         std::iter::empty()
     }
 
