@@ -221,6 +221,30 @@ async fn how_many_there_are_says_the_window_that_knows_of_most() {
     assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(3)));
 }
 
+/// A key store that cannot be read is no empty one. What another window could read counts more, and "none" counts less.
+#[tokio::test]
+async fn passwords_that_could_not_be_read_are_not_none() {
+    const WHY: &str = "The passwords on Desk could not be read.";
+    let (it, mut near, mut far) = Two::new().await;
+    let mut beside = it.seat(1).await;
+    let unread = |ask: &PasswordsAsk| AskPasswords::Says { id: ask.id, gives: Some(Gives::Unread) };
+    for (n, (other, comes)) in [(0, Err(WHY)), (3, Ok(GotPasswords::Count(3)))].into_iter().enumerate() {
+        let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
+        let ask = question(&mut far, n).await;
+        question(&mut beside, n).await;
+        assert_eq!(gets(&mut far, unread(&ask)).await, Ok(GotPasswords::Heard));
+        assert_eq!(gets(&mut beside, knows(&ask, other)).await, Ok(GotPasswords::Heard));
+        assert_eq!(said(&mut near, id).await.map_err(|no| no.words), comes.map_err(String::from));
+    }
+    // The same where the person is to be asked, and nobody could show them anything.
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut far, 2).await;
+    question(&mut beside, 2).await;
+    assert_eq!(gets(&mut far, unread(&ask)).await, Ok(GotPasswords::Heard));
+    assert_eq!(gets(&mut beside, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, WHY);
+}
+
 /// One hangs and stays open. The engine there gives up on it first, so that what the others said still comes.
 #[tokio::test]
 async fn how_many_there_are_comes_also_when_one_window_stays_silent() {

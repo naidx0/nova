@@ -196,7 +196,8 @@ impl Logins {
         matches!(self.lock(), Ok(Some(_)))
     }
 
-    /// With what Hello signed. What lies open at these sites is sealed now.
+    /// With what Hello signed. What lies open at these sites is sealed now. A site that cannot be read keeps no other from
+    /// opening: its turn comes with the next time.
     pub fn opens(&self, signed: &[u8], origins: &[String]) -> Result<Opened, String> {
         let key = Key::of(signed);
         let lock = key.lock();
@@ -228,7 +229,7 @@ impl Logins {
     }
 
     fn seals(&self, origin: &str, lock: Lock) -> Result<(), String> {
-        let mut all = self.all(origin)?;
+        let Ok(mut all) = self.all(origin) else { return Ok(()) };
         let mut new = false;
         for (name, kept) in &mut all {
             if let Kept::Open(secret) = kept {

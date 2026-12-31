@@ -42,6 +42,8 @@ pub enum AskPasswords {
 #[serde(rename_all = "snake_case")]
 pub enum Gives {
     Count(u32),
+    /// Some are saved, or were, and the key store gives none of them. A window says it, and the other computer hears why.
+    Unread,
     Sealed(Sealed),
 }
 

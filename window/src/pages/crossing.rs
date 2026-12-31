@@ -64,6 +64,8 @@ struct Question {
     name: String,
     /// The site and who signs in there, as they stand in the question.
     all: Vec<(String, String)>,
+    /// So many sites could not be read, and are not in it.
+    unread: usize,
     /// The question in the window.
     asks: u64,
 }
@@ -294,16 +296,18 @@ fn comes_first(origin: &str) -> bool {
         || host.starts_with("webmail.")
 }
 
-/// All that are saved here, by site and name, what comes first in front.
-fn saved(nova: &mut Nova) -> Vec<(String, String)> {
-    let all = signed::logins(nova);
-    let mut found: Vec<_> = signed::kept_doors(nova)
-        .into_iter()
-        .flat_map(|door| all.names(&door).unwrap_or_default().into_iter().map(move |name| (door.clone(), name)))
-        .collect();
+/// All that are saved here, by site and name, what comes first in front, and how many sites could not be read.
+fn saved(nova: &mut Nova) -> (Vec<(String, String)>, usize) {
+    let (all, mut found, mut unread) = (signed::logins(nova), vec![], 0);
+    for door in signed::kept_doors(nova) {
+        match all.names(&door) {
+            Ok(names) => found.extend(names.into_iter().map(|name| (door.clone(), name))),
+            Err(_) => unread += 1,
+        }
+    }
     found.sort_by_cached_key(|(door, name)| (!comes_first(door), site_of(door), door.clone(), name.clone()));
     found.dedup();
-    found
+    (found, unread)
 }
 
 /// Another computer asks, and the engine here passed it on.
@@ -311,12 +315,13 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     if road != HERE {
         return;
     }
-    let all = saved(nova);
+    let (all, unread) = saved(nova);
     let PasswordsAsk { id, device, name, wish } = ask;
     // Whoever knows of none does not say no in place of the person: another window may know of some.
     let Some(wish) = wish.filter(|_| !all.is_empty()) else {
-        let many = u32::try_from(all.len()).unwrap_or(u32::MAX);
-        asks(nova, AskPasswords::Says { id, gives: Some(Gives::Count(many)) });
+        let many = Gives::Count(u32::try_from(all.len()).unwrap_or(u32::MAX));
+        let gives = if all.is_empty() && unread > 0 { Gives::Unread } else { many };
+        asks(nova, AskPasswords::Says { id, gives: Some(gives) });
         return;
     };
     // As the person calls it. What it says of itself is only for one that this window does not use.
@@ -344,17 +349,22 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     picks.retain(|it| !it.all.is_empty());
     // An engine asks for one computer at a time, so nobody waits for the answer to an older one.
     over(nova);
-    let asks = nova.yes_or_no(question(&name, Picks(picks), None));
-    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, asks });
+    let asks = nova.yes_or_no(question(&name, Picks(picks), unread, None));
+    nova.my::<Crossing>().question = Some(Question { id, wish, device, name, all, unread, asks });
 }
 
-/// `why`: what was wrong with the last yes.
-fn question(name: &str, picks: Picks, why: Option<String>) -> Ask {
+/// `why`: what was wrong with the last yes. That some could not be read stands there each time.
+fn question(name: &str, picks: Picks, unread: usize, why: Option<String>) -> Ask {
+    let bad = why.is_some();
+    let mut line = why.unwrap_or_else(|| "They stay there, also after you remove that computer".into());
+    if unread > 0 {
+        line = format!("{}. {} could not be read", line.trim_end_matches('.'), count(unread, "sites"));
+    }
     Ask {
         sign: Icon::Key,
         title: format!("Give your passwords to {name}?"),
-        bad: why.is_some(),
-        line: why.unwrap_or_else(|| "They stay there, also after you remove that computer".into()),
+        bad,
+        line,
         picks: Some(picks),
         yes: "Give",
         by_itself: true,
@@ -377,7 +387,7 @@ fn gives(nova: &mut Nova, yes: Yes) {
         let picked: Vec<_> = yes.picks.on().into_iter().filter_map(|at| it.all.get(at).cloned()).collect();
         match opened.and_then(|()| all.gives(&it.wish, &picked)) {
             Err(why) => {
-                let again = question(&it.name, yes.picks.clone(), Some(why));
+                let again = question(&it.name, yes.picks.clone(), it.unread, Some(why));
                 n.my::<Crossing>().question = Some(it);
                 yes.asks(n, again);
             }

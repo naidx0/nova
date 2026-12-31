@@ -48,9 +48,27 @@ struct Waits {
     windows: HashSet<u64>,
     /// The person is asked, and not only how many there are.
     person: bool,
-    /// The most that a window said so far. Each knows only what was kept while it was open.
-    many: Option<u32>,
+    /// The most that a window said so far.
+    many: Option<Many>,
     says: oneshot::Sender<Option<Gives>>,
+}
+
+/// What a window says of how many there are, the least first. That they could not be read is more than that there are none.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Many {
+    Zero,
+    Unread,
+    Are(u32),
+}
+
+impl Many {
+    fn gives(self) -> Gives {
+        match self {
+            Self::Zero => Gives::Count(0),
+            Self::Unread => Gives::Unread,
+            Self::Are(many) => Gives::Count(many),
+        }
+    }
 }
 
 impl Asked {
@@ -76,7 +94,7 @@ fn without(here: &mut HashMap<Uuid, Waits>, id: Uuid, window: u64) {
         && let Some(it) = here.remove(&id)
         && let Some(many) = it.many
     {
-        _ = it.says.send(Some(Gives::Count(many)));
+        _ = it.says.send(Some(many.gives()));
     }
 }
 
@@ -131,7 +149,7 @@ impl Host {
             AskPasswords::Count { road } => {
                 match self.passwords_there(&road, &Passwords::PasswordsCount, self.limits.counts + LATER).await? {
                     Gives::Count(many) => Ok(GotPasswords::Count(many)),
-                    Gives::Sealed(_) => Err(failed(SILENT)),
+                    Gives::Sealed(_) | Gives::Unread => Err(failed(SILENT)),
                 }
             }
             AskPasswords::Bring { road, wish } => {
@@ -146,7 +164,7 @@ impl Host {
                 lock(&self.passwords.there).remove(&id);
                 match came? {
                     Gives::Sealed(it) => Ok(GotPasswords::Sealed(it)),
-                    Gives::Count(_) => Err(failed(SILENT)),
+                    Gives::Count(_) | Gives::Unread => Err(failed(SILENT)),
                 }
             }
             AskPasswords::Leave(_) => Ok(GotPasswords::Heard),
@@ -166,12 +184,18 @@ impl Host {
         let mut all = lock(&self.passwords.here);
         let over = || no(NoCode::Missing, OVER);
         let it = all.get_mut(&id).filter(|it| it.windows.contains(&window)).ok_or_else(over)?;
+        let many = match gives {
+            Some(Gives::Count(0)) => Some(Many::Zero),
+            Some(Gives::Unread) => Some(Many::Unread),
+            Some(Gives::Count(many)) if !it.person => Some(Many::Are(many)),
+            _ => None,
+        };
+        if many.is_some() {
+            it.many = it.many.max(many);
+            without(&mut all, id, window);
+            return Ok(GotPasswords::Heard);
+        }
         match gives {
-            Some(Gives::Count(many)) if !it.person || many == 0 => {
-                it.many = it.many.max(Some(many));
-                without(&mut all, id, window);
-                Ok(GotPasswords::Heard)
-            }
             Some(Gives::Sealed(_)) if !it.person => Err(no(NoCode::Invalid, "That is not what was asked.")),
             Some(Gives::Count(_)) => Err(no(NoCode::Invalid, "That is not what was asked.")),
             gives => {
@@ -208,6 +232,7 @@ impl Host {
     async fn asks_for_passwords(&self, what: Passwords, device: &str) -> Came<Gives> {
         let me = &self.me.name;
         let closed = || no(NoCode::Missing, format!("Open Nova on {me}, and try again."));
+        let unread = || failed(format!("The passwords on {me} could not be read."));
         let (wish, name) = match what {
             Passwords::PasswordsWish { wish, name } => (Some(wish), clean(&name, NAME)),
             Passwords::PasswordsCount => (None, String::new()),
@@ -230,16 +255,17 @@ impl Host {
             Ends(self, id, person)
         };
         match timeout(if person { self.limits.gives } else { self.limits.counts }, said).await {
+            Ok(Ok(Some(Gives::Unread))) => Err(unread()),
             Ok(Ok(Some(Gives::Count(_)))) if person => Err(failed(format!("No passwords are saved on {me}."))),
             Ok(Ok(Some(gives))) => Ok(gives),
             Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),
             Ok(Err(_)) => Err(closed()),
             Err(_) if person => Err(failed(format!("Nobody said yes on {me}. Try again when you are there."))),
             // One of them does not answer. What the others said counts.
-            Err(_) => {
-                let many = lock(&self.passwords.here).get(&id).and_then(|it| it.many);
-                many.map(Gives::Count).ok_or_else(closed)
-            }
+            Err(_) => match lock(&self.passwords.here).get(&id).and_then(|it| it.many) {
+                Some(Many::Unread) => Err(unread()),
+                many => many.map(Many::gives).ok_or_else(closed),
+            },
         }
     }
 }
