@@ -599,6 +599,8 @@
       let drew = 0;
       const drawn = () => { if (drew !== Infinity) globalThis.novaTyped?.("drawn"); drew = Infinity; };
       const drawing = () => performance.getEntriesByName("first-contentful-paint").length;
+      const sees = (el, { top, bottom, width } = el.getBoundingClientRect()) => width && bottom > 0 && top < innerHeight;
+      const lacks = () => [...document.images].some((it) => !it.complete && sees(it));
       if (moved) return drawn();
       const it = reads = {}, to = [[page, down]];
       if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top]);
@@ -606,8 +608,8 @@
       for (const end = began + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
         const left = to.filter(([el, top]) => top > 0 && Math.abs((el()?.scrollTop ?? 0) - top) > 1);
         if (!drew && drawing()) drew = performance.now();
-        if (drew ? !left.length || performance.now() - drew > 1000 : performance.now() - began > 4000) drawn();
-        if (!left.length && drew) break;
+        if (drew ? !left.length && !lacks() || performance.now() - drew > 1000 : performance.now() - began > 4000) drawn();
+        if (!left.length && drew === Infinity) break;
         for (const [el, top] of left) if (el()) rolls(el(), top);
       }
       drawn();

@@ -43,8 +43,8 @@ const LONG_REST: Duration = Duration::from_secs(300);
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 /// A page that was given a file may send it for this long.
 const SENDS: Duration = Duration::from_secs(3_600);
-/// So long the last picture of a page may take.
-const DRAWS: Duration = Duration::from_secs(2);
+/// So long the last picture of a page may take. Nobody waits for it, and a busy computer draws slowly.
+const DRAWS: Duration = Duration::from_secs(10);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
 const ANSWERS: Duration = Duration::from_secs(1);
 /// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), Chromium after 500
@@ -123,9 +123,6 @@ pub enum Timer {
     /// Whether it is loaded, and the engine did not say so.
     #[cfg(windows)]
     There,
-    /// The window has drawn itself with room for it, so its program may start.
-    #[cfg(windows)]
-    Back,
     /// Whether it is still to be put away.
     Away,
 }
@@ -1019,10 +1016,6 @@ impl Inner {
             Timer::Gone => page.has_answered(),
             #[cfg(windows)]
             Timer::There => page.asks_whether_there(),
-            #[cfg(windows)]
-            Timer::Back if page.placed() && page.away.get() => page.wake(),
-            #[cfg(windows)]
-            Timer::Back => {}
             Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
@@ -1462,7 +1455,13 @@ impl Page {
     /// The last thing before it ends, once: what one saw of it, for when it comes back. Not before it sleeps, for a picture that
     /// never comes would keep it running. True: it ends when that is there, or when it takes too long.
     fn looks_once_more(self: &Rc<Self>) -> bool {
-        if !self.is_persons() || !self.may_be_put_away() || self.looked.replace(true) {
+        if !self.is_persons() || !self.may_be_put_away() {
+            return false;
+        }
+        if self.looked.replace(true) {
+            if cfg!(debug_assertions) && self.last.borrow().is_none() {
+                eprintln!("nobody has a picture of {:?}", self.id);
+            }
             return false;
         }
         self.answers_within(DRAWS);

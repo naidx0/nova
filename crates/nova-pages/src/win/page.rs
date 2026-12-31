@@ -457,9 +457,7 @@ impl Page {
         }
         self.shared.note(|board| board.seen = place.is_some() || self.watch.get().is_some());
         if place.is_some() && self.away.get() {
-            // A start holds the window up. First it shows what one saw here last.
-            self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Back, Duration::ZERO));
-            return;
+            return self.wake();
         }
         let Some(control) = self.control() else { return };
         self.sit();
@@ -1117,7 +1115,14 @@ impl Page {
             "",
             "Page.captureScreenshot",
             &json!({ "format": "jpeg", "quality": 60 }),
-            Box::new(move |it| done(it.ok().and_then(|it| it["data"].as_str().map(crate::bytes)))),
+            Box::new(move |it| {
+                if cfg!(debug_assertions)
+                    && let Err(why) = &it
+                {
+                    eprintln!("the engine gives no picture: {why}");
+                }
+                done(it.ok().and_then(|it| it["data"].as_str().map(crate::bytes)));
+            }),
         );
     }
 
