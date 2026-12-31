@@ -3,6 +3,9 @@
 //! `program` is all of it, as `nova host <folder>` runs it; `run` starts it inside another program. `acts` is what each
 //! act changes, `turn` is one thread at work, `words` is what they write for the list. Terminals, pages, routines and MCP will each be another file with its own `Order`s and tasks beside `turn`.
 
+// What keeps everything going is one future in another, deeper than the compiler looks by itself.
+#![recursion_limit = "256"]
+
 mod accounts;
 mod acts;
 mod app;
