@@ -12,6 +12,9 @@ use std::{
 
 /// So long it takes until one sees what the last change brought. Where programs come and go there are several looks in it.
 const STEP: Duration = Duration::from_secs(2);
+/// When so long none of those that go on came to its end, one of them may wait for something that never comes. Then one more
+/// goes on beside them.
+const HANGS: Duration = Duration::from_secs(60);
 
 /// Compilers and linkers, by the names of their files. What only starts one of them holds nothing.
 const COMPILE: [&str; 17] = [
@@ -40,6 +43,11 @@ pub struct Pauses {
     /// So many go on. Nothing: all of them.
     most: Option<usize>,
     changed: Option<Instant>,
+    /// And so many more, for those that hang.
+    more: usize,
+    /// Who went on at the last look, and since when all of them are there.
+    went: Vec<(u32, i64)>,
+    since: Option<Instant>,
     /// By the number and the birth of each, with all that it started.
     held: HashSet<(u32, i64)>,
     #[cfg(unix)]
@@ -59,9 +67,19 @@ impl Pauses {
                 (self.most, self.changed) = (most, Some(now));
             }
         }
-        let wait = &builds[self.most.map_or(builds.len(), |it| it.min(builds.len()))..];
+        let name = |it: &Vec<Proc>| (it[0].id, it[0].born);
+        if self.most.is_none() {
+            (self.more, self.since) = (0, None);
+        } else if self.since.is_none() || self.went.iter().any(|went| !builds.iter().any(|it| name(it) == *went)) {
+            self.since = Some(now);
+        } else if self.since.is_some_and(|it| now.saturating_duration_since(it) >= HANGS) {
+            (self.more, self.since) = (self.more + 1, Some(now));
+        }
+        let most = self.most.map_or(builds.len(), |it| (it + self.more).min(builds.len()));
+        let (go, wait) = builds.split_at(most);
+        self.went = go.iter().map(name).collect();
         self.holds(&wait.concat());
-        wait.iter().filter(|it| self.held.contains(&(it[0].id, it[0].born))).count()
+        wait.iter().filter(|it| self.held.contains(&name(it))).count()
     }
 
     /// These pause from now on, and no other.
