@@ -4075,3 +4075,77 @@ fn clear_all_leaves_what_came_in_that_moment() {
     s.press("#clear-all");
     s.until("it is cleared too", |s| s.all(".mail-one").is_empty());
 }
+
+/// The letters are read by an agent from now on, and it writes an answer to those that ask for one.
+fn are_read(s: &mut Screen) {
+    let id = s.window.nova.desk.servers()[0].id;
+    s.window.nova.act(|d| d.do_server(nova_model::servers::DoServer::Thinks { id, on: true }));
+}
+
+fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
+    s.all(".mail-row:has(.mail-one)")
+        .into_iter()
+        .find(|it| s.window.ui.text_content(s.part(*it, ".mail-title")) == title)
+}
+
+/// A letter whose answer is ready is the same line. It was built anew under the pointer, and for a blink a press on Clear
+/// opened the letter.
+#[test]
+fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    // Only one of them. Two of the same second can change places.
+    let other = says_of(&s, "Your order has shipped").unwrap();
+    assert!(rests(&mut s, other));
+    s.press_with(s.part(other, "[data-does=settle]"), PointerButton::Primary);
+    s.until("one", |s| s.all(".mail-one").len() == 1);
+    let title = "Is the paper 300 g?";
+    let row = says_of(&s, title).unwrap();
+    assert!(rests(&mut s, row));
+    are_read(&mut s);
+    s.until("its answer", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    let now = says_of(&s, title).unwrap();
+    s.press_with(s.part(now, "[data-does=settle]"), PointerButton::Primary);
+    s.run(600.0);
+    assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
+    assert!(says_of(&s, title).is_none(), "{}", s.says(".mail-list"));
+}
+
+/// The line may go to another place while the button is down.
+#[test]
+fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    // The last of them, so that one that comes in moves it.
+    let title = s.each(".mail-one .mail-title").pop().unwrap();
+    let button = |s: &Screen| s.part(says_of(s, &title).unwrap(), "[data-does=settle]");
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    s.over(button(&s));
+    let at = s.middle(button(&s));
+    let was = s.rect(button(&s));
+    let button_is = PointerButton::Primary;
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    s.does(stencil_ui::InputEvent::PointerDown { x: at.0, y: at.1, button: button_is, clicks: 1, pointer, mods });
+    s.frame();
+    are_read(&mut s);
+    one_comes(&mut s, post.path(), "Plums");
+    for _ in 0..400 {
+        if s.rect(button(&s)) != was {
+            break;
+        }
+        s.frame();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_ne!(s.rect(button(&s)), was, "it went elsewhere");
+    s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
+    s.run(600.0);
+    assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+}
