@@ -64,7 +64,15 @@ impl Write<'_> {
     }
 
     /// The window may have written this before the word we already have, including a deletion.
-    pub fn put_memory_at(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
+    pub fn put_memory_at(&mut self, it: Memory, at: Option<Ms>) -> Result<()> {
+        let old = self.memory(it.id)?;
+        self.sets_memory(it.clone(), at)?;
+        // Not when a later word was there already.
+        let now = self.memory(it.id)?.filter(|now| now.text == it.text);
+        now.map_or(Ok(()), |now| self.notes_memory(old.as_ref(), &now))
+    }
+
+    pub(crate) fn sets_memory(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
         let old = self.one::<Memory>(it.id.0)?;
         if let Some(changed) = at {
             if old.is_some_and(|old| !old.accepts(at, &it.text)) {

@@ -50,6 +50,7 @@ mod list;
 mod looks;
 mod made;
 mod models;
+mod moments;
 mod moves;
 mod names;
 pub mod notice;
@@ -476,6 +477,7 @@ enum Asked {
     Library,
     /// How often sessions were given what is remembered.
     Given,
+    Moments(moments::Of),
     Came(came::Of),
     LibraryAfter(own::Last),
     Made(String),
@@ -524,6 +526,8 @@ pub struct Desk {
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
     given: HashMap<String, (usize, String)>,
+    /// What was done to what is remembered, by computer and folder.
+    moments: HashMap<(usize, Option<String>), moments::Heard>,
     /// The windows of other programs that are lent at this one, as its window says.
     pub lent: Vec<nova_model::Lent>,
     /// Of the last text that was pasted to add a server.
@@ -1710,6 +1714,11 @@ impl Desk {
             }
             (Asked::Given, Ok(Got::Given(all))) => {
                 self.hosts[h].given = Some(all);
+                self.show(Show::Control);
+            }
+            (Asked::Moments(of), got) => {
+                // One that does not know the question has none to show, and is not asked again and again.
+                self.moments_came(h, of, if let Ok(Got::Moments(all)) = got { all } else { vec![] });
                 self.show(Show::Control);
             }
             (Asked::LibraryAfter(after), got) => {

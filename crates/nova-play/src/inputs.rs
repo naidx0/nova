@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
-    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
-    ServerId, Soon, ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, AskMoments, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting,
+    DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer, PersonId, RoutineId,
+    RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -172,12 +172,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Rename => desk.rename(work.thread, &name),
         Group => desk.put_in_group(thread(), Some(&name)),
         Nick => desk.call(home, &format!("N{}", index % 1000)),
+        // With one panel there is nothing to put before another, and an order can always be another one.
         Panels => {
-            let all = desk.panels();
-            let of = |n: usize| all.get(n % all.len().max(1)).map(|it| it.of.clone());
-            if let Some(of_it) = of(index) {
-                desk.put_panel(&of_it, of(index / 7).as_ref());
-            }
+            let now = desk.sorted().map_or(SortedBy::Used, |it| it.by);
+            desk.sort_panels(if now == SortedBy::Name { SortedBy::Newest } else { SortedBy::Name });
         }
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Names => desk.name_or_not(),
@@ -286,6 +284,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Control(look)), missing);
         }
         Forget => desk.forget_memory(slot.note.expect("note")),
+        TakeBackMoment => {
+            let act = act(Act::TakeBackMoment { moment: MomentId::new(), line: None, again: false });
+            return send(act, missing);
+        }
         // What another computer of the person knows since long ago, said again after a reconnect.
         Know => {
             let it = Memory::new(MemoryId::new(), "The shop is shut on Mondays".into(), None, None, 1);
@@ -409,6 +411,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         GetLibraryAfter => return send(get(Get::LibraryAfter(0, nova_model::PieceId::new())), None),
         GetGiven => return send(get(Get::Given), None),
+        GetMoments => return send(get(Get::Moments(AskMoments { count: 9, ..AskMoments::default() })), None),
         GetShowed => return send(get(Get::Showed { thing, id: ItemId::new() }), missing),
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),

@@ -77,6 +77,9 @@ pub struct Engine {
     pub made: Vec<Piece>,
     /// How often sessions were given what it remembers. None: it is from before one could ask for that.
     pub times: Option<Given>,
+    /// What was done to what is remembered, the newest first. Nothing: it is of before that.
+    pub moments: Option<Vec<Moment>>,
+    pub asked_moments: Vec<AskMoments>,
     pub spent: Vec<nova_model::health::Spending>,
     pub logged: nova_model::health::Logged,
     pub takes: Vec<nova_model::health::Takes>,
@@ -208,6 +211,8 @@ impl Engine {
             paces: vec![],
             made: vec![],
             times: Some(Given::default()),
+            moments: Some(vec![]),
+            asked_moments: vec![],
             spent: vec![],
             logged: nova_model::health::Logged { read: 100, ..Default::default() },
             takes: vec![],
@@ -659,6 +664,21 @@ impl Engine {
                             return true;
                         }
                     },
+                    Get::Moments(it) => {
+                        self.asked_moments.push(it.clone());
+                        match &self.moments {
+                            Some(all) => {
+                                let all = all.iter().filter(|one| one.folder == it.folder);
+                                let all = all.filter(|one| it.before.is_none_or(|last| (one.at, one.id) < last));
+                                Got::Moments(all.take(it.count as usize).cloned().collect())
+                            }
+                            None => {
+                                let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
+                                line.down.push_back(Down::Got { id, got: Err(no) });
+                                return true;
+                            }
+                        }
+                    }
                     Get::LibraryAfter(..) if self.made_old => {
                         let no = No { code: NoCode::Invalid, words: "Update Nova there.".into() };
                         line.down.push_back(Down::Got { id, got: Err(no) });
@@ -1156,6 +1176,12 @@ impl Engine {
                 }
                 _ => no(NoCode::Missing),
             },
+            Act::TakeBackMoment { moment, line, again } => {
+                let one = self.moments.iter_mut().flatten().find(|it| it.id == moment);
+                let lines = one.into_iter().flat_map(|it| &mut it.did);
+                lines.filter(|it| line.is_none_or(|n| n == it.n)).for_each(|it| it.back = !again);
+                Outcome::Ok
+            }
             Act::Plan(it) => {
                 let mut plan = match row(&self.file, PlanId::of(it.thing()).0) {
                     Some(Fact::Plan(plan)) => plan,
