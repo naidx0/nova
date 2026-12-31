@@ -697,8 +697,12 @@ pub(crate) fn plan_name(agent: &str, plan: &str) -> String {
     [pays(agent), &words::paid_plan(plan)].join(" ").trim().to_owned()
 }
 
-/// The same plan, seen from two computers: it begins anew at the same moments.
+/// The same plan, seen from two computers: that of one account. Where one of them does not say whose it is, it is the same
+/// when it begins anew at the same moments.
 fn same_plan(a: &Used, b: &Used) -> bool {
+    if let Some((of, its)) = a.of.zip(b.of) {
+        return a.agent == b.agent && of == its;
+    }
     let of = |all: &Used, like: &Span| {
         all.spans.iter().find(|it| (it.minutes, &it.model) == (like.minutes, &like.model)).and_then(|it| it.until)
     };

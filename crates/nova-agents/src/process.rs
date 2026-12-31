@@ -114,6 +114,12 @@ pub fn place_of(word: Option<&str>, usual: &str) -> Option<PathBuf> {
     word.and_then(env::var_os).map(PathBuf::from).or_else(|| Some(env::home_dir()?.join(usual)))
 }
 
+/// Where whoever manages this computer sets a program for everybody there. A test has a folder of its own for it.
+pub fn managed_in(usual: &str) -> PathBuf {
+    let lives = LIVES.read().unwrap_or_else(PoisonError::into_inner);
+    lives.as_ref().map_or_else(|| usual.into(), |it| it.join("managed"))
+}
+
 /// Where a test has the first sign-in of each agent, in place of the person's own folder.
 static LIVES: RwLock<Option<PathBuf>> = RwLock::new(None);
 

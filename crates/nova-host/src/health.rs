@@ -14,7 +14,7 @@ use nova_agents::{Agent, process};
 use nova_link::Way;
 use nova_model::{
     ActId, AgentMay, Down, JustHere, Kind, Ms, NoCode, Rights, ServerId, ThingId, agent_may,
-    health::{Device, Health, Is, Pace, Part, Span, Theirs, Used, Whose},
+    health::{Device, Health, Is, Pace, Part, Span, Theirs, Used, Who, Whose},
     of_account,
     servers::{DoServer, Works},
 };
@@ -506,6 +506,8 @@ pub fn disk(folder: &Path) -> io::Result<[u64; 2]> {
 
 /// What an agent said is used of its plan.
 const USED: &str = "used";
+/// Of whom that is, as numbers: who was signed in there when that was looked at last.
+const PLAN_OF: &str = "plan-of";
 
 const PACE: &str = "pace";
 /// So much time of a model says how fast it is. What came before that weighs half.
@@ -547,20 +549,37 @@ impl Host {
         next_ask(&mut self.core().plans_asked, key, Instant::now(), later)
     }
 
-    pub(crate) async fn ask_plan(self: Arc<Self>, key: String) {
+    async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
-        let programs = self.core().programs;
-        if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
-            for it in &mut said.others {
+        // Whoever is signed in can change in the program itself, and nobody tells Nova. What was said meanwhile is of nobody, and
+        // is asked once more.
+        for _ in 0..2 {
+            let (programs, known) = {
+                let mut core = self.core();
+                (core.programs, core.plan_of(&key))
+            };
+            let before = if known.is_some() { known } else { self.who_is_in(&*agent).await };
+            let mut said = self.asking(&*agent, agent.plan()).await;
+            for it in said.iter_mut().flat_map(|it| &mut it.others) {
                 it.whose = self.whose(it).await;
             }
+            let who = self.who_is_in(&*agent).await;
             let mut core = self.core();
             // It can be about the account before. Whoever asks next need not wait.
             if core.programs != programs {
                 core.plans_asked.remove(&key);
                 return;
             }
-            core.plan(Used { agent: key, at: now(), ..said });
+            if let Some(who) = who {
+                core.plan_is_of(&key, who);
+                if !before.is_some_and(|it| it.is(who)) {
+                    continue;
+                }
+            }
+            if let Some(said) = said {
+                core.plan(Used { agent: key, at: now(), ..said });
+            }
+            return;
         }
     }
 
@@ -581,15 +600,35 @@ impl Host {
 
     /// A turn of this one ended, so it has used some of its plan. One that tells it in its talk is not asked.
     pub(crate) fn plan_after(self: &Arc<Self>, key: &str) {
-        if self.agent_of(key).is_some_and(|it| it.plan_after())
-            && let Some(wait) = self.next_ask(key, true)
-        {
-            let (host, key) = (self.clone(), key.to_owned());
-            self.spawn(async move {
-                tokio::time::sleep(wait).await;
-                host.ask_plan(key).await;
-            });
+        if self.agent_of(key).is_some_and(|it| it.plan_after()) {
+            self.plan_soon(key);
         }
+    }
+
+    /// This one is signed in there now, so what is used of the plan of somebody else is not said any more, and it is asked.
+    pub(crate) fn is_in(self: &Arc<Self>, key: &str, who: Option<Who>) {
+        if who.is_some_and(|who| self.core().plan_is_of(key, who)) {
+            self.plan_soon(key);
+        }
+    }
+
+    /// Asks as soon as it may be asked again.
+    pub(crate) fn plan_soon(self: &Arc<Self>, key: &str) {
+        let Some(wait) = self.next_ask(key, true) else { return };
+        let (host, key) = (self.clone(), key.to_owned());
+        self.spawn(async move {
+            tokio::time::sleep(wait).await;
+            host.ask_plan(key).await;
+        });
+    }
+}
+
+/// What an engine begins with can be of somebody who is not in any more. Nobody has to press for that.
+pub(crate) async fn whose_plans(host: Arc<Host>) {
+    let all: Vec<_> = host.core().plans.iter().map(|it| it.agent.clone()).collect();
+    for key in all {
+        let Some(agent) = host.agent_of(&key) else { continue };
+        host.is_in(&key, host.who_is_in(&*agent).await);
     }
 }
 
@@ -642,7 +681,8 @@ impl Core {
     }
 
     fn plan(&mut self, it: Used) {
-        let it = stands(self.plans.iter().find(|old| old.agent == it.agent), it);
+        let of = self.plan_of(&it.agent).and_then(|it| it.mark);
+        let it = Used { of, ..stands(self.plans.iter().find(|old| old.agent == it.agent), it) };
         let same = |old: &Used| old.agent == it.agent;
         // A program says the same many times in a turn. That it still is so counts as well: it says how old the numbers are.
         if self.plans.iter().any(|old| same(old) && !news(old, &it)) {
@@ -657,10 +697,30 @@ impl Core {
         self.send(&down, |w| w.watches && w.guest.is_none());
     }
 
-    /// Whose plan it was is not here any more.
+    /// Of whom that is what is known of this plan. Nothing: nobody could tell.
+    pub fn plan_of(&mut self, agent: &str) -> Option<Who> {
+        self.store.write(Keep::Soon, |w| w.kept(PLAN_OF, key("plan", agent))).ok()?.0
+    }
+
+    /// This one is signed in there now. What is known of the plan of anybody else, or of nobody knows whom, is forgotten, and
+    /// the answer is yes: it has to be asked.
+    pub fn plan_is_of(&mut self, agent: &str, who: Who) -> bool {
+        let was = self.plan_of(agent);
+        if was != Some(who) {
+            _ = self.store.write(Keep::Soon, |w| w.keep(PLAN_OF, key("plan", agent), Some(&who)));
+        }
+        let other = !was.is_some_and(|it| it.is(who));
+        if other {
+            self.forget_plan(agent);
+        }
+        other
+    }
+
+    /// Whose plan it was is not here any more. Whoever asks next need not wait.
     pub fn forget_plan(&mut self, agent: &str) {
         _ = self.store.write(Keep::Soon, |w| w.keep::<Used>(USED, key("plan", agent), None));
         self.plans.retain(|it| it.agent != agent);
+        self.plans_asked.remove(agent);
         self.plans_move.notify_one();
         self.send(&Down::Plans(self.plans.clone()), |w| w.watches && w.guest.is_none());
     }

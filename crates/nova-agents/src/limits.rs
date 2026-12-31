@@ -45,9 +45,11 @@ impl Key {
 
 /// The names themselves end here.
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
-    let number =
-        |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty()).map(|it| key.number(&it));
-    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan), mark: None })
+    let name = |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty());
+    let number = |it: &Value| name(it).map(|it| key.number(&it));
+    let mark = Sha256::digest(format!("{}\n{}", name(mail)?, name(org).unwrap_or_default()));
+    let mark = Some(u16::from_be_bytes([mark[0], mark[1]]));
+    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan), mark })
 }
 
 pub async fn asks(program: &Path, args: &[&str], reads: Reads) -> Option<Used> {
@@ -279,6 +281,9 @@ mod tests {
             assert_ne!(another.mark, here.mark, "one address can have several");
         }
         assert_ne!(is(one, "somebody@example.com", json!("a")).mark, here.mark);
+        // What the person allowed for one goes on for it, also where that was kept before there was a mark.
+        let alone = is(one, "someone@example.com", Value::Null);
+        assert!(Who { mark: None, ..alone } == alone && alone.is(Who { mark: None, ..alone }) && !alone.is(there));
     }
 
     #[test]

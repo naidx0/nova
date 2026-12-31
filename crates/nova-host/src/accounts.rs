@@ -6,7 +6,7 @@
 
 use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
-use nova_model::health::Who;
+use nova_model::health::{Span, Who};
 use nova_model::{
     ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
     Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::{sync::oneshot, task::JoinSet, time::Instant};
+use tokio::{sync::oneshot, task::JoinSet};
 use uuid::Uuid;
 
 const ACCOUNTS: &str = "accounts";
@@ -25,8 +25,6 @@ const ACCOUNTS: &str = "accounts";
 const KEY: &str = "accounts-key";
 /// With whom a talk was, as such numbers.
 const HEARD: &str = "talk-heard";
-/// The same: who was signed in there last, so whose plan it is that something is used of.
-const PLAN_OF: &str = "plan-of";
 
 /// A program had this talk with this sign-in. What it was called to go on with can be gone, and this still stands.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -350,9 +348,7 @@ impl Host {
         self.spawn(async move {
             let Some(before) = before.await.ok().flatten() else { return };
             let who = host.who_is_in(&*agent).await.filter(|it| *it == before);
-            if let Some(who) = who {
-                host.plan_is_of(&key, who);
-            }
+            host.is_in(&key, who);
             let who = who.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
             _ = host.write(Keep::Soon, |w| {
                 // Another program may have it by now.
@@ -364,23 +360,16 @@ impl Host {
         });
     }
 
-    /// Whoever is signed in can change in the program itself, and nobody tells Nova. What was used of the plan of the one before
-    /// is not said of this one, who is asked anew.
-    pub(crate) fn plan_is_of(self: &Arc<Self>, key: &str, who: Who) {
-        let was = self.write(Keep::Soon, |w| {
-            let was: Option<Who> = w.kept(PLAN_OF, id(key))?;
-            if was != Some(who) {
-                w.keep(PLAN_OF, id(key), Some(&who))?;
-            }
-            Ok(was)
-        });
-        if was.ok().flatten().and_then(|was| was.same(who)) == Some(false) {
-            let mut core = self.core();
-            core.forget_plan(key);
-            core.plans_asked.insert(key.into(), Instant::now());
+    /// This talk says what is used of the plan. One that began with another account than the one that is in now can mean either
+    /// of them, so that is asked.
+    pub(crate) fn says_used(self: &Arc<Self>, thing: ThingId, key: &str, spans: Vec<Span>, plan: String) {
+        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten().and_then(|it| it.who);
+        let mut core = self.core();
+        if its.zip(core.plan_of(key)).is_some_and(|(its, now)| its.same(now) == Some(false)) {
             drop(core);
-            self.spawn(self.clone().ask_plan(key.into()));
+            return self.plan_soon(key);
         }
+        core.used(key, spans, plan);
     }
 
     pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {
@@ -488,7 +477,6 @@ impl Host {
         }
         if let DoAccount::SignsOut { agent } = it {
             core.forget_plan(agent);
-            core.plans_asked.remove(agent);
             self.swarm.another_account(agent);
             let all: Vec<_> = core.workers.keys().copied().collect();
             for id in all {

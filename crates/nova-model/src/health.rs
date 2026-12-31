@@ -184,7 +184,7 @@ impl Whose {
 
 /// Who is signed in, as numbers that mean something only beside the key they were made with. They are in no log and go to
 /// no window and no other computer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub mail: u64,
     /// One address can be in several of them, each with a plan of its own.
@@ -198,6 +198,13 @@ pub struct Who {
     pub mark: Option<u16>,
 }
 
+/// The mark says nothing that the others do not, and what was kept before there was one has none.
+impl PartialEq for Who {
+    fn eq(&self, it: &Self) -> bool {
+        (self.mail, self.org, self.plan) == (it.mail, it.org, it.plan)
+    }
+}
+
 impl Who {
     /// Nothing when what both say does not prove it.
     pub fn same(self, it: Self) -> Option<bool> {
@@ -207,6 +214,11 @@ impl Who {
             (None, Some((a, b))) if a == b => Some(true),
             _ => None,
         }
+    }
+
+    /// Whether all that both say is the same. Where neither says more than an address, that is all there is to go by.
+    pub fn is(self, it: Self) -> bool {
+        self == it || self.same(it) == Some(true)
     }
 }
 

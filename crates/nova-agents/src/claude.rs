@@ -4,7 +4,7 @@ use crate::{
     Agent, Event, Help, Later, Session, Start,
     limits::{Key, thousandths, who},
     logs::{self, Are, Logs},
-    process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
+    process::{Home, LOOK, Process, Program, find, home_of, managed_in, place_of, signing},
     reads::{self, Read},
     straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
@@ -193,9 +193,13 @@ impl Agent for Claude {
         Box::pin(async {
             let program = self.asked()?;
             let all = [json!({"subtype": "initialize"}), usage()];
-            let all = timeout(LOOK, asks(&program, &env::temp_dir(), not_quiet(), &all)).await.ok()??;
-            let (about, it) = (all.first()?, all.last()?);
-            let (spans, plan) = plan(it, called(about)).unwrap_or_default();
+            let mut all = timeout(LOOK, asks(&program, &env::temp_dir(), not_quiet(), &all)).await.ok()??;
+            let (mut it, about) = (all.pop()?, all.pop()?);
+            // It asked nobody all the same, and these are the numbers it heard once.
+            if tokio::task::spawn_blocking(|| says_quiet(&managed())).await.unwrap_or_default() {
+                it["rate_limits"].take();
+            }
+            let (spans, plan) = plan(&it, called(&about)).unwrap_or_default();
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
             if spans.is_empty() && amounts.is_empty() {
                 // It has a plan, and its maker did not answer.
@@ -470,18 +474,46 @@ fn not_quiet() -> Value {
     others.chain([(QUIET.to_owned(), "".into())]).collect()
 }
 
-/// Any word behind it is a yes, "0" too.
 fn is_quiet(settings: &[Value]) -> bool {
-    env::var_os(QUIET).is_some_and(|it| !it.is_empty())
-        || settings.iter().any(|it| !it[QUIET].is_null() && it[QUIET] != "")
+    env::var_os(QUIET).is_some_and(|it| !it.is_empty()) || settings.iter().any(says_quiet)
 }
 
-/// The environment that its settings give it, the person's own and both of the project. Only the names above are asked for.
+/// Any word behind it is a yes, "0" too.
+fn says_quiet(env: &Value) -> bool {
+    !env[QUIET].is_null() && env[QUIET] != ""
+}
+
+/// The environment that its settings give it: what is `managed`, the person's own and both of the project. Only the names above
+/// are asked for.
 fn settings(home: Option<PathBuf>, folder: &Path) -> Vec<Value> {
     let project = ["settings.json", "settings.local.json"].map(|it| folder.join(".claude").join(it));
     let all = home.map(|it| it.join("settings.json")).into_iter().chain(project);
-    let read = |it: PathBuf| serde_json::from_slice::<Value>(&std::fs::read(it).ok()?).ok();
-    all.filter_map(read).map(|mut it| it["env"].take()).collect()
+    [managed()].into_iter().chain(all.filter_map(env_of)).collect()
+}
+
+/// What whoever manages this computer sets there for everybody. It goes before all else, also before what Nova hands the
+/// program. https://code.claude.com/docs/en/managed-settings
+fn managed() -> Value {
+    let folder = managed_in(if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else if cfg!(windows) {
+        r"C:\Program Files\ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    });
+    let more = std::fs::read_dir(folder.join("managed-settings.d")).into_iter().flatten().flatten();
+    let mut more: Vec<_> =
+        more.map(|it| it.path()).filter(|it| it.extension().is_some_and(|it| it == "json")).collect();
+    // The later one counts.
+    more.sort();
+    let all = [folder.join("managed-settings.json")].into_iter().chain(more).filter_map(env_of);
+    all.filter_map(|it| it.as_object().cloned()).flatten().collect()
+}
+
+/// The environment that a file of settings gives it.
+fn env_of(file: PathBuf) -> Option<Value> {
+    let mut all: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    Some(all.get_mut("env")?.take())
 }
 
 /// How it says that the clock ended a command, behind the name of that.

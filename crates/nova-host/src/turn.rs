@@ -1588,7 +1588,7 @@ impl Worker {
                 false
             }
             Some(Event::Used(spans, plan)) => {
-                self.host.core().used(&live.agent, spans, plan);
+                self.host.says_used(self.thing, &live.agent, spans, plan);
                 false
             }
             Some(Event::Gone(_)) | None => true,
@@ -2074,7 +2074,7 @@ impl Worker {
                     }
                     Some(Event::Serves(serves)) => drop(self.serves(serves)),
                     Some(Event::Who { signed_in, models }) => host.hears_who(self.thing, &live.agent, signed_in, models),
-                    Some(Event::Used(spans, plan)) => host.core().used(&live.agent, spans, plan),
+                    Some(Event::Used(spans, plan)) => host.says_used(self.thing, &live.agent, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
                     Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
@@ -3454,7 +3454,7 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
-            Event::Used(spans, plan) => host.core().used(&t.agent, spans, plan),
+            Event::Used(spans, plan) => host.says_used(thing, &t.agent, spans, plan),
             Event::Who { signed_in, models } => host.hears_who(thing, &t.agent, signed_in, models),
             Event::Fill(fill) => host.write(Keep::Soon, |w| fills(w, thing, fill))?,
             Event::Forbidden(is) => {
