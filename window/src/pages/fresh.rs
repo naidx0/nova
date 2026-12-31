@@ -48,8 +48,13 @@ pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
         }
         // The very page comes back, with its place among the sessions.
         Is::Closed(page) if alone => nova.act(|d| d.go(View::Thing(page))),
+        // Into the half of a split it comes itself.
+        Is::Open(page) if !alone => {
+            nova.act(|d| d.typed(thing, ""));
+            nova.act(|d| d.finds_into(thing, page));
+        }
         Is::Open(page) => {
-            let empty = nova.desk.tab().map(|t| t.id).filter(|_| alone);
+            let empty = nova.desk.tab().map(|t| t.id);
             nova.act(|d| {
                 d.typed(thing, "");
                 d.go(View::Thing(page));
@@ -117,17 +122,33 @@ pub fn offer(
     key: &str,
 ) -> NodeId {
     let to = hit.clone();
-    row(doc, at, nova, hit, chosen, key, opens(move |n| takes(n, thing, to.clone())))
+    let comes = |page| nova.desk.offered(thing).iter().any(|it| it.main == View::Thing(page));
+    let there = if matches!(hit.is, Is::Open(page) if comes(page)) { "Bring that tab here" } else { "Go to that tab" };
+    line(doc, at, nova, hit, there, chosen, key, opens(move |n| takes(n, thing, to.clone())))
 }
 
 /// The same line for whatever a press on it does.
 pub fn row(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, chosen: bool, key: &str, does: Press) -> NodeId {
+    line(doc, at, nova, hit, "Go to that tab", chosen, key, does)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn line(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    hit: &Hit,
+    there: &str,
+    chosen: bool,
+    key: &str,
+    does: Press,
+) -> NodeId {
     let address = bare(&hit.address);
     let with = nova.desk.searches().0;
     let (first, second) = match hit.is {
         Is::Look => (format!("Search {with}"), &*hit.name),
         Is::Typed => (format!("Open {address}"), ""),
-        Is::Open(_) => (hit.name.clone(), "Go to that tab"),
+        Is::Open(_) => (hit.name.clone(), there),
         _ => (hit.name.clone(), address),
     };
     // What says the same twice says it once.
