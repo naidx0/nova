@@ -107,10 +107,11 @@ pub use behind::{key_of, large, lines, rests, shows};
 pub use brings::{Came, brings, came, ends, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
-pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
+pub use fresh::{End, HINT, all, fits, icon, leads, look, mark, needs_me, offer, site, takes};
 pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
+pub use icon::known_icon;
 #[cfg(test)]
 pub use keys::{from_page, ours};
 pub use keys::{key, on_key_up, paged};

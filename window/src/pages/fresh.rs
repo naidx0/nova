@@ -275,14 +275,16 @@ fn picture(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit) -> NodeId {
     node
 }
 
-/// What stands before the name of an open page: the site's own picture, or the globe until it said one, and in their place
-/// that something in it needs the person.
-pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
-    let open = thing.and_then(|it| super::page(nova, it));
-    // What a page asks in a tab that nobody looks at would never be seen.
-    let calls = calls || thing.is_some_and(|it| super::wishes::asks(nova, it));
+/// Whether something in this page needs the person: what a site asks, and what its agent cannot do itself. In a tab that
+/// nobody looks at neither would ever be seen.
+pub fn needs_me(nova: &Nova, thing: ThingId) -> bool {
+    super::wishes::asks(nova, thing) || super::page(nova, thing).is_some_and(super::hand::wants_me)
+}
+
+/// The site's own picture of an open page, when it said one.
+pub fn icon(nova: &Nova, thing: Option<ThingId>) -> Option<&super::Pixels> {
     // One that sleeps since the last time was not loaded yet, but its site is known.
-    let icon = match open {
+    match thing.and_then(|it| super::page(nova, it)) {
         Some(page) if !page.address.is_empty() => {
             page.icon.as_ref().or_else(|| seen(nova).known.icon(&page.address).filter(|_| page.loading))
         }
@@ -290,12 +292,23 @@ pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>,
             .and_then(|it| super::address_of(nova, it))
             .filter(|(_, whose)| *whose == Profile::Mine)
             .and_then(|(it, _)| seen(nova).known.icon(it)),
-    };
-    let Some(icon) = icon.filter(|_| !calls) else {
+    }
+}
+
+/// What stands before the name of an open page: the site's own picture, or the globe until it said one, and in their place
+/// that something in it needs the person.
+pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
+    let calls = calls || thing.is_some_and(|it| needs_me(nova, it));
+    let Some(icon) = icon(nova, thing).filter(|_| !calls) else {
         // Where a service asks for the Allow there is a page and no thing.
         let kind = thing.map_or(Icon::Globe, |it| crate::marks::of(nova, Some(it)));
         return crate::marks::what(doc, at, kind, calls);
     };
+    site(doc, at, icon)
+}
+
+/// The picture of a site where its name is.
+pub fn site(doc: &mut Document, at: NodeId, icon: &super::Pixels) -> NodeId {
     let mut place = NodeId::default();
     let node = ui!(retain doc, at =>
         <span class="mark"><i ref={&mut place} class="site-mark"></i></span>

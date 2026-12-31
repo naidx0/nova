@@ -742,7 +742,7 @@ impl Top {
                     <button id="more-tabs" class="more-tabs" aria-haspopup="menu" title={format!("{} more tabs", hidden.len())}
                         aria-label={format!("{} more tabs", hidden.len())} on:click={press({ let ids: Vec<_> = hidden.iter().map(|it| it.id).collect(); move |n| more(n, &ids) })}>
                         <span class="digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &hidden.len().to_string())}</span><i:{Icon::ChevronDown12} class="small"/>
-                        if hidden.iter().any(|it| it.needs_you) { <i class="needs calls"><i:asks/></i> }
+                        if hidden.iter().any(|it| calls(nova, it)) { <i class="needs calls"><i:asks/></i> }
                     </button>
                 }
                 if pages::listens(nova, None) { <div class="anyone">{|doc: &mut Document, at| pages::live(doc, at, nova, None)}</div> }
@@ -839,7 +839,11 @@ fn more(nova: &mut Nova, hidden: &[TabId]) {
                 it = it.sub(MenuChild::new(move |doc, at| _ = clock::brief(doc, at, then)));
             }
         }
-        if marks::looks(state).1.is_some() {
+        if calls(nova, tab) {
+            it.lead = Some(MenuChild::new(move |doc, at| _ = marks::what(doc, at, is, true)));
+        } else if let Some(icon) = pages::icon(nova, tab.main.thing()).cloned() {
+            it.lead = Some(MenuChild::new(move |doc, at| _ = pages::site(doc, at, &icon)));
+        } else if marks::looks(state).1.is_some() {
             it.lead = Some(MenuChild::new(move |doc, at| _ = marks::small(doc, at, state, is)));
         }
         it
@@ -892,6 +896,11 @@ fn helps(nova: &Nova, view: View) -> Option<(usize, bool)> {
     let it = nova.desk.thing(view.thing()?).filter(|it| it.from.is_some() && it.from != nova.desk.nova())?;
     let works = matches!(it.fares(crate::nova::now()), nova_model::Fares::Works);
     nova.desk.places_of_helpers().get(&it.id).map(|place| (*place, works))
+}
+
+/// Whether something in it needs the person, also what only its page knows.
+fn calls(nova: &Nova, tab: &Open) -> bool {
+    tab.needs_you || tab.main.thing().is_some_and(|it| pages::needs_me(nova, it))
 }
 
 /// How what is in it stands, as its row in the list says it. A page has no row: its site is its picture. And whoever looks at
