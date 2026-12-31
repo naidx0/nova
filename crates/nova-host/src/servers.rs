@@ -18,7 +18,7 @@ use crate::{
     Host,
     acts::Then,
     decisions::{self, Which, clean, offers_mail},
-    door, foreign, health, loops, rooms, tools,
+    door, foreign, health, loops, rooms, tools, turn, uses,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::{
@@ -277,6 +277,7 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
                 sign_in::forget(w, id)?
             }
             crate::decisions::mailbox_goes(w, id)?;
+            uses::server_goes(w, id)?;
             w.delete_server(id)?;
             return Ok(None);
         }
@@ -333,7 +334,7 @@ impl Host {
             AskServer::Install { folder, id, selected } => self.install(folder, id, selected).await,
             AskServer::RemovePlugin { id } => self.remove_plugin(id).await,
             AskServer::Plugins => self.plugins(),
-            AskServer::Uses => Err(failed("Not yet.")),
+            AskServer::Uses => self.write(Keep::Soon, |w| uses::servers(w)).map(Got::ServerUses).map_err(crate::failed),
             AskServer::Preview { folder } => self.preview(folder).await.map(|p| Got::Plugins(vec![p])),
             AskServer::List { proof } => self.direct_tools(&proof).await.map(Got::DirectTools).map_err(crate::failed),
             AskServer::SignIn { server } => self.sign_in(server).await.map(Got::Visit),

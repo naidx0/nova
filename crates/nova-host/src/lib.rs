@@ -61,6 +61,7 @@ mod tidy;
 mod tools;
 mod turn;
 mod updates;
+mod uses;
 mod visits;
 mod waiting;
 mod whereabouts;
@@ -631,6 +632,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     });
     host.clean_plugins();
     host.settle_skills();
+    host.write(Keep::Soon, uses::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
@@ -1664,7 +1666,10 @@ impl Host {
             Get::Server(it) => {
                 // Browser returns and relay credentials belong to this computer alone.
                 let local = self.core().windows.get(&window).is_some_and(|w| w.device.is_none() && w.guest.is_none());
-                if local || matches!(it, nova_model::servers::AskServer::Add { .. }) {
+                // It names no address and no sign-in, so the owner may ask that from any of their computers.
+                let uses = matches!(it, nova_model::servers::AskServer::Uses)
+                    && self.core().windows.get(&window).is_some_and(|w| w.guest.is_none());
+                if local || uses || matches!(it, nova_model::servers::AskServer::Add { .. }) {
                     self.spawn(async move { give(host.asked_of_servers(it).await) });
                 } else {
                     give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));

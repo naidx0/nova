@@ -1512,7 +1512,8 @@ fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
         if matches!(name, "Agent" | "Task") { words::kind(text(&input["subagent_type"])) } else { String::new() };
     let call = begun(what(name, input, desk));
     let why = if call.tool == Tool::Run { words::one_line(text(&input["description"]), 120) } else { String::new() };
-    Call { kind, why, ..call }
+    let skill = if name == "Skill" { text(&input["skill"]).into() } else { String::new() };
+    Call { kind, why, skill, ..call }
 }
 
 /// The tool, and what it was used on.

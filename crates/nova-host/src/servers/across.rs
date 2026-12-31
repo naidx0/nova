@@ -341,7 +341,8 @@ impl Host {
             if !active() || !service.enabled(w)? || !may_now(w, it.id, &old)? {
                 return tools::refuse(NoCode::Forbidden, search::OFF);
             }
-            remember(w, id)
+            remember(w, id)?;
+            uses::server(w, it.id, None)
         })
         .map_err(crate::failed)?;
         let call = async {

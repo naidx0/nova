@@ -11,13 +11,13 @@ use crate::{
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
-    place, rooms, routines, skills, sources, tools, waiting, whereabouts, windows, words,
+    place, rooms, routines, skills, sources, tools, uses, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
     Answer, Ask, AskId, AskKind, AskState, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER, Item,
     ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent, Soon,
-    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account, says_nothing,
+    Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, WorkspaceId, given_name, of_account, says_nothing,
     times::BEAT,
     tools::{NAMED, is_for},
 };
@@ -176,6 +176,9 @@ struct Live {
     table: Option<u64>,
     skill_revision: Option<uuid::Uuid>,
     skills: Arc<[SkillFile]>,
+    /// The project that those belong to, and which of them were used in this turn.
+    project: WorkspaceId,
+    taken: uses::Taken,
     rights: Rights,
     /// As it was when it began, see `TAKEN_BACK`.
     taken_back: u64,
@@ -196,6 +199,12 @@ struct Live {
 }
 
 impl Live {
+    /// The skills that it takes with this are counted.
+    fn takes(&mut self, host: &Arc<Host>, event: &Event) {
+        let by = uses::Works { project: self.project, agent: &self.agent, folder: &self.folder, skills: &self.skills };
+        self.taken.hears(host, &by, event);
+    }
+
     fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
         if serves {
             host.write(Keep::Disk, |w| self.inside.servers(w))?;
@@ -787,6 +796,12 @@ fn not_sent(w: &mut Write, mut item: Item, pick: &Pick, why: &Why) -> Result<()>
 /// Who spoke last in a thread. Kept there.
 const SPOKE: &str = "spoke";
 
+/// Who works in a thread now, as far as it has said or done something.
+pub fn speaks_now(w: &Write, thing: ThingId) -> Result<Option<Pick>> {
+    let chosen = || Ok(w.thing(thing)?.and_then(|it| if let Kind::Thread { pick } = it.kind { pick } else { None }));
+    w.kept::<Pick>(SPOKE, thing.0)?.map_or_else(chosen, |it| Ok(Some(it)))
+}
+
 /// Who spoke here before, when it is this one's own fault that nothing came of it. With another account it is the same one:
 /// only the person goes back to that.
 fn back_to(w: &Write, thing: ThingId, pick: &Pick, why: &Why) -> Result<Option<Pick>> {
@@ -1256,6 +1271,9 @@ impl Worker {
             event => event,
         };
         let live = &mut self.aside[at];
+        if let Some(event) = &event {
+            live.takes(&self.host, event);
+        }
         let over = match event {
             Some(Event::Helper { part, event }) => {
                 let _ = self.host.write(Keep::Soon, |w| live.inside.hear(w, &part, *event));
@@ -1885,11 +1903,12 @@ impl Worker {
         if agent.program().is_some_and(nova_agents::process::is_out) {
             return no(format!("Nova does not use {name} here. Add it in Connections, or choose another agent."));
         }
-        let Ok((table, (skill_revision, off), chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
+        let Ok((table, (skill_revision, off), project, chosen, alone, taken_back)) = host.write(Keep::Soon, |w| {
             let (table, skills) = (rooms::table(w, self.thing)?, skills::settings(w, self.thing)?);
             health::shows_here(w, self.thing)?;
             let rights = health::rights_with(w, self.thing, Some(&pick.agent))?;
-            Ok((table, skills, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
+            let project = w.thing(self.thing)?.map(|it| it.workspace).unwrap_or_default();
+            Ok((table, skills, project, rights, routines::alone(w, self.thing)?, taken_back(w, self.thing)?))
         }) else {
             return no("Nova could not read its file.".into());
         };
@@ -2164,6 +2183,8 @@ impl Worker {
                         table,
                         skill_revision,
                         skills,
+                        project,
+                        taken: uses::Taken::default(),
                         rights,
                         taken_back,
                         signed_out,
@@ -2299,11 +2320,16 @@ impl Worker {
     }
 
     /// What stands before a message because of the skills in it, and its files.
-    fn goes_along(&self, said: &Said) -> (String, Vec<PathBuf>) {
+    fn goes_along(&mut self, said: &Said) -> (String, Vec<PathBuf>) {
         // A guest or another program calls none, and neither does what somebody else is quoted with.
         let own: Vec<_> = said.text.lines().filter(|it| !it.trim_start().starts_with('>')).collect();
         let own = if matches!(said.by, Who::Person(_) | Who::Caller(_)) { String::new() } else { own.join("\n") };
-        let skills = self.live.as_ref().map(|it| skills::asked_for(&it.skills, &own)).unwrap_or_default();
+        let skills = self.live.as_mut().map_or_else(String::new, |it| {
+            let named = skills::named_in(&it.skills, &own);
+            let by = uses::Works { project: it.project, agent: &it.agent, folder: &it.folder, skills: &it.skills };
+            it.taken.takes(&self.host, &by, named.iter().copied());
+            skills::asked_for(&named)
+        });
         (skills, said.files.iter().filter(|it| !it.starts_with(NAMED)).map(Into::into).collect())
     }
 
@@ -2385,6 +2411,7 @@ impl Worker {
         let mut missed = None;
         if let Some(live) = &mut self.live {
             live.accepted = None;
+            live.taken.anew();
             if let Some((.., pick)) = &message {
                 live.pick.clone_from(pick);
                 missed = std::mem::take(&mut live.missed).then_some(live.table.unwrap_or(0));
@@ -3271,6 +3298,7 @@ impl Worker {
     /// else comes back.
     fn behind(&mut self, event: Event) -> Result<Option<Event>> {
         let Some(live) = &mut self.live else { return Ok(Some(event)) };
+        live.takes(&self.host, &event);
         match event {
             Event::Helper { part, mut event } => {
                 if let Event::Call { call, .. } = &mut *event {

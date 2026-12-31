@@ -1,4 +1,5 @@
 //! Read the headings in the two skill folders, without executing anything from them.
+mod facts;
 pub(crate) mod gone;
 mod link;
 use crate::{Host, tools};
@@ -111,9 +112,8 @@ pub fn prepare(w: &mut Write, thing: ThingId, agent: &str, skills: &[SkillFile])
     Ok(())
 }
 
-/// Before a message that names skills behind `/`: which those are and where. So no program has to know the word, and none
-/// refuses a message for it.
-pub fn asked_for(skills: &[SkillFile], text: &str) -> String {
+/// Those that a message names behind `/`.
+pub fn named_in<'a>(skills: &'a [SkillFile], text: &str) -> Vec<&'a SkillFile> {
     let found = text.split_whitespace().filter_map(|word| {
         skills.iter().rfind(|it| {
             let plugin = matches!(&it.skill.id, SkillId::Home(id) if id.starts_with("plugins/"));
@@ -122,7 +122,13 @@ pub fn asked_for(skills: &[SkillFile], text: &str) -> String {
                     || plugin && word.strip_prefix('@') == Some(&it.skill.name))
         })
     });
-    let found: Vec<_> = found.map(|it| format!("{} ({})", it.skill.name, it.file.display())).collect();
+    found.collect()
+}
+
+/// Before a message that names skills: which those are and where. So no program has to know the word, and none refuses a
+/// message for it.
+pub fn asked_for(found: &[&SkillFile]) -> String {
+    let found: Vec<_> = found.iter().map(|it| format!("{} ({})", it.skill.name, it.file.display())).collect();
     if found.is_empty() {
         String::new()
     } else {

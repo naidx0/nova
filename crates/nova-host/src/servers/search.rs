@@ -352,6 +352,8 @@ impl Host {
                     return tools::refuse(NoCode::Forbidden, OFF);
                 }
                 foreign::comes(w, thing, service)?;
+                let by = turn::speaks_now(w, thing)?;
+                uses::server(w, server, by)?;
                 tools::did_as(w, &me, ItemId(id), What::Asked, None, &format!("{service} for {}", tools::plain(name)))
             })?;
             match client.call(name, &given).await {
