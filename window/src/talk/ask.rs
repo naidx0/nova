@@ -136,8 +136,8 @@ fn gives<'a>(nova: &Nova, q: &'a Question) -> Vec<(Cow<'a, str>, &'a str, Answer
     }
     let picked = |i| Answer::Picked(vec![i]);
     let mut all: Vec<_> = (0..).zip(q.choices).map(|(i, it)| (Cow::from(&*it.label), &*it.note, picked(i))).collect();
-    if let Some(says) = windows::whole(nova, q) {
-        all.insert(1.min(all.len()), (says.into(), "", picked(windows::WHOLE)));
+    if let Some((says, is)) = windows::whole(nova, q) {
+        all.insert(1.min(all.len()), (says.into(), "", is));
     }
     all
 }

@@ -27,7 +27,7 @@ use crate::start::FACES;
 use crate::talk::sees;
 use picture::{Picture, Stage};
 
-pub use choose::{NAME, WHOLE, answers, choose, meant, offers, whole};
+pub use choose::{NAME, answers, choose, meant, offers, whole};
 pub use tab::{carry, forget, knows};
 pub use view::{Pane, SHEET, chips, lines};
 
@@ -40,6 +40,8 @@ pub struct Lending {
     /// The window that a yes to a question lends. None when it is not clear.
     fits: HashMap<AskId, Option<Open>>,
     fits_at: f64,
+    /// When a question that stood there began to mean another window.
+    turned: HashMap<AskId, f64>,
     /// What agents wait for, and in which window.
     asked: HashMap<Uuid, (LentId, u64)>,
     /// What each engine knows of.
