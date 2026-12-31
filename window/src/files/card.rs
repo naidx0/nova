@@ -409,7 +409,7 @@ pub fn sized(path: &Path, data: &Path, room: [f32; 2]) -> Option<Got> {
         // Nothing is written in it yet: its sign stays.
         Got::Words(it) if it.trim().is_empty() => None,
         Got::Lines(it) if it.all.trim().is_empty() => None,
-        Got::Table(it) if it.rows.is_empty() => None,
+        Got::Table(it) if it.len() == 0 => None,
         got => Some(got),
     }
 }
@@ -438,7 +438,7 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
         Some(Got::Table(table)) => {
             ui!(retain doc, at =>
                 <span class="made-page">
-                    for i in 0..table.rows.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
+                    for i in 0..table.len().min(9), key = i { <span>{|doc: &mut Document, at| cells(doc, at, table, i)}</span> }
                 </span>
             );
         }

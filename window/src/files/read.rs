@@ -255,9 +255,12 @@ impl Lines for Text {
     }
 }
 
-/// The first row is its head.
+/// The first row is its head. All cells lie in one text: a piece of memory for each took ten times as much as the file.
 pub struct Table {
-    pub rows: Vec<Vec<String>>,
+    all: Box<str>,
+    /// Where each cell ends in it, and which cell each row ends with.
+    cells: Box<[u32]>,
+    rows: Box<[u32]>,
     /// In letters, and whether only numbers stand there.
     pub columns: Vec<(usize, bool)>,
 }
@@ -279,7 +282,26 @@ impl Table {
             let wide = all().map(|cell| cell.chars().count()).max().unwrap_or(0);
             (wide.clamp(3, 44), all().skip(1).any(|it| !it.is_empty()) && all().skip(1).all(|it| number(it)))
         });
-        Self { columns: columns.collect(), rows }
+        let columns = columns.collect();
+        let end = |it: &mut u32, more: usize| {
+            *it += more as u32;
+            *it
+        };
+        let of_cells = rows.iter().flatten().scan(0, |at, it| Some(end(at, it.len()))).collect();
+        let of_rows = rows.iter().scan(0, |at, it| Some(end(at, it.len()))).collect();
+        Self { all: rows.iter().flatten().map(|it| &**it).collect(), cells: of_cells, rows: of_rows, columns }
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The cells of a row, and none of one that is not there.
+    pub fn row(&self, row: usize) -> Vec<&str> {
+        let begins = |ends: &[u32], at: usize| at.checked_sub(1).map_or(0, |it| ends[it]) as usize;
+        let Some(end) = self.rows.get(row) else { return vec![] };
+        let cells = begins(&self.rows, row)..*end as usize;
+        cells.map(|it| &self.all[begins(&self.cells, it)..self.cells[it] as usize]).collect()
     }
 }
 
@@ -630,8 +652,9 @@ mod tests {
     #[test]
     fn a_table_is_read_as_programs_write_it() {
         let it = Table::new("name;price;note\r\n\"Tea; green\";4,50;\"she said \"\"yes\"\"\"\r\n\r\nMilk;1,20;\n");
-        assert_eq!(it.rows[1], ["Tea; green", "4,50", "she said \"yes\""]);
-        assert_eq!(it.rows.len(), 3, "an empty line is no row");
+        assert_eq!(it.row(1), ["Tea; green", "4,50", "she said \"yes\""]);
+        assert_eq!(it.len(), 3, "an empty line is no row");
+        assert_eq!((it.row(2), it.row(3)), (vec!["Milk", "1,20", ""], vec![]));
         assert_eq!(it.columns.iter().map(|it| it.1).collect::<Vec<_>>(), [false, true, false]);
     }
 
