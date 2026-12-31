@@ -78,13 +78,20 @@ impl Folder {
     }
 }
 
+/// Whether a program still stands in it. Windows gives such a folder to nobody. Linux takes it away under its feet, so here
+/// it is looked up.
+fn held(folder: &Path) -> bool {
+    let stands = |it: fs::DirEntry| fs::read_link(it.path().join("cwd")).is_ok_and(|at| at.starts_with(folder));
+    fs::read_dir("/proc").is_ok_and(|all| all.flatten().any(stands))
+}
+
 impl Drop for Folder {
     fn drop(&mut self) {
         // A program that was just ended may hold it a moment longer. Who ends it may wait on this very thread.
         let remove = || {
-            (0..500).any(|_| {
+            (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(20));
-                fs::remove_dir_all(&self.0).is_ok()
+                !held(&self.0) && fs::remove_dir_all(&self.0).is_ok()
             })
         };
         let runtime = tokio::runtime::Handle::try_current().map(|now| now.runtime_flavor());
@@ -3933,7 +3940,7 @@ async fn what_the_real_omp_sent_is_a_turn() {
 }
 
 /// Claude Code calls a task `remote_agent` when it works at its maker and not here.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_helper_of_claude_in_the_cloud_is_told_as_one() {
     for (words, cloud) in [("clouds", true), ("sends on", false)] {
         let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;

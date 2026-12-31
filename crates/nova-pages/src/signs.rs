@@ -730,18 +730,6 @@ pub fn lasting(all: &Value, address: &str, now: f64) -> Vec<Value> {
     list_of(all).filter(|c| c["session"] == true).filter_map(last).collect()
 }
 
-/// Those of all sites at once.
-#[cfg_attr(not(windows), allow(dead_code, reason = "as above"))]
-pub fn lasting_all(all: &Value, now: f64) -> Vec<Value> {
-    let one = |c: &Value| {
-        let host = c["domain"].as_str().unwrap_or_default().trim_start_matches('.');
-        let scheme = if c["secure"] == true { "https" } else { "http" };
-        let address = format!("{scheme}://{host}{}", c["path"].as_str().unwrap_or("/"));
-        lasting(&json!({ "cookies": [c] }), &address, now)
-    };
-    list_of(all).flat_map(one).collect()
-}
-
 /// Where Google makes a password for a program. It opens the whole mailbox, so agents see and do nothing there, and what was
 /// made leaves the page only by a press of the person in Nova's own window.
 pub const MAKER: &str = "https://myaccount.google.com";

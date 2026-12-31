@@ -527,15 +527,15 @@ def main():
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
+        if ask.rest:
+            from rests import rest
+            return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.grows:
             import parts_grow, parts_hold
             return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
             return parts_hold.ways(programs[0], min(ask.rounds, 2), ask.ways) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3), "heavy" if ask.heavy else "page")
-        if ask.rest:
-            from rests import rest
-            return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")

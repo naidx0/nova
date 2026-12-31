@@ -12,7 +12,6 @@ use serde_json::Value;
 
 #[cfg(target_os = "macos")]
 use super::files::moved;
-use super::idle::looks;
 #[cfg(windows)]
 use super::page::moved;
 use super::page::{File, Own, Was, cancel, program_for, start};
@@ -118,9 +117,6 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
-    /// Whether no page was open for so long that the empty one goes.
-    #[cfg(windows)]
-    Idle,
     /// It may leave its document, so its program ends now, or it may not and sleeps on.
     Gone,
     /// Whether it is still to be put away.
@@ -150,7 +146,7 @@ impl In {
 }
 
 /// All pages of all windows.
-pub fn all_pages() -> Vec<Rc<Page>> {
+fn all_pages() -> Vec<Rc<Page>> {
     ALL.with_borrow_mut(|all| {
         all.retain(|page| page.strong_count() > 0);
         all.iter()
@@ -190,7 +186,6 @@ impl Pages {
         if self.0.spare.get().is_none() {
             let page = self.0.add(Profile::Mine, None);
             self.0.spare.set(Some(page.id));
-            looks();
             if safely(|| self.0.start(&page)).is_none() {
                 self.0.spare.set(None);
                 self.close(page.id);
@@ -201,7 +196,6 @@ impl Pages {
     /// Opens a page out of sight. `place` puts it in front of the person.
     pub fn open(&self, profile: Profile, address: &str) -> PageId {
         let spare = if profile == Profile::Mine { self.0.spare.take() } else { None };
-        looks();
         let page = spare.and_then(|id| self.0.page(id)).unwrap_or_else(|| self.0.add(profile, None));
         let open = page.shared.board().open;
         let went = safely(|| {
@@ -662,7 +656,6 @@ impl Inner {
         let page = Rc::new(Page::new(id, profile, address, Rc::downgrade(self), self.jobs.clone()));
         self.pages.borrow_mut().push(page.clone());
         ALL.with_borrow_mut(|all| all.push(Rc::downgrade(&page)));
-        looks();
         page
     }
 
@@ -884,7 +877,6 @@ impl Inner {
             page.shut();
         }
         self.gone(id);
-        looks();
     }
 
     /// Whether a quarter of the memory is free.
@@ -999,8 +991,6 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
-            #[cfg(windows)]
-            Timer::Idle => self.idles(&page),
             Timer::Gone => page.has_answered(),
             Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
