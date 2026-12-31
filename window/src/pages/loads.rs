@@ -94,8 +94,15 @@ fn again(nova: &mut Nova, thing: ThingId) {
 
 fn goes(nova: &mut Nova, thing: ThingId, shows: bool) {
     let Some(load) = page_mut(nova, thing).and_then(|page| page.load.take()) else { return };
+    let folder = load.file.parent().filter(|it| !it.is_dir()).map(name);
     if load.file.exists() {
         nova.file(load.file, shows);
+    } else if let Some(folder) = folder {
+        // As on a disk that is away: it can come back, and the row with the way there stays.
+        nova.tell(format!("The folder {folder} cannot be found now."));
+        if let Some(page) = page_mut(nova, thing) {
+            page.load = Some(load);
+        }
     } else {
         nova.tell(format!("{} is not there any more.", name(&load.file)));
     }

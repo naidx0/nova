@@ -21,10 +21,16 @@ use crate::line::{Job, Jobs, Shared};
 use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
+<<<<<<< the-base
 use crate::{
     Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
     Told, Turn, Uuid, program,
 };
+||||||| 2d53198305
+use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Start, Turn, Uuid, program};
+=======
+use crate::{Answer, Ask, Download, End, Holder, News, PageId, Place, Profile, Start, Turn, Uuid, parts, program};
+>>>>>>> as-it-was
 
 pub type Done = Box<dyn FnOnce(Answer)>;
 
@@ -1309,7 +1315,16 @@ impl Page {
             std::thread::sleep(Duration::from_millis(20));
         }
         // Where nobody can say whether it is there, it is not taken for gone: that would delete it.
-        (!matches!(part.try_exists(), Ok(false))).then(|| part.into())
+        if parts::is_gone(part) {
+            return None;
+        }
+        self.up.upgrade().into_iter().for_each(|inner| inner.parts.keeps(part));
+        Some(part.into())
+    }
+
+    /// Where it comes down until it is whole.
+    pub fn part(&self, file: &Path, kind: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        Some(self.up.upgrade()?.parts.part(file, kind))
     }
 
     /// It is not in the list any more when the engine says that it ended, so nobody hears of it.

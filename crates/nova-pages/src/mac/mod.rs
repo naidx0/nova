@@ -49,6 +49,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKContentWorld, WKHTTPCookieStore, WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 use crate::line::Jobs;
+use crate::parts::Parts;
 use crate::signs::Sites;
 use crate::{Hear, Logins, May, Mouse, News, OUT_OF_SIGHT, Ours, PageId, Place, Profile, Watch};
 use both::{Page, Timer};
@@ -87,6 +88,7 @@ struct Inner {
     keyboard: Cell<Option<PageId>>,
     /// Where the person's downloads go instead of the folder of the system.
     downloads: RefCell<Option<PathBuf>>,
+    parts: Parts,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
     memory: Cell<fn() -> crate::Memory>,
@@ -160,6 +162,7 @@ impl Pages {
             jobs: Arc::new(Jobs::of_a_window(work::bell(inner.clone(), main))),
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
+            parts: Parts::new(data),
             spare: Cell::new(None),
             memory: Cell::new(rest::memory),
             covered: Cell::new(false),
