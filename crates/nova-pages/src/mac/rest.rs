@@ -158,7 +158,10 @@ impl Page {
     /// Remembers what a page would lose when it is put away, then lets it sleep.
     fn keep(self: &Rc<Self>) {
         let page = self.same_profile();
-        let ask = "({ origin: location.origin, all: { ...sessionStorage }, unsaved: globalThis.nova?.unsaved() })";
+        // A field that the site emptied was sent, or its editor keeps the words elsewhere. Nobody can tell, so a page of the
+        // person stays. An agent goes on to the next thing when it sent something.
+        let unsaved = if self.lent() { "globalThis.nova?.unsaved()" } else { "true" };
+        let ask = &format!("({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved} }})");
         let Some(view) = self.roused() else { return };
         self.says_after(&view, SETTLES, ask, move |found| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };

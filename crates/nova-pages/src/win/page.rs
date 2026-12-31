@@ -1459,8 +1459,9 @@ impl Page {
                 self.shared.note(|board| board.sessions.push(session));
             }
             "Target.detachedFromTarget" => self.shared.note(|board| board.sessions.retain(|s| *s != session)),
-            "Runtime.bindingCalled" if what["name"] == "novaTyped" && what["payload"] == "given" => self.given(),
-            "Runtime.bindingCalled" if what["name"] == "novaTyped" => self.typed.set((true, self.typed.get().1)),
+            "Runtime.bindingCalled" if what["name"] == "novaTyped" => {
+                self.hears_of_words(what["payload"].as_str().unwrap_or_default());
+            }
             // Only the page itself: what a frame in it asks for is another site's.
             "Runtime.bindingCalled" if what["name"] == "novaSigns" && session.is_empty() => {
                 self.signs(&serde_json::from_str(what["payload"].as_str().unwrap_or_default()).unwrap_or_default());

@@ -1035,6 +1035,8 @@ pub struct Page {
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
+    /// Something was typed into a frame of it.
+    pub typed_inside: Cell<bool>,
     /// When this document was given a file last, by hand or by an agent.
     given: Cell<Option<Instant>>,
     glanced: Cell<Option<Instant>>,
@@ -1091,6 +1093,7 @@ impl Page {
             tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
+            typed_inside: Default::default(),
             given: Default::default(),
             glanced: Default::default(),
             away: Default::default(),
@@ -1424,8 +1427,23 @@ impl Page {
         self.rest();
     }
 
+    /// From Nova's corner of this document or of a frame in it.
+    pub fn hears_of_words(&self, what: &str) {
+        let before = self.typed.get().1;
+        match what {
+            "given" => self.given(),
+            // The hand that wrote took all of it out again.
+            "none" => self.typed.set((self.typed_inside.get(), before)),
+            _ => {
+                self.typed_inside.set(self.typed_inside.get() || what == "inside");
+                self.typed.set((true, before));
+            }
+        }
+    }
+
     /// Another document is here, and with the one before went what it sent.
     pub fn forgets_files(&self) {
+        self.typed_inside.set(false);
         self.given.set(None);
     }
 

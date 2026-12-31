@@ -69,8 +69,6 @@ pub struct Own {
     pub waited: Cell<u8>,
     /// The document whose icon was asked for, and where it named some.
     icon: RefCell<Option<(u64, Vec<String>)>>,
-    /// Something was typed into a frame of it.
-    pub typed_inside: Cell<bool>,
     /// What stands there came as the answer to something that was sent. Loading it again would send that twice.
     sent: Cell<bool>,
     /// The person silenced it.
@@ -869,7 +867,6 @@ impl Page {
         self.no_form();
         self.up.upgrade().iter().for_each(|inner| inner.at_the_door(self));
         self.typed.set((false, self.typed.get().0 && self.sent.get()));
-        self.typed_inside.set(false);
         self.forgets_files();
         self.hand.docs.borrow_mut().clear();
         self.promised_nothing();

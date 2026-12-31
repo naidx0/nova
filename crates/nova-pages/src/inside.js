@@ -84,14 +84,27 @@
   addEventListener("drop", (e) => { if (e.isTrusted) given(e.dataTransfer?.files); }, true);
   // The fields that a hand wrote into, the person's or an agent's. What a site writes into its own it can write again.
   const touched = new Set();
+  const left = (el) => "value" in el ? el.value || el.defaultValue : (el.textContent || "").trim();
+  // What was typed would be lost if the page were put away. A frame cannot say that nothing is left: another one may have some.
+  const marks = (el, some) => {
+    touched[some ? "add" : "delete"](el);
+    const now = touched.size > 0;
+    if (typed === now || !globalThis.novaTyped || !now && window !== top) return;
+    typed = now;
+    novaTyped(!now ? "none" : window === top ? "" : "inside");
+  };
   addEventListener("input", (e) => {
     if (isSecret(inner(e)) && e.isTrusted && !keys && !isCard(inner(e))) persons.add(inner(e));
-    if (e.isTrusted) touched.add(inner(e));
-    // What was typed would be lost if the page were put away.
-    if (typed || !globalThis.novaTyped || !touched.has(inner(e))) return;
-    typed = true;
-    novaTyped("");
+    if (e.isTrusted || touched.has(inner(e))) marks(inner(e), !e.isTrusted || left(inner(e)));
   }, true);
+  // An editor of a site may take the key and write the letter itself, and then there is no input.
+  const isWritten = (el) => el.isContentEditable || el.localName === "textarea"
+    || el.localName === "input" && !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/.test(el.type);
+  addEventListener("keydown", (e) => {
+    // With Ctrl and Alt together a keyboard writes its third letters.
+    if (e.isTrusted && e.key?.length === 1 && !e.metaKey && !!e.ctrlKey === !!(e.ctrlKey && e.altKey) && isWritten(inner(e))) marks(inner(e), true);
+  }, true);
+  addEventListener("paste", (e) => { if (e.isTrusted && isWritten(inner(e))) marks(inner(e), true); }, true);
   // The engine of a Mac stops a silent film that nobody sees, and does not go on with it when the page slept meanwhile.
   const stopped = new Set();
   addEventListener("pause", (e) => { if (document.hidden && inner(e).muted && !inner(e).ended) stopped.add(inner(e)); }, true);
@@ -575,8 +588,7 @@
   globalThis.nova = {
     // Whether something that a hand wrote stands there still, also in a part that the site has put aside.
     unsaved() {
-      const words = (el) => "value" in el ? el.value || el.defaultValue : (el.textContent || "").trim();
-      for (const el of touched) if (words(el)) return true;
+      for (const el of touched) if (left(el)) return true;
       touched.clear();
       return typed = false;
     },
