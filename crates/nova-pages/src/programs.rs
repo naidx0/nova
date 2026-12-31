@@ -26,7 +26,21 @@ pub fn sign(program: &Path, side: u32) -> Option<Sign> {
 
 /// Starts this browser, or the one that runs already, and asks it for this address. Whether it goes there it says to nobody:
 /// Chrome shows an empty tab in place of a page of its own.
-pub fn opens(_program: &Path, _address: &str) -> std::io::Result<()> {
+pub fn opens(program: &Path, address: &str) -> std::io::Result<()> {
+    if !program.exists() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut starts = {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg("-a").arg(program);
+        open
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut starts = std::process::Command::new(program);
+    let mut runs = starts.arg(address).spawn()?;
+    // Whoever is not waited for stays in the list of the system after its end.
+    std::thread::spawn(move || runs.wait());
     Ok(())
 }
 

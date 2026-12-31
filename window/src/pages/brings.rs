@@ -167,7 +167,7 @@ fn chrome(nova: &mut Nova, from: Other) {
 
 fn browser(nova: &mut Nova, from: Other) {
     let name = from.name;
-    let get = move || from.brings().map(|pages| Brought { pages, ..Brought::default() });
+    let get = move || from.brings().map(|(pages, _)| Brought { pages, ..Brought::default() });
     reads(nova, Icon::Globe, get, move |n, it| asks(n, format!("Bring over from {name}?"), name.into(), None, it));
 }
 

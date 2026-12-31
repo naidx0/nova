@@ -144,12 +144,17 @@ impl Other {
 
     /// And whether something of it could not be read now. Reads for a while, so never where the window draws.
     pub fn brings(&self) -> Result<(Vec<Page>, bool), String> {
-        let (mut all, missed) = (vec![], false);
+        let (mut all, mut missed) = (vec![], false);
         for profile in self.profiles() {
-            if let Some(it) = reads(&profile.join(FILES[0])).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
-                marks(&it, &mut all);
+            let marked = profile.join(FILES[0]);
+            match reads(&marked).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+                Some(it) => marks(&it, &mut all),
+                // Who never marked anything has no such file.
+                None => missed |= marked.exists(),
             }
-            all.extend(used(&profile.join(FILES[1])));
+            let (its, whole) = used(&profile.join(FILES[1]));
+            all.extend(its);
+            missed |= !whole;
         }
         // Arc keeps what one pinned beside its people.
         let pinned = self.folder.parent().map(|it| it.join(FILES[2])).filter(|_| self.name == "Arc");
@@ -249,15 +254,13 @@ fn pins(all: &Value, into: &mut Vec<Page>) {
 }
 
 /// The addresses that were gone to most. The browser may write there meanwhile: nothing is locked for it, and of a page that
-/// is half written comes what was read before.
-fn used(file: &Path) -> Vec<Page> {
+/// is half written comes what was read before. And whether that is all of it.
+fn used(file: &Path) -> (Vec<Page>, bool) {
     let mut all = vec![];
-    if file.is_file() {
-        _ = uses(file, &mut all);
-    }
+    let whole = !file.is_file() || uses(file, &mut all).is_ok();
     all.sort_by_key(|it| std::cmp::Reverse(it.times));
     all.truncate(MOST);
-    all
+    (all, whole)
 }
 
 fn uses(file: &Path, into: &mut Vec<Page>) -> rusqlite::Result<()> {
