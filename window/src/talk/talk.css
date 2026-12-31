@@ -772,7 +772,7 @@
 .step-now:hover { color: var(--words); }
 /* Of a plan that was put away only the way to it is left. */
 .plan-off { min-width: 0; flex: none; gap: 8px; }
-.plan-off .plan-is { color: inherit; }
+.plan-off > i { color: inherit; }
 .step-gone { margin-left: -8px; color: var(--words3); }
 /* With nothing before it, it begins where the line does. */
 .talk-now:not(:has(.talk-does)) :is(.step-now, .plan-starts) { order: -1; }
