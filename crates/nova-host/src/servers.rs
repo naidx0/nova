@@ -7,6 +7,7 @@
 //! an engine that dies in the middle leaves none behind.
 
 pub(crate) mod across;
+pub(crate) mod carries;
 mod paste;
 mod plugin;
 mod search;
@@ -30,6 +31,7 @@ use nova_model::{
     servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
+pub(crate) use plugin::PLUGINS;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
