@@ -57,14 +57,17 @@ fn stamp(files: &Files, parts: &[String]) -> Uuid {
 }
 
 /// The page of its maker, as they say it.
-fn from(files: &Files) -> Option<String> {
-    let manifest = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"].iter().find_map(|it| files.get(*it))?;
-    let manifest: Value = serde_json::from_str(&manifest.0).ok()?;
+fn from(manifest: &Value) -> Option<String> {
     let page = |it: &Value| Some(it.as_str().or(it["url"].as_str())?.trim().to_owned());
     let page = ["repository", "homepage"].iter().find_map(|it| page(&manifest[*it]))?;
     let page = page.trim_start_matches("git+").trim_start_matches("https://").trim_end_matches(".git");
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./~".contains(c);
     (!page.is_empty() && page.len() <= 200 && page.chars().all(plain)).then(|| page.to_owned())
+}
+
+fn manifest(files: &Files) -> Option<Value> {
+    let it = [".claude-plugin/plugin.json", ".codex-plugin/plugin.json"].iter().find_map(|it| files.get(*it))?;
+    serde_json::from_str(&it.0).ok()
 }
 
 /// A name that an agent calls something by, of each part that has one.
@@ -83,6 +86,8 @@ impl Host {
             let root = self.bundle(&it);
             let files = came_with(&root, &it);
             let made = root.metadata().and_then(|it| it.created().or(it.modified())).ok();
+            let manifest = files.as_ref().and_then(manifest);
+            let about = manifest.as_ref().and_then(|it| it["description"].as_str()).unwrap_or_default();
             let mut starts = vec![];
             for part in files.iter().filter_map(|it| inspect(it).ok()).flat_map(|it| it.0.parts.into_iter().zip(it.1)) {
                 if let (label, Part::Server(one)) = part
@@ -95,8 +100,8 @@ impl Host {
                 kind: Carries::Plugin,
                 key: it.view.name.clone(),
                 name: it.view.name.clone(),
-                about: String::new(),
-                from: files.as_ref().and_then(from).unwrap_or_default(),
+                about: about.trim().lines().next().unwrap_or_default().into(),
+                from: manifest.as_ref().and_then(from).unwrap_or_default(),
                 files: files.as_ref().map_or(0, |it| it.len() as u32),
                 stamp: stamp(files.as_ref().unwrap_or(&Files::new()), &it.view.parts),
                 does: it.view.parts,

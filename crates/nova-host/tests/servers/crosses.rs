@@ -180,6 +180,8 @@ async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
         let parts = text.split('"').filter_map(|it| base64::engine::general_purpose::STANDARD.decode(it).ok());
         parts.into_iter().any(|it| String::from_utf8_lossy(&it).contains(words))
     };
+    // Everything else on this line keeps the command to itself, as the other two tests here ask. Only this question has it as an
+    // answer: before the yes the person has to see what a plugin starts, and the yes is given at the computer that asks.
     assert!(holds(HOOK) && coded("Pour slowly."), "one sees what it starts, and this reads the files too");
     for secret in [KEY, PASSWORD, "b3BlbnNzaC1"] {
         assert!(!holds(secret) && !coded(secret), "{secret} went over the line");

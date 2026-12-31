@@ -9,6 +9,7 @@
 pub mod chrome;
 mod crosses;
 pub mod extension;
+mod far;
 pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
@@ -43,6 +44,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 pub use crosses::Asking;
+pub use far::{Lacks, Part, Wants};
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
@@ -392,6 +394,8 @@ pub enum News {
     AsPerson(bool),
     /// How far the person is where passwords for programs are made. `None`: they are not there, or not any more.
     Makes(Option<Making>),
+    /// A page that lies on another computer wants this of it. `Pages::brings` answers, whatever became of it.
+    Wants(Wants),
     /// The number of the app called Nova that stands on this page of Slack. It is no secret, and all that is read there.
     App(String),
 }

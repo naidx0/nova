@@ -109,4 +109,5 @@ never! {
     under_pointer(id: Option<PageId>);
     fill_screen(on: bool);
     watch(id: PageId, watch: Option<Watch>);
+    brings(id: PageId, no: u64, got: Result<Part, Lacks>);
 }

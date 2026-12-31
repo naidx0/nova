@@ -430,7 +430,7 @@ impl Reader {
 
     fn read(&self) -> Got {
         if self.kind == FileKind::Page {
-            self.beside(&["css", "js", "png", "jpg", "jpeg", "svg", "json"]);
+            self.beside(&super::beside::ENDS);
         }
         let got = match self.kind {
             FileKind::Blender => of_blender(&self.path, self.blender.find().as_deref(), &self.data),

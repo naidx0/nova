@@ -4,7 +4,7 @@ use super::*;
 use crate::servers::{Shop, add};
 use nova_model::{
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Carry, Coming, FromCarry, GotCarry, Ticked},
-    servers::{AskServer, Plugin, Works},
+    servers::{AskServer, DoServer, Plugin, Works},
 };
 use std::fs;
 
@@ -76,7 +76,9 @@ async fn plugs(seat: &mut Seat, at: &Path, name: &str, server: &str) -> Plugin {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
     };
-    put(".claude-plugin/plugin.json", json!({"name": name, "repository": "https://example.com/tea"}).to_string());
+    let about =
+        json!({"name": name, "repository": "https://example.com/tea", "description": "Keeps the tea warm.\nAlways."});
+    put(".claude-plugin/plugin.json", about.to_string());
     put(&format!("skills/{name}-brew/SKILL.md"), format!("---\nname: {name}-brew\ndescription: Brew it\n---\nHot.\n"));
     put(".mcp.json", json!({"mcpServers": {name: {"command": server, "args": ["pretend-server", at]}}}).to_string());
     let hook = json!({"type": "command", "command": "echo ran > ran.txt"});
@@ -159,11 +161,9 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
     let from = skill(there, "team/notes", "Take notes");
     fs::create_dir(from.join("scripts")).unwrap();
     fs::write(from.join("scripts/go.sh"), "#!/bin/sh\necho yes\n").unwrap();
-    // Two files are seldom written in the same moment, and a skill is as old as the newest of them.
-    let newest = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_060);
-    for (file, at) in [("SKILL.md", newest - Duration::from_secs(60)), ("scripts/go.sh", newest)] {
-        fs::File::options().write(true).open(from.join(file)).unwrap().set_modified(at).unwrap();
-    }
+    let words = fs::metadata(from.join("SKILL.md")).unwrap().modified().unwrap();
+    let script = fs::File::options().write(true).open(from.join("scripts/go.sh")).unwrap();
+    script.set_modified(words + std::time::Duration::from_secs(5)).unwrap();
     skill(there, "other", "Not wanted");
     let tea = tempfile::tempdir().unwrap();
     plugs(&mut far, tea.path(), "tea", nova).await;
@@ -178,7 +178,7 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
     let told = &the(&all, "tea").it;
     assert!(told.does.iter().any(|it| it.contains("echo ran > ran.txt")), "one sees what it starts: {told:?}");
     assert!(told.does.iter().any(|it| it.starts_with("Server tea: ") && it.contains("pretend-server")), "{told:?}");
-    assert_eq!(told.from, "example.com/tea");
+    assert_eq!((&*told.from, &*told.about), ("example.com/tea", "Keeps the tea warm."));
     assert_eq!((&*the(&all, "team/notes").it.name, &*the(&all, "team/notes").it.about), ("notes", "Take notes"));
     assert_eq!(the(&all, "frame").it.value.as_deref(), Some("black"));
     // Nothing of it is here, and nothing ran there or here.
@@ -215,9 +215,15 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
         assert_eq!(the(&again, key).beside, Beside::Same, "{key}");
         assert_eq!(the(&again, key).it.stamp, the(&all, key).it.stamp);
     }
-    let times =
-        |home: &Path| fs::metadata(home.join(".agents/skills/team/notes/SKILL.md")).unwrap().modified().unwrap();
-    assert_eq!(times(home), newest, "it is as old here as what was changed last there");
+    // All of it is as old here as the newest of its files there, and that one is not its words.
+    let ms = |home: &Path, file: &str| {
+        let at = fs::metadata(home.join(".agents/skills/team/notes").join(file)).unwrap().modified().unwrap();
+        at.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+    };
+    assert_eq!(ms(there, "scripts/go.sh"), ms(there, "SKILL.md") + 5_000);
+    for file in ["SKILL.md", "scripts/go.sh"] {
+        assert_eq!(ms(home, file), ms(there, "scripts/go.sh"), "{file} is as old here as there");
+    }
 
     // With the store that is there already it goes away again whole.
     let (id, skill) = (SkillGoneId::new(), SkillId::Home("team/notes".into()));
@@ -263,16 +269,83 @@ async fn nothing_that_is_here_is_overwritten() {
 /// The yes is for what stood there. What is another one by then does not come.
 #[tokio::test]
 async fn what_changed_over_there_since_one_looked_does_not_come() {
-    let (it, mut near, _far) = Two::new().await;
-    let folder = skill(it.folders[1].path(), "notes", "Take notes");
+    let (it, mut near, mut far) = Two::new().await;
+    let there = it.folders[1].path();
+    let folder = skill(there, "notes", "Take notes");
+    let nova = env!("CARGO_BIN_EXE_nova-host");
+    let (shops, bundles) = ([Shop::new(), Shop::new()], [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()]);
+    let text =
+        |shop: &Shop| json!({"mcpServers": {"shop": {"command": nova, "args": ["pretend-server", shop.at.path()]}}});
+    add(there, &text(&shops[0]).to_string()).await.unwrap();
+    until(&mut far, "the service", |s| servers(s).contains_key("shop")).await;
+    let tea = plugs(&mut far, bundles[0].path(), "tea", nova).await;
     let all = looks(&mut near).await;
+    assert_eq!(all.len(), 3, "{all:#?}");
+
+    // The same names, and each of them starts or says something else now.
     fs::write(folder.join("more.md"), "And then this.").unwrap();
+    far.does(Act::Server(DoServer::Drop { id: servers(&far)["shop"].id })).await;
+    add(there, &text(&shops[1]).to_string()).await.unwrap();
+    gets(&mut far, Get::Server(AskServer::RemovePlugin { id: tea.id })).await.unwrap();
+    fs::create_dir_all(bundles[1].path().join("skills/more")).unwrap();
+    fs::write(bundles[1].path().join("skills/more/SKILL.md"), "---\nname: more\ndescription: M\n---\nM.\n").unwrap();
+    plugs(&mut far, bundles[1].path(), "tea", nova).await;
+
     let came = brings(&mut near, ticks(&all)).await;
-    assert_eq!(came[0].why.as_deref(), Some("It changed on Desk since you looked"));
-    assert!(!it.folders[0].path().join(".agents/skills/notes").exists());
+    assert_eq!(came.len(), 3);
+    for one in &came {
+        assert_eq!(one.why.as_deref(), Some("It changed on Desk since you looked"), "{one:?}");
+    }
+    assert!(!it.folders[0].path().join(".agents/skills/notes").exists() && plugins(&mut near).await.is_empty());
+    assert!(servers(&near).is_empty(), "{:?}", servers(&near));
     // What nobody has there is no reason to stop either.
     let gone = Ticked { kind: Carries::Skill, key: "../../secrets".into(), stamp: all[0].it.stamp };
     assert!(brings(&mut near, vec![gone]).await[0].why.is_some());
+}
+
+/// It goes away between two of them: what is here is whole and stays, and of the rest it is said that it waits.
+#[tokio::test]
+async fn what_did_not_come_before_the_other_one_went_away_waits_for_it() {
+    let (it, mut near, _far) = Two::new().await;
+    let (home, there) = (it.folders[0].path().join(".agents/skills"), it.folders[1].path());
+    for name in ["bread", "cake", "tart"] {
+        fs::write(skill(there, name, "Bake it").join("more.md"), name).unwrap();
+    }
+    let all = looks(&mut near).await;
+    it.wire.files_left.store(1, SeqCst);
+    let came = brings(&mut near, ticks(&all)).await;
+    let said: Vec<_> = came.iter().map(|it| (&*it.key, it.why.is_none(), it.waits)).collect();
+    assert_eq!(said, [("bread", true, false), ("cake", false, true), ("tart", false, true)], "{came:?}");
+    assert_eq!(files(&home.join("bread")), files(&there.join(".agents/skills/bread")));
+    assert!(!home.join("cake").exists() && !home.join("tart").exists());
+    // Asked again while it is away: nothing broke, and all of it waits.
+    let rest = ticks(all.iter().filter(|it| it.it.key != "bread"));
+    assert!(brings(&mut near, rest.clone()).await.iter().all(|it| it.waits));
+    it.wire.mend();
+    assert!(brings(&mut near, rest).await.iter().all(|it| it.why.is_none() && !it.waits));
+    assert!(home.join("tart/more.md").exists());
+}
+
+/// A key in what a program is started with: one sees that there is something, and it stays there.
+#[tokio::test]
+async fn a_command_with_a_key_in_it_is_said_without_the_key() {
+    let (_it, mut near, mut far) = Two::new().await;
+    let hat = Carried {
+        kind: Carries::Extension,
+        does: vec![
+            format!("Command at start: curl -H 'token: {KEY}' example.com"),
+            format!("token={KEY}"),
+            "Skill /tea".into(),
+        ],
+        about: "A hat".into(),
+        value: None,
+        ..setting("hat", "")
+    };
+    assert_eq!(asks_for(&mut far, AskCarry::Has(vec![hat])).await, Ok(GotCarry::Has));
+    let all = looks(&mut near).await;
+    assert_eq!(the(&all, "hat").it.does, ["Command at start: ***", "***", "Skill /tea"]);
+    assert_eq!(stays(the(&all, "hat")), "A key is in it");
+    assert!(!near.all().contains(KEY));
 }
 
 /// What holds a key stays, and what needs one says its name.

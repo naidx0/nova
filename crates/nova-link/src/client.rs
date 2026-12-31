@@ -540,7 +540,8 @@ impl Kept {
             // `nova_terminal::Copy` says again what counts after a break, and who asked for a page is gone with the connection.
             Up::Hello { .. } | Up::Terminal { .. } | Up::Paged { .. } => {}
             // Whoever still writes says it again, and a window tells all that it used when the list is there again.
-            Up::Soon(_) | Up::Uses(_) => {}
+            // How far an update is belongs to the engine that asked. The next one asks again.
+            Up::Soon(_) | Up::Uses(_) | Up::Newest(_) => {}
         }
     }
 
@@ -610,9 +611,11 @@ impl Kept {
                 true
             }
             Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::Here(_)
             | Down::Again { .. }
             | Down::SetHere(_)
