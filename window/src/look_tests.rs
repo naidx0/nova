@@ -469,6 +469,34 @@ fn setting_up_this_computer() {
     });
 }
 
+/// 8: the signs and their boxes where things of many kinds stand together.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_signs_where_they_stand() {
+    each(
+        "08-signs",
+        || starts(letters),
+        |it| {
+            let id = it.s.window.nova.here().unwrap();
+            assert!(it.press(&[&format!("#plus-{id}")]));
+            it.shot("1-plus");
+            it.escape();
+            it.opens(List::Connected);
+            it.shot("2-connections");
+            it.to(&[".plug-row:last-child"]);
+            it.shot("3-connections-on");
+            it.escape();
+            it.opens(List::General);
+            it.shot("4-settings");
+            it.to(&["#show-work"]);
+            it.shot("5-settings-end");
+            it.escape();
+            inbox(it);
+            it.shot("6-inbox");
+        },
+    );
+}
+
 /// 13: two sessions on another computer, one at work. Then it goes.
 #[test]
 #[ignore = "pictures to look at"]

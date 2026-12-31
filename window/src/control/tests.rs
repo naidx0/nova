@@ -4522,12 +4522,9 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     }
 }
 
-/// What is in a small box, by its colour: `var(--of-agents)`, or nothing for what is somebody else's.
+/// The kinds of what is in small boxes. Nothing: it is somebody else's.
 fn kinds(s: &Screen, all: &str) -> Vec<String> {
-    let kind = |it: stencil_ui::NodeId| {
-        let style = s.window.ui.attr(it, "style").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        style.trim_start_matches("--of: var(--of-").trim_end_matches(')').to_owned()
-    };
+    let kind = |it| s.window.ui.attr(it, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
     s.all(all).into_iter().map(kind).collect()
 }
 
@@ -4535,6 +4532,7 @@ fn kinds(s: &Screen, all: &str) -> Vec<String> {
 fn every_row_of_the_connections_has_its_sign_in_a_box_before_its_words() {
     let mut s = Screen::new();
     connected(&mut s);
+    s.run(600.0);
     let rows = s.all(".set .plug-row .plug-entry");
     assert!(rows.len() > 1, "{}", s.text());
     let head = s.one(".set-head h2");

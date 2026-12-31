@@ -5,11 +5,12 @@ use std::marker::PhantomData;
 use std::panic::Location;
 use std::rc::Rc;
 
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuChild, MenuItem};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
 use crate::nova::Nova;
+use crate::signs::boxed::{Of, sign_of};
 use crate::start::Icon;
 use crate::talk::links;
 
@@ -135,6 +136,14 @@ impl Press {
 pub fn item(icon: Icon, name: impl Into<String>, does: impl Fn(&mut Nova) + 'static) -> MenuItem {
     let does = press(does);
     MenuItem::new(name).lead(icon).on_click(move |doc| does.now(doc))
+}
+
+/// The same line with its sign in the small box of its kind, for a menu that holds things of many kinds.
+pub fn in_box(of: Option<Of>, mut line: MenuItem) -> MenuItem {
+    if let Some(MenuChild::Icon(icon)) = line.lead {
+        line.lead = Some(MenuChild::new(move |doc, at| _ = sign_of(doc, at, of, icon)));
+    }
+    line
 }
 
 /// The lines of a menu that holds several kinds of things: a line between those kinds of which there is one.

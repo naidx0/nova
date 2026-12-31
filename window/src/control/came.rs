@@ -28,7 +28,7 @@ use stencil_window::system::{OpenDialog, Pick};
 use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::row::{Entry, begun, can, just, switch_line};
 use super::table::{self, Is};
-use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, sifts, visit};
+use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, settings, sifts, visit};
 use crate::clock;
 use crate::float::Under;
 use crate::moving;
@@ -130,7 +130,7 @@ pub fn pull_of(d: &Desk, page: &Page) -> Option<DecisionId> {
 pub fn picture(kind: Kind) -> Icon {
     match kind {
         Kind::Mail => Icon::Inbox,
-        Kind::Message => Icon::MessageSquare,
+        Kind::Message => Icon::Message,
         Kind::Meeting => Icon::Mic,
         Kind::Agent => Icon::Cell,
         Kind::Service => Icon::Plug,
@@ -219,7 +219,7 @@ pub fn reader(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let may = came.is_some_and(|it| !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail));
     let says = name.as_deref().unwrap_or("Rules");
     ui!(retain doc, at => <div>if may || name.is_some() {
-        <h3 class="head centre-head">"Inbox"</h3>
+        {|doc: &mut Document, at| settings::head(doc, at, "Inbox")}
         <div class="settings-line"><span>{SORTS}</span>
             <button id={READER} class="act" aria-haspopup="menu" aria-label={format!("{SORTS} {says}")} on:click={press(readers)}>{says}<i:{Icon::ChevronDown12} class="caret"/></button>
         </div>
@@ -370,10 +370,10 @@ pub fn judges(d: &Desk, id: Id) -> Vec<MenuItem> {
     all.push(if worth {
         item(Icon::X, "Only this one is not important", says(false, false))
     } else {
-        item(Icon::Star, "Only this one is important", says(true, false))
+        item(Icon::Flag, "Only this one is important", says(true, false))
     });
     if !who.is_empty() {
-        all.push(item(Icon::Star, format!("All from {who} is important"), says(true, true)));
+        all.push(item(Icon::Flag, format!("All from {who} is important"), says(true, true)));
         if worth {
             all.push(item(Icon::X, format!("Nothing from {who} is important"), says(false, true)));
         }
@@ -800,7 +800,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Feed) -> NodeId {
 pub fn adds(nova: &mut Nova) {
     let mut all = vec![item(Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox))];
     if cfg!(target_os = "macos") && !has(nova, "messages") {
-        all.push(item(Icon::MessageSquare, "Messages on this Mac", adds_messages));
+        all.push(item(Icon::Message, "Messages on this Mac", adds_messages));
     }
     let words = if has(nova, "meetings") { "Another folder of meetings" } else { "A folder of meetings" };
     all.push(item(Icon::Mic, words, adds_meetings));

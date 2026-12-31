@@ -223,7 +223,7 @@ fn what_comes_into_a_talk_stands_there_in_boxes() {
     let mut s = Screen::new();
     let id = s.window.nova.here().unwrap();
     s.press(&format!("#plus-{id}"));
-    s.run(300.0);
+    s.run(600.0);
     let lines = s.all(".pop .mi");
     assert!(lines.len() > 5, "{}", s.text());
     let mut kinds = std::collections::BTreeMap::new();
@@ -232,13 +232,13 @@ fn what_comes_into_a_talk_stands_there_in_boxes() {
         let ([_, y, w, h], row) = (s.rect(sign), s.rect(line));
         assert_eq!([w, h], [28.0, 28.0]);
         assert!((y + h / 2.0 - row[1] - row[3] / 2.0).abs() <= 0.5 && row[3] >= 36.0, "{row:?}");
-        let style = s.window.ui.attr(sign, "style").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-        kinds.insert(s.window.ui.text_content(line), style);
+        let kind = s.window.ui.attr(sign, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+        kinds.insert(s.window.ui.text_content(line), kind);
     }
     for (says, kind) in [("Add files", "files"), ("Write a plan", "agents"), ("Library", "files"), ("Memory", "memory")]
     {
         let is = kinds.iter().find(|it| it.0.starts_with(says)).map(|it| it.1.as_str());
-        assert_eq!(is, Some(&*format!("--of: var(--of-{kind})")), "{says}: {kinds:?}");
+        assert_eq!(is, Some(kind), "{says}: {kinds:?}");
     }
 }
 

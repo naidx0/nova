@@ -12,7 +12,8 @@ use stencil_ui::{Document, Event, FieldBehavior, FieldHighlight, Key, NodeId, Sc
 
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::{hand, item};
+use crate::press::{hand, in_box, item};
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 use crate::{control, marks, plans};
 
@@ -308,16 +309,30 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
     })
 }
 
+/// What kind of thing that is. None: the service of somebody else.
+fn kind(sign: Icon) -> Option<Of> {
+    Some(match sign {
+        Icon::Canvas | Icon::Library => Of::Files,
+        Icon::Globe | Icon::Plug => Of::Web,
+        Icon::Terminal | Icon::Monitor => Of::Computers,
+        Icon::Inbox => Of::Letters,
+        Icon::Memories => Of::Memory,
+        Icon::Goal | Icon::Users => Of::Agents,
+        _ => return None,
+    })
+}
+
 /// What Nova can do, as lines of the menu that the plus opens: a press writes it into the box. A plan and a window have
 /// lines of their own there.
 pub fn lines(nova: &Nova, thing: ThingId) -> Vec<MenuItem> {
     let all = nova.desk.ours_for(thing).into_iter().filter_map(|it| {
         let Offered::Named(what) = &it.is else { return None };
         let sign = sign(nova, what).filter(|_| !matches!(does::chosen(what), Some(("plan" | does::WINDOW, ..))))?;
-        Some(item(sign, it.name.clone(), move |n| {
+        let puts = item(sign, it.name.clone(), move |n| {
             let end = n.desk.paper(thing).text.len();
             n.act_then_type(|d| d.puts(thing, end, &it));
-        }))
+        });
+        Some(in_box(kind(sign), puts))
     });
     all.collect()
 }
