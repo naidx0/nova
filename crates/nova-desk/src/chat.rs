@@ -480,6 +480,9 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
+    /// pointer.
+    beside: BTreeSet<ItemId>,
     /// How much has gone into the lines "9 steps before", so that a window sees when more of it did.
     lines_went: Cell<u64>,
     /// Something would have folded, and somebody was at it.
@@ -1293,6 +1296,16 @@ impl Chat {
         const THREE: [Part; 3] = [Part::Tests, Part::Numbers, Part::Lines];
         if THREE.contains(&id.part) {
             THREE.iter().for_each(|part| _ = self.unfolded.remove(&RowId { part: *part, ..id }));
+        }
+        if id.part == Part::Past
+            && let Some(at) = self.slots.iter().position(|it| it.id == id)
+        {
+            let over = self.slots[..at].iter().rev().take_while(|it| it.inside >= 2).map(|it| it.id.item);
+            let over: Vec<_> = over.collect();
+            over.iter().for_each(|it| _ = self.beside.remove(it));
+            if open.is_empty() {
+                self.beside.extend(over);
+            }
         }
         if open.is_empty() {
             self.unfolded.insert(id);
@@ -3027,11 +3040,12 @@ impl Chat {
             // What somebody opened stays, also when all around it folds. In the line that is open it stands already.
             let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
             let shows = self.is_open(past);
+            let beside = |n| self.at(n).is_some_and(|i| self.beside.contains(&i.id));
             let goes = |places: &std::ops::Range<u64>| {
                 places.start < to
                     && !is(places, &is_live)
                     && !is(places, &crate::story::is_not_let)
-                    && (shows || !self.is_read(places.start, places.end, false))
+                    && if shows { !beside(places.start) } else { !self.is_read(places.start, places.end, false) }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
             let its = |i: &Item| {
@@ -3926,7 +3940,8 @@ mod tests {
                     }
                 }
                 let mut fresh = Chat::new(ThingId(id(0)), false);
-                (fresh.unfolded, fresh.shut) = (chat.unfolded.clone(), chat.shut.clone());
+                (fresh.unfolded, fresh.shut, fresh.beside) =
+                    (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
                 fresh.begin(chat.items.iter().cloned().collect());
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
@@ -4099,7 +4114,8 @@ mod tests {
             chat.take(vec![it]);
             assert_eq!(chat.twice(), None, "{:#?}", shows(chat));
             let mut fresh = Chat::new(chat.thing, chat.nova);
-            (fresh.unfolded, fresh.shut) = (chat.unfolded.clone(), chat.shut.clone());
+            (fresh.unfolded, fresh.shut, fresh.beside) =
+                (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
             fresh.begin(chat.items.iter().cloned().collect());
             assert_eq!(shows(chat), shows(&fresh));
         }

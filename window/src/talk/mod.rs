@@ -723,13 +723,14 @@ impl Talk {
     fn last_kept(&self, doc: &Document, nova: &Nova) -> Option<(RowId, f32)> {
         let now: HashSet<_> = nova.desk.row_ids(self.thing).map(|it| it.0.item).collect();
         let mut all = self.lines(doc);
-        let opened = self.eye.opened.get();
-        if let Some(it) = all.iter().find(|it| opened.is_some_and(|line| doc.closest(line, ".talk-row") == Some(it.1)))
-            && now.contains(&it.0.item)
+        let stands = |it: &Row| now.contains(&it.0.item);
+        // Who opened a line reads there: the first row that they see stays where it is.
+        let top = doc.offset_in(self.scroll, doc.root()).y - 0.5;
+        if self.eye.opened.get().is_some()
+            && let Some(it) = all.iter().find(|it| stands(it) && it.2 >= top)
         {
             return Some((it.0, it.2));
         }
-        let stands = |it: &Row| now.contains(&it.0.item);
         let steps =
             |it: &Row| is_work(doc, it.1) && !doc.has_class(it.1, "row-heads") && !doc.has_class(it.1, "row-chapter");
         if let Some(gone) = all.iter().position(|it| !stands(it)).filter(|gone| all[*gone..].iter().all(steps)) {
@@ -746,17 +747,19 @@ impl Talk {
     /// Something folded, and this is the end that it leaves: all goes there at once, and `unfolds` shows it as one movement. The
     /// last row that stood there never comes down for it. In a talk that is shorter than its page it does not go up either: there
     /// is room over the first row then, and what comes next takes that.
-    fn stays(&mut self, doc: &mut Document, end: f32, part: f32) {
+    fn stays(&mut self, doc: &mut Document, end: f32, part: f32, shuts: bool) {
         let y = doc.node(self.scroll).scroll.y;
         // Who opened something reads there, and nothing leads away from it.
-        let reads = self.eye.opened.get().is_some() || self.pressed.is_some();
+        let reads = shuts || self.eye.opened.get().is_some() || self.pressed.is_some();
         let mut to = if reads { y.min(end) } else { end }.max(0.0);
         let mut over = self.over_it;
         // Who was led to something further up in this same picture stays there.
         if let Some((id, was)) = self.keeps.take()
             && self.eye.follows.get()
         {
-            let row = self.lines(doc).into_iter().find(|it| it.0.item == id.item);
+            // What was said can stand there as itself and as the head of what was done for it.
+            let rows = self.lines(doc);
+            let row = rows.iter().find(|it| it.0 == id).or_else(|| rows.iter().find(|it| it.0.item == id.item));
             let down = row.map_or(0.0, |it| it.2 + y - to - was);
             // Held where next to nothing of it is left it would be an empty page: one is at its end then.
             let ends = doc.offset_in(self.end, self.scroll).y - SHOWS * part;
@@ -1375,6 +1378,8 @@ impl Area for Talk {
         let folds = self.folds(doc, nova, falls) | self.closes(doc, nova, rect.y)
             || thought
             || nova.clock < self.leaves
+            // Who opened a line reads there. New words can turn out lower than they were taken for, and nothing comes down for that.
+            || self.eye.opened.get().is_some()
             || self.pressed.is_none() && (opened::goes_on(doc) || nova.clock < self.shuts);
         self.gives(doc, nova);
         self.names(doc);
@@ -1480,7 +1485,7 @@ impl Area for Talk {
                 self.pressed = None;
             }
         }
-        self.stays(doc, end, part);
+        self.stays(doc, end, part, nova.clock < self.shuts);
         let end = doc.max_scroll(self.scroll).y - covers * room;
         // A turn that went into its line can be shorter than its page, and all that glides begins from where that ends.
         if self.pressed.is_none() && !self.lines.is_empty() && self.eye.follows.get() && self.stood > end {
@@ -1492,8 +1497,11 @@ impl Area for Talk {
         self.comes_up(doc, part);
         // Who shuts one part of a turn still reads the others.
         let reads = |doc: &Document, line| {
-            let row = doc.closest(line, ".in-story").is_some();
-            row && doc.query_all_in(self.list, ".row-fold .took.open").is_ok_and(|it| !it.is_empty())
+            let at = |it| doc.offset_in(it, self.list).y;
+            let over = |what| doc.query_all_in(self.list, what).unwrap_or_default().into_iter().map(at);
+            let begins = over(".row-mine").filter(|it| *it <= at(line)).fold(f32::MIN, f32::max);
+            doc.closest(line, ".in-story").is_some()
+                && over(".row-fold .took.open").any(|it| (begins..=at(line)).contains(&it))
         };
         let opened =
             self.eye.opened.get().filter(|line| {
