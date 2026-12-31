@@ -408,6 +408,14 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let id = nova_model::SkillGoneId::new();
             return send(act(Act::BringSkill { id, workspace: work.project }), missing);
         }
+        GetRepo => return send(get(Get::Repo { link: "file:///notes".into(), into: None }), invalid),
+        BringRepo => {
+            let into = std::env::temp_dir().display().to_string();
+            let id = nova_model::WorkspaceId::new();
+            return send(act(Act::BringRepo { id, link: "file:///notes".into(), into }), invalid);
+        }
+        // Nothing is on its way, so nothing is stopped.
+        StopRepo => return send(act(Act::StopRepo { id: nova_model::WorkspaceId::new() }), None),
         GetSkillWays => return send(get(Get::SkillWays(work.project)), None),
         // Every part is asked for real, whatever else goes on. This one writes to the disk.
         GetCheck => return send(get(Get::Check(Part::Here)), None),

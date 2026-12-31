@@ -2,7 +2,7 @@
 //! came from the same address, however it is written. One that came from nowhere is known by its first commit.
 
 use nova_changes::Program;
-use nova_model::{NoCode, afar::Repo};
+use nova_model::{NoCode, afar::Repo, repos::address};
 use nova_store::Result;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -14,44 +14,6 @@ pub const MOST: u64 = 1 << 30;
 
 fn git(folder: &Path) -> Option<Program> {
     Some(Program::new(nova_changes::find("git")?, folder))
-}
-
-/// Host and path of an address, and the address without what somebody signs in with. Nothing for a folder of this computer,
-/// which is another one elsewhere.
-pub fn address(it: &str) -> Option<(String, String)> {
-    let it = it.trim();
-    let (way, rest) = match it.split_once("://") {
-        Some((way, rest)) => (way.to_lowercase(), rest),
-        None => {
-            // `git@host:path`. With one letter before the colon it is a disk of Windows.
-            let (host, path) = it.split_once(':')?;
-            if host.contains('/') || host.contains('\\') || host.len() < 2 || path.is_empty() {
-                return None;
-            }
-            (String::new(), it)
-        }
-    };
-    if !["", "https", "http", "ssh", "git"].contains(&&*way) {
-        return None;
-    }
-    let (place, path) = if way.is_empty() { rest.split_once(':')? } else { rest.split_once('/')? };
-    let (who, host) = place.rsplit_once('@').map_or(("", place), |(who, host)| (who, host));
-    // The name before `@` belongs to the way over ssh. A password or a key never goes along.
-    let who = if way.is_empty() || way == "ssh" { who.split(':').next().unwrap_or_default() } else { "" };
-    let name = host.split(':').next().unwrap_or_default().to_lowercase();
-    let path = path.trim_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path).trim_end_matches('/');
-    let fine = |it: &str| it.bytes().all(|b| b.is_ascii_graphic()) && !it.contains(['?', '#', '\\']);
-    if name.is_empty() || path.is_empty() || name.starts_with('-') || who.starts_with('-') || !fine(host) || !fine(path)
-    {
-        return None;
-    }
-    // These make no difference between large and small letters.
-    let same = ["github.com", "gitlab.com", "bitbucket.org"].contains(&&*name);
-    let is = format!("{name}/{}", if same { path.to_lowercase() } else { path.to_owned() });
-    let at = if who.is_empty() { host.to_owned() } else { format!("{who}@{host}") };
-    let whole = if way.is_empty() { format!("{at}:{path}.git") } else { format!("{way}://{at}/{path}.git") };
-    Some((is, whole))
 }
 
 /// The repository in which this folder lies. Nothing when it is none, or has no commit yet and came from nowhere.

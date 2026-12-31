@@ -722,6 +722,8 @@ pub fn perform(
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
+        | Act::BringRepo { .. }
+        | Act::StopRepo { .. }
         | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)

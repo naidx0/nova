@@ -115,9 +115,11 @@ fn act_kind(act: &Act) -> usize {
         Act::GoOn { .. } => 70,
         Act::Panels { .. } => 71,
         Act::TakeBackMoment { .. } => 72,
+        Act::BringRepo { .. } => 73,
+        Act::StopRepo { .. } => 74,
     }
 }
-const ACTS: usize = 73;
+const ACTS: usize = 75;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -275,6 +277,12 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
+        73 => Act::BringRepo {
+            id: WorkspaceId(id),
+            link: "https://github.com/example/notes".into(),
+            into: std::env::temp_dir().display().to_string(),
+        },
+        74 => Act::StopRepo { id: WorkspaceId(id) },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {
             workspace,
@@ -334,9 +342,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Show { .. } => 37,
         Get::Moments(_) => 38,
         Get::Held => 39,
+        Get::Repo { .. } => 40,
     }
 }
-const GETS: usize = 40;
+const GETS: usize = 41;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -356,6 +365,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         10 => Get::Skills(WorkspaceId(id)),
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
+        40 => Get::Repo { link: "https://github.com/example/notes".into(), into: None },
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,

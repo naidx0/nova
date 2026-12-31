@@ -223,6 +223,17 @@ pub enum Act {
         workspace: WorkspaceId,
         source: crate::SkillSource,
     },
+    /// The repository of this link is a project from now on: the one that is there, or one that git gets into a folder of its
+    /// own in `into`. Which one it became says `Get::Repo`. `id` is for a new one.
+    BringRepo {
+        id: WorkspaceId,
+        link: String,
+        into: String,
+    },
+    /// Nothing of it stays there.
+    StopRepo {
+        id: WorkspaceId,
+    },
     /// Its folder is put aside whole, and comes back with `BringSkill` for so many days as the engine says.
     RemoveSkill {
         id: SkillGoneId,

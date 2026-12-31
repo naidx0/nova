@@ -530,6 +530,12 @@ pub enum Get {
         name: String,
         pieces: Vec<Piece>,
     },
+    /// Where the repository of this link lies here, or would lie in the folder `into`.
+    Repo {
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        into: Option<String>,
+    },
     SkillLinks {
         workspace: WorkspaceId,
         link: String,
@@ -711,6 +717,7 @@ pub enum Got {
     Skills(Vec<crate::Skill>),
     SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
+    Repo(crate::repos::RepoPlace),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
     Running(Vec<Running>),

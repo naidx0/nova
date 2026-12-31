@@ -64,6 +64,8 @@ pub struct Program {
     pub env: Vec<(&'static str, OsString)>,
     /// What comes before the arguments of each call.
     pub first: Vec<String>,
+    /// Somebody wants no more of it: it is ended with all it started.
+    pub stops: Option<Arc<AtomicBool>>,
     runs: Runs,
     /// A line for `cmd`, which reads it as it stands: the usual quotes around an argument are none for it.
     #[cfg(windows)]
@@ -83,6 +85,7 @@ impl Program {
             folder: folder.into(),
             env: vec![],
             first: vec![],
+            stops: None,
             runs: Runs::Theirs(None),
             #[cfg(windows)]
             line: None,
@@ -505,4 +508,36 @@ fn the_git_that_only_asks_to_install_it_is_none() {
     std::fs::write(tools.path().join("usr/bin/git"), "").unwrap();
     assert!(is_one(git, Some(tools.path().as_os_str())));
     assert!(is_one(Path::new("/opt/homebrew/bin/git"), Some(OsStr::new("/nowhere"))), "one that somebody brought");
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// It takes long to get a large repository, and nobody has to wait for that.
+    #[test]
+    fn what_is_stopped_ends_at_once_with_all_that_it_started() {
+        let room = tempfile::tempdir().unwrap();
+        let stops = Arc::new(AtomicBool::new(false));
+        let mut it = Program::shell("sleep 30 & echo $! > pid; wait", room.path());
+        it.stops = Some(stops.clone());
+        let pid = room.path().join("pid");
+        let (began, at) = (std::time::Instant::now(), pid.clone());
+        thread::spawn(move || {
+            while std::fs::read_to_string(&at).unwrap_or_default().is_empty() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            stops.store(true, SeqCst);
+        });
+        let no = it.say(&[] as &[&str], b"", Duration::from_secs(60)).err().unwrap();
+        assert_eq!((no.code, &*no.words), (NoCode::Late, "It was stopped."));
+        assert!(began.elapsed() < Duration::from_secs(15), "{:?}", began.elapsed());
+        let pid = std::fs::read_to_string(pid).unwrap();
+        let runs = || Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
+        while runs() {
+            assert!(began.elapsed() < Duration::from_secs(20), "the one it started runs on");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
