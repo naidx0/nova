@@ -562,6 +562,86 @@ fn the_line_over_the_box_stands_a_step_from_the_talk_and_from_the_box() {
     }
 }
 
+/// What proves work belongs to the answer over it, and what one opens there to its line. What comes next stands as far from it,
+/// shut and open.
+#[test]
+fn what_proves_work_has_the_distances_of_the_talk() {
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let of = super::tests::thing(&s);
+    super::proof_tests::hears_work(&mut s, of, super::proof_tests::Last::Passed);
+    let rev = s.window.nova.desk.thing(of).unwrap().rev + 10;
+    let at = crate::nova::now();
+    let body = mine("And the week after?", Sent::Taken);
+    let next = nova_model::Item { id: ItemId::new(), thing: of, n: 13, rev, at, run: None, stands: None, body };
+    let next = Down::Items { thing: of, rev, items: vec![next], older: None, anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, next));
+    for (wide, high) in WIDE {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(600.0);
+        for opens in ["", ".proof-tests", ".proof-numbers", ".proof-lines"] {
+            if !opens.is_empty() {
+                s.press(opens);
+                s.run(600.0);
+            }
+            let mut of = |what: &str| {
+                let node = *s.all(what).last().unwrap();
+                inks(&mut s, node, ".told").into_iter().reduce(both).unwrap()
+            };
+            let [says, line, asks] = [".row-answer .answer", ".proof-line", ".row-mine .bubble"].map(&mut of);
+            let end = if opens.is_empty() { line } else { of(".proof-box") };
+            let mut far = vec![(line[1] - says[3], 6.0), (asks[1] - end[3], 24.0)];
+            far.extend((!opens.is_empty()).then(|| (end[1] - line[3], 6.0)));
+            assert!(far.iter().all(|it| (it.0 - it.1).abs() <= 1.0), "{wide}, open {opens:?}: {far:?}");
+            assert!((line[0] - says[0]).abs() <= 1.0 && (end[0] - says[0]).abs() <= 1.0, "{wide}: {line:?} {end:?}");
+        }
+        s.press(".proof-lines");
+        s.run(600.0);
+    }
+}
+
+/// What was left behind is a line over the box as well: 12 from what one reads, from the line of the work and from the box.
+#[test]
+fn what_was_left_behind_stands_a_step_from_the_talk_and_from_the_box() {
+    for works in [false, true] {
+        let mut it = Told::new();
+        for n in 0..12 {
+            it.run = Some(RunId::new());
+            it.puts(mine("How far is it?", Sent::Taken), 90_000);
+            it.puts(words(&format!("It is {n} miles from here.")), 80_000);
+            it.puts(ended(Why::Done), 80_000);
+        }
+        it.run = Some(RunId::new());
+        it.puts(mine("Start the model.", Sent::Taken), 9_000);
+        it.puts(words("It runs, and it answers in 80 ms."), 5_000);
+        if works {
+            it.puts(Body::Words { text: "Now I ask it for".into(), done: false }, 0);
+        } else {
+            it.puts(ended(Why::Done), 0);
+            it.works(false);
+        }
+        let of = super::tests::thing(&it.s);
+        let left = |n| super::left_tests::model(n, of, "Model server", Some(1_843));
+        super::left_tests::hears(&mut it.s, &[left(1), left(2)]);
+        for (wide, _) in WIDE {
+            let s = &mut it.s;
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(900.0);
+            let last = *s.all(".talk-rows .talk-row").iter().rfind(|it| s.rect(**it)[3] > 1.0).unwrap();
+            let mut all = vec![last];
+            all.extend(s.all(".left-behind"));
+            all.extend(s.all(".talk-now"));
+            let mut seen: Vec<_> =
+                all.into_iter().map(|node| inks(s, node, "").into_iter().reduce(both).unwrap()).collect();
+            let over = s.rect(s.one(".box"))[1];
+            seen.push([0.0, over, 0.0, over]);
+            let far: Vec<_> = seen.windows(2).map(|it| it[1][1] - it[0][3]).collect();
+            assert_eq!(far.len(), if works { 4 } else { 3 });
+            assert!(far.iter().all(|it| (it - 12.0).abs() <= 1.0), "{wide}, works {works}: {far:?}");
+        }
+    }
+}
+
 /// Its last words stay where they are when a turn is over: Copy and the time come where the line over the box was. Also when all
 /// that it did goes into one line then.
 #[test]

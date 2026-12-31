@@ -17,7 +17,7 @@ fn rests(mut s: Screen) -> (Screen, ThingId) {
     (s, id)
 }
 
-fn model(n: u128, thing: ThingId, name: &str, idle: Option<u32>) -> Job {
+pub(super) fn model(n: u128, thing: ThingId, name: &str, idle: Option<u32>) -> Job {
     Job {
         id: JobId(uuid::Uuid::from_u128(n)),
         thing,
@@ -34,7 +34,7 @@ fn model(n: u128, thing: ThingId, name: &str, idle: Option<u32>) -> Job {
     }
 }
 
-fn hears(s: &mut Screen, jobs: &[Job]) {
+pub(super) fn hears(s: &mut Screen, jobs: &[Job]) {
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(jobs.to_vec())));
     s.run(500.0);
 }
