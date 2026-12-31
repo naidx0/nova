@@ -2,6 +2,8 @@
 //! above it, as the window draws it. Nothing here is read from the sheet. `beat.md` has the numbers of today beside this file,
 //! and a line that begins elsewhere or takes another distance is red. `NOVA_PICTURES=<folder>` writes what is so now.
 
+use std::collections::HashMap;
+
 use nova_model::rooms::{Shared, SharedIs};
 use nova_model::tools::{Did, What};
 use nova_model::{
@@ -114,7 +116,8 @@ fn begins(s: &Screen, row: NodeId) -> String {
 }
 
 /// Every line of the talk from top to bottom. A row that has several lines gives each: what stands at one height is one.
-fn lines(s: &mut Screen) -> (f32, Vec<Line>) {
+/// The left and the right edge of the words, and the lines.
+fn lines(s: &mut Screen) -> ([f32; 2], Vec<Line>) {
     let mut all: Vec<Line> = vec![];
     let mut column = None;
     for row in s.all(".talk-row") {
@@ -122,17 +125,26 @@ fn lines(s: &mut Screen) -> (f32, Vec<Line>) {
         if it.h < 1.0 {
             continue;
         }
-        column = column.or(Some(it.x + 28.0));
+        column = column.or(Some([it.x + 28.0, it.x + it.w - 28.0]));
         let is = |of: &&(&str, &str)| s.window.ui.matches(row, &format!(".{}, [class*=\"{}\"]", of.0, of.0));
         let name = KINDS.iter().find(is).map_or("Other", |it| it.1);
         let deeper = s.window.ui.matches(row, ".in-story, .inside-2, .inside-3");
         let name = if deeper { format!("{name}, inside") } else { name.to_owned() };
+        // The lines on one ground are one thing.
+        if s.window.ui.query_all_in(row, ".told-step:not(.first)").is_ok_and(|it| !it.is_empty())
+            && let Some(last) = all.last_mut()
+        {
+            last.ink = inks(s, row, "").into_iter().fold(last.ink, both);
+            continue;
+        }
         // An answer and a message are one, however many lines they have.
         let whole = s.window.ui.matches(row, ".row-answer, .row-mine, .row-said");
         let mine = s.window.ui.matches(row, ".row-mine, .waits-box");
         let says = begins(s, row);
         let mut parts: Vec<Ink> = vec![];
-        let mut inks = inks(s, row, ".told");
+        // Where a line says how the turn ended, it stands in that one.
+        let ended = s.window.ui.matches(row, ".row-ended");
+        let mut inks = inks(s, row, if ended { "" } else { ".told" });
         inks.sort_by(|a, b| a[1].total_cmp(&b[1]));
         for ink in inks {
             // Lines of one text, one under the other, are one thing.
@@ -145,9 +157,9 @@ fn lines(s: &mut Screen) -> (f32, Vec<Line>) {
             let what = if n == 0 { format!("{name}: {says}") } else { format!("Under it, {n}") };
             all.push(Line { what, mine, ink });
         }
-        for told in s.window.ui.query_all_in(row, ".told").unwrap_or_default() {
+        for told in s.window.ui.query_all_in(row, ".told").unwrap_or_default().into_iter().filter(|_| !ended) {
             if let Some(ink) = self::inks(s, told, "").into_iter().reduce(both) {
-                all.push(Line { what: "Line under an answer".into(), mine: false, ink });
+                all.push(Line { what: UNDER.into(), mine: false, ink });
             }
         }
     }
@@ -320,15 +332,26 @@ fn others(out: &mut String) -> Told {
 
 /// It stands where the box does, and no distance to the talk is its own.
 const OVER: &str = "Line over the box";
+const UNDER: &str = "Line under an answer";
 
 /// The rows of the table for one state: left edge from the column, then the distance to what stands above it and below it.
 fn measured(s: &mut Screen) -> Vec<(String, [Option<f32>; 3])> {
-    let (column, all) = lines(s);
-    let gap = |a: &Line, b: &Line| Some(b.ink[1] - a.ink[3]).filter(|_| b.what != OVER);
+    let ([column, right], all) = lines(s);
+    // What it says at the end of a line ends where the words do. Prose ends where its last word does.
+    let prose = ["Words", "Thought", "Line", "Answered", "Under it", "Message of"];
+    for it in all.iter().filter(|it| !it.mine && it.what != OVER) {
+        let far = it.ink[2] - right;
+        let short = (-30.0..-1.0).contains(&far) && !prose.iter().any(|of| it.what.starts_with(of));
+        assert!(!short && far <= 1.0, "{} ends {far} from the edge of the words", it.what);
+    }
+    // It lies in the room between an answer and what comes after it, and takes none of its own.
+    let under = |it: &Line| it.what == UNDER;
+    let gap = |a: usize, b: usize| Some(all[b].ink[1] - all[a].ink[3]).filter(|_| all[b].what != OVER);
     (0..all.len())
         .map(|n| {
-            let above = n.checked_sub(1).and_then(|before| gap(&all[before], &all[n]));
-            let below = all.get(n + 1).and_then(|it| gap(&all[n], it));
+            let above = (0..n).rev().find(|it| !under(&all[*it])).and_then(|it| gap(it, n));
+            let below = (n + 1..all.len()).find(|it| !under(&all[*it])).filter(|_| !under(&all[n]));
+            let below = below.and_then(|it| gap(n, it));
             (all[n].what.clone(), [Some(all[n].ink[0] - column).filter(|_| !all[n].mine), above, below])
         })
         .collect()
@@ -420,4 +443,41 @@ fn is_same(now: &str, was: &str) -> bool {
     };
     // One number where the three widths are alike, and three where a dot parts them.
     now == was || now.len() == was.len() && now.iter().zip(&was).all(|(a, b)| near(a, b))
+}
+
+/// Decided 64: all that is the agent's begins at one left edge, and between two things there are three distances and no other:
+/// inside a step, between steps, between question and answer. Two lines keep theirs whatever goes on, opens or closes.
+#[test]
+fn a_talk_has_one_left_edge_and_three_distances() {
+    let table = include_str!("beat.md").replace('\r', "");
+    let (mut wrong, mut last, mut pairs) = (vec![], None::<String>, HashMap::<_, String>::new());
+    for line in table.lines() {
+        let cells: Vec<_> = line.split('|').map(str::trim).collect();
+        let [_, what, left, above, ..] = cells[..] else {
+            last = None;
+            continue;
+        };
+        if what == "Line" || what.starts_with("---") {
+            continue;
+        }
+        let is_one = |it: &str, of: &[f32]| {
+            it.is_empty()
+                || it
+                    .split('/')
+                    .all(|it| it.trim().parse::<f32>().is_ok_and(|n| of.iter().any(|it| (it - n).abs() <= 1.0)))
+        };
+        if !is_one(left, &[0.0]) || !is_one(above, &[6.0, 12.0, 24.0]) {
+            wrong.push(format!("{what}: begins at {left}, {above} under what stands before it"));
+        }
+        if let Some(last) = last.take().filter(|_| !above.is_empty()) {
+            let was = pairs.entry((last.clone(), what.to_owned())).or_insert_with(|| above.into());
+            if !is_same(was, above) {
+                wrong.push(format!("{what} after {last}: {was}, and {above} at another time"));
+            }
+        }
+        if what != UNDER {
+            last = Some(what.into());
+        }
+    }
+    assert!(wrong.is_empty(), "{} lines\n{}", wrong.len(), wrong.join("\n"));
 }
