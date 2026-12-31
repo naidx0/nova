@@ -7,6 +7,7 @@
 //! an engine that dies in the middle leaves none behind.
 
 pub(crate) mod across;
+mod once;
 mod paste;
 mod plugin;
 mod search;
@@ -61,7 +62,7 @@ const GONE: &str = "This is not there any more.";
 
 #[derive(Default)]
 pub(crate) struct Session {
-    local: tokio::sync::OnceCell<Client>,
+    local: tokio::sync::Mutex<Option<Arc<once::Line>>>,
     remote: tokio::sync::Mutex<Option<across::Pipe>>,
 }
 
@@ -166,6 +167,7 @@ pub struct Servers {
     adding: Mutex<HashSet<ServerId>>,
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
+    lines: once::Lines,
 }
 
 impl Servers {
@@ -179,6 +181,7 @@ impl Servers {
             adding: Mutex::default(),
             adds: tokio::sync::Mutex::new(()),
             grants: Mutex::default(),
+            lines: once::Lines::default(),
         }
     }
 

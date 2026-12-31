@@ -1532,7 +1532,7 @@ impl Worker {
         let early = self.live.as_ref().is_some_and(|l| l.early.is_some());
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
         let mut unseen = Instant::now() + host.limits.unseen;
-        let rest_services = Instant::now() + (host.limits.idle / 2).min(Duration::from_secs(5 * 60));
+        let rest_services = Instant::now() + host.limits.unused();
         let answers = Instant::now() + RECEIPT;
         let tidy = Instant::now() + host.limits.tidy;
         let tidies = self.would_tidy();
