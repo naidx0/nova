@@ -45,12 +45,12 @@ const NOVA: &str = env!("CARGO_BIN_EXE_nova-host");
 const SECRET: &str = "s3cret-0123456789";
 
 /// What the person pastes, and what it left behind.
-struct Shop {
-    at: tempfile::TempDir,
+pub(crate) struct Shop {
+    pub(crate) at: tempfile::TempDir,
 }
 
 impl Shop {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { at: tempfile::tempdir().unwrap() }
     }
 
@@ -70,7 +70,7 @@ impl Shop {
         log.lines().map(Into::into).collect()
     }
 
-    fn times(&self, begins: &str) -> usize {
+    pub(crate) fn times(&self, begins: &str) -> usize {
         self.log().iter().filter(|line| line.starts_with(begins)).count()
     }
 
@@ -122,7 +122,7 @@ async fn add_mail(w: &mut Window, folder: &Path, text: &str) -> ServerId {
     id
 }
 
-async fn add(folder: &Path, text: &str) -> Result<Vec<ServerId>, No> {
+pub(crate) async fn add(folder: &Path, text: &str) -> Result<Vec<ServerId>, No> {
     add_with(folder, text, false).await
 }
 

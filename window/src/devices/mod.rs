@@ -384,6 +384,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
             match answer {
                 Ok(id) => {
                     rooms::joined(nova, id.to_string());
+                    control::whole::begins(nova);
                     if waits {
                         step(nova, Step::No);
                         from_top(nova);

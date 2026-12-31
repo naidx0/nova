@@ -6,7 +6,7 @@
 
 use crate::adds::Adds;
 use crate::known;
-use crate::works::{self, Place, Where};
+use crate::works::{self, Place, Sum, Want, Where};
 use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
     AgentInfo, Kind, Ms, Server, ServerId,
@@ -98,6 +98,14 @@ pub enum Gets {
     Failed(String),
 }
 
+/// How far a sign-in to an agent is that runs behind the list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Signs {
+    /// Its program comes first.
+    Comes,
+    Browser,
+}
+
 /// How a row stands.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Stands {
@@ -139,12 +147,18 @@ pub struct Connected {
     pub every: bool,
     /// Somebody wants GitHub, whose program is not here yet.
     pub github: bool,
+    /// These computers were asked for GitHub, or are now.
+    hubs: Vec<usize>,
     pub gets: Gets,
     /// Why an agent that was asked for did not come, by its name.
     pub failed: std::collections::HashMap<String, String>,
+    /// The agents that somebody signs in to behind this list, by their names.
+    pub signs: std::collections::HashMap<String, Signs>,
     rows: Vec<Row>,
     /// Somebody is at the list, with the pointer or the keys: no row changes its group meanwhile.
     pub still: bool,
+    /// Those that the person signed in to: they go up at once, also under the pointer.
+    ups: Vec<Row>,
     /// The group in which each row stands.
     places: std::collections::HashMap<Row, Place>,
     /// Where each works at this moment, and which services are the same: worked out once for each `turn`.
@@ -209,14 +223,17 @@ pub fn asking(d: &Desk, row: Row) -> bool {
     part(d, row).is_some_and(|(at, part)| d.checking(at, &part))
 }
 
+fn on(d: &Desk) -> Vec<usize> {
+    d.own_computers().iter().filter(|(_, it)| it.reach == Reach::Here).map(|it| it.0).collect()
+}
+
 /// GitHub also at the other computers of the person that are on.
 pub fn ask(d: &mut Desk, row: Row) {
     if let Some((at, part)) = part(d, row) {
         d.check(at, part);
     }
     if row == Row::GitHub && here(d).is_some() {
-        let on = d.own_computers().into_iter().filter(|(_, it)| it.reach == Reach::Here).map(|it| it.0);
-        on.collect::<Vec<_>>().into_iter().for_each(|at| d.check(at, Part::Github));
+        on(d).into_iter().for_each(|at| d.check(at, Part::Github));
     }
 }
 
@@ -306,6 +323,29 @@ impl Connected {
         [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
     }
 
+    /// The person signed in to this one, so it takes its new place with the next picture, whoever is at the list.
+    pub fn goes_up(&mut self, d: &Desk, want: &Want) {
+        let same = works::Same::new(d);
+        let row = works::row_of(d, want);
+        self.ups.extend(row);
+        self.ups.extend(row.into_iter().flat_map(|row| same.like(row)));
+    }
+
+    /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
+    pub fn sum(&self, d: &Desk) -> Option<Sum> {
+        if !works::several(d) {
+            return None;
+        }
+        let fresh = self.now.is_empty().then(|| works::Same::new(d));
+        let same = fresh.as_ref().unwrap_or(&self.same);
+        let own = |row: &Row| row.group() < 2 && !same.folds(*row);
+        let rows = self.there(d).into_iter().filter(own).map(|row| {
+            let place = works::place(d, same, row, self.places.get(&row).copied());
+            (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
+        });
+        Some(works::sum(self, d, rows))
+    }
+
     /// How a row stands, with what the other computers of the person give it.
     pub fn stands(&self, d: &Desk, row: Row) -> Stands {
         let fresh = self.now.is_empty().then(|| works::Same::new(d));
@@ -326,6 +366,17 @@ impl Connected {
                 let it = of_agent(d, at, row);
                 let is = asked(d, row).map(|(_, it)| it.is).or_else(|| agent(d, at).map(AgentInfo::is));
                 let why = agent(d, at).filter(|_| is == Some(Is::Missing)).and_then(|it| self.failed.get(&it.name));
+                let signs = agent(d, at).filter(|_| is != Some(Is::Good)).and_then(|it| self.signs.get(&it.name));
+                if let Some(signs) = signs {
+                    let about = match signs {
+                        Signs::Comes => "Installing",
+                        Signs::Browser if agent(d, at).is_some_and(|it| known::signs_in_itself(&it.name)) => {
+                            "Sign in in its terminal"
+                        }
+                        Signs::Browser => "Sign in in your browser",
+                    };
+                    return stands(it.title, IDLE, about, Some(("Show it", Does::Terminal)));
+                }
                 match why {
                     Some(why) => Stands { bad: true, idle: false, about: not_installed(why), ..it },
                     None => it,
@@ -588,6 +639,17 @@ impl Connected {
         all.join("\n")
     }
 
+    /// A computer is on that nobody asked for GitHub yet.
+    pub fn lacks_github(&self, d: &Desk) -> bool {
+        on(d).iter().any(|at| !self.hubs.contains(at))
+    }
+
+    /// For who counts without the list.
+    pub fn asks_github(&mut self, d: &mut Desk) {
+        self.hubs = on(d);
+        ask(d, Row::GitHub);
+    }
+
     /// Before each view while the list is in front. `open`: the row whose second line shows. `clock`:
     /// the seconds as the pictures of the window count them.
     pub fn turn(&mut self, d: &Desk, open: Option<Row>, clock: f64) -> Turn {
@@ -596,9 +658,15 @@ impl Connected {
             self.asks = Some(clock + SOON);
         }
         let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
+        // Also one that comes while the list is open.
+        if !asks.is_empty() || self.asks.is_none() && self.lacks_github(d) {
+            self.hubs = on(d);
+            asks = vec![Row::GitHub];
+        }
         // Each comes to its place among those that are there already, and those stay.
         self.same = works::Same::new(d);
-        let has = |row: Row| self.still && self.rows.contains(&row);
+        let ups = std::mem::take(&mut self.ups);
+        let has = |row: Row| self.still && self.rows.contains(&row) && !ups.contains(&row);
         // Who is at the list keeps the row that they are at, until they leave. Then the one of this computer has its place.
         let kept = |row: Row| self.same.like(row).any(|it| has(it) && self.same.folds(it));
         let shows = |row: &Row| if self.same.folds(*row) { has(*row) } else { !kept(*row) };
@@ -638,7 +706,7 @@ impl Connected {
         }
         self.rows = rows;
         let mut places = std::mem::take(&mut self.places);
-        places.retain(|row, _| self.still && self.rows.contains(row));
+        places.retain(|row, _| self.still && self.rows.contains(row) && !ups.contains(row));
         for row in &self.rows {
             places.entry(*row).or_insert(self.now[row]);
         }
@@ -677,7 +745,8 @@ impl Connected {
     /// A sign-in or an install that was begun here may be on its way in its terminal.
     pub fn waiting(&self, d: &Desk) -> impl Iterator<Item = Row> {
         // Its row comes only when the list shows, and the list has gone for its terminal.
-        let github = (self.github && !self.rows.contains(&Row::GitHub)).then_some(Row::GitHub);
+        let github = self.github || self.gets == Gets::Runs;
+        let github = (github && !self.rows.contains(&Row::GitHub)).then_some(Row::GitHub);
         self.rows.iter().copied().chain(github).filter(move |row| {
             let it = self.alone(d, *row);
             let gets = matches!(it.does, Some((_, Does::Page(_))));

@@ -6,7 +6,7 @@
 //! sent, and a room of somebody else is no computer of the person.
 
 use crate::connected::{Connected, Does, Pill, Row, Stands, agent, here};
-use crate::{Desk, Reach, connected, known};
+use crate::{Desk, Reach, connected, known, services};
 use nova_model::{
     AgentInfo, Server, ServerId, files,
     health::{Is, Part},
@@ -450,8 +450,10 @@ fn press(d: &Desk, same: &Same, row: Row, own: &Stands) -> Pill {
 /// The person began something in this row a moment ago, and it says how far that is.
 fn goes_on(c: &Connected, d: &Desk, row: Row) -> bool {
     match row {
-        Row::Agent(at) => agent(d, at).is_some_and(|it| it.renewing || c.failed.contains_key(&it.name)),
+        Row::Agent(at) => agent(d, at)
+            .is_some_and(|it| it.renewing || c.failed.contains_key(&it.name) || c.signs.contains_key(&it.name)),
         Row::GitHub => c.gets != connected::Gets::No,
+        Row::Theirs { .. } => false,
         Row::Server(id) => d.server(id).is_some_and(|it| it.on && it.login == Some(Login::Waiting)),
         _ => false,
     }
@@ -493,7 +495,11 @@ pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place,
         return Stands {
             title: own.title,
             idle,
-            about: format!("Works while {nick} is on"),
+            // An agent works over there, in a session of that computer. A service is used from here.
+            about: match row {
+                Row::Server(_) => format!("Works through {nick}"),
+                _ => format!("Works while {nick} is on"),
+            },
             does,
             ..Stands::default()
         };
@@ -518,6 +524,151 @@ pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place,
         Some((_, it)) => Stands { does, ..it },
         None => own,
     }
+}
+
+/// What one signs in to, whatever row it has at the moment: with its sign-in it gets another one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Want {
+    Agent(String),
+    GitHub,
+    Server(ServerId),
+}
+
+impl Want {
+    pub fn of(d: &Desk, row: Row) -> Option<Self> {
+        Some(match row {
+            Row::Agent(at) => Self::Agent(agent(d, at)?.name.clone()),
+            Row::Theirs { computer, at } => Self::Agent(their(d, computer, at)?.name.clone()),
+            Row::GitHub => Self::GitHub,
+            Row::Server(id) => Self::Server(id),
+            Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer => return None,
+        })
+    }
+
+    /// Its row now: that of this computer, as soon as it has one.
+    fn row(&self, d: &Desk, same: &Same) -> Option<Row> {
+        match self {
+            Self::Agent(name) => {
+                let own = d.agents_at(same.home?)?.iter().position(|it| it.name == *name).map(Row::Agent);
+                let is = |row: &Row| matches!(row, Row::Theirs { computer, at } if their(d, *computer, *at).is_some_and(|it| it.name == *name));
+                own.or_else(|| theirs(d).into_iter().find(is))
+            }
+            Self::GitHub => Some(Row::GitHub),
+            Self::Server(id) => d.server(*id).map(|_| same.head(Row::Server(*id))),
+        }
+    }
+}
+
+/// The row of this one now.
+pub fn row_of(d: &Desk, want: &Want) -> Option<Row> {
+    want.row(d, &Same::new(d))
+}
+
+/// It works on this computer.
+pub fn is_in(d: &Desk, want: &Want) -> bool {
+    let same = Same::new(d);
+    want.row(d, &same).is_some_and(|row| {
+        let it = place(d, &same, row, None);
+        it.at == Where::Here && it.good
+    })
+}
+
+/// One that a press gives to this computer.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Lack {
+    pub want: Want,
+    pub row: Row,
+    /// As people call it.
+    pub title: String,
+    pub does: Does,
+    /// Its program is not here either, and comes first.
+    pub comes: bool,
+}
+
+/// The three groups in numbers, and what is missing.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Sum {
+    /// So many work here.
+    pub here: usize,
+    /// So many services are used through that computer.
+    pub through: Vec<(usize, usize)>,
+    /// So many want a sign-in here, also those that the person signs in to right now.
+    pub missing: usize,
+    /// Those that wait for a press.
+    pub lacks: Vec<Lack>,
+}
+
+impl Sum {
+    /// In one line, which fits both the list with its heads and the card.
+    pub fn says(&self) -> String {
+        let here = match self.here {
+            0 => "Nothing works here yet".into(),
+            1 => "1 works here".into(),
+            n => format!("{n} work here"),
+        };
+        match self.missing {
+            0 => here,
+            1 => format!("{here}, 1 needs a sign-in"),
+            n => format!("{here}, {n} need a sign-in"),
+        }
+    }
+}
+
+/// The sign-in or the installer behind this press, where one press is enough. A plan stays with its computer, so it is missing
+/// here also when the other one has it.
+fn lack(d: &Desk, home: usize, row: Row, place: Place, it: &Stands) -> Option<Lack> {
+    let (_, does) = it.does.as_ref()?;
+    let is_here = match row {
+        Row::Agent(at) => of_agent(d, home, agent(d, at)?).is_some(),
+        Row::GitHub => github_here(d).is_some(),
+        _ => false,
+    };
+    let comes = match (row, does) {
+        (Row::Agent(_) | Row::GitHub, Does::Run(_)) if is_here => false,
+        // What is used nowhere is not brought either. OMP asks what it is to use before it signs in.
+        (Row::Agent(at), Does::Run(_)) if place.good && !known::takes_others(&agent(d, at)?.name) => true,
+        (Row::Theirs { computer, at }, Does::Run(_))
+            if place.good && !known::takes_others(&their(d, computer, at)?.name) =>
+        {
+            true
+        }
+        (Row::GitHub, Does::Run(_)) if place.good => true,
+        (Row::Server(_), Does::SignIn(_) | Does::Here(_) | Does::Key(_) | Does::Password(_))
+            if place.at == Where::SignIn =>
+        {
+            false
+        }
+        _ => return None,
+    };
+    let server = if let Row::Server(id) = row { d.server(id) } else { None };
+    let known = server.filter(|it| it.reach.mailbox().is_none()).and_then(services::known);
+    let title = known.map_or_else(|| it.title.clone(), |it| it.name.into());
+    Some(Lack { want: Want::of(d, row)?, row, title, does: does.clone(), comes })
+}
+
+/// `rows`: those with a place of their own, each with how it stands.
+pub(crate) fn sum(c: &Connected, d: &Desk, rows: impl Iterator<Item = (Row, Place, Stands)>) -> Sum {
+    let mut all = Sum::default();
+    let Some(home) = here(d) else { return all };
+    for (row, place, it) in rows {
+        if place.at == Where::Here {
+            all.here += usize::from(place.good);
+            continue;
+        }
+        if let (Row::Server(_), true, Some(at)) = (row, place.good, place.needs) {
+            match all.through.iter_mut().find(|it| it.0 == at) {
+                Some(it) => it.1 += 1,
+                None => all.through.push((at, 1)),
+            }
+        }
+        if let Some(it) = lack(d, home, row, place, &it) {
+            all.missing += 1;
+            all.lacks.push(it);
+        } else if goes_on(c, d, row) {
+            all.missing += 1;
+        }
+    }
+    all
 }
 
 /// What is wrong here with a thing that works there, and what helps. It stands in the opened row, as the row itself says

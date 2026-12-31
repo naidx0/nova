@@ -20,6 +20,9 @@ use crate::start::Icon;
 use crate::{clock, control, marks, pages, signs, talk, terminal};
 
 pub mod change;
+pub mod round;
+#[cfg(test)]
+mod round_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -97,7 +100,7 @@ struct Brings {
 }
 
 pub fn changed(news: &News) -> bool {
-    news.own::<Minute>()
+    news.own::<Minute>() || news.own::<round::Round>()
 }
 
 /// From now on it is looked again and again whether what was begun has come about.
@@ -193,6 +196,14 @@ pub fn shows_github(nova: &mut Nova) {
     nova.focus_box();
 }
 
+/// Nobody waits for it any more.
+fn github_stops(nova: &mut Nova) {
+    let Some(it) = nova.my::<Minute>().github.take() else { return };
+    nova.my::<Minute>().signs.retain(|runs| runs.terminal != it.terminal);
+    change::shuts(nova, it.terminal);
+    gets(nova, Gets::No);
+}
+
 /// Before each picture, while that runs.
 fn github_goes_on(nova: &mut Nova) {
     let Some(it) = &nova.see::<Minute>().github else { return };
@@ -209,6 +220,9 @@ fn github_goes_on(nova: &mut Nova) {
     if closed || ended || is == Some(Is::Good) {
         nova.my::<Minute>().github = None;
         let failed = ended && is == Some(Is::Missing);
+        if is == Some(Is::Good) {
+            control::is_in(nova, &works::Want::GitHub);
+        }
         let why = did_not_install("GitHub", &said);
         if failed && nova.desk.over() != nova_desk::Over::Settings {
             tells(nova, id, None, format!("GitHub did not install. {why}"));
@@ -228,6 +242,7 @@ fn github_goes_on(nova: &mut Nova) {
 /// The person typed in this terminal, so what was to run there runs in another one.
 pub fn moves(nova: &mut Nova, from: ThingId, to: ThingId) {
     change::moves(nova, from, to);
+    round::moves(nova, from, to);
     let it = nova.my::<Minute>();
     let all = it.signs.iter_mut().map(|it| &mut it.terminal);
     let all =
@@ -771,12 +786,22 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     read_there(nova);
     github_goes_on(nova);
     not_signed_out(nova);
+    control::whole::turn(nova);
+    let round = round::turn(nova);
     signed(nova);
     change::turn(nova);
+    round.into_iter().chain(looks_again(nova)).reduce(f64::min)
+}
+
+fn looks_again(nova: &mut Nova) -> Option<f64> {
     let (due, end) = nova.see::<Looks>().0?;
     let clock = nova.clock;
     // Nothing comes about while it is the person who is asked.
-    let waits = stuck(nova) && !asks_what(nova) || signing(nova) || change::runs(nova) || control::waits(nova);
+    let waits = stuck(nova) && !asks_what(nova)
+        || signing(nova)
+        || change::runs(nova)
+        || control::waits(nova)
+        || round::runs(nova);
     if clock >= end || !waits {
         nova.my::<Looks>().0 = None;
         return None;

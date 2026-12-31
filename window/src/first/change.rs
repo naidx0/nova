@@ -192,18 +192,7 @@ fn begins(nova: &mut Nova, (at, agent, label): (usize, String, String), then: Op
         if !nova.asks_or_does(yes.id()) {
             return nova.act(|d| d.check(at, Part::Agent(agent)));
         }
-        // Its terminal is a tab that nobody has to see.
-        let front = nova.desk.front();
-        let terminal = terminal::under(nova, out, &label);
-        nova.act(|d| {
-            d.under_all(|d| {
-                d.go(front);
-                // It took the place of an empty page.
-                if d.front() == View::Thing(terminal) {
-                    d.new_tab(nova_desk::Strip::Agent);
-                }
-            })
-        });
+        let terminal = super::round::behind(nova, out, &label);
         // It can hang there, or ask something.
         let line = format!("Signing out of {label}");
         yes.says(nova, &line, (SHOW, Rc::new(move |nova: &mut Nova| shows(nova, terminal))));
@@ -326,7 +315,7 @@ fn new_one(nova: &mut Nova) {
 }
 
 /// Its command ends with its terminal, so nobody signs in later in a browser that is still open.
-fn shuts(nova: &mut Nova, terminal: ThingId) {
+pub(super) fn shuts(nova: &mut Nova, terminal: ThingId) {
     if !terminal::is_theirs(nova, terminal) {
         nova.act(|d| {
             d.under_all(|d| d.settle(terminal, true));

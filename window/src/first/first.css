@@ -4,9 +4,10 @@
 .cannot-says { flex: 1; }
 /* The first minute: one question and one press for each plan, then what happens now, in the same place. Under it stands what
    needs no agent, and nothing else until somebody can answer. */
-.no-agent:not(.writes-on) > :not(.minute, .minute-kinds), .writes-on > .minute-kinds { display: none; }
+.no-agent:not(.writes-on) > :not(.minute, .minute-kinds, .minute-whole), .writes-on > .minute-kinds { display: none; }
 .writes-on > .minute { margin-bottom: 24px; }
 .minute-kinds { margin-top: 28px; }
+.minute-whole { margin-bottom: 28px; }
 .minute-plans { max-width: 424px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
 /* One line or two, the marks stand in one row. */
