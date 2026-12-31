@@ -880,3 +880,23 @@ fn a_helper_is_taken_from_its_line_and_stands_beside() {
     let there = s.window.nova.desk.tab().unwrap().panes().iter().map(|it| it.view.thing()).collect::<Vec<_>>();
     assert!(who.iter().any(|it| there.contains(&Some(*it))), "{there:?}");
 }
+
+/// Without a hand too, by the keys: it opens, or another session gets it.
+#[test]
+fn a_helper_is_given_by_the_keys_of_its_line() {
+    let mut s = Screen::new();
+    let (_, who) = parts(&mut s, 2);
+    let line = s.all(".helpers-line")[0];
+    s.window.ui.focus(line);
+    s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Give to\u{2026}"]);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    let first = s.each(".pop:not(.closing) .mi").remove(0);
+    s.choose(&first);
+    s.run(300.0);
+    let said = s.window.nova.note().unwrap_or_default().to_owned();
+    assert_eq!(said, format!("Given to {first}"));
+    assert!(who.iter().all(|it| s.window.nova.desk.paper(*it).files.is_empty()), "not to itself");
+}
