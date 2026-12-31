@@ -89,7 +89,7 @@ pub struct Own {
     pub halves: RefCell<HashMap<PathBuf, Half>>,
     /// The window it lies in while an agent has it and the person does not look.
     pub away_in: RefCell<Option<Retained<Away>>>,
-    pub brings: super::brings::Waits,
+    pub far: super::brings::Waits,
 }
 
 /// After a load that was given up another one begins within this time, or none.
@@ -246,7 +246,7 @@ impl Page {
     pub fn closes(&self, loading: bool) {
         self.answer(false, None);
         self.no_places();
-        self.brings.clear();
+        self.far.clear();
         let view = self.resumed();
         self.empties(loading);
         self.hand.docs.borrow_mut().clear();
@@ -1046,7 +1046,7 @@ impl Page {
                 return WKNavigationActionPolicy::Cancel;
             }
             if whole == Some(true) {
-                self.brings.goes_to(far.then(|| address.clone()));
+                self.far.goes_to(far.then(|| address.clone()));
                 // From a page of an extension to a site, for that is another kind of page.
                 if let Some(inner) = self.up.upgrade().filter(|_| self.own.get() && scheme.starts_with("http")) {
                     inner.jobs.push(Job::Elsewhere { page: self.id, address });

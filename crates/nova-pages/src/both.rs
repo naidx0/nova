@@ -610,7 +610,7 @@ impl Pages {
 
     /// What a page that lies on another computer wanted: `News::Wants`. One that is not waiting for it any more says nothing.
     pub fn brings(&self, id: PageId, no: u64, got: Result<Part, Lacks>) {
-        self.with(id, |page| page.brings(no, got));
+        self.with(id, |page| page.far_gives(no, got));
     }
 
     /// None when there is no such page, or the engine would not.

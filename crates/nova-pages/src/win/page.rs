@@ -82,7 +82,7 @@ pub struct Own {
     weight: Cell<u64>,
     /// The engine was told that it needs less now.
     less: Cell<bool>,
-    pub brings: super::brings::Waits,
+    pub far: super::brings::Waits,
 }
 
 /// And under which name it comes down, which is no other's.
@@ -341,7 +341,7 @@ impl Page {
         // SAFETY: live objects on their own thread, or ones that say no.
         unsafe {
             let waits = self.opener.take().map(|o| o.1).into_iter().chain(self.dialog.take().map(|d| d.1));
-            for wait in waits.chain(self.brings.clear()) {
+            for wait in waits.chain(self.far.clear()) {
                 let _ = wait.Complete();
             }
             if let Some(control) = self.control.take() {
@@ -757,7 +757,7 @@ impl Page {
 
     fn navigate(&self, control: &Control, address: &str) {
         *self.folder.borrow_mut() = folder(address);
-        self.brings.goes_to(address);
+        self.far.goes_to(address);
         // SAFETY: a live view on its own thread.
         if let Err(why) = unsafe { control.view.Navigate(&HSTRING::from(address)) } {
             self.shared.note(|board| {
@@ -1142,7 +1142,7 @@ impl Page {
                     if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address) {
                         return args.SetCancel(true);
                     }
-                    page.brings.goes_to(&address);
+                    page.far.goes_to(&address);
                     *page.folder.borrow_mut() = folder(&address);
                 }
                 page.starts_to_load();

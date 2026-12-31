@@ -56,7 +56,7 @@ pub struct Beside {
     /// Since when a page waits, and what its line says of that.
     waits: HashMap<ThingId, (f64, bool)>,
     #[cfg(test)]
-    pub gave: Vec<(u64, Result<Part, Lacks>)>,
+    gave: Vec<(u64, Result<Part, Lacks>)>,
 }
 
 impl Default for Beside {
@@ -263,7 +263,7 @@ pub fn wants(nova: &mut Nova, thing: ThingId, page: PageId, it: Wants) {
 fn gives(nova: &mut Nova, page: PageId, no: u64, got: Result<Part, Lacks>) {
     #[cfg(test)]
     mine(nova).gave.push((no, got.clone()));
-    pages::brings(nova, page, no, got);
+    pages::far_gives(nova, page, no, got);
 }
 
 /// Gives what is here, and asks for what is not. A film and twenty pictures get theirs in turn.
@@ -477,4 +477,27 @@ pub fn says(nova: &Nova, thing: ThingId, page: bool) -> Option<String> {
         true if comes() => format!("Coming from {name}"),
         _ => format!("on {name}"),
     })
+}
+
+/// The questions on their way: each with the whole path there and from where on.
+#[cfg(test)]
+pub fn asked(nova: &Nova) -> Vec<(u64, String, u64)> {
+    let mine = &nova.see::<Files>().far.beside;
+    let whole = |it: &Asked| format!("{}/{}", mine.places[&it.key.0].1, it.key.1);
+    let mut all: Vec<_> = mine.asked.iter().map(|(id, it)| (*id, whole(it), it.at)).collect();
+    all.sort();
+    all
+}
+
+/// What the page got, by its own numbers.
+#[cfg(test)]
+pub fn gave(nova: &mut Nova) -> Vec<(u64, Result<Part, Lacks>)> {
+    std::mem::take(&mut mine(nova).gave)
+}
+
+/// As if nobody had looked for a while.
+#[cfg(test)]
+pub fn grows_old(nova: &mut Nova) {
+    let old = Instant::now().checked_sub(2 * LOOKS);
+    mine(nova).kept.values_mut().for_each(|it| it.sure = old.filter(|_| it.sure.is_some()));
 }

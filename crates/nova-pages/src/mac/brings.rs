@@ -146,7 +146,7 @@ impl Page {
 
     /// Who asks is the page itself on its way there, or a frame that shows something of the same folder.
     fn far_may(&self, task: &ProtocolObject<dyn WKURLSchemeTask>, address: &str, place: uuid::Uuid) -> bool {
-        if self.brings.is_next(address) {
+        if self.far.is_next(address) {
             return true;
         }
         let its: &AnyObject = task.as_ref();
@@ -167,16 +167,16 @@ impl Page {
         let far = far_page::of(&address).filter(|it| gets && self.far_may(task, &address, it.place));
         let Some(far) = far.filter(|it| far_page::may(&it.name)) else { return no(task) };
         let range = request.valueForHTTPHeaderField(ns_string!("Range")).and_then(|it| part(&it.to_string()));
-        let n = self.brings.count.get() + 1;
-        self.brings.count.set(n);
+        let n = self.far.count.get() + 1;
+        self.far.count.set(n);
         let wants = Wants { no: n, place: far.place, name: far.name, part: range };
-        self.brings.tasks.borrow_mut().insert(n, (task.retain(), wants.clone(), far.right.clone()));
+        self.far.tasks.borrow_mut().insert(n, (task.retain(), wants.clone(), far.right.clone()));
         let Some(right) = far.right else { return self.tell(News::Wants(wants)) };
         // Its own host. What came from there is another's to the page, so it shows it and cannot read it.
         let goes = sel!(_willPerformRedirection:newRequest:completionHandler:);
         let to = NSURL::URLWithString(&NSString::from_str(&right)).filter(|_| task.respondsToSelector(goes));
         let Some((to, url)) = to.zip(request.URL()) else {
-            self.brings.tasks.borrow_mut().remove(&n);
+            self.far.tasks.borrow_mut().remove(&n);
             return no(task);
         };
         let next = request.mutableCopy();
@@ -193,8 +193,8 @@ impl Page {
         let then = RcBlock::new(move |went: *mut NSURLRequest| {
             let Some(page) = page.upgrade() else { return };
             if went.is_null() {
-                page.brings.tasks.borrow_mut().remove(&n);
-            } else if page.brings.tasks.borrow().contains_key(&n) {
+                page.far.tasks.borrow_mut().remove(&n);
+            } else if page.far.tasks.borrow().contains_key(&n) {
                 page.tell(News::Wants(wants.clone()));
             }
         });
@@ -207,11 +207,11 @@ impl Page {
 
     fn far_stops(&self, task: &ProtocolObject<dyn WKURLSchemeTask>) {
         let at: *const ProtocolObject<dyn WKURLSchemeTask> = task;
-        self.brings.tasks.borrow_mut().retain(|_, it| !std::ptr::addr_eq(&*it.0, at));
+        self.far.tasks.borrow_mut().retain(|_, it| !std::ptr::addr_eq(&*it.0, at));
     }
 
-    pub fn brings(&self, no: u64, got: Result<Part, Lacks>) {
-        let task = self.brings.tasks.borrow_mut().remove(&no);
+    pub fn far_gives(&self, no: u64, got: Result<Part, Lacks>) {
+        let task = self.far.tasks.borrow_mut().remove(&no);
         if let Some((task, wants, at)) = task {
             tells(&task, &wants, got, at.as_deref());
         }

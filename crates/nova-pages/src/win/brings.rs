@@ -47,7 +47,7 @@ impl Page {
     /// shows. Any address that is none of another computer's is no matter of this.
     pub fn far_may(&self, address: &str) -> bool {
         let to = place(address);
-        to.is_none() || to == self.brings.next.get() || to == self.shows_far()
+        to.is_none() || to == self.far.next.get() || to == self.shows_far()
     }
 
     fn shows_far(&self) -> Option<Uuid> {
@@ -60,7 +60,7 @@ impl Page {
             let request = args.Request()?;
             // The page itself comes before it is what one sees. All else is asked for by what is there.
             let itself = ask(|it| args.ResourceContext(it)) == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
-            let its = [self.shows_far(), self.brings.next.get().filter(|_| itself)].contains(&Some(far.place));
+            let its = [self.shows_far(), self.far.next.get().filter(|_| itself)].contains(&Some(far.place));
             let wants = |no, part| Wants { no, place: far.place, name: far.name.clone(), part };
             if !its || read(|p| request.Method(p)) != "GET" || !far_page::may(&far.name) {
                 return self.far_says(args, &wants(0, None), Err(Lacks::Shut));
@@ -71,17 +71,17 @@ impl Page {
                 let Some(engine) = self.made_by() else { return Ok(()) };
                 return args.SetResponse(&engine.CreateWebResourceResponse(None, 302, w!("Found"), &head)?);
             }
-            let no = self.brings.count.get() + 1;
-            self.brings.count.set(no);
+            let no = self.far.count.get() + 1;
+            self.far.count.set(no);
             let wants = wants(no, part(&read(|p| request.Headers()?.GetHeader(w!("Range"), p))));
-            self.brings.tasks.borrow_mut().insert(no, (args.clone(), args.GetDeferral()?, wants.clone()));
+            self.far.tasks.borrow_mut().insert(no, (args.clone(), args.GetDeferral()?, wants.clone()));
             self.tell(News::Wants(wants));
             Ok(())
         }
     }
 
-    pub fn brings(self: &Rc<Self>, no: u64, got: std::result::Result<Part, Lacks>) {
-        let task = self.brings.tasks.borrow_mut().remove(&no);
+    pub fn far_gives(self: &Rc<Self>, no: u64, got: std::result::Result<Part, Lacks>) {
+        let task = self.far.tasks.borrow_mut().remove(&no);
         if let Some((args, wait, wants)) = task {
             _ = self.far_says(&args, &wants, got);
             // SAFETY: a live object on its own thread, told once.

@@ -371,6 +371,12 @@ fn web(nova: &mut Nova) -> &mut Web {
     nova.my()
 }
 
+/// Whether a page was made for it, for the tests of others.
+#[cfg(test)]
+pub fn is_open(nova: &Nova, thing: ThingId) -> bool {
+    page(nova, thing).is_some()
+}
+
 /// The own sign of a site, when it is known.
 pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> bool {
     seen(nova).known.icon(url).map(|it| icon::shows(doc, at, it)).is_some()
@@ -729,7 +735,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 }
 
 /// What a page wanted that lies beside it on another computer.
-pub fn brings(nova: &Nova, id: PageId, no: u64, got: Result<nova_pages::Part, nova_pages::Lacks>) {
+pub fn far_gives(nova: &Nova, id: PageId, no: u64, got: Result<nova_pages::Part, nova_pages::Lacks>) {
     seen(nova).pages.iter().for_each(|pages| pages.brings(id, no, got.clone()));
 }
 
@@ -1131,7 +1137,10 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     if let Says::Wants(it) = says {
         // It is still on its way into this window. Then it asks once it is here.
         if nova.desk.thing(thing).is_none() || seen(nova).comes.iter().any(|it| it.0 == id) {
-            return page_mut(nova, thing).into_iter().for_each(|page| page.wants.push(it));
+            if let Some(page) = page_mut(nova, thing) {
+                page.wants.push(it);
+            }
+            return;
         }
         return files::far::wants(nova, thing, id, it);
     }
