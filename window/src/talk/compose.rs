@@ -399,22 +399,6 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
 /// What it does now stands in the talk where one sees it.
 pub(super) struct StepSeen(pub bool);
 
-/// What came of its turn until now, a number and a word each: "6 read", "2 changed", "+19 \u{2212}10", "3 commands", "46 passed".
-fn tallied(it: nova_desk::Tally) -> Vec<(&'static str, String, String)> {
-    let one = |is, n: usize, what: &str| (n > 0).then(|| (is, n.to_string(), what.to_owned()));
-    let lines = Some(it.lines).filter(|it| it.0 + it.1 > 0);
-    [
-        one("came-read", it.read, "read"),
-        one("came-files", it.changed, "changed"),
-        lines.map(|it| ("came-lines", words::lines(it.0, it.1).replace('-', "\u{2212}"), String::new())),
-        one("came-ran", it.commands, if it.commands == 1 { "command" } else { "commands" }),
-        one("came-tests", it.passed, "passed"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
 fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked, seen: bool) -> NodeId {
@@ -498,7 +482,6 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
             None => (since, says),
         }
     });
-    let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
     // That a computer is away says the line over this one (`relay`), and that the engine is gone the foot.
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
@@ -578,11 +561,6 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </div>
                     }
                     <span class="with-grows"></span>
-                    if !came.is_empty() {
-                        <span class="talk-came digits" aria-label={came.iter().map(|it| format!("{} {}", it.1, it.2)).collect::<Vec<_>>().join(", ")}>
-                            for (is, n, what) in came, key = is { <span class={is}>if !n.is_empty() { {|doc: &mut Document, at| crate::count::bare(doc, at, &n)} }<span>{what}</span></span> }
-                        </span>
-                    }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
                     if let Some(it) = off {
                         {|doc: &mut Document, at| plans::way(doc, at, it, line.clone())}
@@ -596,7 +574,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             } else {
                                 signs::helper(doc, at, who, far)
                             }}</span> }
-                            <span class="digits of" style:--letters={if waits { 0 } else { 2 * it.steps.len().to_string().len() + 2 }}>{|doc: &mut Document, at| crate::count::bare(doc, at, &if waits { it.count() } else { format!("{} of {}", it.at + 1, it.steps.len()) })}</span><span class="fades">{&it.says}</span>
+                            {|doc: &mut Document, at| plans::ring::draw(doc, at, &it.steps.iter().map(|it| it.0).collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
                             <button id={format!("remove-plan-{thing}")} class="icon small step-gone" title="Remove the plan" aria-label="Remove the plan"
@@ -735,7 +713,7 @@ fn plus(nova: &mut Nova, thing: ThingId) {
         in_box(
             Some(Of::Agents),
             item(
-                Icon::Goal,
+                Icon::Plan,
                 if nova.desk.plan(thing).is_some() { "Open the plan" } else { "Write a plan" },
                 move |n| plans::open(n, thing),
             ),

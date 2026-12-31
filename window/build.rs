@@ -67,6 +67,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("x", "carbon/close"),
     ("folder", "own/folder"),
     ("goal", "material/checklist-sharp"),
+    ("plan", "own/plan"),
     ("diff", "material/difference-outline-sharp"),
     ("refresh-cw", "carbon/renew"),
     ("filter", "own/filter"),
