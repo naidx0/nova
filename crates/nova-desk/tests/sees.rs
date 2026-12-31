@@ -5252,6 +5252,32 @@ fn what_does_not_get_into_the_work_waits_a_second_later() {
     assert_eq!(unread(&w, t), [("The other till.".to_owned(), false, None)]);
 }
 
+/// Over a slow line nothing comes back for seconds, and the message does not blink for that: only its engine says that it waits.
+#[test]
+fn over_a_slow_line_it_stays_as_it_went() {
+    let (mut w, t, run) = at_work(true, true);
+    let later = |w: &mut World, ms: Ms| {
+        w.app.now += ms;
+        w.app.desk.time(w.app.now);
+    };
+    w.app.desk.typed(t, "The other till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 4_000);
+    assert!(unread(&w, t)[0].1, "nobody said that it waits");
+    w.act();
+    w.rest();
+    later(&mut w, 900);
+    assert!(unread(&w, t)[0].1, "its engine has it since a moment");
+    becomes(&mut w, t, "The other till.", run, Sent::Starting, Some(1));
+    later(&mut w, 60_000);
+    assert!(unread(&w, t)[0].1, "its agent has it");
+
+    w.app.desk.typed(t, "The last till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 10_000);
+    assert!(!unread(&w, t)[1].1, "nothing at all came back");
+}
+
 /// At a computer that is away nothing goes into any work.
 #[test]
 fn what_i_say_to_a_computer_that_is_away_is_not_sent() {
