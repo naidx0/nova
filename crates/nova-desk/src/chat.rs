@@ -2825,6 +2825,11 @@ impl Chat {
         if failed > 0 { format!("{says}, {failed} {}", words::FAILED) } else { says }
     }
 
+    /// Whether it did something for that, or only answered.
+    pub(crate) fn took_steps(&self, end: &Item) -> bool {
+        self.before(end.n).any(|i| matches!(i.body, Body::Call(_) | Body::Did(_)))
+    }
+
     /// How the turn ended that ends here, with what the last run of its tests said.
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };

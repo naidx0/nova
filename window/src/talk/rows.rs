@@ -647,9 +647,9 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     };
     // In Nova's own talk that line is in this one. Elsewhere it stands over the answer.
     let below = told.as_ref().filter(|_| around.messenger).and_then(|_| folded(i + 1));
-    // Elsewhere "Done in 18 s" does, or the row that says how it ended.
+    // Elsewhere "Done in 18 s" says how long it took, or the row that says how it ended. Under a plain answer it stands by itself.
     let worked = below.as_ref().map(|it| it.open);
-    let worked = worked.or(told.as_ref().filter(|it| it.folded || !around.messenger).map(|_| false));
+    let worked = worked.or(told.as_ref().filter(|it| it.folded || !around.messenger && !it.plain).map(|_| false));
     let in_line = around.messenger
         && kind(&row.is) == "row-fold"
         && i.checked_sub(1).is_some_and(|i| nova.desk.told(thing, i).is_some());
@@ -1981,11 +1981,8 @@ fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
-                    <span class="sign">match step.state {
-                        StepState::Done => <i:check/>,
-                        StepState::Now => <i:arrow-right/>,
-                        StepState::Todo => <i></i>,
-                    }</span>
+                    // While it works this list stands over the box, with the Comb at its step. Here nobody is at one.
+                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
                     <span>{&step.text}</span>
                 </p>
             }

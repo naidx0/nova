@@ -571,6 +571,36 @@ fn each_line_of_the_agents_list_has_a_sign_and_its_card_is_as_wide_as_its_words(
     }
 }
 
+/// A plain answer, work with steps, and the agent's list under them (#730). `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_end_of_a_turn_and_of_a_list() {
+    use nova_model::{Phase, Plan, Step, StepState};
+    let step = |text: &str, state| Step { text: text.into(), state };
+    let steps = vec![
+        step("Ambach", StepState::Done),
+        step("Birkenau", StepState::Done),
+        step("Feldberg", StepState::Now),
+        step("Gartenweg", StepState::Todo),
+    ];
+    for look in ["night", "dusk", "black", "ultra"] {
+        let mut t = Told::new();
+        t.s.window.nova.act(|d| _ = d.set("frame", look));
+        t.puts(words("We are open until eight on Sundays."), 0);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 1_000, ..Ended::default() }), 200_000);
+        t.puts(super::plain_tests::mine("Ask in every street."), 100_000);
+        t.does(ran("npm test", "46 passed"));
+        t.puts(Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps: steps.clone() }] }), 0);
+        t.puts(words("Two streets are left."), 0);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 27_000, ..Ended::default() }), 60_000);
+        t.puts(super::plain_tests::mine("And tomorrow?"), 0);
+        t.puts(words("The same, from nine."), 0);
+        t.works(false);
+        t.puts(Body::Ended(Ended { why: Why::Done, took: 2_000, ..Ended::default() }), 0);
+        t.s.shots(&format!("ends-{look}"), &[(480.0, 900.0), (860.0, 900.0)], 900.0);
+    }
+}
+
 /// "The live place shows the output as it comes, in the colours that the program gives it" (LEAD, 30 December, 23:01, #730).
 #[test]
 fn what_a_program_prints_has_its_colours() {

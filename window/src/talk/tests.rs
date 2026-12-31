@@ -4552,10 +4552,11 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     for (told, text) in [(told, "It is **mended**.\n\n- once"), (old, "It was ## so.")] {
         let copy = s.part(told, ".told-copy");
         assert!(s.rect(copy)[0] >= s.rect(told)[0], "its ground is cut off on the left");
-        let [_, _, wide, high] = s.rect(copy);
-        // How it ended stands first, at the edge of the words.
-        let ends = s.part(told, ".told-end");
-        let x = s.rect(ends)[0];
+        let [x, _, wide, high] = s.rect(copy);
+        // What stands first begins at the edge of the words: how the work ended, and under a plain answer Copy.
+        let ends = s.window.ui.query_all_in(told, ".told-end").unwrap().first().copied();
+        assert_eq!(ends.is_some(), text.contains("mended"));
+        let x = ends.map_or(x + 5.0, |it| s.rect(it)[0]);
         assert!(wide >= 24.0 && high >= 24.0 && (x - answer[0]).abs() < 1.0, "{x} under {answer:?}");
         s.press_with(copy, PointerButton::Primary);
         assert_eq!(s.clipboard().as_deref(), Some(text));

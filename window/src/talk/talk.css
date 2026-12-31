@@ -606,7 +606,7 @@
 .goes-on { display: flex; flex-wrap: wrap; gap: 8px; }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
-.card { padding: 14px; display: grid; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
+.card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
 .card.away { display: none; }
 .card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
 .card-name span { font: var(--interface); color: var(--words3); }
