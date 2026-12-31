@@ -1595,6 +1595,30 @@ fn a_common_word_is_found_and_counted_as_if_each_message_was_read() {
     }
 }
 
+/// What comes, goes to another talk or is gone after the first such question is found where it is then.
+#[test]
+fn a_common_word_is_found_where_its_messages_are_now() {
+    let (_folder, mut b) = brain();
+    let one =
+        |n: i64, talk: &str, text: &str| came(&format!("m{n}"), talk, "ada@example.com", (5_000 - n) * 60_000, text);
+    b.put("mail", &(0..2_500).map(|n| one(n, "t1", "river")).collect::<Vec<_>>(), None, NOW).unwrap();
+    b.put("mail", &[one(2_500, "t2", "sand")], None, NOW).unwrap();
+    let look = Look { words: "river".into(), count: 9, days: vec![NOW - 5_000 * 60_000], ..Look::default() };
+    let shows = |b: &Brain| {
+        let got = b.stream(&look, NOW).unwrap();
+        let all = got.sifts.unwrap().all;
+        (got.talks.into_iter().map(|it| it.title).collect::<Vec<_>>(), all)
+    };
+    assert_eq!(shows(&b), (vec!["About t1".to_owned()], 1));
+    b.put("mail", &[one(2_501, "t3", "river")], None, NOW).unwrap();
+    assert_eq!(shows(&b), (vec!["About t3".to_owned(), "About t1".to_owned()], 2));
+    // The mailbox says that it belongs to the second one.
+    let second = b.stream(&Look { words: "sand".into(), count: 9, ..Look::default() }, NOW).unwrap().talks[0].id;
+    b.joins(second, &[one(2_501, "t3", "river")], NOW).unwrap();
+    assert_eq!(shows(&b).1, 2);
+    assert_eq!(b.stream(&look, NOW).unwrap().talks[0].id, second);
+}
+
 #[test]
 fn a_filtered_search_counts_all_talks_and_keeps_the_open_one() {
     let (_folder, mut b) = brain();
