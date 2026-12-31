@@ -216,6 +216,46 @@ async fn a_question_without_an_answer_is_asked_again_after_a_break() {
     assert_eq!(again.hear().await, asks);
 }
 
+/// Hours later the letter can say something else, or nobody wants it any more. Only the person sends it.
+#[tokio::test]
+async fn a_press_on_send_is_never_said_again_after_a_break() {
+    use nova_model::{brain::AskBrain, wrote::DoLetter};
+    let (_folder, local) = folder();
+    let mut door = local.listen().unwrap();
+    let (up, mut down) = connect(local, "test");
+    let owner = HostId::new();
+    let send = |id| {
+        let it = DoLetter::Send { id: Default::default(), says: Default::default() };
+        Up::Get { id, get: Get::Inbox(AskBrain::Letter(it)) }
+    };
+    let asks = |id| Up::Get { id, get: Get::Agents };
+    let mut next = async || timeout(SOON, down.recv()).await.unwrap().unwrap();
+    let mut one = Host::accept(&mut door, owner).await;
+    assert!(matches!(next().await, Down::Welcome { .. }));
+    up.send(send(1)).unwrap();
+    up.send(asks(2)).unwrap();
+    assert_eq!((one.hear().await, one.hear().await), (send(1), asks(2)));
+    drop(one);
+    // Whoever pressed hears of it at once, so that nothing waits in silence.
+    assert!(matches!(next().await, Down::Got { id: 1, got: Err(_) }));
+    assert!(matches!(next().await, Down::Bye { .. }));
+    // Neither does one go that was pressed before the line was there again.
+    up.send(send(3)).unwrap();
+    assert!(matches!(next().await, Down::Got { id: 3, got: Err(_) }));
+    let stream = timeout(SOON, door.next()).await.unwrap().unwrap();
+    up.send(send(4)).unwrap();
+    up.send(asks(5)).unwrap();
+    let mut again = Host::on(stream, owner).await;
+    assert_eq!((again.hear().await, again.hear().await), (asks(2), asks(5)));
+    assert!(matches!(next().await, Down::Welcome { .. }));
+    assert!(matches!(next().await, Down::Got { id: 4, got: Err(_) }));
+    // On a line that holds it goes, once.
+    up.send(send(6)).unwrap();
+    assert_eq!(again.hear().await, send(6));
+    let _again = again.say(Down::Got { id: 6, got: Ok(Got::Runs) });
+    assert_eq!(next().await, Down::Got { id: 6, got: Ok(Got::Runs) });
+}
+
 #[tokio::test]
 async fn a_replacement_gets_no_old_questions_pages_or_work_queued_during_hello() {
     let (_folder, local) = folder();

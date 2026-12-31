@@ -814,6 +814,15 @@ impl Engine {
                         Got::Inbox(brain::GotBrain::Did(was))
                     }
                     Get::Inbox(brain::AskBrain::Letter(it)) => {
+                        let gone =
+                            |had: &wrote::Wrote| !matches!(had.stage, wrote::Stage::Draft | wrote::Stage::Unknown);
+                        let had = self.wrote.iter().flatten().find(|had| had.id == it.id());
+                        if matches!(it, wrote::DoLetter::Keep { .. }) && had.is_some_and(gone) {
+                            let words = "It has gone already.".into();
+                            let no = Down::Got { id, got: Err(No { code: NoCode::Late, words }) };
+                            line.down.push_back(no);
+                            return true;
+                        }
                         self.wrote_did.push(it.clone());
                         let all = self.wrote.get_or_insert_default();
                         Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it))
@@ -929,6 +938,12 @@ impl Engine {
     }
 
     /// The time to take it back is over: it goes, or the mailbox says why not.
+    /// Its answer gets lost.
+    pub fn hears_letter(&mut self, it: wrote::DoLetter) -> brain::GotBrain {
+        let all = self.wrote.get_or_insert_default();
+        writes_letter(&mut self.now, all, &self.came, &self.given, it)
+    }
+
     pub fn letters_go(&mut self) {
         for it in self.wrote.iter_mut().flatten().filter(|it| matches!(it.stage, wrote::Stage::Holds(_))) {
             self.now += 1;
@@ -2005,6 +2020,9 @@ impl App {
         if !link.away {
             link.away = true;
             link.old.clear();
+            // The link says this only once, and here the window hears nothing of that but the end of the line.
+            link.gets
+                .retain(|(_, get)| !matches!(get, Get::Inbox(brain::AskBrain::Letter(wrote::DoLetter::Send { .. }))));
             self.desk.time(self.now);
             let road = self.road(at);
             self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });

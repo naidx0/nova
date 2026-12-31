@@ -152,6 +152,56 @@ fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_ta
 }
 
 #[test]
+fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.after(1_000);
+    assert!(w.app.desk.send_letter(id));
+    w.app.cut(&mut w.all, LAPTOP);
+    let it = w.app.desk.letter(id).unwrap();
+    assert!(it.is_draft() && !it.sends(), "the button is no longer grey");
+    assert!(it.wrong.contains("line to Laptop broke"), "{}", it.wrong);
+    assert_eq!(w.app.notes.iter().filter(|it| it.contains("The proof")).count(), 1, "{:?}", w.app.notes);
+    w.types(id, "Page five is wrong.");
+    w.app.desk.look_at_came();
+    w.after(6_000);
+    w.app.desk.look_at_came();
+    w.after(6_000);
+    // The computer is there again. Nothing went, the new words are there, and it says so.
+    let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
+    assert_eq!((there.stage, &*there.says.text), (Stage::Draft, "Page five is wrong."));
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.text, it.wrong.contains("did not go")), ("Page five is wrong.", true), "{}", it.wrong);
+    assert!(w.app.desk.send_letter(id));
+    w.rest();
+    assert!(matches!(w.app.desk.letter(id).unwrap().it.stage, Stage::Holds(_)));
+    assert_eq!(w.app.desk.letter(id).unwrap().wrong, "");
+}
+
+#[test]
+fn a_letter_that_was_there_before_the_line_broke_says_so_when_it_is_back() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.after(1_000);
+    let says = w.app.desk.letter(id).unwrap().it.says.clone();
+    assert!(w.app.desk.send_letter(id));
+    w.app.cut(&mut w.all, LAPTOP);
+    // Its engine had heard it, only the answer was lost.
+    w.all[LAPTOP].hears_letter(DoLetter::Send { id, says });
+    w.types(id, "Page five is wrong.");
+    w.rest();
+    w.app.desk.look_at_came();
+    w.after(6_000);
+    let it = w.app.desk.letter(id).unwrap();
+    assert!(matches!(it.it.stage, Stage::Holds(_)), "{it:?}");
+    assert_eq!((&*it.it.says.text, &*it.wrong), ("Page four is right.", ""));
+}
+
+#[test]
 fn a_draft_is_there_after_the_window_begins_anew_and_at_the_other_window() {
     let mut w = World::new();
     let id = w.begins(Begins::Answer);

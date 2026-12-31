@@ -126,6 +126,8 @@ async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_tal
     assert_eq!(post.sent(), Vec::<String>::new());
     // Send twice is one letter.
     s.does(DoLetter::Send { id: it.id, says: held.says.clone() }).await.unwrap();
+    // The words of the last press are those that go.
+    s.does(DoLetter::Send { id: it.id, says: says(&it, "Page two is wrong. The rest is fine.") }).await.unwrap();
     let there = s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
     assert_eq!(there.says.text, "", "its words lie in its talk now, and nowhere else");
     let sent = post.sent();
@@ -135,7 +137,7 @@ async fn an_answer_waits_a_moment_after_send_and_goes_once_and_stands_in_its_tal
     // It is there without a look, and nobody waits any more.
     let all = s.words(talk.id).await;
     let last = all.last().unwrap();
-    assert!(all.len() == 2 && last.mine && last.text.contains("Page two is wrong"), "{all:?}");
+    assert!(all.len() == 2 && last.mine && last.text.contains("Page two is wrong. The rest"), "{all:?}");
     let stream = s.stream(Which::Open).await;
     assert_eq!((stream.waits, stream.letters.len()), (0, 0), "its card is over, too");
     tokio::time::sleep(Duration::from_millis(900)).await;
