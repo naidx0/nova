@@ -200,8 +200,23 @@ pub fn send_text(line: &str) {
     _ = out.flush();
 }
 
+/// A test that asks which programs are left lays a file `programs` beside this one. Each says its number and its birth there,
+/// what it is, and the session that it has. `-`: Nova asks it something for itself.
+fn counted() {
+    let Ok(own) = env::current_exe() else { return };
+    let Ok(mut all) = fs::OpenOptions::new().append(true).open(own.with_file_name("programs")) else { return };
+    let what = match env::args().nth(1).as_deref() {
+        Some(it @ ("stays" | "parent" | "child")) => it.into(),
+        Some("--version") => return,
+        _ => own.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+    };
+    let session = env::var("NOVA_SESSION").unwrap_or_else(|_| "-".into());
+    _ = all.write_all(format!("{} {what} {session}\n", std::process::id()).as_bytes());
+}
+
 /// Is this start to go wrong?
 pub fn start() -> String {
+    counted();
     match env::args().nth(1).as_deref() {
         Some("parent") => {
             if let Ok(mut child) = env::current_exe().and_then(|own| Command::new(own).arg("child").spawn()) {
@@ -779,6 +794,16 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                     break;
                 }
             }
+        }
+        // In the middle of its work: a command in front, one behind it, and what was said to it is heard only later. A real one
+        // that is at work does not look whether anybody still hears it.
+        "is deep in it" => {
+            leaves("run");
+            fake.starts("one", &Did::Test);
+            let _runs = real();
+            say(fake, "one");
+            sleep(Duration::from_secs(40));
+            exit(0)
         }
         "survivor" => {
             fake.starts("one", &Did::Test);

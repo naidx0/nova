@@ -31,6 +31,7 @@ mod door_calls;
 mod door_faults;
 mod door_storm;
 mod drafts;
+mod ended;
 mod errands;
 mod fits;
 mod goals;
