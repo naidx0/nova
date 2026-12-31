@@ -8,6 +8,8 @@
 .ask-mark { flex: none; display: grid; width: 18px; height: 18px; color: var(--ask); }
 .ask-mark .ico { width: 18px; height: 18px; }
 .ask-title { flex: 1; color: var(--words); font: var(--asked); }
+.act.ask-by { flex: 0 1 auto; min-width: 0; max-width: 40%; height: 24px; padding: 0 8px; color: var(--words3); }
+.ask-more { flex: none; color: var(--words3); }
 .ask-list { position: relative; }
 .ask-row { position: relative; }
 .ask-row.is-slot { z-index: 1; }
@@ -64,6 +66,11 @@ button.ask-line:hover { background: var(--under); }
 .ask-one.on, .ask-day.on { background: var(--ask); color: var(--on-white); }
 .ask-one.on b { font: var(--name); }
 .ask-one.on :is(.ask-tick, .ask-note), .ask-day.on span { color: inherit; }
+/* What says more than a few words stands under its name, and each has a line of its own. */
+.ask-ones.is-rows { flex-flow: column nowrap; }
+.is-rows > .ask-one { flex-wrap: wrap; gap: 0 6px; border-radius: 12px; }
+.is-rows .ask-note { flex: 1 0 calc(100% - 22px); max-width: none; margin-left: 22px; }
+.is-rows > .ask-own { flex: none; max-width: none; }
 .ask-own { flex: 1 1 130px; min-width: 0; max-width: 260px; height: 32px; padding: 0 14px; border-radius: 16px; background: none; box-shadow: var(--rim); color: var(--words); font: var(--interface); caret-color: var(--words); }
 .ask-own::placeholder { color: var(--words3); }
 .ask-own:focus { background: var(--under); }

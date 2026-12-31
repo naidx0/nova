@@ -1143,7 +1143,7 @@ impl Area for Talk {
         let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
         let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
         let question = question - card;
-        self.over_card(doc, card);
+        self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
         // What is open over the line and what is kept lie over the last words too, and they can be scrolled clear of them.
         let [now, view] = self
             .view

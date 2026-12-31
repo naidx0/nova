@@ -425,6 +425,32 @@ fn a_right_is_never_one_of_several() {
     assert!(s.all(".over-card").is_empty() && !s.all(".question .pill.main").is_empty());
 }
 
+/// `NOVA_PICTURES=<folder>`: as it comes, after two answers, with words in the box, and one more that waits behind it.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_several_questions() {
+    for ground in [Ground::Black, Ground::Night] {
+        for (wide, high) in [(860.0, 900.0), (400.0, 860.0), (1440.0, 900.0), (480.0, 700.0)] {
+            let name = format!("several-{}-{wide}x{high}", ground.key());
+            let mut s = asks_three();
+            s.window.nova.act(|d| d.set("frame", ground.key()));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.over_nothing();
+            s.run(900.0);
+            s.shot(&format!("{name}-0-asks"));
+            hit(&mut s, ".ask-body.is-open .ask-one", 1);
+            s.over_nothing();
+            s.run(900.0);
+            s.shot(&format!("{name}-1-second"));
+            s.window.nova.focus_box();
+            s.run(48.0);
+            s.types("Only the two of us");
+            s.run(300.0);
+            s.shot(&format!("{name}-2-words-in-the-box"));
+        }
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`: at rest, and picture by picture while its agent goes on.
 #[test]
 #[ignore = "pictures to look at"]
