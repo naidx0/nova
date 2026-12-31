@@ -1927,8 +1927,10 @@ async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() 
     hears(&mut phone, 900, work);
     let rows = sees(&mut phone);
     let lines = rows.iter().filter(|it| it["line"].is_string()).count();
-    // All five steps stand there one by one, so no line has some of them (#730).
-    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (0, 5), "{rows:?}");
+    // What it read is one line, which opens into its steps (#730): "read this and this file". What it said before is there whole.
+    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (1, 0), "{rows:?}");
+    let line = |it: &Value| it["line"] == "Read a.ts, b.ts and 3 more" && it["folds"] == true;
+    assert!(rows.iter().any(line) && rows.iter().any(|it| it["text"] == "I look at the prices."), "{rows:?}");
     hears(&mut phone, 901, over);
     phone.desk.stand(thing, u64::MAX);
     let rows = sees(&mut phone);

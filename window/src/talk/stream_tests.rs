@@ -8,36 +8,36 @@ use super::tests::thing;
 use crate::tests::Screen;
 
 /// A talk whose engine rests, so that only what is said here comes. Its agent is at work.
-struct Told {
-    s: Screen,
-    n: u64,
-    rev: u64,
-    run: Option<RunId>,
+pub(super) struct Told {
+    pub(super) s: Screen,
+    pub(super) n: u64,
+    pub(super) rev: u64,
+    pub(super) run: Option<RunId>,
 }
 
-fn words(text: &str) -> Body {
+pub(super) fn words(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
-fn call(tool: Tool, target: &str, state: CallState, result: &str) -> Call {
+pub(super) fn call(tool: Tool, target: &str, state: CallState, result: &str) -> Call {
     let took = (state != CallState::Running).then_some(1_200);
     Call { tool, target: target.into(), state, result: result.into(), took, ..Call::default() }
 }
 
-fn runs(target: &str) -> Call {
+pub(super) fn runs(target: &str) -> Call {
     call(Tool::Run, target, CallState::Running, "")
 }
 
-fn ran(target: &str, result: &str) -> Call {
+pub(super) fn ran(target: &str, result: &str) -> Call {
     call(Tool::Run, target, CallState::Done, result)
 }
 
-fn read(file: &str) -> Call {
+pub(super) fn read(file: &str) -> Call {
     call(Tool::Read, file, CallState::Done, "9 lines")
 }
 
 impl Told {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut s = Screen::new();
         s.window.ui.set_viewport(860.0, 900.0, 1.0);
         s.say("say Good");
@@ -50,7 +50,7 @@ impl Told {
         it
     }
 
-    fn works(&mut self, works: bool) {
+    pub(super) fn works(&mut self, works: bool) {
         let mut row = self.s.window.nova.desk.thing(thing(&self.s)).unwrap().clone();
         row.mark = if works { Mark::Working { work: Work::Run } } else { Mark::Seen };
         self.rev += 1;
@@ -59,7 +59,7 @@ impl Told {
         self.s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
     }
 
-    fn hears(&mut self, id: ItemId, n: u64, body: Body, ago: i64) {
+    pub(super) fn hears(&mut self, id: ItemId, n: u64, body: Body, ago: i64) {
         let (thing, at) = (thing(&self.s), crate::nova::now() - ago);
         self.rev += 1;
         let item = Item { id, thing, n, rev: self.rev, at, run: self.run, stands: None, body };
@@ -68,34 +68,34 @@ impl Told {
         self.s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
     }
 
-    fn says(&mut self, id: ItemId, n: u64, body: Body, ago: i64) {
+    pub(super) fn says(&mut self, id: ItemId, n: u64, body: Body, ago: i64) {
         self.hears(id, n, body, ago);
         self.s.run(600.0);
     }
 
     /// Something comes that began so long ago.
-    fn puts(&mut self, body: Body, ago: i64) -> (ItemId, u64) {
+    pub(super) fn puts(&mut self, body: Body, ago: i64) -> (ItemId, u64) {
         self.n += 1;
         let (id, n) = (ItemId::new(), self.n);
         self.says(id, n, body, ago);
         (id, n)
     }
 
-    fn does(&mut self, call: Call) -> (ItemId, u64) {
+    pub(super) fn does(&mut self, call: Call) -> (ItemId, u64) {
         self.puts(Body::Call(call), 0)
     }
 
-    fn steps(&self) -> Vec<NodeId> {
+    pub(super) fn steps(&self) -> Vec<NodeId> {
         self.s.all(".told-now")
     }
 
-    fn step(&self, says: &str) -> NodeId {
+    pub(super) fn step(&self, says: &str) -> NodeId {
         let all = self.steps().into_iter();
         let mut all = all.filter(|it| self.s.window.ui.text_content(*it).contains(says));
         all.next().unwrap_or_else(|| panic!("no {says}: {}", self.s.text()))
     }
 
-    fn part(&self, step: NodeId, what: &str) -> String {
+    pub(super) fn part(&self, step: NodeId, what: &str) -> String {
         let all = self.s.window.ui.query_all_in(step, what).unwrap();
         all.iter().map(|it| self.s.window.ui.text_content(*it)).collect::<Vec<_>>().join(" ")
     }
@@ -139,7 +139,7 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
     assert_eq!(t.part(step, ".told-figure"), "2 failed");
     let red = |t: &Told, it: &str| t.s.window.ui.node(t.s.one(it)).style().computed.color(Property::Color);
     assert_ne!(
-        red(&t, ".told-wrong"),
+        red(&t, ".told-now .told-wrong"),
         t.s.window.ui.node(t.s.all(".told-what")[0]).style().computed.color(Property::Color)
     );
     assert_eq!(red(&t, ".told-cross .ico"), red(&t, ".told-cross"), "and so is the sign before it");
@@ -348,7 +348,7 @@ fn a_step_opens_while_it_runs_and_stays_open_whatever_comes() {
 fn no_place_waits_for_steps_that_have_not_come() {
     let mut t = Told::new();
     for n in 1..=3 {
-        t.does(read(&format!("src/part-{n}.ts")));
+        t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
         t.s.run(600.0);
         let (first, last) = (t.steps()[0], t.steps()[n - 1]);
         let (from, to) = (t.s.rect(first), t.s.rect(last));
@@ -363,13 +363,18 @@ fn no_place_waits_for_steps_that_have_not_come() {
 fn every_step_stands_there_and_only_those_in_sight_are_built() {
     let mut t = Told::new();
     for n in 1..=9 {
-        t.does(read(&format!("src/part-{n}.ts")));
+        t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
     }
     assert_eq!((t.steps().len(), t.s.all(".told-quiet").len()), (9, 0), "{}", t.s.text());
     let had = t.s.window.nova.desk.rows(thing(&t.s));
     for n in 10..=400 {
         t.n += 1;
-        t.hears(ItemId::new(), t.n, Body::Call(read(&format!("src/part-{n}.ts"))), 5_000);
+        t.hears(
+            ItemId::new(),
+            t.n,
+            Body::Call(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, "")),
+            5_000,
+        );
     }
     t.s.run(1_200.0);
     assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 391);
@@ -429,19 +434,31 @@ fn a_thought_streams_in_its_place_and_stays_there() {
     }
 }
 
-/// "At work" stood over the box, and not what it did.
+/// "The line over the box says the same words as the last row. While the running row is in sight, that line says the chapter and
+/// the time of the whole turn. Once one scrolled up and the row is out of sight, it says the row's words" (LEAD, 30 December,
+/// 23:44, #730).
 #[test]
-fn the_row_over_the_box_says_what_it_does_in_the_words_of_the_step() {
+fn the_row_over_the_box_never_says_again_what_one_sees() {
     let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 520.0, 1.0);
     let row = |t: &Told| t.s.says(".talk-says");
-    let (id, n) = t.does(runs("npm test"));
-    assert_eq!(row(&t), "Running the tests");
-    t.says(id, n, Body::Call(ran("npm test", "46 passed")), 0);
-    assert_eq!(row(&t), "Running the tests", "between two steps it keeps the last words");
+    let (id, n) = t.puts(Body::Call(runs("npm test")), 5_000);
+    assert_eq!(row(&t), "I look", "what all of it is for");
+    t.says(id, n, Body::Call(ran("npm test", "46 passed")), 5_000);
+    assert_eq!(row(&t), "I look", "also between two steps");
+    for n in 0..12 {
+        t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
+    }
     t.does(call(Tool::Read, "src/till.ts", CallState::Running, ""));
-    assert_eq!(row(&t), "Reading till.ts");
+    assert_eq!(row(&t), "I look");
+    t.s.wheel(".talk-scroll", -300.0);
+    t.s.run(900.0);
+    assert_eq!(row(&t), "Reading till.ts", "out of sight it is said there");
+    t.s.wheel(".talk-scroll", 3_000.0);
+    t.s.run(900.0);
+    assert_eq!(row(&t), "I look");
     t.puts(Body::Thought { text: "Hm.".into(), took: None }, 0);
-    assert_eq!(row(&t), "Thinking");
+    assert_eq!(row(&t), "I look", "a thought stands there as well");
     t.puts(Body::Words { text: "They".into(), done: false }, 0);
     assert_eq!(row(&t), "Writing the answer");
 }

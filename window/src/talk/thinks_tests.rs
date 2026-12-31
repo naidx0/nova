@@ -60,7 +60,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     s.say("think They ask what we do, so I say it first.\nnotes We work on the **till**, and `src/till/orders.ts` is next.\nread src/till/orders.ts\nthink Where are the prices?\nhold\nsay All of it is done.");
     s.until("the next thought", |s| s.says(".told-thought.live").contains("Where are the prices"));
     s.run(300.0);
-    let said = s.says(".row-answer");
+    let said = s.says(".told-name");
     assert_eq!(said, "We work on the till, and src/till/orders.ts is next.");
     let grey = s.each(".told-thinks");
     assert_eq!(
@@ -70,7 +70,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     );
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    let (bright, dim) = (colour(&s, ".row-answer p"), colour(&s, ".told-thought.live"));
+    let (bright, dim) = (colour(&s, ".told-name p"), colour(&s, ".told-thought.live"));
     assert_ne!(bright, dim);
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it is over", ends);
@@ -124,7 +124,7 @@ fn thoughts_stream_where_they_came_and_move_nothing() {
     let before = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     s.say(&format!("{before}{TURN}"));
     in_time(&mut s, "a thought", |s| !s.all(".told-thought").is_empty());
-    let four = s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
+    let four = s.all(".row-heads").into_iter().find(|it| s.window.ui.text_content(*it).contains("Four.")).unwrap();
     let mut stood = f32::INFINITY;
     let (mut saw, mut came) = (vec![], vec![]);
     let (from, start) = (std::time::Instant::now(), s.now);
@@ -263,7 +263,7 @@ fn a_short_thought_has_its_place_as_well() {
 fn a_thought_that_was_opened_stays_open() {
     let mut s = Screen::new();
     let long = "It asks once more, and then again. ".repeat(40);
-    s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nhold\nread b.ts\nsleep 1500\nsay Good."));
+    s.say(&format!("read 0.ts\nthink {long}The end.\nread a.ts\nhold\nedit b.ts one\nsleep 1500\nsay Good."));
     s.until("it is over", |s| !s.all(".told-thought.long:not(.live)").is_empty() && s.all(".told-now").len() == 2);
     s.run(500.0);
     let high = |s: &mut Screen| s.rect(s.one(".told-thinks"))[3];
@@ -298,7 +298,7 @@ fn a_thought_that_goes_moves_nothing_for_who_reads_further_up() {
     s.wheel(".talk-scroll", -300.0);
     s.run(600.0);
     let top = s.rect(s.one(".talk-scroll"))[1];
-    let reads = s.all(".row-answer").into_iter().find(|it| s.rect(*it)[1] > top + 20.0).unwrap();
+    let reads = s.all(".row-heads").into_iter().find(|it| s.rect(*it)[1] > top + 20.0).unwrap();
     let y = s.rect(reads)[1];
     std::fs::write(s.folder().join("go"), "").unwrap();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);

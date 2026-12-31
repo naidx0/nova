@@ -6,8 +6,9 @@ use nova_model::{Body, Call, CallState, Down, Ended, Item, ItemId, Tool, Why};
 use super::tests::{hears, thing};
 use crate::tests::{Screen, notes};
 
-fn read(n: usize) -> Body {
-    let (tool, target) = (Tool::Read, format!("src/part-{n}.ts"));
+/// A step that is a row of its own. Files read one after the other are one row (LEAD, 30 December, #730).
+fn step(n: usize) -> Body {
+    let (tool, target) = (Tool::Write, format!("src/part-{n}.ts"));
     Body::Call(Call { tool, target, state: CallState::Done, ..Call::default() })
 }
 
@@ -31,7 +32,7 @@ fn works(steps: usize) -> (Screen, usize) {
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
     let before = (0..30).map(|n| words(&format!("Thought {n} of the days before.")));
-    hears(&mut s, before.chain([words("I look.")]).chain((0..steps).map(read)));
+    hears(&mut s, before.chain([words("I look.")]).chain((0..steps).map(step)));
     s.run(1200.0);
     (s, 32 + steps)
 }
@@ -60,15 +61,15 @@ fn what_failed_is_red_in_its_line_for_good() {
         s.run(400.0);
     };
     goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
-    (20..26).for_each(|n| goes(&mut s, read(n)));
+    (20..26).for_each(|n| goes(&mut s, step(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    let step = s.window.ui.closest(s.one(".told-wrong"), ".told-does").unwrap();
+    let step = s.window.ui.closest(s.one(".told-now .told-wrong"), ".told-does").unwrap();
     let says = s.window.ui.query_all_in(step, ".told-what").unwrap()[0];
     assert_ne!(
-        colour(&s, ".told-wrong"),
+        colour(&s, ".told-now .told-wrong"),
         s.window.ui.node(says).style().computed.color(stencil_ui::css::Property::Color)
     );
     let high = high(&mut s, ".told-now", "part-25.ts");
@@ -101,9 +102,9 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
 fn one_more_step_moves_the_others_up_in_one_movement() {
     let (mut s, mut n) = works(9);
     assert_eq!((s.all(".told-now").len(), s.all(".told-quiet").len()), (9, 0));
-    for step in 9..12 {
+    for at in 9..12 {
         let from = high(&mut s, ".told-now", "part-8.ts");
-        comes(&mut s, n, read(step));
+        comes(&mut s, n, step(at));
         n += 1;
         let mut way = vec![from];
         for _ in 0..PICTURES * 2 {
@@ -112,7 +113,7 @@ fn one_more_step_moves_the_others_up_in_one_movement() {
         }
         assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6 && it[0] - it[1] < 12.0), "in one movement: {way:?}");
         assert!((from - way[way.len() - 1] - 30.0).abs() < 1.0, "{way:?}");
-        assert_eq!(s.all(".told-now").len(), step + 1, "every step stays");
+        assert_eq!(s.all(".told-now").len(), at + 1, "every step stays");
     }
 }
 
@@ -147,7 +148,7 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             s.window.rate.screen = 120.0;
             s.say("say Good");
             s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
-            hears(&mut s, [words("I look."), read(0)]);
+            hears(&mut s, [words("I look."), step(0)]);
             s.run(1200.0);
             (s, 3)
         };
@@ -156,20 +157,20 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             s.window.ui.add_sheet("bubble", &format!(".talk-on-glass .talk-end, .talk-end {{ {ends}; }}"));
             s.run(1200.0);
         }
-        for step in 1..6 {
+        for at in 1..6 {
             let said = high(&mut s, ".answer", "I look.");
-            comes(&mut s, n, read(step));
+            comes(&mut s, n, step(at));
             n += 1;
             let mut way = vec![said];
             for _ in 0..PICTURES * 2 {
                 s.moment();
                 way.push(high(&mut s, ".answer", "I look."));
             }
-            println!("long {long}, step {step}: {way:.1?}");
+            println!("long {long}, step {at}: {way:.1?}");
             let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
             let up = if long { 30.0 } else { 0.0 };
-            assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {step}: {way:?}");
+            assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {at}: {way:?}");
         }
         let [first, last] = ["part-0.ts", "part-5.ts"].map(|it| high(&mut s, ".told-now", it));
         assert!((last - first - 5.0 * 30.0).abs() < 0.6, "{first} {last}");
@@ -192,8 +193,8 @@ fn nothing_moves_for_who_reads_further_up() {
             assert!((now - was).abs() < 0.6, "{was} {now}");
         }
     };
-    for step in 9..12 {
-        comes(&mut s, n, read(step));
+    for at in 9..12 {
+        comes(&mut s, n, step(at));
         n += 1;
         stands(&mut s);
     }
@@ -207,7 +208,7 @@ fn with_less_movement_a_run_changes_in_one_picture() {
     let (mut s, n) = works(9);
     s.window.ui.set_reduced_motion(true);
     s.run(100.0);
-    comes(&mut s, n, read(9));
+    comes(&mut s, n, step(9));
     let way: Vec<_> = (0..12).map(|_| (s.moment(), high(&mut s, ".told-now", "part-9.ts")).1).collect();
     assert!(way[1..].iter().all(|it| (it - way[1]).abs() < 0.6), "{way:?}");
     comes(&mut s, n + 1, words("Now I know."));
@@ -223,7 +224,7 @@ fn a_helper_ends_where_the_other_steps_end() {
     let (mut s, n) = works(3);
     let (tool, target) = (Tool::Agent, "Check the prices".into());
     comes(&mut s, n, Body::Call(Call { tool, target, state: CallState::Done, ..Call::default() }));
-    comes(&mut s, n + 1, read(9));
+    comes(&mut s, n + 1, step(9));
     s.run(600.0);
     // In a narrow window the steps leave the buttons in the corner their room, and so does it.
     for wide in [1440.0, 480.0] {
@@ -245,10 +246,10 @@ fn after_a_thousand(steps: usize) -> Vec<f64> {
         s.window.nova.desk.row_ids(thing(s)).collect::<std::collections::HashMap<_, _>>()
     };
     let (mut took, mut parts) = (vec![], vec![]);
-    for step in 0..steps {
+    for at in 0..steps {
         let was = rows(&s);
         let began = std::time::Instant::now();
-        comes(&mut s, n, read(1_000 + step));
+        comes(&mut s, n, step(1_000 + at));
         let hears = began.elapsed().as_secs_f64() * 1000.0;
         n += 1;
         let new = rows(&s).iter().filter(|(id, version)| was.get(id) != Some(version)).count();

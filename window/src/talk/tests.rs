@@ -1990,7 +1990,8 @@ fn steps_are_put_away_when_the_person_goes_on() {
     assert_eq!(s.rect(*s.all(".answer p").last().unwrap())[1], last, "nothing moves for that");
     s.wheel(".talk-scroll", -100_000.0);
     s.run(600.0);
-    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (2, 1), "only the turn before: {}", s.text());
+    // Both files that it read are one line (#730).
+    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (1, 1), "only the turn before: {}", s.text());
     later(&mut s);
     s.wheel(".talk-scroll", -100_000.0);
     s.run(600.0);
@@ -2595,8 +2596,8 @@ fn new_words_fade_in() {
     }
 }
 
-/// "Two runs of the same command become one row and it jumps. Each call is a row of its own and keeps its place. 2 times only in the
-/// one line of a turn put away" (LEAD, 30 December, #730). In there it has its last result, and how often it did it.
+/// "The same command again: Ran npm test, 3 times, with what came of the last run. When it is over and it fits the row above it goes
+/// into that one" (LEAD, 30 December, #730), which keeps its place. Put away it has its last result, and how often it did it.
 #[test]
 fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     let mut s = talk("ran npm test => 12 passed\nhold\nran npm test => 12 passed\nsay Done");
@@ -2607,7 +2608,7 @@ fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     s.until("again", |s| s.says(".answer").contains("Done"));
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.run(500.0);
-    assert_eq!(s.each(".told-does"), ["Ran the tests12 passed"; 2]);
+    assert_eq!(s.each(".told-does"), ["Ran the tests, 2 times12 passed"]);
     assert_eq!(s.rect(s.all(".told-does")[0]), once, "it keeps its place");
     later(&mut s);
     s.press(".took");
@@ -7512,12 +7513,13 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
     s.run(1500.0);
     let lines = s.all(".told-does");
-    assert_eq!(lines.len(), 9, "{}", s.text());
-    let red = lines[7];
+    // The three files that it read last are one line (#730).
+    assert_eq!(lines.len(), 7, "{}", s.text());
+    let red = lines[5];
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
     s.live(1_500.0, |s, _| way.push(s.rect(red)[1]));
-    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet, .took").len()), (11, 0), "{}", s.text());
+    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet, .took").len()), (9, 0), "{}", s.text());
     assert_eq!(s.each(".told-wrong"), ["2 failed", "1 failed"], "red in its line for good");
     assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6), "it came down: {way:?}");
 }
@@ -7592,7 +7594,7 @@ fn what_goes_on_is_said_once_in_a_long_turn() {
     s.shot("long-turn-5");
     assert!(moments.is_empty() && saw.len() > 4, "it was looked at while it went on: {moments:?} of {saw:?}");
     s.run(600.0);
-    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (12, 0), "over, it stands as it was: {}", s.text());
+    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (9, 0), "over, it stands as it was: {}", s.text());
     later(&mut s);
     assert_eq!((s.all(".in-story").len(), s.all(".took").len()), (0, 1), "later it is one line: {}", s.text());
     opens_work(&mut s);
@@ -7933,7 +7935,8 @@ fn the_stop_of_a_long_command_stands_free_and_in_one_place() {
             // What does not fit is cut at the edge of its box, so that is where the letters end.
             let [words, line] = [".talk-says", ".talk-now"].map(|it| s.rect(s.one(it)));
             let square = s.rect(s.one(".talk-does .line-stop > *"));
-            assert_eq!((s.says(".talk-says"), s.window.ui.max_scroll(s.one(".talk-says")).x), (says.into(), 0.0));
+            // Its row is in sight, and says what it is (#730).
+            assert_eq!((s.says(".talk-says"), s.window.ui.max_scroll(s.one(".talk-says")).x), ("At work".into(), 0.0));
             // Its drawing has 3 of its 16 before the square.
             assert!(
                 words[0] + words[2] + 10.0 <= square[0] + square[2] * 3.0 / 16.0,
@@ -8005,7 +8008,10 @@ pub fn opens_work(s: &mut Screen) {
 /// The line over the box and the talk say what it does in the same words: "The row over the box says what it does in the words of
 /// the step", and never "At work" (#730). So many commands run.
 fn runs(s: &Screen, many: usize, says: &str) -> bool {
-    s.says(".talk-says") == if many > 1 { format!("Running {many} commands") } else { says.into() }
+    // "While the running row is in sight, the line over the box says the chapter. So it never repeats what one sees" (LEAD, 30
+    // December, #730). These have no chapter.
+    let line = s.says(".talk-says");
+    (if many > 1 { line == format!("Running {many} commands") } else { line == says || line == "At work" })
         && s.window.nova.desk.commands(thing(s)).len() == many
         && s.says(".told-now:not(.bye)").contains(says)
 }
@@ -11240,7 +11246,9 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
         d.hear(nova_desk::HERE, Down::Items { thing: new.thing, rev: 702, items: vec![new], older: None, anew: false })
     });
     s.run(400.0);
-    assert!(runs(&s, 1, "Running the tests"), "{} {:?}", s.says(".box-above"), s.window.nova.desk.at_work(thing(&s)));
+    // Its row says that it runs the tests. The line says what for, and how long all of it takes (LEAD, 30 December, #730).
+    assert_eq!(s.each(".told-now:not(.bye) .told-what").last().map(String::as_str), Some("Running the tests"));
+    assert_eq!(s.says(".talk-says"), "Last the report and the numbers of the week");
 }
 
 /// Sixty minutes of one command: the line says what, since when, and for how long it has printed nothing. A command behind has
@@ -11284,7 +11292,8 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
         s.run(400.0);
         assert_eq!(
             (s.says(".talk-says"), s.says(".talk-since"), s.says(".talk-quiet")),
-            ("Building it".into(), "1 h".into(), quiet.into())
+            // Its row says that it builds, and the line over the box says the time of all (LEAD, 30 December, #730).
+            ("At work".into(), "1 h".into(), quiet.into())
         );
         assert_eq!(s.each(".told-now .told-what"), ["Running a script", "Building it"], "each is said in words");
         s.still(&format!("command-{name}"));

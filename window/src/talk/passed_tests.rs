@@ -274,7 +274,7 @@ fn a_message_in_the_middle_of_steps_moves_what_is_under_it_once() {
     let all = a_turn(&s)[..12].to_vec();
     puts(&mut s, all.clone(), 60);
     s.run(900.0);
-    assert_eq!(s.all(".sets-out").len(), 1);
+    assert_eq!(s.all(".told-chapter").len(), 1);
     let steps = s.all(".row-live").len();
     let last = |s: &mut Screen| s.rect(*s.all(".row-live").last().unwrap())[1];
     let had = last(&mut s);
@@ -283,7 +283,7 @@ fn a_message_in_the_middle_of_steps_moves_what_is_under_it_once() {
     more.push(from(helper, SAYS[2]));
     puts(&mut s, more, 61);
     s.until("both rows", |s| s.all(".row-hops").len() == 2);
-    assert_eq!(s.all(".sets-out").len(), 1, "its sentence looks another way");
+    assert_eq!(s.all(".told-chapter").len(), 1, "its sentence is the head of all of them");
     assert_eq!(s.all(".row-live").len(), steps);
     let first = last(&mut s);
     s.run(900.0);

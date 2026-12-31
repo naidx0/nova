@@ -211,6 +211,8 @@ fn raw(s: &Screen, all: &[Body]) -> Vec<String> {
         .collect();
     let rows = s.all(".talk-row").into_iter().filter(|it| !s.window.ui.has_class(*it, "inside-3"));
     let says = rows.map(|it| s.window.ui.text_content(it));
+    // "From the fourth on Ran 6 commands with the last one named" (LEAD, 30 December, 23:01, #730).
+    let says = says.filter(|it| !(it.starts_with("Ran ") && it.contains(" commands, last ")));
     says.filter(|it| commands.iter().any(|command| it.contains(command))).collect()
 }
 
@@ -232,14 +234,17 @@ fn no_command_stands_there_as_it_was_typed_until_one_opens_its_line() {
         }
         s.run(900.0);
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
-        // "Each call is a row of its own" (LEAD, 30 December, #730). Until then the five newest stood there, and none twice.
+        // Each call has its row, or is said in one with those of its kind (LEAD, 30 December, #730): none is missing, none twice.
         let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
-        assert_eq!(s.all(".told-now:not(.bye)").len(), calls, "after {n} steps: {:?}", s.each(".told-what"));
+        let rows = s.window.nova.desk.talk(thing(&s));
+        let said: usize =
+            rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
+        assert_eq!(said, calls, "after {n} steps: {:?}", s.each(".told-what"));
     }
-    // What it says and what it does begin at one edge.
+    // Its steps stand in by the width of the sign before what it said.
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();
-    let edge = left(&mut s, ".told-now")[0];
-    let says = left(&mut s, ".sets-out .answer");
+    let edge = left(&mut s, ".told-does")[0];
+    let says = left(&mut s, ".told-chapter .answer");
     assert!(!says.is_empty() && says.iter().all(|it| (it - edge).abs() < 0.5), "{says:?} beside {edge}");
     // The scan finds one where it is.
     let mut s = Screen::new();

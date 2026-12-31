@@ -8,6 +8,7 @@ mod ahead;
 mod beside;
 mod bundles;
 mod came;
+mod chapters;
 mod does;
 mod door;
 mod drafts;

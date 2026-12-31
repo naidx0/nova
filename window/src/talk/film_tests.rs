@@ -14,7 +14,7 @@ use nova_model::{
     Who, Work,
 };
 use serde_json::json;
-use stencil_ui::Document;
+use stencil_ui::{Document, PointerButton};
 
 use super::tests::{page_png, thing};
 use crate::nova::WALL;
@@ -529,8 +529,6 @@ fn work(s: &mut Screen, by: By) -> Reel {
     reel.thing.mark = Mark::Seen;
     reel.marks(&reel.thing.clone());
     reel.at += 2200.0;
-    reel.presses.push_back((reel.at, ".row-fold .took"));
-    reel.at += 2500.0;
     reel
 }
 
@@ -676,7 +674,9 @@ fn film_of(called: &str, wide: f32, high: f32, pictures: bool, turn: impl Fn(&mu
             s.pictures.invalidate();
         }
         if let Some((_, it)) = reel.presses.pop_front_if(|it| it.0 <= at) {
-            s.press(it);
+            // The newest of those in sight.
+            let it = *s.all(it).last().unwrap_or_else(|| panic!("no {it} in {}", s.text()));
+            s.press_with(it, PointerButton::Primary);
             from = from.max(s.now - at);
         }
         s.frame_at(from + at + 1.0);
@@ -828,6 +828,189 @@ fn mends(s: &mut Screen, red: bool) -> Reel {
     reel
 }
 
+impl Reel {
+    /// The answer, and the end of the turn.
+    fn ends(&mut self, answer: &str) {
+        self.works(Work::Write);
+        self.writes("answer", answer);
+        self.at += 120.0;
+        let ((id, n), took) = (self.next(), self.at as Ms);
+        self.item("turn ends", id, n, Body::Ended(Ended { took, ..Ended::default() }));
+        self.thing.mark = Mark::Seen;
+        self.marks(&self.thing.clone());
+        self.at += 1500.0;
+    }
+}
+
+const SHORT: &str = "The receipt rounds once at the end now, and it is the same as what the till prints. All 48 tests pass, and the receipts of \
+    last week are right when somebody prints them anew.";
+
+/// Three chapters of a turn: four files read one after the other, a step that takes eight seconds, tests that fail and are put
+/// right (LEAD, 30 December, 23:44, #730).
+fn chapters(s: &mut Screen) -> Reel {
+    let by = By::Claude;
+    let mut reel = begins(s);
+    reel.writes("line", "I'll look where the two totals part.");
+    reel.at += 400.0;
+    reel.calls(by, Tool::Search, "round(", "", "14 matches", 500.0);
+    for file in ["src/receipt.ts", "src/till.ts", "src/tax.ts", "src/money.ts"] {
+        reel.calls(by, Tool::Read, file, "", "", 450.0);
+    }
+    reel.thinks(AGAIN);
+    reel.at += 300.0;
+    reel.writes("line", "Now the receipt rounds once, at the end.");
+    reel.at += 300.0;
+    reel.changes(
+        "src/receipt.ts",
+        "@@ Line 24\n   for (const line of lines) {\n-    total += round(line.price * line.count)\n+    total += line.price * line.count\n   }\n-  return total\n+  return round(total)",
+        900.0,
+    );
+    reel.changes(
+        "src/tax.ts",
+        "@@ Line 8\n-export const tax = (lines: Line[]) => sum(lines.map((it) => round(it.price * RATE)))\n+export const tax = (total: number) => round(total * RATE)",
+        800.0,
+    );
+    let red = [
+        "ok 1 - adds up the lines",
+        "ok 2 - takes the tax",
+        "not ok 3 - ends as the till does",
+        "  expected 10.00, got 9.99",
+    ];
+    reel.runs("npm test receipt", "Run the tests of the receipt", &red, 1800.0, "1 failed");
+    reel.fails();
+    reel.at += 900.0;
+    reel.changes(
+        "src/receipt.ts",
+        "@@ Line 31\n-  return round(total) + round(tax(total))\n+  return round(total + tax(total))",
+        800.0,
+    );
+    let good = ["ok 1 - adds up the lines", "ok 2 - takes the tax", "ok 3 - ends as the till does"];
+    reel.runs("npm test receipt", "Run the tests of the receipt", &good, 1500.0, "12 passed");
+    reel.at += 400.0;
+    reel.writes("line", "The whole shop has to agree with it.");
+    reel.at += 300.0;
+    let all: Vec<_> =
+        (1..=24).map(|n| format!("ok {n} - {}", ["prices", "baskets", "receipts", "letters"][n % 4])).collect();
+    let all: Vec<_> = all.iter().map(|it| &**it).collect();
+    reel.runs("npm test", "Run all tests", &all, 8_000.0, "48 passed");
+    reel.at += 300.0;
+    reel.runs("npm run build", "Build the shop", &["vite v7.1", "built in 0.9 s"], 1_200.0, "no output");
+    reel.calls(by, Tool::Run, "git diff --stat", "See what changed", "2 files", 400.0);
+    reel.ends(SHORT);
+    // "At the end nothing folds. One press on the name of a chapter opens and closes all of it" (LEAD, 30 December, #730).
+    for _ in 0..2 {
+        reel.presses.push_back((reel.at, ".told-chapter"));
+        reel.at += 1500.0;
+    }
+    reel
+}
+
+/// Forty steps, one after the other, with one in the middle that fails and that nobody puts right.
+fn forty(s: &mut Screen) -> Reel {
+    let by = By::Claude;
+    let mut reel = begins(s);
+    let parts = ["prices", "baskets", "receipts", "letters", "export"];
+    for (n, part) in parts.into_iter().enumerate() {
+        reel.writes("line", &format!("I'll go through the {part}."));
+        reel.at += 250.0;
+        reel.calls(by, Tool::Search, &format!("round{n}("), "", &format!("{} matches", n + 2), 260.0);
+        for file in ["index", "total", "lines"] {
+            reel.calls(by, Tool::Read, &format!("src/{part}/{file}.ts"), "", "", 220.0);
+        }
+        reel.changes(&format!("src/{part}/total.ts"), "@@ Line 4\n-  return total\n+  return round(total)", 420.0);
+        reel.changes(&format!("src/{part}/total.ts"), "@@ Line 9\n-  old()\n+  one()\n+  two()", 420.0);
+        if n == 2 {
+            let red = ["ok 1 - adds up", "not ok 2 - ends as the till does", "  expected 10.00, got 9.99"];
+            reel.runs(&format!("npm test {part}"), "Run the tests of the receipts", &red, 900.0, "1 failed");
+            reel.fails();
+            reel.at += 500.0;
+        } else {
+            reel.runs(
+                &format!("npm test {part}"),
+                "",
+                &["ok 1 - adds up", "ok 2 - ends as the till does"],
+                900.0,
+                "2 passed",
+            );
+        }
+        reel.calls(by, Tool::Run, &format!("npx prettier --check src/{part}"), "", "no output", 260.0);
+    }
+    reel.ends(SHORT);
+    reel
+}
+
+/// How wide the lead's own film is.
+const NARROW: f32 = 620.0;
+
+fn black(s: &mut Screen, turn: impl Fn(&mut Screen) -> Reel) -> Reel {
+    s.window.nova.act(|d| _ = d.set("frame", "black"));
+    turn(s)
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_chapters() {
+    film_of("chapters-black", NARROW, 860.0, true, |s| black(s, chapters));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_work_narrow() {
+    film_of("work-black", NARROW, 860.0, true, |s| black(s, |s| work(s, By::Claude)));
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_forty_steps() {
+    film_of("forty-black", NARROW, 860.0, true, |s| black(s, forty));
+}
+
+/// Every second of these turns, to look at one after the other. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_chapters() {
+    for (called, look, wide, turn) in [
+        ("chapters", "black", NARROW, chapters as fn(&mut Screen) -> Reel),
+        ("chapters", "night", 1440.0, chapters),
+        ("chapters", "black", 480.0, chapters),
+        ("forty", "black", NARROW, forty),
+    ] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide, 860.0, 2.0);
+        s.window.rate.screen = 60.0;
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let reel = turn(&mut s);
+        plays(&mut s, reel, |s, at| {
+            // The first picture of each second and a half.
+            if (at % 1_500.0) < 16.0 {
+                s.shot(&format!("{called}-{look}-{wide}-{:02}", (at / 1_500.0) as usize));
+            }
+        });
+    }
+}
+
+/// The turn, picture by picture. `each` is told how far it is.
+fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64)) {
+    s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
+    s.run(1500.0);
+    let (from, ends) = (s.now, reel.at + 1000.0);
+    for n in 0..(ends * 0.06) as usize {
+        let at = n as f64 * 1000.0 / 60.0;
+        WALL.set(Some(reel.wall + at as Ms));
+        let mut now = vec![];
+        while reel.all.front().is_some_and(|it| it.0 <= at) {
+            now.push(reel.all.pop_front().unwrap().2);
+        }
+        if !now.is_empty() {
+            s.window.nova.hear(nova_desk::HERE, now);
+            s.pictures.invalidate();
+        }
+        s.frame_at(from + at + 1.0);
+        each(s, at);
+    }
+    WALL.set(None);
+}
+
 /// "The turn as a test that holds the order and the place of every row from its first picture to the end of the turn, and that no
 /// row ever goes over another one" (LEAD, 30 December, #730). A thought, a search, a file, tests that fail, the change, tests that
 /// pass, an answer. Each row stands from its first picture on, in the order in which they came, under the one before it, and what
@@ -859,7 +1042,13 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
             }
             s.frame_at(from + at + 1.0);
             let all: Vec<_> = s.window.nova.desk.row_ids(thing).map(|it| it.0).collect();
-            assert!(all.starts_with(&ids), "{wide}, {at:.0} ms: a row went or came between others: {ids:?} {all:?}");
+            // "What the agent says before it begins with something is the head" of that, in its place, and a step that is over may
+            // go into the line over it. Nothing else goes, and nothing comes between.
+            let is = |a: &nova_desk::RowId, b: &nova_desk::RowId| a.item == b.item;
+            let stays = ids.iter().filter(|it| all.iter().any(|now| is(it, now))).count();
+            let went = ids.len() - stays;
+            assert!(went == 0 || went == 1 && all.len() == stays, "{wide}, {at:.0} ms: {ids:?} {all:?}");
+            assert!(all.iter().zip(&ids).take(stays).all(|(now, was)| is(now, was)), "{ids:?} {all:?}");
             ids = all;
             let nodes = s.window.ui.children(list).to_vec();
             let row = |node| Some((super::rows::line_of(&s.window.ui, node)?.0, node));
