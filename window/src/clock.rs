@@ -148,7 +148,6 @@ fn counts(doc: &mut Document, at: NodeId, since: Ms, says: fn(Ms) -> String) -> 
     node
 }
 
-/// From now on this node says anew with each second.
 /// A line in the colours of its program, as it stands there.
 struct Inked(String);
 
@@ -183,6 +182,7 @@ const INKS: [&str; 9] = [
     "ink-quiet",
 ];
 
+/// From now on this node says anew with each second.
 fn beats_with(doc: &mut Document, node: NodeId, it: Since, wall: Ms) {
     let root = doc.root();
     stands(doc, node, &(it.says)(whole(it.at, wall)));

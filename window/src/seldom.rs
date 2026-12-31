@@ -113,7 +113,7 @@ fn a_tab_whose_first_word_is_too_long_says_its_first_letters() {
 fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words() {
     let mut s = Screen::new();
     new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
-    let says = s.says(".ended");
+    let says = s.says(".row-ended");
     assert!(says.contains(" at ") && says.contains(':'), "{says}");
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     s.run(100.0);
@@ -296,7 +296,7 @@ fn new(s: &mut Screen, says: &str, until: &str) -> ThingId {
     s.until(until, |s| {
         let rests = !s.window.nova.desk.running().contains(&s.window.nova.here().unwrap());
         !s.all(".pane.on .question").is_empty()
-            || rests && s.says(".pane.on :is(.answer, .ended, .work-line, .told-quiet)").contains(until)
+            || rests && s.says(".pane.on :is(.answer, .row-ended, .work-line, .told-quiet)").contains(until)
     });
     s.run(200.0);
     s.window.nova.here().unwrap()

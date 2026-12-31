@@ -87,7 +87,7 @@ mod tests {
             let from = (s.rect(pane)[0] * scale) as usize;
             let signs: Vec<_> =
                 s.all(".pane.on .told-end .ico").iter().map(|it| s.rect(*it).map(|it| it * scale)).collect();
-            assert!(signs.len() < 2 && signs.iter().all(|it| it[2] <= 20.0 * scale), "{signs:?}");
+            assert!(signs.len() == 1 && signs[0][2] <= 20.0 * scale, "one sign and no more: {signs:?}");
             let of_a_sign = |x: usize, y: usize| {
                 let within =
                     |at: usize, from: f32, long: f32| at as f32 >= from - 1.0 && at as f32 <= from + long + 1.0;
