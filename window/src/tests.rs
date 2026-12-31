@@ -16,6 +16,7 @@ use crate::start::{THEME, Window};
 
 mod at_work;
 mod flows;
+mod places;
 #[cfg(windows)]
 mod real;
 mod scrolls;
