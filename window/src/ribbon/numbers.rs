@@ -172,6 +172,66 @@ pub fn member(name: &str) -> Option<Member> {
     MEMBERS.iter().find(|it| it.0 == name).map(|it| it.1)
 }
 
-pub fn record(_: Member, _: &Ask) -> [[f32; 4]; 14] {
-    [[0.0; 4]; 14]
+pub fn record(mut m: Member, ask: &Ask) -> [[f32; 4]; 14] {
+    if let Some(name) = ask.own.filter(|it| !it.is_empty()) {
+        // As the drawing does it: of each sign the first half in UTF-16.
+        let first = |c: char| u32::from(c.encode_utf16(&mut [0; 2])[0]);
+        let h = name.chars().fold(2_166_136_261_u32, |h, c| (h ^ first(c)).wrapping_mul(16_777_619));
+        let r = |i: u32| {
+            let it = (h ^ i.wrapping_mul(2_654_435_761)).wrapping_mul(1_597_334_677);
+            (f64::from(it) / 4_294_967_296.0 - 0.5) * 2.0
+        };
+        m.seed += r(1) * 9.0;
+        m.lie += r(2) * 70.0;
+        m.turn += r(3) * 26.0;
+        m.bow += r(4) * 0.22;
+        m.phase += r(5) * 2.5;
+        m.twist *= 1.0 + r(6) * 0.25;
+    }
+    // Under the pointer a sheet turns. A stroke has no other side to show: the hand pulls it a little further.
+    if m.hand == Hand::Stroke {
+        m.to += ask.turned * 0.3;
+        m.dry += ask.turned * 0.08;
+        m.turn += ask.turned * 3.0;
+    } else {
+        m.lie += ask.turned * 11.0;
+        m.phase += ask.turned * 0.22;
+    }
+    // A long one leaves its beginning to the words.
+    if ask.wide > ask.high * 2.6 {
+        m.at[0] += 0.22;
+    }
+    let least = ask.wide.min(ask.high);
+    // In a wide box the end on the left goes on. With a bow below 0 the pull runs from right to left.
+    let longer = 1.0 + m.long * ((ask.wide / ask.high).powf(0.72) / 1.34 - 1.0).max(0.0);
+    let (from, to) = if m.bow < 0.0 { (m.from, m.to * longer) } else { (m.from * longer, m.to) };
+    let words = match ask.words {
+        Words::Nowhere => [0.0, 1.0, 1.0, 0.0],
+        Words::Beside => [0.2, 0.62, 0.02, 1.0],
+        Words::Below(high) => [(0.5 - high / ask.high).max(0.0), 1.0 - high / ask.high, 0.02, 0.0],
+    };
+    let rgb = |c: u32| [16, 8, 0].map(|by| f64::from(c >> by & 255) / 255.0);
+    let colour = |c: u32| {
+        let [r, g, b] = rgb(c);
+        [r, g, b, 0.0]
+    };
+    let grain = m.grain * if m.hand == Hand::Light { 0.8 } else { 1.0 };
+    let hand = f64::from(m.hand as u8);
+    [
+        [ask.wide, ask.high, ask.scale, hand],
+        [m.turn.to_radians(), m.bow, m.width, m.seed],
+        [m.lie.to_radians(), m.twist, m.sway, ask.samples],
+        [m.bend, m.fold, m.bands, m.phase],
+        [m.roll, m.feather, m.hairs, m.light],
+        [m.many.min(least * 0.5).max(9.0).round(), (least / 180.0).clamp(0.55, 0.9), grain, 0.0],
+        [from, to, m.dry, 0.0],
+        [m.at[0], -m.at[1], 0.0, 0.0],
+        words,
+        colour(ask.ground),
+        colour(m.paints[0]),
+        colour(m.paints[1]),
+        colour(m.paints[2]),
+        colour(m.paints[3]),
+    ]
+    .map(|row| row.map(|it| it as f32))
 }
