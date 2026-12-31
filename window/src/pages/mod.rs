@@ -1450,7 +1450,7 @@ pub fn needed(nova: &Nova) -> BTreeSet<ThingId> {
     let web = seen(nova);
     let asks = |page: &Page| page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
     let comes = |page: &Page| page.load.as_ref().is_some_and(loads::comes);
-    let needs = |page: &Page| asks(page) || comes(page) || in_the_middle(web, page);
+    let needs = |page: &Page| asks(page) || hand::wants_me(page) || comes(page) || in_the_middle(web, page);
     web.open.iter().filter(|(_, page)| needs(page)).map(|(it, _)| *it).collect()
 }
 
