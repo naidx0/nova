@@ -1,14 +1,23 @@
-//! No path of Nova reaches the keychain of a Mac but the one that empties it: it would ask the person after each update.
+//! No path of Nova reaches the keychain of a Mac but the one that empties it, which would else ask the person after each
+//! update, and the one that they press for themselves.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Who names one of these talks to the keychain.
-const WAYS: [&str; 6] =
-    ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "SecretService::connect"];
-/// The store of Windows, that of Linux, and what takes over from an older Nova without a question.
-const MAY: [&str; 4] =
-    ["nova-keys/src/store.rs", "nova-keys/src/linux/service.rs", "nova-keys/src/older.rs", "nova-keys/Cargo.toml"];
+const WAYS: [&str; 7] =
+    ["keyring::", "keyring =", "SecItem", "SecKeychain", "-generic-password", "SecretService::connect", "opens_theirs"];
+/// The store of Windows, that of Linux, what takes over from an older Nova without a question, and what opens the one entry of
+/// another browser when the person presses for its sign-ins.
+const MAY: [&str; 7] = [
+    "nova-keys/src/store.rs",
+    "nova-keys/src/linux/service.rs",
+    "nova-keys/src/older.rs",
+    "nova-keys/src/theirs.rs",
+    "nova-keys/src/lib.rs",
+    "nova-keys/Cargo.toml",
+    "nova-pages/src/signins.rs",
+];
 
 fn code(line: &str) -> &str {
     line.split("//").next().unwrap_or_default().split(" #").next().unwrap_or_default()

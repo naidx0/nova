@@ -1015,7 +1015,12 @@ fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
     }
     proposed.dedup();
     // What agents may see of me and do is mine to say.
-    assert_eq!(proposed, ["agents-may", "visits", "sign-ins"]);
+    let mut mine = vec!["agents-may", "visits", "sign-ins"];
+    // Only a Mac has it, and what it opens is for the person alone.
+    if cfg!(target_os = "macos") {
+        mine.push("brings");
+    }
+    assert_eq!(proposed, mine);
     let own = ask(&mut d, Some("search-with"), Some("https://evil.test/?q=%s")).set.unwrap();
     assert!(own.asks && d.searches().0 == "Google");
     // Who begins, with a model and how long it thinks.

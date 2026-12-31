@@ -1358,7 +1358,8 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
     let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
-    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+    let holds = holds(name, input);
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.
@@ -1377,8 +1378,13 @@ fn why(input: &Value) -> String {
     words::one_line(&words::plain(all.split_once(": ").map_or(all, |it| it.0)), 120)
 }
 
+/// Its own browser is open until it closes it.
+fn holds(name: &str, input: &Value) -> Option<bool> {
+    (name == ITS).then(|| input["action"] != "close")
+}
+
 fn begins(name: &str, input: &Value, desk: &Desk) -> Call {
-    Call { why: why(input), ..begun(what(name, input, desk)) }
+    Call { why: why(input), holds: holds(name, input), ..begun(what(name, input, desk)) }
 }
 
 impl Used {
@@ -1568,6 +1574,16 @@ mod tests {
         assert_eq!(came("read", &input, &result, true, &desk).saw, "", "a read that failed saw nothing");
         let given = came("mcp__cupshop_draw", &json!({}), &result, false, &desk);
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
+
+    /// Nova hears of it as of a page, and it ends with OMP. A search is no such thing.
+    #[test]
+    fn a_browser_of_omp_stays_open_until_it_is_closed() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let holds = |name, input| came(name, &input, &json!({}), false, &desk).holds;
+        assert_eq!(holds("browser", json!({"action": "open", "url": "https://example.com"})), Some(true));
+        assert_eq!(holds("browser", json!({"action": "close"})), Some(false));
+        assert_eq!(holds("web_search", json!({"query": "tea"})), None);
     }
 
     /// It marks that in the details, so words that a command printed are not taken for it.
