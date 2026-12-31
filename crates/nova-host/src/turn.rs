@@ -3414,7 +3414,13 @@ impl Worker {
             });
         }
         let mut tries = None;
+        let theirs = matches!(ended.why, Why::Limit { .. }) && host.works_as_another(self.thing, &t.agent);
         match ended.why {
+            // That is the plan of the account before, and the next program begins with the one of now.
+            Why::Limit { .. } if theirs => {
+                self.signed_out(&t.agent);
+                tries = Some((now(), 0));
+            }
             Why::Limit { until: Some(until) } => {
                 let plans = host.core().plans.clone();
                 tries = Some(host.swarm.limit(&t.agent, chosen.clone(), until, t.at, &plans));
@@ -3459,7 +3465,11 @@ impl Worker {
             }
             let (at_plan, next) = match (prompt, &ended.why) {
                 (Some((id, run, _)), Why::Limit { until }) if run == t.run && back.is_none() && t.stopped.is_none() => {
-                    (waits_again(w, id, run, &t.agent, *until, tries)?, Some(id))
+                    let at_plan = waits_again(w, id, run, &t.agent, *until, tries)?;
+                    if theirs && at_plan == AtPlan::Waits {
+                        ended.goes_on = Some(id);
+                    }
+                    (at_plan, Some(id))
                 }
                 (Some((id, ..)), _) if w.kept::<Refused>(REFUSED, id.0)?.is_some() => {
                     refused_no_more(w, id)?;

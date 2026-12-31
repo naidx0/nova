@@ -412,6 +412,12 @@ impl Host {
         core.used(key, spans, plan, of);
     }
 
+    /// The program of this talk began with the sign-in of somebody who is not in there any more. Not so when nobody can tell.
+    pub(crate) fn works_as_another(self: &Arc<Self>, thing: ThingId, key: &str) -> bool {
+        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten().and_then(|it| it.with);
+        its.zip(self.core().plan_of(key)).is_some_and(|(its, now)| its.same(now) == Some(false))
+    }
+
     pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {
         let key = self.write(Keep::Disk, |w| {
             if let Some(key) = w.kept(KEY, Uuid::nil())? {
