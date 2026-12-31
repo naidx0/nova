@@ -651,7 +651,7 @@ async fn each_time_a_plan_is_used_up_the_chosen_one_goes_on_by_itself() {
     assert!(answers(&mut q).await.ends_with("I am back"));
     w.until("it is through", |w| !w.busy(thing)).await;
     assert_eq!((w.sent(one), w.thing(thing).limit), (Some(Sent::Taken), None));
-    assert_eq!(w.notes(thing), ["a is used up. Went on with b"]);
+    assert_eq!(w.notes(thing), ["The plan of a is used up. b goes on."]);
     assert!(!w.all(thing).any(|it| matches!(it.body, Body::Speaks(_))), "one line says it");
     // What is written while everybody knows that it is used up does not even try the first one.
     let new = w.thread_with(pick_of("a")).await;
@@ -659,7 +659,7 @@ async fn each_time_a_plan_is_used_up_the_chosen_one_goes_on_by_itself() {
     let mut r = others.next().await;
     assert!(answers(&mut r).await.ends_with("a new one"));
     w.until("that is through", |w| !w.busy(new)).await;
-    assert_eq!((w.sent(two), w.notes(new)), (Some(Sent::Taken), vec!["a is used up. Went on with b"]));
+    assert_eq!((w.sent(two), w.notes(new)), (Some(Sent::Taken), vec!["The plan of a is used up. b goes on."]));
     // The first plan is open again.
     nova_store::AHEAD.fetch_add(3 * HOUR + 1, Relaxed);
     w.wait(700).await;
@@ -745,7 +745,7 @@ async fn what_waits_already_goes_on_with_the_one_that_is_chosen_then() {
         let mut q = others.next().await;
         assert!(answers(&mut q).await.ends_with("I am back"));
         w.until("it is through", |w| !w.busy(thing)).await;
-        assert_eq!((w.sent(item), w.notes(thing)), (Some(Sent::Taken), vec!["a is used up. Went on with b"]));
+        assert_eq!((w.sent(item), w.notes(thing)), (Some(Sent::Taken), vec!["The plan of a is used up. b goes on."]));
         assert!(programs.none() && others.none());
         drop(host);
     }

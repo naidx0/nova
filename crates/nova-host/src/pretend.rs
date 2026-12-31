@@ -433,6 +433,9 @@ impl Pretend {
         let log = Log(self.log.clone());
         Box::pin(async move {
             let model = start.pick.model.as_deref().unwrap_or("fine");
+            let (name, _) = nova_model::of_account(&start.pick.agent);
+            let listed = made_up(&log.0.with_file_name("agents.json")).into_iter().find(|it| it["name"] == name);
+            let label = listed.as_ref().and_then(|it| it["label"].as_str()).unwrap_or("Pretend");
             log.note(&format!(
                 "start {model} resume={:?} about={}{}",
                 start.resume,
@@ -466,8 +469,8 @@ impl Pretend {
             let talk = start.resume.clone().unwrap_or_else(|| "talk-1".into());
             let used = talk.split_once(' ').and_then(|(_, used)| used.parse().ok()).unwrap_or(LEAST);
             let first = match model {
-                _ if out => Event::Gone(Why::Failed("Pretend is not signed in.".into())),
-                "broken" => Event::Gone(Why::Failed("Pretend is not signed in. Sign in and send it again.".into())),
+                _ if out => Event::Gone(Why::Failed(format!("{label} is not signed in."))),
+                "broken" => Event::Gone(Why::Failed(format!("{label} is not signed in. Sign in and send it again."))),
                 _ if start.resume.is_some() && log.0.with_file_name("refuses").exists() => {
                     let why = fs::read_to_string(log.0.with_file_name("refuses")).unwrap_or_default();
                     Event::Gone(Why::Failed(why))

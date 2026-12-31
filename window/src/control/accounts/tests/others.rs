@@ -125,7 +125,7 @@ fn each(s: &Screen) -> bool {
     s.window.ui.attr(s.one("#each-time"), "aria-checked").is_some_and(|it| it.text().as_deref() == Some("true"))
 }
 
-const NOTE: &str = "Claude Code is used up. Went on with Codex";
+const NOTE: &str = "The plan of Claude Code is used up. Codex goes on.";
 
 /// The line to tick stands beside the one press. From then on nobody has to press anything, and it is taken back behind the dots
 /// of the plan.
@@ -139,7 +139,7 @@ fn each_time_is_ticked_once_and_taken_back_in_usage() {
     s.run(400.0);
     assert_eq!(
         (s.each(".agent-one b"), s.says("#each-time")),
-        (vec!["Codex".into()], "Each time Claude Code is used up".into())
+        (vec!["Codex".into()], "Each time this plan is used up".into())
     );
     assert!(!each(&s), "nobody chose it");
     s.press("#each-time");
@@ -164,7 +164,7 @@ fn each_time_is_ticked_once_and_taken_back_in_usage() {
     s.press("#usage");
     s.until("the page", |s| !s.all("[id^=\"beside-more-claude\"]").is_empty());
     s.press("[id^=\"beside-more-claude\"]");
-    s.choose("When it is used up");
+    s.choose("When this plan is used up");
     s.run(400.0);
     assert!(each(&s) && s.says(".agents-on .head") == "Each time, go on with");
     s.press("#each-time");
@@ -299,7 +299,7 @@ fn when_the_other_agent_cannot_begin_all_waits_again_and_one_line_says_why() {
     s.window.nova.act(|d| d.pick(thing, broken));
     s.run(200.0);
     s.press(".pane.on .switch-now");
-    s.until("why", |s| s.says(".pane.on .talk").contains("Codex could not begin"));
+    s.until("why", |s| s.says(".pane.on .talk").contains("Codex could not begin. Codex is not signed in."));
     s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan opens") && s.each(WAY).len() == 1);
     s.run(1_000.0);
     assert!(s.says(".pane.on .talk-does").contains("Plan opens") && speaks(&s).is_empty());

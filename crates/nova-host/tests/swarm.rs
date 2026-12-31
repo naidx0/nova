@@ -353,7 +353,7 @@ async fn a_helper_goes_on_by_itself_with_the_one_that_was_chosen_for_that() {
     q.words("w", "It is done.").await;
     q.end(key, Why::Done).await;
     w.until("it is over", |w| !w.busy(one)).await;
-    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["a is used up. Went on with b"], None));
+    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["The plan of a is used up. b goes on."], None));
     assert!(programs.none() && others.none());
 }
 

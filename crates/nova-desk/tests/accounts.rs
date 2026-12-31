@@ -111,8 +111,8 @@ fn each_account_says_what_is_left_of_it_and_the_foot_only_the_one_in_use() {
     assert_eq!(
         w.rows(),
         [
-            row("Home", true, &format!("{plan}, 5 h 91%")),
-            row("Work", false, &format!("{plan}, 5 h 4%")),
+            row("Home", true, &format!("{plan}, 9% left")),
+            row("Work", false, &format!("{plan}, 96% left")),
             row("Old", false, "not signed in")
         ]
     );

@@ -1867,7 +1867,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Sign out",
         "Name this account",
         "Switch account",
-        "When it is used up",
+        "When this plan is used up",
         "Add another account",
         "Look for an update",
         "Show where it is kept",
@@ -1986,7 +1986,7 @@ fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
             "Sign in again",
             "Name this account",
             "Switch account",
-            "When it is used up",
+            "When this plan is used up",
             "Add another account",
             "Look for an update",
             "Remove"

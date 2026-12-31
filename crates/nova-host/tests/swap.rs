@@ -181,6 +181,53 @@ async fn of_a_long_talk_the_new_one_hears_how_it_began_how_it_ended_and_where_th
     assert!(text.contains(&format!("Agent: Part {}. ", first - 1)), "{}", &text[..400]);
 }
 
+/// What the person asked for after that, and what they chose, is in no end and in no beginning. It goes along too, a word from
+/// each and once, so the new one does not do what they said no to long ago.
+#[tokio::test]
+async fn of_a_long_talk_the_new_one_hears_what_the_person_said_and_chose_in_the_middle() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    let long = |n: usize| format!("Part {n}. {}", "It adds up. ".repeat(500));
+    w.say(thing, "Build the till.").await;
+    let mut p = of_a.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    for n in 0..20 {
+        p.words(&format!("w{n}"), &long(n)).await;
+    }
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.say(thing, &format!("The buttons are blue, not green. {} And no sound.", "Really. ".repeat(500))).await;
+    let (key, ..) = prompt(&mut p).await;
+    let choice = |label: &str| Choice { label: label.into(), note: String::new() };
+    let kind = AskKind::Choice { options: vec![choice("Card"), choice("Cash")], many: false, free: true };
+    let (text, why) = ("How do they pay".into(), String::new());
+    let wants = Wants::Leave;
+    p.tell(Event::Ask { key: "q".into(), kind, text, why, wants, helper: None, site: None }).await;
+    let open = |it: &Item| matches!(&it.body, Body::Ask(ask) if ask.state == AskState::Open);
+    w.until("the question", |w| w.items[&thing].values().any(open)).await;
+    let Some(Body::Ask(ask)) = w.items[&thing].values().find(|it| open(it)).map(|it| it.body.clone()) else {
+        unreachable!()
+    };
+    w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![1]) }).await;
+    for n in 20..60 {
+        p.words(&format!("w{n}"), &long(n)).await;
+    }
+    p.end(key, Why::Limit { until: None }).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    let q = of_b.next().await;
+    let talk = &q.about[q.about.find("This is what was said").unwrap()..];
+    let places =
+        ["Build the till.", "The buttons are blue, not green.", "And no sound.", "(answer: Cash)", "Part 59. "];
+    let at: Vec<_> = places.iter().map(|it| talk.find(it).unwrap_or_else(|| panic!("{it} is missing"))).collect();
+    assert!(at.is_sorted(), "in order: {at:?}");
+    assert!(places.iter().all(|it| talk.matches(it).count() == 1), "each once");
+    assert!(talk.len() < 25 << 10, "{}", talk.len());
+}
+
 /// Before it began nothing can be ended, so it is chosen back without a trace.
 #[tokio::test]
 async fn chosen_back_in_time_nothing_happened() {
@@ -392,7 +439,7 @@ async fn a_task_that_the_limit_cuts_off_goes_on_by_itself_with_the_one_that_was_
             p.words("w", "Now the window.").await;
             p.end(key, Why::Done).await;
             w.until("rest", |w| !w.busy(thing)).await;
-            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["a is used up. Went on with b"]));
+            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["The plan of a is used up. b goes on."]));
             assert_eq!((chosen(w, thing), open(w)), (b, 0));
         } else {
             p.end(key, Why::Limit { until: Some(until) }).await;
