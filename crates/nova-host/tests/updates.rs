@@ -279,6 +279,13 @@ impl Agent for Several {
             if let Some(version) = info.version.as_ref().filter(|it| self.it.name != "made" && !it.is_empty()) {
                 let id = format!("model of {version}");
                 info.models = vec![ModelInfo { label: id.clone(), id, efforts: vec![], usual: None, is: None }];
+                // The newer one could not reach the place of its models, so many times.
+                let away = self.usage.with_file_name("away");
+                let times = fs::read_to_string(&away).ok().and_then(|it| it.parse::<usize>().ok()).unwrap_or_default();
+                if version != "1.0.0" && times > 0 {
+                    fs::write(&away, (times - 1).to_string()).unwrap();
+                    (info.models, info.catalog_failed) = (vec![], true);
+                }
             }
             info
         })
@@ -1244,6 +1251,25 @@ async fn a_new_one_that_the_network_left_alone_is_no_bad_one() {
         assert_eq!((says(&way), there.asked().len()), ("made 1.1.0".into(), 1), "{agent}");
     }
     tokio::join!(goes(SEVEN[0]), goes(SEVEN[5]));
+}
+
+/// The place where its models come from is another one than that of its versions, and can be away for a moment. It is asked once
+/// more, and only then is the one before put back.
+#[tokio::test]
+async fn a_new_one_whose_models_did_not_load_is_asked_once_more_before_it_goes() {
+    async fn goes(times: usize, stays: &str) {
+        let (mut there, way) = There::by_its_maker(SEVEN[6], &json!({"newest": "1.1.0", "1.1.0": ""}));
+        fs::write(there.at("away"), times.to_string()).unwrap();
+        let mut w = there.nova_with("nova", Duration::ZERO, &way, &[]).await;
+        until_tried(&there, &mut w).await;
+        until_gone(&there.at("nova/before/opencode")).await;
+        assert_eq!(says(&way), format!("made {stays}"), "{times}");
+        // Two of these are what it was judged by.
+        let left = fs::read_to_string(there.at("away")).unwrap();
+        assert!(times == 1 || left.parse::<usize>().unwrap() <= times - 2, "{left}");
+        assert_eq!(there.asked().len(), 1, "it was brought once");
+    }
+    tokio::join!(goes(1, "1.1.0"), goes(50, "1.0.0"));
 }
 
 /// Nova ended before it had tried the new one, and begins again before the network is there. That comes while the new one is
