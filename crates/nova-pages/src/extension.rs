@@ -109,6 +109,8 @@ const MISSING: [(&str, &str); 16] = [
     ("desktopCapture", "recording the screen"),
     ("proxy", "another way to the web"),
 ];
+/// The other managers that ask for their program have the passwords from their makers as well.
+const NOTHING_ALONE: &str = "It needs its program on this computer and cannot reach it here. Save your passwords there as a CSV file, then choose Bring over from a browser and Saved passwords.";
 /// Those of them that the engine of Windows has.
 const WINDOWS: [&str; 4] = ["history", "fontSettings", "idle", "proxy"];
 const SEES: [(&str, &str); 2] = [("cookies", "your sign-ins"), ("clipboardRead", "what you copied")];
@@ -290,7 +292,11 @@ impl Extension {
         asks.extend(manifest["content_scripts"].as_array().into_iter().flatten().flat_map(|it| list(&it["matches"])));
         let may = may(&asks);
         asks.extend(list(&manifest["optional_permissions"]));
-        let not = not(|it| asks.contains(it) || !manifest[it].is_null());
+        let not = if name.starts_with("KeePassXC") {
+            NOTHING_ALONE.into()
+        } else {
+            not(|it| asks.contains(it) || !manifest[it].is_null())
+        };
         Some(Self { key, name, may, not, on: true, off: vec![] })
     }
 }
@@ -492,6 +498,23 @@ mod tests {
         assert_eq!(unpack(&from, &to).unwrap().name, "Its // name");
         let manifest: Value = serde_json::from_str(&fs::read_to_string(to.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest.as_object().unwrap().keys().collect::<Vec<_>>(), ["default_locale", "key", "name"]);
+    }
+
+    /// Without its program it has no password at all, so that is no part of it that will not work.
+    #[test]
+    fn one_that_is_nothing_without_its_program_says_so_and_names_another_way() {
+        let folder = tempfile::tempdir().unwrap();
+        let says = |name: &str| {
+            let words = format!(r#"{{"name": "{name}", "permissions": ["nativeMessaging", "notifications"]}}"#);
+            fs::write(folder.path().join("manifest.json"), words).unwrap();
+            unpack(folder.path(), &folder.path().with_extension("to")).unwrap().not
+        };
+        let it = says("KeePassXC-Browser");
+        assert!(it.starts_with("It needs its program") && it.contains("Saved passwords"), "{it}");
+        // This one has its passwords from its maker too.
+        assert!(
+            says("1Password – Password Manager").starts_with("Parts of it will not work: its notices, its program")
+        );
     }
 
     #[test]
