@@ -139,6 +139,9 @@ fn one_list_by_kind_says_how_many_are_missing_and_ticks_only_those() {
     assert_eq!(two.says("linear"), "Sign in here afterwards");
     assert_eq!(two.says("till"), "A key is in it: run.sh");
     assert_eq!(two.says("tea"), "Different here, changed 2 h ago. On Studio changed 3 d ago.");
+    let names: Vec<_> = two.app.desk.carrying().unwrap().heads().iter().map(nova_desk::carry::Under::says).collect();
+    let skills = "receipts. 1 is different here. 1 cannot come";
+    assert_eq!(names, ["linear, lint and till-api", skills, "Theme"]);
     // Nothing was asked for but the list.
     assert!(matches!(&two.asked()[..], [AskCarry::From { .. }]));
 }
@@ -166,6 +169,25 @@ fn nothing_that_is_here_can_be_ticked() {
     assert_eq!(two.ticks(), Vec::<String>::new());
 }
 
+/// What is left to do stands there at once, and is not behind another press.
+#[test]
+fn afterwards_it_says_what_came_and_what_wants_a_key_or_a_sign_in() {
+    let mut two = Two::new();
+    two.all[MAC].carry_fails = vec![("brew".into(), "brew is not on this computer".into())];
+    two.looks(vec![
+        missing(carried(Carries::Plugin, "lint")),
+        missing(carried(Carries::Plugin, "brew")),
+        missing(Carried { wants: vec!["TILL_KEY".into()], ..carried(Carries::Service, "till-api") }),
+        missing(Carried { signs_in: true, ..carried(Carries::Service, "linear") }),
+        missing(carried(Carries::Service, "left")),
+    ]);
+    two.app.desk.carry_tick(Carries::Service, "left");
+    two.app.desk.carry_bring();
+    two.rest();
+    let says = two.app.desk.carrying().unwrap().heads()[0].says();
+    assert_eq!(says, "linear, lint and till-api. till-api needs its key here. Sign in to linear here");
+}
+
 /// Settings that let agents do more are in the list, and the person ticks them by themselves.
 #[test]
 fn what_lets_agents_do_more_is_not_ticked() {
@@ -179,6 +201,22 @@ fn what_lets_agents_do_more_is_not_ticked() {
     assert_eq!(two.says("visits"), "Agents may do more with it, so it is not ticked");
     two.looks(vec![missing(setting("sign-ins", "never"))]);
     assert_eq!(two.ticks(), ["sign-ins"], "this one lets them do less");
+}
+
+/// Another one was set here: both stand there, each with its time, and nothing is ticked.
+#[test]
+fn a_setting_that_is_different_says_both() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let slim = Carried { at: Some(now - 2 * DAY), ..setting("slim", "on") };
+    let bar = setting("bookmarks-bar", "on");
+    two.looks(vec![
+        Coming { it: slim, beside: Beside::Other(Some(now - 3_600_000)) },
+        Coming { it: bar, beside: Beside::Other(None) },
+    ]);
+    assert_eq!(two.says("slim"), "Here: Off, changed 1 h ago. Studio: On, changed 2 d ago.");
+    assert_eq!(two.says("bookmarks-bar"), "Here: Off. Studio: On.");
+    assert_eq!(two.ticks(), Vec::<String>::new());
 }
 
 /// Only what this Nova knows, by its own words. What each computer has for itself never comes.
@@ -197,7 +235,7 @@ fn a_setting_that_this_nova_does_not_know_stays() {
     let can: Vec<_> = all.lines().iter().map(|it| (&*it.it.key, it.ticked)).collect();
     assert_eq!(can.iter().filter(|it| it.1).count(), 1, "{can:?}");
     assert_eq!(all.lines().iter().find(|it| it.it.key == "frame").unwrap().it.name, "Theme");
-    assert_eq!(two.says("frame"), "Night here, Ultra black on Studio");
+    assert_eq!(two.says("frame"), "Here: Night. Studio: Ultra black.");
     assert_eq!(two.says("agents-may"), "This Nova has no such setting to bring over");
     for (way, comes) in [
         ("https://find.example/?q=%s", true),

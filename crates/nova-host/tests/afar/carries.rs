@@ -76,7 +76,9 @@ async fn plugs(seat: &mut Seat, at: &Path, name: &str, server: &str) -> Plugin {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
     };
-    put(".claude-plugin/plugin.json", json!({"name": name, "repository": "https://example.com/tea"}).to_string());
+    let about =
+        json!({"name": name, "repository": "https://example.com/tea", "description": "Keeps the tea warm.\nAlways."});
+    put(".claude-plugin/plugin.json", about.to_string());
     put(&format!("skills/{name}-brew/SKILL.md"), format!("---\nname: {name}-brew\ndescription: Brew it\n---\nHot.\n"));
     put(".mcp.json", json!({"mcpServers": {name: {"command": server, "args": ["pretend-server", at]}}}).to_string());
     let hook = json!({"type": "command", "command": "echo ran > ran.txt"});
@@ -173,7 +175,7 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
     let told = &the(&all, "tea").it;
     assert!(told.does.iter().any(|it| it.contains("echo ran > ran.txt")), "one sees what it starts: {told:?}");
     assert!(told.does.iter().any(|it| it.starts_with("Server tea: ") && it.contains("pretend-server")), "{told:?}");
-    assert_eq!(told.from, "example.com/tea");
+    assert_eq!((&*told.from, &*told.about), ("example.com/tea", "Keeps the tea warm."));
     assert_eq!((&*the(&all, "team/notes").it.name, &*the(&all, "team/notes").it.about), ("notes", "Take notes"));
     assert_eq!(the(&all, "frame").it.value.as_deref(), Some("black"));
     // Nothing of it is here, and nothing ran there or here.
