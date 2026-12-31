@@ -1128,10 +1128,15 @@ impl Area for Talk {
         let clear =
             self.waits.is_some() || self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;
         let covers = if clear { 0.0 } else { covers };
-        let lost = self.stood - (self.depth(doc) - covers * self.eye.room.get());
+        let under = covers * self.eye.room.get();
+        // Its end lies on whole pixels, and on the way there it can stand on a part of one. Held at that part, its end would be
+        // over it and under it in turns, and every line tremble. It goes up to the next whole one.
+        let held = (self.stood + under - 0.01).ceil();
+        let lost = held - self.depth(doc);
         if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds {
             // What it did went into its line, what it thought made room for words, or a card was answered. All over it stays
             // where it is, and what comes next takes that room.
+            self.stood = held - under;
             self.air += lost / part;
             doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
             doc.rect(self.scroll);
