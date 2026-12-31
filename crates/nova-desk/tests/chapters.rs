@@ -100,6 +100,19 @@ impl Works {
                     format!("{step}{}{} | {}", it.words(), if it.runs { "..." } else { "" }, end.trim())
                 }
                 Is::Thinks { text, .. } => format!("({text})"),
+                Is::Quiet { says, figure, wrong, open, .. } => {
+                    format!(
+                        "{}{says}{} | {figure}",
+                        if wrong { "[wrong] " } else { "" },
+                        if open { ", open" } else { "" }
+                    )
+                }
+                Is::Fold { about, failed, open, .. } => {
+                    format!("= {about}{} | {failed}", if open { ", open" } else { "" })
+                }
+                Is::Chapter { name, figure, open, .. } => {
+                    format!("[{}] {name} | {figure}", if open { "open" } else { "shut" })
+                }
                 other => format!("{other:?}"),
             };
             format!("{under}{says}").trim_end_matches(" | ").trim_end_matches(" |").to_owned()
@@ -227,31 +240,29 @@ fn from_the_fourth_on_commands_are_one_row() {
     for it in ["make a", "make b", "make c"] {
         w.does(ran(it));
     }
-    assert_eq!(w.sees().len(), 5, "{:?}", w.sees());
+    // Three of what is done stand, and what was before them is one line (99).
+    assert_eq!(w.sees(), ["6 steps before", "make a", "make b", "make c"]);
 }
 
-/// "What failed is never bunched away. It stands for itself, open and red, until the same goes well."
+/// "What failed and nobody put right is folded too, with its red sign and "1 failed" in the line" (99, #743). Until then it stood for
+/// itself, open, for as long as nobody put it right.
 #[test]
-fn what_failed_among_forty_steps_never_goes_away() {
+fn what_failed_among_forty_steps_is_always_said() {
     let mut w = Works::new();
-    let failed =
-        |target: &str| Call { state: CallState::Failed, out: "error: no".into(), ..call(Tool::Run, target, "exit 2") };
     for n in 0..40 {
-        let it = if n == 20 { failed("npm run deploy") } else { ran(&format!("make {n}")) };
-        w.does(it);
-        let open = (0..w.0.app.desk.rows(w.1))
-            .filter_map(|at| w.0.app.desk.row(w.1, at))
-            .any(|row| matches!(row.is, Is::Live { it, .. } if it.broken && !it.last.is_empty()));
-        assert_eq!(open, n >= 20, "after {n}: {:#?}", w.sees());
+        w.does(if n == 20 { broken("npm run deploy") } else { ran(&format!("make {n}")) });
+        let sees = w.sees();
+        let says = sees.iter().any(|it| it.ends_with("| exit 2") || it.ends_with("steps before | 1 failed"));
+        assert_eq!(says, n >= 20, "after {n}: {sees:#?}");
+        // It is a line as the others are.
+        let open = (0..w.0.app.desk.rows(w.1)).filter_map(|at| w.0.app.desk.row(w.1, at));
+        let open = open.filter(|row| matches!(row.is, Is::Live { it, .. } if !it.last.is_empty())).count();
+        assert!(open <= 1, "after {n}: {sees:#?}");
     }
-    let sees = w.sees();
-    assert_eq!(sees.len(), 3, "{sees:#?}");
-    assert_eq!([&sees[0], &sees[2]], ["Ran 20 commands, last make 19", "Ran 19 commands, last make 39"]);
-    assert!(sees[1].ends_with("exit 2"), "{sees:#?}");
-    // Once the same went well it closes, and its line stays where it is, red for good.
+    assert_eq!(w.sees(), ["[wrong] 21 steps before | 1 failed", "Ran 19 commands, last make 39"]);
+    // Once the same went well it is no fault any more.
     w.does(ran("npm run deploy"));
-    let sees = w.sees();
-    assert_eq!((sees.len(), sees[1].ends_with("exit 2")), (3, true), "{sees:#?}");
+    assert_eq!(w.sees(), ["21 steps before", "Ran 20 commands, last npm run deploy"]);
 }
 
 /// Forty of one kind, and forty of all kinds, are few rows, and no step is missing in what they open into.
@@ -334,16 +345,16 @@ fn what_it_says_before_it_begins_is_the_head_of_what_it_does_then() {
     w.says("Now I mend it.");
     assert!(w.sees()[0].starts_with("[over] "), "{:?}", w.sees());
     w.does(changed("src/pay.rs", 19, 10));
-    assert_eq!(w.sees()[2..], ["[works] Now I mend it. | +19 -10", ". Changed pay.rs | +19 -10"]);
+    assert_eq!(w.sees()[1..], ["[works] Now I mend it. | +19 -10", ". Changed pay.rs | +19 -10"]);
     w.says("I run the tests.");
     w.does(call(Tool::Run, "npm test", "46 passed"));
     w.says("Both round once now.");
     w.over();
     assert_eq!(
-        w.sees()[2..7],
+        w.sees()[..5],
         [
-            "[over] Now I mend it. | +19 -10",
-            ". Changed pay.rs | +19 -10",
+            "[over, shut] I look at how both round. | 2 files read",
+            "[over, shut] Now I mend it. | +19 -10",
             "[over] I run the tests. | 46 passed",
             ". Ran the tests | 46 passed",
             "\"Both round once now.\"",
@@ -368,7 +379,7 @@ fn of_several_sentences_the_last_one_is_the_head() {
     // A list or code has no sentence to be a head.
     w.says("Two things are open:\n\n- the tax\n- the total");
     w.does(read("src/tax.rs"));
-    assert_eq!(w.sees()[3..], ["\"Two things are open:\n\n- the tax\n- the total\"", "Read tax.rs"]);
+    assert_eq!(w.sees()[2..], ["\"Two things are open:\n\n- the tax\n- the total\"", "Read tax.rs"]);
 }
 
 /// "A failed test run that nobody put right: an exclamation sign and 1 test fails" (LEAD, 30 December, #730). Another test that
@@ -399,22 +410,26 @@ fn who_says_nothing_has_no_head() {
     assert_eq!(w.sees(), ["Read pay.rs", "Changed pay.rs | +1 -1"]);
 }
 
-/// "Nothing folds by itself while the turn runs. One press on a head folds that chapter, one more opens it."
+/// One press on a head folds that chapter, one more opens it. "What one opened by hand stays open" (99, #743), and what one shut stays
+/// shut while more comes. Until then nothing folded by itself while the turn ran.
 #[test]
 fn one_press_on_a_head_folds_its_chapter_and_one_more_opens_it() {
     let mut w = Works::new();
     w.says("I look at how both round.");
     w.does(read("src/pay.rs"));
+    w.press("I look");
+    let shut = "[works, shut] I look at how both round. | 1 file read";
+    assert_eq!(w.sees(), [shut]);
+    w.does(read("src/pay.rs"));
+    assert_eq!(w.sees(), [shut], "it stays shut while more comes");
+    w.press("I look");
+    assert_eq!(w.sees().len(), 2, "{:?}", w.sees());
     w.says("Now I mend it.");
     w.does(changed("src/pay.rs", 19, 10));
     assert_eq!(w.sees().len(), 4, "{:?}", w.sees());
     w.press("I look");
     let shut = "[over, shut] I look at how both round. | 1 file read";
     assert_eq!(w.sees()[..2], [shut, "[works] Now I mend it. | +19 -10"]);
-    w.does(call(Tool::Run, "npm test", "46 passed"));
-    assert_eq!(w.sees()[0], shut, "it stays shut while more comes");
-    w.press("I look");
-    assert_eq!(w.sees()[1], ". Read pay.rs");
 }
 
 /// A head says it in red as long as something in it is broken, also when it is shut.
@@ -425,7 +440,6 @@ fn a_head_says_what_failed_in_it() {
     w.does(Call { state: CallState::Failed, ..call(Tool::Run, "npm test", "1 failed") });
     w.says("I look why.");
     w.does(read("src/pay.rs"));
-    w.press("I run");
     assert_eq!(w.sees()[0], "[wrong, shut] I run the tests. | 1 failed");
     w.does(call(Tool::Run, "npm test", "46 passed"));
     assert_eq!(w.sees()[0], "[over, shut] I run the tests.", "the same went well since");
@@ -505,4 +519,231 @@ fn what_came_of_a_step_and_why_it_failed_hold_no_key() {
         .collect();
     let failed = ("make".to_owned(), Some("exit 1".to_owned()), "no such user|SHOP_API_KEY=***".to_owned());
     assert_eq!(steps, [failed, ("npm run token".into(), None, String::new())]);
+}
+
+/// A step of each kind, so that none of them goes into a line with another.
+fn one(n: usize) -> Call {
+    match n % 4 {
+        0 => read(&format!("src/a{n}.rs")),
+        1 => ran(&format!("make {n}")),
+        2 => changed(&format!("src/b{n}.rs"), 1, 0),
+        _ => call(Tool::Search, &format!("word{n}"), "3 matches"),
+    }
+}
+
+fn broken(target: &str) -> Call {
+    Call { state: CallState::Failed, out: "error: no".into(), ..call(Tool::Run, target, "exit 2") }
+}
+
+/// "After a step is done it should be folded, right? Right now everything's unfolded. It gets really messy" (99, #743). One chapter is
+/// open, the one that runs: the one before folds with the first step of the next, and not with its words.
+#[test]
+fn the_chapter_before_folds_with_the_first_step_of_the_next() {
+    let mut w = Works::new();
+    w.says("I look at how both round.");
+    w.does(read("src/pay.rs"));
+    w.says("Now I mend it.");
+    assert_eq!(
+        w.sees()[..2],
+        ["[over] I look at how both round. | 1 file read", ". Read pay.rs"],
+        "until then it stands"
+    );
+    w.does(changed("src/pay.rs", 19, 10));
+    let shut = "[over, shut] I look at how both round. | 1 file read";
+    assert_eq!(w.sees(), [shut, "[works] Now I mend it. | +19 -10", ". Changed pay.rs | +19 -10"]);
+    w.says("And I run the tests.");
+    w.does(call(Tool::Run, "npm test", "46 passed"));
+    let sees = w.sees();
+    assert_eq!((sees.len(), &*sees[0], &*sees[1]), (4, shut, "[over, shut] Now I mend it. | +19 -10"), "{sees:#?}");
+}
+
+/// "Of those that are done the last three stand as lines, what came before is one line over them" (99).
+#[test]
+fn of_what_is_done_the_last_three_stand_and_all_before_is_one_line() {
+    for says in [true, false] {
+        let mut w = Works::new();
+        let head = usize::from(says);
+        if says {
+            w.says("I go through all of it.");
+        }
+        for n in 0..12 {
+            let it = w.runs(one(n));
+            let sees = w.sees();
+            // One alone before them is a line already.
+            assert_eq!(sees.len(), head + if n < 5 { n + 1 } else { 5 }, "{n} are done: {sees:#?}");
+            if n > 4 {
+                assert!(sees[head].ends_with(&format!("{} steps before", n - 3)), "{sees:#?}");
+            }
+            w.ends(&it, one(n));
+        }
+        let sees = w.sees();
+        assert!(sees.last().unwrap().contains("word11"), "{sees:#?}");
+        assert_eq!(sees.len(), head + 4, "{sees:#?}");
+        w.press("9 steps before");
+        assert_eq!(w.sees().len(), head + 13, "{:#?}", w.sees());
+        assert!(w.sees()[head].ends_with("9 steps before, open"), "{:#?}", w.sees());
+        w.press("9 steps before");
+        assert_eq!(w.sees(), sees);
+    }
+}
+
+/// Nova makes up no head. Steps that nothing was said before are one line once the next begins.
+#[test]
+fn steps_without_a_head_are_one_line_once_the_next_begin() {
+    let mut w = Works::new();
+    for n in 0..3 {
+        w.does(one(n));
+    }
+    w.says("Now I mend it.");
+    w.does(changed("src/pay.rs", 1, 1));
+    assert_eq!(w.sees(), ["3 steps", "[works] Now I mend it. | +1 -1", ". Changed pay.rs | +1 -1"]);
+}
+
+/// "What failed and nobody put right is folded too, with its red sign and "1 failed" in the line" (99).
+#[test]
+fn what_failed_is_folded_and_its_line_says_so() {
+    let mut w = Works::new();
+    w.says("I go through all of it.");
+    w.does(broken("npm run deploy"));
+    for n in 0..5 {
+        w.does(one(n));
+    }
+    assert_eq!(w.sees()[1], ". [wrong] 3 steps before | 1 failed");
+    w.says("Now I mend it.");
+    w.does(changed("src/pay.rs", 1, 1));
+    assert_eq!(w.sees()[0], "[wrong, shut] I go through all of it. | 1 failed");
+    w.says("Nearly all of it is done.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    let sees = w.sees();
+    assert_eq!(sees[1], "\"Nearly all of it is done.\"", "{sees:#?}");
+    assert!(sees[0].starts_with("= ") && sees[0].ends_with(" | 1 failed"), "{sees:#?}");
+    // "A press opens the chapters, each shut, and a press on one opens it."
+    w.press("= ");
+    let sees = w.sees();
+    assert_eq!(sees[1..3], ["[shut] Go through all of it | 1 failed", "[shut] Mend it"], "{sees:#?}");
+    w.press("Mend it");
+    assert!(w.sees().iter().any(|it| it.starts_with("[open] Mend it")), "{:#?}", w.sees());
+}
+
+/// One card is open, that of what it does now or did last. What failed before that is a line as well, and red.
+#[test]
+fn what_failed_is_a_line_once_the_next_has_something_to_show() {
+    let mut w = Works::new();
+    w.does(broken("npm run deploy"));
+    let shows = |w: &Works| {
+        let rows = (0..w.0.app.desk.rows(w.1)).filter_map(|at| w.0.app.desk.row(w.1, at));
+        rows.map(|row| matches!(row.is, Is::Live { it, .. } if !it.last.is_empty())).collect::<Vec<_>>()
+    };
+    assert_eq!(shows(&w), [true]);
+    for n in 0..2 {
+        w.0.all[0].now += 1_000;
+        w.does(Call { out: "all of it\n".into(), ..ran(&format!("make {n}")) });
+    }
+    assert_eq!(shows(&w)[0], false, "{:#?}", w.sees());
+    assert!(w.sees()[0].ends_with("exit 2"), "{:#?}", w.sees());
+}
+
+/// The same goes well since: nothing failed any more.
+#[test]
+fn what_was_put_right_is_no_fault_of_the_line() {
+    let mut w = Works::new();
+    w.does(broken("npm run deploy"));
+    w.does(one(0));
+    w.does(ran("npm run deploy"));
+    for n in 2..6 {
+        w.does(one(n));
+    }
+    let sees = w.sees();
+    assert_eq!((sees.len(), &*sees[0]), (4, "4 steps before"), "{sees:#?}");
+}
+
+/// "Never under a hand", and "it does so when that is over" (99).
+#[test]
+fn nothing_folds_where_somebody_is_at_it() {
+    let mut w = Works::new();
+    w.says("I look at how both round.");
+    w.does(read("src/pay.rs"));
+    let id = |w: &Works, at| w.0.app.desk.row(w.1, at).unwrap().id;
+    let at = Hand::At(id(&w, 1));
+    w.0.app.desk.hand_at(w.1, at);
+    w.says("Now I mend it.");
+    w.does(changed("src/pay.rs", 1, 1));
+    w.says("I test it.");
+    w.does(ran("npm test"));
+    assert_eq!(w.sees().len(), 6, "{:#?}", w.sees());
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees().len(), 4, "{:#?}", w.sees());
+    // The same of the lines of one chapter, and for who reads further up.
+    for hand in [Hand::At(id(&w, 3)), Hand::Above] {
+        w.0.app.desk.hand_at(w.1, hand);
+        let was = w.sees().len();
+        for n in 0..6 {
+            w.does(one(n));
+        }
+        assert_eq!(w.sees().len(), was + 6, "{hand:?}: {:#?}", w.sees());
+        w.0.app.desk.hand_at(w.1, Hand::Away);
+        w.0.act();
+        assert_eq!(w.sees().len(), 7, "{hand:?}: {:#?}", w.sees());
+    }
+    // Who is at the newest line keeps none of those over it from folding.
+    let last = w.sees().len() - 1;
+    let at = Hand::At(id(&w, last));
+    w.0.app.desk.hand_at(w.1, at);
+    w.does(one(6));
+    assert_eq!(w.sees().len(), 7, "{:#?}", w.sees());
+}
+
+/// "What one opened by hand stays open" (99).
+#[test]
+fn what_somebody_opened_stays_open() {
+    let mut w = Works::new();
+    w.says("I look at how both round.");
+    w.does(read("src/pay.rs"));
+    w.press("Read pay.rs");
+    for n in 0..6 {
+        w.does(one(n));
+    }
+    let sees = w.sees();
+    assert_eq!(sees[1..3], [". Read pay.rs", ". 3 steps before"], "{sees:#?}");
+    w.says("Now I mend it.");
+    w.does(changed("src/pay.rs", 1, 1));
+    assert!(w.sees()[0].starts_with("[over] "), "{:#?}", w.sees());
+    w.press("Read pay.rs");
+    assert!(w.sees()[0].starts_with("[over, shut] "), "{:#?}", w.sees());
+    // A chapter by its head as well, while more of them come.
+    w.press("I look at");
+    w.says("I test it.");
+    w.does(ran("npm test"));
+    assert!(w.sees()[0].starts_with("[over] "), "{:#?}", w.sees());
+}
+
+/// "One second after the end of a turn all of its work is one line" (99): the desk says so with the end, and nobody has to say anything
+/// first. Also of one that was stopped. Not as long as something in it is open by hand.
+#[test]
+fn the_work_of_a_turn_can_go_into_its_line_with_its_end() {
+    for why in [Why::Done, Why::Stopped] {
+        let mut w = Works::new();
+        w.0.app.desk.stand(w.1, 1);
+        w.says("I look at how both round.");
+        w.does(read("src/pay.rs"));
+        w.does(changed("src/pay.rs", 1, 1));
+        w.says("Both round once now.");
+        assert_eq!(w.0.app.desk.ends_from(w.1), None);
+        w.add(Body::Ended(Ended { why: why.clone(), took: 9_000, ..Ended::default() }));
+        assert!(w.sees()[0].starts_with("[over] "), "it stands until the window says so: {:#?}", w.sees());
+        w.press("Read pay.rs");
+        assert_eq!(w.0.app.desk.ends_from(w.1), None, "somebody reads that");
+        w.press("Read pay.rs");
+        let from = w.0.app.desk.ends_from(w.1).expect("it is over");
+        w.0.app.desk.stand(w.1, from);
+        w.0.act();
+        assert_eq!(
+            w.sees()[..2],
+            ["= Edited pay.rs, read pay.rs", "\"Both round once now.\""],
+            "{why:?}: {:#?}",
+            w.sees()
+        );
+        assert_eq!(w.0.app.desk.ends_from(w.1), None);
+    }
 }
