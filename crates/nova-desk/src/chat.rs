@@ -1858,17 +1858,19 @@ impl Chat {
         };
         // One that waits has something behind it, so it is not the next.
         let wait = items().skip_while(|i| !waits(i)).any(|i| !waits(i));
-        let mut starting = None;
+        let mut starting = HashSet::new();
         let (mut late, mut sure, mut stays, mut needs) = (vec![], from, true, 0);
         for i in items() {
-            // A queued message keeps its old place, before the previous turn's end.
-            // Only work or an end of its own run closes that gap, not another message.
-            if let Body::Said(it) = &i.body {
-                if i.run.is_some() && i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
-                    starting = i.run;
+            // A resend or a reordered message can start before an older turn in the
+            // transcript. Only work or an end of its own run closes that gap.
+            if let Some(run) = i.run {
+                if let Body::Said(it) = &i.body {
+                    if i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
+                        starting.insert(run);
+                    }
+                } else {
+                    starting.remove(&run);
                 }
-            } else if i.run == starting {
-                starting = None;
             }
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
@@ -1893,11 +1895,11 @@ impl Chat {
                 stays &= !waits(i) && (i.run.is_none() || begins.is_some() || i.stands.is_some());
                 needs = needs.max(begins.unwrap_or(0)).max(i.stands.unwrap_or(0));
             }
-            if is_end(i) && starting.is_none() && stays && needs <= i.n {
+            if is_end(i) && starting.is_empty() && stays && needs <= i.n {
                 sure = i.n + 1;
             }
         }
-        (late, sure, starting.is_some())
+        (late, sure, !starting.is_empty())
     }
 
     fn is_late(&self, n: u64) -> bool {
