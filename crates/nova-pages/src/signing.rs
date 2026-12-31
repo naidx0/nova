@@ -8,8 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use super::both::Page;
-use super::both::Timer;
+use super::both::{Page, Timer, all_pages};
 use super::{Inner, Pages};
 use crate::line::Job;
 #[cfg(windows)]
@@ -151,6 +150,9 @@ impl Pages {
 
     /// Signs out by taking away everything the site keeps in the engine for the person, also when no page is open.
     pub fn sign_out(&self, address: &str) {
+        let site = site_of(address);
+        let its = |page: &&Rc<Page>| page.uses() == Profile::Mine && site.is_some() && site_of(&page.at()) == site;
+        all_pages().iter().filter(its).for_each(|page| page.lets_go_of_what_it_kept());
         #[cfg(target_os = "macos")]
         self.0.forgets(address);
         #[cfg(windows)]
@@ -318,6 +320,8 @@ impl Page {
         let (from, back) = (self.shared.board().address.clone(), self.steps_back.take());
         if !back && from.starts_with("http") && from != next {
             self.older.borrow_mut().push(from);
+            #[cfg(windows)]
+            self.newer.take();
         }
         self.no_form();
     }

@@ -44,6 +44,12 @@ globalThis.document = {
   readyState: "complete", hidden: false,
   querySelectorAll: (path) => path === "input" ? [name, pass] : [], querySelector: () => pass,
 };
+// One that an editor of a site makes of any part of the page.
+const paper = element({ localName: "div", isContentEditable: true, value: undefined, textContent: "" });
+delete paper.value;
+// What Nova hears of a hand that writes.
+const tells = () => { globalThis.novaTyped = (what) => order.push(`typed ${what || "here"}`); };
+const key = (it, key, more) => happens("keydown", it, { key, ...more });
 // What happened, in its order: what Nova was told of the password, and when the site had it for its address.
 const order = [];
 const sends = () => order.push(`site ${pass.value}`);

@@ -144,6 +144,7 @@ fn owners(doc: &Document, nova: &Nova) -> Vec<Weight> {
         shown::pictures::weighs(nova),
         talk::sees::weighs(nova),
         pages::tiny::weighs(nova),
+        pages::weighs(nova),
         changes::weighs(nova),
     ]);
     all.retain(|it| it.many > 0);
