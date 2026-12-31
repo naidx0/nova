@@ -38,7 +38,10 @@ pub fn opens(program: &Path, address: &str) -> std::io::Result<()> {
     };
     #[cfg(not(target_os = "macos"))]
     let mut starts = std::process::Command::new(program);
-    let mut runs = starts.arg(address).spawn()?;
+    // Without a window of its own.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut starts, 0x0800_0000);
+    let mut runs = nova_first::alone(|| starts.arg(address).spawn())?;
     // Whoever is not waited for stays in the list of the system after its end.
     std::thread::spawn(move || runs.wait());
     Ok(())
