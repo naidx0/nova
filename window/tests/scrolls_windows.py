@@ -3,7 +3,7 @@
     python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] --scrolls [--rounds 3]
 
 The page is `chat.html`: a talk that keeps only what is near, guesses heights and grows at its end. One scrolls up through it with
-a wheel, fast with a wheel, and with a touchpad, which are many small turns. The same messages go to each window. For each:
+a wheel, fast with a wheel, with a touchpad, which are many small turns, and with the bar. The same messages go to each window. For each:
 
     wheel     how many turns reached the page of those that were sent, and between two of them: middle, 19 of 20, worst
     pictures  between two pictures of the page: middle, 19 of 20, worst, and how many came later than after 25 ms
@@ -19,14 +19,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 PIC = b'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="%d"><rect width="640" height="900" fill="#8ab"/><circle cx="320" cy="150" r="90" fill="#fff"/></svg>'
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 # What is sent, up through the talk: how much each time, how long to the next one, and how often.
-HANDS = {"wheel": (120, 0.100, 50), "wheel fast": (240, 0.033, 120), "touchpad": (14, 0.008, 500)}
+HANDS = {"wheel": (120, 0.100, 50), "wheel fast": (240, 0.033, 120), "touchpad": (14, 0.008, 500), "bar": (0, 0.008, 500)}
 
 
 class Site(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     wants, said = queue.Queue(), queue.Queue()
-    # When a page was asked for, and which.
-    asked = []
+    # Which page is meant: a tab of the start before comes back out of sight, and is asked nothing.
+    run = 0
 
     def answer(self, body, kind):
         self.send_response(200)
@@ -36,13 +36,13 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/next":
+            if not self.path.endswith(f"&run={Site.run}"): time.sleep(5); return self.answer(b"", "text/plain")
             try: return self.answer(Site.wants.get(timeout=5).encode(), "text/plain")
             except queue.Empty: return self.answer(b"", "text/plain")
         if path == "/pic.svg":
             n = int(self.path.rsplit("&", 1)[-1].rsplit("?", 1)[-1] or 0)
             if "late" in self.path: time.sleep(0.12 + n % 7 * 0.04)
             return self.answer(PIC % (220 + n % 9 * 30), "image/svg+xml")
-        if path == "/": Site.asked.append((time.time(), self.path))
         self.answer((HERE / "chat.html").read_bytes(), "text/html")
 
     def do_POST(self):
@@ -90,9 +90,13 @@ def scrolls(programs, rounds, room, out):
     moves = ctypes.c_int(); user.SystemParametersInfoW(0x1042, 0, ctypes.byref(moves), 0)
     print(f"things move: {bool(moves.value)}", flush=True)
 
-    def hands(win, name, x, y, frames=None):
+    def hands(win, name, room_, frames=None):
+        x, y = int(room_[0] + room_[2] / 2), int(room_[1] + room_[3] / 2)
         for hand, (by, every, many) in HANDS.items():
             says("end"); time.sleep(1.5)
+            # The thumb of the bar at its side, from its end to near its beginning.
+            left, top, wide, high = room_
+            thumb = lambda n: (int(left + wide - 7), int(top + high - 26 - (high - 150) * n / many))
             win.post(0x200, 0, x, y); time.sleep(0.3)
             place = w.POINT(x, y); user.ClientToScreen(win.hwnd, ctypes.byref(place))
             says("begins"); time.sleep(0.3)
@@ -102,13 +106,17 @@ def scrolls(programs, rounds, room, out):
             for n in range(many):
                 # By the clock, or each wait would add its own lateness.
                 while (left := begins + n * every - time.perf_counter()) > 0: time.sleep(left if left > 0.002 else 0)
+                if not by:
+                    if n == 0: win.post(0x201, 1, *thumb(0))
+                    win.post(0x200, 1, *thumb(n)); continue
                 user.PostMessageW(win.hwnd, 0x20A, (by & 0xFFFF) << 16, (place.y << 16) | (place.x & 0xFFFF))
+            if not by: win.post(0x202, 0, *thumb(many))
             time.sleep(0.4)
             got = {**says("ends"), "sent": many}
             if frames: its = drawn()[before:]; got |= {"drawn": len(its), "cost": of([(float(it[4]) - float(it[3])) * 1000 for it in its])}
             all_.setdefault((hand, name), []).append(got)
             print(row(f"{hand}, {name}", got), flush=True)
-            print(f"    this page is {got['age'] / 1000:.1f} s old, came by {got['came_by']}, is {got['seen']}, {got['size']}; it was asked for " + ", ".join(f"{time.time() - at:.1f}" for at, _ in Site.asked) + " s ago", flush=True)
+            if got["seen"] != "visible": raise SystemExit("it was a page that nobody sees")
 
     def nova(program, kind, works):
         win = program.start("scrolls")
@@ -121,32 +129,33 @@ def scrolls(programs, rounds, room, out):
                     if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
                     time.sleep(0.6)
             for n in range(works): does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 120"', "key Enter")
-            does('click "#new-tab"', 'click "#new-page"', f'type "{at}/?{kind}"', "key Enter")
+            does('click "#new-tab"', 'click "#new-page"', f'type "{at}/?{kind}&run={Site.run}"', "key Enter")
             time.sleep(4)
             r = next((it["rect"] for it in line("tree .page-lies").get("nodes") or [] if it["rect"][2] > 100), None)
             if not r: raise SystemExit(f"no page: {str(line('tree .page-lies'))[:500]}")
             try: win.shot(out / f"page-{program.name}-{kind}-{works}.png")
             except AssertionError: pass
-            hands(win, f"{program.name} {kind}" + (f", {works} at work" if works else ""), int(r[0] + r[2] / 2), int(r[1] + r[3] / 2), program.frames)
+            hands(win, f"{program.name} {kind}" + (f", {works} at work" if works else ""), r, program.frames)
         finally: ends(win.at)
 
     def edge(kind):
         folder = pathlib.Path(tempfile.mkdtemp(dir=room))
         win = Window([EDGE, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--password-store=basic",
-                      "--disable-features=CalculateNativeWinOcclusion", f"--app={at}/?{kind}"], folder / "log.txt").find()
+                      "--disable-features=CalculateNativeWinOcclusion", f"--app={at}/?{kind}&run={Site.run}"], folder / "log.txt").find()
         try:
             user.SetWindowPos(win.hwnd, None, 0, 0, 1440, 900, 0x14)
             time.sleep(5)
-            hands(win, f"Edge {kind}", 700, 450)
+            r = w.RECT(); user.GetClientRect(win.hwnd, ctypes.byref(r))
+            hands(win, f"Edge {kind}", (0, 40, r.right, r.bottom - 40))
         finally: ends(folder)
 
     def each(it):
-        Site.asked.clear()
+        Site.run += 1
         it()
 
     for turn in range(rounds):
-        todo = [lambda kind=kind: edge(kind) for kind in ("still", "chat")]
-        todo += [lambda p=p, kind=kind, works=works: nova(p, kind, works) for p in programs for kind, works in (("still", 0), ("chat", 0), ("chat", 4))]
+        todo = [lambda kind=kind: edge(kind) for kind in ("chat",)]
+        todo += [lambda p=p, kind=kind, works=works: nova(p, kind, works) for p in programs for kind, works in (("chat", 0), ("chat", 4))]
         for it in (todo if turn % 2 == 0 else todo[::-1]):
             try: each(it)
             except queue.Empty: print("the page said nothing", flush=True)

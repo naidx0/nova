@@ -123,7 +123,7 @@ function ends() {
 // Whoever measures says when.
 if (!location.search.includes('alone')) (async () => {
   for (;;) try {
-    const what = await (await fetch('/next', { cache: 'no-store' })).text()
+    const what = await (await fetch('/next' + location.search, { cache: 'no-store' })).text()
     if (what == 'begins') begins()
     if (what == 'end') box.scrollTop = 1e9
     if (what == 'ends') await fetch('/said', { method: 'POST', body: ends() })
