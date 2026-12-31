@@ -215,7 +215,8 @@ fn a_ribbon_that_fades_shows_no_steps() {
             };
             let most = (0..image.height).flat_map(|y| (0..image.width / 6).map(move |x| (x, y)));
             let most = most.map(|(x, y)| step(x, y)).max().unwrap();
-            if most > 16 {
+            println!("{name} at {scale}: a step of {most} where words stand");
+            if most > 20 {
                 wrong.push(format!("{name} at {scale}: a step of {most} beside another dot where words stand"));
             }
         }

@@ -736,7 +736,9 @@ fn settings_over_a_full_answer_keep_the_glass() {
         s.run(100.0);
         let shot = s.image();
         let [_, top, _, h] = s.rect(s.one(".set"));
-        let rows = top as usize + 24..(top + h) as usize - 24;
+        // The head has its ribbon, and nothing shines through that.
+        let [_, head, _, tall] = s.rect(s.one(".set-head"));
+        let rows = (head + tall) as usize + 8..(top + h) as usize - 24;
         // Right of the longest name and left of the widest choice.
         let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
         let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());

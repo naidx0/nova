@@ -1611,7 +1611,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                 }
             </div>
             <div class="set-page">
-                <div class="set-head"><h2>{name}</h2>
+                <div class="set-head" class:on-ribbon={now == List::General}>if now == List::General { <div class="ribbon" style={crate::ribbon::head("looks")} aria-hidden="true"></div> }<h2>{name}</h2>
                     if now == List::Connected {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>

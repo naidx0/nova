@@ -639,7 +639,8 @@ impl Screen {
                 continue;
             }
             let it = ui.rect(node).raw();
-            if ui.matches(node, ".icon > .ico") {
+            // The way out in the corner of a ribbon stands over its words, and begins no line.
+            if ui.matches(node, ".icon > .ico") && !ui.matches(node, ".on-ribbon *") {
                 words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
             }
             if ui.matches(node, "input, textarea") {

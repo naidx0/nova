@@ -1,8 +1,9 @@
 //! The ribbon: a ground like one pull of a wide brush, in four hands. The class of a thing chooses its hand (decided 87).
 //!
-//! In a sheet it is one line, on a node that holds nothing else, so that what is kept of it goes with that node:
+//! It is one line in the style of a node that holds nothing else, so that what is kept of it goes with that node:
 //! `background: #0b0b0c paint(ribbon, "looks", "beside")`. The second word is the member. Where words stand it sinks into the
-//! ground: `"beside"` for a head, or so many px above the lower edge, and nothing where no words are.
+//! ground: `"beside"` for a head, or so many px above the lower edge, and nothing where no words are. It cannot stand in a
+//! sheet: the kit reads those while Nova is built, and knows no paint of ours there.
 //!
 //! It is drawn once and kept as a finished picture. At rest it asks for no frame.
 
@@ -71,6 +72,12 @@ pub fn knows() {
 /// What draws the window, as the kit says when it opens it.
 pub fn drawn_by(card: &gfx::GpuInfo) {
     SLOW.store(card.software, Relaxed);
+}
+
+/// The style of `.ribbon` under a head, whose words stand at its left.
+#[allow(dead_code, reason = "what writes the finished shaders has no page")]
+pub fn head(member: &str) -> String {
+    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", \"beside\")")
 }
 
 /// The kit knows how many dots of the screen one px has, and the rows get it from there.
