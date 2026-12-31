@@ -1127,7 +1127,7 @@ a.named:hover { background: var(--pressed); }
 .talk-on-glass .answers { --rests: var(--soft); --over: var(--soft-on); --lit: rgb(255 255 255 / 22%); }
 .answers .pill { position: relative; background: var(--rests); transition: opacity var(--changes) var(--lands); }
 .answers > .act.pill.main { color: var(--words); }
-.answers > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
+.answers:not(.plan-starts) > .act.pill.main:not(:hover, :focus-visible, :active, .lit-one) { background: var(--rests); }
 .answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
 .answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
 .answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }
