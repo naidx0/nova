@@ -552,6 +552,8 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// What another computer of the person has and this one lacks. Only for a window of this computer.
+    Carry(crate::carry::AskCarry),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -630,6 +632,7 @@ pub enum Got {
     /// In the order they stood in.
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
+    Carry(crate::carry::GotCarry),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.

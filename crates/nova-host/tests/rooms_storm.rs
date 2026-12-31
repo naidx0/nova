@@ -9,6 +9,7 @@ use crate::house;
 use house::*;
 use nova_model::servers::{AskServer, DoServer};
 use nova_model::{
+    carry::AskCarry,
     changes::{AskChanges, DoChanges, Span},
     health::Part,
     plans::{By, DoPlan, Set},
@@ -318,9 +319,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
+        Get::Carry(_) => 32,
     }
 }
-const GETS: usize = 32;
+const GETS: usize = 33;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -361,6 +363,11 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
+        32 => Get::Carry(match luck.to(3) {
+            0 => AskCarry::Has(vec![]),
+            1 => AskCarry::From { road: "the second".into() },
+            _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
+        }),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }
