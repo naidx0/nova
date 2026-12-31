@@ -153,7 +153,7 @@ fn a_turn_and_a_look_start_git_a_few_times_wherever_the_project_lies() {
         is("1 new file", 5, turn(true, 900..901, "new"));
         is("20 files", 5, turn(true, 60..80, "twenty"));
         is("20 files of a command", 5, turn(false, 100..120, "command"));
-        is("the first look", 8, look(Span::Folder));
+        is("the first look", 7, look(Span::Folder));
         is("another look", 2, look(Span::Folder));
         starts::write(&root, "src/2/2.txt", "once more");
         is("a look after a change", 6, look(Span::Folder));
