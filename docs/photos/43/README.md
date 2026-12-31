@@ -1,6 +1,6 @@
 # Memory and Library as built (43)
 
-For the owner's yes. Nothing of it is joined. Built is `naid/memory-and-library`. Every name and sentence is made up. Two dots for each point, drawn in a Linux container, so the letters are a little different from a Mac or Windows.
+The owner said yes to it. These are drawn again after their three small things: the sign, the blacks, and the sentences that go out. Built is `naid/memory-and-library`. Every name and sentence is made up. Two dots for each point, drawn in a Linux container, so the letters are a little different from a Mac or Windows.
 
 Left and right in each sheet:
 
@@ -15,10 +15,12 @@ Left and right in each sheet:
 | `7-library` | the Library as built | the same in a narrow window | Night | 1440 and 480 |
 | `8-page-0.0.10-built` | Memory in 0.0.10 | Memory as built, the same sentences | Night | 1440 |
 | `9-library-0.0.10-built` | the Library in 0.0.10 | the Library as built, the same things | Night | 1440 |
+| `10-library-code` | "Code" chosen in the menu Kind | the same in a narrow window | Ultra black | 1440 and 480 |
+| `11-undo` | a sentence of Tea shop was forgotten, and one went back | a sentence that is too long, and the field says so | Night | 1440 |
 
 What is not as in the drawing or in 0.0.10:
 
 - 1 to 4: the list of places at the left is the one that Nova has today, and the sessions at the left are others.
-- 3: the waves are made of whole numbers for each day, so a small one looks flatter than drawn. When Nova has counted for less than four weeks, a line under the waves says since when. It is not in this sheet.
-- 7 and 9: files of code, like `low.py`, are not in the new Library. 0.0.10 lists them.
+- 3: the waves are made of whole numbers for each day, so a small one looks flatter than drawn. When Nova has counted for less than four weeks, a line under the waves says since when, by the computer that began last. It is not in this sheet.
+- 7 and 9: programs, like `low.py`, are not under "All". "Code" in the menu Kind shows them, and Find finds them. The picture of 0.0.10 has them among the rest because the test put them there. Its engine never brought one, the new one does.
 - 7 and 9: a PDF shows a sign here because this container cannot draw one.
