@@ -360,13 +360,15 @@ fn in_a_narrow_window_the_computer_has_its_name_where_it_fits() {
         turns(&mut s, &[*id], 700 + n as u64, |it| {
             done(it);
             (it.name, it.ran) = (name.into(), vec![ran("Office PC", "claude-sonnet-5-6")]);
+            // By the name that it was given, which is a little longer than what it is.
+            it.follows = (n == 1).then(|| "Office PC".into());
             (it.answers, it.cloud) = (Some(it.ran[0].pick.clone()), n == 2);
         });
     }
     away(&mut s);
     s.run(600.0);
     s.still("narrow-computers");
-    assert_eq!(s.each(".helpers-on"), ["Desktop", "Desktop", "Cloud"]);
+    assert_eq!(s.each(".helpers-on"), ["Desktop", "Office PC", "Cloud"]);
     for line in s.all(".helpers-line") {
         let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
         let [name, cell, model, on, called, end] =
