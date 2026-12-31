@@ -65,9 +65,13 @@ fn session_of(before: impl FnOnce(&std::path::Path)) -> (Screen, ThingId) {
 
 /// One session asks, and another one is in front.
 fn asked_by_another() -> (Screen, ThingId, ThingId) {
+    asked("free Left, Right")
+}
+
+fn asked(what: &str) -> (Screen, ThingId, ThingId) {
     let mut s = Screen::with(|data| letters(data, &FOUR));
     sized(&mut s, 1440.0);
-    s.say("free Left, Right");
+    s.say(what);
     s.until("a question", |s| !s.all(".question").is_empty());
     let one = s.window.nova.here().unwrap();
     s.press("#new-tab");
@@ -1300,4 +1304,47 @@ fn pictures_of_the_inbox_beside_a_session() {
     plain(&mut s, Key::Char('g'));
     s.window.nova.act(|d| d.go(View::Thing(of)));
     s.still_at("beside-given-black-1440", 1440.0, 900.0);
+}
+
+/// The question of an agent is answered on the phone while one writes own words to it: they went with it, and what one typed
+/// next was for the session behind. When the agent had one more question, they stood under that one.
+#[test]
+fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
+    for (side, more) in [(false, false), (true, false), (false, true)] {
+        let (mut s, one, other) = asked(if more { "free Left, Right\nfree Up, Down" } else { "free Left, Right" });
+        asks(&mut s);
+        begins(&mut s, one);
+        if side {
+            s.press("#inbox-place");
+            s.run(600.0);
+        }
+        s.run(300.0);
+        let stands = s.rect(s.one(".small #own-words"));
+        let ask = s.window.nova.desk.questions(one)[0].id;
+        s.window.nova.act(|d| d.answer(one, ask, nova_model::Answer::Picked(vec![0])));
+        s.until("the agent heard it", |s| s.window.nova.desk.questions(one).iter().all(|it| it.id != ask));
+        if more {
+            s.until("its next one", |s| !s.window.nova.desk.questions(one).is_empty());
+        }
+        s.run(400.0);
+        s.types(" one");
+        let talk = format!("[id=\"{}\"]", box_id(other));
+        assert_eq!(s.typed(&talk), "", "side {side}");
+        assert_eq!(s.typed(".small #own-words"), "Neither one of them", "side {side}");
+        assert_eq!(s.rect(s.one(".small #own-words"))[0], stands[0]);
+        assert_eq!(s.says(".small .need-over"), ELSEWHERE);
+        assert!(s.all(".small .need-acts").is_empty(), "no button that does nothing");
+        s.shot(&format!("question-answered-elsewhere-{side}-{more}"));
+        plain(&mut s, Key::Enter);
+        assert_eq!((&*s.typed(".small #own-words"), &*s.typed(&talk)), ("Neither one of them", ""));
+        s.press("#inbox-place");
+        s.run(600.0);
+        assert_eq!((s.typed(".small #own-words"), s.says(".small .need-over")), ("Neither one of them".into(), ELSEWHERE.into()));
+        plain(&mut s, Key::Escape);
+        s.run(300.0);
+        // It is over, and a field that stands there now is that of its next question.
+        let fields: Vec<_> = s.all(".small #own-words").iter().map(|at| s.window.ui.input_value(*at).to_owned()).collect();
+        assert_eq!((fields, s.all(".small .need-over").len()), (vec![String::new(); usize::from(more)], 0), "side {side}");
+        assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
+    }
 }

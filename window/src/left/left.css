@@ -38,8 +38,8 @@
 .heads:first-child { padding-top: 0; }
 /* What one is done with has its place at the foot, also when nothing is there yet. */
 .first-head { position: relative; }
-.first-head .over { position: absolute; right: 6px; top: 4px; opacity: 0; }
-.first-head:hover .over, .first-head .over:focus-visible { opacity: 1; }
+.first-head .over { position: absolute; right: 6px; top: 4px; pointer-events: none; opacity: 0; }
+.first-head:hover .over, .first-head .over:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .first-head:hover .count, .first-head:has(.over:focus-visible) .count { opacity: 0; }
 
 /* The one line of the window, here and in the strip. Under it are the pages of the browser. */
@@ -57,10 +57,10 @@
 .opened .mark, .opened .mark .ico { width: 14px; height: 14px; }
 /* The picture of a site has the dots for its 16 and for no other size. */
 .opened .mark .site-mark { margin: -1px; }
-.opened-shut { position: absolute; right: 6px; top: 6px; background: var(--ground); opacity: 0; }
+.opened-shut { position: absolute; right: 6px; top: 6px; background: var(--ground); pointer-events: none; opacity: 0; }
 .opened .on-air, .session .on-air { position: absolute; left: 4px; top: calc(50% - 10px); }
 .opened.lives .mark { visibility: hidden; }
-.opened:hover .opened-shut, .opened-shut:focus-visible { opacity: 1; }
+.opened:hover .opened-shut, .opened-shut:focus-visible { opacity: 1; pointer-events: auto; }
 
 /* When a session goes the lines under its own slide over that, and nothing is laid out on the way (`slide` in glide.rs). One
    that goes is behind all others for the window, so each says its place, and the one that goes the one it had. */
@@ -191,9 +191,9 @@
 }
 
 /* Under the pointer what one can do comes over the end of a session, and all its lines have faded away before that. */
-.session .can { position: absolute; right: 6px; top: calc(var(--high) / 2 - 14px); display: flex; opacity: 0; }
+.session .can { position: absolute; right: 6px; top: calc(var(--high) / 2 - 14px); display: flex; pointer-events: none; opacity: 0; }
 /* Or for who comes there by key. A press leaves the keyboard there too, and that is no reason to keep them. */
-.session:hover .can, .can:has(:focus-visible) { opacity: 1; }
+.session:hover .can, .can:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .session:hover:has(.can) :is(.first, .works-in), .session:has(.can :focus-visible) :is(.first, .works-in) { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
 /* A sign without its name says nothing, so the computer goes whole. */
 .session:hover:has(.can) .far:not(.alone), .session:has(.can :focus-visible) .far:not(.alone) { opacity: 0; }

@@ -4063,6 +4063,19 @@ fn clear_all_leaves_what_came_in_that_moment() {
     s.until("it is cleared too", |s| s.all(".mail-one").is_empty());
 }
 
+/// What fills an empty list is not something that came under the hand. Who opened the Inbox and pressed at once cleared nothing.
+#[test]
+fn clear_all_counts_as_soon_as_the_list_is_there() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    opens(&mut s);
+    s.run(400.0);
+    letters_come(&mut s, post.path());
+    s.until("the letters", |s| s.all(".mail-one").len() == 2 && !s.all("#clear-all").is_empty());
+    s.press("#clear-all");
+    s.until("they are cleared", |s| s.all(".mail-one").is_empty());
+}
+
 /// Z takes back what was done last, a letter or a question. It took the letter back first, also when that was cleared
 /// before the question.
 #[test]
@@ -4107,7 +4120,7 @@ fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
 }
 
 /// A letter whose answer is ready is the same line. It was built anew under the pointer, and for a blink a press on Clear
-/// opened the letter.
+/// opened the letter. Its buttons are other ones then, so they come when the pointer has lain still for a while.
 #[test]
 fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let post = tempfile::tempdir().unwrap();
@@ -4123,13 +4136,61 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let title = "Is the paper 300 g?";
     let row = says_of(&s, title).unwrap();
     assert!(rests(&mut s, row));
+    let (x, y) = s.middle(s.part(row, "[data-does=settle]"));
+    let moves = |s: &mut Screen, x: f32| {
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer, mods });
+        s.frame();
+    };
     are_read(&mut s);
-    s.until("its answer", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
+    for n in 0..4_000 {
+        if has(&s) {
+            break;
+        }
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(has(&s), "its answer is there");
+    for n in 0..30 {
+        moves(&mut s, x + (n % 2) as f32);
+        let at = s.window.ui.hit_test(x, y).unwrap();
+        assert!(s.window.ui.closest(at, "[data-does=settle]").is_some(), "Clear stays under the pointer");
+    }
+    s.until("it lay still", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    // What came there now is another button, and in this moment nobody means it.
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(100.0);
+    assert!(says_of(&s, title).is_some() && s.all(".mail-open, [role=menu]").is_empty(), "{}", s.says(".mail-list"));
+    s.run(400.0);
     let now = says_of(&s, title).unwrap();
     s.press_with(s.part(now, "[data-does=settle]"), PointerButton::Primary);
     s.run(600.0);
     assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
     assert!(says_of(&s, title).is_none(), "{}", s.says(".mail-list"));
+}
+
+/// Who presses Clear twice means one letter. The next one had moved there, and the second press opened it.
+#[test]
+fn a_second_press_on_clear_does_nothing_to_the_letter_that_came_there() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:has(.mail-one)")[0];
+    assert!(rests(&mut s, row));
+    let ((x, y), button) = (s.middle(s.part(row, "[data-does=settle]")), PointerButton::Primary);
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    for clicks in 1..=2 {
+        s.does(stencil_ui::InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.frame();
+        s.does(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(60.0);
+    }
+    s.run(600.0);
+    assert_eq!(s.all(".mail-one").len(), 1, "one of two is cleared: {}", s.says(".mail-list"));
+    assert!(s.all(".mail-open").is_empty(), "and the other one is not opened: {}", s.says(".mail-side"));
 }
 
 /// The line may go to another place while the button is down.
@@ -4166,6 +4227,40 @@ fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
     s.run(600.0);
     assert!(s.all(".mail-open").is_empty(), "the press was for Clear: {}", s.says(".mail-side"));
     assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+}
+
+/// The list came anew while the button was down, with the same line in the same place, and the press was for nothing. Of
+/// all lines with a "Clear" nobody could say any more which one it was.
+#[test]
+fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let title = s.each(".mail-one .mail-title")[0].clone();
+    let button = |s: &Screen| s.part(says_of(s, &title).unwrap(), "[data-does=settle]");
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    let (at, was) = (s.middle(button(&s)), button(&s));
+    s.over(was);
+    let button_is = PointerButton::Primary;
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    s.does(stencil_ui::InputEvent::PointerDown { x: at.0, y: at.1, button: button_is, clicks: 1, pointer, mods });
+    s.frame();
+    for who in [vec!["Nobody".to_owned()], vec![]] {
+        s.window.nova.act(|d| d.make_table(|it| it.sift.who = who));
+        let some = s.window.nova.desk.table().sift.who.is_empty();
+        s.until("the list came anew", |s| s.all(".mail-one").is_empty() != some);
+    }
+    s.run(400.0);
+    assert_ne!(button(&s), was, "it is another one");
+    let [x, y, w, h] = s.rect(button(&s));
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place");
+    s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
+    s.run(600.0);
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+    assert_eq!(s.all(".mail-one").len(), 1);
 }
 
 /// The number in the title of a letter.

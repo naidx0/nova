@@ -29,7 +29,7 @@ use crate::moving;
 use crate::nova::Nova;
 use crate::once::once;
 use crate::pages::End;
-use crate::press::{self, item, press, soon};
+use crate::press::{self, item, leaves, press, soon, stands};
 use crate::signs;
 use crate::start::Icon;
 
@@ -60,9 +60,25 @@ thread_local! {
     pub static WALKED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Since when the pointer is on this line.
+/// Since when the pointer is on this line, and when that became another one under it.
 #[derive(Default)]
-struct Over(f64);
+struct Over(f64, f64);
+
+/// The pointer came over this line, or lies there and means nothing any more.
+fn points(nova: &mut Nova, is: Option<Is>) {
+    let letter = if let Some(Is::Talk(id)) = is { Some(id) } else { None };
+    let was = std::mem::replace(&mut nova.see::<Mine>().0.borrow_mut().points, letter).filter(|it| Some(*it) != letter);
+    let asks = was.and_then(|id| nova.desk.came().of(id)?.card).is_some();
+    if asks {
+        change(nova, |_, _| ());
+    }
+    let clock = nova.clock;
+    match is {
+        Some(_) => nova.quiet::<Over>().0 = clock,
+        None if asks => nova.quiet::<Over>().1 = clock,
+        None => {}
+    }
+}
 
 /// A line that the keys can be at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -450,11 +466,13 @@ fn way_of(d: &Desk, page: &Page) -> u64 {
     of.finish()
 }
 
-/// What stands in the first of them and not in the other.
+/// What stands in the first of them and not in the other. A list that was empty only gets its lines: before them there was
+/// nothing to press.
 fn came_into(d: &Desk, now: &Lines, had: &Lines) -> Option<Held> {
     let (had_all, asks) = (by_both(d, &had.talks, &shown_asks(had.all.iter())), shown_asks(now.all.iter()));
     let new = Held { talks: &now.talks - &had_all.talks, asks: &asks - &had_all.asks };
-    (now.way == had.way && !(new.talks.is_empty() && new.asks.is_empty())).then_some(new)
+    let filled = had_all.talks.is_empty() && had_all.asks.is_empty();
+    (now.way == had.way && !filled && !(new.talks.is_empty() && new.asks.is_empty())).then_some(new)
 }
 
 /// All that says which lines there are and how they stand.
@@ -973,7 +991,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             if small { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div> }
             if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
             // Nothing moves away from under the pointer.
-            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold_needs(true)))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.act(|d| d.hold_needs(false)))}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
+            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
         </div>
         if reads { <div class="mail-side" exit={ExitTransition::class("bye")}>
             <div>{|doc: &mut Document, at| edge(doc, at, "How wide it is read", (".mail-side", -1.0), READS, |t, wide| t.reads = wide)}</div>
@@ -1179,11 +1197,21 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
     }
 }
 
+/// The line became a question under the pointer a moment ago, with other buttons in other places. Nobody means those yet.
+fn turned(nova: &Nova) -> bool {
+    let at = nova.see::<Over>().1;
+    at > 0.0 && (0.0..BLINK).contains(&(nova.down - at))
+}
+
 /// What stands on a line comes where one was about to press the line itself, so in the first blink a press is for that.
 fn too_early(nova: &mut Nova, is: Is) -> bool {
     // It is about what was there as the press began. The line may have come elsewhere since, and another one under it.
+    if turned(nova) {
+        return true;
+    }
     let early = (0.0..BLINK).contains(&(nova.down - nova.see::<Over>().0));
-    if early {
+    // The second press at once was for the line before, which is gone.
+    if early && nova.presses < 2 {
         if let Is::Same(key) = is { unfolds(nova, key) } else { shows_beside(nova, is) }
     }
     early
@@ -1292,13 +1320,13 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     };
     let mut button = NodeId::default();
     let node = ui!(retain doc, host => <div class="mail-row" class:here={on} class:mail-taken={taken} class:joins-up={has.joins[0]} class:joins-down={has.joins[1]} class:mail-deep={has.deep} 
-        on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| n.quiet::<Over>().0 = n.clock)}>
+        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| points(n, Some(is)))}>
         <button ref={&mut button} id={id.clone()} class="row mail-one" class:on={on} class:unseen={it.unseen} class:mail-waits={it.needs} class:mail-same={has.same.is_some()} aria-current={on.to_string()} aria-expanded={has.same.map(|it| it.1.to_string())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                 if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |n| pulled(n, is)); }
                 float::asks(doc, ev, move |n, at| others(n, is, true, at));
             }}
-            on:click={press(move |n| if let Is::Same(key) = is { unfolds(n, key) } else { shows_beside(n, is) }).or_there(move |n| goes(n, is))}>
+            on:click={press(move |n| if let Is::Same(key) = is { unfolds(n, key) } else if !turned(n) { shows_beside(n, is) }).or_there(move |n| goes(n, is))}>
             <span class="mail-sign">{|doc: &mut Document, at| sign(doc, at, nova, is, has.talk)}</span>
             <span class="mail-by-whom"><span class="mail-who fades">{&*it.who}</span>if let Some((short, whole)) = mailbox { <span class="mail-at fades" title={whole}>{short}</span> }if let Some(it) = &away { <span class="mail-on">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }if let Some((many, _)) = has.same { <span class="mail-many digits">{many.to_string()}<i:{Icon::ChevronDown12}/></span> }</span>
             <span class="mail-what"><span class="mail-words fades"><span class="mail-title">{&*it.title}</span>if !about.is_empty() { <span class="mail-about">{about}</span> }</span>

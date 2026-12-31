@@ -83,7 +83,8 @@ pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
 /// The cards that this list shows as talks. That of the letter one reads has its answers there, so it is none of them.
 pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
     let open = open_card(d, page);
-    d.letters_as_talks().into_iter().filter(|it| Some(*it) != open).collect()
+    let points = page.points.and_then(|id| page.talk(d, id)?.card);
+    d.letters_as_talks().into_iter().chain(points).filter(|it| Some(*it) != open).collect()
 }
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
@@ -523,7 +524,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
     let pull = pull_of(&nova.desk, page);
     // Another one is drawn anew, so that nothing written for one stands in the next.
     let key = format!("{:?} {asks:?}", page.open);
-    let late = page.through.too_late(&nova.desk).is_some();
+    let late = page.through.too_late(&nova.desk).is_some() || page.through.own_too_late(&nova.desk).is_some();
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = talk {

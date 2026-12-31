@@ -460,14 +460,27 @@ pub fn begun(
     let begins = page.begun.get(&about).map_or("", |it| it);
     let fresh = doc.get_element_by_id(id).is_none();
     let of = about.clone();
+    let some = |it: &str| !it.trim().is_empty();
     let types = move |n: &mut Nova, text: &str| {
-        n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+        let was = n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+        // From the first word on what they are about stays there.
+        if was.is_some_and(|it| some(&it)) != some(text) {
+            change(n, |_, _| ());
+        }
     };
+    let late = |n: &Nova| n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some();
     let enter = move |n: &mut Nova, text: &str| {
-        n.quiet::<Mine>().0.get_mut().begun.remove(&about);
-        says(n, text);
+        if !late(n) {
+            n.quiet::<Mine>().0.get_mut().begun.remove(&about);
+            says(n, text);
+        }
     };
-    let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
+    let leave = |n: &mut Nova| {
+        if n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some() {
+            return super::inbox::leave(n);
+        }
+        n.later(|doc, _| super::inbox(doc));
+    };
     let (types, leave) = (Some(Rc::new(types) as Rc<dyn Fn(&mut Nova, &str)>), Some(leave as fn(&mut Nova)));
     let node = Entry { id, name, begins, secret: false, types, enter: Rc::new(enter), leave }.draw(doc, at);
     if fresh {

@@ -25,7 +25,7 @@ use std::{
 };
 
 /// How long a row says what was chosen, when that can be taken back and when not.
-const UNDO: Ms = 5_000;
+const UNDO: Ms = crate::came::JUST;
 const SAYS: Ms = 900;
 /// So long nobody can have read what just came under the keys.
 const BLINK: Ms = 250;
@@ -156,6 +156,9 @@ pub struct Through {
     /// The letter of the answer that one writes, and what Nova wrote to it, as they were while one could answer it. Of one that
     /// is done the desk keeps no words.
     letter: Option<(DecisionId, Card, String)>,
+    /// The question of an agent that one writes own words to, and what stood there while one could answer it.
+    owns: Option<(ThingId, AskId)>,
+    own: Option<Card>,
     likely: Option<DecisionId>,
     /// What stood on the button that it asks about.
     about: String,
@@ -201,6 +204,23 @@ impl Through {
     pub fn too_late(&self, d: &Desk) -> Option<DecisionId> {
         let Some(Writes::Reply(id)) = self.writes else { return None };
         d.decision(id).filter(|it| it.busy || it.state != Decided::Open).map(|it| it.id)
+    }
+
+    /// The same of a question of an agent.
+    pub fn own_too_late(&self, d: &Desk) -> Option<ThingId> {
+        let (thing, ask) = self.owns.filter(|_| self.own.is_some())?;
+        d.questions(thing).iter().all(|it| it.id != ask).then_some(thing)
+    }
+
+    /// Before each view: whether there are own words to a question. `begun`: to this one.
+    pub fn owns(&mut self, d: &Desk, begun: impl Fn(&Press) -> bool) {
+        if self.own_too_late(d).is_some() {
+            return;
+        }
+        let thing = if let Some(At::Need(Need::Asks(thing))) = self.at { Some(thing) } else { None };
+        let ask = thing.and_then(|thing| Some((thing, d.questions(thing).first()?.id)));
+        self.owns = ask.filter(|(thing, ask)| begun(&Press::Own(*thing, *ask)));
+        self.own = self.owns.and_then(|(thing, _)| self.card(d, At::Need(Need::Asks(thing))));
     }
 
     pub fn marks(&self) -> &[Need] {
@@ -291,6 +311,8 @@ impl Through {
                 Some(at).filter(|at| !all.contains(at) && self.wrote_to(id).is_some() && d.decision(id).is_some()),
             );
         }
+        let own = self.own_too_late(d).map(|thing| At::Need(Need::Asks(thing)));
+        all.extend(own.filter(|at| !all.contains(at)));
         all.extend(self.away(d).into_iter().map(|(_, need)| At::Away(need)));
         all
     }
@@ -304,6 +326,7 @@ impl Through {
     pub fn card(&self, d: &Desk, at: At) -> Option<Card> {
         match at {
             At::Need(Need::Decision(id)) if self.too_late(d) == Some(id) => self.wrote_to(id).map(|it| it.1.clone()),
+            At::Need(Need::Asks(thing)) if self.own_too_late(d) == Some(thing) => self.own.clone(),
             At::Need(need) => {
                 let own = if let Need::Decision(id) = need { self.letters.get(&id) } else { None };
                 let mut card = d.card(need, own.map(|it| &**it))?;
@@ -425,7 +448,7 @@ impl Through {
         }
         // Of those that wait the one that the keys are for is open, and only that one.
         if self.at != self.shown {
-            (self.writes, self.shown) = (None, self.at);
+            (self.writes, self.owns, self.shown) = (None, None, self.at);
             self.open = self.at.filter(|at| waits(*at));
         }
         if let Some(Writes::Asks(id, Some(n))) = self.writes
@@ -539,7 +562,7 @@ impl Through {
 
     /// Escape: what is being written goes, and nothing has changed. True when there was something.
     pub fn shut(&mut self) -> bool {
-        self.writes.take().is_some()
+        self.owns.take().is_some() | self.writes.take().is_some()
     }
 
     /// One more answer of several, or one less.

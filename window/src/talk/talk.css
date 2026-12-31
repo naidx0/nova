@@ -134,9 +134,9 @@
 .answer :is(.mmd-fallback, .mfig-src) { margin: 0; padding: 10px 14px; border-radius: var(--r-row); background: var(--well); font: var(--code); font-size: 0.9em; line-height: calc(1em + 7px); color: var(--words2); }
 /* Only the code. Copy comes with the pointer and takes no line, in an answer and in a file. */
 .code { position: relative; }
-.code-head, .answer .mfig-head { position: absolute; top: 7px; right: 7px; z-index: 1; opacity: 0; }
+.code-head, .answer .mfig-head { position: absolute; top: 7px; right: 7px; z-index: 1; pointer-events: none; opacity: 0; }
 .answer .mfig-head { display: flex; gap: 6px; right: max(7px, calc(50% - var(--own, 100%) * 0.5 - 116px)); }
-.code:hover .code-head, .code-head:focus-within, .answer .mfig:hover .mfig-head, .answer .mfig-head:focus-within { opacity: 1; }
+.code:hover .code-head, .code-head:focus-within, .answer .mfig:hover .mfig-head, .answer .mfig-head:focus-within { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .code-head span { display: none; }
 .answer :is(.code-head, .mfig-head) button { height: 28px; padding: 0 10px; border-radius: var(--r-row); background: var(--raised); font: var(--interface); color: var(--words2); }
 .answer .mfig-head button { justify-content: flex-start; gap: 20px; width: 28px; padding: 0 7px; overflow: hidden; }
@@ -687,8 +687,8 @@
 .now-ready > span { display: block; transition: opacity var(--changes) var(--lands); }
 .now-ready > .comes { opacity: 0; }
 .minute .fresh-asks, .fresh .now-ready { margin-bottom: 22px; font: var(--hello); letter-spacing: -0.015em; text-align: center; }
-.project-more { margin-right: 4px; opacity: 0; }
-.folder-row:hover .project-more, .folder-row.on .project-more, .project-more:focus-visible { opacity: 1; }
+.project-more { margin-right: 4px; pointer-events: none; opacity: 0; }
+.folder-row:hover .project-more, .folder-row.on .project-more, .project-more:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .folders { width: min(476px, calc(100vw - 16px)); padding: 10px; border-radius: var(--r-sheet); }
 /* Opened from the list of sessions: where Find stands, and as wide as it is itself. */
 .folders-high { top: 92px; left: calc(50% - min(238px, 50vw - 16px)); width: min(476px, 100vw - 32px); }
@@ -877,8 +877,8 @@
 .going-line:has(.act) .going-go { padding-right: 112px; }
 .going-end { position: absolute; top: 2px; right: 4px; }
 /* Beside the square of the box it comes with the pointer or the keyboard on its line. Who listens always hears it. */
-.talk-does .line-stop { opacity: 0; }
-.talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; }
+.talk-does .line-stop { pointer-events: none; opacity: 0; }
+.talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .act.going-end { top: 0; }
 .page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, calc(100vw - 16px)); height: 300px; border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
 
@@ -933,8 +933,8 @@
 /* Stop comes with the pointer, in the place of the time. */
 .who-helps .crew-over .helper-name { color: var(--words); }
 .who-helps .crew-over .helper-now { color: var(--words2); }
-.helper-end { position: absolute; top: 9px; right: 10px; opacity: 0; }
-.helps:hover .helper-end, .helper-end:has(:focus-visible) { opacity: 1; }
+.helper-end { position: absolute; top: 9px; right: 10px; pointer-events: none; opacity: 0; }
+.helps:hover .helper-end, .helper-end:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .helps:has(.helper-end):hover .helper-time { visibility: hidden; }
 .helper-stop, .line-stop { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: var(--r-pill); }
 .going-end .ico { width: 14px; height: 14px; }
@@ -995,7 +995,8 @@
 .crew-list .helper-sign { align-self: center; }
 .crew-list .helper-name { font: var(--row-name); }
 .crew-list .helper-role { color: var(--words3); }
-.crew-list .helper-end { top: 1px; right: 8px; opacity: 1; }
+/* Here it is always seen, so it counts at once. */
+.crew-list .helps .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }
 .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
@@ -1168,8 +1169,8 @@ a.named:hover { background: var(--pressed); }
 .waits-says:hover, .waits-says:focus-visible { background: var(--raised); color: var(--words); }
 .waits-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .waits-under { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 24px; max-width: 100%; padding-right: 6px; }
-.waits-grip { position: absolute; right: 0; top: 0; width: 18px; height: 38px; cursor: grab; transform: translateX(100%); background: linear-gradient(var(--words3), var(--words3)) center calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) center calc(50% + 2px) / 7px 1px no-repeat; opacity: 0; }
-.waits-line:hover .waits-grip { opacity: 1; }
+.waits-grip { position: absolute; right: 0; top: 0; width: 18px; height: 38px; cursor: grab; transform: translateX(100%); background: linear-gradient(var(--words3), var(--words3)) center calc(50% - 2px) / 7px 1px no-repeat, linear-gradient(var(--words3), var(--words3)) center calc(50% + 2px) / 7px 1px no-repeat; pointer-events: none; opacity: 0; }
+.waits-line:hover .waits-grip { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .waits-grip.none { display: none; }
 .waits-note, .waits-files, .waits-next { font: var(--second); color: var(--words3); white-space: nowrap; }
 .waits-note { display: flex; min-width: 0; }
@@ -1386,9 +1387,9 @@ a.named:hover { background: var(--pressed); }
 .model-result { flex: none; display: flex; align-items: center; gap: 10px; font: var(--second); color: var(--words3); }
 .model-index { min-width: 18px; text-align: right; color: var(--words2); }
 .model-row.on .model-index { color: var(--words); }
-.model-star { flex: none; display: grid; place-items: center; width: 26px; height: 26px; color: var(--words2); opacity: 0; }
+.model-star { flex: none; display: grid; place-items: center; width: 26px; height: 26px; color: var(--words2); pointer-events: none; opacity: 0; }
 .model-star svg { width: 16px; height: 16px; }
-.model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; }
+.model-row:hover .model-star, .model-star.on, .model-star:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .model-star:hover { color: var(--words); }
 /* The bar of the list lies over its right end. */
 .models-all .model-star { margin-right: 4px; }

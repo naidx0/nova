@@ -100,8 +100,8 @@
 .made-kind { display: flex; gap: 8px; flex: 0 1 auto; min-width: 0; font: var(--second); color: var(--words3); }
 .made-kind > span { flex: none; }
 .made-beside { margin-left: auto; color: var(--words2); opacity: 0; }
-.made-keeps { position: absolute; top: 8px; right: 8px; opacity: 0; }
-.made-one:hover :is(.made-beside, .made-keeps), .made-go:focus-visible .made-beside, .made-keeps:focus-visible, .made-keeps.on { opacity: 1; }
+.made-keeps { position: absolute; top: 8px; right: 8px; pointer-events: none; opacity: 0; }
+.made-one:hover :is(.made-beside, .made-keeps), .made-go:focus-visible .made-beside, .made-keeps:focus-visible, .made-keeps.on { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .made-gone .made-name { color: var(--words3); }
 .made-gone .made-picture { opacity: 0.4; }
 .made-gone .made-picture.made-shows > .ico { visibility: hidden; }

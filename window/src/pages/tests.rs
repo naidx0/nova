@@ -4871,7 +4871,7 @@ fn a_terminal_in_the_background_counts_with_the_commands() {
 fn press_closes(s: &mut Screen, node: stencil_ui::NodeId, its: &[ThingId]) {
     use nova_model::{Down, Row, Thing};
     let its: Vec<_> = its.iter().map(|it| s.window.nova.desk.thing(*it).unwrap().clone()).collect();
-    // The end of a row takes a press once one has seen it (`not-yet` in look.css).
+    // It comes with the pointer, and one sees it first.
     s.over(node);
     s.run(300.0);
     let (x, y) = s.middle(node);

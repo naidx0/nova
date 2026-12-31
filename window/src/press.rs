@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use stencil_kit::{MenuChild, MenuItem};
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
+use stencil_ui::{Atom, Document, Event, EventKind, InputEvent, Key, NodeId, PointerButton, PointerType};
 
 use crate::nova::Nova;
 use crate::signs::boxed::{Of, sign_of};
@@ -267,29 +267,88 @@ pub fn rests(doc: &mut Document) {
     }
 }
 
-/// What is to be done when these go away under the pointer.
-struct Pointed(Vec<(NodeId, Job)>);
+type Holds = Rc<dyn Fn(&mut Nova, bool)>;
 
-/// In `on:pointerenter`, beside `on:pointerleave`: the kit does not say to what goes away under the pointer that it left, and
-/// what is held for a pointer was held for good.
-pub fn if_it_goes(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Nova) + 'static) {
+/// What stands still because the pointer is over it. The kit does not say to what goes away under the pointer that it left,
+/// and over Remote Desktop the pointer goes elsewhere without a word: it lets go as well when nothing moved for a while.
+#[derive(Default)]
+struct Stands {
+    all: Vec<(NodeId, Holds)>,
+    /// When the pointer moved last over one of them, or was pressed there.
+    moved: f64,
+    held: bool,
+}
+
+/// At the root: there are some.
+struct Standing;
+
+/// Nobody means to press what the pointer has lain on for so long without a movement.
+const LIES: f64 = 2.0;
+
+/// In `on:pointerenter`: this stands still from now on, until the pointer leaves it or lies still for a while.
+pub fn stands(doc: &mut Document, ev: &Event, holds: impl Fn(&mut Nova, bool) + 'static) {
     let (root, at) = (doc.root(), ev.current);
-    let mut all = doc.take_state::<Pointed>(root).map_or(vec![], |it| it.0);
-    all.retain(|it| it.0 != at);
-    all.push((at, Box::new(does)));
-    doc.set_state(root, Pointed(all));
+    doc.set_state(root, Standing);
+    soon(doc, move |n| {
+        let holds: Holds = Rc::new(holds);
+        n.quiet::<Stands>().all.retain(|it| it.0 != at);
+        n.quiet::<Stands>().all.push((at, Rc::clone(&holds)));
+        holds(n, true);
+        moves(n);
+    });
+}
+
+/// In `on:pointerleave` of the same.
+pub fn leaves(doc: &mut Document, ev: &Event) {
+    let at = ev.current;
+    soon(doc, move |n| lets_go(n, |it| it != at));
+}
+
+fn lets_go(nova: &mut Nova, stay: impl Fn(NodeId) -> bool) {
+    let (stay, gone): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut nova.quiet::<Stands>().all).into_iter().partition(|it| stay(it.0));
+    nova.quiet::<Stands>().all = stay;
+    gone.into_iter().for_each(|it| (it.1)(nova, false));
+}
+
+/// The pointer does something over one of them.
+fn moves(nova: &mut Nova) {
+    let clock = nova.clock;
+    let stands = nova.quiet::<Stands>();
+    stands.moved = clock;
+    if !stands.all.is_empty() && !std::mem::replace(&mut stands.held, true) {
+        let all = stands.all.clone();
+        all.into_iter().for_each(|it| (it.1)(nova, true));
+    }
 }
 
 /// After what changed is drawn.
-pub fn goes(doc: &mut Document) {
-    let root = doc.root();
-    let Some(Pointed(all)) = doc.take_state::<Pointed>(root) else { return };
-    let (stay, gone): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| doc.contains(it.0));
-    gone.into_iter().for_each(|it| wait(doc, it.1, false));
-    let stay: Vec<_> = stay.into_iter().filter(|it| doc.matches(it.0, ":hover")).collect();
-    if !stay.is_empty() {
-        doc.set_state(root, Pointed(stay));
+pub fn goes(doc: &mut Document, nova: &Nova) {
+    let gone: Vec<_> = nova.see::<Stands>().all.iter().map(|it| it.0).filter(|it| !doc.contains(*it)).collect();
+    if !gone.is_empty() {
+        soon(doc, move |n| lets_go(n, |it| !gone.contains(&it)));
     }
+    if nova.see::<Stands>().all.is_empty() {
+        doc.take_state::<Standing>(doc.root());
+    }
+}
+
+/// Before each picture. When the next one is due.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let clock = nova.clock;
+    let stands = nova.quiet::<Stands>();
+    let until = stands.moved + LIES;
+    if stands.all.is_empty() || !stands.held {
+        stands.held = false;
+        return None;
+    }
+    if clock < until {
+        return Some(until);
+    }
+    stands.held = false;
+    let all = stands.all.clone();
+    all.into_iter().for_each(|it| (it.1)(nova, false));
+    None
 }
 
 /// Everything that is pressed anywhere comes here.
@@ -311,6 +370,12 @@ pub fn listen(doc: &mut Document) {
         let aim =
             button.map(|button| Aim { button, part: ev.target, at: (ev.x, ev.y), same: same_button(doc, button) });
         let root = doc.root();
+        // The second press at once is for what the first one was for, and not for what came there because of that.
+        let now = doc.closest(ev.target, "button").map(|it| (it, kind(doc, it)));
+        let was = doc.take_state::<Pressed>(root).and_then(|it| it.on);
+        let stray = ev.clicks > 1 && was.zip(now.as_ref()).is_some_and(|(was, now)| was.0 != now.0 && was.1 != now.1);
+        doc.set_state(root, Pressed { on: now, stray });
+        let aim = aim.filter(|_| !stray);
         doc.toggle_class(root, "by-key", false);
         if ev.button == PointerButton::Auxiliary {
             doc.set_state(root, Middle(doc.closest(ev.target, TARGET)));
@@ -320,10 +385,19 @@ pub fn listen(doc: &mut Document) {
         soon(doc, move |n| {
             (n.pressed, n.down, n.presses) = (n.clock, n.clock, presses);
             n.act(nova_desk::Desk::somebody_is_here);
+            moves(n);
         });
+    });
+    doc.on_capture_event(root, EventKind::PointerMove, |doc, _| {
+        if doc.state::<Standing>(doc.root()).is_some() {
+            soon(doc, moves);
+        }
     });
     doc.on_capture_event(root, EventKind::Click, |doc, ev| {
         let root = doc.root();
+        if doc.state::<Pressed>(root).is_some_and(|it| it.stray) && ev.clicks > 1 {
+            return taken(ev);
+        }
         if let Some(Released(mods)) = doc.take_state::<Released>(root) {
             ev.mods = mods;
         }
@@ -394,6 +468,21 @@ fn lies_under_nova(doc: &mut Document) -> bool {
 /// What leads somewhere in an answer and is no button.
 const LINKS: &str = ".answer [href], .answer [data-href], .answer [data-go]";
 
+/// What was pressed last, and whether that press was for nothing there.
+struct Pressed {
+    on: Option<(NodeId, Kind)>,
+    stray: bool,
+}
+
+/// What two buttons have in common that do the same to two things. How one of them stands is no part of that.
+type Kind = (String, Vec<Atom>);
+
+fn kind(doc: &Document, button: NodeId) -> Kind {
+    let does = doc.attr(button, "data-does").and_then(|it| it.text()).unwrap_or_default().into_owned();
+    let stands = ["on", "open", "main", "unseen"].map(Atom::from);
+    (does, doc.node(button).classes.iter().copied().filter(|it| !stands.contains(it)).collect())
+}
+
 /// How far a hand that wants to press moves at most.
 const STILL: f32 = 4.0;
 
@@ -417,25 +506,34 @@ enum Same {
 
 struct Aimed(Option<Aim>);
 
+/// What stands on it, without the key that says the same. That comes and goes with the line that the keys are for.
+fn words_on(doc: &Document, button: NodeId) -> String {
+    let is_key = |it: &NodeId| doc.matches(*it, "kbd");
+    doc.children(button).iter().filter(|it| !is_key(it)).map(|it| doc.text_content(*it)).collect()
+}
+
 fn same_button(doc: &Document, button: NodeId) -> Option<Same> {
-    let words = doc.text_content(button);
     let safe = |node, name| {
         let s = doc.attr(node, name)?.text()?;
         (!s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
             .then(|| s.into_owned())
     };
     if let Some(id) = safe(button, "id") {
-        return Some(Same::Button(format!("#{id}"), words));
+        return Some(Same::Button(format!("#{id}"), words_on(doc, button)));
     }
     if doc.closest(button, "button").is_none() {
         let answer = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
         let there = LINKS.split(", ").map(|it| format!("#{answer} {it}")).collect::<Vec<_>>().join(", ");
         let nth = doc.query_all(&there).ok()?.into_iter().position(|it| it == button)?;
-        return Some(Same::Link(there, nth, words, links::address(doc, button)));
+        return Some(Same::Link(there, nth, doc.text_content(button), links::address(doc, button)));
     }
     let does = safe(button, "data-does")?;
-    let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| safe(it, "id"))?;
-    Some(Same::Button(format!("#{host} [data-does=\"{does}\"]"), words))
+    // A line without a name of its own has it from what stands in it.
+    let host = doc.inclusive_ancestors(button).skip(1).find_map(|it| {
+        let beside = || doc.children(it).iter().find_map(|it| safe(*it, "id")).map(|id| format!(":has(> #{id})"));
+        safe(it, "id").map(|id| format!("#{id}")).or_else(beside)
+    })?;
+    Some(Same::Button(format!("{host} [data-does=\"{does}\"]"), words_on(doc, button)))
 }
 
 fn lies_under(doc: &Document, button: NodeId, (x, y): (f32, f32)) -> bool {
@@ -458,7 +556,7 @@ impl Aim {
             Same::Button(selector, words) => {
                 let all = doc.query_all(selector).ok()?;
                 let [now] = all.as_slice() else { return None };
-                (doc.attr(*now, "disabled").is_none() && doc.text_content(*now) == *words).then_some(*now)
+                (doc.attr(*now, "disabled").is_none() && words_on(doc, *now) == *words).then_some(*now)
             }
             Same::Link(there, nth, name, to) => {
                 let now = *doc.query_all(there).ok()?.get(*nth)?;

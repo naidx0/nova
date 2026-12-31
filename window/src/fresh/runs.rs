@@ -8,7 +8,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use stencil_window::system::OpenDialog;
 
 use crate::nova::{Nova, now};
-use crate::press::{Press, if_it_goes, opens, press, soon};
+use crate::press::{Press, leaves, opens, press, stands};
 use crate::start::Icon;
 use crate::{files, pages, terminal};
 
@@ -168,10 +168,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: Thi
             if !all.is_empty() {
                 <div class="lasts runs" role="group" aria-label="Runs here"
                     on:pointerenter={move |doc: &mut Document, ev: &mut Event| {
-                        if_it_goes(doc, ev, |n| still(n, None));
-                        soon(doc, move |n| still(n, Some((new, talk))));
+                        stands(doc, ev, move |n, held| still(n, held.then_some((new, talk))));
                     }}
-                    on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| still(n, None))}>
+                    on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     <h3 class="head">"Runs here"</h3>
                     for (key, it) in all.iter(), key = *key {
                         <div class="run">{|doc: &mut Document, at| row(doc, at, nova, (new, talk), it)}</div>

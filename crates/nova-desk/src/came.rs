@@ -25,7 +25,7 @@ use uuid::Uuid;
 const AGAIN: Ms = 5_000;
 const LATER: Ms = 60_000;
 /// How long it says what was done, with the way back.
-const JUST: Ms = 6_000;
+pub(crate) const JUST: Ms = 6_000;
 /// So often it is looked whether what is kept of another computer is still what that one has.
 const COPIES: Ms = 60_000;
 /// What is done with talks while their computer is away, under this name on the disk.

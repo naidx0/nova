@@ -402,6 +402,20 @@ fn what_one_press_cleared_comes_back_whole_as_long_as_that_is_offered() {
     assert_eq!(t.justs().count(), 0);
 }
 
+/// A question can be taken back for as long as a letter can: one way back, and one time for it.
+#[test]
+fn a_question_can_be_taken_back_for_as_long_as_a_letter() {
+    let mut w = World::new();
+    w.put(MAIL, "Pears", "It was so.", |it| it.choices = vec![Way::new("Done", Does::Back)]);
+    let mut t = Through::default();
+    w.wait(&mut t, 0);
+    t.clear(&mut w.app.desk);
+    w.wait(&mut t, 5_900);
+    assert_eq!(t.justs().count(), 1);
+    w.wait(&mut t, 200);
+    assert_eq!(t.justs().count(), 0);
+}
+
 /// Where only a yes or a no counts, own words are a no and then what to do instead. They answer every question.
 #[test]
 fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {
