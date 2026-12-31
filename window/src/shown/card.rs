@@ -252,7 +252,15 @@ impl Over {
         if was.is_none() {
             // One of them was answered elsewhere, or one more came: the others stand there as before.
             let same = |it: &&Card| it.asks.as_ref().zip(self.asks.as_ref()).is_some_and(|(a, b)| a.shares(b));
-            let since = doc.state::<Card>(at).filter(same).and_then(|it| it.over_box);
+            let old = doc.state::<Card>(at).filter(same);
+            let since = old.and_then(|it| it.over_box);
+            let went = |it: &Card| {
+                let id = it.key(it.held.open).1.filter(|_| it.held.keys.is_some());
+                id.is_some_and(|id| self.asks.as_ref().is_none_or(|it| !it.ids.contains(&id)))
+            };
+            if old.is_some_and(went) {
+                crate::keys::field_went(doc);
+            }
             let over_box = Some(since.unwrap_or(doc.now + TWICE));
             doc.set_state(at, Card { over_box, asks: self.asks.clone(), ..Card::new(self.form.clone(), true) });
         }

@@ -21,6 +21,17 @@ mod tests;
 /// came to the front, counts as let go after this many ms.
 const HELD: f64 = 1200.0;
 
+/// Whoever writes in a field that goes writes on for a moment. After a pause of so many ms they begin something new.
+const PAUSE: f64 = 1000.0;
+
+/// When the last of those letters came.
+struct Late(f64);
+
+/// For who takes a field away in which somebody writes: the letters that still come are for nobody.
+pub fn field_went(doc: &mut Document) {
+    doc.set_state(doc.root(), Late(doc.now));
+}
+
 /// The box of this talk had the Escape that comes to the window now.
 struct Escapes(ThingId);
 
@@ -139,6 +150,9 @@ pub fn listen(doc: &mut Document) {
         // Many need Option for theirs, or AltGr, which comes as Ctrl and Alt.
         let held = mods.secondary || if cfg!(target_os = "macos") { mods.primary } else { mods.primary != mods.alt };
         let letter = matches!(ev.key, Some(Key::Char(_))) && !held;
+        if letter && !writes && doc.state::<Late>(doc.root()).is_some_and(|it| doc.now - it.0 < PAUSE) {
+            return field_went(doc);
+        }
         if letter
             && !writes
             // Nova's glass lies over the pane, so it comes first.
