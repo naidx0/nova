@@ -383,6 +383,66 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Every grey that the window has a name for is lighter on what opens, wherever a line of it uses one: at rest, under the
+/// pointer and on the row that was chosen.
+#[test]
+fn each_quiet_ink_is_read_over_white_on_what_opens() {
+    const INKS: [&str; 7] = ["words2", "words3", "step", "helps", "row-rests", "idle", "on-glass"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    s.window.ui.add_sheet("inks", &INKS.map(|it| format!(".ink-{it} {{ color: var(--{it}); }}")).join("\n"));
+    let (mut wrong, mut ratios) = (vec![], String::new());
+    for class in ["glass", "glass clear"] {
+        let (behind, rows) = sheet_of(&mut s, class);
+        let inks = rows.map(|row| {
+            INKS.map(|name| {
+                let doc = &mut s.window.ui;
+                let ink = doc.create(stencil_ui::Tag::Span);
+                doc.add_class(ink, &format!("ink-{name}"));
+                doc.append(row, ink);
+                ink
+            })
+        });
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            doc_background(&mut s, behind, "white");
+            s.over(rows[1]);
+            s.run(200.0);
+            let image = s.image();
+            for ((state, row), inks) in ["rests", "under the pointer", "chosen"].into_iter().zip(rows).zip(inks) {
+                let [x, y, _, h] = s.rect(row);
+                let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
+                for (name, node) in INKS.into_iter().zip(inks) {
+                    let ink = s.window.ui.node(node).style().computed.color(Property::Color).to_rgba8().rgb();
+                    let is = ink.contrast(paper);
+                    ratios.push_str(&format!("{class}, {look:?}, {state}, {name}: {is:.2}\n"));
+                    if is < 4.5 {
+                        wrong.push(format!("{class}, {look:?}, {state}, {name}: {ink:?} on {paper:?} has {is:.2}"));
+                    }
+                }
+            }
+        }
+        s.window.ui.remove(behind);
+    }
+    crate::tests::notes("inks", &ratios);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What one allows is read before all else: nothing of the talk shows through the ground of a question, one or several.
+#[test]
+fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.say("ask rm -r old");
+    s.until("its question", |s| !s.all(".question-place .question").is_empty());
+    s.run(600.0);
+    let place = s.one(".question-place.glass");
+    let (own, blurs) = glass(&s, place);
+    let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+    let menu = style.var_color("--opens-fill").unwrap().a();
+    assert!(blurs && own > 0.5 && own > menu * 4.0, "{own} of its own, a menu has {menu}, blurs: {blurs}");
+}
+
 const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";
 
 #[test]
