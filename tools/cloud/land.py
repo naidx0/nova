@@ -13,7 +13,7 @@
 A piece of which its line does not say whether a person sees something new is left out, and so is one that is seen without a yes. In an
 issue only what the owner of the repository wrote counts, and a yes only where the comment begins with LEAD:.
 Clashes that the preview branch solved are solved the same way, and it says which. Its last line is always what to do next."""
-import argparse, collections, json, os, pathlib, re, shlex, subprocess, sys
+import argparse, collections, datetime, json, os, pathlib, re, shlex, subprocess, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import asks, tells
@@ -178,6 +178,13 @@ def log_of(job):
 
 
 State = collections.namedtuple("State", "how bad jobs more run tries")
+def too_long(job):
+    """Whether it met the 90 minutes of cloud.yml. GitHub calls that cancelled too, though nobody stopped it.
+    One that never got a machine has no steps, and its time is that of the waiting."""
+    begin, end = ((job or {}).get(it) for it in ("started_at", "completed_at")); at = lambda it: datetime.datetime.strptime(it, "%Y-%m-%dT%H:%M:%SZ")
+    return bool(begin and end and job.get("steps")) and (at(end) - at(begin)).total_seconds() >= 89 * 60
+
+
 def state(branch, head):
     """How the tests of a commit stand: "green" only when every job it asks for ran and was green."""
     runs = [r for r in json.loads(github(f"actions/workflows/cloud.yml/runs?head_sha={head}&per_page=20"))["workflow_runs"] if r["head_branch"] == branch and r["head_sha"] == head]
@@ -186,7 +193,7 @@ def state(branch, head):
     jobs = {j["name"]: j for j in json.loads(github(f"actions/runs/{run['id']}/jobs?per_page=100"))["jobs"]}; jobs = {it: jobs.get(it) for it in asked}
     if run["status"] != "completed": return State("still running", {}, jobs, f"{sum(bool(j) and j['status'] == 'completed' for j in jobs.values())} of {len(asked)} jobs are done, {run['html_url']}", run["id"], 1)
     bad = {it: j for it, j in jobs.items() if not j or j["conclusion"] != "success"}
-    how = "stopped" if run["conclusion"] == "cancelled" else "red" if bad or not asked else "green" if run["conclusion"] == "success" else "green in all its tests, only its last step, the comment, failed"
+    how = "stopped" if run["conclusion"] == "cancelled" and not any(map(too_long, jobs.values())) else "red" if bad or not asked else "green" if run["conclusion"] == "success" else "green in all its tests, only its last step, the comment, failed"
     return State(how, bad, jobs, run["html_url"], run["id"], run.get("run_attempt", 1))
 
 
@@ -228,7 +235,7 @@ def look(a):
     went(now.jobs); (red, broke) = reds(now.bad); parts = collections.defaultdict(list)
     for part, test in sorted(red): print(f"  {part} {test}"); parts[part] += [test] if test != BUILD else []
     for job in broke: print(f"  {off(job, now.jobs)}")
-    if broke: return next_is(rerun(now.run) if now.tries < 2 else f"read the log of {broke[0]}, it broke off twice: {now.more}")
+    if broke: return next_is(rerun(now.run) if now.tries < 2 else f"read the log of {broke[0]}, this was try {now.tries}: {now.more}")
     ask = [f"{part}:" + (" + ".join(f"test(={t})" for t in tests) or "none()") for part, tests in parts.items()]
     if f"{name}-0" not in there:
         if not a.push: return next_is(f"{ME} look {a.n} --push asks these of each piece alone and of the base")
@@ -248,7 +255,7 @@ def look(a):
         if then.how == "stopped": print(f"{one} is stopped. {then.more}"); return next_is(STOPPED + rerun(then.run))
         if then.how not in ("green", "red"): print(f"{one} is {then.how}. {then.more}"); return next_is(f"{ME} look {a.n}, a little later")
         alone[k], broke = reds(then.bad, alone=True)
-        if broke: print(f"{one}: {', '.join(off(job, then.jobs) for job in broke)}"); return next_is(rerun(then.run) if then.tries < 2 else f"read its log, it broke off twice: {then.more}")
+        if broke: print(f"{one}: {', '.join(off(job, then.jobs) for job in broke)}"); return next_is(rerun(then.run) if then.tries < 2 else f"read its log, this was try {then.tries}: {then.more}")
     old = alone[0]; guilty = [p for k, p in enumerate(it.pieces, 1) if alone.get(k, set()) - old]; unasked = [p for k, p in enumerate(it.pieces, 1) if k not in alone]
     for part, test in sorted(old): print(f"  red on the base as well: {part} {test}")
     for p in guilty: print(f"{p.branch} is red alone: {', '.join(f'{part} {test}' for part, test in sorted(alone[it.pieces.index(p) + 1] - old))}")

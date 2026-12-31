@@ -110,11 +110,11 @@ class Packages(unittest.TestCase):
             done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step], env={**os.environ, "PATH": f"{at}{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
             return done.returncode, len(count.read_text())
 
-    def step(self, name, **programs):
+    def step(self, name, lock=True, **programs):
         """What the log says after this step, with these programs pretended."""
         words = re.search(rf"- name: {name}\n.*?run: \|\n(.*?)\n      - ", CLOUD, re.S)[1].replace("${{ matrix.at }}", ".").replace("sleep $((n * 10))", "sleep 0")
         with tempfile.TemporaryDirectory() as at:
-            at = pathlib.Path(at); (at / "bin").mkdir(); (at / "log.txt").write_text(tells.MACHINE + "\n"); (at / "Cargo.lock").write_text("")
+            at = pathlib.Path(at); (at / "bin").mkdir(); (at / "log.txt").write_text(tells.MACHINE + "\n"); lock and (at / "Cargo.lock").write_text("")
             for it, does in {"curl": "exit 0", "tar": "exit 0", "rustc": "exit 0", "cargo": "exit 0", **programs}.items(): (at / "bin" / it).write_text(f"#!/bin/bash\n{does}\n"); (at / "bin" / it).chmod(0o755)
             done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", words], cwd=at, env={**os.environ, "HOME": str(at), "RUNNER_TEMP": str(at), "RUNNER_OS": "Linux", "PATH": f"{at}/bin{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
             return done.returncode, (at / "log.txt").read_text()
@@ -123,6 +123,8 @@ class Packages(unittest.TestCase):
         for name, programs in (("fetch", {"cargo": "echo 'error: the lock file needs to be updated' >&2; exit 101"}), ("tools", {"rustc": "echo 'error: the lock file needs to be updated' >&2; exit 1"})):
             code, log = self.step(name, **programs); self.assertNotEqual(code, 0); self.assertIn("error: the lock file needs to be updated", log); self.assertNotIn(tells.MACHINE, log)
             said = Tells().says(log); self.assertIn("error: the lock file needs to be updated", said); self.assertNotIn("the machine", said)
+        code, log = self.step("fetch", lock=False); self.assertNotEqual(code, 0); self.assertIn("Cargo.lock", log); self.assertNotIn(tells.MACHINE, log)
+        said = Tells().says("error: failed to parse manifest at `x`\n\nCaused by:\n  the reason itself\n"); self.assertIn("the reason itself", said); self.assertNotIn("the reason itself", Tells().says("the reason itself\nerror: could not compile `a`\n"))
         self.assertEqual(self.step("tools", curl="exit 6"), (6, tells.MACHINE + "\n"))
         for name in ("fetch", "tools"): self.assertEqual(self.step(name), (0, tells.MACHINE + "\n"))
 
@@ -304,6 +306,14 @@ class Land(unittest.TestCase):
         for steps in ((), (("Set up job", "success"),)): said = says(*steps); self.assertNotIn("the machine", said); self.assertIn("linux window 3 broke off, and nobody knows where", said)
 
     BUILD = "error[E0425]: cannot find\nerror: could not compile `nova-a` (lib) due to 1 previous error\n"
+    def test_a_job_that_ran_out_of_time_is_not_a_run_that_somebody_stopped(self):
+        """GitHub calls both cancelled. A red that left a program behind stands in the log all the same."""
+        self.up(("a", {"a.txt": "x\n"})); run = self.ran("naid/land-1", "cancelled", {"linux engine 1": "cancelled"}, {"linux engine 1": self.RED})
+        for j in run[next(k for k in run if k.endswith("/jobs"))]["jobs"]: j["started_at"], j["completed_at"] = "2026-12-31T23:10:00Z", "2027-01-01T00:40:09Z" if j["name"] == "linux engine 1" else "2026-12-31T23:20:00Z"
+        self.pretend(run); self.assertIn("is stopped", self.land("look", "1")[1], "it waited so long for a machine and never began")
+        for j in run[next(k for k in run if k.endswith("/jobs"))]["jobs"]: j["steps"] = [{"name": "build and test", "conclusion": j["conclusion"]}]
+        self.pretend(run); said = self.land("look", "1")[1]; self.assertNotIn("stopped", said); self.assertIn("linux:engine talk::real_red", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*look 1 --push")
+
     def test_a_run_that_somebody_stopped_is_not_begun_again_unasked(self):
         self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); red = self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED})
         self.pretend(self.ran("naid/land-1", "cancelled")); said = self.land("look", "1", "--push")[1]; self.assertIn("naid/land-1 at", said); self.assertIn("is stopped", said); self.assertRegex(said.splitlines()[-1], "^NEXT: ask who stopped it and why, then gh run rerun .* --failed"); self.assertEqual(self.far_head("naid/land-1-0"), "")
