@@ -27,8 +27,6 @@ use uuid::Uuid;
 
 type Came<T> = Result<T, No>;
 
-/// How many there are a window says at once.
-const COUNTS: Duration = Duration::from_secs(10);
 /// The engine there ends its question first, so that it can say why.
 const LATER: Duration = Duration::from_secs(10);
 /// It hangs up. An older Nova does, and so does one that takes nobody any more.
@@ -107,7 +105,7 @@ impl Host {
     pub(crate) async fn asked_for_passwords(self: &Arc<Self>, window: u64, ask: AskPasswords) -> Came<GotPasswords> {
         match ask {
             AskPasswords::Count { road } => {
-                match self.passwords_there(&road, &Passwords::PasswordsCount, COUNTS).await? {
+                match self.passwords_there(&road, &Passwords::PasswordsCount, self.limits.counts).await? {
                     Gives::Count(many) => Ok(GotPasswords::Count(many)),
                     Gives::Sealed(_) => Err(failed(SILENT)),
                 }
@@ -209,7 +207,7 @@ impl Host {
             core.send(&Down::Passwords(PasswordsAsk { id, device: device.into(), name, wish }), asks);
             Ends(self, id, person)
         };
-        match timeout(if person { self.limits.gives } else { COUNTS }, said).await {
+        match timeout(if person { self.limits.gives } else { self.limits.counts }, said).await {
             Ok(Ok(Some(Gives::Count(_)))) if person => Err(failed(format!("No passwords are saved on {me}."))),
             Ok(Ok(Some(gives))) => Ok(gives),
             Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),

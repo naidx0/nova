@@ -250,6 +250,8 @@ pub struct Limits {
     pub paired: Duration,
     /// How long the person has to say yes when another computer of theirs wants the passwords that are saved here.
     pub gives: Duration,
+    /// How long a window has to say how many are saved here. It asks nobody.
+    pub counts: Duration,
 }
 
 impl Limits {
@@ -306,6 +308,7 @@ impl Default for Limits {
             check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
             gives: Duration::from_secs(3 * 60),
+            counts: Duration::from_secs(10),
         }
     }
 }
