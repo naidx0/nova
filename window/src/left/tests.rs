@@ -2877,3 +2877,82 @@ fn closes_under_the_pointer(less: bool) {
     opens(&mut s);
     assert_eq!(rows(&s), ["Say The first", "Say The second"], "who spoke last is the first again, less motion: {less}");
 }
+
+/// A finger is over nothing before it touches. What comes under a pointer nobody saw, and it was pressed there all the same:
+/// who touched the end of a line settled the session.
+#[test]
+fn a_finger_at_the_end_of_a_session_opens_it_and_held_there_it_gets_the_menu() {
+    let mut s = Screen::new();
+    two(&mut s);
+    let other = |s: &Screen| s.all(".session:not(.on)")[0];
+    let count = s.all(".session").len();
+    let id = attr(&s, s.part(other(&s), ".what"), "id");
+    for what in [".tick", ".pin"] {
+        let at = s.part(other(&s), what);
+        s.taps(at, 700.0);
+        s.run(300.0);
+        assert!(!s.all("[role=menu]").is_empty(), "held at {what}: its menu");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        assert!(s.all("[role=menu]").is_empty());
+    }
+    let tick = s.part(other(&s), ".tick");
+    s.taps(tick, 60.0);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count, "it was not settled");
+    assert_eq!(s.window.nova.here().map(|it| format!("side-{it}")), Some(id), "it is open");
+}
+
+/// Who presses a line as the pointer comes there means the line. A moment later one sees the tick, and means it.
+#[test]
+fn the_tick_of_a_session_takes_a_press_once_one_could_see_it() {
+    use stencil_ui::InputEvent;
+    let mut s = Screen::new();
+    two(&mut s);
+    let count = s.all(".session").len();
+    let row = s.all(".session:not(.on)")[0];
+    let (id, tick) = (attr(&s, s.part(row, ".what"), "id"), s.part(row, ".tick"));
+    let (x, y) = s.middle(tick);
+    let (pointer, mods, button) = (stencil_ui::Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+    s.frame();
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    s.frame();
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count, "it was not settled");
+    assert_eq!(s.window.nova.here().map(|it| format!("side-{it}")), Some(id), "it is open");
+    // The other one, and now one waits until it is there.
+    s.over_nothing();
+    let row = s.all(".session:not(.on)")[0];
+    let tick = s.part(row, ".tick");
+    s.over(tick);
+    s.run(270.0);
+    let (x, y) = s.middle(tick);
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), count - 1, "it was settled");
+}
+
+/// The list is drawn anew whenever something is new of a session. Who has seen the tick can press it at any moment of that.
+#[test]
+fn the_tick_takes_a_press_also_while_its_line_changes() {
+    let mut s = Screen::new();
+    two(&mut s);
+    let row = |s: &Screen| s.all(".session:not(.on)")[0];
+    let id = attr(&s, s.part(row(&s), ".what"), "id");
+    let thing = s.window.nova.desk.things().find(|it| format!("side-{}", it.id) == id).unwrap().id;
+    let tick = s.part(row(&s), ".tick");
+    s.over(tick);
+    s.run(300.0);
+    let (x, y) = s.middle(tick);
+    // Another name, pinned, and not any more: each makes the line anew.
+    s.window.nova.act(|d| d.rename(thing, "Plums".into()));
+    s.until("its name", |s| s.says(".left").contains("Plums"));
+    for _ in 0..3 {
+        s.frame();
+    }
+    s.press_at(x, y, PointerButton::Primary);
+    s.run(600.0);
+    assert_eq!(s.all(".session").len(), 1, "it was settled: {}", s.says(".left"));
+}
