@@ -2731,7 +2731,7 @@ fn the_plan_at_the_right_side_of_its_talk() {
         // It comes to the right side by itself where there is room, else its step stands over the box.
         let line = format!("#doing-{of}");
         let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
-        s.until("its list", |s| stands(s) && s.says(".pane").contains("build"));
+        s.until("its list", |s| stands(s) && s.text().contains("Building it"));
         let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
         let more = [
             ("Opening hours for the spring", "The page has the new hours", 25),
