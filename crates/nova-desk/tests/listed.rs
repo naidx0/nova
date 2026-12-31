@@ -296,6 +296,21 @@ fn those_who_help_come_one_by_one_and_who_needs_the_person_is_the_first() {
     assert!(one.seat.desk.crew(of(7)).is_empty());
 }
 
+/// It waited for its command, and somebody stopped it. Its command can still be told of, and how it stands is as before: only its
+/// line says that it ended. The session went on saying "1 helper".
+#[test]
+fn a_helper_that_was_stopped_while_it_waited_for_a_command_helps_no_more() {
+    let main = thing(1, "Make the upload page work", Mark::Seen);
+    let mut helper = Thing { from: Some(main.id), ..thing(2, "Look for the fault", Mark::Seen) };
+    helper.commands = vec!["npm test".into()];
+    let mut one = One::new(&[main.clone(), helper.clone()]);
+    assert_eq!(one.seat.desk.who_helps(main.id), "1 helper");
+    helper.line = nova_model::STOPPED.into();
+    let (shows, _) = one.tell(&helper);
+    assert_eq!(one.seat.desk.who_helps(main.id), "");
+    assert!(shows.contains(&Show::Thing(main.id)), "{shows:?}");
+}
+
 /// All that the lists say. What was found is none of them: a new line alone never looked for the words again.
 fn says(d: &Desk, all: &[ThingId]) -> Vec<String> {
     let groups: Vec<_> = (0..).map_while(|at| d.group(at)).collect();
