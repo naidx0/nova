@@ -75,16 +75,8 @@ mod tests {
     use crate::start::Icon;
     use crate::tests::Screen;
 
-    const SIGNS: [Icon; 8] = [
-        Icon::Globe,
-        Icon::FileText,
-        Icon::Plug,
-        Icon::Macbook,
-        Icon::Cell,
-        Icon::Memories,
-        Icon::Settings,
-        Icon::Inbox,
-    ];
+    const SIGNS: [Icon; 8] =
+        [Icon::Globe, Icon::FileText, Icon::Plug, Icon::Phone, Icon::Cell, Icon::Memories, Icon::Settings, Icon::Inbox];
 
     /// All eight in a row, and behind them one of somebody else, on the page.
     fn row(s: &mut Screen) -> Vec<NodeId> {
