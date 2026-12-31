@@ -161,13 +161,24 @@ async fn of_a_long_talk_the_new_one_hears_how_it_began_how_it_ended_and_where_th
     p.end(key, Why::Limit { until: None }).await;
     w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
     w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
-    let about = of_b.next().await.about;
+    let q = of_b.next().await;
+    let about = &q.about;
     let talk = &about[about.find("This is what was said").unwrap()..];
     assert!(talk.contains("Person: Build the till, and never touch the old prices."), "how it began");
     assert!(talk.ends_with("Only the receipt is missing."), "how it ended");
     let own = &thing.to_string()[thing.to_string().len() - 6..];
     assert!(talk.contains(&format!("read {own}")), "where the rest is");
     assert!(talk.len() < 25 << 10, "{}", talk.len());
+    // And so it gets the part right before that end.
+    let from = talk.split(&format!("read {own} from ")).nth(1).unwrap().split('.').next().unwrap().parse().unwrap();
+    let want = nova_model::tools::Want::Read { what: own.into(), from: Some(from) };
+    let read = nova_model::tools::Use { proof: q.proof.clone(), id: uuid::Uuid::now_v7(), want };
+    w.send(Up::Get { id: 0, get: Get::Use(read) });
+    w.until("what it reads", |w| w.got.iter().any(|it| matches!(it, Got::Used { .. }))).await;
+    let Some(Got::Used { text, .. }) = w.got.iter().find(|it| matches!(it, Got::Used { .. })) else { unreachable!() };
+    let whole = |n: usize| talk.contains(&format!("Agent: Part {n}. "));
+    let first = (0..200).find(|n| whole(*n)).unwrap();
+    assert!(text.contains(&format!("Agent: Part {}. ", first - 1)), "{}", &text[..400]);
 }
 
 /// Before it began nothing can be ended, so it is chosen back without a trace.

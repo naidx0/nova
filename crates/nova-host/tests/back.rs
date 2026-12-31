@@ -581,13 +581,17 @@ async fn what_another_one_cannot_begin_waits_again_for_the_first_plan() {
         assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting); 2], "nothing is gone");
         assert_eq!(w.thing(thing).kind, Kind::Thread { pick: Some(pick_of("a")) });
         assert_eq!((w.notes(thing).len(), w.decisions.len()), (1, 0), "one line, and nothing is asked");
-        assert!(no_message(&mut p) && programs.none(), "nobody asked the first one before its hour");
+        assert!(programs.none(), "nobody asked the first one before its hour");
         assert!(w.ends(thing).len() <= ends + 1);
         // Pressed once more it is as before the first press.
         b.broken.store(true, Relaxed);
         w.ok(Act::Switch { thing, pick: pick_of("b") }).await;
         w.until("why once more", |w| w.notes(thing).len() == 2 && stands_until(w, thing, until)).await;
+        assert!(programs.none(), "and not after the second press either");
         nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
+        // Its program went when the other one was to begin, and the talk is there still.
+        let mut p = programs.next().await;
+        assert_eq!(p.resume.as_deref(), Some("a-talk"));
         for text in ["I am back", "and this"] {
             assert!(answers(&mut p).await.ends_with(text));
         }
@@ -620,7 +624,7 @@ async fn what_another_one_has_begun_stays_with_it_when_the_first_plan_opens() {
     nova_store::AHEAD.fetch_add(3 * HOUR, Relaxed);
     w.wait(800).await;
     assert_eq!(w.thing(thing).kind, Kind::Thread { pick: Some(pick_of("b")) });
-    assert!(no_message(&mut p) && programs.none() && others.none());
+    assert!(programs.none() && others.none());
 }
 
 /// Only the one that was pressed goes. When that comes through, there is room for the other as well.
