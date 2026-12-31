@@ -31,7 +31,7 @@ use nova_model::waiting::Held;
 
 /// A thread was sent before anyone knew which workspaces there are.
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
-/// So often a computer hears that somebody still writes in a new tab.
+/// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
@@ -447,8 +447,9 @@ impl Desk {
         [Show::Box(thing), Show::Tabs].into_iter().for_each(|it| self.show(it));
     }
 
-    /// Somebody writes in a tab without a thread: the agent that would answer there starts now, so that it is ready for the
-    /// first message. The computer hears it again as long as they write, and ends the program when it hears nothing more.
+    /// Somebody writes in a tab without a thread, or in a session: the agent that would answer there starts now, so that it
+    /// is ready for the message. The computer hears it again as long as they write, and ends the program when it hears
+    /// nothing more. Whether the one of a session has gone at all only the computer knows.
     fn soon(&mut self, thing: ThingId) {
         if self.slips.get(&thing.0).is_none_or(|s| s.text.trim().is_empty()) {
             return;
@@ -474,9 +475,14 @@ impl Desk {
         }
     }
 
-    /// The thread that this tab becomes when somebody presses Enter now, and on which computer.
+    /// The thread that this tab is, or becomes when somebody presses Enter now, and on which computer.
     fn becomes(&self, thing: ThingId) -> Option<(usize, Soon)> {
         let text = &self.slips.get(&thing.0)?.text;
+        if let Some(it) = self.thing(thing).filter(|_| self.follows_thread(thing)) {
+            let free = matches!(it.kind, Kind::Thread { .. }) && !matches!(it.mark, Mark::Working { .. });
+            let h = self.host_of(thing.0).filter(|h| free && self.hosts[*h].reach == Reach::Here)?;
+            return Some((h, Soon { thing, workspace: it.workspace, pick: self.pick_of(thing)? }));
+        }
         let new = self.places.tab_of(View::New(thing)).is_some() && !self.rows.contains_key(&thing.0);
         if !new || self.is_for_page(thing) || words::address(text).is_some() {
             return None;
@@ -521,9 +527,9 @@ impl Desk {
             if !self.begin(thing, Kind::Thread { pick: pick.clone() }, None) {
                 return;
             }
-            // It is that thread's own now.
-            self.soon.take_if(|(_, it, _)| it.thing == thing);
         }
+        // It is that thread's own now.
+        self.soon.take_if(|(_, it, _)| it.thing == thing);
         let Some((h, _)) = self.thing_or_made(thing) else { return };
         if self.is_nova(thing) {
             self.back_read();

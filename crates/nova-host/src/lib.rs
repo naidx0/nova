@@ -157,10 +157,14 @@ pub struct Limits {
     pub quiet: Duration,
     /// To say no word and begin nothing in a turn that nobody asked for, while a message waits.
     pub nobody: Duration,
-    /// To stay without work, ready for the next message.
+    /// So many programs stay without work, ready for the next message.
+    pub ready: usize,
+    /// For so long.
     pub idle: Duration,
     /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
     pub unseen: Duration,
+    /// The same with a timer, a browser or a helper in it, which end with it. Whether they are over it may never say.
+    pub inside: Duration,
     /// How long Nova may be silent when something is said while it is at something else.
     pub word: Duration,
     /// How long Nova has nothing to do before it makes its own memory shorter.
@@ -232,8 +236,11 @@ impl Default for Limits {
             stop: Duration::from_secs(10),
             quiet: Duration::from_secs(15 * 60),
             nobody: Duration::from_secs(60),
+            ready: 5,
             idle: Duration::from_secs(10 * 60),
-            unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 10 * 60 }),
+            // Whoever starts to write has it back before they send, see `Host::soon`.
+            unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
+            inside: Duration::from_secs(4 * 60 * 60),
             word: Duration::from_millis(1_500),
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.
             tidy: Duration::from_secs(4 * 60),
@@ -1422,7 +1429,8 @@ impl Host {
         Ok(())
     }
 
-    /// Somebody writes in a tab of this window that has no thread yet, or nobody does any more.
+    /// Somebody writes in a tab of this window that has no thread yet, or in a session whose agent has gone, or nobody does
+    /// any more.
     fn soon(self: &Arc<Self>, window: u64, soon: Option<Soon>) {
         let Some(soon) = soon else { return self.core().not_soon(window) };
         // Between the old account and the new one a program would begin with neither.
@@ -1430,8 +1438,11 @@ impl Host {
         let core = &mut *self.core();
         let unseen = |a: &Arc<dyn Agent>| a.name() == soon.pick.agent && a.waits_unseen() && a.hears_anew();
         // Its message can have been quicker.
-        let new = matches!(core.store.write(Keep::Soon, |w| w.thing(soon.thing)), Ok((None, _)));
-        let begins = new && !out && self.agents.iter().any(unseen);
+        let begins = match core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon)) {
+            Ok((None, _)) => self.agents.iter().any(unseen),
+            Ok((Some(back), _)) => back,
+            Err(_) => false,
+        } && !out;
         let other = |(at, it): &&(u64, Soon)| if begins { it.thing != soon.thing } else { *at == window };
         if let Some(window) = core.soon.as_ref().filter(other).map(|(at, _)| *at) {
             core.not_soon(window);

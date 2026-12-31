@@ -6611,16 +6611,16 @@ fn the_agent_of_a_session_comes_back_with_the_first_letters() {
     w.app.die();
     w.rest();
     let old = w.thread(0, "a");
-    w.app.desk.go(View::Thing(old));
-    w.act();
+    let its = Pick { agent: "codex".into(), model: None, effort: None };
+    w.all[0].change(old, |it| it.kind = Kind::Thread { pick: Some(its.clone()) });
+    w.rest();
     assert_eq!(soon(&w), [], "one only looks at it");
     for text in ["G", "Go", "Go on"] {
         w.app.desk.typed(old, text);
         w.app.now += 5_000;
         w.act();
     }
-    let who = w.app.desk.pick_of(old).unwrap().agent;
-    let it = Some((old, who));
+    let it = Some((old, "codex".to_owned()));
     assert_eq!(soon(&w), std::slice::from_ref(&it), "said once");
     w.app.now += 30_000;
     w.act();

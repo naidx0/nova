@@ -442,6 +442,7 @@ async fn a_kill_while_an_agent_comes_back_loses_nothing() {
     let host = Here::with(folder.path(), &[&a], rests());
     let mut w = Window::open(folder.path());
     w.look_at(soon.thing).await;
+    w.until("its row", |w| w.things.contains_key(&soon.thing)).await;
     assert_eq!(said(&w, soon.thing), before);
     while !programs.none() {}
     writes(&w, &soon);
@@ -450,6 +451,7 @@ async fn a_kill_while_an_agent_comes_back_loses_nothing() {
     let _host = Here::with(folder.path(), &[&a], rests());
     let mut w = Window::open(folder.path());
     w.look_at(soon.thing).await;
+    w.until("its row", |w| w.things.contains_key(&soon.thing)).await;
     assert_eq!(said(&w, soon.thing), before);
     w.say(soon.thing, "And now?").await;
     let mut p = programs.next().await;

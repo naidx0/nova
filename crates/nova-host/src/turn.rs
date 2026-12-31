@@ -42,9 +42,7 @@ pub const LONG: usize = 256 << 10;
 const SHOWS: Duration = Duration::from_millis(1_500);
 const RESULT: usize = 2_000;
 const OUT: usize = 6_000;
-/// So many programs stay ready without work. Each holds 40 to 150 MB, and one that starts anew costs a tenth of a second.
-const READY: usize = 5;
-/// The same where memory is short, and then none longer than `Limits::tight`.
+/// So many programs stay ready where memory is short, and then none longer than `Limits::tight`.
 const READY_WHERE_SHORT: usize = 2;
 /// Before the names of what went with a program that had nothing to do. Only talks from before have it.
 pub const WITH_IT: &str = "Ended with it: ";
@@ -134,6 +132,8 @@ pub struct Worker {
     early: Vec<Attempt>,
     /// Programs of those who worked here before, as long as something runs on in them.
     aside: Vec<Live>,
+    /// Its program begins because somebody writes, and not for a message. What goes wrong is then no news.
+    ahead: bool,
 }
 
 struct Steering {
@@ -158,8 +158,8 @@ struct Live {
     /// How many commands and helpers run on after its turn. Nothing when it started some and does not say.
     left: Option<usize>,
     /// Calls of one that does not say, of which something may go on where the system cannot see it: helpers, and tools of its
-    /// own, say a timer.
-    hides: HashSet<String>,
+    /// own, say a timer. Whether something does, as far as it said.
+    hides: HashMap<String, bool>,
     /// The same, as the row of its thread says it.
     runs: Background,
     /// Others can have spoken here meanwhile, and it did not hear them.
@@ -193,9 +193,16 @@ struct Live {
     early: Option<Early>,
     /// It may still be at something of its own that Nova waits for no longer, and takes the next message when it is done.
     late: bool,
+    /// It came back because somebody writes, and no message came yet.
+    ahead: bool,
 }
 
 impl Live {
+    /// As far as it said something still goes on in it that ends with it.
+    fn holds_open(&self) -> bool {
+        self.left.is_none() && (self.inside.any() || self.hides.values().any(|it| *it))
+    }
+
     fn serving(&mut self, host: &Arc<Host>, serves: bool) -> Result<()> {
         if serves {
             host.write(Keep::Disk, |w| self.inside.servers(w))?;
@@ -1065,6 +1072,7 @@ impl Worker {
                 begins: None,
                 early: vec![],
                 aside: vec![],
+                ahead: false,
             },
         )
     }
@@ -1349,12 +1357,35 @@ impl Worker {
         !matches!(self.host.write(Keep::Soon, |w| attempt.waiting(w, pick)), Ok(Some(_)))
     }
 
+    /// Somebody writes in a session whose program has gone: it begins again, with what it knew. When it cannot, nothing is
+    /// said, and the message begins as it always did.
+    async fn comes_back(&mut self, soon: Soon, folder: PathBuf) {
+        let pick = self.resolved(&soon.pick);
+        if self.live.is_some() || self.aside.iter().any(|it| it.agent == pick.agent) {
+            return;
+        }
+        self.ahead = true;
+        let came = self.ready(&pick, folder, None).await;
+        self.ahead = false;
+        if !matches!(came, Started::Yes) {
+            self.let_go();
+        }
+    }
+
     /// The program starts before there is a thread. Why it cannot, the message says that comes then.
     async fn early(&mut self, soon: Soon) -> bool {
+        let host = self.host.clone();
+        let back = host.write(Keep::Soon, |w| {
+            let there = if comes_back(w, &soon)? == Some(true) { w.thing(self.thing)? } else { None };
+            there.map(|it| tools::works_in(&host, w, &it)).transpose()
+        });
+        if let Ok(Some(folder)) = back {
+            self.comes_back(soon, folder).await;
+            return true;
+        }
         if self.host.has_hooks() {
             return true;
         }
-        let host = self.host.clone();
         let folder = host.write(Keep::Soon, |w| {
             Ok(if w.thing(self.thing)?.is_none() { Some(tools::folder_of(&host, w, soon.workspace)?) } else { None })
         });
@@ -1529,8 +1560,9 @@ impl Worker {
     /// Nothing waits. Keeps the program for a while, so the next message starts at once. False: this worker is done.
     async fn rest(&mut self) -> bool {
         let host = self.host.clone();
-        let early = self.live.as_ref().is_some_and(|l| l.early.is_some());
+        let early = self.live.as_ref().is_some_and(|l| l.early.is_some() || l.ahead);
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
+        let inside = Instant::now() + host.limits.inside;
         let mut unseen = Instant::now() + host.limits.unseen;
         let rest_services = Instant::now() + (host.limits.idle / 2).min(Duration::from_secs(5 * 60));
         let answers = Instant::now() + RECEIPT;
@@ -1543,7 +1575,7 @@ impl Worker {
         // Nobody knows whether something that ran behind its turn has ended just now.
         let (mut looks, mut ran) = (Instant::now(), true);
         let enough = |all: &Vec<ThingId>| {
-            let most = if host.is_short() { READY_WHERE_SHORT } else { READY };
+            let most = if host.is_short() { READY_WHERE_SHORT.min(host.limits.ready) } else { host.limits.ready };
             all.iter().rev().skip(most).any(|it| *it == thing)
         };
         // Somebody may still write to one that was started early.
@@ -1647,7 +1679,7 @@ impl Worker {
                             let _ = live.session.tell.try_send(tell);
                         }
                     }
-                    Some(Order::NotSoon) if live.early.is_some() => self.let_go(),
+                    Some(Order::NotSoon) if live.early.is_some() || live.ahead => self.let_go(),
                     Some(Order::Goes(done)) => {
                         let goes = last.is_none() && self.aside.is_empty() && match live.left {
                             Some(left) => left == 0,
@@ -1767,8 +1799,13 @@ impl Worker {
                 }
                 // What it left running is work, however long that takes.
                 () = sleep_until(until), if last.is_none() && live.left.is_none_or(|count| count == 0) => {
-                    // What it started may end with it, and nobody wants to find their server or their long test gone.
-                    until = self.goes_if_free(&mut ran).await;
+                    // What it started may end with it, and nobody wants to find their server or their long test gone. Nor
+                    // the timer that they wait for, of which the system knows nothing.
+                    until = if live.holds_open() && Instant::now() < inside {
+                        inside
+                    } else {
+                        self.goes_if_free(&mut ran).await
+                    };
                 }
             }
         }
@@ -1932,7 +1969,10 @@ impl Worker {
                 && !l.signed_out
         };
         if !began && !since && self.live.as_ref().is_some_and(same) {
-            let early = self.live.as_mut().and_then(|l| if soon.is_none() { l.early.take() } else { None });
+            let early = self.live.as_mut().and_then(|l| {
+                l.ahead = false;
+                if soon.is_none() { l.early.take() } else { None }
+            });
             let Some(early) = early else { return Started::Yes };
             // Its thread is there now. What is remembered can be something else than when it was told.
             if self.about(pick, Some(0), Some(false)) == early.about {
@@ -2008,6 +2048,10 @@ impl Worker {
         };
         if since || began && !hears_anew {
             resume = None;
+        }
+        // Without its own talk it begins with a message, or not at all.
+        if self.ahead && resume.is_none() {
+            return Started::Leave;
         }
         // It would be told all of it again, and by now somebody else may be signed in.
         if resume.is_none()
@@ -2102,7 +2146,7 @@ impl Worker {
                             self.wants.soon = Some(it);
                             return Started::Leave;
                         }
-                        Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() => return Started::Leave,
+                        Some(Order::NotSoon | Order::Goes(_)) if soon.is_some() || self.ahead => return Started::Leave,
                         Some(Order::Goes(done)) => _ = done.send(false),
                         Some(Order::SignedOut(agent)) => {
                             signed_out |= agent == pick.agent;
@@ -2153,7 +2197,7 @@ impl Worker {
                         pick: pick.clone(),
                         folder,
                         left: Some(0),
-                        hides: HashSet::new(),
+                        hides: HashMap::new(),
                         runs: Background { count: 0, names: vec![], serves: false },
                         missed: resume.is_some(),
                         until: None,
@@ -2173,11 +2217,12 @@ impl Worker {
                         inside: Inside::default(),
                         early,
                         late: false,
+                        ahead: self.ahead,
                     });
                     return Started::Yes;
                 }
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
-                Err(_) if resume.is_some() && self.superseded() => return Started::Leave,
+                Err(_) if resume.is_some() && (self.ahead || self.superseded()) => return Started::Leave,
                 Err(why) if resume.is_some() => {
                     let words = if let Why::Failed(words) = &why { &**words } else { "" };
                     let (may, now) = host.may_tell(self.thing, &pick.agent, &*agent).await;
@@ -2778,6 +2823,10 @@ impl Worker {
             return true;
         }
         let mut ended = t.ended(why);
+        // What was cut off says no more that it is over.
+        if ended.why != Why::Done {
+            self.live.iter_mut().for_each(|live| live.hides.values_mut().for_each(|goes| *goes = false));
+        }
         if let Some(pieces) = t.pieces.take() {
             pieces.ends();
         }
@@ -3064,7 +3113,8 @@ impl Worker {
                     };
                     // Many say what a call is only a moment after it began.
                     if hides {
-                        live.hides.insert(part.clone())
+                        let named = matches!(&call.tool, Tool::Other(name) if crate::foreign::goes_on(name));
+                        live.hides.insert(part.clone(), named || call.state == CallState::Running)
                     } else {
                         live.hides.remove(&part)
                     };
@@ -3868,6 +3918,16 @@ impl Host {
             all.extend(on.then_some(thing));
         });
     }
+}
+
+/// Whether the agent of this session may begin because somebody writes there: it goes on with a talk that it knows, and
+/// nothing works or waits there. Nothing: there is no such session yet.
+pub(crate) fn comes_back(w: &mut Write, soon: &Soon) -> Result<Option<bool>> {
+    let Some(it) = w.thing(soon.thing)? else { return Ok(None) };
+    let own = matches!(&it.kind, Kind::Thread { pick: Some(pick) } if pick.agent == soon.pick.agent);
+    let there = it.copy.as_ref().is_none_or(|copy| copy.is == Copying::There);
+    let free = own && there && !matches!(it.mark, Mark::Working { .. });
+    Ok(Some(free && w.talk(it.id, &soon.pick.agent)?.0.is_some()))
 }
 
 /// What became of words that went into a running turn.
