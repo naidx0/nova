@@ -34,6 +34,16 @@ fn over_a_session(s: &mut Screen) -> ThingId {
     thing_of(s, line)
 }
 
+/// Another window began a session. Nobody draws that one any more after this, so its message has to be out before.
+fn another_comes(s: &mut Screen) {
+    let mut other = s.beside();
+    other.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    other.press("#new-tab");
+    other.say("say The till is near");
+    other.until("its answer", |s| s.says(".answer").contains("The till is near"));
+    s.until("it is in the list", |s| s.all(".session").len() == 2);
+}
+
 fn name_of(s: &Screen, thing: ThingId) -> String {
     s.window.nova.desk.thing(thing).unwrap().name.clone()
 }
@@ -238,10 +248,7 @@ fn the_empty_place_goes_down_with_a_line_that_comes() {
         s.rect(it)[1]
     };
     let before = light(&mut s);
-    let mut other = s.beside();
-    other.press("#new-tab");
-    other.say("say The till is near");
-    s.until("it is in the list", |s| s.all(".session").len() == 2);
+    another_comes(&mut s);
     s.run(400.0);
     // The hand did not move.
     let (now, last) = (light(&mut s), under_all(&mut s));
@@ -256,10 +263,7 @@ fn who_was_named_gets_it_when_the_lines_move_under_the_hand() {
     let mut s = beside_a_session();
     let thing = over_a_session(&mut s);
     let name = name_of(&s, thing);
-    let mut other = s.beside();
-    other.press("#new-tab");
-    other.say("say The till is near");
-    s.until("it is in the list", |s| s.all(".session").len() == 2);
+    another_comes(&mut s);
     s.run(400.0);
     let line = s.window.ui.get_element_by_id(&format!("side-{thing}")).unwrap();
     let (light, line) = (s.one(".lands"), s.window.ui.closest(line, ".line").unwrap());
