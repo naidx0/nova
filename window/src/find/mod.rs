@@ -130,7 +130,7 @@ impl Area for Find {
         });
         let gives = nova.see::<Typed>();
         let gives = gives.gives.is_some() && (!first || gives.fresh);
-        let hint = if gives { "Add to which session" } else { "Find a session, or something to do" };
+        let hint = if gives { "Give to which session" } else { "Find a session, or something to do" };
         let (mut field, mut lit) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="find">

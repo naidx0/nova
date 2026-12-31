@@ -465,6 +465,7 @@ impl Host {
         if let DoAccount::SignsOut { agent } = it {
             core.forget_plan(agent);
             core.plans_asked.remove(agent);
+            self.swarm.another_account(agent);
             let all: Vec<_> = core.workers.keys().copied().collect();
             for id in all {
                 let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, agent)? != (None, 0)));

@@ -17,7 +17,8 @@ fn with_a_card() -> Screen {
     s.say("say The harbour is far");
     s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
     std::fs::write(s.folder().join("go"), "").unwrap();
-    s.until("its card", |s| s.all(".call:not(.bye)").len() == 1);
+    // That it asks comes before what it asks.
+    s.until("its card", |s| s.all(".call:not(.bye)").len() == 1 && s.says(".call-about").contains("rm -r"));
     s.run(700.0);
     s
 }
@@ -30,7 +31,7 @@ fn a_card_that_came_is_pulled_into_a_chat_and_nothing_is_answered_by_it() {
     let (card, paper) = (s.one(".call .call-open"), s.one(".pane.on .box"));
     let (from, to) = (middle(&mut s, card), middle(&mut s, paper));
     s.carries(from, to);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
     s.run(30_000.0);
     assert_eq!((s.all(".carried.gives").len(), s.all(".call:not(.bye)").len()), (1, 1), "it is still in the hand");
     lets_go(&mut s, to);
@@ -181,33 +182,47 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("away")));
 }
 
-const WIDE: f32 = 1120.0;
-
 /// 120 pictures a second, each with its case and the hand in it.
-struct Film {
+pub struct Film {
     folder: PathBuf,
+    /// What stands before the number of each picture.
+    name: String,
+    size: (f32, f32),
+    /// Of so many pictures one is kept.
+    each: usize,
     n: usize,
-    hand: (f32, f32),
+    pub hand: (f32, f32),
     down: bool,
 }
 
 impl Film {
-    fn begins(&mut self, s: &mut Screen, words: &str) {
-        s.window.ui.set_viewport(WIDE, 700.0, 2.0);
+    /// Nothing when nobody asked for pictures.
+    pub fn new(name: &str, size: (f32, f32), each: usize) -> Option<Self> {
+        let folder = std::env::var_os("NOVA_PICTURES").map(PathBuf::from)?;
+        std::fs::create_dir_all(&folder).unwrap();
+        Some(Self { folder, name: name.into(), size, each, n: 0, hand: (0.0, 0.0), down: false })
+    }
+
+    pub fn begins(&mut self, s: &mut Screen, words: &str) {
+        s.window.ui.set_viewport(self.size.0, self.size.1, 2.0);
         s.window.rate.screen = 120.0;
         s.run(900.0);
         let (label, body) = (s.window.ui.create(stencil_ui::Tag::Div), s.window.ui.body());
         s.window.ui.set_style(label, "position: fixed; z-index: 99; right: 16px; bottom: 12px; padding: 6px 12px; font: 600 15px sans-serif; color: #000; background: #ffd34d; border-radius: 8px");
         s.window.ui.append_text(label, words);
         s.window.ui.append(body, label);
-        (self.hand, self.down) = ((WIDE / 2.0, 640.0), false);
+        (self.hand, self.down) = ((self.size.0 / 2.0, self.size.1 - 60.0), false);
         self.runs(s, 12);
     }
 
-    fn runs(&mut self, s: &mut Screen, many: usize) {
+    pub fn runs(&mut self, s: &mut Screen, many: usize) {
         for _ in 0..many {
             s.pictures.invalidate();
             s.moment();
+            self.n += 1;
+            if !self.n.is_multiple_of(self.each) {
+                continue;
+            }
             let mut image = s.image();
             let (x, y) = (self.hand.0 * 2.0, self.hand.1 * 2.0);
             for a in -22..=22_i32 {
@@ -221,13 +236,12 @@ impl Film {
                     }
                 }
             }
-            let file = self.folder.join(format!("{:04}.png", self.n));
+            let file = self.folder.join(format!("{}{:04}.png", self.name, self.n / self.each));
             stencil_image::write_png(&file, image.width, image.height, &image.pixels).unwrap();
-            self.n += 1;
         }
     }
 
-    fn moves(&mut self, s: &mut Screen, to: (f32, f32), many: usize) {
+    pub fn moves(&mut self, s: &mut Screen, to: (f32, f32), many: usize) {
         let was = self.hand;
         for step in 1..=many {
             let part = step as f32 / many as f32;
@@ -239,7 +253,7 @@ impl Film {
         }
     }
 
-    fn takes(&mut self, s: &mut Screen, node: NodeId) {
+    pub fn takes(&mut self, s: &mut Screen, node: NodeId) {
         let at = middle(s, node);
         self.moves(s, at, 24);
         let ((x, y), button, pointer, mods) = (at, PointerButton::Primary, Pointer::default(), Modifiers::default());
@@ -248,7 +262,7 @@ impl Film {
         self.runs(s, 8);
     }
 
-    fn lets_go(&mut self, s: &mut Screen, many: usize) {
+    pub fn lets_go(&mut self, s: &mut Screen, many: usize) {
         let ((x, y), button, pointer, mods) =
             (self.hand, PointerButton::Primary, Pointer::default(), Modifiers::default());
         s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -262,10 +276,7 @@ impl Film {
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_pulling() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else { return };
-    let folder = folder.join("film");
-    std::fs::create_dir_all(&folder).unwrap();
-    let mut film = Film { folder, n: 0, hand: (0.0, 0.0), down: false };
+    let Some(mut film) = Film::new("film-", (1120.0, 700.0), 1) else { return };
 
     let mut s = beside_a_session();
     film.begins(&mut s, "1  A letter into a chat");

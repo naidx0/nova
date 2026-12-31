@@ -11,10 +11,14 @@ mod system;
 mod alone;
 mod disk;
 mod lean;
+#[cfg(windows)]
+mod seen;
 pub use alone::{alone, output, status};
 pub use disk::{clears, patient, puts, whole};
 pub use lean::{heard, lean};
 
+#[cfg(windows)]
+pub use seen::{Seen, seen};
 #[cfg(windows)]
 pub use system::{programs, started};
 
@@ -56,6 +60,11 @@ pub fn saves_power() -> bool {
     system::saves_power()
 }
 
+/// Whoever sits here sees this computer from another one, by Remote Desktop. A Mac does not tell.
+pub fn remote() -> bool {
+    system::remote()
+}
+
 /// The computer runs on the wall and not on a battery.
 pub fn on_power() -> bool {
     system::on_power()
@@ -68,6 +77,12 @@ pub struct Awake(#[allow(dead_code, reason = "held for its end")] Option<system:
 
 pub fn awake() -> Awake {
     Awake(system::awake())
+}
+
+/// How long this computer was awake, from some moment on. It stands still while the computer sleeps, as the clock on the wall
+/// does not.
+pub fn awake_for() -> std::time::Duration {
+    system::awake_for()
 }
 
 /// Nobody can see this window, because it is small or others lie over all of it. `window` is its `HWND`. On a Mac the

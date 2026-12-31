@@ -185,8 +185,10 @@ impl Desk {
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
         let id = host.id.take();
         self.tells_apart();
+        self.models_came();
         if let Some(id) = id {
             self.taste.picks.remove(&id);
+            self.taste.from_settings.remove(&id);
             self.forgets_came(id);
             self.forgets_habits_of(id);
             self.outs.push(Out::Keep { name: format!("host-{id}"), bytes: None, now: false });

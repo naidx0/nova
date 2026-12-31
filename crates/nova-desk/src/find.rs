@@ -254,9 +254,16 @@ impl Desk {
             return false;
         }
         let here = self.front() == front && self.over() == Over::Nothing;
-        // The person has already opened something else in this side.
-        if !here && apart.is_none() && self.tab().is_some_and(|it| Some(it.id) == source) {
-            return false;
+        // Another conversation in this tab has its own side. Leave its keyboard where it is.
+        let mut refocus = None;
+        if !here
+            && apart.is_none()
+            && let Some(tab) = self.tab().filter(|it| Some(it.id) == source)
+        {
+            if self.talk_in(View::Thing(from)).is_none() || self.talk_of(tab.at).is_none_or(|talk| talk == from) {
+                return false;
+            }
+            refocus = Some((tab.id, tab.at, tab.full));
         }
         let stay = (!here || apart == Some(false)).then(|| (self.places.stands(), self.over));
         let name = files::names(path).next().unwrap_or(path);
@@ -268,6 +275,13 @@ impl Desk {
         }
         if let Some((was, over)) = stay {
             self.stay_in_tab(was, over);
+            if let Some((id, pane, full)) = refocus
+                && let Some(tab) = self.places.tab_mut(id)
+            {
+                // Finding a new page can temporarily fill the tab with that page.
+                tab.full = full;
+                tab.at = pane;
+            }
             return false;
         }
         true

@@ -1,0 +1,1 @@
+Behind each statement that you have from such a page write its source, as [s1] or [s1, s4]. Where two say the opposite, say both with their dates and mark it [s1 vs s4]. Name what you could not read, and why. What you know without a page gets no mark. Only in what you say here, not in files. `read` with "sources" lists them.

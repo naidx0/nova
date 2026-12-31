@@ -122,6 +122,9 @@ pub struct Engine {
     pub full: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
+    /// An `old` one tells nobody else of them.
+    pub plugins: Vec<servers::Plugin>,
+    pub asked_plugins: usize,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -197,6 +200,8 @@ impl Engine {
             room: false,
             old: false,
             parts: HashMap::new(),
+            plugins: vec![],
+            asked_plugins: 0,
             given: HashMap::new(),
             full: false,
             paces: vec![],
@@ -576,6 +581,14 @@ impl Engine {
                     }
                     return true;
                 }
+                if get == Get::Server(servers::AskServer::Plugins) {
+                    self.asked_plugins += 1;
+                    let words = "Open Nova on the computer that has this service.".into();
+                    let no = No { code: NoCode::Forbidden, words };
+                    let got = if self.old { Err(no) } else { Ok(Got::Plugins(self.plugins.clone())) };
+                    line.down.push_back(Down::Got { id, got });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -633,9 +646,11 @@ impl Engine {
                     }
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
+                    Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
+                    Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),

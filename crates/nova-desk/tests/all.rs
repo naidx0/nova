@@ -28,10 +28,12 @@ mod saw;
 mod sees;
 mod shots;
 mod skills;
+mod sources;
 mod storm;
 mod swap;
 mod turns;
 mod waits;
+mod works;
 
 #[test]
 fn every_file_is_in_it() {

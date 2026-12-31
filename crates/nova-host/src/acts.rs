@@ -214,6 +214,8 @@ pub fn perform(
             *usual = Some(pick.clone());
             // The one at work is chosen again: then it goes on, and nobody else gets what waits.
             let stays = thing.at_it.as_ref() == Some(pick);
+            // Another one may have something left of its plan.
+            let held = thing.waits && thing.limit.is_some();
             // What a program called itself is of the one before. Who is at work keeps that until its end.
             if other && thing.at_it.is_none() {
                 thing.answers = None;
@@ -223,7 +225,7 @@ pub fn perform(
                 decisions::chose(w, *id, &Does::Model)?;
             }
             // A switch that still waits for a tool goes to the last one that is chosen.
-            if (stays || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
+            if (stays || held || turn::is_handed_over(w, *id)?) && turn::waits_for(w, *id, pick)? {
                 return Ok(Some((*id, Order::Look)));
             }
         }
@@ -660,7 +662,12 @@ pub fn perform(
             }
         }
         // See `Host::act`, `Host::do_door` and `Host::do_changes`.
-        Act::Unknown(_) | Act::Door(_) | Act::Changes(_) | Act::AddSkill { .. } => return refuse(NoCode::Invalid, OLD),
+        Act::Unknown(_)
+        | Act::Door(_)
+        | Act::Changes(_)
+        | Act::AddSkill { .. }
+        | Act::RemoveSkill { .. }
+        | Act::BringSkill { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
@@ -715,6 +722,7 @@ pub fn say(
     how: How,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    let text = &*crate::sources::said(w, &by, thing, text)?;
     let to = fits(w, thing, item, text, files)?;
     if tools::afar::say(w, &to, item, text, files, &by, how)? {
         return Ok(None);
@@ -754,6 +762,7 @@ pub fn say_to(
     to.settled = false;
     to.touched = w.now;
     let runs = sent == Sent::Waiting;
+    let held = to.waits && to.limit.is_some() && matches!(by, Who::Me | Who::Person(_));
     if runs {
         if matches!(by, Who::Agent(_)) {
             tools::sharing(w, &to)?;
@@ -777,7 +786,7 @@ pub fn say_to(
             by,
             text: text.into(),
             files: files.into(),
-            pick,
+            pick: pick.clone(),
             sent,
             answers: vec![],
             left_out: false,
@@ -786,6 +795,10 @@ pub fn say_to(
     )?;
     if !runs {
         return Ok(None);
+    }
+    // What waits for the plan of one goes with the one that is chosen now.
+    if held && let Some(pick) = &pick {
+        turn::waits_for(w, thing, pick)?;
     }
     if how.is_next() {
         added.stands = Some(added.n);

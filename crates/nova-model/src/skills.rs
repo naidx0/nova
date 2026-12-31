@@ -1,5 +1,5 @@
 //! A skill's folder identifies it even if two skills have the same name.
-use crate::{ItemId, ThingId, Workspace};
+use crate::{ItemId, Ms, SkillGoneId, ThingId, Workspace};
 use serde::{Deserialize, Serialize};
 
 /// Path below .agents/skills, with forward slashes. The host keeps absolute paths to itself.
@@ -32,6 +32,34 @@ impl Skill {
     pub fn switchable(&self) -> bool {
         !matches!(self.notice, Some(SkillNotice::Unreadable | SkillNotice::Incomplete))
     }
+}
+
+/// Beside `Skill`, so that who knows nothing of it reads the same list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillWays {
+    pub goes: Vec<(SkillId, SkillGoes)>,
+    /// The last one first.
+    pub gone: Vec<SkillGone>,
+}
+
+/// Whether the person can take it away.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillGoes {
+    Alone,
+    /// The same, and it is in the git of its project.
+    Shared,
+    /// It cannot go. Why, in one line for the person.
+    Stays(String),
+}
+
+/// One that was taken away and can come back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillGone {
+    pub id: SkillGoneId,
+    pub skill: SkillId,
+    pub name: String,
+    pub until: Ms,
 }
 
 /// What the person saw before adding one folder. The tree id pins its contents even if the branch moves.

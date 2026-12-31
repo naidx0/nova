@@ -34,6 +34,7 @@ use crate::float::Under;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::{self, choice, hand, item, press, wants_tab};
+use crate::signs;
 use crate::start::Icon;
 use crate::unroll::rolls;
 
@@ -68,7 +69,7 @@ pub fn talks<'a>(d: &'a Desk, page: &Page) -> Vec<(usize, &'a One)> {
 
 /// The card of the letter that one reads.
 pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
-    if let Some(At::Talk(id)) = page.open { d.came().of(id)?.card } else { None }
+    if let Some(At::Talk(id)) = page.open { page.talk(d, id)?.card } else { None }
 }
 
 /// The cards that this list shows as talks. That of the letter one reads has its answers there, so it is none of them.
@@ -105,7 +106,7 @@ pub fn clears(nova: &mut Nova) {
     change(nova, |page, d| {
         let ids: Vec<_> = talks(d, page).into_iter().filter(|it| !d.is_waiting(it.1)).map(|it| it.1.id).collect();
         if page.asks_here() {
-            page.through.clear(d);
+            table::clear_asks(d, page);
         }
         if !ids.is_empty() {
             let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));
@@ -117,7 +118,7 @@ pub fn clears(nova: &mut Nova) {
 /// The pull request that is in front, if one is.
 pub fn pull_of(d: &Desk, page: &Page) -> Option<DecisionId> {
     let id = match page.open {
-        Some(At::Talk(id)) => d.came().of(id)?.card,
+        Some(At::Talk(id)) => page.talk(d, id)?.card,
         Some(_) => None,
         None => match page.through.open().filter(|_| page.reads)? {
             Asked::Need(Need::Decision(id)) => Some(id),
@@ -483,12 +484,12 @@ fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let came = nova.desk.came();
-    let talk = if let Some(At::Talk(id)) = page.open { came.of(id) } else { None };
+    let talk = if let Some(At::Talk(id)) = page.open { page.talk(&nova.desk, id) } else { None };
     let asks = page.through.open().filter(|at| talk.is_none() && page.reads && page.asks(*at));
     let pull = pull_of(&nova.desk, page);
     // Another one is drawn anew, so that nothing written for one stands in the next.
     let key = format!("{:?} {asks:?}", page.open);
+    let late = page.through.too_late(&nova.desk).is_some();
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = talk {
@@ -497,7 +498,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
             } else if let Some(id) = pull {
                 <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div>
             } else if let Some(asks) = asks {
-                <div class="mail-bar"><span class="mail-from"></span><div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
                 <div class="need-place">{|doc: &mut Document, at| inbox::one(doc, at, nova, page, asks)}</div>
             }
         </div> }
@@ -511,7 +512,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
     let (short, address) = table::mailbox(nova, name);
     let there = nova.desk.place_outside(About::Talk(id)).map(|it| format!("Open in {}", it.site));
     ui!(retain doc, at => <div class="mail-bar">
-        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(on) = nova.desk.is_of(id) { <span class="mail-on" title={format!("{on} is away")}>{on}</span> }</span>
+        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(it) = nova.desk.absent_of(id) { <span class="mail-on">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}</span> }</span>
         if let Some(there) = there { <button class="icon" data-does="there" title={there.clone()} aria-label={there.clone()} on:click={press(move |n| _ = table::goes(n, Is::Talk(id)))}><i:{Icon::ExternalLink}/></button> }
         if let Some(thing) = it.thing.filter(|id| nova.desk.thing(*id).is_some()) { <button class="icon" data-does="session" title="Go to its session" aria-label="Go to its session" on:click={press::opens(move |n| visit(n, thing, None))}><i:{Icon::ArrowRight}/></button> }
         if it.stand == Stand::Done {
@@ -631,7 +632,9 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     let id = it.id;
     // What only its computer can do does not stand here while that one is away. Done and Later wait for it.
     let away = nova.desk.is_of(id).is_some();
-    let open = |id: &DecisionId| nova.desk.decision(*id).is_some_and(|it| it.state == Decided::Open);
+    let late = page.through.too_late(&nova.desk);
+    let open =
+        |id: &DecisionId| late == Some(*id) || nova.desk.decision(*id).is_some_and(|it| it.state == Decided::Open);
     let card = it.card.filter(open).map(|id| Asked::Need(Need::Decision(id)));
     let card = card.and_then(|at| Some((at, page.through.card(&nova.desk, at)?)));
     // The letter stands here whole already, and what makes it done above it. Its answer is what is left.
@@ -655,7 +658,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
-            <p class="mail-rest" role="status">{format!("{on} is away. This is not all of {}", what(it.kind))}</p>
+            <p class="mail-rest" role="status">{|doc: &mut Document, at| signs::gone(doc, at, &on, true)}<span>{format!("This is not all of {}", what(it.kind))}</span></p>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
@@ -696,7 +699,8 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
     // What GitHub said nothing of has its card.
     let it = it.filter(|it| !it.title.is_empty());
     let asks = Asked::Need(Need::Decision(id));
-    let answers = page.through.card(&nova.desk, asks).filter(|_| card.state == Decided::Open);
+    let late = page.through.too_late(&nova.desk) == Some(id);
+    let answers = page.through.card(&nova.desk, asks).filter(|_| late || card.state == Decided::Open);
     // How much it changes stands above, file by file.
     let answers = answers.map(|card| if it.is_some() { Card { lines: None, ..card } } else { card });
     ui!(retain doc, at => <div>

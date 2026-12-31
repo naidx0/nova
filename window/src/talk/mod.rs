@@ -76,6 +76,7 @@ pub use compose::{send, send_as, turn as sends};
 pub use given::{listen, paste, put};
 pub use links::follow;
 pub use rows::say;
+pub use waits::uncovered;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]
@@ -85,6 +86,9 @@ mod passed_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
+mod sources;
+#[cfg(test)]
+mod sources_tests;
 #[cfg(test)]
 mod story_tests;
 mod swap;
@@ -183,6 +187,7 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
+        Some(Is::Read { open: false, .. }) => 0.0,
         Some(Is::Saw(_)) => 80.0,
         // It stands in the box.
         Some(Is::Ask(it)) if it.open => 0.0,
@@ -249,8 +254,10 @@ pub struct Talk {
     view: Option<NodeId>,
     /// What is kept in sight lies over the last words.
     kept: bool,
-    /// What waits at the box.
+    /// Pending bubbles at the end of the talk.
     waits: Option<NodeId>,
+    /// Only the local send can lead us ahead of messages queued for later.
+    sent_item: Option<nova_model::ItemId>,
     asked: ask::Asked,
     /// Where the key leads that goes through what waits, as it stands over the box.
     leads: Option<nova_desk::Leads>,
@@ -793,6 +800,22 @@ impl Area for Talk {
                 guess(nova, thing, count - 1)
             });
         } else if news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if *it == thing)) {
+            // A waiting message becoming a chat row already moves the list. Match it before
+            // the pending buttons disappear, so ordinary streaming cannot cancel a removal.
+            if let Some(list) = self.waits.filter(|it| doc.is_attached(*it))
+                && news.any(|show| {
+                    let Show::Rows { thing: it, splice } = show else { return false };
+                    *it == thing
+                        && nova
+                            .desk
+                            .row_ids(thing)
+                            .skip(splice.at)
+                            .take(splice.new)
+                            .any(|(id, _)| doc.get_element_by_id(&waits::line_id(id.item)).is_some())
+                })
+            {
+                doc.take_state::<waits::Stood>(list);
+            }
             let all = nova.desk.row_ids(thing).map(|(id, version)| {
                 #[cfg(test)]
                 tests::SYNCED.set(tests::SYNCED.get() + 1);
@@ -850,7 +873,10 @@ impl Area for Talk {
         let first =
             |doc: &Document, what| doc.query_all_in(self.dock, what).ok().and_then(|it: Vec<_>| it.first().copied());
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
-        self.waits = first(doc, ".waits-box:not(.waits-goes)");
+        self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
+        if sent {
+            self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
+        }
         if self.glass {
             let line = first(doc, ".question, .talk-now:not(.only-signs), .looks-now").is_some();
             doc.toggle_class(self.at, "talk-ends", line);
@@ -862,6 +888,9 @@ impl Area for Talk {
         // Seen again it stands at its end at once.
         if nova.unseen {
             self.at_once = f64::INFINITY;
+            if let Some(list) = self.waits.filter(|it| doc.is_attached(*it)) {
+                doc.take_state::<waits::Stood>(list);
+            }
         }
         if nova.undrawn {
             return;
@@ -905,7 +934,9 @@ impl Area for Talk {
         let rect = doc.rect(self.scroll).raw();
         if std::mem::replace(&mut self.size, [rect.w, rect.h]) != [rect.w, rect.h] {
             self.at_once = f64::INFINITY;
-            doc.style(self.dock).var("--third", &format!("{}px", rect.h / part / 3.0));
+            for node in [self.dock, self.end] {
+                doc.style(node).var("--third", &format!("{}px", rect.h / part / 3.0));
+            }
         }
         // The head of its pane comes over it and goes again, and what one reads further up stays where it is.
         let below = rect.y - self.pane.map_or(rect.y, |it| doc.rect(it).raw().y);
@@ -923,8 +954,28 @@ impl Area for Talk {
             .filter(|it| doc.is_attached(*it))
             .map_or([0.0; 2], |it| self.opens_to(doc, it, rect.h / 2.0, part));
         let dock = (doc.rect(self.dock).raw().h - question - now) / part;
+        if let Some(item) = self.sent_item.take()
+            && self.eye.follows.get()
+            && let Some(button) = doc.get_element_by_id(&waits::line_id(item))
+            && let Some(line) = doc.closest(button, ".waits-line")
+            && let Some(list) = self.waits
+            && doc.focused_within(list).is_none()
+        {
+            if doc.has_class(line, "waits-moves") {
+                self.sent_item = Some(item);
+            } else {
+                // Measure before the reorder animation. The engine can promote this message past a whole screen.
+                let y = (doc.offset_in(line, self.scroll).y - 8.0).max(0.0);
+                if y < doc.node(self.scroll).scroll.y {
+                    self.eye.follows.set(false);
+                    self.eye.y.set(y);
+                    doc.set_scroll(self.scroll, 0.0, y);
+                    let _ = doc.take_state::<waits::Stood>(list);
+                }
+            }
+        }
         if let Some(it) = self.waits.filter(|it| doc.is_attached(*it)) {
-            waits::moves(doc, it);
+            waits::moves(doc, it, self.scroll);
         }
         let room = question + view + if self.kept { FLOATS * part } else { 0.0 };
         // While it thinks what stands over that place changes too: a step goes into its line. None of it comes down, also not
@@ -936,8 +987,9 @@ impl Area for Talk {
         let folds = self.folds(doc, nova) | self.closes(doc, nova, rect.y) || thought;
         self.gives(doc, nova);
         self.rolls(doc, nova);
-        // Who comes to a question sees what it is about. One that comes while they look moves nothing.
-        let clear = self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;
+        // A new question may cover an answer, but must leave pending messages within reach.
+        let clear =
+            self.waits.is_some() || self.eye.clear_box.get() || question > 0.0 && nova.clock - self.at_once < SOON;
         let covers = if clear { 0.0 } else { covers };
         let lost = self.stood - (doc.max_scroll(self.scroll).y - covers * self.eye.room.get());
         if self.eye.follows.get() && self.at_once != f64::INFINITY && lost > 0.5 && folds {

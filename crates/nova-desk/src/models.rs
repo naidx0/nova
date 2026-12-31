@@ -189,9 +189,16 @@ fn usable(agent: &AgentInfo) -> bool {
 
 /// The model that an agent puts first, with the effort in the middle.
 pub(crate) fn first_of(agent: &AgentInfo) -> Pick {
-    let model = agent.models.first();
+    starting_with(agent, agent.models.first())
+}
+
+pub(crate) fn starting_with(agent: &AgentInfo, model: Option<&ModelInfo>) -> Pick {
     let effort = model.and_then(|m| m.efforts.get(m.efforts.len() / 2)).cloned();
     Pick { agent: agent.name.clone(), model: model.map(|m| m.id.clone()), effort }
+}
+
+pub(crate) fn start_models(agent: &AgentInfo, now: Ms) -> impl Iterator<Item = &ModelInfo> + Clone {
+    agent.models.iter().filter(move |m| !agent.retires.iter().any(|r| r.model == m.id && r.at <= now))
 }
 
 /// With the id that its model has in the list of this agent.
@@ -526,7 +533,14 @@ impl Desk {
     pub(crate) fn remember_pick(&mut self, h: usize, pick: &Pick) {
         let Some(id) = self.hosts.get(h).and_then(|host| host.id) else { return };
         self.taste.picks.insert(id, pick.clone());
+        self.taste.from_settings.remove(&id);
         self.stale = true;
+    }
+
+    /// Chosen in Settings.
+    pub(crate) fn remember_startup(&mut self, h: usize, pick: &Pick) {
+        self.remember_pick(h, pick);
+        self.taste.from_settings.extend(self.hosts.get(h).and_then(|host| host.id));
     }
 
     /// The first one on a computer is the person's own, until they say another. True: it was the first.
@@ -548,6 +562,21 @@ impl Desk {
     /// Who answers in a new session on this computer.
     fn pick_for_new(&self, h: usize) -> Option<Pick> {
         if let Some(pick) = self.last_pick(h) {
+            if self.hosts[h].id.is_some_and(|it| self.taste.from_settings.contains(&it))
+                && let Some(id) = &pick.model
+            {
+                let agent = self.agents_at(h)?.iter().find(|it| it.name == pick.agent);
+                let Some(agent) = agent else {
+                    return Some(Pick { agent: pick.agent.clone(), model: None, effort: None });
+                };
+                let mut available = start_models(agent, self.now);
+                let Some(model) = available.clone().find(|it| it.id == *id) else {
+                    return Some(starting_with(agent, available.next()));
+                };
+                let mut pick = pick.clone();
+                pick.effort = pick.effort.filter(|effort| model.efforts.contains(effort));
+                return Some(pick);
+            }
             return Some(pick.clone());
         }
         // The first in their order that can answer, else one that is only signed out, or any.
@@ -728,8 +757,17 @@ impl Desk {
         Some((says, next.label.clone(), Pick { model: Some(next.id.clone()), effort, ..pick }))
     }
 
+    /// Why nothing can be chosen on the computer of this one: it took the pairing back.
+    fn shut(&self, thing: ThingId) -> Option<&str> {
+        let host = self.hosts.get(self.models_on(thing)?)?;
+        host.refused().then_some(&*host.trouble)
+    }
+
     /// What the computer of this thread offers. Those of another one come with that computer: `choose_computer`.
     fn offered_in(&self, thing: ThingId) -> Vec<Model> {
+        if self.shut(thing).is_some() {
+            return vec![];
+        }
         let (agents, h) = (self.agents_for(thing), self.models_on(thing).unwrap_or(usize::MAX));
         let of = |m: Model| {
             let agent = agents.iter().find(|it| it.name == m.agent);
@@ -743,6 +781,9 @@ impl Desk {
     }
 
     fn providers_in(&self, thing: ThingId) -> Vec<Provider> {
+        if self.shut(thing).is_some() {
+            return vec![];
+        }
         let h = self.models_on(thing).unwrap_or(usize::MAX);
         let one = |(at, it): (usize, &AgentInfo)| {
             // Whether it could be newer is nothing for here, as long as it works.
@@ -764,6 +805,9 @@ impl Desk {
     /// Those that one cannot use yet, each with the one press that changes that. On another computer nobody can press it from
     /// here, so there it is only said, and nothing of one that is not there.
     fn others_in(&self, thing: ThingId) -> Vec<Provider> {
+        if self.shut(thing).is_some() {
+            return vec![];
+        }
         let here = self.models_on(thing).is_some_and(|h| connected::here(self) == Some(h));
         let one = |(at, it): (usize, &AgentInfo)| {
             let stands = connected::of_agent(self, at, Row::Agent(at));
@@ -778,6 +822,9 @@ impl Desk {
 
     /// Why nothing stands in the list of one that works elsewhere: a copy here never shows the models of this computer.
     fn lacks_list(&self, thing: ThingId) -> Option<String> {
+        if let Some(why) = self.shut(thing) {
+            return Some(why.into());
+        }
         self.works_on(self.thing(thing)?)?;
         let known = self.models_on(thing).and_then(|h| self.agents_at(h));
         known.is_none().then(|| words::MODELS_ELSEWHERE.into())

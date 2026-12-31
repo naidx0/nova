@@ -220,7 +220,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 9] = [
+const TIMERS: [Timer; 10] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -229,6 +229,7 @@ const TIMERS: [Timer; 9] = [
     Timer::Whole,
     Timer::Seen,
     Timer::Ends,
+    Timer::There,
     Timer::Away,
 ];
 const _: () = {
@@ -441,6 +442,10 @@ fn of_tests() -> String {
 thread_local! {
     /// How often an engine of this thread was told more of a page's place than where it lies, for the tests.
     pub static TOLD: Cell<usize> = const { Cell::new(0) };
+    /// So often Windows is taken to say no when a page is to sleep, for the tests: no page makes it say so.
+    pub static SAYS_NO: Cell<usize> = const { Cell::new(0) };
+    /// So often the engine does not say that a page is loaded, for the tests.
+    pub static LOSES_THE_END: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Inner {

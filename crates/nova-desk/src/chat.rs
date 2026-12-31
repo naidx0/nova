@@ -19,6 +19,7 @@ use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
+    sources::{Page, Read, marks},
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,7 +37,11 @@ pub enum Part {
     Chapter,
     Kind,
     Item,
-    /// What came out of a turn to be looked at, right under its last words.
+    /// The pages of the web that were read for an answer that names them, under all else of it, and those of them that
+    /// could not be read. The second has no row: it is only open or shut.
+    Read,
+    Unread,
+    /// What came out of a turn to be looked at, under those.
     Made,
     /// The pictures that its agent looked at since it changed something last, while its steps are put away.
     Saw,
@@ -126,8 +131,8 @@ pub struct Helper {
     pub who: usize,
     /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
     pub on: Option<(nova_model::computer::Kind, String)>,
-    /// Its computer is away: how one says that, and when it was last heard.
-    pub away: Option<(String, Ms)>,
+    /// Its computer is away.
+    pub away: Option<crate::Absent>,
 }
 
 /// A command that runs in the turn, with what it has printed until now.
@@ -333,6 +338,8 @@ pub(crate) enum State {
 /// How what is said to one that works gets to it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Hears {
+    /// The host has assigned a turn to an agent, beyond marking a new send busy.
+    pub claimed: bool,
     /// What the program can do that is at work there. Nothing: none is, or nobody has said so yet.
     pub can: Option<Can>,
     /// The command that has not made way for it.
@@ -409,6 +416,8 @@ pub(crate) struct Chat {
     /// When the last of them was said, and up to where the list has to be heard: its computer has it, and says a moment later
     /// that the session works.
     pub(crate) taken: Option<(Ms, Rev)>,
+    /// Stop takes back the same follow-ups that the queue shows behind a running turn.
+    runs: bool,
     /// The message that goes out now. All others that wait do so for something before them.
     pub goes: Option<ItemId>,
     /// The command that runs in the turn, which those that wait do so for.
@@ -479,6 +488,11 @@ pub(crate) struct Away {
 
 fn is_work(item: &Item) -> bool {
     matches!(item.body, Body::Call(_) | Body::Thought { .. })
+}
+
+/// What was read for this answer, when it names a source.
+pub(crate) fn read_for(ended: &Ended) -> Option<&Read> {
+    ended.read.as_deref().filter(|it| it.names_one())
 }
 
 pub(crate) fn is_end(item: &Item) -> bool {
@@ -1066,6 +1080,8 @@ impl Chat {
             | Part::Chapter
             | Part::Kind
             | Part::Item
+            | Part::Read
+            | Part::Unread
             | Part::Made
             | Part::Saw
             | Part::Files
@@ -1104,6 +1120,15 @@ impl Chat {
         } else if id.part == Part::Item && self.at(n).is_some_and(crate::story::is_thought) {
             // Closed again it goes to its work.
             self.refresh(n, n, &[n], &[])
+        } else if id.part == Part::Read
+            && let Some((from, ..)) = self.turn_of(n)
+        {
+            // Its numbers stand in the words as long.
+            let named = |n: &u64| {
+                self.at(*n).is_some_and(|it| matches!(&it.body, Body::Words { text, .. } if !marks(text).is_empty()))
+            };
+            let all: Vec<_> = (from..n).filter(named).chain([n]).collect();
+            self.refresh(all[0], n, &all, &[])
         } else {
             self.touch(id.item)
         }
@@ -1844,7 +1869,7 @@ impl Chat {
     ///
     /// Only from `from` on. Also up to where all of that stays so: behind a turn that is over, when nothing in it waits and the
     /// work of each message in it has begun there.
-    fn latecomers(&self, from: u64) -> (Vec<(u64, u64)>, u64) {
+    fn latecomers(&self, from: u64) -> (Vec<(u64, u64)>, u64, bool) {
         // Whatever comes before the agent has read it is no answer to it.
         let waits = |i: &Item| match &i.body {
             Body::Said(it) => it.sent == Sent::Waiting || it.sent == Sent::Starting && i.stands.is_some(),
@@ -1858,8 +1883,20 @@ impl Chat {
         };
         // One that waits has something behind it, so it is not the next.
         let wait = items().skip_while(|i| !waits(i)).any(|i| !waits(i));
+        let mut starting = HashSet::new();
         let (mut late, mut sure, mut stays, mut needs) = (vec![], from, true, 0);
         for i in items() {
+            // A resend or a reordered message can start before an older turn in the
+            // transcript. Only work or an end of its own run closes that gap.
+            if let Some(run) = i.run {
+                if let Body::Said(it) = &i.body {
+                    if i.stands.is_none() && matches!(it.sent, Sent::Starting | Sent::Taken) {
+                        starting.insert(run);
+                    }
+                } else {
+                    starting.remove(&run);
+                }
+            }
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
                 let after = || (i.n + 1..self.end()).filter_map(|n| self.at(n));
@@ -1883,11 +1920,11 @@ impl Chat {
                 stays &= !waits(i) && (i.run.is_none() || begins.is_some() || i.stands.is_some());
                 needs = needs.max(begins.unwrap_or(0)).max(i.stands.unwrap_or(0));
             }
-            if is_end(i) && stays && needs <= i.n {
+            if is_end(i) && starting.is_empty() && stays && needs <= i.n {
                 sure = i.n + 1;
             }
         }
-        (late, sure)
+        (late, sure, !starting.is_empty())
     }
 
     fn is_late(&self, n: u64) -> bool {
@@ -1948,20 +1985,30 @@ impl Chat {
         let kept = |i: &Item| self.waiting.holds(i.id) && matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
         unread.retain(|n| self.at(*n).is_some_and(|i| is_mine_unread(i) || kept(i)));
         self.unread = unread;
-        let listed = self.lists();
-        self.relisted |= !listed.is_empty() || !self.listed.is_empty();
-        let was = std::mem::replace(&mut self.listed, listed);
-        let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
-        let moved = [other(&was, &self.listed), other(&self.listed, &was)].concat();
         if dirty.iter().any(|n| *n < self.sure) {
             self.sure = 0;
         }
         let mut late: Vec<_> =
             self.late.iter().copied().filter(|it| (self.from()..self.sure).contains(&it.1)).collect();
-        let (more, sure) = self.latecomers(self.sure);
+        let (more, sure, starting) = self.latecomers(self.sure);
         late.extend(more);
         self.sure = sure;
-        debug_assert_eq!(late, self.latecomers(0).0, "who came late");
+        #[cfg(debug_assertions)]
+        {
+            let (whole, _, runs) = self.latecomers(0);
+            debug_assert_eq!((&late, starting), (&whole, runs), "who came late");
+        }
+        // On reopening, the message that started this turn can be on an older page.
+        let runs = starting
+            || (self.older() && self.hears.claimed)
+            || self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
+        self.runs = runs;
+        let goes = if runs { None } else { self.goes_out() };
+        let listed = self.lists(runs, goes);
+        self.relisted |= !listed.is_empty() || !self.listed.is_empty();
+        let was = std::mem::replace(&mut self.listed, listed);
+        let other = |a: &[ItemId], b: &[ItemId]| a.iter().filter(|id| !b.contains(id)).copied().collect::<Vec<_>>();
+        let moved = [other(&was, &self.listed), other(&self.listed, &was)].concat();
         if late != self.late || dirty.iter().any(|n| self.is_late(*n)) {
             (self.late, first, last) = (late, 0, u64::MAX);
         }
@@ -2057,7 +2104,7 @@ impl Chat {
         let come = |new: &mut Vec<Slot>, behind: u64| {
             let before = new.len();
             new.extend(
-                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+                (END + 5..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
             );
             new.len() > before
         };
@@ -2149,6 +2196,9 @@ impl Chat {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
+                }
+                if read_for(ended).is_some() {
+                    new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
             } else if starts(item)
                 && let all = self.job(n)
@@ -2248,7 +2298,7 @@ impl Chat {
             self.splices.push(Splice { at: from + start, gone, new: more });
         }
         // One that changed itself has a new row already.
-        let (was, goes) = (self.goes, self.goes_out());
+        let was = self.goes;
         if was != goes {
             self.goes = goes;
             let here = |id: &ItemId| self.item(*id).is_some_and(|i| dirty.binary_search(&i.n).is_err());
@@ -2338,6 +2388,8 @@ impl Chat {
     pub fn ended_command(&self, id: ItemId) -> Option<String> {
         let Body::Call(it) = &self.item(id)?.body else { return None };
         let how = match it.state {
+            // It says after how long.
+            _ if it.is_by_the_clock() => return Some(it.result.clone()),
             CallState::Running => return None,
             CallState::Done => "Done",
             CallState::Refused if it.is_in_nova() => words::KEPT,
@@ -2538,15 +2590,14 @@ impl Chat {
     }
 
     /// What waits at the box. The first of a turn is no such one: it stands in the talk from the press on.
-    fn lists(&self) -> Vec<ItemId> {
+    fn lists(&self, runs: bool, goes: Option<ItemId>) -> Vec<ItemId> {
         if self.nova {
             return vec![];
         }
         let mut all: Vec<&Item> = self.unread.iter().filter_map(|n| self.at(*n)).collect();
-        let runs = self.turn().any(|i| i.run.is_some() && !is_mine_unread(i));
         let held = all.iter().any(|i| self.waiting.holds(i.id));
         let waits = runs || held;
-        let goes = self.goes_out().filter(|_| !waits);
+        let goes = goes.filter(|_| !waits);
         all.retain(|i| Some(i.id) != goes);
         // What is in the turn is read first, wherever it was said.
         all.sort_by_key(|i| (!crate::acts::is_there(i), self.waiting.place(i.id)));
@@ -2602,8 +2653,7 @@ impl Chat {
             _ => false,
         };
         // The message that is to begin the turn is stopped with it.
-        let runs = self.turn().any(|i| i.run.is_some() && !is(&i));
-        if !runs {
+        if !self.runs {
             return vec![];
         }
         let mut all: BTreeSet<_> = self.turn().filter(is).map(|i| (i.n, i.id)).collect();
@@ -2914,6 +2964,27 @@ impl Chat {
         if let Body::Ended(it) = &end.body { Some((end, it)) } else { None }
     }
 
+    /// What was read for the turn that this item is in. The first is nothing while that goes on.
+    pub(crate) fn read_in(&self, item: ItemId) -> Option<Option<&Read>> {
+        let (_, end, _) = self.turn_of(self.item(item)?.n)?;
+        let Body::Ended(ended) = &self.at(end)?.body else { return None };
+        Some(ended.read.as_deref())
+    }
+
+    /// Whether what was read for the turn that this item is in stands open under it.
+    pub(crate) fn shows_sources(&self, item: ItemId) -> bool {
+        let end = self.item(item).and_then(|it| self.at(self.turn_of(it.n)?.1));
+        end.is_some_and(|end| self.is_open(RowId { item: end.id, part: Part::Read }))
+    }
+
+    /// The page that goes by this number in the answers that are here.
+    pub(crate) fn source(&self, n: u32) -> Option<&Page> {
+        self.newest()
+            .filter_map(|item| if let Body::Ended(it) = &item.body { it.read.as_deref() } else { None })
+            .find_map(|it| it.page(n))
+            .filter(|it| it.no.is_none())
+    }
+
     /// All words after the last step of the turn that this item is in.
     pub fn whole_answer(&self, ends: ItemId, copy: impl Fn(&str) -> String) -> Option<String> {
         let (_, end, _) = self.turn_of(self.item(ends)?.n)?;
@@ -3036,6 +3107,113 @@ mod tests {
             left_out: false,
             chosen: vec![],
         })
+    }
+
+    /// The first queued message has a run before the host replies about the next one.
+    #[test]
+    fn a_local_follow_up_stays_queued_as_the_previous_message_starts() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let second = item(4, 1, None, said(Sent::Waiting));
+        let first = item(2, 1, None, said(Sent::Waiting));
+        chat.take(vec![item(1, 1, Some(1), said(Sent::Taken)), first.clone()]);
+        chat.typed(vec![Typed { item: second.clone(), state: State::Going }]);
+        assert_eq!(chat.listed(), &[first.id, second.id]);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(chat.listed(), &[first.id, second.id]);
+        chat.take(vec![item(2, 2, Some(2), said(Sent::Starting))]);
+        assert_eq!(chat.listed(), &[second.id], "before the engine acknowledges it");
+        chat.take(vec![second.clone()]);
+        assert_eq!(chat.listed(), &[second.id], "after acknowledgement");
+        assert_eq!(chat.goes, None);
+        chat.take(vec![item(2, 3, Some(2), said(Sent::Taken))]);
+        assert_eq!(chat.listed(), &[second.id], "before the first reply");
+        chat.take(vec![item(5, 1, Some(2), Body::Ended(Ended::default()))]);
+        chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
+        assert!(chat.listed().is_empty());
+    }
+
+    #[test]
+    fn a_follow_up_waits_for_a_turn_started_by_another_agent() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let mut letter = said(Sent::Starting);
+        let Body::Said(it) = &mut letter else { unreachable!() };
+        it.by = Who::Agent(ThingId(id(99)));
+        let second = item(4, 1, None, said(Sent::Waiting));
+        chat.take(vec![item(1, 1, Some(1), said(Sent::Taken)), item(2, 1, Some(2), letter)]);
+        chat.typed(vec![Typed { item: second.clone(), state: State::Going }]);
+        assert_eq!(chat.listed(), &[second.id]);
+        chat.take(vec![item(3, 1, Some(1), Body::Ended(Ended::default()))]);
+        assert_eq!(chat.listed(), &[second.id]);
+        chat.take(vec![second.clone()]);
+        assert_eq!(chat.listed(), &[second.id]);
+        assert_eq!(chat.goes, None);
+    }
+
+    #[test]
+    fn a_follow_up_waits_when_another_message_joins_the_starting_turn() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let third = item(5, 1, None, said(Sent::Waiting));
+        let second = Item { stands: Some(4), ..item(3, 2, Some(2), said(Sent::Starting)) };
+        chat.take(vec![
+            item(1, 1, Some(1), said(Sent::Taken)),
+            item(2, 2, Some(2), said(Sent::Taken)),
+            second.clone(),
+            item(4, 1, Some(1), Body::Ended(Ended::default())),
+            third.clone(),
+        ]);
+        assert_eq!(chat.listed(), &[second.id, third.id]);
+        assert_eq!(chat.goes, None);
+    }
+
+    #[test]
+    fn a_follow_up_waits_through_the_first_reply() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let second = item(4, 1, None, said(Sent::Waiting));
+        chat.take(vec![
+            item(1, 1, Some(1), said(Sent::Taken)),
+            item(2, 2, Some(2), said(Sent::Taken)),
+            item(3, 1, Some(1), Body::Ended(Ended::default())),
+            second.clone(),
+        ]);
+        chat.take(vec![item(5, 1, Some(2), Body::Words { text: "Answer".into(), done: true })]);
+        assert_eq!(chat.listed(), &[second.id]);
+        assert_eq!(chat.goes, None);
+        chat.take(vec![item(6, 1, Some(2), Body::Ended(Ended::default()))]);
+        chat.take(vec![item(4, 2, Some(3), said(Sent::Starting))]);
+        assert!(chat.listed().is_empty());
+    }
+
+    #[test]
+    fn a_follow_up_waits_after_an_older_message_is_resent_or_reordered() {
+        for resend in [true, false] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            let mut rows = if resend {
+                vec![item(1, 1, Some(1), said(Sent::NotSent)), item(2, 1, Some(1), Body::Ended(Ended::default()))]
+            } else {
+                vec![item(1, 1, Some(1), said(Sent::Taken)), item(2, 1, None, said(Sent::Waiting))]
+            };
+            let first = if resend { 1 } else { 2 };
+            rows.push(item(3, 1, Some(2), said(Sent::Taken)));
+            if resend {
+                rows.push(item(4, 1, Some(2), Body::Words { text: "One".into(), done: true }));
+            } else {
+                rows.push(item(4, 1, Some(1), Body::Ended(Ended::default())));
+            }
+            rows.push(item(5, 1, Some(2), Body::Words { text: "Done".into(), done: true }));
+            rows.push(item(6, 1, Some(2), Body::Ended(Ended::default())));
+            chat.take(rows);
+            chat.take(vec![item(first, 2, Some(3), said(Sent::Starting))]);
+            let next = item(7, 1, None, said(Sent::Waiting));
+            chat.take(vec![next.clone()]);
+            assert_eq!(chat.listed(), &[next.id], "resent: {resend}");
+            assert_eq!(chat.goes, None);
+            chat.take(vec![
+                item(first, 3, Some(3), said(Sent::Unsure)),
+                item(8, 1, Some(3), Body::Ended(Ended::default())),
+            ]);
+            chat.take(vec![item(7, 2, Some(4), said(Sent::Starting))]);
+            assert!(chat.listed().is_empty());
+        }
     }
 
     /// Entries come, change and are asked for from further up, all by chance. `refresh` compares itself with the slow way.

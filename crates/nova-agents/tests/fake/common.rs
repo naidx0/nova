@@ -11,7 +11,7 @@ use std::{
     process::{Command, exit},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread::{sleep, spawn},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The folder of the sign-in that it was started with, and whether somebody is in. Nothing: the first one.
@@ -129,6 +129,8 @@ pub trait Fake {
     fn serves(&mut self, _no: u32) {}
     /// A helper `job` in front, which works until it is stopped, after it said no so many times. Claude Code, Codex, Grok and OMP can.
     fn sends(&mut self, _no: u32) {}
+
+    fn clouds(&mut self) {}
     /// The same, and the helper runs a command that outlives it. Nobody tells the session of its end. Seen of Codex.
     fn sends_work(&mut self) {}
     /// The same command, but the turn ends without a word about it.
@@ -352,6 +354,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         "tells before" => fake.helpers_first(),
         // Nobody waits for it, and the turn ends.
         "sends on" => fake.sends(0),
+        "clouds" => fake.clouds(),
         "sends" => {
             fake.sends(1);
             while !matches!(wait(fake, lines), Some(In::Answer(_)) | None) {}
@@ -702,6 +705,34 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 while !matches!(wait(fake, lines), Some(In::Stop) | None) {}
                 return fake.end(End::Stopped);
             }
+        }
+        // Its command takes so many seconds. It reads what was said meanwhile when that is through, or moved, as real ones do.
+        step if step.starts_with("step ") => {
+            let ends = Instant::now() + Duration::from_secs(step[5..].parse().unwrap_or(1));
+            fake.starts("job", &Did::Test);
+            let mut heard = false;
+            loop {
+                let next = match lines.recv_timeout(ends.saturating_duration_since(Instant::now())) {
+                    Ok(line) => fake.hear(line),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
+                match next {
+                    Some(In::Steer(_)) => {
+                        heard = true;
+                        fake.queues();
+                    }
+                    Some(In::TakenBack) => heard = false,
+                    Some(In::Behind) => break,
+                    Some(In::Stop) => return fake.end(End::Stopped),
+                    _ => {}
+                }
+            }
+            fake.ends("job", &Did::Test);
+            if heard {
+                fake.takes();
+            }
+            say(fake, "read");
         }
         "steer" | "late" => {
             say(fake, "one");

@@ -19,7 +19,7 @@ use nova_model::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::Write as _,
     pin::pin,
     sync::atomic::{AtomicBool, Ordering},
@@ -315,15 +315,30 @@ fn owner(w: &Write, thing: ThingId) -> Result<Option<Owner>> {
     w.kept(OWNER, thing.0)
 }
 
-/// Where it works, for a line of `find`.
-pub fn stands_on(thing: &Thing) -> String {
-    let Some(on) = &thing.on else { return String::new() };
+/// The other computers that this one can still ask for.
+pub fn paired(w: &Write) -> Result<HashSet<HostId>> {
+    Ok(w.all_kept::<Known>(HOSTS)?.into_iter().filter(|it| !it.1.gone).map(|it| it.1.host.id).collect())
+}
+
+/// Where it works, for a line of `find`, when that is not this computer. And what it only watches.
+pub fn stands_on(thing: &Thing, here: HostId, paired: &HashSet<HostId>) -> String {
+    let follows = thing.follows.as_ref().map(|it| format!(" | follows {}", plain(it))).unwrap_or_default();
+    let Some(on) = &thing.on else {
+        return match thing.ran.last() {
+            _ if thing.cloud => " | in the cloud".into(),
+            Some(ran) if ran.host.id != here => {
+                let gone = if paired.contains(&ran.host.id) { "" } else { ", which is not paired any more" };
+                format!(" | on {}{gone}{follows}", plain(&ran.host.name))
+            }
+            _ => follows,
+        };
+    };
     let away = match on.away {
         _ if on.lost => ", which is not paired any more".into(),
         Some(at) => format!(", away since {}", ago(at)),
         None => String::new(),
     };
-    format!(" | on {}{away}", called(on))
+    format!(" | on {}{away}{follows}", called(on))
 }
 
 /// The least that whoever started it may there: it never may more here.
@@ -426,6 +441,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             from: mine.from,
             made: mine.made,
             part: mine.part.clone(),
+            follows: mine.follows.clone(),
             group: mine.group.clone(),
             pinned: mine.pinned,
             // These are about programs and folders of the other computer.
@@ -742,6 +758,7 @@ pub(super) fn says_home(
     if when == Hurry::Instead || text.trim().is_empty() {
         return refuse(NoCode::Invalid, "It started you. You can tell it something, but not stop it.");
     }
+    let text = &*crate::sources::carried(w, me.thing.id, it.by, text)?;
     if text.len() > crate::turn::LONG {
         return refuse(NoCode::Invalid, "This is too long to send. Put it in a file and name that.");
     }
@@ -922,9 +939,14 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             .extend(acts::say(w, to, says.item, &says.text, &[], None, Who::Agent(says.by), says.how, |_| true)?);
         w.set_chain(to, Chain { hops: says.hops, ..w.chain(to)? })?;
     }
-    for item in news.items {
+    for mut item in news.items {
         let own = w.item(item.id)?.is_none_or(|old| old.thing == item.thing);
-        if own && mine(w, item.thing)?.is_some() {
+        if own && let Some(it) = mine(w, item.thing)? {
+            if let Body::Ended(end) = &mut item.body
+                && let Some(read) = &mut end.read
+            {
+                crate::sources::comes(w, item.thing, read, &called(&it.on))?;
+            }
             w.put_item(item)?;
         }
     }
@@ -1900,6 +1922,7 @@ impl Host {
         w.put_thing(Thing {
             from: Some(it.by),
             part: it.part.clone(),
+            follows: watches(it.follows.clone()),
             copy: it.copy.then(|| self.copied(w, it.thing, workspace)).transpose()?,
             ..Thing::new(it.thing, workspace, Kind::Thread { pick: Some(pick) }, it.name.clone(), w.now)
         })?;
@@ -2467,6 +2490,7 @@ impl Host {
             alone,
             copy,
             part,
+            follows,
             computer,
             bring,
         } = want
@@ -2575,7 +2599,8 @@ impl Host {
             let name = words::helper(w, me.thing.id, name.as_deref(), text)?;
             let part = given(part.clone()).map(|it| words::clip(&it, 60));
             let home = Home { me: &me.thing, space: space.id, on: on.clone(), repo: repo.clone() };
-            let start = Begin { new, name, pick, named, part, copy: *copy };
+            let follows = watches(follows.clone());
+            let start = Begin { new, name, pick, named, part, follows, copy: *copy };
             begins_there(w, &home, start)?;
             let item = ItemId::new();
             let there = w.thing(new)?.unwrap_or_else(|| me.thing.clone());
@@ -2797,6 +2822,7 @@ pub struct Begin {
     pub pick: Pick,
     pub named: bool,
     pub part: Option<String>,
+    pub follows: Option<String>,
     pub copy: bool,
 }
 
@@ -2807,6 +2833,7 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
     let there = Thing {
         from: Some(by),
         part: it.part.clone(),
+        follows: it.follows.clone(),
         on: Some(Box::new(home.on.clone())),
         ..Thing::new(it.new, home.space, Kind::Thread { pick: Some(it.pick.clone()) }, it.name.clone(), w.now)
     };
@@ -2832,10 +2859,48 @@ pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
         pick: it.pick,
         named: it.named,
         part: it.part,
+        follows: it.follows,
         copy: it.copy,
         rights,
         depth,
         program: crate::door::behind(w, by)?,
     };
     wants(w, home.on.host.id, it.new, ToDo::Start(Box::new(start)))
+}
+
+#[test]
+fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
+    use nova_model::{HostId, Kind, Pick, Ran};
+    let of = |name: &str| nova_model::Host {
+        id: HostId::new(),
+        name: name.into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    let (here, there) = (of("Desk"), of("Studio"));
+    let paired = HashSet::from([here.id, there.id]);
+    let ran = |host: &nova_model::Host| Ran {
+        at: 1,
+        host: host.clone(),
+        pick: Pick { agent: "a".into(), model: None, effort: None },
+        model: None,
+        folder: String::new(),
+        lies: None,
+        rights: None,
+        account: None,
+    };
+    let mut row = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Till".into(), 1);
+    assert_eq!(stands_on(&row, here.id, &paired), "");
+    row.ran = vec![ran(&there), ran(&here)];
+    assert_eq!(stands_on(&row, here.id, &paired), "", "it went on here");
+    // It went on elsewhere and nobody here follows it any more.
+    row.ran = vec![ran(&here), ran(&there)];
+    assert_eq!(stands_on(&row, here.id, &paired), " | on Studio");
+    assert_eq!(stands_on(&row, here.id, &HashSet::new()), " | on Studio, which is not paired any more");
+    row.on = Some(Box::new(On { host: there, nick: Some("Mini".into()), away: None, lost: false }));
+    assert_eq!(stands_on(&row, here.id, &paired), " | on Mini");
+    (row.on, row.ran, row.cloud) = (None, vec![], true);
+    assert_eq!(stands_on(&row, here.id, &paired), " | in the cloud");
 }

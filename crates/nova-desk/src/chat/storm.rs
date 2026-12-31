@@ -627,7 +627,7 @@ impl World {
                 let l = &mut Luck(s);
                 let can = (l.to(3) > 0).then(|| Can { steer: l.to(2) == 0, ..Can::default() });
                 self.chat.holds_up(true, 1 << 40);
-                self.chat.hears(Hears { can, after: self.chat.holds.filter(|_| l.to(2) == 0) });
+                self.chat.hears(Hears { claimed: l.to(2) == 0, can, after: self.chat.holds.filter(|_| l.to(2) == 0) });
             }
             Op::Waits(s) => {
                 let l = &mut Luck(s);

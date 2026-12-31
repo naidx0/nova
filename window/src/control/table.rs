@@ -30,6 +30,7 @@ use crate::nova::Nova;
 use crate::once::once;
 use crate::pages::End;
 use crate::press::{self, item, press, soon};
+use crate::signs;
 use crate::start::Icon;
 
 /// So many letters of one sender that need nothing are one line.
@@ -456,7 +457,7 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
             }
         }
         page.through.justs().for_each(|it| it.hash(&mut of));
-        page.through.clears(d).is_empty().hash(&mut of);
+        page.through.clears(d).hash(&mut of);
     }
     page.groups(d).is_empty().hash(&mut of);
     if page.later {
@@ -466,6 +467,20 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
         d.fills().for_each(|it| it.1.hash(&mut of));
     }
     of.finish()
+}
+
+fn shown_asks<'a>(slots: impl Iterator<Item = &'a Slot>) -> HashSet<Asked> {
+    slots
+        .filter_map(|slot| match slot {
+            Slot::Asks(at) => Some(*at),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn clear_asks(d: &mut Desk, page: &mut Page) {
+    let shown = shown_asks(lines(d, page).all.iter());
+    page.through.clear_in(d, &shown);
 }
 
 fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
@@ -486,8 +501,8 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     // It stands at the first head of what needs nothing, when there is something that it takes.
     let waits = page.only == Some(Only::Waits);
     let takes = |line: &Line<Slot>| !line.needs && !matches!(line.is, Slot::Asks(_));
-    let some =
-        page.asks_here() && !page.through.clears(d).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
+    let shown = shown_asks(parts.iter().flat_map(|part| part.lines.iter().map(|line| &line.is)));
+    let some = !page.through.clears_in(d, &shown).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
     let mut may = some
         && came.look.which == Which::Open
         && came.look.words.trim().is_empty()
@@ -1185,7 +1200,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     let word = if with_this { Some(beside::HERE) } else { word };
     let dot = it.state == State::New;
     // What it had last is still here. Whoever waits for something new sees where it would come from.
-    let away = has.talk.and_then(|it| nova.desk.is_of(it.id));
+    let away = has.talk.and_then(|it| nova.desk.absent_of(it.id));
     let given = has.of.and_then(|of| Some((of, nova.desk.notice(of)?.answers)));
     let (of, given) = given.map_or((None, vec![]), |(of, all)| (Some(of), all));
     // One answer can stand in the line, when it is the likely one. All others are read first.
@@ -1215,7 +1230,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
             }}
             on:click={press(move |n| if let Is::Same(key) = is { unfolds(n, key) } else { shows_beside(n, is) }).or_there(move |n| goes(n, is))}>
             <span class="mail-sign">{|doc: &mut Document, at| sign(doc, at, nova, is, has.talk)}</span>
-            <span class="mail-by-whom"><span class="mail-who fades">{&*it.who}</span>if let Some((short, whole)) = mailbox { <span class="mail-at fades" title={whole}>{short}</span> }if let Some(name) = &away { <span class="mail-on" title={format!("{name} is away")}>{name}</span> }if let Some((many, _)) = has.same { <span class="mail-many digits">{many.to_string()}<i:{Icon::ChevronDown12}/></span> }</span>
+            <span class="mail-by-whom"><span class="mail-who fades">{&*it.who}</span>if let Some((short, whole)) = mailbox { <span class="mail-at fades" title={whole}>{short}</span> }if let Some(it) = &away { <span class="mail-on">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }if let Some((many, _)) = has.same { <span class="mail-many digits">{many.to_string()}<i:{Icon::ChevronDown12}/></span> }</span>
             <span class="mail-what"><span class="mail-words fades"><span class="mail-title">{&*it.title}</span>if !about.is_empty() { <span class="mail-about">{about}</span> }</span>
                 if let Some(word) = word { <span class="mail-state">{word}</span> } else if dot { <span class="mail-state mail-dot" title={it.state.says()}></span> }</span>
             <span class="mail-since digits">{|doc: &mut Document, at| when().draw(doc, at)}</span>
@@ -1233,6 +1248,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
             <div class="mail-acts"><button class="act" data-does="back" on:click={press(move |n| inbox::pressed(n, &Press::Back(need)))}>"Bring it back"</button></div>
         }
     </div>);
+    let heard = if let Some(it) = &away { marks::listed(&[&heard, &it.says()]) } else { heard };
     when().names(doc, button, heard);
     node
 }
@@ -1323,7 +1339,7 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
         there.keys(THERE)
     });
     let box_under = under.clone();
-    let adds = item(Icon::MessageSquare, "Add to chat\u{2026}", move |n: &mut Nova| {
+    let adds = item(Icon::MessageSquare, format!("{}\u{2026}", gives::GIVE), move |n: &mut Nova| {
         let of = pulled(n, is);
         gives::chooses(n, of, box_under.clone());
     });

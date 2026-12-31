@@ -7,8 +7,8 @@ use crate::{
 };
 use nova_agents::Event;
 use nova_model::{
-    Body, Call, CallState, Ended, Item, ItemId, Kind, Mark, Ms, Pick, RunId, Said, Sent, Thing, ThingId, Tool, Who,
-    Why, Work,
+    Body, Call, CallState, Ended, Item, ItemId, Kind, Mark, Ms, Pick, Ran, RunId, Said, Sent, Thing, ThingId, Tool,
+    Who, Why, Work,
 };
 use nova_store::{Result, Write};
 use std::collections::HashMap;
@@ -163,6 +163,8 @@ impl Inside {
             }
             Event::Words { more, .. } => add(Body::Words { text: words::clip(&more, LONG), done: true })?,
             Event::Thought { more, .. } => add(Body::Thought { text: words::clip(&more, LONG), took })?,
+            // So it ran on no computer that Nova knows, and not where its program is.
+            Event::Cloud => return w.change_thing(thing, |it| (it.cloud, it.ran) = (true, vec![])),
             Event::Ready { model, .. } => {
                 let agent = if let Kind::Thread { pick } = row.kind { pick } else { None };
                 return agent.map_or(Ok(()), |it| answers(w, thing, Pick { model, ..it }));
@@ -234,7 +236,14 @@ fn begin(w: &mut Write, call: ItemId) -> Result<Option<Helper>> {
         None,
         if it.target.is_empty() { "Helper".into() } else { nova_model::short_job(&it.target) },
     )?;
+    let ran = of.ran.last().map(|it| Ran {
+        at: w.now,
+        pick: Pick { model: None, effort: None, ..it.pick.clone() },
+        model: None,
+        ..it.clone()
+    });
     w.put_thing(Thing {
+        ran: ran.into_iter().collect(),
         line: words::AT_WORK.into(),
         role: it.kind.clone(),
         mark: Mark::Working { work: Work::Think },

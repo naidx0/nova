@@ -88,9 +88,9 @@ fn what_an_agent_asks_elsewhere_comes_as_a_card_and_is_answered_there() {
     let one = asks(&mut s, "ask rm -r old");
     goes(&mut s);
     let types = s.window.ui.focused();
-    s.until("its card", |s| s.all(".call").len() == 1);
+    // That it asks comes before what it asks.
+    s.until("its card", |s| s.all(".call").len() == 1 && s.says(".call-about").contains("rm -r old"));
     assert_eq!(s.window.ui.focused(), types, "the keyboard stays where it was");
-    assert!(s.says(".call-about").contains("rm -r old"), "{}", s.says(".call"));
     assert_eq!(s.each(".call-acts .act"), ["Allow", "Do not allow", "Later"]);
     s.run(700.0);
     s.press(".call-acts [data-does=\"deny\"]");
@@ -552,7 +552,7 @@ fn a_new_tab_that_lists_it_needs_no_card_until_one_types_there() {
     let resting = rests(&mut s);
     asks(&mut s, "choose A, B");
     lets(&s);
-    s.until("the page lists it", |s| s.says(".lasts").contains("Needs you"));
+    s.until("the page lists its question", |s| s.says(".now-on").contains("Which one?"));
     s.run(700.0);
     assert!(titles(&s).is_empty());
     s.types("Some words that are for an agent");

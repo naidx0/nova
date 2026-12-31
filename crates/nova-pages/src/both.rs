@@ -109,6 +109,9 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// Whether it is loaded, and the engine did not say so.
+    #[cfg(windows)]
+    There,
     /// Whether it is still to be put away.
     Away,
 }
@@ -582,6 +585,7 @@ impl Pages {
                 pictures: Vec::new(),
                 seen: None,
                 sign_in: None,
+                read: Vec::new(),
             });
         }
         accepted
@@ -687,6 +691,7 @@ impl Inner {
             pictures: Vec::new(),
             seen: None,
             sign_in: None,
+            read: Vec::new(),
         };
         let Some(page) = self.page(id) else { return done(refuse(End::Gone, "This page is closed.")) };
         // Whatever the window thinks: no agent meets an extension, nor what one writes into a page.
@@ -961,6 +966,8 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
+            #[cfg(windows)]
+            Timer::There => page.asks_whether_there(),
             Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }

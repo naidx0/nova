@@ -111,6 +111,12 @@ pub struct Thing {
     pub role: String,
     #[serde(default, skip_serializing_if = "nothing")]
     pub steps: u32,
+    /// Such a helper works at the maker of its agent, and that program said so. On no computer that Nova knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    /// Whoever started it said that it only watches work somewhere else, and where. It never ran there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
@@ -185,6 +191,10 @@ pub struct Thing {
     /// `kind`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_it: Option<Pick>,
+    /// Where and as whom its turns really ran, the first one first. Its engine writes it when a turn begins, and only what is
+    /// another than before. An engine from before 0.0.11 does not say it, and then nobody knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ran: Vec<Ran>,
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
@@ -244,6 +254,58 @@ pub struct Thing {
     pub waiting: Waiting,
 }
 
+/// So many of them a row keeps.
+pub const RAN: usize = 6;
+
+/// The computer, the agent and the folder of its turns from this time on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    pub at: Ms,
+    /// The computer whose engine started the program.
+    pub host: Host,
+    /// What it was started with.
+    pub pick: Pick,
+    /// The model that answered, by its program's own name, once that has said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Lies>,
+    /// What its program may do, as it was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::Rights>,
+    /// Its sign-in, as `account_key` writes it. Nothing while its agent has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// What the folder of a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lies {
+    /// That of its project, where others work too.
+    Project,
+    /// Nova made it for this session alone.
+    Copy,
+    /// The person has it beside their project.
+    Worktree,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Lies {
+    /// In the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Project => "in the folder of the project",
+            Self::Copy => "in its own copy",
+            Self::Worktree => "in a worktree",
+            Self::Unknown => "in",
+        }
+    }
+}
+
 /// Which browser an agent uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -299,6 +361,35 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 impl Thing {
+    /// A turn begins like this. Of what was before the first one stays, whatever comes later.
+    pub fn runs(&mut self, it: Ran) {
+        let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());
+        let same = |last: &Ran| how(last) == how(&it);
+        if self.ran.last().is_some_and(same) {
+            return;
+        }
+        if self.ran.len() >= RAN {
+            self.ran.remove(1);
+        }
+        self.ran.push(it);
+    }
+
+    /// The program that is at it says which model answers.
+    pub fn runs_with(&mut self, model: &str, now: Ms) {
+        let Some(last) = self.ran.last_mut() else { return };
+        match &last.model {
+            None => last.model = Some(model.into()),
+            Some(said) if said != model => {
+                let next = Ran { at: now, model: Some(model.into()), ..last.clone() };
+                if self.ran.len() >= RAN {
+                    self.ran.remove(1);
+                }
+                self.ran.push(next);
+            }
+            Some(_) => {}
+        }
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {
@@ -322,6 +413,8 @@ impl Thing {
             without: false,
             role: String::new(),
             steps: 0,
+            cloud: false,
+            follows: None,
             behind: false,
             extra: false,
             wanted: false,
@@ -344,6 +437,7 @@ impl Thing {
             answers: None,
             account: None,
             at_it: None,
+            ran: vec![],
             spoke: None,
             background: None,
             commands: vec![],

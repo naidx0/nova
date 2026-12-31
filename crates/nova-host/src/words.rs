@@ -46,6 +46,15 @@ pub fn is_from(it: &Thing, said: &Said) -> bool {
 
 /// What was sent is on its way, and nothing at all has come back.
 pub const WAITS: &str = "Waiting for the model";
+/// The same after a while, and how long Nova waits before it ends that program.
+pub fn silent(waits: std::time::Duration) -> String {
+    let (count, what) = match waits.as_secs() {
+        secs if secs >= 60 => (secs / 60, "minute"),
+        secs => (secs, "second"),
+    };
+    format!("No answer yet. Nova waits {count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
 /// How a turn ends when Nova itself broke in it.
 pub const BROKE: &str = "Nova broke here. Send again.";
 /// The same where no message was at work.

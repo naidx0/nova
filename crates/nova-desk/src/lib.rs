@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod able;
+mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
@@ -70,6 +71,7 @@ pub mod settings;
 mod short;
 pub mod skills;
 pub mod sorts;
+pub mod sources;
 mod steers;
 mod story;
 pub use deeds::{Now, Uses};
@@ -85,7 +87,9 @@ mod usage;
 mod waits;
 pub mod went;
 pub mod words;
+pub mod works;
 
+pub use absent::Absent;
 pub use acts::LineNote;
 pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
@@ -111,7 +115,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
-pub use row::{Is, Line, Message, Question, Reads, Row, Shot, Told};
+pub use row::{Is, Line, Message, Pages, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
 pub use steers::BOX_KEYS;
@@ -393,6 +397,10 @@ pub(crate) struct Host {
     /// Something can have been made there that the other computers have to hear of.
     makes: bool,
     pub health: HashMap<Of, health::Checked>,
+    /// Of another computer of the person: whether GitHub is signed in there. Nothing without its program.
+    pub(crate) github: Option<bool>,
+    /// And the names of its plugins, with the services that came with each.
+    pub(crate) plugins: Vec<nova_model::servers::Plugin>,
     /// It said who can answer there, now or the last time.
     pub agents_known: bool,
     /// When the first of them that could answer was asked last and said nothing, and whether that took too long already.
@@ -412,6 +420,11 @@ impl Host {
     /// It lets this window into one thread only, so it has no main agent for it.
     pub fn room(&self) -> bool {
         self.nova.is_some_and(|nova| nova.0.is_nil())
+    }
+
+    /// The pairing is over at its end. It is awake and lets nobody in, so nothing there works by waiting for it.
+    pub(crate) fn refused(&self) -> bool {
+        self.reach != Reach::Here && self.trouble == nova_model::NO_ENTRY
     }
 
     /// Who has to come back before anything goes on there.
@@ -446,6 +459,8 @@ enum Asked {
     Find,
     Server,
     Plugins,
+    /// Those of another computer.
+    TheirPlugins,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -454,6 +469,7 @@ enum Asked {
     /// Whether somebody had typed the sign.
     Slashes(ThingId, (WorkspaceId, String), bool),
     Skills(WorkspaceId),
+    SkillWays(WorkspaceId),
     SkillLinks(WorkspaceId, String),
     Plans,
     Renew,
@@ -511,6 +527,8 @@ pub struct Desk {
     pub added: Option<Added>,
     pub plugins: Vec<nova_model::servers::Plugin>,
     plugin_query: u64,
+    /// This computer said which it has.
+    pub(crate) plugins_known: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -555,6 +573,10 @@ pub struct Desk {
     slashes: HashMap<(WorkspaceId, String), (Ms, Vec<Slash>)>,
     skills: HashMap<WorkspaceId, skills::List>,
     skill_links: HashMap<WorkspaceId, skills::Preview>,
+    /// Which of them can go, and which did.
+    skill_ways: HashMap<WorkspaceId, nova_model::SkillWays>,
+    /// Those that went from here.
+    skills_went: Vec<skills::Went>,
     asked: HashMap<u64, (usize, Asked)>,
     asks: u64,
     /// Where an agent starts already, for which tab, and when that was said last.
@@ -654,6 +676,10 @@ struct Last {
     seen: Ms,
     since: Option<Since>,
     agents: Vec<AgentInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plugins: Vec<nova_model::servers::Plugin>,
 }
 
 /// What was kept is of the computer that the window is at.
@@ -833,7 +859,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, .. } = last;
+        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -847,6 +873,8 @@ impl Desk {
             since,
             agents,
             agents_known,
+            github,
+            plugins,
             ..Host::default()
         });
         self.tells_apart();
@@ -1245,6 +1273,7 @@ impl Desk {
         self.stale = true;
         self.drafts_listed(h);
         self.gives_again(h);
+        self.ask_what_works(h);
         self.list_in();
         if self.focus {
             self.plans_again();
@@ -1407,6 +1436,10 @@ impl Desk {
                 // Its group stands in the row of tabs, also when another computer put it there.
                 if a.group != b.group && b.kind.is_site() {
                     self.show(Show::Tabs);
+                }
+                if (&a.ran, a.cloud, &a.follows) != (&b.ran, b.cloud, &b.follows) {
+                    // The list of the helpers says where each of them ran.
+                    [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
                 if a.on != b.on {
                     // Its computer came, went away or has another name, and whom it helps says so too.
@@ -1604,6 +1637,7 @@ impl Desk {
                 self.agents_in(h);
                 self.models_came();
                 self.show(Show::Models);
+                self.show(Show::Control);
                 self.show_boxes();
             }
             (Asked::Find, got) => self.looked(h, if let Ok(Got::Find(found)) = got { found } else { vec![] }),
@@ -1611,7 +1645,7 @@ impl Desk {
                 if id == self.plugin_query {
                     match got {
                         Ok(Got::Plugins(list)) => {
-                            self.plugins = list;
+                            (self.plugins, self.plugins_known) = (list, true);
                             let projects: Vec<_> = self.skills.keys().copied().collect();
                             for project in projects {
                                 self.refresh_skills(project);
@@ -1623,6 +1657,7 @@ impl Desk {
                     }
                 }
             }
+            (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
@@ -1671,6 +1706,7 @@ impl Desk {
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),
             (Asked::Shelve(..) | Asked::MadeSince(_), _) => {}
             (Asked::Skills(project), got) => self.skills_came(project, got),
+            (Asked::SkillWays(project), got) => self.skill_ways_came(project, got),
             (Asked::SkillLinks(project, link), got) => self.links_came(project, link, got),
             (Asked::SignIn(server), Ok(Got::Visit(visit))) => {
                 self.visits.push_back((server, visit));
@@ -2929,7 +2965,16 @@ impl Desk {
     fn hears_now(&mut self) {
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            let works = self.thing(thing).is_some_and(|it| it.busy() && !it.waits && !it.inside);
+            let session = self.thing(thing);
+            let works = session.is_some_and(|it| it.busy() && !it.waits && !it.inside);
+            // After a plan limit the host may still name the previous agent during
+            // startup or shortening. Neither operation has claimed a message.
+            let claimed = works
+                && session.is_some_and(|it| {
+                    it.at_it.is_some()
+                        && it.limit.is_none()
+                        && !matches!(it.line.as_str(), words::STARTING | words::SHORTENS)
+                });
             let can = if works { self.can_at_work(thing) } else { None };
             let aside = |t: &&Thing| t.inside && t.from == Some(thing) && t.stands(Ms::MIN) == Fares::Aside;
             let aside = self.rows.kin(thing).filter(aside).map(|t| t.id).collect();
@@ -2937,7 +2982,7 @@ impl Desk {
             chat.sets_aside(&aside);
             chat.holds_up(works, self.now);
             let after = chat.held.filter(|(_, since)| since + MOVES <= self.now).map(|it| it.0);
-            chat.hears(chat::Hears { can, after });
+            chat.hears(chat::Hears { claimed, can, after });
             let waiting = self.thing(self.chats[at].thing).map(|it| it.waiting.clone()).unwrap_or_default();
             if self.chats[at].waits(&waiting) {
                 self.show(Show::Box(self.chats[at].thing));
@@ -3011,9 +3056,7 @@ impl Desk {
         let trouble = chat.and_then(|c| c.trouble.clone());
         let why = match self.thing(thing).map(|t| &t.kind) {
             Some(Kind::Unknown(_)) => Some(words::NEWER_THING.to_owned()),
-            _ => h
-                .filter(|_| away && !loaded)
-                .map(|h| format!("{}. The conversation shows when it is back.", self.who_is_away(h))),
+            _ => h.filter(|_| away && !loaded).map(|h| format!("{}. {}.", self.who_is_away(h), words::SHOWS_LATER)),
         };
         let stopping = self.stopping(thing);
         let now = self.entry(thing).and_then(|e| match e.sign {
@@ -3056,7 +3099,7 @@ impl Desk {
     pub fn helping(&self, thing: ThingId) -> Vec<Helper> {
         let Some(chat) = self.chat(thing) else { return vec![] };
         // Of a computer that is away the last thing known stays in sight.
-        let away = self.gone_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
+        let away = self.absent_from(thing).filter(|_| self.thing(thing).is_some_and(Thing::busy));
         let works = away.is_some() || self.around(thing).now.is_some();
         // When its turn is over and they go on it waits for them, and those that were sent with them stand there too.
         let goes_on = works || self.helpers(thing) > 0;
@@ -3150,19 +3193,6 @@ impl Desk {
         all
     }
 
-    /// How one says that its computer is away, and since when. Of this one only the engine can be.
-    pub fn gone_from(&self, thing: ThingId) -> Option<(String, Ms)> {
-        let h = self.host_of(thing.0)?;
-        let far = self.thing(thing).and_then(|it| it.on.as_ref()?.away.zip(self.works_on(it)));
-        if let Some((seen, on)) = far.filter(|_| !self.away(h)) {
-            return Some((format!("{} is away", on.name), seen));
-        }
-        let it = self.hosts.get(h).filter(|_| self.away(h))?;
-        let says =
-            if it.road.as_deref() == Some(HERE) { words::ENGINE_AWAY.into() } else { format!("{} is away", it.name) };
-        Some((says, it.seen))
-    }
-
     /// Who of the helpers within its program waits for an answer. Their questions stand in its session.
     pub(crate) fn helpers_asking(&self, thing: ThingId) -> Vec<ThingId> {
         let asks = self.thing(thing).is_some_and(|t| t.mark == Mark::Asks);
@@ -3190,7 +3220,7 @@ impl Desk {
             ..Helper::default()
         };
         self.filled(&mut it);
-        it.away = self.gone_from(id).filter(|_| it.took.is_none());
+        it.away = self.absent_from(id).filter(|_| it.took.is_none());
         Some(it)
     }
 
@@ -3272,8 +3302,40 @@ impl Desk {
         Some((it.name.clone(), self.who(it)))
     }
 
-    pub fn answer_copy(&self, thing: ThingId, text: &str, live: bool) -> String {
-        words::answer_copy(text, live, |id| self.helper_name(thing, id))
+    /// What was read for the turn that this is in, once it is over.
+    pub fn read_for(&self, thing: ThingId, item: ItemId) -> Option<&nova_model::sources::Read> {
+        self.chat(thing)?.read_in(item)?
+    }
+
+    /// Whether the list of what was read for that turn is open. Then the numbers stand in its words, too.
+    pub fn shows_sources(&self, thing: ThingId, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|it| it.shows_sources(item))
+    }
+
+    /// The names of sources in what the agent wrote, as small numbers that one can press: see `sources::named`.
+    pub fn with_sources<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
+        // Most answers name none, and then nobody looks for the end of the turn.
+        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_press)
+    }
+
+    /// The same as links to the pages themselves.
+    pub fn with_links<'a>(&self, thing: ThingId, item: ItemId, text: &'a str) -> std::borrow::Cow<'a, str> {
+        sources::numbers(text, || self.chat(thing)?.read_in(item), sources::to_read)
+    }
+
+    /// The page behind the number of a source.
+    pub fn source(&self, thing: ThingId, n: u32) -> Option<&nova_model::sources::Page> {
+        self.chat(thing)?.source(n)
+    }
+
+    /// The words as a person sees them, without the numbers of sources, for whoever takes some of them elsewhere.
+    pub fn words_copy(&self, thing: ThingId, item: ItemId, text: &str, live: bool) -> String {
+        self.answer_copy(thing, item, &sources::numbers(text, || None, |_, _| String::new()), live)
+    }
+
+    pub fn answer_copy(&self, thing: ThingId, item: ItemId, text: &str, live: bool) -> String {
+        let read = self.chat(thing).and_then(|it| it.read_in(item)).flatten();
+        words::answer_copy(text, live, read, |id| self.helper_name(thing, id))
     }
 
     /// Where it works, when whoever sent it is on another computer.
@@ -3353,7 +3415,7 @@ impl Desk {
     }
 
     /// Under the last words of a turn: when it ended, how long it took, what it wrote and read, and who gave it.
-    pub fn told(&self, thing: ThingId, row: usize) -> Option<Told> {
+    pub fn told(&self, thing: ThingId, row: usize) -> Option<Told<'_>> {
         let chat = self.chat(thing)?;
         let (end, it) = chat.ended_with(row)?;
         let spent = it.spent.unwrap_or_default();
@@ -3368,6 +3430,7 @@ impl Desk {
             model,
             newest: chat.last_end() == Some(end.id),
             folded: chat.folded(end.n),
+            pages: chat::read_for(it).map(|read| Pages { read, id: RowId { item: end.id, part: Part::Read } }),
         })
     }
 
@@ -3381,7 +3444,11 @@ impl Desk {
 
     /// The whole answer that ends with this item, as its agent wrote it.
     pub fn whole_answer(&self, thing: ThingId, ends: ItemId) -> Option<String> {
-        self.chat(thing)?.whole_answer(ends, |text| self.answer_copy(thing, text, false))
+        let chat = self.chat(thing)?;
+        let all = chat.whole_answer(ends, |text| self.answer_copy(thing, ends, text, false))?;
+        // Its numbers say nothing where it is taken to.
+        let named = chat.whole_answer(ends, str::to_owned).unwrap_or_default();
+        Some(all + &sources::listed(&named, chat.read_in(ends).flatten()))
     }
 
     /// The commands that run in the turn, each of which can be ended by itself. Those of a helper end with who asked for it.
@@ -3451,6 +3518,9 @@ impl Desk {
         if !self.questions(thing).is_empty() {
             return None;
         }
+        if let Some((until, ahead)) = self.waits_for_plan(thing) {
+            return Some((self.thing(thing)?.touched, words::plan_opens(until, self.now, ahead)));
+        }
         // Nothing in the talk stands for that until it is over.
         if line == words::SHORTENS {
             return Some((self.thing(thing)?.touched, line));
@@ -3462,7 +3532,9 @@ impl Desk {
             .or_else(|| chat.now())
             // Its row can be here before its first message is.
             .or_else(|| Some((chat.sent()?, words::WAITS.into())))
-            .or_else(|| goal().map(|it| (it.touched, it.line.clone())))
+            .or_else(|| {
+                goal().map(|it| (it.goal.as_ref().and_then(|goal| goal.since).unwrap_or(it.touched), it.line.clone()))
+            })
             .or_else(|| Some((chat.handed_on()?, self.thing(thing)?.line.clone())))?;
         // What the list says last can be of a call that has ended.
         Some(match line {
@@ -3470,6 +3542,8 @@ impl Desk {
             line if [words::THINKING, words::LOOKS].contains(&&*line) && words::says_nothing(&words) => (since, line),
             // The last step has ended, and what that was for says nothing of it.
             line if words::tries(&line) && !chat.has_in_hand() => (since, line),
+            // It has the message, and nothing at all came back.
+            line if words::is_silent(&line) && words == words::WAITS => (since, line),
             // Its program has not begun, so no model is at it.
             line if self.thing(thing).is_some_and(|it| it.waits) => (since, line),
             _ if !self.stopping(thing) => (since, words),
@@ -3771,6 +3845,8 @@ impl Desk {
             // Half a list is not worth going on from.
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),
+            github: host.github,
+            plugins: host.plugins.clone(),
         };
         let mut bytes = serde_json::to_vec(&last).unwrap_or_default();
         // What the host said, not what was asked of it: also a row that does not show because it is to be deleted.

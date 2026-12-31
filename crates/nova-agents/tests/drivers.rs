@@ -299,6 +299,7 @@ fn short(event: Event) -> String {
         Event::Told { helper, name, text, no } => format!("told {} {name}: {text} {no:?}", helper.unwrap_or_default()),
         Event::Question { text, options } => format!("question {text} {}", options.join(", ")).trim_end().into(),
         Event::Heard(words) => format!("heard {words}"),
+        Event::Cloud => "cloud".into(),
         Event::Steered { key, taken } => format!("steered {key} {taken}"),
         Event::LeftOut(key) => format!("left out {key}"),
         Event::NotBack(key) => format!("not back {key}"),
@@ -3943,6 +3944,21 @@ async fn what_the_real_omp_sent_is_a_turn() {
     assert_eq!((&*lines[4], &*lines[5]), (&*format!("spent {spent:?}"), "ended Done"));
 }
 
+/// Claude Code calls a task `remote_agent` when it works at its maker and not here.
+#[tokio::test]
+async fn a_helper_of_claude_in_the_cloud_is_told_as_one() {
+    for (words, cloud) in [("clouds", true), ("sends on", false)] {
+        let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
+        talk.say(words).await;
+        let mut all: Vec<String> = vec![];
+        while all.last().is_none_or(|it| !it.contains("asked Look at the pear.")) {
+            let next = tokio::time::timeout(Duration::from_secs(5), talk.next()).await;
+            all.push(short(next.unwrap_or_else(|_| panic!("never asked: {all:?}")).unwrap()));
+        }
+        assert_eq!(all.contains(&"job> cloud".into()), cloud, "{words}: {all:?}");
+    }
+}
+
 /// What a real Claude Code told of a command behind its turn, of a helper in front and of one behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_claudes_helpers_do_is_heard_and_what_runs_behind_ends_when_it_ends() {
@@ -5160,5 +5176,54 @@ async fn default_is_told_to_nobody_who_does_not_know_it() {
         let lines = talk.turn().await;
         let told = lines.iter().find(|line| line.contains(" model=")).unwrap_or_else(|| panic!("{name}: {lines:?}"));
         assert!(!told.contains("model=default"), "{name}: {told}");
+    }
+}
+
+/// What Claude Code gets to know about time in this folder: the most that a command may ask for, what one behind the turn has
+/// that asked for nothing, and when one in front goes behind.
+async fn limits_of(claude: &dyn Agent, folder: &Path) -> String {
+    fs::write(folder.join("limits"), "").unwrap();
+    opens(claude, folder).await;
+    fs::read_to_string(folder.join("limits")).unwrap()
+}
+
+/// Its own clock ended work that was fine, after 30 minutes or 2 hours. In front of the turn it stays as short as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
+    let folder = Folder::new();
+    let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
+    assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
+}
+
+/// Wherever they set it: around Nova, in the settings of Claude Code, and in both files of the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_that_the_person_set_for_claude_code_stays() {
+    let (max, usual, behind) = ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
+    for (name, value, left) in [
+        // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
+        (max, "1200000", ["none none none", "1200000 none none"]),
+        (behind, "3600000", ["86400000 none 600000", "86400000 3600000 600000"]),
+        // For a command in front. Up to half an hour it says nothing of those behind.
+        (usual, "300000", ["86400000 86400000 600000"; 2]),
+        (usual, "1200000", ["86400000 86400000 none"; 2]),
+        (usual, "5400000", ["86400000 none none"; 2]),
+        // Nothing is no limit.
+        (max, "", ["86400000 86400000 600000"; 2]),
+    ] {
+        let folder = Folder::new();
+        let (home, project) = (folder.0.join("home"), folder.0.join("project"));
+        fs::create_dir_all(project.join(".claude")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).at(&home).unwrap();
+        let settings = serde_json::json!({"env": {name: value}}).to_string();
+        for at in ["home/settings.json", "project/.claude/settings.json", "project/.claude/settings.local.json"] {
+            fs::write(folder.0.join(at), &settings).unwrap();
+            assert_eq!(limits_of(&*claude, &project).await, left[0], "{name} {value} in {at}");
+            fs::remove_file(folder.0.join(at)).unwrap();
+        }
+        // Only this test looks at them, and nextest gives each test a process of its own.
+        unsafe { std::env::set_var(name, value) };
+        assert_eq!(limits_of(&*claude, &project).await, left[1], "{name} {value} around Nova");
+        unsafe { std::env::remove_var(name) };
     }
 }

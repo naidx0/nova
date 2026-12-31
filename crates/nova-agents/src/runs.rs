@@ -241,7 +241,8 @@ pub struct Look {
     #[cfg(target_os = "macos")]
     asked: Instant,
     procs: Vec<Proc>,
-    doors: Doors,
+    /// Asked for once somebody runs whose ports count. Windows has one list of all.
+    doors: OnceLock<Doors>,
 }
 
 impl Look {
@@ -250,16 +251,48 @@ impl Look {
             #[cfg(target_os = "macos")]
             asked: Instant::now(),
             procs: system::procs(),
-            doors: Doors::now(),
+            doors: OnceLock::new(),
         }
+    }
+
+    fn doors(&self) -> &Doors {
+        self.doors.get_or_init(Doors::now)
     }
 }
 
 impl Look {
+    /// All but this program, who started it, what it started itself, and those that are `known`.
+    pub fn others(&self, known: &HashSet<u32>) -> Vec<Proc> {
+        let me = std::process::id();
+        let own: HashSet<u32> = below(&self.procs, |id| id == me).iter().map(|it| it.id).collect();
+        let by = |id: u32| self.procs.iter().find(|it| it.id == id).map(|it| it.parent);
+        let over: HashSet<u32> = std::iter::successors(Some(me), |id| by(*id)).take(64).collect();
+        let other = |it: &&Proc| !over.contains(&it.id) && !own.contains(&it.id) && !known.contains(&it.id);
+        self.procs.iter().filter(other).copied().collect()
+    }
+
+    /// Where this one listens, the lowest first.
+    pub fn ports(&self, id: u32) -> Vec<u16> {
+        let mut all = self.doors().of(id);
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// Whether the system answered. It names this program, too.
     pub fn is_whole(&self) -> bool {
         self.procs.iter().any(|it| it.id == std::process::id())
     }
+}
+
+/// The file of this program.
+pub fn file(id: u32) -> Option<String> {
+    system::file(id)
+}
+
+/// What it was started with. Keys may stand there: whoever reads it says nothing of it.
+pub fn line(id: u32) -> Vec<String> {
+    system::line(id)
 }
 
 /// All that runs for sessions now.
@@ -375,7 +408,7 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         }
         one.all.push(**it);
     }
-    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(&look.doors)).collect();
+    let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(look.doors())).collect();
     for one in &mut all {
         one.near = programs.contains(&one.root.parent);
         one.all.sort_by_key(|it| (it.born, it.id));
@@ -395,7 +428,7 @@ pub fn within(look: &Look, session: Uuid, (program, born): (u32, i64), itself: b
         all.push(*top)
     }
     let root = if itself { *top } else { *all.iter().min_by_key(|it| (it.id != it.group, it.born, it.id))? };
-    Some(Ran { session, all, ..Ran::of(root) }.seen(&look.doors))
+    Some(Ran { session, all, ..Ran::of(root) }.seen(look.doors()))
 }
 
 /// The commands that an agent's program runs now, each with all that it started. `known`: its own helpers, whose children
@@ -956,7 +989,13 @@ mod system {
         tree.members().ok().filter(|_| !procs.is_empty())
     }
 
+    /// So many programs were opened, for a test.
+    #[cfg(test)]
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
     fn open(id: u32, rights: u32) -> Option<OwnedHandle> {
+        #[cfg(test)]
+        OPENED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // SAFETY: the handle is checked, and closed when it goes.
         unsafe {
             let it = OpenProcess(rights, 0, id);
@@ -970,8 +1009,12 @@ mod system {
         // SAFETY: the handle is open, and each pointer is to a local.
         let got = unsafe { GetProcessTimes(it.as_raw_handle(), made, gone, kernel, user) };
         let at = (i64::from(made.dwHighDateTime) << 32) | i64::from(made.dwLowDateTime);
-        // Tenths of a microsecond since 1601.
-        (got != 0 && gone.dwLowDateTime == 0 && gone.dwHighDateTime == 0).then(|| at / 10_000 - 11_644_473_600_000)
+        (got != 0 && gone.dwLowDateTime == 0 && gone.dwHighDateTime == 0).then(|| moment(at))
+    }
+
+    /// Of tenths of a microsecond since 1601.
+    fn moment(at: i64) -> i64 {
+        at / 10_000 - 11_644_473_600_000
     }
 
     pub fn birth(id: u32) -> Option<i64> {
@@ -979,11 +1022,9 @@ mod system {
     }
 
     pub fn procs() -> Vec<Proc> {
-        let all = nova_first::programs().unwrap_or_default().into_iter().filter(|it| it.0 > 4);
-        let one = |(id, parent, _)| {
-            Some(Proc { id, parent, group: id, born: born(&open(id, PROCESS_QUERY_LIMITED_INFORMATION)?)? })
-        };
-        let mut all: Vec<Proc> = all.filter_map(one).collect();
+        let all = nova_first::seen().into_iter().filter(|it| it.id > 4);
+        let mut all: Vec<Proc> =
+            all.map(|it| Proc { id: it.id, parent: it.parent, group: it.id, born: moment(it.born) }).collect();
         // A number is given again: nobody was started by one that is younger.
         let births: HashMap<u32, i64> = all.iter().map(|it| (it.id, it.born)).collect();
         all.iter_mut()
@@ -1043,6 +1084,31 @@ mod system {
             // SAFETY: the handle is open, and it is the same program that was found.
             unsafe { TerminateProcess(open.as_raw_handle(), 1) };
         }
+    }
+
+    /// While an agent works it looks every two seconds, and each time it opened every program of the computer to ask when it
+    /// began. What is ended goes by that moment, so it has to be the same one.
+    #[cfg(test)]
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_look_at_all_programs_opens_none_of_them_and_knows_when_each_began() {
+        use std::{os::windows::process::CommandExt as _, sync::atomic::Ordering::SeqCst};
+        let mut child = std::process::Command::new("cmd");
+        child.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        child.args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null());
+        let mut child = child.spawn().unwrap();
+        let was = OPENED.load(SeqCst);
+        let all = procs();
+        let opened = OPENED.load(SeqCst) - was;
+        let its = all.iter().find(|it| it.id == child.id()).copied();
+        // Of those that this test may open.
+        let says: Vec<_> = all.iter().filter_map(|it| Some((it.id, it.born, birth(it.id)?))).collect();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(its.unwrap().parent, std::process::id());
+        assert!(says.len() > 5 && says.iter().all(|it| it.1 == it.2), "{says:?}");
+        assert!(procs().iter().all(|it| it.id != child.id()), "its number is still there, and the program is not");
+        assert_eq!(opened, 0, "of {} programs", all.len());
     }
 }
 

@@ -414,6 +414,62 @@ mod tests {
         }
     }
 
+    /// Where it ran goes as what changed too: with a model that is known later, and with one gone from the middle. An older
+    /// Nova sends none of it, and one that has no word for it keeps the line and the rest of the row.
+    #[test]
+    fn where_it_ran_comes_whole_and_an_older_nova_loses_nothing_else() {
+        let host = nova_model::Host {
+            id: nova_model::HostId::new(),
+            name: "DESKTOP".into(),
+            system: "windows".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let mut thing = at_work(1);
+        let (mut told, mut here) = (Told::default(), Told::default());
+        let (mut old_told, mut from_old) = (Told::default(), Told::default());
+        let mut pieces = 0;
+        for n in 0..30 {
+            thing.rev += 1;
+            if n % 3 == 0 {
+                let pick = nova_model::Pick { agent: "claude".into(), model: Some(format!("m{n}")), effort: None };
+                let folder = format!(r"C:\work\{n}");
+                thing.runs(nova_model::Ran {
+                    at: n,
+                    host: host.clone(),
+                    pick,
+                    model: None,
+                    folder,
+                    lies: None,
+                    rights: None,
+                    account: None,
+                });
+            } else {
+                thing.runs_with(&format!("m{n}"), n);
+            }
+            // As the words that go over the line.
+            let over = |from: &mut Told, to: &mut Told, thing: &Thing| {
+                let words = serde_json::to_string(&from.piece(&Row::Thing(thing.clone())).unwrap()).unwrap();
+                assert_eq!(to.row(serde_json::from_str(&words).unwrap()).unwrap(), Row::Thing(thing.clone()), "{n}");
+                words
+            };
+            pieces += usize::from(over(&mut told, &mut here, &thing).starts_with(r#"{"of":"#));
+            over(&mut old_told, &mut from_old, &Thing { ran: vec![], ..thing.clone() });
+        }
+        assert_eq!((pieces, thing.ran.len()), (29, nova_model::RAN));
+
+        // Something that this version has no word for, first in a whole row and then as what changed in it.
+        let all = shape(&thing).unwrap();
+        let mut here = Told::default();
+        let mut later = all.clone();
+        later["tomorrow"] = serde_json::json!([{"a": 1}, {"a": 2}]);
+        assert_eq!(here.row(Piece::All(later)).unwrap(), Row::Thing(thing.clone()));
+        let change = serde_json::json!({"tomorrow": {"gone": 1, "stay": 1, "then": [{"a": 3}]}, "line": "Goes on"});
+        let next = here.row(Piece::Of(thing.id, thing.rev, change)).unwrap();
+        assert_eq!(next, Row::Thing(Thing { line: "Goes on".into(), ..thing }));
+    }
+
     #[test]
     fn a_piece_that_does_not_fit_begins_the_line_again() {
         let mut thing = at_work(1);

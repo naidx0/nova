@@ -320,7 +320,14 @@ impl Agent for Claude {
                 plan_asked: self.plan_asked.clone(),
                 ..Speaks::default()
             };
-            talk::start(speak, self.found(), args, start)
+            let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
+            let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
+            let set = |name: &str| {
+                let around = env::var(name).ok();
+                around.or_else(|| theirs.iter().find_map(|it| Some(it[name].as_str()?.to_owned())))
+            };
+            let program = self.found().map(|it| it.knowing(limits(set)));
+            talk::start(speak, program, args, start)
         })
     }
 }
@@ -378,6 +385,51 @@ fn model(model: &Value) -> ModelInfo {
         is: model["resolvedModel"].as_str().map(Into::into),
     }
 }
+
+/// How long a command may run, for this program. https://code.claude.com/docs/en/tools-reference
+///
+/// Where a program drives it, one behind the turn ends after 30 minutes, and after 2 hours at most. A day is for one that hangs.
+const DAY: &str = "86400000";
+/// The most that a command may ask for. That is for those in front of the turn as well.
+const MOST: &str = "BASH_MAX_TIMEOUT_MS";
+/// What one behind the turn has that asked for nothing. Older versions than 2.1.336 do not know it.
+const BEHIND_IT: &str = "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS";
+/// After so long one in front goes on behind the turn, however much it asked for: the most that it had there before.
+const MAKES_WAY: &str = "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS";
+const IN_FRONT: u64 = 600_000;
+/// What one in front has that asked for nothing. Above half an hour it is for those behind as well. Nova never sets it.
+const USUAL: &str = "BASH_DEFAULT_TIMEOUT_MS";
+const HALF_AN_HOUR: u64 = 1_800_000;
+
+/// What Nova says about it. What the person set stays, and nothing is said that would go against it.
+fn limits(set: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
+    let set = |name: &str| set(name).filter(|it| !it.trim().is_empty());
+    if set(MOST).is_some() {
+        return vec![];
+    }
+    // What is no number says nothing to the program either.
+    let usual = set(USUAL).and_then(|it| it.trim().parse::<u64>().ok()).unwrap_or_default();
+    let all = [
+        (MOST, DAY.to_owned(), true),
+        (BEHIND_IT, DAY.to_owned(), usual <= HALF_AN_HOUR),
+        (MAKES_WAY, IN_FRONT.to_string(), usual <= IN_FRONT),
+    ];
+    let free = |(name, value, fits)| (fits && set(name).is_none()).then_some((name, value));
+    all.into_iter().filter_map(free).collect()
+}
+
+/// The environment that its settings give it, the person's own and both of the project. Only the names above are asked for.
+fn settings(home: Option<PathBuf>, folder: &Path) -> Vec<Value> {
+    let project = ["settings.json", "settings.local.json"].map(|it| folder.join(".claude").join(it));
+    let all = home.map(|it| it.join("settings.json")).into_iter().chain(project);
+    let read = |it: PathBuf| serde_json::from_slice::<Value>(&std::fs::read(it).ok()?).ok();
+    all.filter_map(read).map(|mut it| it["env"].take()).collect()
+}
+
+/// How it says that the clock ended a command, behind the name of that.
+const ITS_CLOCK: &str = "was stopped after reaching its background time limit";
+/// The same for one in front, where the person has turned off that it can go on behind.
+const ITS_CLOCK_IN_FRONT: &str = "Command timed out after ";
 
 /// The ids of our own requests whose answer matters.
 const OPEN: &str = "open";
@@ -738,6 +790,10 @@ impl Speak for Speaks {
                     let name = self.calls.get(part).map(|(_, input, _)| text(&input["name"])).unwrap_or_default();
                     let names = [text(&line["task_id"]), name].into_iter().filter(|it| !it.is_empty());
                     self.helpers.extend(names.map(|it| (it.into(), part.into())));
+                }
+                // The program calls it a cloud task: it works at the maker.
+                if line["task_type"] == "remote_agent" {
+                    desk.helper(part, Event::Cloud);
                 }
                 if let Some(asked) = line["prompt"].as_str() {
                     desk.helper(part, Event::Began(Some(asked.into())));
@@ -1154,13 +1210,15 @@ impl Speaks {
         // For one in front its call says it, with all that came of it.
         let Some(call) = desk.going(part).filter(|call| call.behind) else { return };
         self.calls.retain(|_, (_, _, of)| of != part);
+        let (summary, took) = (text(&line["summary"]), line["duration_ms"].as_i64());
+        // The name before it is in quotes, and can have some itself.
+        let clock = summary.rsplit_once("\" ").is_some_and(|(_, how)| how.starts_with(ITS_CLOCK));
         let state = match text(&line["status"]) {
             "completed" => CallState::Done,
-            "failed" => CallState::Failed,
+            "failed" if !clock => CallState::Failed,
             _ => CallState::CutOff,
         };
-        let summary = text(&line["summary"]);
-        let (result, out) = if call.tool == Tool::Run {
+        let (mut result, out) = if call.tool == Tool::Run {
             let exit = summary.rsplit_once("exit code ").and_then(|(_, exit)| exit.parse().ok());
             let file = words::end_of(text(&line["output_file"]));
             // The last line there is its own.
@@ -1169,7 +1227,10 @@ impl Speaks {
         } else {
             (String::new(), words::said(report(summary)))
         };
-        desk.call(part, Call { state, result, out, took: line["duration_ms"].as_i64(), ..call });
+        if clock && state == CallState::CutOff {
+            result = nova_model::by_the_clock(took.or_else(|| desk.since(part)), LABEL);
+        }
+        desk.call(part, Call { state, result, out, took, ..call });
     }
 
     fn came_of(&mut self, block: &Value, result: &Value, desk: &mut Desk) {
@@ -1345,7 +1406,15 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
         Tool::Agent if result["content"].is_array() => words::found(report(&words::whole(&result["content"]))),
         _ => words::found(&said),
     };
-    let state = if failed { CallState::Failed } else { CallState::Done };
+    // It ends such a one with a signal, and says so before all that the command said.
+    let ended = said.strip_prefix("Exit code 143\n").unwrap_or(&said);
+    let clock = failed && tool == Tool::Run && ended.starts_with(ITS_CLOCK_IN_FRONT);
+    let result_words = if clock { nova_model::by_the_clock(None, LABEL) } else { result_words };
+    let state = match (clock, failed) {
+        (true, _) => CallState::CutOff,
+        (_, true) => CallState::Failed,
+        _ => CallState::Done,
+    };
     let changes = (tool == Tool::Write && !failed && !result.is_null()).then(|| changes(result));
     let saw = if !failed { words::saw(list(&block["content"]).iter()) } else { String::new() };
     Call { out, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
@@ -1512,6 +1581,77 @@ mod tests {
             .last();
         let last = last.expect("its call");
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
+    }
+
+    fn last(desk: &Desk) -> Call {
+        let call = |it: &Event| if let Event::Call { call, .. } = it { Some(call.clone()) } else { None };
+        desk.told().iter().filter_map(call).next_back().expect("its call")
+    }
+
+    /// The words are those of https://code.claude.com/docs/en/tools-reference, and what stands behind them comes from a sandbox.
+    #[test]
+    fn a_command_that_the_clock_ended_did_not_fail() {
+        let clock = "was stopped after reaching its background time limit";
+        for (name, status, summary, took, is) in [
+            ("Build", "failed", clock, 7_200_400, Some("Stopped after 2 hours by Claude Code's time limit")),
+            ("Build", "stopped", clock, 1_800_000, Some("Stopped after 30 minutes by Claude Code's time limit")),
+            ("Build", "killed", clock, 5_400_000, Some("Stopped after 1 hour 30 minutes by Claude Code's time limit")),
+            (
+                "Say \"hi\"",
+                "failed",
+                "was stopped after reaching its background time limit; the sandbox blocked 2 sites",
+                86_400_000,
+                Some("Stopped after 24 hours by Claude Code's time limit"),
+            ),
+            ("Build", "failed", "failed with exit code 3", 7_200_000, None),
+            // It only speaks of one.
+            (clock, "failed", "failed with exit code 3", 7_200_000, None),
+            ("Build", "completed", "completed (exit code 0)", 7_200_000, None),
+        ] {
+            let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+            let call = json!({"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "make all"}});
+            speaks.hear(json!({"type": "assistant", "uuid": "a", "message": {"content": [call]}}), &mut desk);
+            let begun = json!([{"type": "tool_result", "tool_use_id": "c1", "content": "It runs."}]);
+            speaks.hear(
+                json!({"type": "user", "uuid": "b", "message": {"content": begun}, "tool_use_result": {"backgroundTaskId": "b1"}}),
+                &mut desk,
+            );
+            speaks.hear(
+                json!({"type": "system", "subtype": "task_notification", "tool_use_id": "c1", "status": status,
+                    "duration_ms": took, "summary": format!("Background command \"{name}\" {summary}")}),
+                &mut desk,
+            );
+            let last = last(&desk);
+            match is {
+                Some(words) => assert_eq!((last.state, &*last.result), (CallState::CutOff, words), "{summary}"),
+                None => {
+                    let state = if status == "completed" { CallState::Done } else { CallState::Failed };
+                    assert_eq!(last.state, state, "{name} {summary}");
+                    assert!(!last.result.contains("time limit"), "{}", last.result);
+                }
+            }
+        }
+    }
+
+    /// In front, where the person has turned off that a command may go on behind.
+    #[test]
+    fn a_command_in_front_that_the_clock_ended_did_not_fail_either() {
+        for (said, by_the_clock) in [
+            ("Exit code 143\nCommand timed out after 2m 0s\nhalf of it", true),
+            ("Command timed out after 2m 0s", true),
+            ("Exit code 1\nCommand timed out after 2m 0s", false),
+            ("Exit code 143\nhalf of it\nCommand timed out after 2m 0s", false),
+        ] {
+            let (mut speaks, mut desk) = (Speaks::default(), Desk::new(words::Folder::new(Path::new("/work"))));
+            let call = json!({"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "make all"}});
+            speaks.hear(json!({"type": "assistant", "uuid": "a", "message": {"content": [call]}}), &mut desk);
+            let over = json!([{"type": "tool_result", "tool_use_id": "c1", "content": said, "is_error": true}]);
+            speaks.hear(json!({"type": "user", "uuid": "b", "message": {"content": over}}), &mut desk);
+            let last = last(&desk);
+            let state = if by_the_clock { CallState::CutOff } else { CallState::Failed };
+            assert_eq!(last.state, state, "{said}");
+            assert_eq!(last.result == "Stopped by Claude Code's time limit", by_the_clock, "{}", last.result);
+        }
     }
 
     thread_local! {

@@ -111,6 +111,13 @@ pub enum Is<'a> {
         reads: Vec<Shot<'a>>,
         open: bool,
     },
+    /// What was read on the web for an answer that names a source, under its last line. Shut it has no room. `rest`: whether
+    /// it also shows what could not be read.
+    Read {
+        read: &'a nova_model::sources::Read,
+        open: bool,
+        rest: bool,
+    },
     /// What came out of a turn to be looked at, each by its address.
     Made(&'a Ended),
     /// The pictures that its agent looked at last, oldest first, while its steps are put away.
@@ -318,7 +325,7 @@ impl Question<'_> {
 
 /// What is told of an answer when somebody points at it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Told {
+pub struct Told<'a> {
     pub at: Ms,
     pub took: Ms,
     /// How many tokens it wrote, and how many it read for the first time.
@@ -329,6 +336,15 @@ pub struct Told {
     pub newest: bool,
     /// Its steps are put away, and the line over them says how long it worked.
     pub folded: bool,
+    /// What was read for it, when it names a source.
+    pub pages: Option<Pages<'a>>,
+}
+
+/// The pages behind an answer, and the row that `Desk::unfold` opens and shuts under it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pages<'a> {
+    pub read: &'a nova_model::sources::Read,
+    pub id: RowId,
 }
 
 fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
@@ -405,7 +421,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             })
         }
         Body::Call(call) => Is::Work(Line {
-            result: if call.state == CallState::CutOff && !was_stopped(call) {
+            result: if call.state == CallState::CutOff && !was_stopped(call) && !call.is_by_the_clock() {
                 words::CUT_OFF
             } else if call.is_in_nova()
                 || call.changes.is_some() && words::lines_of(call).is_none()
@@ -545,7 +561,9 @@ fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
     }
     match &item.body {
         // Its program did not say how it ended. The turn did not wait for more.
-        Body::Call(call) if over && call.state == CallState::CutOff && call.tool != Tool::Agent => {
+        Body::Call(call)
+            if over && call.state == CallState::CutOff && call.tool != Tool::Agent && !call.is_by_the_clock() =>
+        {
             (line.result, line.verb) = ("", words::verb(&call.tool, CallState::Done));
         }
         Body::Call(call) if crate::story::failed(item) => {
@@ -686,6 +704,10 @@ impl Chat {
             }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
+                Body::Ended(ended) if slot.id.part == Part::Read => {
+                    let rest = self.is_open(RowId { part: Part::Unread, ..slot.id });
+                    Is::Read { read: crate::chat::read_for(ended)?, open: self.is_open(slot.id), rest }
+                }
                 _ => {
                     let talks = self.talks_at(item, self.is_open(slot.id));
                     talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))

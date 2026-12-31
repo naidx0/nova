@@ -4,8 +4,8 @@
 //! something else), `ponder <words>` (the same word by word), `notes <words>` (to the person between two steps, in the
 //! form of a thought, as Claude Code does it), `type <count>` (that many words, 5 ms apart),
 //! `stream <seconds>` (an answer with a list, code and a table, in bursts as the real ones send it; `\n` in `say` is a new
-//! line too), `run <command>` (starts and goes on), `ran <command> => <what it
-//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `serve <command>` (really
+//! line too; `stream <seconds> <large, lines, letters, fours, sixes, once> <words, list, code, table>` sends in another way, and only that), `run <command>` (starts and goes on), `ran <command> => <what it
+//! said>` (the same one ends; `<command> ## <why>` says what it is for), `prints <command> => <all it said until now>` (one that runs), `behind <command> => <what it said>` (runs on after the turn, until it is stopped), `overtime <minutes> <command>` (the clock of its program ends that one after so long), `serve <command>` (really
 //! starts it in the background, as an agent leaves a server behind), `holds <command>` (the same, but it ends with the agent's program), `read <a, b, c>` (those files, one after the other), `search <a, b>`, `plan <a, b, c>`, `ask <command>`,
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
 //! `edit <path> <= <file>` makes it what that one is),
@@ -73,7 +73,7 @@
 use crate::{
     Keys, Limits, Options,
     copies::CLASH,
-    decisions::{Pages, PretendGh},
+    decisions::{GitHub, Pages, PretendGh},
     errands::{AT, NOBODY, WRITTEN},
     goals::{TURN, WISH},
     memory::MAY_MATTER,
@@ -121,6 +121,13 @@ What it costs, before and after:\n\n\
 | Part | Before | After |\n|---|---:|---:|\n| reader | 4.2 ms | 0.3 ms |\n| row | 1.1 ms | 0.1 ms |\n\n\
 None of this changes what is on the disk. The file keeps the whole answer, and a window that was closed in the middle \
 finds it complete when it comes back. I would do the reader first, because everything else stands on it.\n\n";
+
+/// The same as plain words alone.
+const WORDS: &str = "The words come in through one door and leave through another, so the order is kept in one place and \
+nowhere else. When a window opens late it asks for what it has missed, and the engine knows where to begin. ";
+
+/// When it sent how many letters of a stream, and of which, for a test that asks how long they are on their way.
+pub static SENT: Mutex<Vec<(std::time::Instant, usize, String)>> = Mutex::new(Vec::new());
 
 /// What the window says for the person when they give a page back.
 const DONE: &str = "I am done on the page.";
@@ -753,6 +760,15 @@ pub fn fill(all: &mut Options, quick: bool) {
     if folder.join("seldom").exists() {
         all.limits.mail = Limits::default().mail;
     }
+    // And everything else as seldom, to count what an engine does while nobody does anything: `tools/rest.py`.
+    let rests = folder.join("at-rest").exists();
+    if rests {
+        all.outside = vec![
+            Arc::new(GitHub { every: GitHub::here(&folder).every, ..PretendGh::source(&folder, ms(0)) }),
+            Arc::new(Pages::default()),
+        ];
+        (all.limits.tick, all.limits.mail) = (Limits::default().tick, Limits::default().mail);
+    }
     // How much room there is on the disk of whoever runs it is no question of a test.
     all.limits.room = if folder.join("tight").exists() { u64::MAX } else { 0 };
     // Nor are the names of what really runs there. Each takes the same part of the processors all the time.
@@ -788,22 +804,30 @@ pub fn fill(all: &mut Options, quick: bool) {
             page: ms(1_500),
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
+            place: ms(1_000),
             ..all.limits
         };
     }
+    // With a file `hasty` there the day that a check of a goal has at most is two seconds.
+    if folder.join("hasty").exists() {
+        all.limits.check_ends = ms(2_000);
+    }
     // A picture for others has no real name in it.
     all.name = std::env::var("NOVA_COMPUTER").unwrap_or_else(|_| all.name.clone());
-    wind(folder.join("clock"));
+    wind(folder.join("clock"), rests);
 }
 
-/// Its clock goes ahead by as many milliseconds as this file says, from the start on.
-fn wind(file: PathBuf) {
+/// Its clock goes ahead by as many milliseconds as this file says, from the start on. `once`: nobody writes it later.
+fn wind(file: PathBuf, once: bool) {
     let look = move || {
         if let Some(ahead) = std::fs::read_to_string(&file).ok().and_then(|ms| ms.trim().parse().ok()) {
             nova_store::AHEAD.store(ahead, std::sync::atomic::Ordering::Relaxed);
         }
     };
     look();
+    if once {
+        return;
+    }
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(10));
@@ -1145,7 +1169,7 @@ impl Talk {
                     self.words(if can { words } else { "Could not do it. This is too much for me." }).await?
                 }
                 ">" | "called" | "offers" | "misses" | "between" | "no-receipt" => {}
-                "stream" => self.stream(count).await?,
+                "stream" => self.stream(rest).await?,
                 // A space at the end of a line would not come through.
                 "more" => {
                     let more = rest.replace("\\n", "\n").replace("\\s", " ");
@@ -1181,6 +1205,7 @@ impl Talk {
                 "run" | "ran" => self.call(rest, step == "run", times).await?,
                 "prints" => self.prints(rest).await?,
                 "behind" => self.behind(rest).await?,
+                "overtime" => self.overtime(rest).await?,
                 "serve" | "holds" => {
                     let env = self.tools.as_ref().map_or(vec![], |it| it.env.clone());
                     #[cfg(unix)]
@@ -1450,19 +1475,60 @@ impl Talk {
         self.tell(Event::Words { part: format!("p{}", self.parts), more: words.into() }).await
     }
 
-    /// Real answers come in pieces of a few letters up to a line, 15 to 190 ms apart: the same ones every time.
-    async fn stream(&mut self, seconds: u64) -> Result<(), End> {
+    /// Real answers come in pieces of a few letters up to a line, 15 to 190 ms apart: the same ones every time. Others send
+    /// more at once and less often.
+    async fn stream(&mut self, how: &str) -> Result<(), End> {
+        let mut how = how.split(' ');
+        let seconds = how.next().and_then(|it| it.parse().ok()).unwrap_or(0);
+        let (sends, of) = (how.next().unwrap_or_default(), how.next().unwrap_or_default());
         let (end, mut chance) = (Instant::now() + Duration::from_secs(seconds), 7u32);
-        let mut rest = "";
+        let (mut begins, again) = match of {
+            "words" => ("", WORDS),
+            "list" => {
+                ("", "- the reader, which takes a piece as soon as it is there and never waits for a second one\n")
+            }
+            "code" => ("```rust\n", "    while let Ok(more) = down.try_recv() {\n        all.push(more);\n    }\n"),
+            "table" => (
+                "| Part | What it does | After |\n|---|---|---:|\n",
+                "| reader | takes a piece as soon as it is there | 0.3 ms |\n",
+            ),
+            _ => ("", ANSWER),
+        };
+        let (mut rest, mut n, mut stopped) = ("", 0, false);
         self.words("").await?;
         while Instant::now() < end {
             chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             let next = (chance >> 16) as usize;
-            rest = if rest.is_empty() { ANSWER } else { rest };
-            let (more, after) = rest.split_at(rest.floor_char_boundary(4 + next % 44));
-            rest = after;
-            self.tell(Event::Words { part: format!("p{}", self.parts), more: more.into() }).await?;
-            self.rest(Some([15, 20, 30, 45, 60, 90, 120, 190][next / 64 % 8])).await?;
+            let (letters, ms) = match sends {
+                "large" => (40 + next % 81, 250 + next as u64 / 128 % 351),
+                "lines" => (70 + next % 50, 1000),
+                "letters" => (4, 15),
+                // Close together, and then nothing: so it often looks behind a line.
+                "fours" => (18 + next % 23, if n % 4 == 3 { 500 } else { 16 }),
+                "sixes" => (12 + next % 20, if n % 6 == 5 { 700 } else { 30 }),
+                // As it is usually, with one stop.
+                "once" if !stopped && Instant::now() + Duration::from_secs(seconds / 2) > end => {
+                    stopped = true;
+                    (20, 1000)
+                }
+                _ => (4 + next % 44, [15, 20, 30, 45, 60, 90, 120, 190][next / 64 % 8]),
+            };
+            let mut more = std::mem::take(&mut begins).to_owned();
+            let whole = more.len() + letters;
+            while more.len() < whole {
+                rest = if rest.is_empty() { again } else { rest };
+                let (some, after) = rest.split_at(rest.floor_char_boundary(whole - more.len()));
+                rest = after;
+                more += some;
+            }
+            SENT.lock().unwrap_or_else(|it| it.into_inner()).push((
+                std::time::Instant::now(),
+                more.chars().count(),
+                format!("{sends} {of}"),
+            ));
+            self.tell(Event::Words { part: format!("p{}", self.parts), more }).await?;
+            self.rest(Some(ms)).await?;
+            n += 1;
         }
         Ok(())
     }
@@ -1507,6 +1573,17 @@ impl Talk {
         let call =
             Call { tool: Tool::Run, target: command.into(), state: CallState::Running, out: more, ..Call::default() };
         self.tell(Event::Call { part: format!("ran-{at}"), call }).await
+    }
+
+    /// Its program ends one behind the turn by the clock, and says so to the session itself.
+    async fn overtime(&mut self, rest: &str) -> Result<(), End> {
+        let (minutes, command) = rest.split_once(' ').unwrap_or((rest, ""));
+        let Some(at) = self.goes_on.iter().position(|it| it.1.target == command) else { return Ok(()) };
+        let (part, call) = self.goes_on.remove(at);
+        let after = minutes.parse::<i64>().ok().map(|it| it * 60_000);
+        let result = nova_model::by_the_clock(after, "Claude Code");
+        self.tell(Event::Call { part, call: Call { state: CallState::CutOff, result, took: after, ..call } }).await?;
+        self.left().await
     }
 
     /// This command runs on behind the turn until somebody ends it.

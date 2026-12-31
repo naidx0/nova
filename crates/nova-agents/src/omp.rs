@@ -171,6 +171,11 @@ impl Agent for Omp {
         true
     }
 
+    /// Its talk counts as settled while one of them runs on.
+    fn says_its_commands(&self) -> bool {
+        false
+    }
+
     fn reads(&self) -> Option<&'static str> {
         Some("")
     }
@@ -1327,14 +1332,22 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => words::found(&said),
     };
     let saw = if !failed { words::saw(list(&result["content"]).iter()) } else { String::new() };
+    let clock = tool == Tool::Run && details["timedOut"] == true;
     let result = match tool {
+        Tool::Run if clock => {
+            nova_model::by_the_clock(details["timeoutSeconds"].as_f64().map(|it| (it * 1_000.0) as i64), LABEL)
+        }
         Tool::Run if !failed || exit.is_some() => words::ran(printed, exit),
         _ if failed => words::one_line(&words::plain(&said), 80),
         Tool::Read => words::lines(details["displayContent"]["text"].as_str().unwrap_or(&said)),
         Tool::Search => words::search(&details["matchCount"], &details["fileCount"]).unwrap_or_default(),
         _ => String::new(),
     };
-    let state = if failed { CallState::Failed } else { CallState::Done };
+    let state = match (clock, failed) {
+        (true, _) => CallState::CutOff,
+        (_, true) => CallState::Failed,
+        _ => CallState::Done,
+    };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
     Call { out, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
 }
@@ -1546,6 +1559,46 @@ mod tests {
         assert_eq!(came("read", &input, &result, true, &desk).saw, "", "a read that failed saw nothing");
         let given = came("mcp__cupshop_draw", &json!({}), &result, false, &desk);
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
+    }
+
+    /// It marks that in the details, so words that a command printed are not taken for it.
+    #[test]
+    fn a_command_that_the_clock_ended_did_not_fail() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let input = json!({"command": "make all"});
+        for (details, is) in [
+            (json!({"timedOut": true, "timeoutSeconds": 3600}), "Stopped after 1 hour by OMP's time limit"),
+            (json!({"timedOut": true}), "Stopped by OMP's time limit"),
+            (json!({"timeoutSeconds": 3600, "exitCode": 3}), "exit 3"),
+        ] {
+            let result =
+                json!({"content": [{"type": "text", "text": "half\n[timed out after 3600s]"}], "details": details});
+            let call = came("bash", &input, &result, true, &desk);
+            let state = if details["timedOut"] == true { CallState::CutOff } else { CallState::Failed };
+            assert_eq!((call.state, &*call.result), (state, is), "{details}");
+        }
+    }
+
+    /// Without a word of its model a command had five minutes, also behind the turn. A model that says how long is heeded.
+    #[test]
+    fn a_command_of_omp_has_an_hour_when_its_model_asks_for_nothing() {
+        let folder = tempfile::tempdir().expect("a folder");
+        fs::write(folder.path().join("keys.mjs"), include_str!("omp/keys.js")).expect("what OMP gets");
+        let asks = r#"
+            import keys from "./keys.mjs";
+            const all = {};
+            keys({ on: (name, does) => { all[name] = does; } });
+            const calls = [
+                ["bash", { command: "make" }], ["bash", { command: "make", timeout: 5 }], ["bash", { command: "make", timeout: 0 }],
+                ["bash", { command: "serve", name: "web" }], ["bash", { command: "top", pty: true }], ["read", { path: "a" }],
+            ];
+            console.log(JSON.stringify(calls.map(([toolName, input]) => all.tool_call?.({ toolName, input }, {})?.input ?? null)));
+        "#;
+        fs::write(folder.path().join("asks.mjs"), asks).expect("the test");
+        let out = std::process::Command::new("node").arg("asks.mjs").current_dir(folder.path()).output().expect("node");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let got: Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(got, json!([{"command": "make", "timeout": 3600}, null, null, null, null, null]));
     }
 
     #[test]

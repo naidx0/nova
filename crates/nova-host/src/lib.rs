@@ -37,6 +37,7 @@ mod memory;
 mod opened;
 mod own;
 mod picks;
+mod pieces;
 mod place;
 mod plans;
 #[cfg(feature = "pretend")]
@@ -47,14 +48,17 @@ mod prints;
 mod program;
 mod rooms;
 mod routines;
+mod running;
 mod said;
 mod servers;
 mod show;
 pub mod site;
 mod skills;
+mod sources;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod tidy;
 mod tools;
 mod turn;
 mod updates;
@@ -75,7 +79,7 @@ use nova_model::{
     LIBRARY,
     files::Files,
     health::{Device, First, Used},
-    servers::Patience,
+    servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
 use std::{
@@ -102,7 +106,9 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
 #[cfg(feature = "pretend")]
-pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents};
+pub use jobs::LOOKED;
+#[cfg(feature = "pretend")]
+pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -212,6 +218,10 @@ pub struct Limits {
     pub well: Duration,
     /// All programs that run on this computer.
     pub programs: fn() -> Vec<takes::Program>,
+    /// So long the command that decides a goal has the computer for itself. It goes on after that, beside the next one.
+    pub place: Duration,
+    /// And so long it has at all.
+    pub check_ends: Duration,
     /// How often it is looked whether a computer that was taken away is paired again, while one has helpers of here.
     pub paired: Duration,
 }
@@ -254,6 +264,8 @@ impl Default for Limits {
             room: 20 << 30,
             well: Duration::from_secs(10 * 60),
             programs: takes::programs,
+            place: Duration::from_secs(10 * 60),
+            check_ends: Duration::from_secs(24 * 60 * 60),
             paired: Duration::from_secs(60),
         }
     }
@@ -294,6 +306,8 @@ struct Host {
     folder: PathBuf,
     home: Option<PathBuf>,
     skill_site: Option<String>,
+    /// Held while a skill is put aside or comes back.
+    skills_move: Mutex<()>,
     agents: Vec<Arc<dyn Agent>>,
     limits: Limits,
     /// How many programs may start at the same time.
@@ -317,6 +331,7 @@ struct Host {
     asks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     finder: Mutex<Finder>,
     jobs: jobs::Jobs,
+    titles: Mutex<running::Titles>,
     terminals: terminal::Terminals,
     tasks: mpsc::UnboundedSender<Task>,
     /// Words came that are not in their rows yet.
@@ -539,6 +554,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         } else {
             Some("https://api.github.com".into())
         },
+        skills_move: Mutex::default(),
         agents,
         limits,
         starts: Semaphore::new(STARTS),
@@ -580,6 +596,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         }),
         terminals: terminal::Terminals::default(),
         jobs: jobs::Jobs::default(),
+        titles: Mutex::default(),
         tasks,
         grown: Notify::new(),
         deleted: Notify::new(),
@@ -616,6 +633,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         _lock: lock,
     });
     host.clean_plugins();
+    host.settle_skills();
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
@@ -628,6 +646,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
+    running.spawn(loops::keeps(host.clone(), "old files", tidy::keep));
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
@@ -648,6 +667,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
+    running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
     for source in outside {
         let name = format!("news of {}", source.name());
         running.spawn(loops::keeps(host.clone(), name, move |host| decisions::watch(host, source.clone())));
@@ -1280,6 +1300,8 @@ impl Host {
                     core.told.forget();
                 }
                 if !guest {
+                    // While nobody was there it looked seldom.
+                    self.look_at_jobs();
                     say(line, &Down::Devices(core.devices.clone()));
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
@@ -1343,7 +1365,14 @@ impl Host {
                 }
                 self.ready.send_modify(|_| {});
             }
-            Up::Do(it) if matches!(it.act, Act::Changes(_) | Act::AddSkill { .. }) => self.do_changes(it, line.clone()),
+            Up::Do(it)
+                if matches!(
+                    it.act,
+                    Act::Changes(_) | Act::AddSkill { .. } | Act::RemoveSkill { .. } | Act::BringSkill { .. }
+                ) =>
+            {
+                self.do_changes(it, line.clone())
+            }
             Up::Do(it) if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::Share { .. })) => {
                 self.share(it, line.clone())
             }
@@ -1488,8 +1517,9 @@ impl Host {
                         self.end_terminal(id);
                     }
                     match it.act {
+                        Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
-                        Act::Settle { .. } => self.look_at_jobs(),
+                        Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
                         _ => {}
                     }
                     if let Act::Say { thing, .. } = it.act
@@ -1530,6 +1560,7 @@ impl Host {
             | Get::Names { .. }
             | Get::Slashes { .. }
             | Get::Skills(_)
+            | Get::SkillWays(_)
             | Get::SkillLinks { .. }
             | Get::Hops { .. }
             | Get::Prints { .. }
@@ -1557,6 +1588,7 @@ impl Host {
                 | Get::Seen { .. }
                 | Get::Plans
                 | Get::Paces
+                | Get::Running
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1635,10 +1667,14 @@ impl Host {
                 });
             }),
             Get::Server(it) => {
-                // Browser returns and relay credentials belong to this computer alone.
-                let local = self.core().windows.get(&window).is_some_and(|w| w.device.is_none() && w.guest.is_none());
-                if local || matches!(it, nova_model::servers::AskServer::Add { .. }) {
+                // Browser returns and relay credentials belong to this computer alone. Another one of the person hears which
+                // plugins are here.
+                let (own, device) =
+                    self.core().windows.get(&window).map_or((false, true), |w| (w.guest.is_none(), w.device.is_some()));
+                if own && !device || matches!(it, AskServer::Add { .. }) {
                     self.spawn(async move { give(host.asked_of_servers(it).await) });
+                } else if own && it == AskServer::Plugins {
+                    self.spawn(async move { give(host.plugins_there()) });
                 } else {
                     give(Err(no(NoCode::Forbidden, "Open Nova on the computer that has this service.")));
                 }
@@ -1676,6 +1712,9 @@ impl Host {
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
             }
+            Get::SkillWays(workspace) => {
+                tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
+            }
             Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
             Get::Plans => self.spawn(async move {
                 give(Ok(Got::Plans(host.ask_plans().await)));
@@ -1684,6 +1723,7 @@ impl Host {
                 let got = self.core().paces();
                 give(got.map(Got::Paces).map_err(failed));
             }
+            Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.
@@ -1935,6 +1975,7 @@ impl Host {
 
     fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
         let mut core = self.core();
+        let plans = core.plans.clone();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
@@ -1948,11 +1989,11 @@ impl Host {
             // All of them first: what one thread waited for may be another one that was cut off, too.
             for thing in &busy {
                 windows::over(w, *thing, true)?;
-                turn::cut_off(w, *thing)?;
+                turn::cut_off_by_start(w, *thing)?;
             }
             turn::pick_up(w)?;
             tools::pick_up(w)?;
-            self.swarm.lines_up(w, &busy)?;
+            self.swarm.lines_up(w, &busy, &plans)?;
             let mut orders = plans::pick_up(w, self)?;
             crate::commands::restart(w, &mut orders)?;
             Ok((busy, orders))

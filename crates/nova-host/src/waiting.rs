@@ -261,7 +261,7 @@ fn has(it: &Item, words: &Words) -> bool {
     matches!(&it.body, Body::Said(said) if said.text == words.text && said.files == words.files)
 }
 
-fn is_waiting(it: &Item) -> bool {
+pub fn is_waiting(it: &Item) -> bool {
     matches!(&it.body, Body::Said(said) if said.sent == Sent::Waiting)
 }
 
@@ -294,6 +294,12 @@ pub fn in_order(w: &Write, thing: ThingId) -> Result<Vec<Item>> {
         all.sort_by_key(|item| it.waiting.place(item.id));
     }
     Ok(all)
+}
+
+/// Whom the message is for that goes next.
+pub fn next_for(w: &Write, thing: ThingId) -> Result<Option<nova_model::Pick>> {
+    let next = in_order(w, thing)?.into_iter().next();
+    Ok(next.and_then(|item| if let Body::Said(said) = item.body { said.pick } else { None }))
 }
 
 /// All that is in the turn unread, waits, or was taken away and may come back, each at its place.

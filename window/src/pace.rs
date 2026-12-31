@@ -24,6 +24,12 @@ const HANDS: f64 = 1000.0;
 /// Somebody presses, writes, scrolls or only moves the pointer.
 struct Hand;
 
+/// When a hand last scrolled, wrote, pressed or dragged. To move the pointer alone is none of that.
+struct Busy(f64);
+
+/// So long after that it is still at work.
+const AT_WORK: f64 = 300.0;
+
 /// Nobody did for so long that the window rests. Nova's face goes still as late as that.
 const RESTS_AFTER: f64 = 30_000.0;
 struct Rests;
@@ -33,15 +39,52 @@ struct Apart(f64);
 
 /// A hand moves something over this window that began in another one: the system tells that one alone of the pointer.
 pub fn moved(doc: &mut Document) {
-    doc.set_state(doc.root(), Hand);
+    let (root, now) = (doc.root(), doc.now);
+    doc.set_state(root, Hand);
+    doc.set_state(root, Busy(now));
+}
+
+/// Whether a hand is at work, and would see it when a picture comes late.
+pub fn busy(doc: &Document) -> bool {
+    let just = doc.state::<Busy>(doc.root()).is_some_and(|it| doc.now - it.0 < AT_WORK);
+    just || doc.input().pressed().is_some()
 }
 
 pub fn listen(doc: &mut Document) {
     use EventKind::*;
     let root = doc.root();
     for what in [PointerDown, PointerMove, PointerUp, Wheel, KeyDown, Input, DragOver, Magnify, Swipe] {
-        doc.on_capture_event(root, what, |doc, _| doc.set_state(doc.root(), Hand));
+        doc.on_capture_event(root, what, move |doc, _| {
+            if what == PointerMove {
+                doc.set_state(doc.root(), Hand);
+            } else {
+                moved(doc);
+            }
+            // What waits longer at rest is due now.
+            if rests(doc) {
+                doc.wake_at(doc.now);
+            }
+        });
     }
+}
+
+/// Since when words have come, and when the last ones did.
+#[derive(Clone, Copy)]
+struct Words(f64, f64);
+
+/// Words come so long before Nova paints the signs itself, and they rest so long before the system has those again.
+const FLOWS: f64 = 1000.0;
+
+/// New words come into a talk that somebody sees.
+pub fn words(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let since = doc.state::<Words>(root).filter(|it| now - it.1 < FLOWS).map_or(now, |it| it.0);
+    doc.set_state(root, Words(since, now));
+}
+
+/// Whether words come and come. Then each picture is drawn for those, and the system would save nothing with the signs.
+fn flows(doc: &Document) -> bool {
+    doc.state::<Words>(doc.root()).is_some_and(|it| it.1 - it.0 >= FLOWS && doc.now - it.1 < FLOWS)
 }
 
 /// Whether nobody touched it for long. What changes by itself then does it in one picture.
@@ -105,7 +148,9 @@ pub struct Rate {
     /// Until then the computer has more to do than it can.
     slow: f64,
     asked: Option<f64>,
-    saves: bool,
+    pub saves: bool,
+    /// A person sees it from another computer. Then the system would send each step that it plays, so we go on drawing.
+    pub far: bool,
     before: f64,
     row: u8,
     moved: f64,
@@ -140,7 +185,8 @@ impl Rate {
         if self.asked.is_none_or(|at| ui.now - at >= ASKS) {
             self.asked = Some(ui.now);
             // A test does not go by how this computer is set.
-            self.saves = !cfg!(test) && nova_first::saves_power();
+            self.saves = if cfg!(test) { self.saves } else { nova_first::saves_power() };
+            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
         let root = ui.root();
         if ui.take_state::<Hand>(root).is_some() {
@@ -152,8 +198,8 @@ impl Rate {
             ui.take_state::<Rests>(root);
         }
         if self.plays {
-            // Also where too few pictures come: there it helps most.
-            ui.set_state(root, May(!self.saves && !self.hidden));
+            // Also where too few pictures come, and while the system saves power: there it helps most.
+            ui.set_state(root, May(!self.far && !self.hidden && !flows(ui)));
         }
         if self.screen > 0.0 {
             ui.set_state(root, Apart(nth(self.screen) * 1000.0 / self.screen));
@@ -289,6 +335,29 @@ mod tests {
 
     use crate::glide::{SLIDES, goes};
     use crate::tests::Screen;
+
+    /// The words of a short answer come in two pieces. A second after the first of them, and for as long as the two were apart,
+    /// Nova took its signs back from the system.
+    #[test]
+    fn two_pieces_of_words_are_no_stream() {
+        let mut s = Screen::new();
+        let (ui, begins) = (&mut s.window.ui, 10_000.0);
+        let root = ui.root();
+        let mut stream = |comes: &[f64], looks: f64| {
+            ui.take_state::<super::Words>(root);
+            for at in comes {
+                ui.now = begins + at;
+                super::words(ui);
+            }
+            ui.now = begins + looks;
+            super::flows(ui)
+        };
+        assert!(!stream(&[0.0, 300.0], 1100.0), "two pieces");
+        let often: Vec<_> = (0..=10).map(|tenth| f64::from(tenth) * 100.0).collect();
+        assert!(!stream(&often[..10], 950.0), "not yet for a second");
+        assert!(stream(&often, 1050.0) && stream(&often, 1900.0), "they come and come");
+        assert!(!stream(&often, 2100.0), "they rest");
+    }
 
     /// For a while after a person did something each picture counts. A line that was on its way when that ended went back once.
     #[test]

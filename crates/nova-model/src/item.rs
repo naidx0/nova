@@ -191,6 +191,25 @@ pub enum Sent {
 pub const NEW_FILE: &str = "new file";
 /// The `result` of a command that was to end and runs on, because nobody can say for sure which process it is.
 pub const NOT_ENDED: &str = "Could not stop it";
+/// How the `result` of a command ends that a clock of its program ended, behind the name of that program.
+const CLOCK: &str = "'s time limit";
+
+/// The `result` of a command that was fine until the clock of its program was over. `after`: nothing when nobody counted.
+pub fn by_the_clock(after: Option<Ms>, program: &str) -> String {
+    let many = |n: Ms, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+    let after = after.map(|ms| {
+        // It takes a moment to end one, and that is nothing that anybody set.
+        let minutes = (ms / 1_000 + 30) / 60;
+        match (minutes / 60, minutes % 60) {
+            (0, 0) => many((ms / 1_000).max(1), "second"),
+            (0, minutes) => many(minutes, "minute"),
+            (hours, 0) => many(hours, "hour"),
+            (hours, minutes) => format!("{} {}", many(hours, "hour"), many(minutes, "minute")),
+        }
+    });
+    format!("Stopped{} by {program}{CLOCK}", after.map_or_else(String::new, |it| format!(" after {it}")))
+}
+
 /// The driver lost sight of a background command. This says nothing about its exit.
 pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still runs.";
 /// The `result` of a call of Codex for another program: what macOS wants, and for whom.
@@ -231,6 +250,9 @@ pub struct Call {
     /// No longer listed as running, but a final exit code may still arrive.
     #[serde(skip)]
     pub exit_unknown: bool,
+    /// Its program ended it by the clock and says nothing of that to the session, so Nova does.
+    #[serde(skip)]
+    pub unheard: bool,
     /// Its program gave a command no more than a title, so nobody can find what it started by its words.
     #[serde(skip)]
     pub titled: bool,
@@ -331,6 +353,11 @@ impl Call {
     /// Somebody said no to it.
     pub fn is_refused(&self) -> bool {
         self.state == CallState::Refused && !self.is_in_nova()
+    }
+
+    /// Nobody stopped it and nothing went wrong with it: see `by_the_clock`.
+    pub fn is_by_the_clock(&self) -> bool {
+        self.state == CallState::CutOff && self.result.starts_with("Stopped ") && self.result.ends_with(CLOCK)
     }
 
     pub fn is_in_nova(&self) -> bool {
@@ -538,6 +565,9 @@ pub struct Ended {
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,
+    /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<Box<crate::sources::Read>>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.

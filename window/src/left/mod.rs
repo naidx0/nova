@@ -20,7 +20,7 @@ use crate::nova::Nova;
 use crate::once::once;
 use crate::press::{hand, open, press, soon, taken};
 use crate::start::Icon;
-use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, top};
+use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
 mod card;
 pub mod change;
@@ -107,6 +107,23 @@ impl Left {
 pub fn come(nova: &mut Nova) {
     let under = if nova.slim() { Under::Point(8.0, 56.0) } else { Under::Node("fold".into()) };
     nova.sheet(under, OVER, |_, at, _| Box::new(Left::new(at, true)));
+}
+
+/// The same for a hand that holds something. While one pane fills the window it comes as it does for a pointer at the edge.
+pub fn shows(nova: &mut Nova) {
+    if nova.large() { edge::comes(nova) } else { come(nova) }
+}
+
+/// And it goes when the hand is empty.
+pub fn hides(nova: &mut Nova) {
+    edge::goes(nova);
+    if nova.is_open(OVER) {
+        nova.shut();
+    }
+}
+
+pub fn is_there(nova: &Nova) -> bool {
+    nova.is_open(OVER) || edge::is_out(nova, Edge::List) || !nova.narrow && !nova.large()
 }
 
 /// Whether its lines are tiles: not while all of it lies over the window.
@@ -642,7 +659,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let pinned = !settled && nova.desk.thing(id).is_some_and(|t| t.pinned);
     // Never the title twice.
     let same = entry.line.trim().trim_end_matches('.') == entry.name.trim().trim_end_matches('.');
-    let does = if same || entry.line == state { "" } else { &*entry.line };
+    // The sign of its computer says that it is away, and nothing else does.
+    let gone = entry.absent.as_ref().filter(|it| !it.engine);
+    let does =
+        if same || entry.line == state || gone.is_some() && entry.line == words::AWAY { "" } else { &*entry.line };
     let waits = nova.desk.waits_for(id);
     // The person's turn: the sign says how it stands, and the thing itself has the second line.
     let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
@@ -650,6 +670,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
+    // With one line that sign is at the end, for what was at work.
+    let at_end = gone.filter(|_| lines == Lines::One && entry.seen.is_some() && !turn);
+    let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
     let stays = if pinned { "Pinned" } else { "" };
     // In the order it is read, and what the line leaves out.
     let helpers = nova.desk.who_helps(id);
@@ -692,11 +715,18 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         ui!(retain doc, at =>
             <span class="end" class:digits={stands.is_empty()}>
                 if sign == Sign::Limit && entry.until.is_some() { {|doc: &mut Document, at| pages::End::of(&entry).draw(doc, at)} }
+                else if let Some(it) = at_end { {|doc: &mut Document, at| signs::gone(doc, at, it, false)} }
                 else if !stands.is_empty() { {stands} }
                 else if let Some(since) = entry.since { {|doc: &mut Document, at| clock::short(doc, at, since)} }
                 else { {|doc: &mut Document, at| clock::brief(doc, at, rests)} }
             </span>
         )
+    };
+    let far = |doc: &mut Document, at: NodeId, alone: bool| {
+        ui!(retain doc, at => <span class="far" class:alone={alone}>
+            if let Some(it) = gone { {|doc: &mut Document, at| signs::gone(doc, at, it, false)} }
+            else { <i:{marks::computer(entry.made)}/>{&entry.nick} }
+        </span>)
     };
     let row = ui!(retain doc, at =>
         <div class={format!("session {light}")} class:on={here} class:naming-it={naming}
@@ -756,12 +786,12 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
-                        <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        {|doc: &mut Document, at| far(doc, at, alone)}
                     </span>
                 }
                 if lines == Lines::Three {
                     <span class="works-in at-foot">
-                        <span class="far alone"><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        {|doc: &mut Document, at| far(doc, at, true)}
                         <span class="grows"></span>
                         {|doc: &mut Document, at| end(doc, at)}
                     </span>
@@ -783,8 +813,14 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             }
         </div>
     );
+    let absent = gone.cloned();
     crate::clock::names(doc, button, "aria-label", then, move |ms| {
         let time = match () {
+            // The whole of it, and what it did last where nobody knows whether it still does.
+            () if let Some(it) = &absent => {
+                let last = if away { String::new() } else { words::ago(ms) };
+                return marks::listed(&[&before, &last, &behind, &it.tells(then + ms - it.seen)]);
+            }
             // Its seconds are for the eye only.
             () if since && ms < 60_000 => String::new(),
             () if away => words::last_seen(ms).trim_start_matches(", ").to_owned(),

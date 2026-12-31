@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, words};
+use nova_desk::{File, Is, Line, Message, Need, Passed, Question, Row, RowId, Talk, Told, View, sources, words};
 use nova_model::{
     Along, Changes, ItemId, Ms, NOT_LET, Plan, StepState, ThingId, Tool, What, Who,
     plans::DoPlan,
@@ -22,7 +22,7 @@ use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
 use crate::start::Icon;
-use crate::{all, changes, clock, control, marks, reach, rooms, shown};
+use crate::{all, changes, clock, control, marks, reach, rooms, shown, signs};
 
 /// What all rows of a talk have around them.
 pub struct Around {
@@ -94,7 +94,7 @@ struct Shown {
     worked: Option<bool>,
     /// What the person said after an answer that let them choose.
     heard: Option<u64>,
-    /// What is known of the things that came out of a turn.
+    /// What is known of the things that came out of a turn, and of the sources that the words name.
     made: u64,
     /// What those are called who say something to each other here.
     passed: u64,
@@ -119,7 +119,7 @@ struct Worked<'a> {
 }
 
 /// What stands under an answer.
-type Under<'a> = (Told, Option<Worked<'a>>);
+type Under<'a> = (Told<'a>, Option<Worked<'a>>);
 
 /// So many milliseconds a word takes to fade in.
 const FADES: f64 = 180.0;
@@ -720,7 +720,18 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         worked,
         passed: if let Is::Passed { all, .. } = &row.is { names(nova, all) } else { 0 },
         leads: if let Is::Said(it) = &row.is { super::names::lead(nova, thing, it.files) } else { 0 },
-        made: if let Is::Made(it) = &row.is { crate::files::looks(nova, thing, row.id.item, it) } else { 0 },
+        made: match &row.is {
+            Is::Made(it) => crate::files::looks(nova, thing, row.id.item, it),
+            Is::Words { text, .. } => {
+                let mut hash = DefaultHasher::new();
+                let named = nova.desk.with_sources(thing, row.id.item, text);
+                if let Cow::Owned(it) = named {
+                    it.hash(&mut hash)
+                }
+                hash.finish()
+            }
+            _ => 0,
+        },
     };
     let old = doc.state::<Shown>(node).copied();
     if old == Some(shown) && doc.has_class(node, "in-line") == in_line {
@@ -761,6 +772,8 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-told", shown.told.is_some());
     doc.toggle_class(node, "row-whole", whole);
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
+    let lists = told.as_ref().is_some_and(|it| it.pages.is_some() && nova.desk.shows_sources(thing, row.id.item));
+    doc.toggle_class(node, "row-lists", lists);
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
     if asks {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
@@ -802,7 +815,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
     let some = |all: &[&str]| all.iter().filter(|it| !it.is_empty()).copied().collect::<Vec<_>>().join(" ");
     match &row.is {
         Is::Said(it) => it.asked.map_or_else(|| it.text.into(), |asked| format!("{asked}\n{}", it.text)),
-        Is::Words { text, live } => all::plain(&words::drives(&nova.desk.answer_copy(thing, text, *live))),
+        Is::Words { text, live } => all::plain(&words::drives(&nova.desk.words_copy(thing, row.id.item, text, *live))),
         Is::Work(it) => {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             let line = some(&[it.verb, &it.thing, &changes, it.came().unwrap_or_default()]);
@@ -843,6 +856,12 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
         }
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
+        Is::Read { open: false, .. } => String::new(),
+        Is::Read { read, .. } => {
+            let all = sources::list(read);
+            let all = all.iter().map(|it| format!("[{}] {}", it.page.n, sources::is_called(read, it.page)));
+            all.chain(sources::rest(read)).collect::<Vec<_>>().join("\n")
+        }
         Is::Made(it) => it.made.iter().map(|it| plugs::called(it)).collect::<Vec<_>>().join("\n"),
         Is::Files(all) => {
             all.iter().map(|it| some(&[plugs::called(&it.path), &changed_lines(it)])).collect::<Vec<_>>().join("\n")
@@ -916,6 +935,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Service { .. } => "row-service",
         Is::Change { .. } => "row-change",
         Is::Quiet { .. } => "row-quiet",
+        Is::Read { .. } => "row-read",
         Is::Made(_) => "row-made",
         Is::Saw(_) => "row-saw",
         Is::Files(_) => "row-files",
@@ -934,9 +954,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
     match row.is {
         Is::Words { text, live } => {
             let unnamed = if shown.unnamed > 0 { unnamed(nova, thing, id) } else { vec![] };
-            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
+            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
                 let waits = live.then(|| nova.flow.waits(id.item));
                 let text = if live { Cow::Borrowed(text) } else { pictures(nova, thing, text) };
+                let text = nova.desk.with_sources(thing, id.item, &text);
                 let text = words::citations(&text, live);
                 let text = nova.desk.by_name(thing, &text);
                 let text = &*words::short_links(&text);
@@ -951,7 +972,8 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 };
                 super::links::sites(doc, nova, node);
                 said
-            })
+            });
+            super::sources::stand(doc, nova, thing, node, id.item);
         }
         // It stands over the box, and here once it is answered.
         Is::Ask(it) if it.open => {}
@@ -1016,17 +1038,20 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             doc.toggle_class(node, "live-alone", alone);
             opened::live(doc, node, lines);
         }
+        Is::Read { read, open, rest } => _ = super::sources::draw(doc, node, nova, (thing, id), read, [open, rest]),
         Is::Made(it) => {
-            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
+            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
                 crate::files::card(doc, at, nova, thing, id.item, it)
             })
         }
         Is::Saw(_) => {
-            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| sees::last(doc, at, nova, thing, &read.0));
+            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
+                sees::last(doc, at, nova, thing, &read.0)
+            });
             return;
         }
         Is::Files(all) => {
-            _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
+            _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
                 files(doc, at, nova, thing, id.item, all, &nova.desk.made_files(thing, id.item))
             })
         }
@@ -1049,8 +1074,8 @@ fn ended(doc: &mut Document, node: NodeId, whole: &str) -> NodeId {
 fn with(
     doc: &mut Document,
     node: NodeId,
-    thing: ThingId,
-    id: RowId,
+    nova: &Nova,
+    (thing, id): (ThingId, RowId),
     told: Option<Under>,
     worked: Option<bool>,
     row: impl FnOnce(&mut Document, NodeId) -> NodeId,
@@ -1066,6 +1091,7 @@ fn with(
                     <span title={clock_time(it.at)}>{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>
                     if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, it.about, it.open)}</div> }
                     if worked.is_none() { <span>{|doc: &mut Document, at| crate::count::draw(doc, at, &words::counts(it.took.max(1_000)))}</span> }
+                    if let Some(it) = it.pages { <span class="read-in">{|doc: &mut Document, at| super::sources::pages(doc, at, nova, thing, it)}</span> }
                     if let Some(words) = words::used(it.wrote, it.read) { <span class="told-by">{words}</span> }
                     if let Some(model) = it.model { <span class="told-by">{model}</span> }
                 </div>
@@ -1243,6 +1269,7 @@ pub fn write(doc: &mut Document, node: NodeId, text: &str, waits: Option<&str>, 
     // Many at once are what was there before, or what comes late.
     if live && drawing.is_none() && (1..200).contains(&new) && !doc.reduced_motion {
         words.2.push((new, doc.now));
+        crate::pace::words(doc);
         fades(doc, at, &mut words.2.clone());
     }
     doc.set_state(at, words);
@@ -1966,7 +1993,9 @@ pub fn now(nova: &Nova, thing: ThingId) -> Option<String> {
 
 /// What stands behind the last row: what Nova does now, that it does not stop, or why there is nothing to see.
 pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
-    let trouble = nova.desk.around(thing).trouble.filter(|_| nova.desk.rows(thing) == 0);
+    let around = nova.desk.around(thing);
+    let trouble = around.trouble.filter(|_| nova.desk.rows(thing) == 0);
+    let gone = nova.desk.absent_from(thing).filter(|it| !it.engine && !around.loaded && trouble.is_some());
     let left = nova.desk.stops_in(thing);
     if let Some(left) = left.filter(|left| *left > 0) {
         doc.debounce(at, left as f64 + 20.0, move |doc| {
@@ -2001,7 +2030,8 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 <button class="act bare" on:click={press(move |n| n.act(|d| d.end_now(thing)))}>{words::END_NOW}</button>
             </p></div>
         }
-        if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
+        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}<span>{words::SHOWS_LATER}</span></p></div> }
+        else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
         if !ways.is_empty() { <div class="talk-row goes-on">
             if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{
                 let agent = agent.clone();
@@ -2015,6 +2045,9 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 control::accounts::open(n, at, agent.clone(), crate::float::Under::Below(format!("other-account-{thing}")), Some(thing));
             })}>{control::accounts::SWITCH}</button> }
         </div> }
+        if !nova.desk.thing(thing).is_some_and(|it| it.inside) {
+            {|doc: &mut Document, at| super::waits::draw(doc, at, nova, thing)}
+        }
         </div>
     );
 }

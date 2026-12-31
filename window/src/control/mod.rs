@@ -28,6 +28,9 @@ pub mod now;
 #[cfg(test)]
 pub mod orchard;
 mod own;
+pub mod places;
+#[cfg(test)]
+mod places_tests;
 pub mod plus;
 mod programs;
 #[cfg(test)]
@@ -48,7 +51,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use nova_desk::came::Id;
+use nova_desk::came::{Id, One};
 use nova_desk::connected::{Connected, Gets, Row};
 use nova_desk::notice::About;
 use nova_desk::table::Sifted;
@@ -195,12 +198,17 @@ pub struct Page {
     /// One is led to this letter, and the list with it is still to come. What it is about is looked for once when it is not
     /// among the newest.
     led: Option<(Id, String)>,
+    /// The letter that one writes an answer to, as it was when one could still answer it. It can go from the list meanwhile.
+    writes_to: Option<One>,
     /// It was not found, and that is still to be said.
     lost: bool,
     /// The pull request in front, while nobody asked GitHub for it.
     asks_pull: Option<DecisionId>,
     through: Through,
     at: Option<At>,
+    /// The pointer is at the list of what works where, and the row that was chosen when it left.
+    under: bool,
+    left_at: Option<At>,
     open: Option<At>,
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
@@ -306,6 +314,9 @@ impl Page {
                 Some(At::Connected(row)) => Some(row),
                 _ => None,
             };
+            // Only the keys that went there since the pointer left hold a row. A press leaves it chosen for ever.
+            self.left_at = self.left_at.filter(|_| self.left_at == self.at);
+            self.connected.still = self.under || self.at.is_some() && self.left_at.is_none();
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;
@@ -313,12 +324,14 @@ impl Page {
         }
         if self.mail {
             self.takes_wanted(d);
+            self.keeps_written(d);
             let lines = table::lines(d, self);
             // A computer went, and another one that has the same letter stands for it now.
             let shown = |at: At| if let At::Talk(id) = at { At::Talk(d.came().shown(id)) } else { at };
             (self.at, self.open) = (self.at.map(shown), self.open.map(shown));
             let agents = self.places(d);
-            let there = |at: &At| lines.has(*at) || agents.contains(at);
+            let written = self.writes_to.as_ref().map(|it| At::Talk(it.id));
+            let there = |at: &At| lines.has(*at) || agents.contains(at) || written == Some(*at);
             let (at, open) = (self.at.filter(there), self.open.filter(there));
             let chosen = std::mem::take(&mut self.chosen).into_iter().map(|id| d.came().shown(id));
             let chosen = chosen.filter(|id| there(&At::Talk(*id))).collect();
@@ -333,6 +346,20 @@ impl Page {
         let pull = if self.mail { came::pull_of(d, self) } else { None };
         self.asks_pull = pull.filter(|id| d.came().pull.as_ref().is_none_or(|it| it.0 != *id));
         due.into_iter().chain(ends.map(|at| clock + (at - now).max(0) as f64 / 1000.0)).reduce(f64::min)
+    }
+
+    /// The words of an answer stay with their letter, also when that is answered elsewhere meanwhile and goes.
+    fn keeps_written(&mut self, d: &Desk) {
+        let (Some(Writes::Reply(card)), Some(At::Talk(id))) = (self.through.writes(), self.open) else {
+            return self.writes_to = None;
+        };
+        let now = d.came().of(id).filter(|it| it.card == Some(card)).cloned();
+        self.writes_to = now.or_else(|| self.writes_to.take()).filter(|it| it.card == Some(card));
+    }
+
+    /// This talk as one reads it.
+    fn talk<'a>(&'a self, d: &'a Desk, id: Id) -> Option<&'a One> {
+        self.writes_to.as_ref().filter(|it| it.id == id).or_else(|| d.came().of(id))
     }
 
     /// Whether there is something new about the letter that one is led to.
@@ -404,7 +431,7 @@ impl Page {
     /// Everything the keys can go to in this list, from top to bottom.
     fn places(&self, d: &Desk) -> Vec<At> {
         if self.list == List::Connected {
-            return d.plugins.iter().map(|p| At::Plugin(p.id)).chain(connected::places(d, self)).collect();
+            return connected::places(d, self);
         }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {

@@ -6,6 +6,7 @@ use std::path::Path;
 use stencil_ui::{Modifiers, PointerButton};
 
 mod pulled;
+mod put;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
@@ -2518,7 +2519,7 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert!(s.says(".mail-open").contains("Keys for the shed"), "{}", s.says(".mail-open"));
     plain(&mut s, Key::Escape);
     Beside::goes(&mut s);
-    assert!(s.each(".mail-on").iter().any(|it| it == "Studio"), "{:?}", s.each(".mail-on"));
+    assert!(s.each(".mail-on .gone").iter().any(|it| it == "Studio"), "{:?}", s.each(".mail-on"));
     assert!(s.says(&one).contains("Keys for the shed"), "it is still to be read");
     let marked = s.all(".mail-row").len() - s.all(".mail-on").len();
     assert!(marked > 0, "those of this computer have no mark");
@@ -2674,7 +2675,8 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
     assert!(s.all(".mail-rest").is_empty() && judged(&mut s));
     assert!(s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
-    assert_eq!(s.says(".mail-rest"), "Studio is away. This is not all of this letter");
+    assert_eq!(s.says(".mail-rest .gone"), "Studio");
+    assert_eq!(s.says(".mail-rest"), "StudioThis is not all of this letter");
     assert_eq!(s.says(".mail-line"), "Can you bring them on Friday?");
     assert!(!s.says(".mail-open").contains("Let agents read") && !judged(&mut s));
     assert_eq!(
@@ -2804,6 +2806,36 @@ fn whoever_wants_to_say_something_to_it_has_it_in_the_box_of_a_new_tab() {
     assert!(!s.log().contains("Plums"), "nothing went by itself");
 }
 
+#[test]
+fn hidden_inbox_controls_leave_the_row_pressable() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
+    opens(&mut s);
+    s.until("both rows", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:not(.here):has(.mail-one)")[0];
+    let line = s.part(row, ".mail-one");
+    let tick = s.part(row, ".mail-box");
+    let more = s.part(row, "[data-does=more]");
+    let target = |s: &mut Screen, it| {
+        let [x, y, w, h] = s.rect(it);
+        s.window.ui.hit_test(x + w / 2.0, y + h / 2.0).and_then(|hit| s.window.ui.closest(hit, "button"))
+    };
+    let search = s.one("#find-came");
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.over(line);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(tick), Some(more)]);
+    s.over(search);
+    assert_eq!([target(&mut s, tick), target(&mut s, more)], [Some(line); 2]);
+    s.window.ui.focus(more);
+    s.frame();
+    assert_eq!(s.window.ui.focused(), Some(more));
+    assert_eq!(target(&mut s, more), Some(more));
+    plain(&mut s, Key::Enter);
+    s.until("the focused button opened its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
+    assert_eq!(s.all(".mail-one").len(), 2);
+    assert!(s.all(".mail-side, .mail-taken").is_empty());
+}
+
 /// What stands on a line under the pointer, once it was sent, in the menu and when it is open: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -2866,7 +2898,8 @@ fn what_i_filter_by_stands_over_the_list_and_is_there_again_after_a_restart() {
     s.until("both", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     let mut s = s.again();
     opens(&mut s);
-    s.until("they are there again", |s| s.each(".sift") == ["From Cleo", "From Bo"]);
+    // The line stands there at once, and what it lets through comes.
+    s.until("they are there again", |s| s.all(".mail-one").len() == 3 && s.each(".sift") == ["From Cleo", "From Bo"]);
     s.press("#reset-filters");
     s.until("none is left", |s| s.all(".mail-one").len() == 3 && s.all(".sift:not(.bye)").is_empty());
     s.sifts(&["From", "Cleo2"]);
@@ -2907,6 +2940,42 @@ fn the_archive_is_filtered_like_the_rest() {
     s.run(400.0);
     s.sifts(&["From", "Cleo2"]);
     s.until("only hers", |s| s.all(".mail-one").len() == 2 && s.each(".sift") == ["From Cleo"]);
+}
+
+#[test]
+fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
+    use nova_model::{Decision, DecisionId, Does, Down, Row, Way};
+
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    opens(&mut s);
+    s.until("the letter", |s| s.each(".mail-title") == ["Plums"]);
+    let now = s.window.nova.desk.now();
+    let mut hidden = Decision::new(DecisionId::new(), "notion", "Other news", "An update", now);
+    hidden.from = "Bo".into();
+    hidden.choices = vec![Way::new("Done", Does::Back)];
+    hidden.rev = 10;
+    let mut draft = Decision::new(DecisionId::new(), "notion", "Reply in progress", "An update", now);
+    draft.from = "Cleo".into();
+    draft.draft = "Still writing".into();
+    draft.choices = vec![Way::new("Done", Does::Back)];
+    draft.rev = 10;
+    let (hidden_id, draft_id) = (hidden.id, draft.id);
+    s.window.nova.act(|d| {
+        d.hear(
+            nova_desk::HERE,
+            Down::Rows { rev: 10, rows: vec![Row::Decision(hidden), Row::Decision(draft)], anew: false },
+        );
+        d.make_table(|it| it.sift.who = vec!["Cleo".into()]);
+    });
+    s.until("only Cleo's items", |s| s.all(".mail-one").len() == 2 && !s.says(".mail-list").contains("Other news"));
+    s.until("Clear all is offered", |s| !s.all("#clear-all").is_empty());
+    s.press("#clear-all");
+    s.until("the letter is cleared", |s| s.each(".mail-title") == ["Reply in progress"]);
+    assert!(s.all("#clear-all").is_empty(), "the remaining visible item has a draft");
+    assert!(s.window.nova.desk.came_in().iter().any(|it| it.id == hidden_id));
+    assert_eq!(s.window.nova.desk.decision(draft_id).unwrap().draft, "Still writing");
+    plain(&mut s, Key::Char('z'));
+    s.until("the letter comes back", |s| s.each(".mail-title").iter().any(|it| it == "Plums"));
 }
 
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.
@@ -3371,7 +3440,7 @@ fn a_letter_is_pulled_into_a_session_and_goes_with_the_next_words() {
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
     assert!(s.says(".carried.gives").contains("The boat for the week in May"), "{}", s.says(".carries"));
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".gives-to"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".gives-to"));
     lets_go(&mut s, to);
     assert!(s.all(".carried").is_empty() && s.window.nova.desk.front() == View::Control, "one stays where one is");
     assert_eq!((s.all(".mail-one").len(), s.all(".mail-one.unseen").len()), (3, unseen));
@@ -3564,7 +3633,7 @@ fn a_session_over_the_box_of_another_is_a_chip_in_it() {
     let to = middle(&mut s, paper);
     let tabs = s.window.nova.desk.tabs().len();
     s.carries(from, to);
-    assert!(s.says(".lands").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".lands").starts_with("Give to "), "{}", s.says(".carries"));
     lets_go(&mut s, to);
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".pane").len()), (tabs, 1), "it moved nowhere");
     assert!(s.says(".taken .chip").contains("harbour"), "{}", s.says(".pane.on"));
@@ -3659,7 +3728,7 @@ fn held_still_over_a_session_it_opens_and_one_goes_on_pulling() {
     let to = middle(&mut s, pane);
     moves_to(&mut s, to);
     s.until("the light over the chat", |s| s.all(".lands.in-pane").len() == 1);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
     plain(&mut s, Key::Escape);
     lets_go(&mut s, to);
     s.run(300.0);
@@ -3677,7 +3746,7 @@ fn a_letter_stays_in_the_hand_when_its_line_goes() {
     s.until("its line is gone", |s| !s.says(".mail-list").contains("Search finds nothing"));
     moves_to(&mut s, (to.0 + 4.0, to.1));
     s.run(32.0);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.text());
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.text());
     assert_eq!(s.all(".carried .logo-linear").len(), 1, "it keeps its sign too");
     lets_go(&mut s, to);
     s.press(".session .what");
@@ -3697,7 +3766,7 @@ fn several_that_are_chosen_go_together_into_a_new_session() {
     let (row, new) = (row_of(&s, "The boat"), s.one("#new-tab"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, new));
     s.carries(from, to);
-    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session");
+    assert!(s.says(".carried.gives").contains("and 1 more") && s.says(".gives-to") == "New session with these 2");
     lets_go(&mut s, to);
     s.until("both", |s| s.all(".chip-letter").len() == 2);
     presses(&mut s, ".chip-away");
@@ -3712,7 +3781,7 @@ fn from_the_menu_of_a_line_it_goes_into_a_chat_too() {
     let row = row_of(&s, "Search finds nothing");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("New session");
     s.until("the chip", |s| s.says(".chip-letter").contains("Search finds nothing"));
@@ -3725,7 +3794,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     let row = row_of(&s, "The boat");
     s.press_with(row, PointerButton::Secondary);
     s.run(300.0);
-    s.choose("Add to chat\u{2026}");
+    s.choose("Give to\u{2026}");
     s.run(300.0);
     s.choose("Search sessions");
     s.until("the session", |s| s.all(".hit").len() == 1);
@@ -3734,7 +3803,7 @@ fn a_chat_for_it_is_found_by_its_name() {
     // Nothing else is offered that could not take it: no command, and not to ask Nova for the word.
     assert_eq!(s.all(".hit").len(), 1, "{}", s.says(".hits"));
     plain(&mut s, Key::Enter);
-    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Added to")));
+    s.until("it is in", |s| s.window.nova.note().is_some_and(|it| it.starts_with("Given to ")));
     assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
     s.window.nova.act(|d| d.run(nova_desk::Command::Find));

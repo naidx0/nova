@@ -9,7 +9,7 @@ use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton
 
 use super::*;
 use crate::control::came::tests::{boat, opens, row_of};
-use crate::devices::tests::{joins_with, screen as window, screen_with};
+use crate::devices::tests::{joins_with, screen_with};
 use crate::terminal::tests as shells;
 use crate::tests::Screen;
 use crate::windows::tests as lent;
@@ -28,8 +28,13 @@ impl Two {
 
     /// `before`: what the first computer has already.
     fn with(before: impl FnOnce(&std::path::Path)) -> Self {
+        Self::both(before, |_| ())
+    }
+
+    /// And what the second one has.
+    fn both(before: impl FnOnce(&std::path::Path), there: impl FnOnce(&std::path::Path)) -> Self {
         let book = MemoryLookup::new();
-        let (mut a, b) = (screen_with("Desk", &book, before), window("Laptop", &book));
+        let (mut a, b) = (screen_with("Desk", &book, before), screen_with("Laptop", &book, there));
         a.say("say Before anybody came");
         a.until("the answer", |s| s.says(".answer").contains("Before anybody came"));
         let thing = a.window.nova.here().unwrap();
@@ -238,6 +243,29 @@ fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
     two.a.say("@agent What is left for me?");
     two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
     assert!(two.a.all("#gives-yes").is_empty(), "it was said already");
+}
+
+/// The session of somebody else does not light up, and the hand says why. Let go there it goes back.
+#[test]
+fn over_the_session_of_somebody_else_a_letter_says_why_it_cannot_go_there() {
+    let mut two = Two::both(|_| (), boat);
+    two.comes(&["#may-ask"], "Ben");
+    let (thing, s) = (two.thing, &mut two.b);
+    s.run(300.0);
+    opens(s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3);
+    let line = s.one(&format!("#side-{thing}, #in-{thing}"));
+    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(line));
+    s.carries(from, to);
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    // It opens for nobody who holds something that it cannot take.
+    s.run(900.0);
+    assert_eq!(s.window.nova.desk.front(), View::Control);
+    let ((x, y), pointer, mods) = (to, Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    s.run(600.0);
+    assert!(s.all(".carried").is_empty() && s.window.nova.desk.paper(thing).files.is_empty());
+    assert_eq!((s.all(".mail-one").len(), s.window.nova.note()), (3, None));
 }
 
 /// It lay in the box when somebody came in: they are asked about before it goes.
@@ -683,6 +711,11 @@ fn two_cards(two: &mut Two) -> [nova_model::ItemId; 2] {
     })
 }
 
+/// The agent, the owner and both cards. A card is in the talk a moment before it is among the names.
+fn four_names(s: &mut Screen) {
+    s.until("all four names", |s| s.all(".name-row").len() == 4);
+}
+
 /// The row whose middle is nearest to this height.
 fn under(s: &mut Screen, y: f32) -> String {
     let rows = s.all(".name-row");
@@ -723,6 +756,7 @@ fn read_the_row_under_the_pointer_stays_when_one_goes() {
     let cards = two_cards(&mut two);
     two.b.press(&format!("#box-{thing}"));
     two.b.types("@");
+    four_names(&mut two.b);
     assert_eq!(two.b.sees(".name-row .is"), ["Pretend", "Owner", "second.md", "first.md"]);
     let row = two.b.all(".name-row")[2];
     let y = two.b.middle(row).1;
@@ -804,6 +838,7 @@ fn room_names_nobody_stands_in_for_the_one_that_went() {
     let s = &mut two.b;
     s.press(&format!("#box-{thing}"));
     s.types("look at @");
+    four_names(s);
     s.key(Key::Down, Modifiers::default());
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".name-row.on .is"), "second.md");
@@ -858,6 +893,7 @@ fn room_names_who_is_renamed_keeps_their_row() {
     let s = &mut two.b;
     s.press(&format!("#box-{thing}"));
     s.types("@");
+    four_names(s);
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".name-row.on .is"), "Owner");
     two.a.window.nova.act(|d| d.call_me(thing, "Zoe"));
@@ -1013,4 +1049,19 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     two.a.say("@agent say agent replied");
     two.here("the next answer", |s| s.says(".answer").contains("agent replied"));
     assert!(!two.a.says(".answer").contains("it is for you"), "it was for the person: {}", two.a.text());
+}
+
+/// Whoever comes into a room sees nothing of where the things of its owner work, nor that they have another computer.
+#[test]
+fn a_guest_sees_nothing_of_what_works_where() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    crate::control::tests::connected(&mut two.b);
+    two.b.run(400.0);
+    let says = two.b.says(".set");
+    assert!(two.b.all(".plug-places").is_empty(), "one computer of their own: {says}");
+    for word in ["Works here", "Needs the other", "Needs another", "Works while", "Desk"] {
+        assert!(!says.contains(word), "{word} in {says}");
+    }
+    assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);
 }

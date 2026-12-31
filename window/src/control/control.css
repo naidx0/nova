@@ -126,6 +126,7 @@
 .need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
 .need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
 .need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }
+.need-editor .need-over { align-self: center; margin-left: 4px; }
 /* What an agent said that read it: first whether it would take it, then what is not good and what is. */
 .need-checked { display: grid; gap: 6px; font: var(--interface); color: var(--words2); user-select: text; }
 .need-would { display: flex; align-items: center; gap: 8px; font: var(--name); color: var(--words); }
@@ -218,6 +219,8 @@
 .plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
 /* A computer and a phone are drawn for 16. */
 .plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
+.plug-what .gone, .plug-what .gone-in { display: inline-flex; }
+.plug-what .gone-is { display: grid; }
 .plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
 .plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
@@ -283,6 +286,8 @@
 .plugs .connect { margin: 12px -10px 4px calc(-28px - var(--hang)); padding: 12px 10px 12px calc(28px + var(--hang)); }
 /* The ground of a field lies around the words, which stay on their line. */
 .set .connect .types, .plug-more .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
+/* Their card has more room at the left than at the right. They keep the same from both. */
+.plugs .connect .types { width: calc(100% + 2px - var(--hang)); }
 .connect-whose { font: var(--interface); overflow-wrap: anywhere; }
 .connect-came { color: var(--words3); }
 .connect-came.wrong { color: var(--stopped); }
@@ -396,6 +401,7 @@
 .now-live { position: absolute; inset: 0; }
 .now-rests { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 var(--side); font: var(--interface); color: var(--words); }
 .now-rests > .fades { flex: 1; }
+.now-gone { color: var(--words3); }
 .now-rests > .ico { order: 1; }
 .now-rests .ico, .now-state { flex: none; color: var(--words3); }
 .nova-role:hover { color: var(--words); }
@@ -636,6 +642,8 @@
 .mail-taken .mail-box, .mail-box.whole { color: var(--on-white); }
 .table-tick { position: relative; height: 26px; }
 .table-tick .icon.mail-box { left: -5px; top: 0; opacity: 1; }
+.mail-row > .mail-box { pointer-events: none; }
+:is(.mail-row:hover, .mail-taken) > .mail-box:not(:disabled), .mail-row > .mail-box:focus-visible:not(:disabled) { pointer-events: auto; }
 .mail-box:disabled { pointer-events: none; }
 .mail-box:disabled::before { opacity: 0.4; }
 .mail-box.whole::before, .mail-box.some::before { background: var(--words); box-shadow: none; }
@@ -645,7 +653,7 @@
 :is(.mail-row:hover, .mail-taken) > .mail-one .mail-sign, .mail-row:has(.mail-box:focus-visible) .mail-sign { opacity: 0; }
 /* They lie over the end of the line, so that nothing in it moves when they come. Where it fades before them it is still the
    line that one presses. */
-.mail-acts > * { pointer-events: auto; }
+.mail-row:is(:hover, .here) > .mail-acts > *, .mail-acts:focus-within > * { pointer-events: auto; }
 .mail-acts { pointer-events: none; position: absolute; right: 7px; top: 7px; display: flex; gap: 4px; padding-left: 40px; opacity: 0; --ground: var(--raised); background: linear-gradient(90deg, transparent, var(--ground) 32px); }
 .here > .mail-acts, .mail-taken > .mail-acts { --ground: var(--chosen); }
 :is(.mail-row:hover, .mail-row.here) > .mail-acts, .mail-acts:focus-within { opacity: 1; }
@@ -671,7 +679,7 @@
 .mail-reads { --cols: 20px min(var(--from) * 1px, 132px) minmax(0, 1fr) var(--when); }
 .mail-reads .of-from .table-edge, .mail-reads .mail-at { display: none; }
 .mail-line { padding: 12px 0; }
-.mail-rest { padding: 4px 0 12px; color: var(--words3); }
+.mail-rest { display: flex; align-items: center; gap: 10px; padding: 4px 0 12px; color: var(--words3); }
 .mail-why { padding-bottom: 8px; font: var(--second); color: var(--words3); }
 .mail-open { height: 100%; overflow-y: auto; }
 .mail-in { max-width: 820px; margin: 0 auto; padding: 14px 20px 72px; }

@@ -9,6 +9,7 @@ use nova_model::{
     AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
     command, files, first_line, plain_line, plugs,
     routines::{Came, Run},
+    sources::Read,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -44,6 +45,16 @@ pub const DEFAULT: &str = "Default";
 pub const SHARED: &str = "Shared with you";
 pub const NEW_GROUP: &str = "New group";
 pub const THIS_COMPUTER: &str = "This computer";
+pub const NOT_KNOWN: &str = "Not known";
+
+/// The computer that one sits at, in the middle of a line.
+pub fn this_one(system: &str) -> &'static str {
+    match system {
+        "macos" => "this Mac",
+        "windows" => "this PC",
+        _ => "this computer",
+    }
+}
 pub const SETTLED: &str = "Settled";
 pub const SETTLE: &str = "Settle";
 
@@ -201,6 +212,8 @@ pub const ENGINE: &str = "Nova's engine";
 /// In the note of an older engine, after the name of the agent.
 pub const RESTED: &str = " had nothing to do for a while, so Nova ended its program.";
 pub const ENGINE_AWAY: &str = "Nova's engine is not answering";
+/// In the place of a talk that is not here yet.
+pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// The computer did not take what they chose, and a question is open.
 pub const CHOOSE_AGAIN: &str = "That did not arrive. Choose again";
@@ -434,9 +447,10 @@ pub fn verb(tool: &Tool, state: CallState) -> &'static str {
     }
 }
 
-/// Who was set aside had been asked all the same.
+/// Who was set aside had been asked all the same, and what the clock ended had run.
 pub(crate) fn verb_of(call: &Call) -> &'static str {
-    verb(&call.tool, if call.result == ASIDE { CallState::Failed } else { call.state })
+    let began = call.result == ASIDE || call.is_by_the_clock();
+    verb(&call.tool, if began { CallState::Failed } else { call.state })
 }
 
 /// Neither of them names anything that it has in hand.
@@ -454,6 +468,12 @@ pub fn tries(line: &str) -> bool {
     line.contains(nova_model::TRIES)
 }
 
+/// It has the message and says nothing for a while. The engine says how long Nova waits: "No answer yet. Nova waits 2
+/// minutes".
+pub fn is_silent(line: &str) -> bool {
+    line.starts_with("No answer yet. ")
+}
+
 /// The same line while it still waits before that: "Overloaded. Again in 8 s, 2 of 10". `ms`: since it tries.
 pub fn tries_in(line: &str, ms: Ms) -> String {
     if ms >= 0 { line.into() } else { line.replacen(nova_model::TRIES, &format!(". Again in {}", counts(-ms)), 1) }
@@ -462,6 +482,7 @@ pub fn tries_in(line: &str, ms: Ms) -> String {
 pub const THINKING: &str = "Thinking";
 /// What was sent is on its way, and nothing at all has come back.
 pub const WAITS: &str = "Waiting for the model";
+pub const STARTING: &str = "Starting";
 /// Before its turn begins, when that takes long. As the engine says it.
 pub const LOOKS: &str = "Looking at the project";
 /// It has answered, and says of this moment neither what it thinks nor what it does.
@@ -895,6 +916,17 @@ pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
+/// Over a message that waits for that, and goes by itself then.
+pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    let says = opens(until, now, ahead);
+    // A narrow window has room for this and "Switch account", and the hour stands at the end.
+    if until <= now {
+        "Plan is open again".into()
+    } else {
+        says.replacen("It opens again", "Plan opens", 1).trim_end_matches('.').to_owned()
+    }
+}
+
 pub const SWITCH_NOW: &str = "Switch now";
 
 /// Under a message for somebody else than the one at work.
@@ -986,6 +1018,9 @@ pub fn not_sent(why: &str) -> String {
 }
 
 pub const AWAY: &str = "Away";
+/// What that means, and the same as short as it stands at the box.
+pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
+pub const WAITS_HERE: &str = "Your words wait here";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1669,7 +1704,7 @@ const SIGN: usize = 3;
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
     let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in text.replace("\\|", "/").lines().map(str::trim) {
+    for line in crate::sources::without_numbers(text).replace("\\|", "/").lines().map(str::trim) {
         code ^= line.starts_with("```");
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
@@ -1816,8 +1851,9 @@ fn marks(text: &str, from: usize) -> Cow<'_, str> {
     let mut open: Vec<(u8, usize, usize)> = vec![];
     let mut end = text.trim_end().len();
     let mut at = from;
-    // The point of a list is no mark.
-    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !text[at..].starts_with("**") {
+    // The point of a list is no mark. A star is one only before a space.
+    let begins = |at: usize| signs[at] == b'*' && signs.get(at + 1).is_none_or(|b| !b.is_ascii_whitespace());
+    while signs.get(at).is_some_and(|b| b" \t*+->#".contains(b)) && !begins(at) {
         at += 1;
     }
     while at < end {
@@ -2106,7 +2142,7 @@ fn link_name(name: &str) -> String {
     name.chars().map(|c| if "\\[]*_`<&$|~".contains(c) { format!("&#{};", c as u32) } else { c.into() }).collect()
 }
 
-fn encode(text: &str, reserved: &str) -> String {
+pub(crate) fn encode(text: &str, reserved: &str) -> String {
     text.chars().map(|c| if reserved.contains(c) { format!("%{:02X}", c as u32) } else { c.into() }).collect()
 }
 
@@ -2175,8 +2211,14 @@ pub fn helpers_by_name(text: &str, who: impl Fn(&str) -> Option<(String, usize)>
     helpers(text, who, false)
 }
 
-pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, usize)>) -> String {
+pub(crate) fn answer_copy(
+    text: &str,
+    live: bool,
+    read: Option<&Read>,
+    who: impl Fn(&str) -> Option<(String, usize)>,
+) -> String {
     let text = nova_model::marks::out(text).0;
+    let text = crate::sources::copied(&text, read);
     let text = file_citations(&text, live, true);
     let mut out = helpers(&text, who, true).into_owned();
     out.retain(|c| !matches!(c, '\u{e200}'..='\u{e202}'));

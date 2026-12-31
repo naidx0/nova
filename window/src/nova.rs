@@ -30,6 +30,8 @@ pub use nova_desk::HERE;
 type Way = Rc<dyn Fn(&mut Nova)>;
 /// How long a note stays, in seconds.
 const READ: f64 = 7.0;
+/// And what one can take back with one press.
+const BACK: f64 = 10.0;
 
 #[derive(Clone)]
 pub struct Start {
@@ -88,6 +90,8 @@ pub struct Nova {
     pub high: f32,
     /// Nobody can see the window: it is small, or others lie over all of it.
     pub unseen: bool,
+    /// Nobody touched it for long: `pace::rests`. The first move brings a picture.
+    pub rests: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
     /// Seconds since the window opened, as the pictures count them.
@@ -140,6 +144,8 @@ pub struct Nova {
     confirms: Vec<Box<dyn FnOnce(&mut Self, bool)>>,
     /// Words that stream, on their way into their talk.
     pub flow: Flow,
+    /// The thread in front in the last picture.
+    reads: Option<ThingId>,
     disk: Option<Disk>,
     talks: HashMap<String, Talk>,
     /// Pages that would have opened in the person's own browser.
@@ -262,6 +268,7 @@ impl Nova {
             tall: true,
             high: 0.0,
             unseen: false,
+            rests: false,
             undrawn: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
@@ -294,6 +301,7 @@ impl Nova {
             gave_back: false,
             confirms: vec![],
             flow: Flow::default(),
+            reads: None,
             disk: Some(Disk::start(lies, move |done| tells.send(move |nova| nova.kept(done, words::DISK_TYPED)))),
             talks: HashMap::new(),
             #[cfg(test)]
@@ -537,6 +545,12 @@ impl Nova {
     pub fn tell_with(&mut self, words: impl Into<String>, says: &'static str, does: impl Fn(&mut Self) + 'static) {
         self.tell(words);
         self.way = Some((says, Rc::new(does)));
+    }
+
+    /// Something was let go and is where it was to go. As long as this stands there one press takes it back.
+    pub fn tell_back(&mut self, words: impl Into<String>, does: impl Fn(&mut Self) + 'static) {
+        self.tell_with(words, "Bring back", does);
+        self.note.as_mut().into_iter().for_each(|it| it.1 = self.clock + BACK);
     }
 
     pub fn way(&self) -> Option<(&'static str, Way)> {
@@ -792,6 +806,7 @@ impl Nova {
                 Down::Got { id, got } if id > devices::MINE => devices::hear(self, road, id, got),
                 Down::Got { id, got } if id > rooms::MINE => rooms::hear(self, id, got),
                 Down::Got { id, got } if id > changes::MINE => changes::got(self, id, got),
+                Down::Got { id, got } if id > crate::fresh::going::MINE => crate::fresh::going::hear(self, id, got),
                 Down::Done { id, outcome } if changes::did(self, id) => changes::done(self, id, outcome),
                 Down::Window(ask) => windows::asked(self, road, ask),
                 // Whoever waits for it knows it by its number: a page or a window.
@@ -818,6 +833,7 @@ impl Nova {
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);
                         if old.is_some_and(|old| old != host.id) {
+                            files::far::cancel_opens(self, road);
                             self.todo.retain(|it| !matches!(it, Out::Say { road: to, .. } if to == road));
                         } else if returning {
                             self.retire_turns(road);
@@ -837,6 +853,13 @@ impl Nova {
         }
         let back = rest.iter().any(|down| matches!(down, Down::Welcome { .. }));
         let list = road == HERE && rest.iter().any(|down| matches!(down, Down::Rows { .. }));
+        for down in &rest {
+            if let Down::Items { thing, .. } | Down::Grow { thing, .. } = down
+                && let Some(nova_model::Kind::Thread { pick: Some(pick) }) = self.desk.thing(*thing).map(|it| &it.kind)
+            {
+                self.flow.answers(road, *thing, &pick.agent);
+            }
+        }
         let ready = self.flow.take(road, rest, self.clock);
         self.desk.time(now());
         ready.into_iter().for_each(|down| self.tells(road, down));
@@ -882,14 +905,18 @@ impl Nova {
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        for (road, down) in if self.unseen { self.flow.out() } else { self.flow.step(self.clock) } {
-            self.tells(&road, down);
-        }
+        // Uncovering the same talk must catch up with words delivered on this first visible frame.
+        let front = self.desk.front().thing().filter(|_| !self.unseen);
+        let comes = std::mem::replace(&mut self.reads, front) != front;
+        let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
+        all.extend(self.flow.step(self.clock));
+        all.into_iter().for_each(|(road, down)| self.tells(&road, down));
         self.act(|_| ());
         reach::turn(self);
         files::comes(self);
         talk::who_answers(self);
         let looks = first::turn(self);
+        let going = crate::fresh::going::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
         let writes = plans::turn(self);
@@ -967,7 +994,7 @@ impl Nova {
         }
         let note = self.note.as_ref().map(|(_, until)| *until);
         let write = drafts::turn(self);
-        let all = [note, write, shell, writes, looks, comes, page, lent, digits, voice, calls, held, letters];
+        let all = [note, write, shell, writes, looks, going, comes, page, lent, digits, voice, calls, held, letters];
         self.flow.wakes(crate::start::LATER).into_iter().chain(all.into_iter().flatten()).reduce(f64::min)
     }
 

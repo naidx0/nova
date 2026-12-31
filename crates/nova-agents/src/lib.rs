@@ -6,6 +6,7 @@ mod claude;
 mod codex;
 mod conversation;
 mod counted;
+pub mod ends;
 mod limits;
 mod logs;
 pub mod makers;
@@ -99,6 +100,10 @@ pub trait Agent: Send + Sync {
     /// Whether its program says what it left running after a turn (`Event::Left`).
     fn says_what_it_left(&self) -> bool {
         false
+    }
+    /// Whether that has its commands in it, too. If not, the system is asked for them.
+    fn says_its_commands(&self) -> bool {
+        self.says_what_it_left()
     }
 
     /// Whether the first model of its list is the one that its program takes by itself.
@@ -360,6 +365,8 @@ pub enum Event {
     /// Without one it is a turn of its own: the agent woke by itself, say because a command it left running has ended.
     /// A prompt that waits meanwhile, or gets into that turn later, has a `Began` of its own. One turn runs at a time.
     Began(Option<String>),
+    /// This helper works at the maker of its agent, on no computer that Nova knows. Only within `Helper`.
+    Cloud,
     /// What the person said to a helper itself, where it stands in its talk. Only within `Helper`.
     Heard(String),
     /// Taken means that the agent reads it now, as far as its program says when. Of words to a helper it comes only when that is

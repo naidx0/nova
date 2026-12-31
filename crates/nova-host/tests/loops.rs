@@ -83,6 +83,7 @@ async fn starts(w: &mut Window, p: &Program, name: &str) {
         alone: false,
         copy: false,
         part: Some(name.into()),
+        follows: None,
         computer: None,
         bring: false,
     };
@@ -140,6 +141,7 @@ async fn a_helper_that_got_its_place_as_nova_broke_begins_once() {
         alone: false,
         copy: false,
         part: Some(name.into()),
+        follows: None,
         computer: None,
         bring: false,
     };

@@ -1,0 +1,316 @@
+//! What the agents of a session read on the web, as Nova itself wrote it down, and the numbers by which their answers name
+//! it. It is kept under the id of the session, so it goes with it. No address and no word of a page gets from here into a
+//! log or an error.
+
+use crate::{Host, tools, words};
+use nova_model::{
+    Body, CallState, Ended, Item, ItemId, Ms, RunId, Thing, ThingId, Tool, Who,
+    sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
+};
+use nova_store::{Keep, Result, Turn, Write};
+use std::{
+    borrow::Cow,
+    collections::{BTreeSet, HashMap},
+    sync::Arc,
+};
+
+/// Under this name the store keeps it.
+const SOURCES: &str = "sources";
+/// How an answer names them, once for each run.
+const GUIDE: &str = include_str!("sources.md").trim_ascii_end();
+/// Of what an agent looked up by itself so much is named.
+const OWN: usize = 20;
+/// So far back the end of a turn looks for what was in it.
+pub const BACK: u32 = 500;
+/// So many are listed for an agent at once, the last ones.
+const LISTED: usize = 200;
+
+pub fn kept(w: &Write, thing: ThingId) -> Result<Kept> {
+    let all: Kept = w.kept(SOURCES, thing.0)?.unwrap_or_default();
+    let pages = w.pages_read(thing)?;
+    let last = pages.iter().map(|it| it.n).max().unwrap_or(0).max(all.last);
+    Ok(Kept { pages, last, ..all })
+}
+
+/// Changes what is kept. A long search reads hundreds of pages, so of them only one that is another now is written, and what
+/// is known of all of them only when that is another.
+fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -> Result<T> {
+    let was = kept(w, thing)?;
+    let mut all = was.clone();
+    let done = does(&mut all);
+    w.keep_pages_read(thing, &was.pages, &all.pages)?;
+    // Without the page that had it nobody else would know the last number.
+    let gone = !was.pages.iter().all(|it| all.pages.iter().any(|new| new.n == it.n));
+    if gone || (&was.against, &was.named) != (&all.against, &all.named) {
+        w.keep(SOURCES, thing.0, Some(&Kept { pages: vec![], ..all }))?;
+    }
+    Ok(done)
+}
+
+/// By which number it goes, or why it is no source.
+fn says(page: &Page, all: &Kept) -> String {
+    let Some(no) = page.no else {
+        let day = page.day().map(|it| format!(", of {it}")).unwrap_or_default();
+        return match page.same.filter(|n| all.page(*n).is_some()) {
+            Some(of) => format!("is source s{}{day}. It has the same text as source s{of}, so both count once", page.n),
+            None => format!("is source s{}{day}", page.n),
+        };
+    };
+    let status = page.status.map(|it| format!(" ({it})")).unwrap_or_default();
+    format!("s{} is no source. {}{status}", page.n, no.words())
+}
+
+/// One line for each of them.
+fn list(pages: &[&Page], all: &Kept) -> String {
+    let line = |it: &&Page| {
+        let from = format!(
+            "{}{}",
+            words::clip(&words::line(&it.title), 80),
+            it.on.iter().map(|on| format!(", read on {on}")).collect::<String>()
+        );
+        let is = match (it.no, it.same.filter(|n| all.page(*n).is_some())) {
+            (Some(no), _) => {
+                format!(
+                    "s{} no source, {}{}",
+                    it.n,
+                    no.words(),
+                    it.status.map(|it| format!(" ({it})")).unwrap_or_default()
+                )
+            }
+            (None, Some(of)) => format!("s{} same text as s{of}", it.n),
+            (None, None) => format!("s{} {}", it.n, it.day().unwrap_or("without a date")),
+        };
+        format!("{is}: {} {from}", it.address)
+    };
+    pages.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+impl Host {
+    /// Writes down what a window says that an agent read there. Gives what the agent hears of it behind the words of the page.
+    pub(crate) fn read_there(self: &Arc<Self>, thing: ThingId, proof: &str, step: ItemId, seen: &[Seen]) -> String {
+        let seen: Vec<_> = seen.iter().filter(|it| is_far(&it.address)).collect();
+        if seen.is_empty() {
+            return String::new();
+        }
+        let done = self.write(Keep::Soon, |w| {
+            let mut pages: Vec<_> = seen.iter().map(|it| Page::new(it, w.now)).collect();
+            let all = change(w, thing, |all| {
+                for page in &mut pages {
+                    let at = all.takes(page.clone());
+                    // What it hears is of now, also where an older look went well.
+                    (page.n, page.same) = (all.pages[at].n, all.pages[at].same);
+                }
+                all.clone()
+            })?;
+            // The step says it too: who looks at it sees that nothing was read.
+            if let Some(no) = pages.last().and_then(|it| it.no)
+                && let Some(mut item) = w.item(step)?
+                && let Body::Did(did) = &mut item.body
+            {
+                did.no = Some(no.words().into());
+                w.put_item(item)?;
+            }
+            Ok((all, pages))
+        });
+        let Ok((all, pages)) = done else { return String::new() };
+        let text = match &*pages {
+            [page] => format!("This page {}.", says(page, &all)),
+            pages => tools::data("the pages that it read", &list(&pages.iter().collect::<Vec<_>>(), &all)),
+        };
+        self.passes.guided(proof, format!("\n{text}"), GUIDE)
+    }
+
+    /// All that was read for this session, for its agent. Nothing: nothing was.
+    pub(crate) fn sources(self: &Arc<Self>, thing: ThingId) -> Result<Option<String>> {
+        let all = self.write(Keep::Soon, |w| kept(w, thing))?;
+        if all.pages.is_empty() {
+            return Ok(None);
+        }
+        let more = all.pages.len().saturating_sub(LISTED);
+        let mut text = list(&all.pages.iter().skip(more).collect::<Vec<_>>(), &all);
+        if more > 0 {
+            text = format!("({more} older ones are not in this list)\n{text}");
+        }
+        for it in &all.against {
+            text += &format!("\ns{} says the opposite of s{}", it.two[0], it.two[1]);
+        }
+        Ok(Some(tools::data("the pages that were read for this session", &text)))
+    }
+}
+
+/// What this one said or found, for the other: with the pages behind it, under the numbers that they have there. All that a
+/// helper read counts for the one that it works for, of anybody else only what the words name.
+pub fn carried<'a>(w: &mut Write, from: ThingId, to: ThingId, text: &'a str) -> Result<Cow<'a, str>> {
+    if from == to {
+        return Ok(Cow::Borrowed(text));
+    }
+    let helps = w.thing(from)?.is_some_and(|it| it.from == Some(to));
+    let cited: BTreeSet<u32> = marks(text).iter().flat_map(|it| it.all().collect::<Vec<_>>()).collect();
+    if cited.is_empty() && !helps {
+        return Ok(Cow::Borrowed(text));
+    }
+    let its = kept(w, from)?;
+    // Another computer has a list of its own and does not hear of this one.
+    if w.thing(to)?.is_none() || tools::afar::is_far(w, to)? {
+        return Ok(changed(text, |n| its.page(n).map(|it| it.address.clone())));
+    }
+    let of = |n: &u32| its.page(*n).map(Page::counts_as);
+    let wants = |it: &&Page| helps || cited.contains(&it.n) || cited.iter().filter_map(of).any(|n| n == it.n);
+    let pages: Vec<_> = its.pages.iter().filter(wants).collect();
+    if pages.is_empty() {
+        return Ok(changed(text, |_| None));
+    }
+    let mut numbers = HashMap::new();
+    change(w, to, |mine| {
+        for page in &pages {
+            let at = mine.takes((*page).clone());
+            numbers.insert(page.n, mine.pages[at].n);
+        }
+        // One from another computer comes without its print, but whether it is a copy was asked there.
+        for (copy, of) in pages.iter().filter_map(|it| Some((it.n, it.same?))) {
+            if let (Some(copy), Some(of)) = (numbers.get(&copy), numbers.get(&of)) {
+                mine.is_copy(*copy, *of);
+            }
+        }
+        for it in &its.against {
+            if let [Some(a), Some(b)] = it.two.map(|n| numbers.get(&n)) {
+                mine.stands_against(*a, *b, it.at);
+            }
+        }
+    })?;
+    Ok(changed(text, |n| numbers.get(&n).filter(|n| **n > 0).map(|n| format!("s{n}"))))
+}
+
+/// The same for a message, by whoever says it.
+pub fn said<'a>(w: &mut Write, by: &Who, to: ThingId, text: &'a str) -> Result<Cow<'a, str>> {
+    if let Who::Agent(from) = by { carried(w, *from, to, text) } else { Ok(Cow::Borrowed(text)) }
+}
+
+/// Words that are read later on, when nobody knows any more whose numbers these are.
+pub fn bare(text: &mut String) {
+    if let Cow::Owned(it) = changed(text, |_| None) {
+        *text = it;
+    }
+}
+
+/// What the end of a turn needs from its rows, which are read once for all that asks.
+pub struct Rows {
+    marks: Vec<Mark>,
+    /// What its program looked up with a tool of its own, the first one first.
+    looked: Vec<(Ms, String)>,
+}
+
+/// `items`: the last ones of its session, the newest first.
+pub fn rows(items: &[Item], run: RunId) -> Rows {
+    let mut rows = Rows { marks: vec![], looked: vec![] };
+    for item in items.iter().rev() {
+        match &item.body {
+            Body::Words { text, .. } if item.run == Some(run) => rows.marks.extend(marks(text)),
+            Body::Call(call)
+                if call.tool == Tool::Web
+                    && call.state != CallState::Refused
+                    && nova_model::files::local(&call.target).is_none() =>
+            {
+                let target = call.target.trim();
+                let what = if target.contains("://") { shown(target) } else { words::clip(&words::line(target), 120) };
+                rows.looked.push((item.at, what));
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+/// The turn is over. It says what was read for it since the person last spoke, and what its words name.
+pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut Ended) -> Result<()> {
+    let mut all = kept(w, thing.id)?;
+    let named = |mark: &Mark| mark.all().filter(|n| all.page(*n).is_some()).collect::<Vec<_>>();
+    let cited: BTreeSet<u32> = rows.marks.iter().flat_map(named).collect();
+    if !cited.is_empty() {
+        let now = w.now;
+        all = change(w, thing.id, |all| {
+            rows.marks.iter().flat_map(Mark::against).for_each(|[a, b]| all.stands_against(a, b, now));
+            all.named.extend(&cited);
+            all.clone()
+        })?;
+    }
+    // Its helpers read for the same question over more than one turn. What nobody named is only of this one.
+    let since = if cited.is_empty() { turn.at } else { thing.spoke.map_or(turn.at, |it| it.min(turn.at)) };
+    let mut read = all.since(since, &cited);
+    for (_, what) in rows.looked.iter().filter(|it| it.0 >= since) {
+        read.own.many += 1;
+        if !what.is_empty() && read.own.what.len() < OWN && !read.own.what.contains(what) {
+            read.own.what.push(what.clone());
+        }
+    }
+    if !read.is_empty() {
+        ended.read = Some(read.into());
+    }
+    Ok(())
+}
+
+/// A turn of a session on another computer ended. Its list stands here under the row of it, by its own numbers.
+pub fn comes(w: &mut Write, thing: ThingId, read: &mut Read, on: &str) -> Result<()> {
+    let now = w.now;
+    change(w, thing, |all| {
+        for page in &mut read.pages {
+            page.on.get_or_insert_with(|| on.into());
+            match all.pages.iter_mut().find(|it| it.is == page.is) {
+                Some(was) => *was = page.clone(),
+                None => all.pages.push(page.clone()),
+            }
+            all.last = all.last.max(page.n);
+        }
+        let new = read.against.iter().filter(|two| !all.against.iter().any(|it| it.two == **two)).copied();
+        let new: Vec<_> = new.map(|two| Against { two, at: now }).collect();
+        all.against.extend(new);
+        let more = all.pages.len().saturating_sub(nova_model::sources::MOST);
+        all.pages.drain(..more);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::sources::Print;
+    use nova_store::Store;
+
+    /// A long search reads hundreds of pages, and with each of them only that one is written.
+    #[test]
+    fn one_more_page_writes_a_few_kilobytes_also_behind_three_hundred() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("nova.db");
+        let mut store = Store::open(&file).unwrap();
+        let looks = rusqlite::Connection::open(&file).unwrap();
+        let thing = ThingId::new();
+        // What the last write put on the disk: from here on the log begins anew.
+        let written = || {
+            looks.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get::<_, usize>(1)).unwrap() * (4096 + 24)
+        };
+        let word = |n: usize| (0..8).map(|at| char::from(b'a' + (n >> (at * 3) & 7) as u8)).collect::<String>();
+        let page = |n: usize| {
+            let line =
+                |at: usize| format!("Of {} and {} a page says something of its own. ", word(n), word(at + 1_000));
+            Seen {
+                address: format!("https://harbour.example/boats/{n}?q=when+does+the+ferry+to+the+island+leave"),
+                title: format!("Boat {n}: when it leaves, what it costs and who may come along on it"),
+                status: Some(200),
+                print: Print::of(&(0..200).map(line).collect::<String>()),
+                ..Seen::default()
+            }
+        };
+        let mut all = vec![];
+        written();
+        for n in 0..300 {
+            let new = Page::new(&page(n), 1);
+            store.write(Keep::Soon, |w| change(w, thing, |all| all.takes(new))).unwrap();
+            all.push(written());
+        }
+        let (most, sum) = (all.iter().max().unwrap(), all.iter().sum::<usize>());
+        assert!(*most < 40_000 && sum < 300 * 16_000, "at the most {most} bytes for one page, {sum} for all");
+        let there = store.write(Keep::Soon, |w| kept(w, thing)).unwrap().0;
+        let numbers: Vec<_> = there.pages.iter().map(|it| it.n).collect();
+        assert_eq!((numbers, there.last), ((1..=300).collect(), 300), "in the order in which they were read");
+        assert!(there.pages.iter().all(|it| !it.print.is_empty()));
+    }
+}

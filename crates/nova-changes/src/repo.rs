@@ -288,6 +288,23 @@ impl Repo {
         Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed })
     }
 
+    /// The names of all that Nova's index of this folder has, and of what goes with it. No book names these yet.
+    pub fn holds(&self) -> Result<Vec<String>> {
+        let mut all: Vec<String> = self.known.raw.values().chain(&self.known.tree).cloned().collect();
+        if self.own.join(INDEX.as_path()).is_file() {
+            // The index remembers the trees of folders in which nothing changed. The next one takes them from there, and git does
+            // not write them again.
+            all.push(self.mine.word(&["write-tree", "--missing-ok"])?);
+            let out = self.mine.run(&["ls-files", "--stage", "-z"], b"")?;
+            // Before the path, which may be no words.
+            all.extend(
+                records(&out)
+                    .filter_map(|it| Some(words(it.split(|b| *b == b'\t').next()?)?.split(' ').nth(1)?.into())),
+            );
+        }
+        Ok(all)
+    }
+
     /// Those of them that need a program of the folder's own. Without it git takes them for something else, and a commit would
     /// have in it what was to stay out: a secret as it can be read.
     fn closed(&self, paths: &[String]) -> Result<BTreeSet<String>> {

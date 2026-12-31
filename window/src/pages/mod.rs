@@ -9,6 +9,7 @@ mod behind;
 mod brings;
 mod does;
 pub mod extensions;
+mod fills;
 mod fresh;
 mod gives;
 mod glass;
@@ -18,6 +19,10 @@ mod kept;
 mod places_tests;
 pub use hand::page_of;
 mod keys;
+/// The before and after of each change, which is built in the version before too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
@@ -35,7 +40,7 @@ pub fn plain<T>(opens: impl FnOnce() -> T) -> T {
     opens()
 }
 #[cfg(windows)]
-pub use under::{leaves, plain, swap};
+pub use under::{card, leaves, plain, swap};
 /// What a walk over the real window wants of it: see `unseen`. Nobody can want anything of the program that people get.
 pub fn asks(what: &str) -> bool {
     cfg!(feature = "harness")
@@ -87,10 +92,9 @@ use crate::talk::sees;
 pub use behind::{large, lines, rests, shows};
 pub use brings::{brings, ends, first_setup, imported, marked, marks, setup};
 pub use does::{opens as says_why, was_slow};
+pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
-pub use glass::tells;
-#[cfg(target_os = "macos")]
-pub use glass::{meet, shown};
+pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
 #[cfg(test)]
@@ -186,6 +190,8 @@ pub struct Web {
     extensions: extensions::Extensions,
     brings: brings::Brings,
     without: places::Without,
+    /// Where no password is offered to be filled in.
+    fills: fills::Fills,
     here: fresh::Here,
     /// Pages that the person opened for what stands at their address, and whether a sign-in came between.
     bound: HashMap<ThingId, (String, bool)>,
@@ -311,6 +317,7 @@ impl Web {
         self.extensions = extensions::Extensions::read(kept);
         self.brings = brings::Brings::read(kept);
         self.without = places::Without::read(kept);
+        self.fills = fills::Fills::read(kept);
     }
 
     fn id(&self, thing: ThingId) -> Option<PageId> {
@@ -365,6 +372,12 @@ fn web(nova: &mut Nova) -> &mut Web {
 /// The own sign of a site, when it is known.
 pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> bool {
     seen(nova).known.icon(url).map(|it| icon::shows(doc, at, it)).is_some()
+}
+
+/// The site that one was at has this sign.
+#[cfg(test)]
+pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
+    web(nova).known.has_icon(url, png);
 }
 
 pub fn has_sign(nova: &Nova, url: &str) -> bool {
@@ -707,7 +720,14 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
 pub fn in_front(nova: &mut Nova, on: bool) {
     let web = web(nova);
     web.front = on;
+    // What ran here a minute ago is nothing for whoever comes back.
+    if on {
+        web.here.looked = None;
+    }
     web.pages.iter().for_each(|pages| pages.in_front(on));
+    if on {
+        crate::fresh::going::anew(nova);
+    }
 }
 
 /// The engine hears which pages are pinned, and which stand beside a talk that is out of sight.

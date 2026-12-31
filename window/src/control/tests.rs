@@ -497,9 +497,15 @@ fn the_likely_answer_of_a_letter_is_read_in_its_field_before_enter_sends_it() {
     let sent = || std::fs::read_to_string(mail.path().join("sent")).unwrap_or_default();
     let whole = "Good morning,\n350 g, as last time.";
     let takes = |s: &mut Screen| {
-        let row = line(s, "300 g");
-        s.over(row);
-        s.run(400.0);
+        // A letter that comes late moves the lines. What has only just come under the pointer opens, and is not answered.
+        let row = loop {
+            let (row, was) = (line(s, "300 g"), s.rect(line(s, "300 g")));
+            s.over(row);
+            s.run(400.0);
+            if s.rect(line(s, "300 g")) == was {
+                break line(s, "300 g");
+            }
+        };
         let answer = s.part(row, ".mail-acts > .act");
         assert_eq!(s.window.ui.text_content(answer), "350 g, as last time.");
         for wide in [860.0, 1440.0] {
@@ -1340,7 +1346,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     alt(&mut s, '1');
     assert_eq!(lane(&s, "Needs you"), "");
     assert!(!apart(&mut s).iter().any(|it| it.starts_with("In progress")));
-    assert!(s.says(".centre").contains("Nothing needs you."), "{}", s.says(".centre"));
+    // The list of what came in is asked for only now.
+    s.until("nothing needs me", |s| s.says(".centre").contains("Nothing needs you."));
     memory(&mut s);
     s.press("[id^=\"knows-\"] .entry");
     assert!(
@@ -2898,6 +2905,36 @@ fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     assert!(!s.window.nova.desk.calls(), "it stays as one left it");
 }
 
+#[test]
+fn general_picks_a_default_model_for_new_sessions() {
+    let mut s = Screen::with(|data| {
+        let mut agents = made_up("2.1.300", true);
+        agents[1]["models"] = json!(["Codex First", "Codex Second"]);
+        tells(data, "agents.json", &agents);
+    });
+    s.press("#settings");
+    s.until("who begins", |s| !s.all("#begins-with").is_empty());
+    to_row(&mut s, "#begins-with");
+    s.press("#begins-with");
+    s.choose("Codex");
+    s.until("the default model", |s| s.says("#default-model") == "Codex First");
+    to_row(&mut s, "#default-model");
+    s.press("#default-model");
+    s.run(200.0);
+    s.shot("default-model-menu-night");
+    s.choose("Codex Second");
+    s.until("Codex with its selected model", |s| {
+        s.says("#begins-with") == "Codex" && s.says("#default-model") == "Codex Second"
+    });
+    s.shot("default-model-selected-night");
+    assert!(s.window.nova.act(|d| d.set("frame", "dusk")));
+    to_row(&mut s, "#default-model");
+    s.shot("default-model-selected-dusk");
+    let mut s = s.again();
+    s.press("#settings");
+    s.until("the choice after reopening", |s| s.says("#default-model") == "Codex Second");
+}
+
 /// What a switch costs is told to who points at it.
 #[test]
 fn no_switch_of_general_has_a_line_under_it() {
@@ -3768,6 +3805,10 @@ fn pictures_of_the_inbox() {
                 s.window.ui.set_viewport(w, h, 2.0);
                 s.run(700.0);
                 if name.ends_with("-over") {
+                    // Beside what one reads there is no room for the list.
+                    if w < 1000.0 {
+                        continue;
+                    }
                     let all = s.all(".mail-one");
                     s.over(
                         all.iter()
@@ -3777,12 +3818,16 @@ fn pictures_of_the_inbox() {
                     );
                     s.run(300.0);
                 }
-                if name.starts_with("kind") {
-                    s.window.ui.scroll_into_view(s.one(".need-large"), stencil_ui::ScrollBlock::Center);
+                // A pull request with its page is read from its top.
+                if let Some(it) = s.all(".need-large").first().filter(|_| name.starts_with("kind")) {
+                    s.window.ui.scroll_into_view(*it, stencil_ui::ScrollBlock::Center);
                     s.run(300.0);
                 }
                 s.picture(&folder.join(format!("inbox-{name}-{w}.png")));
             }
+            // What is pressed next stands in the list, and that is out of sight in the narrow one.
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.run(700.0);
         };
         let (_mail, mut s) = if many == 25 { mailbox() } else { (tempfile::tempdir().unwrap(), Screen::new()) };
         s.asks_first();
@@ -3839,7 +3884,17 @@ fn pictures_of_the_inbox() {
                 .into_iter()
                 .enumerate()
             {
+                // Only the lines in sight are made, and the letters stand below what was asked.
+                s.wheel(".mail-list", -20_000.0);
+                for _ in 0..20 {
+                    if s.each(".mail-row").iter().any(|it| it.contains(says)) {
+                        break;
+                    }
+                    s.wheel(".mail-list", 300.0);
+                }
                 let words = s.part(line(&s, says), ".mail-one");
+                s.window.ui.scroll_into_view(words, stencil_ui::ScrollBlock::Center);
+                s.run(300.0);
                 s.press_with(words, PointerButton::Primary);
                 read(&mut s);
                 assert!(s.says(".mail-row.here").contains(says) && !s.says(".mail-open").is_empty(), "{says}");
@@ -4782,6 +4837,7 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     inbox(&mut s);
     s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
+    assert!(s.all("#clear-all").is_empty());
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."

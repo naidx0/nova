@@ -37,8 +37,9 @@ use windows_sys::Win32::System::Threading::{
 
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongW,
-    IsIconic, IsWindowVisible, KillTimer, SetTimer, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GW_HWNDPREV, GWL_EXSTYLE, GetSystemMetrics, GetWindow,
+    GetWindowLongW, IsIconic, IsWindowVisible, KillTimer, SM_REMOTESESSION, SetTimer, WINEVENT_OUTOFCONTEXT,
+    WS_EX_LAYERED, WS_EX_TRANSPARENT,
 };
 
 #[link(name = "ntdll")]
@@ -47,6 +48,19 @@ unsafe extern "system" {
     fn NtSetInformationProcess(it: HANDLE, what: PROCESSINFOCLASS, value: *const u32, long: u32) -> NTSTATUS;
     /// In no header either. What is in one asks for every thread of the computer, thousands of them.
     fn NtGetNextThread(of: HANDLE, last: HANDLE, ask: u32, how: u32, flags: u32, next: *mut HANDLE) -> NTSTATUS;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    /// Its header is one more feature for a single line. The usual clocks of Windows go on while it sleeps.
+    fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32;
+}
+
+pub fn awake_for() -> Duration {
+    let mut time = 0;
+    // SAFETY: it writes one number, in steps of 100 ns.
+    unsafe { QueryUnbiasedInterruptTime(&raw mut time) };
+    Duration::from_nanos(time.saturating_mul(100))
 }
 
 /// All that run: number, who started it, name in small letters without its end.
@@ -226,6 +240,11 @@ pub fn saves_power() -> bool {
         let mut now: SYSTEM_POWER_STATUS = std::mem::zeroed();
         GetSystemPowerStatus(&mut now) != 0 && now.SystemStatusFlag == 1
     }
+}
+
+pub fn remote() -> bool {
+    // SAFETY: it only asks.
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
 }
 
 /// A computer that does not know it has no battery.
