@@ -431,13 +431,23 @@ fn no_number_stands_on_a_name_in_any_window() {
             s.window.ui.set_viewport(wide, high, 1.0);
             s.until("the answers", |s| !s.all(".minute-plan").is_empty());
             s.run(400.0);
+            let which = if all == json!([]) { "first" } else { "uses" };
+            s.shots(&format!("numbers-{which}-{high}"), &[(wide, high)], 400.0);
             for tile in s.all(".minute-plan") {
-                let name = s.rect(s.window.ui.query_all_in(tile, ".minute-name").unwrap()[0]);
-                for key in s.window.ui.query_all_in(tile, ".minute-key").unwrap() {
-                    let key = s.rect(key);
-                    let meets = |at: usize| key[at] < name[at] + name[at + 2] && name[at] < key[at] + key[at + 2];
-                    let says = s.window.ui.text_content(tile);
-                    assert!(!(meets(0) && meets(1)), "{wide} x {high}, {says}: {key:?} on {name:?}");
+                let ui = &mut s.window.ui;
+                let keys = ui.query_all_in(tile, ".minute-key").unwrap();
+                assert_eq!(keys.len(), 1);
+                let key = ui.rect(keys[0]).raw();
+                let words =
+                    ui.query_all_in(tile, "span").unwrap().into_iter().filter(|it| !ui.matches(*it, ".minute-key"));
+                for text in words.flat_map(|it| ui.children(it).to_vec()).filter(|it| ui.node(*it).is_text()) {
+                    let says = ui.text_content(text);
+                    let [from, to] = [0, says.len()].map(|at| stencil_ui::TextPos::new(ui, text, at));
+                    for it in ui.text_rects(from, to) {
+                        let beside = key.x >= it.x + it.w + 3.0 || it.x >= key.x + key.w + 3.0;
+                        let over = key.y >= it.y + it.h || it.y >= key.y + key.h;
+                        assert!(beside || over, "{wide} x {high}, {says}: {key:?} on {it:?}");
+                    }
                 }
             }
         }
