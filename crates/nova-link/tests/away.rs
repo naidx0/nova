@@ -549,6 +549,17 @@ mod unsure {
         let (known, ()) = tokio::join!(until_known(&road, least, most, slow), wakes);
         assert_eq!(known, Ok("awake"));
     }
+
+    /// Who asks for one short time only gives the same for both, and the clock of the whole question starts a moment earlier.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_is_away_is_called_so_also_when_all_the_time_is_over_at_once() {
+        let (least, most) = (Duration::from_millis(3_001), Duration::from_secs(3));
+        let silent = std::future::pending::<Option<()>>;
+        let (road, ..) = there();
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Unknown));
+        road.gone.send_replace(true);
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Away));
+    }
 }
 
 /// Whoever taps again and again while a slow relay works must still get there.
