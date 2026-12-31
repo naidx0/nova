@@ -1,11 +1,14 @@
 //! Read the headings in the two skill folders, without executing anything from them.
+mod carries;
 pub(crate) mod facts;
 pub(crate) mod gone;
 mod link;
 use crate::{Host, tools};
 use granit_parser::{Event, Parser};
 use nova_agents::SkillFile;
-use nova_model::{ActId, Body, No, NoCode, Skill, SkillId, SkillNotice, SkillSource, ThingId, Who, WorkspaceId, files};
+use nova_model::{
+    ActId, Body, Ms, No, NoCode, Skill, SkillId, SkillNotice, SkillSource, ThingId, Who, WorkspaceId, files,
+};
 use nova_store::{Keep, Write, no};
 use std::{
     fs,
@@ -282,8 +285,11 @@ pub(crate) fn component(part: &str) -> bool {
 }
 
 struct Package {
+    /// Its folder, also in other ones.
     name: String,
     files: Vec<(String, Vec<u8>, bool)>,
+    /// When it was changed last where it came from.
+    at: Option<Ms>,
 }
 
 // The rename and the receipt are on different disks. Between them keep the identity of the
@@ -318,6 +324,15 @@ impl Adding {
                 && fs::read(file).is_ok_and(|bytes| Uuid::new_v5(&self.request, &bytes) == *stamp)
         })
     }
+}
+
+/// Every window looks at the list again, and the next turn begins with another one.
+fn told_all(w: &mut Write) -> nova_store::Result<()> {
+    for space in w.workspaces()? {
+        changed(w, space.id)?;
+        w.put_workspace(space)?;
+    }
+    Ok(())
 }
 
 pub fn received(w: &mut Write, id: ActId) -> nova_store::Result<()> {
@@ -388,7 +403,7 @@ impl Host {
                     })?;
                 let description = serde_json::json!(description);
                 let text = format!("---\nname: {name}\ndescription: {description}\n---\n\n{words}\n");
-                Package { name: name.clone(), files: vec![("SKILL.md".to_owned(), text.into_bytes(), false)] }
+                Package { name: name.clone(), files: vec![("SKILL.md".to_owned(), text.into_bytes(), false)], at: None }
             }
             SkillSource::Link(offer) => self.fetch_skill(offer).await?,
         };
@@ -405,8 +420,7 @@ fn could_not_save() -> No {
 
 impl Package {
     fn install(self, host: &Arc<Host>, project: &Path, id: ActId, request: Uuid) -> Result<(), No> {
-        if !named(&self.name)
-            || !component(&self.name)
+        if !self.name.split('/').all(|part| named(part) && component(part))
             || self.files.iter().any(|(name, ..)| name.len() > 512 || !name.split('/').all(component))
         {
             return Err(no(NoCode::Invalid, "This skill has a file name Nova cannot use."));
@@ -415,7 +429,8 @@ impl Package {
             fs::create_dir_all(project).map_err(|_| could_not_save())?;
         }
         let mut root = project.to_owned();
-        for dir in [".agents", "skills"] {
+        let (above, last) = self.name.rsplit_once('/').map_or((None, &*self.name), |(above, it)| (Some(above), it));
+        for dir in [".agents", "skills"].into_iter().chain(above.into_iter().flat_map(|it| it.split('/'))) {
             root.push(dir);
             match fs::create_dir(&root) {
                 Ok(()) => {}
@@ -423,7 +438,11 @@ impl Package {
                 _ => return Err(could_not_save()),
             }
         }
-        let destination = root.join(&self.name);
+        // What lies in a skill is a part of it, and none of its own.
+        if above.is_some() && root.join("SKILL.md").symlink_metadata().is_ok() {
+            return Err(could_not_save());
+        }
+        let destination = root.join(last);
         let exists = || no(NoCode::Clash, "This project already has a folder with that name.");
         if destination.symlink_metadata().is_ok() {
             return Err(exists());
@@ -444,6 +463,10 @@ impl Package {
             }
             let mut file = options.create_new(true).write(true).open(file).map_err(|_| could_not_save())?;
             file.write_all(&body).and_then(|()| file.sync_all()).map_err(|_| could_not_save())?;
+            if let Some(at) = self.at.and_then(|at| u64::try_from(at).ok()) {
+                // Only what the list says of it. Without that it is as good.
+                _ = file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at));
+            }
         }
         host.write(Keep::Disk, |w| w.keep(ADDING, id.0, Some(&adding))).map_err(crate::failed)?;
         put_new(stage.path(), &destination).map_err(|e| {

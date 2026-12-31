@@ -247,12 +247,14 @@ fn begin(w: &mut Write, call: ItemId) -> Result<Option<Helper>> {
         model: None,
         ..it.clone()
     });
+    let batch = crate::batches::joins(w, &of)?;
     w.put_thing(Thing {
         ran: ran.into_iter().collect(),
         line: words::AT_WORK.into(),
         role: it.kind.clone(),
         mark: Mark::Working { work: Work::Think },
         from: Some(from),
+        batch,
         inside: true,
         call: Some(call),
         ..Thing::new(thing, of.workspace, kind, name, w.now)

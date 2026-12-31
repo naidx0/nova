@@ -39,7 +39,7 @@ fn did(what: What, thing: ThingId, name: &str) -> Body {
     })
 }
 
-fn mine(text: &str) -> Body {
+pub(super) fn mine(text: &str) -> Body {
     let (text, files) = (text.into(), vec![]);
     Body::Said(Said {
         by: Who::Me,

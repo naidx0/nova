@@ -18,6 +18,45 @@
 .set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
 .set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
 .set-list.on { font: var(--name); }
+.set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
+/* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
+.cards { display: grid; gap: 12px; padding-top: 6px; }
+.cards-next { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
+.card-wide { padding: 18px; border-radius: var(--r-pane); background: var(--soft); animation: appears var(--slides) var(--lands); }
+.card-head { padding: 0 10px 10px; font: var(--finds); }
+.card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 44px; padding: 0 10px; }
+.card-row > .act.bare { margin-left: auto; }
+.card-row-sign { flex: none; display: grid; place-items: center; width: 20px; height: 20px; }
+.card-row-words { flex: 1 1 120px; min-width: 0; display: grid; }
+.card-row-name { font: var(--name); }
+.card-row-second, .card-tells { font: var(--second); color: var(--words3); }
+.card-tells { padding: 10px 10px 0; }
+.card-ends { display: flex; justify-content: flex-end; padding-top: 6px; margin-bottom: -6px; }
+.card-ends:empty { display: none; }
+.card-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.card-plan { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 100%; height: 92px; padding: 0 6px; border-radius: var(--r-pane); background: var(--under); color: var(--words); text-align: center; }
+.card-plan:hover { background: var(--soft-on); }
+.card-plan > svg { width: 24px; height: 24px; margin-bottom: 6px; }
+.card-plan-name { font: var(--name); }
+.card-ideas > * > button { background: var(--under); }
+.card-ideas > * { gap: 6px; padding-top: 0; }
+.card-ideas > * > button:hover { background: var(--soft-on); }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr)); gap: 12px; }
+.card-grid:empty { display: none; }
+.card-small { position: relative; display: flex; flex-direction: column; min-height: 112px; padding: 14px; border-radius: var(--r-pane); background: var(--fill-1); }
+.card-small.card-open { background: var(--under); }
+.card-small:has(> .card-whole:hover) { background: var(--soft); }
+.card-whole { position: absolute; inset: 0; border-radius: var(--r-pane); }
+.card-small > :not(.card-whole) { position: relative; pointer-events: none; }
+.card-small .act { pointer-events: auto; }
+.card-signs { display: flex; gap: 10px; height: 20px; margin-bottom: 8px; }
+.card-signs svg { width: 20px; height: 20px; }
+.card-browser { display: grid; place-items: center; width: 20px; height: 20px; }
+:is(.card-browser, .card-row-sign) > * { display: block; width: 20px; height: 20px; }
+.card-title { font: var(--name); }
+.card-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 28px; margin-top: auto; }
+.card-says { color: var(--words3); font: var(--second); }
+.card-tick { flex: none; color: var(--ok-ink); }
 @container set (min-width: 800px) {
   .set-lists { width: 196px; gap: 4px; padding: 16px 0 16px 16px; }
   .set-page { padding-right: 20px; }
@@ -374,6 +413,7 @@
   .set-lists > .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
   .set-lists > .set-list.on { background: var(--picked); color: var(--words); }
   .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
+  .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
   /* Under its words, from one edge to the other. */
   .settings-size { flex: 1 1 100%; justify-content: space-between; }

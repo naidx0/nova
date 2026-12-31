@@ -366,7 +366,7 @@ fn first(less: bool) {
         pool.spawn(move || drop(gate.lock().map(|it| it.recv())));
     }
     s.window.ui.set_reduced_motion(less);
-    s.press("#settings");
+    s.general();
     let head = |s: &mut crate::tests::Screen| {
         let [x, y, wide, high] = s.rect(s.one(".set-head > .ribbon")).map(|it| it as u32);
         let image = s.image();
@@ -697,7 +697,7 @@ fn opens_once(does: &str, dir: std::path::PathBuf) {
     if does == "before" {
         stencil_ui::gfx::register_paint(super::program());
     }
-    s.press("#settings");
+    s.general();
     let (begins, mut all, mut there) = (Instant::now(), vec![], None);
     while begins.elapsed() < Duration::from_secs(3) {
         all.push(picture(&mut s));
@@ -739,7 +739,7 @@ fn the_head_of_the_settings_can_be_read_in_every_look() {
         s.window.nova.act(|d| d.set("frame", look.key()));
         for (wide, high) in [(480.0, 660.0), (860.0, 900.0), (1440.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
-            s.press("#settings");
+            s.general();
             s.run(600.0);
             comes(&mut s);
             let ribbon = s.one(".set-head > .ribbon");
@@ -776,7 +776,7 @@ fn the_head_of_the_settings_can_be_read_in_every_look() {
 fn a_low_window_and_the_other_pages_keep_their_plain_head() {
     let mut s = crate::tests::Screen::new();
     s.window.ui.set_viewport(860.0, 900.0, 2.0);
-    s.press("#settings");
+    s.general();
     s.run(600.0);
     let tall = |s: &mut crate::tests::Screen| s.rect(s.one(".set-head"))[3];
     assert_eq!(tall(&mut s), 148.0);

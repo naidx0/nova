@@ -100,6 +100,11 @@ pub fn others(d: &Desk) -> impl Iterator<Item = usize> + '_ {
     own.filter(move |at| home.is_some_and(|home| home != *at) && !taken_back(d, *at))
 }
 
+/// Somebody can answer on another computer of the person, also while that one is off.
+pub fn answers_elsewhere(d: &Desk) -> bool {
+    others(d).any(|at| d.agents_at(at).unwrap_or_default().iter().any(|it| it.is() == Is::Good))
+}
+
 /// The person took back the pairing at that computer, so nothing of it is lent here any more.
 pub fn taken_back(d: &Desk, at: usize) -> bool {
     d.hosts[at].refused()
