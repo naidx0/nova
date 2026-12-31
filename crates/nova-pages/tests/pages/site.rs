@@ -597,6 +597,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
         // One finger-wide target as large as the page, and a picture that comes late.
         "/under-late" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        "/under-renames" => page("<script>history.replaceState(0,'','/under-renames?'+Date.now())</script><body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
         // What cannot be loaded again as it stands there.
         "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),
         "/answered" => page("<h1>Number 4711</h1>"),

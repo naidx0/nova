@@ -116,7 +116,9 @@ fn what_one_saw_of_it_last_is_as_large_as_it_was() {
     let (wide, high) = size_of(&last);
     // A Mac may draw two dots for each point.
     assert_eq!((wide % 700, wide * 5), (0, high * 7), "{wide} by {high}");
+    w.clear();
     w.does(page, "");
+    w.until("its first words", || w.heard(page, |n| *n == News::Drawn));
     assert!(w.pages.last(page).is_none(), "nobody shows it any longer");
 }
 
@@ -343,6 +345,8 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
 fn where_somebody_did_something_it_stays_four_times_as_long() {
     let (_data, w) = crate::world();
     begins(&w);
+    // Every half minute it is looked who goes, and at one of those looks the first two have to go alone.
+    w.pages.away_after(LONG * 4);
     let read = left(&w, "/count", "");
     let did = left(&w, "/count", r#"press("Add")"#);
     // That press led to another page, and there nobody did anything.
@@ -437,33 +441,39 @@ fn back_and_forth_go_on_as_before() {
     there(1);
 }
 
-/// One presses the first line of a list, and another came to stand there meanwhile.
+/// One presses the first line of a list, and another came to stand there meanwhile. The second one names itself anew as it
+/// comes, as many a site does.
 #[cfg(windows)]
 #[test]
 fn no_press_goes_through_the_picture_that_lies_over_a_page() {
     let (_data, w) = crate::world();
     begins(&w);
-    let page = shown(&w, "/under-late");
+    let pages = ["/under-late", "/under-renames"].map(|path| (path, shown(&w, path)));
     three(&w);
-    goes(&w, page, "a page that comes back slowly");
+    pages.iter().for_each(|(path, page)| goes(&w, *page, path));
     let pressed = || w.site.asked().iter().filter(|it| it.contains(" /pressed ")).count();
-    let press = || {
-        for does in [Does::Down(Button::Left), Does::Up(Button::Left)] {
-            w.pages.mouse(page, Mouse { does, at: (300, 300), held: [false; 3], ctrl: false, shift: false });
-        }
-    };
     let (_room, place) = pane(&w, 700, 500);
-    w.clear();
-    w.pages.place(page, place);
-    w.until("its first words", || {
+    for (path, page) in pages {
+        let press = || {
+            for does in [Does::Down(Button::Left), Does::Up(Button::Left)] {
+                w.pages.mouse(page, Mouse { does, at: (300, 300), held: [false; 3], ctrl: false, shift: false });
+            }
+        };
+        assert!(w.pages.last(page).is_some(), "{path} has a picture that lies over it");
+        w.clear();
+        let before = pressed();
+        w.pages.place(page, place);
+        w.until("its first words", || {
+            press();
+            w.wait(Duration::from_millis(20));
+            w.heard(page, |n| *n == News::Drawn)
+        });
+        w.wait(Duration::from_millis(500));
+        assert_eq!(pressed() - before, 0, "through the picture of {path}; heard {:?}", w.news.borrow());
         press();
-        w.wait(Duration::from_millis(20));
-        w.heard(page, |n| *n == News::Drawn)
-    });
-    w.wait(Duration::from_millis(500));
-    assert_eq!(pressed(), 0, "through the picture");
-    press();
-    w.until("a press", || pressed() == 1);
+        w.until("a press", || pressed() - before == 1);
+        w.pages.place(page, None);
+    }
 }
 
 /// The microphone is made up by the engine. On a Mac this bare program has none.
