@@ -174,6 +174,10 @@ fn read(root: &Path) -> All {
 /// What a host does not know of these it refuses whole, in words. A window keeps such an act as it is.
 const REFUSED: [&str; 2] = ["crates/nova-model/src/act.rs Act", "crates/nova-model/src/link.rs Get"];
 
+/// Each question of these has a line of its own, from a window to the engine of the same computer. An older engine ends that
+/// one line when it does not know the question, and whoever asked goes on without an answer. So new ones may come at the end.
+const HANGS_UP: [&str; 1] = ["crates/nova-road/src/control.rs Ask"];
+
 /// All types that can come within one of `roots`, but not what is refused before that.
 fn within<'a>(all: &'a All, roots: &[&'a str]) -> Vec<&'a str> {
     let mut seen = roots.to_vec();
@@ -225,6 +229,7 @@ fn wrong(old: &All, new: &All) -> Vec<String> {
                 None if name.contains('.') || !is.contains_key("*") => {
                     bad.push(format!("{key}: {name} is taken out, and the older one looks for it"))
                 }
+                Some(is) if HANGS_UP.contains(&key.as_str()) && is.starts_with(was.as_str()) => {}
                 Some(is) if plain(is) != plain(was) => bad.push(format!("{key}: {name} was {was} and is {is}")),
                 Some(is) if is.contains('~') && !was.contains('?') => {
                     bad.push(format!("{key}: {name} can be left out, and the older one needs it"))
@@ -295,4 +300,12 @@ fn only_what_the_older_one_can_do_without_or_never_hears_is_no_harm() {
     assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
     let with = |ends: &str| harm(ends, &|all| _ = all.insert("quite_new".into(), String::new()));
     assert_eq!((with("brain.rs GotBrain"), with("brain.rs Stand")), (0, 1));
+    // Where only the place of a kind says which it is: one more question at the end, one before the others, and a changed one.
+    let places = |ends: &str, change: &dyn Fn(&str) -> String| {
+        harm(ends, &|all| _ = all.entry("=".into()).and_modify(|it| *it = change(it)))
+    };
+    let asks = |change: &dyn Fn(&str) -> String| places("control.rs Ask", change);
+    assert_eq!(asks(&|it| format!("{it}New(EndpointId)")), 0);
+    assert_eq!((asks(&|it| format!("New(){it}")), asks(&|it| it.replacen("String", "u8", 1))), (1, 1));
+    assert_eq!(places("control.rs Answer", &|it| format!("{it}New()")), 1, "nobody hangs up on an answer");
 }
