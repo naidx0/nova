@@ -217,8 +217,10 @@ mod system {
         *HOST.get_or_init(|| unsafe { libc::mach_host_self() })
     }
 
-    /// So many numbers about its memory the system is asked for.
-    pub const PAGES: libc::mach_msg_type_number_t = libc::HOST_VM_INFO64_COUNT;
+    /// So many numbers about its memory the system is asked for: up to the last that is read here, and that one closes with the
+    /// eight bytes behind it. `HOST_VM_INFO64_COUNT` names more than macOS knows, and it wrote a warning for each time.
+    pub const PAGES: libc::mach_msg_type_number_t =
+        (std::mem::offset_of!(libc::vm_statistics64, swapped_count) / size_of::<libc::integer_t>()) as _;
 
     /// How many of them it gave. Nothing when it does not say it.
     pub fn asks(pages: &mut libc::vm_statistics64) -> Option<libc::mach_msg_type_number_t> {
