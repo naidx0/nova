@@ -1877,6 +1877,11 @@ impl Desk {
         let n = self.came.held.iter().position(|it| it.ask == Some(ask))?;
         let held = self.came.held.remove(n);
         self.keep_held(false);
+        // The computer looks beside what it does, so a list that is on its way can be from before it.
+        if let Some(part) = self.came.part(held.on).filter(|it| it.waits) {
+            part.asks_anew();
+            part.next = 0;
+        }
         Some(held)
     }
 
