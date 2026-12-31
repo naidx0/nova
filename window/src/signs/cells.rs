@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use nova_desk::Shape;
 use stencil_math::Affine2;
 use stencil_ui::color::Rgba;
-use stencil_ui::gfx::{FillRule, LineCap, Paint, Path, PathBuilder, StrokeStyle, Vec2};
+use stencil_ui::gfx::{FillRule, Paint, Path, PathBuilder, Vec2};
 use stencil_ui::{PaintCx, Painted, css::Property};
 
 use super::small::{Bit, STILL, breathes};
@@ -188,15 +188,13 @@ impl Painted for Line {
         let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
         let ((at, half, light), runs) = line(t);
         cell(cx, (at, mix(DOT, half, middle), light * breath), ink);
-        let stroke = StrokeStyle { width: WIDE as f32 * place.w, cap: LineCap::Round, ..StrokeStyle::default() };
         for run in runs {
-            let points =
-                points(run).map(|[x, y]| Vec2::new(place.x + x as f32 * place.w, place.y + y as f32 * place.w));
-            let mut path = PathBuilder::with_capacity(points.len());
-            path.push_polyline(&points, false);
+            let edge = edge(run).map(|[x, y]| Vec2::new(place.x + x as f32 * place.w, place.y + y as f32 * place.w));
+            let mut path = PathBuilder::with_capacity(edge.len());
+            path.push_polyline(&edge, true);
             if let Some(path) = path.finish() {
                 let ink = ink.with_alpha((run[2] * breath * others) as f32);
-                cx.scene.stroke_path(&path, &stroke, Affine2::IDENTITY, &Paint::Solid(ink));
+                cx.scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(ink));
             }
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
@@ -242,8 +240,8 @@ pub const WIDE: f64 = 0.115;
 /// A part of the way: where it begins and how long it is, both in rounds, and its light.
 pub type Run = [f64; 3];
 
-/// Where one is after so much of a round, in a square of 1: first the corner, then the side.
-fn along(part: f64) -> [f64; 2] {
+/// Where one is after so much of a round, and so far outside of the way, in a square of 1: first the corner, then the side.
+fn along(part: f64, beside: f64) -> [f64; 2] {
     // So long is a side, and so far from the middle lies what a corner bends round.
     let side = FAR - BENDS * 2.0 / 3f64.sqrt();
     let bend = BENDS * TAU / 6.0;
@@ -251,13 +249,31 @@ fn along(part: f64) -> [f64; 2] {
     let far = at.fract() * (side + bend);
     let (over, corner) = ((far - bend).max(0.0), at.floor() * TAU / 6.0);
     let turn = corner + ((far / bend).min(1.0) - 0.5) * TAU / 6.0;
-    let ((sin, cos), (out, up)) = (turn.sin_cos(), corner.sin_cos());
-    [0.5 + side * out + BENDS * sin + over * cos, 0.5 - side * up - BENDS * cos + over * sin]
+    let ((sin, cos), (out, up), bends) = (turn.sin_cos(), corner.sin_cos(), BENDS + beside);
+    [0.5 + side * out + bends * sin + over * cos, 0.5 - side * up - bends * cos + over * sin]
 }
 
 /// The points of a part, near enough to each other for a round corner.
 pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
-    std::array::from_fn(|n| along(from + long * n as f64 / 60.0))
+    std::array::from_fn(|n| along(from + long * n as f64 / 60.0, 0.0))
+}
+
+/// The edge of the line on that part, with round ends. The kit makes those of a few straight pieces, and at 14 points one sees it.
+pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+    let at = |n: usize, beside: f64| along(from + long * n as f64 / 60.0, beside * WIDE / 2.0);
+    // Half round an end, from one side of the line to the other.
+    let end = |of: usize, n: usize, beside: f64| {
+        let (sin, cos) = (n as f64 / 12.0 * TAU / 2.0).sin_cos();
+        let ([x, y], [side_x, side_y]) = (at(of, 0.0), at(of, beside));
+        let [dx, dy] = [side_x - x, side_y - y];
+        [x + dx * cos - dy * sin, y + dy * cos + dx * sin]
+    };
+    std::array::from_fn(|n| match n {
+        0..=60 => at(n, 1.0),
+        61..=71 => end(60, n - 60, 1.0),
+        72..=132 => at(132 - n, -1.0),
+        _ => end(0, n - 132, -1.0),
+    })
 }
 
 /// The cell in the middle at this second in a square of 1, the whole way, and the line on it.
