@@ -65,7 +65,10 @@ pub const HELLO: &str = hello!();
 pub enum Hello {
     /// The same each time, and nobody else can say it. What is kept opens with it.
     Signed(Zeroizing<Vec<u8>>),
+    /// The person did not set one up here.
     NotThere,
+    /// The system did not say whether there is one.
+    NoAnswer,
     /// It is there and signs in a way that nothing can be sealed with.
     Unfit,
     /// The person closed it, or it did not know them.

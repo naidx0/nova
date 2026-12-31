@@ -177,6 +177,22 @@ mod tests {
         assert!(shut.gives(Asking::new().unwrap().wish(), &picked(&[0])).is_ok());
     }
 
+    /// It had its tick, and is gone before the yes. One of the same name from before the site had a lock is another one.
+    #[test]
+    fn what_is_gone_meanwhile_gets_no_other_in_its_place() {
+        let all = with_all();
+        let (now, before) = ("https://late.example", "http://late.example");
+        all.keep(before, "ada", Secret::new("made-up-old".into())).unwrap();
+        let some = [picked(&[0]), vec![(now.to_owned(), "ada".to_owned())]].concat();
+        let asks = Asking::new().unwrap();
+        let (sealed, missed) = all.gives(asks.wish(), &some).unwrap();
+        assert_eq!((missed, plain(&asks.opens(&sealed).unwrap())), (1, ALL[..1].to_vec()));
+        // That one goes where it was ticked itself, and comes there as what it is.
+        let asks = Asking::new().unwrap();
+        let (sealed, _) = all.gives(asks.wish(), &[(before.into(), "ada".into())]).unwrap();
+        assert_eq!(plain(&asks.opens(&sealed).unwrap()), [(before, "ada", "made-up-old")]);
+    }
+
     /// Whoever seals can write anything into it. What is no site becomes no entry.
     #[test]
     fn what_is_no_site_brings_nothing_at_all() {

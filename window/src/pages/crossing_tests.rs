@@ -1,15 +1,17 @@
 //! Saved passwords come from one computer of a person to another, as they see it at both: two windows, each with its own
 //! engine. All sites and passwords are made up, and Windows Hello or Touch ID says what the test says.
 
+use std::rc::Rc;
+
 use iroh::address_lookup::memory::MemoryLookup;
-use nova_model::passwords::{AskPasswords, Gives, PasswordsAsk, Wish};
-use nova_model::{Down, Get, Up};
+use nova_model::passwords::{AskPasswords, Gives, GotPasswords, PasswordsAsk, Sealed, Wish};
+use nova_model::{Down, Get, Got, Up};
 use nova_pages::others::Login;
-use nova_pages::{Asking, Hello, Secret};
+use nova_pages::{Asking, Hello, Keys, Logins, Secret};
 use uuid::Uuid;
 
 use super::look_tests::Film;
-use super::{signed, web};
+use super::{crossing, signed, web};
 use crate::devices::tests::{joined, screen};
 use crate::first::round_tests::{Is, Makers, two_with};
 use crate::nova::HERE;
@@ -86,6 +88,48 @@ fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
 
 fn opens() -> Hello {
     Hello::Signed(zeroize::Zeroizing::new(b"what Hello signs for me".to_vec()))
+}
+
+/// Another computer that asks here, and the key that it keeps.
+fn wants(name: &str) -> (Asking, PasswordsAsk) {
+    let key = Asking::new().unwrap();
+    let wish = Some(key.wish().clone());
+    (key, PasswordsAsk { id: Uuid::new_v4(), device: name.into(), name: name.into(), wish })
+}
+
+fn bye(s: &mut Screen, road: &str) {
+    s.window.nova.hear(road, vec![Down::Bye { words: nova_model::AWAY.into() }]);
+    s.run(600.0);
+}
+
+fn asked(s: &mut Screen, ask: &PasswordsAsk) {
+    s.window.nova.hear(HERE, vec![Down::Passwords(ask.clone())]);
+    s.run(600.0);
+}
+
+/// What this window told its engine of the passwords, the oldest first.
+fn said(s: &Screen) -> Vec<(u64, AskPasswords)> {
+    let one = |it: &Up| if let Up::Get { id, get: Get::Passwords(ask) } = it { Some((*id, ask.clone())) } else { None };
+    s.window.nova.asked.iter().filter_map(one).collect()
+}
+
+/// What went from here: under which number, to which question, and the piece.
+fn went(s: &Screen) -> Vec<(u64, Uuid, Sealed)> {
+    let one = |(no, ask)| match ask {
+        AskPasswords::Says { id, gives: Some(Gives::Sealed(it)) } => Some((no, id, it)),
+        _ => None,
+    };
+    said(s).into_iter().filter_map(one).collect()
+}
+
+fn brings(s: &Screen) -> usize {
+    said(s).iter().filter(|it| matches!(it.1, AskPasswords::Bring { .. })).count()
+}
+
+/// The engine says that it took what went.
+fn took(s: &mut Screen, no: u64) {
+    s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Ok(Got::Passwords(GotPasswords::Heard)) }]);
+    s.run(1500.0);
 }
 
 /// Who gives sees who asks and how many go, banks and mail first, and only what still has its tick goes.
@@ -258,6 +302,199 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
         a.run(300.0);
     }
     assert_eq!(a.says(".device-keeps"), "It has 4 passwords from here and keeps them");
+}
+
+/// The engine here began anew while the question stood there, or it asks once more, and now it is another computer that
+/// asks. What goes is for the computer whose name one reads at the yes, and it opens for no other.
+#[test]
+fn a_yes_is_for_the_computer_that_the_question_names() {
+    for anew in [true, false] {
+        let mut s = Screen::new();
+        saves(&mut s, &ALL);
+        let all = [wants("Office PC"), wants("Studio")];
+        asked(&mut s, &all[0].1);
+        if anew {
+            bye(&mut s, HERE);
+        }
+        asked(&mut s, &all[1].1);
+        let named = s.says(".yes-title");
+        s.press("#yes");
+        s.run(300.0);
+        let (_, id, sealed) = went(&s).pop().expect("they went");
+        let (key, ask) = all.into_iter().find(|it| it.1.id == id).unwrap();
+        assert!(named.contains(&ask.name), "one reads \"{named}\", and they went to {}", ask.name);
+        assert_eq!(key.opens(&sealed).unwrap().len(), ALL.len());
+        assert_eq!(s.all("#yes-picks").len(), 1, "and no other question waits behind it");
+    }
+}
+
+/// What an engine asked goes with it: a yes to that would find nobody. Another computer that goes away takes nothing along.
+#[test]
+fn a_question_goes_with_the_engine_that_asked_it_and_nobody_said_no() {
+    let mut s = Screen::new();
+    saves(&mut s, &ALL);
+    asked(&mut s, &wants("Office PC").1);
+    bye(&mut s, NOBODY);
+    assert_eq!(s.all("#yes-picks").len(), 1);
+    bye(&mut s, HERE);
+    assert!(s.all("#yes-picks").is_empty(), "{}", s.text());
+    assert!(said(&s).is_empty(), "{:?}", said(&s));
+}
+
+/// The engine did not say yet that it took them, and the next computer asks. Each has its own end.
+#[test]
+fn what_went_comes_to_its_end_while_the_next_one_asks() {
+    let mut s = Screen::new();
+    saves(&mut s, &ALL);
+    asked(&mut s, &wants("Office PC").1);
+    s.press("#yes");
+    s.run(300.0);
+    let (no, ..) = went(&s).pop().expect("they went");
+    asked(&mut s, &wants("Studio").1);
+    took(&mut s, no);
+    assert_eq!(s.says(".yes-title"), "Give your passwords to Studio?");
+    let keeps = |of: &str| crossing::keeps(&s.window.nova, of).is_some();
+    assert!(keeps("Office PC") && !keeps("Studio"));
+}
+
+/// The line to the engine broke while they were on their way. Nobody knows whether they came, so nobody says that they did
+/// not: who removes that computer hears that it may keep them.
+#[test]
+fn a_computer_that_may_have_got_them_counts_as_one_that_has_them() {
+    for breaks in [true, false] {
+        let mut s = Screen::new();
+        saves(&mut s, &ALL);
+        asked(&mut s, &wants("Office PC").1);
+        s.press("#yes");
+        s.run(300.0);
+        let (no, ..) = went(&s).pop().expect("they went");
+        if breaks {
+            bye(&mut s, HERE);
+        }
+        let late =
+            nova_model::No { code: nova_model::NoCode::Missing, words: "Nobody waits for that any more.".into() };
+        s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Err(late) }]);
+        s.run(300.0);
+        assert!(s.text().contains("does not wait any more"), "{}", s.text());
+        assert_eq!(crossing::keeps(&s.window.nova, "Office PC").is_some(), breaks);
+    }
+}
+
+/// Windows Hello or Touch ID asks here first, so that what comes can be sealed. As long as that question stands there the
+/// same press takes it back, and one more begins again behind the same question.
+#[test]
+fn while_the_system_asks_here_a_second_press_takes_it_back() {
+    let (mut a, mut b) = two();
+    let stands = |s: &mut Screen| web(&mut s.window.nova).signed.hello_stands = Some(vec![]);
+    let answers = |s: &mut Screen, says: Hello| {
+        let mut all = web(&mut s.window.nova).signed.hello_stands.take().unwrap();
+        assert_eq!(all.len(), 1, "the system asks once");
+        all.pop().unwrap()(&mut s.window.nova, says);
+        s.run(64.0);
+    };
+    let press = |s: &mut Screen| {
+        s.press(LINE);
+        s.run(64.0);
+        s.says(LINE)
+    };
+    stands(&mut b);
+    let says = press(&mut b);
+    assert!(says.contains("Cancel") && !says.contains("Try again"), "{says}");
+    let says = press(&mut b);
+    assert!(says.contains("4 passwords") && says.contains("Bring over"), "{says}");
+    // The answer comes after that. It was a no, and nobody wants to know any more.
+    answers(&mut b, Hello::Closed);
+    let says = b.says(LINE);
+    assert!(says.contains("4 passwords") && says.contains("Bring over"), "{says}");
+
+    stands(&mut b);
+    for end in ["Cancel", "Bring over", "Cancel"] {
+        let says = press(&mut b);
+        assert!(says.contains(end) && !says.contains("Try again"), "{end}: {says}");
+    }
+    assert_eq!(brings(&b), 0, "nobody is asked before that");
+    answers(&mut b, opens());
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
+    assert_eq!(brings(&b), 1);
+}
+
+/// Whether this computer has Windows Hello is a question to the system as well. No answer to it is no yes: anybody may sit
+/// there. A computer that has none says so, and there the press is all that can be asked for.
+#[test]
+fn no_password_goes_while_the_system_does_not_say_whether_it_can_ask() {
+    let (mut a, mut b) = two();
+    asks(&mut a, &mut b);
+    hello(&mut a, [Hello::NoAnswer]);
+    a.press("#yes");
+    a.run(300.0);
+    assert!(went(&a).is_empty(), "they went");
+    assert!(a.says(".yes-line.wrong").contains("did not open, so nothing went"), "{}", a.text());
+    assert!(nothing(&mut b));
+    hello(&mut a, [Hello::NotThere]);
+    a.press("#yes");
+    both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
+}
+
+/// It takes only so much for one place, as the key store of Windows.
+#[derive(Default)]
+struct Narrow(signed::Memory);
+impl Keys for Narrow {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        if of == ALL[0].0 { Err("It is full.".into()) } else { self.0.write(of, bytes) }
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+/// All others come, one sees how many did not, and what is there stands in the list of sites.
+#[test]
+fn a_site_that_the_key_store_does_not_take_keeps_no_other_from_coming() {
+    let (mut a, mut b) = two();
+    web(&mut b.window.nova).signed.logins = Some(Logins::new(Rc::new(Narrow::default())));
+    asks(&mut a, &mut b);
+    a.press("#yes");
+    both(&mut a, &mut b, "how it ended", |_, b| !b.says(LINE).contains("Say yes on Desk"));
+    assert!(b.says(LINE).contains("2 passwords, 2 did not fit"), "{}", b.says(LINE));
+    let there = |s: &mut Screen| ALL.map(|it| has(s, it.0, it.1).is_some());
+    assert_eq!(there(&mut b), [false, false, true, true]);
+    let sites: Vec<_> = signed::sites(&b.window.nova).into_iter().map(|it| it.site).collect();
+    assert_eq!(sites, ["bank.example", "mail.example"]);
+}
+
+/// Another window may know of some, and that is where the person may sit. So it is no no, and nobody sees a question here.
+#[test]
+fn a_window_that_knows_of_no_password_answers_for_nobody() {
+    let mut s = Screen::new();
+    let (_, ask) = wants("Office PC");
+    asked(&mut s, &ask);
+    assert!(s.all("#yes-picks").is_empty());
+    let said: Vec<_> = said(&s).into_iter().map(|it| it.1).collect();
+    assert_eq!(said, [AskPasswords::Says { id: ask.id, gives: Some(Gives::Count(0)) }]);
+}
+
+/// Whoever removes a computer does it in any window, and perhaps after a new start. It is said without a number: what went at
+/// one time is less than what it has.
+#[test]
+fn that_a_computer_got_some_is_known_in_every_window() {
+    let mut one = Screen::new();
+    let mut other = one.second();
+    crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
+    saves(&mut other, &ALL);
+    asked(&mut other, &wants("Office PC").1);
+    other.press("#yes");
+    other.run(300.0);
+    let (no, ..) = went(&other).pop().expect("they went");
+    took(&mut other, no);
+    one.run(64.0);
+    let keeps = |s: &Screen| crossing::keeps(&s.window.nova, "Office PC");
+    let says = Some("It has passwords from here and keeps them".to_owned());
+    assert_eq!((keeps(&one), keeps(&other)), (says.clone(), says.clone()));
+    drop(other);
+    assert_eq!(keeps(&one.again()), says, "also after Nova was closed");
 }
 
 /// Only the engine of this very computer can ask, and take a question back. A window here is linked with other engines too.

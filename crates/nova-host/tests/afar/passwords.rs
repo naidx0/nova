@@ -164,6 +164,55 @@ async fn how_many_there_are_disturbs_nobody_and_a_no_brings_nothing() {
     drop(it);
 }
 
+fn knows(ask: &PasswordsAsk, many: u32) -> AskPasswords {
+    AskPasswords::Says { id: ask.id, gives: Some(Gives::Count(many)) }
+}
+
+/// Each window knows what was kept while it was open. One that knows of none answers for nobody: the question stands until a
+/// person says yes or no, or until no window is left that knows of any.
+#[tokio::test]
+async fn a_window_that_knows_of_none_does_not_end_the_question() {
+    let (it, mut near, mut far) = Two::new().await;
+    let mut beside = it.seat(1).await;
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut far, 0).await;
+    question(&mut beside, 0).await;
+    assert_eq!(gets(&mut beside, knows(&ask, 3)).await.unwrap_err().code, NoCode::Invalid, "a number is no yes");
+    assert_eq!(gets(&mut beside, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+    assert_eq!(gets(&mut far, yes(&ask)).await, Ok(GotPasswords::Heard));
+    assert!(matches!(said(&mut near, id).await, Ok(GotPasswords::Sealed(_))));
+
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut far, 1).await;
+    question(&mut beside, 1).await;
+    for seat in [&mut beside, &mut far] {
+        assert_eq!(gets(seat, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+    }
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "No passwords are saved on Desk.");
+}
+
+/// How many there are says the window that knows of most, whoever answers first. One that goes without a word is not
+/// waited for.
+#[tokio::test]
+async fn how_many_there_are_says_the_window_that_knows_of_most() {
+    let (it, mut near, mut far) = Two::new().await;
+    let mut beside = it.seat(1).await;
+    let count = || AskPasswords::Count { road: ROAD.into() };
+    let id = asks(&near, count());
+    let ask = question(&mut far, 0).await;
+    question(&mut beside, 0).await;
+    assert_eq!(gets(&mut beside, knows(&ask, 3)).await, Ok(GotPasswords::Heard));
+    assert_eq!(gets(&mut far, knows(&ask, 187)).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(187)));
+
+    let id = asks(&near, count());
+    let ask = question(&mut beside, 1).await;
+    question(&mut far, 1).await;
+    assert_eq!(gets(&mut beside, knows(&ask, 3)).await, Ok(GotPasswords::Heard));
+    closes(far);
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(3)));
+}
+
 /// Who controls the other computer, sits in a room or is a program here says no yes in place of the person.
 #[tokio::test]
 async fn only_a_window_of_that_computer_itself_says_yes() {

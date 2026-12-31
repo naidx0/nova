@@ -3335,6 +3335,39 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     assert!(!s.says(row).contains("this time"), "{}", s.says(row));
 }
 
+/// It takes only so much for one place, as the key store of Windows.
+#[derive(Default)]
+struct Narrow(super::signed::Memory);
+impl Keys for Narrow {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        if of.contains("many") { Err("It is full.".into()) } else { self.0.write(of, bytes) }
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+/// What had no room is still in the file alone, so it is not thrown away, although the person let Nova do that.
+#[test]
+fn a_file_stays_while_it_has_a_password_that_did_not_fit() {
+    let mut s = Screen::new();
+    page(&mut s);
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(std::rc::Rc::new(Narrow::default())));
+    s.press("#connections");
+    let words = "url,username,password\nhttps://a.example/,ada,word\nhttps://many.example/,ada,word\n";
+    let file = brings(&mut s, words);
+    says_yes(&mut s);
+    assert!(file.exists(), "it has one that is nowhere else");
+    let note = s.window.nova.notes.last().cloned().unwrap_or_default();
+    assert!(note.contains("1 password did not fit"), "{note}");
+    let kept = |s: &mut Screen, site: &str| super::signed::logins(&mut s.window.nova).names(site).unwrap();
+    assert_eq!(kept(&mut s, "https://a.example"), ["ada"]);
+    assert!(kept(&mut s, "https://many.example").is_empty());
+}
+
 fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
     super::web(&mut s.window.nova).signed.hello.0.extend(says);
 }

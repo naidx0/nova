@@ -125,6 +125,9 @@ pub struct Signed {
     /// What Hello says in a test, one after the other, and how often it was asked.
     #[cfg(test)]
     pub hello: (std::collections::VecDeque<Hello>, u32),
+    /// Its question stays on the screen until the test answers it.
+    #[cfg(test)]
+    pub hello_stands: Option<Vec<Box<dyn FnOnce(&mut Nova, Hello) + Send>>>,
     /// The sites that were asked whether one is still signed in.
     #[cfg(test)]
     pub asked: Vec<String>,
@@ -230,7 +233,10 @@ fn hello(nova: &mut Nova, then: impl FnOnce(&mut Nova, Hello) + Send + 'static) 
     {
         let one = &mut web(nova).signed.hello;
         one.1 += 1;
-        let says = one.0.pop_front().unwrap_or(Hello::NotThere);
+        if let Some(stands) = &mut web(nova).signed.hello_stands {
+            return stands.push(Box::new(then));
+        }
+        let says = web(nova).signed.hello.0.pop_front().unwrap_or(Hello::NotThere);
         then(nova, says);
     }
     #[cfg(all(feature = "harness", not(test)))]
@@ -328,7 +334,7 @@ pub(super) fn says_hello(
         signed.hello_asks = false;
         match says {
             Hello::Closed => return then(n, Err(not.into())),
-            Hello::NotThere => signed.has_hello = Has::None,
+            Hello::NotThere | Hello::NoAnswer => signed.has_hello = Has::None,
             Hello::Unfit => signed.has_hello = Has::Unfit,
             Hello::Signed(it) => {
                 signed.has_hello = Has::One;
