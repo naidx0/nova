@@ -2,7 +2,11 @@
 #![allow(clippy::unwrap_used)]
 use crate::desk;
 
-use desk::{Engine, Window};
+use desk::{
+    Engine, LONG_ENOUGH, Window,
+    puppet::{Here, Puppet, pick_of},
+};
+use nova_agents::Event;
 use nova_model::*;
 use std::{fs, path::Path, path::PathBuf, time::Duration};
 
@@ -266,4 +270,37 @@ async fn a_skill_that_several_folders_lead_to_is_one() {
     assert_eq!(facts(&mut w, id, SkillId::Project("notes".into())).await.uses.expect("used").times, 2);
     assert_eq!(facts(&mut w, id, home("notes")).await.uses.expect("the same one").times, 2);
     assert_eq!(written(data.path()).len(), 1);
+}
+
+/// A long turn does not keep it to itself, and what was written meanwhile counts no second time in it.
+#[tokio::test]
+async fn after_a_while_it_is_written_down_also_in_a_turn_that_goes_on() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS).display().to_string();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let limits = nova_host::Limits { uses: Duration::from_millis(200), ..Default::default() };
+    let _host = Here::with(data.path(), &[&a], limits);
+    let mut w = Window::open(data.path());
+    let thread = w.thread_with(pick_of("a")).await;
+    w.say(thread, "/notes").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let last = async |before: Ms| {
+        let end = std::time::Instant::now() + LONG_ENOUGH;
+        loop {
+            match &written(data.path())[..] {
+                [one] if one.last > before => return one.clone(),
+                other => assert!(std::time::Instant::now() < end, "{other:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let first = last(0).await;
+    assert_eq!(first.times, 1);
+    let call = Call { tool: Tool::Read, target: file, state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "r".into(), call }).await;
+    assert_eq!(last(first.last).await.times, 1, "the same turn");
+    p.end(key, Why::Done).await;
+    w.ended(thread, 1).await;
+    assert_eq!(written(data.path())[0].times, 1);
 }

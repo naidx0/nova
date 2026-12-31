@@ -178,6 +178,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// How long a use of a skill or a service is only in memory, at most.
+    pub uses: Duration,
     /// For one part to say how it stands.
     pub check: Duration,
     /// How long a window waits at most for an agent that does not say how it is, before it hears about the others.
@@ -245,6 +247,7 @@ impl Default for Limits {
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
+            uses: Duration::from_secs(60),
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
             lately: Duration::from_secs(60 * 60),

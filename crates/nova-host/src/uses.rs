@@ -8,7 +8,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
 };
 use uuid::Uuid;
 
@@ -68,8 +67,6 @@ struct Use {
     written: bool,
 }
 
-const LATEST: Duration = Duration::from_secs(60);
-
 /// The session for whose turn this one works.
 fn top(w: &Write, thing: ThingId) -> Result<ThingId> {
     let mut at = thing;
@@ -99,9 +96,9 @@ impl Host {
             (one.last, one.agent, one.written) = (now(), agent.into(), false);
         }
         if !std::mem::replace(&mut turn.awaited, true) {
-            let host = Arc::downgrade(self);
+            let (host, most) = (Arc::downgrade(self), self.limits.uses);
             self.spawn(async move {
-                tokio::time::sleep(LATEST).await;
+                tokio::time::sleep(most).await;
                 if let Some(host) = host.upgrade() {
                     host.writes_uses();
                 }
