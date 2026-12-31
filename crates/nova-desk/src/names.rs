@@ -504,6 +504,13 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
+    /// Whether a new session in this project, or else in that of the one in front, begins where `it` is.
+    pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
+        let project = project.or_else(|| self.project_of(self.front().thing()?));
+        let there = project.and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
+        self.host_of(it.0) == Some(there)
+    }
+
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.
     pub fn chip_of(&self, thing: ThingId, it: ThingId) -> Option<String> {
         let row = self.thing(it).filter(|_| it != thing && self.host_of(it.0) == Some(self.host_for(thing)))?;

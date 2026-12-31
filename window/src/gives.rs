@@ -9,7 +9,7 @@ use nova_desk::came::Id;
 use nova_desk::notice::About;
 use nova_desk::{Hold, Onto, Show, Side, TabId, View};
 use nova_model::brain::Kind as Came;
-use nova_model::{How, Kind, Letter, MAIL, Ms, PersonId, ThingId, rooms::May};
+use nova_model::{How, Kind, Letter, MAIL, Ms, PersonId, ThingId, WorkspaceId, rooms::May};
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId, ui};
@@ -47,6 +47,7 @@ const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
 const ASKS: &str = "Who will see it";
 const HOLD_STILL: &str = "Hold still for the sessions";
+const ELSEWHERE: &str = "On another computer";
 const GONE: &str = "That session is not there any more.";
 /// The box of a talk says itself what happens there.
 const IN_ROOM: &str = "lands in-room";
@@ -391,7 +392,7 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
                 .desk
                 .chip_of(thing, it)
                 .is_none()
-                .then_some("On another computer"));
+                .then_some(ELSEWHERE));
             match no {
                 // Over the box of a talk one sees whose it is.
                 Some(_) if place == Place::Box => None,
@@ -402,10 +403,12 @@ pub fn held_over(nova: &Nova, hold: Hold, at: &Below, was: Option<&Over>) -> Opt
         }
         Does::Begins => {
             nova.desk.thing(it)?;
-            let (to, says) = match at {
-                Below::Group(name, _) => (To::New(Some(name.clone())), format!("New session in {name}")),
-                _ => (To::New(None), "New session with this".into()),
-            };
+            let group = if let Below::Group(name, _) = at { Some(name.clone()) } else { None };
+            if !nova.desk.begins_beside(it, project_of(nova, group.as_deref())) {
+                return Some(is_over(nova, To::No, ELSEWHERE.into(), light, row, was));
+            }
+            let says = group.as_ref().map(|name| format!("New session in {name}"));
+            let (to, says) = (To::New(group), says.unwrap_or_else(|| "New session with this".into()));
             Some(Over { empty: matches!(at, Below::Empty(_)), ..is_over(nova, to, says, light, row, was) })
         }
         Does::Tab | Does::Beside | Does::Sorts => None,
@@ -428,6 +431,11 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
         To::Box(thing) => chips(nova, *thing, it, true, None, plate),
         To::Line(thing) => chips(nova, *thing, it, false, None, plate),
         To::New(group) => {
+            // Another tab can have come to the front since the hand was there.
+            if !nova.desk.begins_beside(it, project_of(nova, group.as_deref())) {
+                nova.tell(ELSEWHERE);
+                return false;
+            }
             if let Some((thing, began)) = begins(nova, group.clone()) {
                 chips(nova, thing, it, true, began, plate);
             }
@@ -438,6 +446,9 @@ pub fn hold_lands(nova: &mut Nova, hold: Hold, to: &To, plate: Vec2) -> bool {
 }
 
 fn chips(nova: &mut Nova, thing: ThingId, it: ThingId, goes: bool, began: Option<Began>, plate: Vec2) {
+    if nova.desk.chip_of(thing, it).is_none() {
+        return nova.tell(ELSEWHERE);
+    }
     let had = nova.desk.paper(thing).files.len();
     nova.act(|d| d.add_chip(thing, it));
     nova.my::<Plate>().0 = Some(plate).filter(|it| *it != Vec2::ZERO);
@@ -623,12 +634,20 @@ pub fn lands(nova: &mut Nova, given: &Rc<Given>, to: To) {
 
 /// A new session, there. With its tab when that is new: an empty one that was there already is no new one.
 fn begins(nova: &mut Nova, group: Option<String>) -> Option<(ThingId, Option<Began>)> {
+    let project = project_of(nova, group.as_deref());
+    begins_in(nova, project, group.filter(|_| project.is_none()))
+}
+
+/// The one that this group stands for, when it is no group of the person.
+fn project_of(nova: &Nova, group: Option<&str>) -> Option<WorkspaceId> {
+    let name = group?;
+    (0..).map_while(|at| nova.desk.group(at)).find(|it| it.name == name && !it.own)?.project
+}
+
+fn begins_in(nova: &mut Nova, project: Option<WorkspaceId>, group: Option<String>) -> Option<(ThingId, Option<Began>)> {
     let before = nova.desk.front();
     let had: Vec<TabId> = nova.desk.tabs().iter().map(|it| it.id).collect();
-    let project = group
-        .as_ref()
-        .and_then(|name| (0..).map_while(|at| nova.desk.group(at)).find(|it| it.name == *name && !it.own)?.project);
-    left::begin(nova, project, group.filter(|_| project.is_none()));
+    left::begin(nova, project, group);
     let View::New(thing) = nova.desk.front() else { return None };
     let tab = nova.desk.tab().map(|it| it.id).filter(|it| !had.contains(it));
     Some((thing, tab.map(|tab| Began { tab, before })))
@@ -895,6 +914,15 @@ pub fn held(nova: &Nova, thing: ThingId) -> Option<Rc<dyn Taken>> {
     Some(Rc::new(Held(Hold::Thing(thing), nova.desk.thing(thing)?.name.clone())))
 }
 
+impl Held {
+    /// Where a new session begins with it from the menu: where it works, whatever is in front. A session sorts itself.
+    fn begins(&self, nova: &Nova) -> Option<WorkspaceId> {
+        let Hold::Thing(it) = self.0 else { return None };
+        let page = nova.desk.thing(it).is_some_and(|it| !matches!(it.kind, Kind::Thread { .. }));
+        nova.desk.project_of(it).filter(|project| page && nova.desk.begins_beside(it, Some(*project)))
+    }
+}
+
 impl Taken for Held {
     fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         top::sign(doc, at, nova, moving::view(nova, self.0).unwrap_or(View::Control), false)
@@ -917,6 +945,14 @@ impl Taken for Held {
                 }
                 (_, thing, light) => held_over(nova, self.0, &Below::Box(thing?, light), was),
             },
+            Below::Empty(r) if *r == NOWHERE && self.begins(nova).is_some() => Some(is_over(
+                nova,
+                To::New(None),
+                "New session with this".into(),
+                *r,
+                "lands gives-light over-row",
+                was,
+            )),
             _ => held_over(nova, self.0, at, was),
         }
     }
@@ -928,6 +964,14 @@ impl Taken for Held {
             To::Line(room) | To::Box(room) if plate == Vec2::ZERO && rooms::goes_in(nova, self.0, room).is_some() => {
                 let hold = self.0;
                 asks(nova, room, self.1.clone(), move |n| shares(n, hold, room));
+            }
+            To::New(None)
+                if plate == Vec2::ZERO
+                    && let Some(project) = self.begins(nova) =>
+            {
+                if let Some((new, began)) = begins_in(nova, Some(project), None) {
+                    chips(nova, new, thing, true, began, plate);
+                }
             }
             To::Tab => nova.act_then_type(|d| d.go(View::Thing(thing))),
             To::Beside(pane, side) => {
