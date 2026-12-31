@@ -1,6 +1,7 @@
 //! A card of questions while its agent is at work: it stands over the box, and the work goes on behind it.
 
-use nova_desk::Ground;
+use nova_desk::{Ground, Is};
+use nova_model::{Answer, AskState};
 use stencil_ui::Key;
 
 use super::card_tests::{
@@ -282,6 +283,146 @@ fn one_button_is_white_while_it_works() {
     s.run(400.0);
     assert_eq!((s.all(".send.stops").len(), s.all(".send.send-below").len()), (1, 0));
     assert_eq!(s.window.nova.desk.running(), [thing(&s)]);
+}
+
+/// Three things that an agent asks in one moment. It stands still until it knows all of them, and "temporal" is what it would
+/// take.
+const THREE: &str = "also Which library? temporal (Recommended): Its types are those of the browser, date-fns: 13 KB and known to all, none: A page of our own code\nalso Who may change a day? Everybody, Only me\nfree From when on? Now, With the next release\nsay Good.\nhold";
+
+fn asks_three() -> Screen {
+    let mut s = agent(&format!("say The calendar uses a library that nobody works on any more.\n{THREE}"), &[]);
+    s.until("three questions", |s| s.window.nova.desk.questions(thing(s)).len() == 3);
+    stands(&mut s);
+    s
+}
+
+/// What its agent heard to each of all that it asked.
+fn heard(s: &Screen) -> Vec<String> {
+    let (desk, thing) = (&s.window.nova.desk, thing(s));
+    let rows = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
+    let ids = rows.filter_map(|it| if let Is::Ask(q) = it.is { Some(q.id) } else { None });
+    let says = |id| match desk.asked(thing, id) {
+        Some(AskState::Answered(it)) => format!("{it:?}"),
+        it => format!("{it:?}"),
+    };
+    ids.map(says).collect()
+}
+
+fn all_heard(s: &mut Screen) -> Vec<String> {
+    s.until("its agent goes on", |s| s.window.nova.desk.questions(thing(s)).is_empty() && s.text().contains("Good."));
+    s.run(500.0);
+    assert!(s.all(".over-card").is_empty() && is_in(s, ".box"));
+    heard(s)
+}
+
+/// All of them are seen from the first moment on. One is open, with what each answer means, and what its agent would take is
+/// filled in.
+#[test]
+fn several_questions_of_one_moment_stand_on_one_card() {
+    let mut s = asks_three();
+    assert_eq!((s.all(OVER).len(), s.all(".question").len()), (1, 0));
+    assert_eq!((s.says(".over-card .ask-title"), open(&s)), ("3 questions".into(), "Which library?".into()));
+    assert_eq!(lines(&s), ["Who may change a day?: Nothing yet", "From when on?: Nothing yet"]);
+    assert_eq!(s.each(".ask-body.is-open .ask-one b"), ["temporal", "date-fns", "none"]);
+    assert_eq!(on(&s), ["temporal"]);
+    let [first, second] = [0, 1].map(|n| s.rect(s.all(".ask-body.is-open .ask-one")[n]));
+    assert!(first[1] + first[3] <= second[1], "what one has to read stands in lines: {first:?} {second:?}");
+    let [name, note] = ["b", ".ask-note"].map(|it| s.rect(s.all(&format!(".ask-body.is-open .ask-one {it}"))[0]));
+    assert!((name[0] - note[0]).abs() < 0.6 && name[1] + name[3] <= note[1] + 0.6, "{name:?} over {note:?}");
+}
+
+/// One answers one after the other, by hand or by key, and "Send" gives each of them its own answer.
+#[test]
+fn one_press_answers_all_of_them() {
+    let mut s = asks_three();
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    assert_eq!((open(&s), lines(&s)[0].as_str()), ("Who may change a day?".into(), "Which library?: date-fns"));
+    s.key(Key::Char('2'), PLAIN);
+    s.key(Key::Enter, PLAIN);
+    s.run(300.0);
+    assert_eq!(open(&s), "From when on?");
+    s.press(".ask-body.is-open .ask-own");
+    s.types("After Easter");
+    s.press(SEND);
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Picked([1])", "Words(\"After Easter\")"]);
+}
+
+/// Whoever agrees presses once. What nobody said anything to is left open, and nothing is made up for it.
+#[test]
+fn what_nobody_answered_is_left_open() {
+    for (press, first) in [(SEND, "Picked([0])"), (NOT_NOW, "Deny")] {
+        let mut s = asks_three();
+        s.press(press);
+        assert_eq!(all_heard(&mut s), [first, "Deny", "Deny"], "{press}");
+    }
+}
+
+/// Words in the box are the answer to the one that is open. What was chosen before goes with them, and the rest is left open.
+#[test]
+fn words_in_the_box_answer_the_open_one() {
+    let mut s = asks_three();
+    hit(&mut s, ".ask-body.is-open .ask-one", 2);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("Only the two of us");
+    assert_eq!(s.says(".is-answer"), "Your answer");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Deny"]);
+}
+
+/// One looks something up in another tab, or Nova starts again, and all of it is still there.
+#[test]
+fn what_was_given_to_them_stays_until_it_is_sent() {
+    let mut s = asks_three();
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("The two of us");
+    let was = |s: &Screen| (open(s), lines(s), s.typed(".ask-body.is-open .ask-own").to_owned());
+    let had = was(&s);
+    assert_eq!((had.0.as_str(), had.2.as_str()), ("Who may change a day?", "The two of us"));
+    let talk = thing(&s);
+    s.key(Key::Char('t'), WITH);
+    s.run(300.0);
+    assert!(s.all(OVER).is_empty(), "another tab is in front");
+    s.window.nova.act(|d| d.go_to(talk, None));
+    stands(&mut s);
+    assert_eq!(was(&s), had, "in another tab");
+    let mut s = s.again();
+    stands(&mut s);
+    assert_eq!(was(&s), had, "after a new start");
+    s.press(SEND);
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Words(\"The two of us\")", "Deny"]);
+}
+
+/// Answered on the phone or in another window, that one goes from the card, and the others keep what was given to them.
+#[test]
+fn one_that_is_answered_elsewhere_goes_from_the_card() {
+    let mut s = asks_three();
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    let talk = thing(&s);
+    let second = s.window.nova.desk.questions(talk)[1].id;
+    s.window.nova.act(|d| d.answer(talk, second, Answer::Picked(vec![0])));
+    s.until("two are left", |s| s.window.nova.desk.questions(talk).len() == 2);
+    s.run(400.0);
+    assert_eq!((open(&s), lines(&s)), ("From when on?".into(), vec!["Which library?: date-fns".into()]));
+    assert_eq!(s.says(".over-card .ask-title"), "2 questions");
+}
+
+/// What gives a right stays a card of its own. It waits behind them, and one sees that there is more.
+#[test]
+fn a_right_is_never_one_of_several() {
+    let mut s = with_agent("also Which one? Left, Right\nalso How many? One, Two\nask rm -r old\nsay Good.\nhold", &[]);
+    s.asks_first();
+    s.say("Easter");
+    s.until("all three", |s| s.window.nova.desk.questions(thing(s)).len() == 3);
+    stands(&mut s);
+    let says = [".ask-title", ".ask-more"].map(|it| s.says(&format!(".over-card {it}")));
+    assert_eq!(says, ["2 questions", "1 more"]);
+    assert!(!s.says(OVER).contains("rm -r old"));
+    s.press(NOT_NOW);
+    s.until("the right", |s| s.says(".question").contains("rm -r old"));
+    s.run(400.0);
+    assert!(s.all(".over-card").is_empty() && !s.all(".question .pill.main").is_empty());
 }
 
 /// `NOVA_PICTURES=<folder>`: at rest, and picture by picture while its agent goes on.
