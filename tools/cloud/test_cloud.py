@@ -44,11 +44,11 @@ thread 'real_red' panicked at src/a.rs:1:1:
 
 
 class Tells(unittest.TestCase):
-    def says(self, log, result="failure"):
+    def says(self, log, result="failure", what=""):
         with tempfile.TemporaryDirectory() as at:
             folder = pathlib.Path(at, "logs/log-0"); folder.mkdir(parents=True); (folder / "log.txt").write_text(log)
             env = {**os.environ, "GITHUB_REPOSITORY": "a/b", "GITHUB_RUN_ID": "1", "GITHUB_SHA": "0123456789", "GITHUB_REF_NAME": "x", "RESULT": result,
-                   "JOBS": json.dumps([{"name": "linux engine 1", "what": "", "only": "all()"}])}
+                   "JOBS": json.dumps([{"name": "linux engine 1", "what": what, "only": "all()"}])}
             return subprocess.run([sys.executable, HERE / "tells.py"], cwd=at, env=env, capture_output=True, text=True, check=True).stdout
 
     def test_a_red_after_two_tries_is_named_once_and_what_came_and_went_is_named_too(self):
@@ -60,6 +60,15 @@ class Tells(unittest.TestCase):
     def test_a_red_without_a_second_try_is_named_and_counted_as_before(self):
         one = "        FAIL [   0.010s] (1/3) nova-a::all real_red\n"
         self.assertIn("`nova-a::all real_red`: 2 times", self.says(one * 2 + "     Summary [   1.0s] 3 tests run: 1 failed\n" + one))
+
+
+    def test_what_the_runner_is_told_never_stands_in_a_result(self):
+        """`::add-mask::` hides a password in the log of GitHub, and the file of the log has it in clear."""
+        told = "::add-mask::made-up-1\n  ::set-output name=x::made-up-2\n::group::made-up-3\n"
+        panic = "thread 'x' panicked at src/a.rs:1:1:\n" + told + "    nova::talk::the reason stays\nerror: ::add-mask::made-up-4\n"
+        self.assertIn("nova::talk::the reason stays", self.says(panic)); self.assertNotIn("made-up", self.says(panic)); self.assertNotIn("::add-mask", self.says(panic))
+        start = "middle, ms from the start\n" + told + "first picture 300\n"
+        said = self.says(start, what="start"); self.assertIn("first picture 300", said); self.assertNotIn("made-up", said)
 
 
 def git(at, *a, ok=True):
