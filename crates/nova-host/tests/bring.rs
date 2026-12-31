@@ -661,3 +661,154 @@ async fn a_line_elsewhere_does_not_wait_while_many_come() {
     // Compared with all of it in the same job, whatever machine this is.
     assert!(waits.len() > 50 && longest < took / 10, "{longest:?} of {took:?}");
 }
+
+/// A session whose agent is at work, in a project of this folder.
+async fn session(w: &mut Window, home: &Path) -> ThingId {
+    let (project, thing) = (WorkspaceId::new(), ThingId::new());
+    let folder = home.join("shop");
+    fs::create_dir_all(&folder).unwrap();
+    w.ok(Act::MakeWorkspace { id: project, name: "Shop".into(), folder: Some(folder.to_str().unwrap().into()) }).await;
+    let kind = Kind::Thread { pick: Some(pick("fine")) };
+    w.ok(Act::Make { id: thing, workspace: project, kind, name: Some("Orders".into()) }).await;
+    w.look_at(thing).await;
+    thing
+}
+
+const ASKS: &str = r#"tool use_tool {"tool": "bring", "arguments": {"find": "checkout"}}"#;
+
+/// The person has not said yes yet. So nobody has looked whether there is anything, and the agent gets to hear nothing of it:
+/// the question is the same where a session fits, where none does and where there are none at all.
+#[tokio::test]
+async fn an_agent_that_asks_for_old_sessions_has_nothing_read() {
+    let mut questions = vec![];
+    for title in [Some("Mend the checkout"), Some("Paint the door"), None] {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        let long_ago = fs::FileTimes::new()
+            .set_accessed(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000));
+        let file = title.map(|title| {
+            let file = log(home, ".claude/projects/a/one.jsonl", &[claude(home, "one", title), answers("Done.")]);
+            fs::File::options().write(true).open(&file).unwrap().set_times(long_ago).unwrap();
+            file
+        });
+        let _engine = Engine::quick(home);
+        let mut w = Window::open(home);
+        let thing = session(&mut w, home).await;
+        w.say(thing, ASKS).await;
+        w.ended(thing, 1).await;
+        assert!(w.words(thing)[0].contains("has not answered yet"), "{title:?}: {:?}", w.words(thing));
+        let ask = serde_json::to_value(w.asks(thing)[0]).unwrap();
+        assert_eq!(ask["wants"], "sessions", "{ask}");
+        questions.push((ask["kind"].clone(), ask["text"].clone(), ask["why"].clone()));
+        // Not every disk says when a file was read. One that does says it here after the first look of the person.
+        if let Some(file) = file {
+            let read = || fs::metadata(&file).unwrap().accessed().unwrap();
+            let before = read();
+            looks(&mut w).await;
+            let told = read() != before;
+            let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+            assert!(!told || before == long_ago, "{title:?}: somebody has read it");
+        }
+    }
+    let kind = &questions[0].0["choice"];
+    assert_eq!(
+        (&kind["options"][0]["label"], &kind["options"][1]["label"]),
+        (&json!("Choose sessions"), &json!("Not now"))
+    );
+    assert_eq!(kind["options"][0]["note"], "checkout", "with these words the list opens");
+    assert_eq!([&questions[1], &questions[2]], [&questions[0]; 2]);
+}
+
+/// While its call waits, and also when it has ended its turn long ago: it hears the ones that came, by names that are words from
+/// outside, and can read them. It never hears that something came that did not.
+#[tokio::test]
+async fn the_agent_hears_which_ones_came() {
+    for soon in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        for (session, title) in
+            [("one", "Mend the checkout"), ("two", "The checkout again"), ("three", "Checkout, last")]
+        {
+            log(
+                home,
+                &format!(".claude/projects/a/{session}.jsonl"),
+                &[claude(home, session, title), answers("Paid.")],
+            );
+        }
+        let mut engine = if soon { Engine::start(home) } else { Engine::quick(home) };
+        let mut w = Window::open(home);
+        let thing = session(&mut w, home).await;
+        w.say(thing, ASKS).await;
+        w.until("the question", |w| w.asks(thing).len() == 1).await;
+        if !soon {
+            w.ended(thing, 1).await;
+        }
+        let ask = w.asks(thing)[0].id;
+        let rows = looks(&mut w).await.rows;
+        let row = |name: &str| rows.iter().find(|it| it.session == name).unwrap().clone();
+        let for_it = |it: &SessionRow| match brings(it) {
+            Act::Bring { id, agent, session, folder, size, .. } => {
+                Act::Bring { id, agent, session, folder, size, ask: Some(ask) }
+            }
+            _ => unreachable!(),
+        };
+        // Nothing came yet, so there is nothing that a yes could say.
+        let yes = Act::Answer { ask, answer: Answer::Picked(vec![0]) };
+        assert_eq!(w.no(yes.clone()).await, NoCode::Invalid);
+        w.ok(for_it(&row("one"))).await;
+        w.ok(for_it(&row("one"))).await;
+        w.ok(for_it(&row("two"))).await;
+        log(home, ".claude/projects/a/three.jsonl", &[claude(home, "three", "Checkout, last"), answers("Changed.")]);
+        assert_eq!(w.no(for_it(&row("three"))).await, NoCode::Late);
+        w.ok(yes).await;
+        w.ended(thing, if soon { 1 } else { 2 }).await;
+        let said = if soon { w.words(thing)[0].to_owned() } else { said(&w, thing).pop().unwrap() };
+        let ids = [row("one").id, row("two").id].map(|it| tools::short(it.0));
+        assert!(said.contains("brought 2 sessions") && ids.iter().all(|it| said.contains(it)), "{soon}: {said}");
+        assert!(said.contains("Mend the checkout") && !said.contains("Checkout, last"), "{soon}: {said}");
+        let (before, rest) = said.split_once("<data ").expect("their names are marked");
+        assert!(!before.contains("checkout") && rest.contains("Mend the checkout"), "{soon}: {said}");
+        assert!(!said.contains("The person answers") && !said.contains("My answer"), "{soon}: {said}");
+        let ends = w.ends(thing).len();
+        w.say(thing, &format!(r#"tool read {{"what": "{}"}}"#, ids[0])).await;
+        w.ended(thing, ends + 1).await;
+        assert!(w.words(thing).last().unwrap().contains("Paid."), "{:?}", w.words(thing).last());
+        engine.kill();
+        let outside = Store::open(&home.join("nova.db"))
+            .unwrap()
+            .write(Keep::Soon, |w| w.kept::<String>("outside", thing.0))
+            .unwrap();
+        assert_eq!(outside.0.as_deref(), Some("a session of Claude Code"), "{soon}: it has read of outside");
+    }
+}
+
+#[tokio::test]
+async fn a_no_brings_nothing_and_is_said() {
+    for answer in [Answer::Picked(vec![1]), Answer::Deny] {
+        let folder = tempfile::tempdir().unwrap();
+        let home = folder.path();
+        let _engine = Engine::start(home);
+        let mut w = Window::open(home);
+        let thing = session(&mut w, home).await;
+        w.say(thing, ASKS).await;
+        w.until("the question", |w| w.asks(thing).len() == 1).await;
+        w.ok(Act::Answer { ask: w.asks(thing)[0].id, answer }).await;
+        w.ended(thing, 1).await;
+        assert_eq!(w.words(thing), ["The person brings no old sessions over now. Go on without them."]);
+    }
+}
+
+/// Who sits nowhere cannot choose, and an agent that only reads begins nothing of this.
+#[tokio::test]
+async fn an_agent_that_only_reads_does_not_ask_for_old_sessions() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    let _engine = Engine::quick(home);
+    let mut w = Window::open(home);
+    let thing = session(&mut w, home).await;
+    w.ok(Act::RightsHere { thing, rights: Some(Rights::Reads) }).await;
+    w.say(thing, ASKS).await;
+    w.ended(thing, 1).await;
+    assert!(w.asks(thing).is_empty() && w.words(thing)[0].contains("only read"), "{:?}", w.words(thing));
+}
