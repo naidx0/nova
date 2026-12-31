@@ -238,6 +238,14 @@ button.head:hover, button.head.here { background: var(--raised); }
 .mark .rests { color: var(--words3); }
 /* The own picture of a site, see pages::mark. */
 .mark .site-mark { display: block; width: 16px; height: 16px; border-radius: 3px; }
+/* A page that comes: its sign steps back and breathes, but a quick one never does. Where nothing may move it only stands back.
+   It is no ring: that means an agent at work. */
+.mark.comes { opacity: 0.33; animation: whole var(--quick), breathes var(--breathes) var(--quick); }
+@keyframes whole { from, to { opacity: 1; } }
+@keyframes breathes { from { opacity: 0.33; } to { opacity: 0.67; } }
+.unseen .mark.comes { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .mark.comes { animation: whole var(--quick); } }
+:root.afar .mark.comes { animation: whole var(--quick); }
 /* The same small, on the shoulder of what keeps its picture: Nova's face, and the list of the tabs that have no room. */
 .calls { position: absolute; }
 .calls .ico { width: var(--sign, 12px); height: var(--sign, 12px); }

@@ -281,6 +281,12 @@ pub fn needs_me(nova: &Nova, thing: ThingId) -> bool {
     super::wishes::asks(nova, thing) || super::page(nova, thing).is_some_and(super::hand::wants_me)
 }
 
+/// It is on its way, and nothing of it is there yet.
+fn comes(nova: &Nova, thing: ThingId) -> bool {
+    let web = seen(nova);
+    web.trouble.is_none() && super::page(nova, thing).is_some_and(|it| it.loading && it.trouble.is_none() && !it.sleeps)
+}
+
 /// The site's own picture of an open page, when it said one.
 pub fn icon(nova: &Nova, thing: Option<ThingId>) -> Option<&super::Pixels> {
     // One that sleeps since the last time was not loaded yet, but its site is known.
@@ -299,12 +305,15 @@ pub fn icon(nova: &Nova, thing: Option<ThingId>) -> Option<&super::Pixels> {
 /// that something in it needs the person.
 pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
     let calls = calls || thing.is_some_and(|it| needs_me(nova, it));
-    let Some(icon) = icon(nova, thing).filter(|_| !calls) else {
+    let node = if let Some(icon) = icon(nova, thing).filter(|_| !calls) {
+        site(doc, at, icon)
+    } else {
         // Where a service asks for the Allow there is a page and no thing.
         let kind = thing.map_or(Icon::Globe, |it| crate::marks::of(nova, Some(it)));
-        return crate::marks::what(doc, at, kind, calls);
+        crate::marks::what(doc, at, kind, calls)
     };
-    site(doc, at, icon)
+    doc.toggle_class(node, "comes", !calls && thing.is_some_and(|it| comes(nova, it)));
+    node
 }
 
 /// The picture of a site where its name is.
