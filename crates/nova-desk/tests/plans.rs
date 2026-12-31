@@ -584,8 +584,8 @@ fn a_window_that_was_killed_offers_no_plan_that_was_put_away_before() {
     let version = w.app.desk.put_plan_off(home).unwrap();
     w.rest();
     other.settle(&mut w.all, &mut w.rng);
+    // Nobody waits for the second within which the rest is written: the press itself is gone from the disk with the answer.
     for app in [&mut w.app, &mut other] {
-        app.flush();
         app.die();
         assert!(app.desk.plan(home).is_some_and(Plan::waits), "the plan is known without its computer");
         assert!(!offers(app, home), "and it was put away");
@@ -597,7 +597,6 @@ fn a_window_that_was_killed_offers_no_plan_that_was_put_away_before() {
     w.rest();
     other.settle(&mut w.all, &mut w.rng);
     for app in [&mut w.app, &mut other] {
-        app.flush();
         app.die();
         assert!(offers(app, home), "so is Undo");
     }
@@ -612,7 +611,6 @@ fn a_window_that_was_killed_offers_no_plan_that_was_put_away_before() {
     w.rest();
     other.settle(&mut w.all, &mut w.rng);
     assert!(!offers(&other, home));
-    other.flush();
     other.die();
     assert!(!offers(&other, home), "it is on the disk, too");
 }
