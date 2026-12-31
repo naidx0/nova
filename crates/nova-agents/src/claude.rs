@@ -1728,8 +1728,11 @@ mod tests {
             ("ours", "Our model", "ours-2"),
             ("opus", "Opus", "us.anthropic.claude-opus-5-6-v1:0"),
             ("sonnet", "Sonnet", "claude-sonnet-5-6@20261201"),
+            // And what is more than a model. Called "Opus 5.6" it would stand there twice.
+            ("opusplan", "Opus Plan Mode", "claude-opus-5-6"),
         ];
-        assert_eq!(names(&others), is(&[("ours", "Our model"), ("opus", "Opus"), ("sonnet", "Sonnet")]));
+        let stay = [("ours", "Our model"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("opusplan", "Opus Plan Mode")];
+        assert_eq!(names(&others), is(&stay));
     }
 
     fn last(desk: &Desk) -> Call {

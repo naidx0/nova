@@ -669,6 +669,27 @@ fn the_foot_has_the_plan_of_this_computer_where_no_session_is_in_front() {
     }
 }
 
+/// A window that comes to a computer for the first time knows nothing of its agents until that has answered.
+#[test]
+fn the_foot_waits_for_who_is_signed_in_here_before_it_has_the_plan_of_another_computer() {
+    let mut w = at_two(Some(true), Some(true));
+    w.app = App::here(2, 1);
+    let day = 86_400_000;
+    for at in [0, 1] {
+        let (road, it) = (w.app.road(at), &w.all[at]);
+        let nova = ThingId(it.me.id.0);
+        w.app.desk.hear(&road, Down::Welcome { protocol: PROTOCOL, host: it.me.clone(), start: it.start, nova });
+    }
+    let (now, mac) = (w.app.desk.now(), w.app.road(1));
+    w.app.desk.hear(&mac, Down::Plans(vec![used("claude", now, &[(10_080, 33, now + 6 * day)])]));
+    w.app.desk.go(View::Control);
+    assert!(plans_at_the_foot(&w).is_empty(), "it has not answered yet: {:?}", plans_at_the_foot(&w));
+    w.all[0].agents[0].signed_in = Some(false);
+    w.rest();
+    w.app.desk.hear(&mac, Down::Plans(vec![used("claude", now, &[(10_080, 33, now + 6 * day)])]));
+    assert_eq!(plans_at_the_foot(&w), [("claude".to_owned(), "33%".to_owned())], "nobody is signed in here");
+}
+
 /// Limits were thirty hours old until somebody pressed Refresh.
 #[test]
 fn whoever_looks_at_limits_that_are_older_than_five_minutes_has_them_asked_once() {

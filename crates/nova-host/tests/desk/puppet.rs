@@ -113,6 +113,8 @@ pub struct Puppet {
     pub plan_asked: AtomicU64,
     pub plan_waits: tokio::sync::Mutex<()>,
     pub who: Mutex<Option<health::Who>>,
+    /// Nobody is signed in to it, as its program says when it is looked at.
+    pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -142,7 +144,7 @@ impl Puppet {
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
         let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, plan_asked, plan_waits, who) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, out) = Default::default();
         let new = Self {
             name,
             broken,
@@ -158,6 +160,7 @@ impl Puppet {
             plan_asked,
             plan_waits,
             who,
+            out,
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -218,7 +221,7 @@ impl Agent for Puppet {
                 name,
                 label,
                 version: None,
-                signed_in: Some(true),
+                signed_in: Some(!self.out.load(SeqCst)),
                 models: vec![],
                 can,
                 says_who: false,

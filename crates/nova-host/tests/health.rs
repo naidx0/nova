@@ -596,13 +596,96 @@ async fn what_an_engine_begins_with_is_not_of_an_account_that_is_gone() {
     }
 }
 
+/// The engine was ended between two writes: who is in now stood there, and beside it the numbers of the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_that_were_left_behind_are_not_said_of_who_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let host = Here::start(folder.path(), &[&a]);
+    looks_at_plans(&mut Window::open(folder.path()), Some(92)).await;
+    drop(host);
+    let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
+    let written = store.write(nova_store::Keep::Disk, |w| {
+        let (id, was) = w.all_kept::<Who>("plan-of")?.remove(0);
+        w.keep("plan-of", id, who(72).as_ref())?;
+        Ok(was)
+    });
+    assert_eq!(written.unwrap().0.mail, 71);
+    drop(store);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+    let _host = Here::start(folder.path(), &[&a]);
+    Window::open(folder.path()).until("that of who is in now", |w| percent(w) == Some(17)).await;
+}
+
+/// Codex says nothing that tells one team from another, so nobody can say whose its numbers are then. They had the mark of who
+/// was in before, and a window took them for one plan with that account on another computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_can_say_whose_it_is_has_not_the_mark_of_the_one_before() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Amount, Used, Who};
+    let own = Some(Who { mail: 71, mark: Some(7), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let credits = Used { amounts: vec![Amount { left: Some(42_000), ..Amount::default() }], ..week(33).unwrap() };
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, Some(credits));
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(33)).await;
+    assert_eq!((w.used[0].of, w.used[0].amounts.len()), (Some(7), 1));
+    // The person goes over to a team in the program itself. First a talk says what is used of it.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, week(92));
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut now = programs.next().await;
+    let key = now.begin().await;
+    now.tell(nova_agents::Event::Used(week(91).unwrap().spans, String::new())).await;
+    w.until("what its talk says", |w| percent(w) == Some(91)).await;
+    assert_eq!((w.used[0].of, w.used[0].amounts.len()), (None, 0), "nor are the credits of the other one its own");
+    now.words(&key, "Done").await;
+    now.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop((w, host));
+    // And then its program, which a new engine asks at once.
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    assert_eq!(w.used[0].of, None);
+    drop((w, host));
+    // The one from before is there again. Nobody else was named since, and yet the numbers of the team are not its own.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, week(34));
+    let _host = Here::start(folder.path(), &[&a]);
+    Window::open(folder.path()).until("its own", |w| w.used.first().is_some_and(|it| it.of == Some(7))).await;
+}
+
+/// Found by a reader, 31 December: `claude auth logout` in a terminal, and the foot kept the numbers until their week was over.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_signs_out_in_the_program_itself_leaves_no_numbers_behind() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (Some(Who { mail: 71, ..Who::default() }), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    a.out.store(true, std::sync::atomic::Ordering::SeqCst);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, None);
+    w.send(Up::Get { id: 5, get: Get::Agents });
+    w.until("they are gone", |w| w.used.is_empty()).await;
+}
+
 /// The question went out while the one before was still in, and its answer came when somebody else was.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_in_now() {
     use crate::desk::{Window, puppet::*};
     use nova_model::health::Who;
-    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
-    for talks in [true, false] {
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    // The last one: when the answer comes nobody can say any more who is there, and somebody else was found meanwhile.
+    for (talks, told) in [(true, true), (false, true), (true, false)] {
         let folder = tempfile::tempdir().unwrap();
         let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
         (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
@@ -615,12 +698,23 @@ async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_i
         if talks {
             let thing = w.thread_with(pick_of("a")).await;
             w.say(thing, "go").await;
-            programs.next().await.answer("Done").await;
+            let mut program = programs.next().await;
+            program.answer("Done").await;
             w.ended(thing, 1).await;
+            // Once it was found there its own numbers have its mark.
+            let mut says = (20..90).cycle();
+            while !told && w.used.first().is_none_or(|it| it.of != Some(72)) {
+                let new = says.next().unwrap();
+                program.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
+                w.until("what its talk says", |w| percent(w) == Some(new)).await;
+            }
+        }
+        if !told {
+            *a.who.lock().unwrap() = None;
         }
         drop(waits);
         w.until("that of who is in now", |w| {
-            assert_ne!(percent(w), Some(92), "talks: {talks}");
+            assert_ne!(percent(w), Some(92), "talks: {talks}, told: {told}");
             percent(w) == Some(17)
         })
         .await;

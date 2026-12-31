@@ -281,6 +281,11 @@ mod tests {
             assert_ne!(another.mark, here.mark, "one address can have several");
         }
         assert_ne!(is(one, "somebody@example.com", json!("a")).mark, here.mark);
+        // Codex names no company: with one address the person can have a plan of their own and one of a team.
+        let pays = |key, org, plan: &str| who(key, &json!("someone@example.com"), &org, &json!(plan)).unwrap().mark;
+        assert_eq!(pays(one, Value::Null, "plus"), pays(other, Value::Null, "Plus"));
+        assert_ne!(pays(one, Value::Null, "plus"), pays(one, Value::Null, "team"));
+        assert_eq!(pays(one, json!("a"), "max"), here.mark, "where a company is named that is enough");
         // What the person allowed for one goes on for it, also where that was kept before there was a mark.
         let alone = is(one, "someone@example.com", Value::Null);
         assert!(Who { mark: None, ..alone } == alone && alone.is(Who { mark: None, ..alone }) && !alone.is(there));
