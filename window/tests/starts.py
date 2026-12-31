@@ -35,6 +35,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
+`--streams`: instead of all that, what words that stream cost, see `streams.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
@@ -602,11 +603,15 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
+    ask.add_argument("--ways", nargs="?", const="all", help="with --parts: what each word to the engine of the pages brings, or only those of these numbers: 0,7,8")
+    ask.add_argument("--heavy", action="store_true", help="with --parts: pages that hold as much as those of people")
+    ask.add_argument("--tabs", type=int, default=5, help="with --parts: so many pages are open, 5 to 40")
     ask.add_argument("--day", action="store_true")
     ask.add_argument("--floor", action="store_true")
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
@@ -640,7 +645,7 @@ def main():
             return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
-            return parts_hold.main(programs, min(ask.rounds, 3))
+            return parts_hold.ways(programs[0], min(ask.rounds, 2), ask.ways) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3), "heavy" if ask.heavy else "page", min(max(ask.tabs, 5), 40))
         if ask.floor: return floor(programs, room, min(ask.rounds, 3))
         if ask.day:
             left = [day(it, 300, out) for it in programs]
@@ -649,6 +654,9 @@ def main():
         if ask.rest:
             from rests import rest
             return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.streams:
+            import streams
+            return streams.by_turns(programs, ask.rounds)
         if ask.scrolls:
             import scrolls_windows
             # A round takes four minutes and a half, and the job 90 with both builds: twenty never came to their table.
