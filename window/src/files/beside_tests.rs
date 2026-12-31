@@ -10,7 +10,7 @@ use nova_model::{
     Down, FilePiece, Got as Answer, Host, HostId, Kind, Ms, No, NoCode, PROTOCOL, Profile, Row, StartId, Thing,
     ThingId, Workspace, WorkspaceId, far_page,
 };
-use nova_pages::{Lacks, News, PageId, Part, Wants};
+use nova_pages::{Lacks, News, Part, Wants};
 
 use super::far::tests::{far, links, opening, there};
 use super::{beside, far as afar, open, path};
