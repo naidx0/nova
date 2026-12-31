@@ -526,6 +526,9 @@ fn sums_up(line: &str) -> Option<(Option<u64>, Option<u64>)> {
     let head = HEADS.iter().any(|it| line.starts_with(it));
     let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
     let number = |at: usize| words.get(at)?.parse::<u64>().ok();
+    // "in 0.12s", and not "in 3 files".
+    let took = words.last().and_then(|it| it.strip_suffix('s'));
+    let timed = took.is_some_and(|it| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit()));
     let after = |at: usize| words.get(at + 1).copied().unwrap_or_default();
     // It stands alone, or with other numbers and how long it took. "2 failed payments are shown" is a name.
     let bare = |at: usize| {
@@ -541,7 +544,9 @@ fn sums_up(line: &str) -> Option<(Option<u64>, Option<u64>)> {
             ("passed" | "passing", _) => passed = passed.or(Some(n)),
             ("failed" | "failing", _) | ("timed", "out") => failed = Some(failed.unwrap_or(0) + n),
             // Alone it can be what a compiler counts.
-            ("error" | "errors", next) if ruled || head || passed.is_some() || failed.is_some() || next == "in" => {
+            ("error" | "errors", next)
+                if ruled || head || passed.is_some() || failed.is_some() || next == "in" && timed =>
+            {
                 failed = Some(failed.unwrap_or(0) + n);
             }
             _ => {}
@@ -1185,6 +1190,11 @@ mod tests {
             ),
         ] {
             assert_eq!(ran(out, Some(0)), says, "{program}: {out}");
+        }
+        // pytest without its frame, and what others count.
+        assert_eq!(ran("1 error in 0.12s", Some(1)), "1 failed");
+        for out in ["2 errors in 3 files", "✖ 3 problems (2 errors, 1 warning)", "1 error generated."] {
+            assert_eq!(ran(out, Some(1)), "exit 1", "{out}");
         }
         // The name of a test is no count.
         let names =
