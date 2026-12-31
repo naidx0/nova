@@ -28,6 +28,20 @@ pub struct Files {
     from: Option<(ThingId, String)>,
 }
 
+/// The same files for another window.
+#[derive(Clone)]
+pub struct Parcel {
+    all: Vec<PathBuf>,
+    far: Option<ThingId>,
+    from: Option<(ThingId, String)>,
+}
+
+impl From<Parcel> for Files {
+    fn from(it: Parcel) -> Self {
+        Self { many: it.all.len(), all: it.all.into(), far: it.far, from: it.from }
+    }
+}
+
 impl Files {
     /// What this link of that session names, when it is a file and there.
     pub fn of(nova: &Nova, from: ThingId, link: &str) -> Option<Self> {
@@ -89,6 +103,11 @@ impl Taken for Files {
 
     fn many(&self) -> usize {
         self.many
+    }
+
+    fn parcel(&self) -> Option<super::Parcel> {
+        let (all, far, from) = (self.all.borrow().clone(), self.far, self.from.clone());
+        Some(super::Parcel::Files(Parcel { all, far, from })).filter(|_| self.many > 0)
     }
 
     fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {

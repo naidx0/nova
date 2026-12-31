@@ -124,8 +124,32 @@ impl Taken for Given {
         lets_go(nova, &self, to, plate)
     }
 
+    fn parcel(&self) -> Option<Parcel> {
+        Some(Parcel::Letters(self.clone()))
+    }
+
     fn is(&self, of: About) -> bool {
         self.of.contains(&of)
+    }
+}
+
+/// What goes from one window of Nova into another: which it is, and not how it looks here.
+#[derive(Clone)]
+pub enum Parcel {
+    /// With what they are: a window that never opened its Inbox does not know them.
+    Letters(Given),
+    Files(files::Parcel),
+    Session(ThingId),
+}
+
+impl Parcel {
+    /// The same thing for the desk of that window. Nothing when it is not known there.
+    pub fn opens(self, nova: &Nova) -> Option<Rc<dyn Taken>> {
+        match self {
+            Self::Letters(it) => Some(Rc::new(it)),
+            Self::Files(it) => Some(Rc::new(files::Files::from(it))),
+            Self::Session(it) => held(nova, it),
+        }
     }
 }
 
@@ -841,11 +865,32 @@ impl Taken for Held {
     }
 
     fn over(&self, nova: &Nova, at: &Below, was: Option<&Over>) -> Option<Over> {
-        held_over(nova, self.0, at, was)
+        // In its own window it is moved there. Here it came out of another one, and opens.
+        match at {
+            Below::Tabs(r) => {
+                Some(is_over(nova, To::Tab, "Open as a tab".into(), *r, "lands gives-light over-row", was))
+            }
+            Below::Pane(id, x, r) => match in_pane(nova, *id, *x, *r, true)? {
+                (Place::Side, _, light) => {
+                    let (to, says) = at_side(*id, *x, *r);
+                    Some(is_over(nova, to, says, light, "lands gives-light in-pane", was))
+                }
+                (_, thing, light) => held_over(nova, self.0, &Below::Box(thing?, light), was),
+            },
+            _ => held_over(nova, self.0, at, was),
+        }
     }
 
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
-        hold_lands(nova, self.0, &to, plate)
+        let Hold::Thing(thing) = self.0 else { return hold_lands(nova, self.0, &to, plate) };
+        match to {
+            To::Tab => nova.act_then_type(|d| d.go(View::Thing(thing))),
+            To::Beside(pane, side) => {
+                nova.act_then_type(|d| d.put_down(Hold::Thing(thing), Onto::Pane(pane, side)));
+            }
+            to => return hold_lands(nova, self.0, &to, plate),
+        }
+        true
     }
 }
 

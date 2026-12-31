@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use nova_desk::notice::About;
 use nova_desk::{Bundle, Hold, Onto, Show, Side, Strip, TabId, View, words};
-use nova_model::ThingId;
+use nova_model::{Kind, ThingId};
 use stencil_kit::drag::{Arm, AutoScroll, Axis, edge_speed, scroll_axis};
 use stencil_math::Vec2;
 use stencil_ui::top_layer::{InputTrap, LayerTier};
@@ -79,8 +79,16 @@ struct Grip {
     /// A finger that did not rest yet: until then it scrolls.
     light: Option<TimerId>,
     scroll: AutoScroll,
-    /// The system moves them, and not a press.
-    outside: Option<Rc<gives::files::Files>>,
+    /// Something else moves it, and not a press here.
+    outside: Option<Outside>,
+}
+
+#[derive(Clone)]
+enum Outside {
+    /// The system, and what they are it says when they are let go.
+    Files(Rc<gives::files::Files>),
+    /// The hand in this other window of Nova.
+    Window(u32),
 }
 
 /// What was pressed, by its name when it has one, and where in it the hand was.
@@ -167,7 +175,19 @@ struct Offers {
     back: Option<Back>,
     /// In a window that has no room for it the list came for this, and goes with it.
     list: bool,
+    /// The hand is over this other window, which shows it and takes it.
+    over_there: Option<u32>,
 }
+
+impl Offers {
+    fn new(given: Rc<dyn Taken>) -> Self {
+        Self { given, plate: Vec2::ZERO, over: None, back: None, list: false, over_there: None }
+    }
+}
+
+/// It was let go over another window, which says whether anybody took it there.
+#[derive(Default)]
+struct Asks(Option<(Offers, Option<(f32, f32)>)>);
 
 /// It was let go where nobody takes it: it goes back to its line, and is no more from then on.
 enum Back {
@@ -311,8 +331,7 @@ pub fn listen(doc: &mut Document) {
                     let given = of(n);
                     // Nothing changes its place under the hand.
                     n.act(|d| d.hold(true));
-                    n.my::<Offered>().0 =
-                        given.map(|given| Offers { given, plate: Vec2::ZERO, over: None, back: None, list: false });
+                    n.my::<Offered>().0 = given.map(Offers::new);
                 }
             });
         }
@@ -348,17 +367,20 @@ pub fn brought(doc: &mut Document, many: usize, at: (f32, f32)) -> bool {
         over(doc, false);
         return true;
     }
+    let given = Rc::new(gives::files::Files::outside(many));
+    arrives(doc, at, Outside::Files(Rc::clone(&given)), Rc::new(move |_| Some(Rc::clone(&given) as Rc<dyn Taken>)));
+    true
+}
+
+/// It is in the hand here now, though no press here took it.
+fn arrives(doc: &mut Document, at: (f32, f32), outside: Outside, gets: Gets) {
+    let root = doc.root();
     let point = Vec2::new(at.0, at.1);
     let mut arm = Arm::new(point, 0.0, Axis::Both);
     arm.advance(point);
-    let given = Rc::new(gives::files::Files::outside(many));
-    let hold: Gets = Rc::new({
-        let given = Rc::clone(&given);
-        move |_| Some(Rc::clone(&given) as Rc<dyn Taken>)
-    });
     let from = Took::new(doc, root, point);
     let grip = Grip {
-        hold: Holds::Gives(hold),
+        hold: Holds::Gives(Rc::clone(&gets)),
         name: String::new(),
         arm,
         at,
@@ -367,21 +389,99 @@ pub fn brought(doc: &mut Document, many: usize, at: (f32, f32)) -> bool {
         from,
         light: None,
         scroll: AutoScroll::default(),
-        outside: Some(Rc::clone(&given)),
+        outside: Some(outside),
     };
     doc.set_state(root, Some(grip));
     soon(doc, move |n| {
         n.act(|d| d.hold(true));
-        n.my::<Offered>().0 = Some(Offers { given, plate: Vec2::ZERO, over: None, back: None, list: false });
+        n.my::<Offered>().0 = gets(n).map(Offers::new);
     });
     over(doc, false);
+}
+
+/// The hand of another window is over this one, there, with this.
+fn visits(doc: &mut Document, from: u32, parcel: gives::Parcel, at: (f32, f32)) {
+    crate::pace::moved(doc);
+    let root = doc.root();
+    match doc.state_mut::<Option<Grip>>(root).and_then(Option::as_mut) {
+        Some(grip) if matches!(grip.outside, Some(Outside::Window(it)) if it == from) => {
+            grip.at = at;
+            over(doc, false);
+        }
+        // Something is held here already.
+        Some(_) => {}
+        None => arrives(doc, at, Outside::Window(from), Rc::new(move |n| parcel.clone().opens(n))),
+    }
+}
+
+/// The hand of that window went on, or let it go here.
+fn visit_ends(nova: &mut Nova, from: u32, lands: bool) {
+    nova.does_first(move |doc, _| {
+        if !visit_over(doc, from, lands) && lands {
+            hand(doc, move |_| larges::tells(from, |n| was_let_go(n, false)));
+        }
+    });
+}
+
+/// False when nothing of that window is in the hand here.
+fn visit_over(doc: &mut Document, from: u32, lands: bool) -> bool {
+    let root = doc.root();
+    let is = doc.state::<Option<Grip>>(root).and_then(|it| it.as_ref()?.outside.clone());
+    if !matches!(is, Some(Outside::Window(it)) if it == from) {
+        return false;
+    }
+    lets(doc);
+    // Behind what the last move said.
+    soon(doc, move |n| {
+        let taken = n.my::<Offered>().0.take().is_some_and(|mut it| {
+            let to = empties(n, &mut it, lands);
+            to.is_some_and(|to| it.given.lands(n, to, it.plate))
+        });
+        if taken {
+            n.system(|host| host.window().show(true));
+        }
+        if lands {
+            larges::tells(from, move |n| was_let_go(n, taken));
+        }
+    });
     true
+}
+
+/// This window closes. What it held over another one is not in the hand there any more.
+pub fn leaves(nova: &mut Nova) {
+    let from = nova.no;
+    let given = nova.my::<Offered>().0.as_mut().and_then(|it| it.over_there.take());
+    let held = nova.my::<Mine>().0.as_mut().and_then(|it| it.over.take());
+    for no in given.into_iter().chain(held) {
+        larges::tells(no, guest_leaves);
+        larges::tells(no, move |n| visit_ends(n, from, false));
+    }
+}
+
+/// The other window says whether somebody took it there. When nobody did, it goes back to its line.
+fn was_let_go(nova: &mut Nova, taken: bool) {
+    let Some((it, line)) = nova.my::<Asks>().0.take() else { return };
+    if !taken {
+        goes_back(nova, it, line);
+    }
+}
+
+/// It is over that other window now, or over none. The one it was over before hears that it went.
+fn goes_there(nova: &mut Nova, was: Option<u32>, there: Option<(u32, (f32, f32))>, parcel: Option<gives::Parcel>) {
+    let from = nova.no;
+    if let Some(was) = was.filter(|was| there.is_none_or(|it| it.0 != *was)) {
+        larges::tells(was, move |n| visit_ends(n, from, false));
+    }
+    if let (Some((no, at)), Some(parcel)) = (there, parcel) {
+        larges::tells(no, move |n| n.does_first(move |doc, _| visits(doc, from, parcel, at)));
+    }
 }
 
 /// These are let go. True when they are for the list: for what one read last, whatever stands there now.
 pub fn brought_lands(doc: &mut Document, all: Vec<PathBuf>, at: (f32, f32)) -> bool {
     let root = doc.root();
-    let there = doc.state::<Option<Grip>>(root).is_some_and(|it| it.as_ref().is_some_and(|it| it.outside.is_some()));
+    let files = |it: &Grip| matches!(it.outside, Some(Outside::Files(_)));
+    let there = doc.state::<Option<Grip>>(root).is_some_and(|it| it.as_ref().is_some_and(files));
     (there || brought(doc, all.len(), at)) && brought_ends(doc, Some(all))
 }
 
@@ -389,7 +489,8 @@ pub fn brought_lands(doc: &mut Document, all: Vec<PathBuf>, at: (f32, f32)) -> b
 pub fn brought_ends(doc: &mut Document, all: Option<Vec<PathBuf>>) -> bool {
     let root = doc.root();
     // A press that holds something of ours hears nothing of files.
-    let Some(given) = doc.state::<Option<Grip>>(root).and_then(|it| it.as_ref()?.outside.clone()) else { return false };
+    let outside = doc.state::<Option<Grip>>(root).and_then(|it| it.as_ref()?.outside.clone());
+    let Some(Outside::Files(given)) = outside else { return false };
     lets(doc);
     let lands = all.is_some();
     given.are(all.unwrap_or_default());
@@ -420,6 +521,14 @@ fn ends(doc: &mut Document, lands: bool) {
         return hand(doc, move |n| {
             let Some(mut it) = n.my::<Offered>().0.take() else { return };
             let to = empties(n, &mut it, lands);
+            if let Some(no) = it.over_there.take() {
+                let from = n.no;
+                larges::tells(no, move |n| visit_ends(n, from, lands));
+                if lands {
+                    n.my::<Asks>().0 = Some((it, line));
+                    return;
+                }
+            }
             if to.is_none_or(|to| !Rc::clone(&it.given).lands(n, to, it.plate)) {
                 goes_back(n, it, line);
             }
@@ -454,12 +563,24 @@ fn ends(doc: &mut Document, lands: bool) {
             let joins = n.see::<Row>().joins;
             row(n, Row::default());
             if let (Some(to), Hold::Tab(id)) = (held.over, held.hold) {
+                let (from, before) = (n.no, held.before);
                 if lands {
-                    held.before.into_iter().for_each(|it| n.act(|d| d.go_tab(it)));
-                    larges::goes_over(n, id, to);
-                    return larges::tells(to, |n| n.does_first(|doc, _| soon(doc, guest_lands)));
+                    let it = home(n, &held.name, held.hold, held.at);
+                    n.my::<Asks>().0 = Some((it, line));
+                    before.into_iter().for_each(|it| n.act(|d| d.go_tab(it)));
+                    return larges::tells(to, move |n| n.does_first(move |doc, _| tab_lands(doc, from, id, to)));
                 }
                 larges::tells(to, guest_leaves);
+                larges::tells(to, move |n| visit_ends(n, from, false));
+            }
+            if let (Some(to), Hold::Thing(_)) = (held.over, held.hold) {
+                let from = n.no;
+                larges::tells(to, move |n| visit_ends(n, from, lands));
+                if lands {
+                    let it = home(n, &held.name, held.hold, held.at);
+                    n.my::<Asks>().0 = Some((it, line));
+                    return held.before.into_iter().for_each(|it| n.act_then_type(|d| d.go_tab(it)));
+                }
             }
             if let (Some(at), Hold::Tab(id)) = (held.out.filter(|_| lands), held.hold) {
                 // What was in front before the press is that again in this window.
@@ -531,9 +652,13 @@ impl Taken for Home {
 }
 
 fn goes_home(nova: &mut Nova, name: &str, hold: Hold, at: (f32, f32), line: Option<(f32, f32)>) {
+    let it = home(nova, name, hold, at);
+    goes_back(nova, it, line);
+}
+
+fn home(nova: &Nova, name: &str, hold: Hold, at: (f32, f32)) -> Offers {
     let given = Rc::new(Home { name: name.into(), of: view(nova, hold) });
-    let plate = Vec2::new(at.0, at.1);
-    goes_back(nova, Offers { given, plate, over: None, back: None, list: false }, line);
+    Offers { plate: Vec2::new(at.0, at.1), ..Offers::new(given) }
 }
 
 /// What came for a hand that is empty now goes again. Gives where it lands, if it does.
@@ -620,9 +745,21 @@ fn over(doc: &mut Document, drawn: bool) {
         .state::<Option<Grip>>(root)
         .is_some_and(|it| it.as_ref().is_some_and(|it| matches!(it.hold, Holds::Gives(_))))
     {
-        let below = gives::under(doc, at);
+        let all = doc.rect(root).raw();
+        let outside = at.0 < all.x || at.1 < all.y || at.0 > all.x + all.w || at.1 > all.y + all.h;
+        let below = gives::under(doc, at).filter(|_| !outside);
         let plate = plate(doc, at);
-        return soon(doc, move |n| {
+        let here = |it: &Grip| it.outside.is_none();
+        let ours = doc.state::<Option<Grip>>(root).is_some_and(|it| it.as_ref().is_some_and(here));
+        // Another window that is under the hand does not wait for the next picture of this one.
+        let when: fn(&mut Document, _) = if outside && !drawn { hand } else { soon };
+        return when(doc, move |n: &mut Nova| {
+            let parcel = n.see::<Offered>().0.as_ref().filter(|_| outside && ours).and_then(|it| it.given.parcel());
+            let there = parcel.as_ref().and_then(|_| larges::window_at(n, at));
+            if let Some(it) = n.my::<Offered>().0.as_mut() {
+                let was = std::mem::replace(&mut it.over_there, there.map(|it| it.0));
+                goes_there(n, was, there, parcel);
+            }
             let over = n.see::<Offered>().0.as_ref().and_then(|it| it.given.over(n, below.as_ref()?, it.over.as_ref()));
             let Some(it) = n.my::<Offered>().0.as_mut() else { return };
             let says = |over: &Option<gives::Over>| over.as_ref().map(|it| it.says.clone());
@@ -666,18 +803,48 @@ fn over(doc: &mut Document, drawn: bool) {
         let there = lifted.filter(|_| outside).and_then(|id| larges::under_hand(n, id, at));
         let view = lifted.and_then(|_| view(n, hold));
         let alone = lifted.filter(|_| outside && there.is_none()).and_then(|_| larges::on_screens(n, at));
+        // A session of the list has no tab that could go, and opens there.
+        let session = |it: ThingId| matches!(n.desk.thing(it).map(|it| &it.kind), Some(Kind::Thread { .. }));
+        let gives = if let Hold::Thing(it) = hold { Some(it).filter(|it| outside && session(*it)) } else { None };
+        let there = there.or_else(|| gives.and_then(|_| larges::window_at(n, at)));
         // Between two windows it has one of its own.
         match alone.zip(lifted) {
             Some(((x, y), tab)) => under::lies(n, tab, (x - inside.0, y - inside.1)),
             None => under::rests(),
         }
+        let own = n.no;
         let Some(held) = n.my::<Mine>().0.as_mut() else { return };
         let (was, name) = (std::mem::replace(&mut held.over, there.map(|it| it.0)), held.name.clone());
-        was.filter(|_| held.over != was).into_iter().for_each(|no| larges::tells(no, guest_leaves));
-        if let (Some((no, at)), Some(View::Thing(thing) | View::New(thing))) = (there, view) {
+        if there.is_some() {
             (held.lands, held.room) = (None, None);
+        }
+        let changed = held.over != was;
+        if matches!(hold, Hold::Thing(_)) {
+            let is_there = there.is_some();
+            goes_there(n, was, there, gives.map(gives::Parcel::Session));
+            if is_there {
+                return;
+            }
+        } else {
+            was.filter(|_| changed).into_iter().for_each(|no| {
+                larges::tells(no, guest_leaves);
+                larges::tells(no, move |n| visit_ends(n, own, false));
+            });
+        }
+        if let (Some((no, at)), Some(View::Thing(thing) | View::New(thing))) = (there, view) {
             row(n, Row { lifted, ..Row::default() });
-            return larges::tells(no, move |n| n.does_first(move |doc, _| guest(doc, thing, name, at, inside)));
+            let (from, known) = (n.no, matches!(view, Some(View::Thing(_))));
+            return larges::tells(no, move |n| {
+                n.does_first(move |doc, _| {
+                    // Who stands there under the hand gets it, as in its own window. Everywhere else its tab goes there.
+                    if known && gives_there(doc, thing, at) {
+                        guest_ends(doc);
+                        return visits(doc, from, gives::Parcel::Session(thing), at);
+                    }
+                    visit_over(doc, from, false);
+                    guest(doc, thing, name, at, inside);
+                })
+            });
         }
         if let Spot::Row(x) = spot {
             // It is itself again, with all that goes on in it.
@@ -939,10 +1106,36 @@ fn guest(doc: &mut Document, thing: ThingId, name: String, at: (f32, f32), insid
 }
 
 fn guest_leaves(nova: &mut Nova) {
-    nova.does_first(|doc, _| {
-        soon(doc, |n| {
-            n.my::<Mine>().0 = None;
+    nova.does_first(|doc, _| guest_ends(doc));
+}
+
+fn guest_ends(doc: &mut Document) {
+    soon(doc, |n| {
+        if n.my::<Mine>().0.take().is_some() {
             row(n, Row::default());
+        }
+    });
+}
+
+/// Another session is under the hand there, in the list or by its box.
+fn gives_there(doc: &mut Document, thing: ThingId, at: (f32, f32)) -> bool {
+    match gives::under(doc, at) {
+        Some(gives::Below::Line(it, _) | gives::Below::Box(it, _)) => it != thing,
+        Some(gives::Below::Nova(_)) => true,
+        _ => false,
+    }
+}
+
+/// A tab of that window was let go over this one. Whoever is under the hand gets it, or else the tab itself goes here.
+fn tab_lands(doc: &mut Document, from: u32, id: TabId, to: u32) {
+    if visit_over(doc, from, true) {
+        return;
+    }
+    hand(doc, move |_| {
+        larges::tells(from, move |n| {
+            was_let_go(n, true);
+            larges::goes_over(n, id, to);
+            larges::tells(to, |n| n.does_first(|doc, _| soon(doc, guest_lands)));
         })
     });
 }
@@ -1144,7 +1337,8 @@ impl Area for Moving {
             format!("transform: translate({x}px, {y}px); width: {w}px; height: {h}px")
         };
         let held = nova.see::<Mine>().0.as_ref();
-        let offers = nova.see::<Offered>().0.as_ref();
+        // While another window has it under the hand, that one shows it.
+        let offers = nova.see::<Offered>().0.as_ref().filter(|it| it.over_there.is_none());
         let over = offers.and_then(|it| it.over.as_ref());
         // Over the box of a talk that says it, and over the list the hand.
         let room = held.and_then(|it| it.room.as_ref());
