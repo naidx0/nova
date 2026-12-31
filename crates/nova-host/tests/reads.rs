@@ -81,7 +81,7 @@ async fn a_file_behind_a_link_says_where_it_really_lies() {
         let whole = house.work.path().join(name).to_string_lossy().into_owned();
         let it = far.reads(house.thread, &whole, 0).await.unwrap();
         assert!(it.path.ends_with("/private/notes.txt"), "{name}: {}", it.path);
-        let folder = fs::canonicalize(&site).unwrap();
+        let folder = files::real(&site).unwrap();
         assert_eq!(far_page::below(&folder.to_string_lossy(), &it.path), None, "{name}");
     }
 }

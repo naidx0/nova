@@ -111,6 +111,8 @@ fn a_page_far_away_shows_with_all_that_lies_beside_it() {
     ]);
     let at = address(PLACE, "index.html");
     let page = w.pages.open(Profile::Mine, &at);
+    // One that nobody looks at sleeps, and Windows loads no film for it.
+    w.looks(page);
     let title = |page: PageId, of: &str| w.heard(page, |n| *n == News::Title(of.into()));
     there.until(&w, "all of it", || title(page, "film frame gone picture script seek style times1"));
     assert!(w.heard(page, |n| *n == News::Address(at.clone())), "{:?}", w.news.borrow());
@@ -167,15 +169,36 @@ fn a_page_far_away_reads_nothing_of_what_lies_beside_it() {
         ("in/module.js", "export const secret = 1"),
         ("in/worker.js", "postMessage(1)"),
     ]);
-    let page = w.pages.open(Profile::Mine, &address(PLACE, "index.html"));
-    let says = || {
-        w.news.borrow().iter().find_map(|(id, n)| match n {
-            News::Title(it) if *id == page && it.starts_with("reads:") => Some(it.clone()),
-            _ => None,
-        })
+    // The same page and the same files in a folder here say what the engine itself lets a page have.
+    let folder = std::env::current_exe().expect("this program");
+    let folder = tempfile::tempdir_in(folder.parent().expect("its folder")).expect("a folder");
+    for (name, words) in &there.files {
+        let at = folder.path().join(name);
+        std::fs::create_dir_all(at.parent().expect("a folder")).expect("a folder");
+        std::fs::write(at, words).expect("a file");
+    }
+    let root = folder.path().to_string_lossy().replace('\\', "/");
+    let here = format!("file:///{}/index.html", root.trim_start_matches('/')).replace(' ', "%20");
+    let reads = |address: &str| {
+        let page = w.pages.open(Profile::Mine, address);
+        w.looks(page);
+        let says = || {
+            w.news.borrow().iter().find_map(|(id, n)| match n {
+                News::Title(it) if *id == page => it.strip_prefix("reads:").map(str::to_owned),
+                _ => None,
+            })
+        };
+        there.until(&w, "what it tried", || says().is_some());
+        let says = says().expect("it said so");
+        w.pages.close(page);
+        says.split(',').map(|it| it.trim().to_owned()).filter(|it| !it.is_empty()).collect::<Vec<_>>()
     };
-    there.until(&w, "what it tried", || says().is_some());
-    assert_eq!(says().as_deref().map(str::trim_end), Some("reads:"));
+    let (far, here) = (reads(&address(PLACE, "index.html")), reads(&here));
+    println!("far away it reads {far:?}, here {here:?}");
+    assert!(far.iter().all(|it| here.contains(it)), "more than one that lies here: {far:?}, and here {here:?}");
+    // WebKit lets each page look at a film beside it, wherever that lies. That is all that there may ever be.
+    let film: &[&str] = if cfg!(target_os = "macos") { &["film"] } else { &[] };
+    assert!(far.iter().all(|it| film.contains(&it.as_str())), "{far:?}");
 }
 
 #[cfg_attr(windows, test)]
@@ -191,6 +214,8 @@ fn no_site_gets_a_file_of_a_page_far_away() {
     there.until(&w, "the page itself", || w.heard(its, |n| *n == News::Title("secret".into())));
     let before = there.asked.borrow().len();
     let site = w.pages.open(Profile::Mine, &w.site.at(&format!("/takes?{picture}|{page}")));
+    // One that nobody looks at sleeps before it has tried all of it.
+    w.looks(site);
     there.until(&w, "all that it tried", || w.site.heard("", "/took"));
     let end = std::time::Instant::now() + Duration::from_secs(2);
     there.until(&w, "a moment more", || std::time::Instant::now() > end);

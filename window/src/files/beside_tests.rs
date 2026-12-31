@@ -256,6 +256,9 @@ fn comes_back(s: &mut Screen, id: HostId) {
         Host { id, name: "Studio".into(), system: "macos".into(), laptop: false, made: None, version: "1".into() };
     let hello = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
     s.window.nova.hear("other", vec![hello, Down::Rows { rev: 9, rows: vec![], anew: false }]);
+    // Its list is whole once the question behind it has an answer, and until then nobody asks it for files.
+    let no = || No { code: NoCode::Missing, words: String::new() };
+    s.window.nova.act(|d| (1..999).for_each(|id| d.hear("other", Down::Got { id, got: Err(no()) })));
     s.run(48.0);
 }
 
