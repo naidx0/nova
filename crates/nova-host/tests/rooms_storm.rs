@@ -12,6 +12,7 @@ use nova_model::{
     carry::AskCarry,
     changes::{AskChanges, DoChanges, Span},
     health::Part,
+    passwords::{AskPasswords, Gives, Wish},
     plans::{By, DoPlan, Set},
     rooms::{DoRoom, May, See, Share},
     routines::DoRoutine,
@@ -320,9 +321,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
         Get::Carry(_) => 32,
+        Get::Passwords(_) => 33,
     }
 }
-const GETS: usize = 33;
+const GETS: usize = 34;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -367,6 +369,12 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             0 => AskCarry::Has(vec![]),
             1 => AskCarry::From { road: "the second".into() },
             _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
+        }),
+        33 => Get::Passwords(match luck.to(4) {
+            0 => AskPasswords::Count { road: "the second".into() },
+            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
+            2 => AskPasswords::Leave(id),
+            _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
