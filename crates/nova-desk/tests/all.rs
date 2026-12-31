@@ -40,6 +40,7 @@ mod turns;
 mod unused;
 mod uses;
 mod waits;
+mod weighs;
 mod whence;
 mod works;
 

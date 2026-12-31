@@ -18,6 +18,12 @@ pub(crate) struct Gift {
     at: usize,
 }
 
+impl Gift {
+    pub(crate) fn bytes(&self) -> usize {
+        self.data.capacity()
+    }
+}
+
 impl Desk {
     /// Sends a file to the computer of this talk. It belongs to the next message when it is there.
     pub fn give(&mut self, thing: ThingId, from: String, data: Vec<u8>) {
