@@ -8964,11 +8964,11 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
     for wide in [1440.0, 1100.0, 900.0, 800.0, 700.0, 640.0, 560.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(400.0);
-        let sees = |s: &Screen, what: &str| s.all(what).iter().any(|it| s.rect(*it)[2] > 0.0);
-        let (numbers, words) = (sees(&s, ".talk-came > span"), sees(&s, ".step-now .fades"));
+        let sees = |s: &mut Screen, what: &str| s.all(what).iter().any(|it| s.rect(*it)[2] > 0.0);
+        let (numbers, words) = (sees(&mut s, ".talk-came > span"), sees(&mut s, ".step-now .fades"));
         let says = s.one(".talk-says");
         let cut = s.window.ui.max_scroll(says).x > 0.5;
-        assert!(sees(&s, ".step-now .digits"), "at {wide} nobody sees how far the plan is");
+        assert!(sees(&mut s, ".step-now .digits"), "at {wide} nobody sees how far the plan is");
         assert!(
             !cut || !numbers && !words,
             "at {wide} the words of what runs are cut beside others: {numbers} {words}"
