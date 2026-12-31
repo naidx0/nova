@@ -233,7 +233,7 @@ fn turn(t: &mut Turn, seed: u64, went: &mut bool) -> (bool, bool) {
         since: false,
         elsewhere: false,
         counts: false,
-        went: false,
+        went: *went,
         plain: true,
         hidden: false,
     };
@@ -289,11 +289,16 @@ fn turn(t: &mut Turn, seed: u64, went: &mut bool) -> (bool, bool) {
             }
             _ => {
                 tests(t, &mut it, rng, easy, exits, some);
-                *went |= it.went;
                 ran_one = true;
             }
         }
     }
+    // Most who are done try it once more.
+    if easy && rng.one_in(2) {
+        tests(t, &mut it, rng, easy, exits, some);
+        ran_one = true;
+    }
+    *went = it.went;
     t.ended.seen = ran_one.then_some(!beside);
     t.ended.wrote = if beside { vec![] } else { wrote };
     // The folder says it only when it was asked, and where another one was at work only of what a step named.
@@ -333,7 +338,7 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
         (nth, rng.one_in(4) as usize, ends)
     };
     let (first, second) = (one(), one());
-    let folder = if rng.one_in(6) { 1 } else { 0 };
+    let folder = usize::from(!easy && rng.one_in(6));
     let how = if easy { 0 } else { rng.to(12) };
     let text = |it: (usize, usize, Ends)| SUITES[it.0].runs[it.1];
     let prints = |it: (usize, usize, Ends)| (SUITES[it.0].prints)(it.2);
@@ -390,14 +395,14 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
     it.steps.push(format!("{command}: {ran:?}, {state:?}, {result:?}, {proven:?}"));
     t.shows(proven, &command, state, &result, &all);
     let end = t.now() + 1_200;
-    it.went |= folder == 1;
     // Also the second one of two that did not come to it can have been one that nobody knows.
     if !SUITES[first.0].known || matches!(how, 7 | 8) && !SUITES[second.0].known {
         it.since = true;
     } else if !cut && ran.iter().any(|it| it.2 != Ends::Empty) {
-        (it.since, it.elsewhere) = (false, folder == 1);
+        (it.since, it.elsewhere) = (false, folder == 1 || it.went);
         it.counts = ran.iter().any(|it| !SUITES[it.0].runs[0].starts_with("go "));
     }
+    it.went |= folder == 1;
     for (nth, part, ends) in ran {
         let keys: Vec<_> = if part == 0 { vec![0, 1] } else { vec![1] };
         for part in keys.iter().map(|at| (nth, folder, *at)) {

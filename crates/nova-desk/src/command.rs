@@ -1163,6 +1163,10 @@ pub(crate) struct Read {
     pub blind: bool,
     /// `does` without what stands around its tests.
     pub tries: String,
+    /// It says itself that it does this in another folder: `cd ../other && npm test`, `npm --prefix ../other test`.
+    pub elsewhere: bool,
+    /// It reads, searches, or lets git show or keep what is there. Nothing that tests see is another one after it.
+    pub looks: bool,
 }
 
 /// How each of these does it, and whether it needs what came before.
@@ -1191,9 +1195,88 @@ fn is_blind(parts: &[(After, Pipe)]) -> bool {
     let picks = |it: &(After, Pipe)| it.1.iter().skip(1).any(|it| !["tail", "cat"].contains(&&*it[0]));
     let goes_on = |it: &String| ["--no-fail-fast", "--keep-going", "--no-bail", "--workspaces"].contains(&&**it);
     let cut = |it: &(After, Pipe)| it.1.len() > 1 && it.1[0].iter().any(goes_on);
-    parts.iter().any(|it| picks(it) || cut(it))
+    // A script can begin many of them, one after the other, and nobody sees whether the ends of all are there.
+    let all_there = |it: &(After, Pipe)| it.1.iter().skip(1).all(|it| it[0] == "cat");
+    parts.iter().any(|it| picks(it) || cut(it) || is_script(&it.1[0]) && !all_there(it))
         // One that failed does not hold the next one back.
         || parts.iter().filter(tests).skip(1).any(|it| it.0 != After::Well)
+}
+
+/// What a project calls its tests, and what goes through all of its parts. All others here run the tests themselves.
+fn is_script(words: &[String]) -> bool {
+    program(words).is_some_and(|(name, rest)| match name {
+        "npm" | "pnpm" | "yarn" | "make" | "mvn" | "gradle" | "docker" => true,
+        "bun" => rest.first().is_some_and(|it| it == "run"),
+        _ => false,
+    })
+}
+
+/// Whether one command only looks at what is there, or puts it into git as it is.
+fn only_looks(words: &[String]) -> bool {
+    const NAMES: [&str; 25] = [
+        "ls",
+        "pwd",
+        "which",
+        "whereis",
+        "true",
+        "test",
+        "[",
+        "stat",
+        "du",
+        "df",
+        "basename",
+        "dirname",
+        "realpath",
+        "readlink",
+        "uname",
+        "whoami",
+        "diff",
+        "cmp",
+        "nl",
+        "dir",
+        "type",
+        "get-content",
+        "get-childitem",
+        "select-string",
+        "test-path",
+    ];
+    if is_nothing(words) || shows(words) {
+        return true;
+    }
+    let Some((name, rest)) = program(words) else { return false };
+    let known = || of_program(name, rest).map(|it| it.what);
+    match name {
+        "git" => {
+            const SHOW: [&str; 8] = ["status", "diff", "log", "show", "blame", "rev-parse", "add", "commit"];
+            let own = if rest.first().is_some_and(|it| it == "-C") { 2 } else { 0 };
+            let sub = rest.iter().skip(own).find(|it| *it != "--no-pager");
+            sub.is_some_and(|it| SHOW.contains(&&**it)) && known() == Some(For::Git)
+        }
+        "find" => {
+            const DOES: [&str; 4] = ["-exec", "-ok", "-delete", "-f"];
+            // "-fprint", "-fls". What only follows links or asks for the kind of a system is not used here.
+            !rest.iter().any(|it| DOES.iter().any(|does| it.starts_with(does)))
+        }
+        "gh" => {
+            const SHOWS: [&str; 5] = ["view", "list", "status", "diff", "checks"];
+            rest.get(1).is_some_and(|it| SHOWS.contains(&&**it))
+        }
+        _ => NAMES.contains(&&*name.to_lowercase()) || known() == Some(For::Search),
+    }
+}
+
+fn all_look(parts: &[(After, Pipe)]) -> bool {
+    parts.iter().all(|it| only_looks(&it.1[0]) && it.1[1..].iter().all(|it| shows(it)))
+}
+
+/// One of its words says another place than that where it stands.
+fn says_a_place(words: &[String]) -> bool {
+    const TAKES: [&str; 9] =
+        ["-C", "--prefix", "--cwd", "--dir", "--manifest-path", "--rootdir", "--rootDir", "--root", "--package-path"];
+    words.iter().any(|it| {
+        let (name, value) = it.split_once('=').unwrap_or((it, ""));
+        TAKES.contains(&name) || it.starts_with("..") && !it.starts_with("...") || value.starts_with("..")
+    })
 }
 
 /// One that starts at the top: every shell gets there from anywhere.
@@ -1248,6 +1331,8 @@ pub(crate) fn read(command: &str) -> Read {
             tests: all_do(&roughly(command)),
             blind: true,
             tries: command.into(),
+            elsewhere: false,
+            looks: false,
         };
     };
     let what = named(command, &parts);
@@ -1266,8 +1351,13 @@ pub(crate) fn read(command: &str) -> Read {
         Some(*at) != stood && (moves(it) || !is_nothing(&it.1[0]) && !puts_in_order(&it.1[0]))
     };
     let tries: Vec<_> = parts.iter().enumerate().filter(tried).map(|it| it.1).collect();
+    // A "\\" ends no word in every shell. It only looks where all of them read it so.
+    let looks =
+        all_look(&parts) && (!command.contains('\\') || parts_of(command, true).is_some_and(|it| all_look(&it)));
     Read {
         what,
+        looks,
+        elsewhere: first.is_some() || parts.iter().any(|it| moves(it) || says_a_place(&it.1[0])),
         does: says_what(&parts.iter().collect::<Vec<_>>()),
         hides,
         goes: many > usize::from(stands.is_some()),

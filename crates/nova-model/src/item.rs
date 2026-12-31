@@ -228,6 +228,8 @@ pub enum Proven {
     Exit,
     /// What it printed counts all its tests, and none of them failed.
     Count,
+    /// Its agent says that it ended well, and what it printed speaks against that, or counts in a way that nobody knows.
+    Unsure,
     /// Nothing: its agent only says that it is over. Also for what a later Nova wrote.
     #[serde(other)]
     Nothing,

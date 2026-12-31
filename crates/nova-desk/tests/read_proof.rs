@@ -275,8 +275,7 @@ fn then(after: impl FnOnce(&mut Turn)) -> (Stand, String) {
     runs(&mut t, "npm test", GOOD, 0, true);
     after(&mut t);
     t.ends();
-    let it = t.proof().unwrap().tests.unwrap();
-    (it.is, it.says)
+    t.proof().unwrap().tests.map_or((Stand::Never, "Nothing".into()), |it| (it.is, it.says))
 }
 
 fn passed() -> (Stand, String) {
@@ -375,7 +374,9 @@ fn what_still_works_when_the_tests_begin_takes_the_green_away() {
 #[test]
 fn behind_a_pipe_a_runner_can_be_green_and_a_script_cannot() {
     let of = |command: &str| after_a_change(command, GOOD, 0, true);
-    for sure in ["npm test", "npx jest 2>&1 | tail -20", "bun test | tail -5; echo \"exit ${PIPESTATUS[0]}\"", "npm test | cat"] {
+    for sure in
+        ["npm test", "npx jest 2>&1 | tail -20", "bun test | tail -5; echo \"exit ${PIPESTATUS[0]}\"", "npm test | cat"]
+    {
         assert_eq!(of(sure), "Passed: 9 tests passed", "{sure}");
     }
     for not in [
@@ -430,4 +431,69 @@ fn tests_of_another_folder_are_not_green_wherever_it_was_said() {
     runs(&mut t, "cd ../other && ls", "2 lines", 0, true);
     runs(&mut t, "npm test", GOOD, 0, true);
     assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+    // Also where it went there in the turn before.
+    let mut t = Turn::new();
+    runs(&mut t, "cd ../other && ls", "2 lines", 0, true);
+    t.ends();
+    t.again();
+    t.wrote("src/till.ts", 3, 1, "");
+    runs(&mut t, "npm test", GOOD, 0, true);
+    assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+}
+
+/// What hides in a command that looks as if it only looks.
+#[test]
+fn what_writes_in_a_command_that_looks_is_seen() {
+    let mut wrong = vec![];
+    for does in [
+        "cat src/a.ts > src/till.ts",
+        "git show HEAD:src/till.ts > src/till.ts",
+        "git diff >> src/till.ts",
+        "ls | tee src/list.ts",
+        "echo $(python3 fix.py)",
+        "ls \"$(rm src/week.ts)\"",
+        "ls `rm src/week.ts`",
+        "git status & python3 fix.py",
+        "git status\npython3 fix.py",
+        "git log --output=src/till.ts",
+        "git diff --ext-diff",
+        "git -c alias.status='!rm x' status",
+        "rg --pre ./fix.sh total src",
+        "sed -n 'w src/till.ts' src/a.ts",
+        "sed -n '1e python3 fix.py' src/a.ts",
+        "sort src/a.ts -osrc/till.ts",
+        "find . -fprint src/till.ts",
+        "find . -name x -execdir rm {} +",
+        "cat <<'X' > src/till.ts\nexport {}\nX",
+        "test -f src/a.ts && mv src/a.ts src/b.ts",
+        "Get-Content a.ts | Set-Content src/till.ts",
+        "type a.ts > src\\till.ts",
+        "gh pr checkout 7",
+        "gh run rerun 7",
+        "git commit -am x --amend && git reset --hard",
+        "ls; (cd src && rm week.ts)",
+        "if true; then rm src/week.ts; fi",
+        "cat <(rm src/week.ts)",
+        "npx jest && npx prettier --write src",
+        "npx jest; npx prettier --write src",
+        "npx jest || python3 fix.py",
+        "npx jest > src/till.ts",
+        "npx jest & python3 fix.py",
+    ] {
+        let is = then(|t| runs(t, does, if does.starts_with("npx jest") { GOOD } else { "2 lines" }, 0, true));
+        if is.0 == Stand::Passed {
+            wrong.push(does);
+        }
+        // Alone, what comes after the tests in one command comes after them too.
+        if does.starts_with("npx jest") && after_a_change(does, GOOD, 0, true).starts_with("Passed") {
+            wrong.push(does);
+        }
+    }
+    for both in ["cargo test && cargo fmt", "cargo test; cargo fmt --all"] {
+        let out = "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s";
+        if after_a_change(both, out, 0, true).starts_with("Passed") {
+            wrong.push(both);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

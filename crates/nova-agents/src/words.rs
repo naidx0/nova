@@ -500,9 +500,62 @@ fn counts_all(output: &str) -> bool {
 pub fn proven(output: &str, known: bool) -> Proven {
     match (counts_all(output), known) {
         (true, _) => Proven::Count,
-        (_, true) => Proven::Exit,
+        (_, true) if tests(output).is_none_or(|it| it.clean) => Proven::Exit,
+        (_, true) => Proven::Unsure,
         _ => Proven::Nothing,
     }
+}
+
+/// Whether this line says that something failed: "FAIL src/till.test.ts", "Error: no tax", "npm error code 1", "exit 1", and that
+/// a run fell short of something. No later count makes that good again. The name of a test stands behind a sign.
+fn speaks_against(line: &str) -> bool {
+    const BEGINS: [&str; 10] =
+        ["FAIL", "FAILED", "ERROR", "ERR!", "FATAL", "Failed!", "Killed", "Aborted", "ELIFECYCLE", "Traceback"];
+    const SAYS: [&str; 10] = [
+        " target failed",
+        " targets failed",
+        " did not run",
+        "not met",
+        "not reached",
+        "does not meet",
+        "panicked at",
+        "core dumped",
+        "BUILD FAIL",
+        "Segmentation fault",
+    ];
+    let line = line.trim_start_matches(['=', '!', '-', ' ', '\t']);
+    let words: Vec<&str> = line.split_whitespace().take(12).collect();
+    let Some(first) = words.first() else { return false };
+    let next = words.get(1).copied().unwrap_or_default();
+    let low = first.to_lowercase();
+    // "Failures: 0"
+    let none = next.trim_end_matches([',', '.']) == "0";
+    let names =
+        low.ends_with(':') && ["error:", "err:", "fail", "fatal:", "interrupted:"].iter().any(|it| low.contains(it));
+    let begins = BEGINS.contains(first)
+        || names
+        || low.starts_with("error[")
+        || first.starts_with("ERR_")
+        || low == "error" && (next == "Command" || next.starts_with("TS"))
+        || *first == "npm" && ["ERR!", "error"].contains(&next)
+        || next == "interrupted";
+    begins && !none || SAYS.iter().any(|it| line.contains(it)) || ends_badly(line)
+}
+
+/// "exit 1", "EXIT: 2", "rc=1", "exited with code 101".
+fn ends_badly(line: &str) -> bool {
+    let low = line.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+    let number = |it: &str| it.parse::<u32>().is_ok_and(|it| it != 0);
+    if let [name, code] = words[..]
+        && ["rc", "ec", "code", "status"].contains(&name)
+    {
+        return number(code);
+    }
+    words.iter().enumerate().filter(|it| ["exit", "exited", "exitcode"].contains(it.1)).any(|(at, _)| {
+        let more = words[at + 1..].iter().take(4);
+        more.copied().find(|it| !["with", "code", "status", "is", "was"].contains(it)).is_some_and(number)
+    })
 }
 
 #[derive(Default)]
@@ -513,6 +566,8 @@ struct Tests {
     whole: bool,
     /// Its program says that there were none.
     none: bool,
+    /// A program that is known here counted them, and nothing in all of it speaks against that.
+    clean: bool,
 }
 
 /// The numbers in a line that sums up: "3 passed, 1 error in 0.50s", "Tests:  2 failed, 46 passed, 48 total". And whether that is
@@ -579,32 +634,20 @@ fn tests(output: &str) -> Option<Tests> {
     let mut all = Tests { none: lines().any(empty) && !lines().any(|it| go(it) && !empty(it)), ..Tests::default() };
     // Which test files there were stands in a line of its own, over that of the tests.
     let (mut counted, mut files, mut loose) = (false, false, None);
+    // The last word can be how it ended, alone: `echo $?`.
+    let last = lines().rfind(|it| !it.trim().is_empty()).and_then(|it| it.trim().parse::<u32>().ok());
+    let mut against = last.is_some_and(|it| it != 0);
     for line in lines() {
         let start = line.trim_start();
         let Some((passed, failed)) = sums_up(line) else {
-            const AGAINST: [&str; 13] = [
-                "error: test failed",
-                "error: could not compile",
-                "error: build failed",
-                "error: test run failed",
-                "npm ERR!",
-                "npm error",
-                "ELIFECYCLE",
-                "ERR_PNPM",
-                "FAIL",
-                "--- FAIL",
-                "Failed!",
-                "Interrupted:",
-                "running ",
-            ];
-            let runs = start.starts_with("running ") && !(start.ends_with(" test") || start.ends_with(" tests"));
-            if !runs && AGAINST.iter().any(|it| start.trim_start_matches(['=', '!', ' ']).starts_with(it))
-                || start.contains(" target failed")
-                || start.contains(" targets failed")
-            {
+            // "Error: No tests found" says how many there were, and how it ended says whether that is bad.
+            let bad = speaks_against(line) && !empty(line);
+            // Cargo begins with the next program, and its count is still to come.
+            if bad || start.starts_with("running ") && (start.ends_with(" test") || start.ends_with(" tests")) {
                 all.whole = false;
                 all.none = false;
             }
+            against |= bad;
             if line.contains("passed") || line.contains("failed") {
                 loose = in_passing(line).or(loose);
             }
@@ -629,6 +672,8 @@ fn tests(output: &str) -> Option<Tests> {
                 || files && (start.starts_with("Tests:") && start.contains(" total") || start.starts_with("Tests "));
         }
     }
+    all.whole &= !against;
+    all.clean = !against;
     match loose {
         Some((passed, failed)) if !counted => Some(Tests { passed, failed, ..Tests::default() }),
         _ => (counted || all.none).then_some(all),

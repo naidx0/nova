@@ -9,7 +9,7 @@ use crate::{
     deeds, words,
 };
 use nova_model::{
-    Body, Call, CallState, Ended, Item, Ms, NO_TESTS, Tool, plugs,
+    Body, Call, CallState, Ended, Item, Ms, NO_TESTS, Proven, Tool, plugs,
     proof::{self, Measured, each_file, is_code, is_several},
 };
 use std::cell::LazyCell;
@@ -302,18 +302,6 @@ impl Chat {
         if !proof::is_last(run, changed, ended) {
             return Some((quiet(Stand::Changed, "Changed after the tests"), Some(run)));
         }
-        // A command wrote what counts, nobody knows when, and one that may have done it ran after the tests.
-        let writes = |i: &Item| {
-            i.n > run.n
-                && call(i).is_some_and(|it| it.tool == Tool::Run && it.state != CallState::Refused)
-                && matches!(self.kept.get(i).what, For::Script | For::Other)
-        };
-        if ended.changed_at.is_none()
-            && ended.wrote.iter().any(|it| any || is_code(&it.path))
-            && self.steps_of(end).any(writes)
-        {
-            return None;
-        }
         // One that does not say how it ended counts, unless one that says it tried the same.
         if let Some(run) = of(How::Unsaid).find(|i| !self.put_right(&well, i)) {
             return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
@@ -325,12 +313,51 @@ impl Chat {
         if let Some(cut) = of(How::Unended).find(|i| !last(i) && !self.put_right(&well, i)) {
             return Some((quiet(Stand::Unended, "The tests did not end"), Some(cut)));
         }
-        if ended.seen == Some(false) {
-            return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
+        Some((
+            match self.sure(end, ended, run) {
+                Ok(n) => Tests { is: Stand::Passed, says: words::many(n, "test passed", "tests passed") },
+                Err(_) => quiet(Stand::Unsaid, "The tests ran"),
+            },
+            Some(run),
+        ))
+    }
+
+    /// How many passed in this run, which went well, where all of it is certain, and else what is not: somebody counted at least
+    /// one, nothing speaks against it, they ran here, and since they began came nothing but looking.
+    fn sure(&self, end: &Item, ended: &Ended, run: &Item) -> Result<usize, &'static str> {
+        let counted = call(run).filter(|it| it.proven != Proven::Unsure && self.kept.get(run).proves);
+        let Some(n) = counted.and_then(|it| many(it, "passed")).filter(|n| *n > 0) else {
+            return Err("The command does not say for sure how they ended");
+        };
+        if self.is_elsewhere(end, run) {
+            return Err("Nova does not know whether they ran in the right folder");
         }
-        let says = call(run).and_then(|it| many(it, "passed"));
-        let says = says.map_or_else(|| "The tests passed".into(), |n| words::many(n, "test passed", "tests passed"));
-        Some((Tests { is: Stand::Passed, says }, Some(run)))
+        // The engine asks the folder at the end, and says when it could not know.
+        if ended.seen == Some(false) {
+            return Err("Nova could not see whether something changed after them");
+        }
+        let can_change = |i: &Item| {
+            let sent = matches!(i.body, Body::Did(_)) && ended.seen == Some(true);
+            i.n > run.n || i.n < run.n && !sent && self.kept.still_works(i, run.at)
+        };
+        let since = ended.changed_at.is_some_and(|at| at > run.at + proof::CLOCKS);
+        if since || self.steps_of(end).any(|i| can_change(i) && !self.kept.get(i).leaves) {
+            return Err("Something else ran or changed after they began");
+        }
+        Ok(n)
+    }
+
+    /// Whether these tests can be those of another folder than the one that the work was in: the command says so, its shell went
+    /// somewhere before, or its program says a folder in which not all of the changes lie.
+    fn is_elsewhere(&self, end: &Item, run: &Item) -> bool {
+        let at = call(run).map_or("", |it| &*it.at);
+        let outside = |i: &Item| {
+            let lies = call(i).filter(|it| it.tool == Tool::Write).map_or("", |it| &*it.at);
+            command::is_whole(lies) && !lies.starts_with(at)
+        };
+        self.kept.get(run).elsewhere
+            || self.kept.can_stand_elsewhere(run)
+            || command::is_whole(at) && self.steps_of(end).any(outside)
     }
 
     /// Its words or what came of it speak of tests, and it is not known as a run of some.
@@ -400,10 +427,11 @@ impl Chat {
                 Ran { rest: format!("{says} before the last change"), ..of }
             }
             Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
-            // How it went is known, and not what is there now.
             Stand::Unsaid if self.kept.get(run).proves => {
-                let says = passed.map_or_else(|| "They passed".into(), |n| format!("{n} passed"));
-                Ran { rest: format!("{says}. Nova could not see whether something changed after them"), ..of }
+                let Body::Ended(ended) = &end.body else { return of };
+                let why = self.sure(end, ended, run).err().unwrap_or_default();
+                let says = passed.filter(|n| *n > 0).map(|n| format!("{n} passed. ")).unwrap_or_default();
+                Ran { rest: format!("{says}{why}"), ..of }
             }
             Stand::Unsaid | Stand::Never => Ran { rest: "The command does not say how they ended".into(), ..of },
             Stand::Passed => {

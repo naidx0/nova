@@ -160,7 +160,9 @@ fn what_a_command_wrote_after_the_tests_is_a_change_after_them() {
         t.ended.changed_at = after.map(|it| end + it);
         t.ends().tests()
     };
-    assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Passed, "48 tests passed"));
+    assert_eq!(of(Some(-2_000), Some("git status")), is(Stand::Passed, "48 tests passed"));
+    // Whatever may write takes the green away, also when nothing of that is seen.
+    assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Unsaid, "The tests ran"));
     assert_eq!(of(Some(2_000), Some("python3 fix.py")), is(Stand::Changed, "Changed after the tests"));
     // From before Nova asked the folder: nobody knows it, unless only what writes nothing came after.
     assert_eq!(of(None, Some("python3 fix.py")), is(Stand::Unsaid, "The tests ran"));

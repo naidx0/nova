@@ -8,7 +8,7 @@ use std::collections::HashMap;
 /// So many numbers at most, the largest change first.
 pub const MOST: usize = 4;
 /// The clock of the files and that of the engine are not quite the same one.
-const CLOCKS: Ms = 100;
+pub const CLOCKS: Ms = 100;
 
 /// A number that the same command printed before the first change and after the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +62,16 @@ pub fn is_code(path: &str) -> bool {
     ];
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
     NAMES.contains(&&*name) || name.rsplit_once('.').is_some_and(|(_, end)| ENDS.contains(&end))
+}
+
+/// Whether this file is only for people to read, so that no test sees it: a `.md`, a text among the documents, the licence.
+pub fn is_reading(path: &str) -> bool {
+    let low = path.to_lowercase();
+    let mut parts = low.rsplit(['/', '\\']);
+    let name = parts.next().unwrap_or_default();
+    name.ends_with(".md")
+        || name.ends_with(".txt") && parts.any(|it| ["doc", "docs"].contains(&it))
+        || ["license", "licence"].contains(&name.strip_suffix(".txt").unwrap_or(name))
 }
 
 /// "3 files": of a patch of several Codex says only how many they were.
