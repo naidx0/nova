@@ -1378,10 +1378,12 @@ fn what_was_typed_in_it_is_there_when_nova_starts_again() {
     assert_eq!(said(&mut s, SEND), "Two things\nA greeting? | Happy Easter | answered\nHow many? | 12 | changed");
     s.until("its agent has read it", |s| s.window.nova.desk.running().is_empty());
     s.run(300.0);
-    let (thing, s) = (thing(&s), again(s));
+    let (thing, mut s) = (thing(&s), again(s));
     assert_eq!(s.all(".ask-card.is-over").len(), 1);
-    let kept = std::fs::read_to_string(s.folder().join(format!("window/slip-{thing}"))).unwrap_or_default();
-    assert!(!kept.contains("Happy Easter"), "answered, nothing of it stays beside the talk: {kept}");
+    // What is kept is written within a second, and a window that is only let go of does not wait for that.
+    let slip = s.folder().join(format!("window/slip-{thing}"));
+    let kept = || std::fs::read_to_string(&slip).unwrap_or_default();
+    s.until("answered, nothing of it stays beside the talk", |_| !kept().contains("Happy Easter"));
 }
 
 /// Two quick clicks are one answer. The question that opened with the first one came under the pointer, and the second one
