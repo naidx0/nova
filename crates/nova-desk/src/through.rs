@@ -109,6 +109,11 @@ impl Just {
     pub fn undoes(&self) -> Option<Ms> {
         self.undo.then(|| self.until - UNDO)
     }
+
+    /// The same press did something with letters, too, and all of it comes back together.
+    fn is_with_letters(&self, d: &Desk) -> bool {
+        self.undoes().is_some_and(|at| d.undoes_came() == Some(at))
+    }
 }
 
 /// Own words, in place of the answers.
@@ -274,6 +279,11 @@ impl Through {
         self.just.iter().map(|it| (it.above, it.id))
     }
 
+    /// These of them that say it in the list. What the same press did with letters says it for both.
+    pub fn said(&self, d: &Desk) -> impl Iterator<Item = (usize, u64)> {
+        self.just.iter().filter(|it| !it.is_with_letters(d)).map(|it| (it.above, it.id))
+    }
+
     /// When that was answered last which can be taken back.
     pub fn undoes(&self) -> Option<Ms> {
         self.just.iter().rev().find_map(Just::undoes)
@@ -413,7 +423,7 @@ impl Through {
         let now = d.now();
         for i in (0..self.just.len()).rev() {
             // What one press cleared together with letters is offered as long as these are, and then says itself that it is over.
-            let with = self.just[i].undoes().is_some_and(|at| d.undoes_came() == Some(at));
+            let with = self.just[i].is_with_letters(d);
             if self.just[i].until <= now && !with || !self.just[i].of.counts(d) {
                 let gone = self.just.remove(i);
                 self.just.iter_mut().filter(|it| it.above > gone.above).for_each(|it| it.above -= 1);
@@ -809,9 +819,12 @@ impl Through {
         self.clear_decisions(d, all);
     }
 
-    pub fn clear_in(&mut self, d: &mut Desk, shown: &HashSet<At>) {
+    /// Gives how many these were.
+    pub fn clear_in(&mut self, d: &mut Desk, shown: &HashSet<At>) -> usize {
         let all = self.clears_in(d, shown);
+        let many = all.len();
         self.clear_decisions(d, all);
+        many
     }
 
     fn clear_decisions(&mut self, d: &mut Desk, all: Vec<DecisionId>) {

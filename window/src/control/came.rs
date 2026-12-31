@@ -120,11 +120,9 @@ pub fn clears(nova: &mut Nova) {
             .filter(|it| seen.talks.contains(&it.1.id) && !d.is_waiting(it.1))
             .map(|it| it.1.id)
             .collect();
-        if page.asks_here() {
-            page.through.clear_in(d, &seen.asks);
-        }
+        let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };
         if !ids.is_empty() {
-            let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));
+            let says = format!("{} that needed no answer", words::many(ids.len() + asks, "thing", "things"));
             d.do_talks(ids, DoTalk::Done, &says);
         }
     });

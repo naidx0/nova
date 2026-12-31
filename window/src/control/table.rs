@@ -499,7 +499,7 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
                 (it.at != d.now()).then_some(it.at).hash(&mut of);
             }
         }
-        page.through.justs().for_each(|it| it.hash(&mut of));
+        page.through.said(d).for_each(|it| it.hash(&mut of));
         page.through.clears(d).hash(&mut of);
     }
     page.groups(d).is_empty().hash(&mut of);
@@ -550,7 +550,7 @@ pub(super) fn seen(d: &Desk, page: &Page, clock: f64) -> Held {
 fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     let came = d.came();
     let mut parts = parts(d, page, all);
-    let mut justs: Vec<_> = if page.asks_here() { page.through.justs().collect() } else { vec![] };
+    let mut justs: Vec<_> = if page.asks_here() { page.through.said(d).collect() } else { vec![] };
     justs.sort_unstable();
     let empty = parts.is_empty() && justs.is_empty();
     if !justs.is_empty() && parts.first().is_none_or(|it| it.name != NEEDS) {
@@ -889,6 +889,7 @@ pub fn does_all(nova: &mut Nova, what: All) {
                 }
             }
             _ if ids.is_empty() => {}
+                    let says = words::many(ids.len() + asks.len(), "thing", "things");
             All::Later => d.do_talks(ids, DoTalk::Later(d.later().0), &format!("{says} put to later")),
             All::Not => d.not_worth(&ids, &format!("{says} not important")),
         }
