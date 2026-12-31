@@ -779,6 +779,7 @@ impl Inner {
             whys: vec![],
             note,
             step: 0,
+            away: None,
             committed: head.contains(&file.path) || file.parts.is_empty() && self.state.done.contains_key(&file.id),
             kept: if file.parts.is_empty() {
                 kept(&file.id) != Kept::No

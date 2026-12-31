@@ -378,6 +378,8 @@ pub struct FileChange {
     pub note: Option<String>,
     /// All of it is in the last commit already.
     pub committed: bool,
+    /// It is only shown: this folder does not have it. Here stands the branch that does, or nothing when none is known.
+    pub away: Option<String>,
     /// For a file without parts: kept as a whole.
     pub kept: bool,
     /// For a file without parts: its place in the steps.
