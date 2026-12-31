@@ -2061,3 +2061,14 @@ impl Drop for Within {
         self.end();
     }
 }
+
+/// As the program of a real agent leads one. Otherwise the mark of its session leads another engine on this computer up to
+/// whoever holds this one, and that is ended with the work of a session of the same id: a test, by the test beside it.
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn what_brings_the_tools_leads_a_group_of_its_own() {
+    let server = Server::start(&Tools { program: "/bin/cat".into(), args: vec![], env: vec![] }).unwrap();
+    let id = server._child.id().unwrap() as i32;
+    // SAFETY: it takes a number and gives one.
+    assert_eq!(unsafe { libc::getpgid(id) }, id);
+}
