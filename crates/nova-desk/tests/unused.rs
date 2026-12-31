@@ -32,7 +32,7 @@ fn here(w: &mut World, minutes: usize) {
 /// Its computer puts it away.
 fn goes(w: &mut World, id: ThingId) {
     let now = w.app.now;
-    w.all[0].change(id, |it| (it.settled, it.settled_at, it.tidied) = (true, Some(now), true));
+    w.all[0].change(id, |it| (it.settled, it.settled_at, it.tidied, it.by_itself) = (true, Some(now), true, true));
     w.rest();
 }
 
@@ -661,4 +661,166 @@ fn what_came_into_a_session_counts_as_used() {
     here(&mut w, 12);
     later(&mut w, 10 * SECOND);
     assert_eq!(open(&w, &[till, shop]), [true, false]);
+}
+
+/// Name, whether it went by itself, and how long ago.
+fn closed(w: &World) -> Vec<(String, bool, Option<Ms>)> {
+    let all = w.app.desk.closed_tabs();
+    all.iter().map(|it| (it.name.to_owned(), it.by_itself, it.at.map(|at| w.app.now - at))).collect()
+}
+
+#[test]
+fn what_was_closed_stands_in_one_list_and_opens_where_it_stood() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    w.app.desk.start_beside(till, Kind::Terminal { shell: None }, "Terminal");
+    w.app.desk.typed(shop, "Not sent yet");
+    w.rest();
+    let (shape, front) = (w.app.desk.tab().unwrap().clone(), w.app.desk.front());
+    let tab = |w: &World, name: &str| w.app.desk.tabs().iter().find(|it| it.look.name == name).unwrap().id;
+    let all = [tab(&w, "Till"), tab(&w, "Shop")];
+    w.app.desk.go(View::Thing(stock));
+    assert_eq!(closed(&w), []);
+    w.app.desk.close_tab(all[0]);
+    later(&mut w, MINUTE);
+    w.app.desk.close_tab(all[1]);
+    w.act();
+    assert_eq!(closed(&w), [("Shop".into(), false, Some(0)), ("Till".into(), false, Some(MINUTE))]);
+    // Also in the window that opens tomorrow, and in whichever order.
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.app.desk.open_closed(all[0]);
+    w.rest();
+    assert_eq!((agents(&w), w.app.desk.front()), (vec!["Till".into(), "Stock".into()], front));
+    assert_eq!(w.app.desk.tab().unwrap().views(), shape.views());
+    w.app.desk.open_closed(all[1]);
+    w.rest();
+    assert_eq!(agents(&w), ["Till", "Shop", "Stock"]);
+    assert_eq!((w.app.desk.front(), &*w.app.desk.paper(shop).text), (View::Thing(shop), "Not sent yet"));
+    assert_eq!(closed(&w), []);
+    // It is open in another way by now, or gone for good.
+    w.app.desk.close_tab(all[1]);
+    w.app.desk.go(View::Thing(shop));
+    assert_eq!(closed(&w), []);
+    // One that is not there any more does nothing.
+    w.app.desk.open_closed(all[1]);
+    w.rest();
+    assert_eq!(w.app.desk.front(), View::Thing(shop));
+}
+
+#[test]
+fn what_closed_by_itself_says_so_for_as_long_as_it_is_closed() {
+    let (mut w, all, _) = bar(&["Prices", "News"]);
+    night(&mut w);
+    // Two sessions were closed by hand before.
+    let went = |w: &World| closed(w).into_iter().map(|it| (it.0, it.1)).take(2).collect::<Vec<_>>();
+    let both = vec![("News".to_owned(), true), ("Prices".to_owned(), true)];
+    assert_eq!(went(&w), both);
+    w.app.desk.heard_of_tidied();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    assert_eq!((line(&w), went(&w)), (None, both));
+    let id = w.app.desk.closed_tabs()[1].id;
+    w.app.desk.open_closed(id);
+    w.rest();
+    assert_eq!((open(&w, &all), went(&w)), (vec![true, false], vec![("News".into(), true), ("Shop".into(), false)]));
+    // Closed by hand it is one as every other.
+    w.app.desk.close_tab(id);
+    w.act();
+    assert_eq!(went(&w), [("Prices".into(), false), ("News".into(), true)]);
+}
+
+#[test]
+fn what_settled_by_itself_today_comes_back_with_one_press() {
+    let (mut w, [till, shop, stock]) = three();
+    goes(&mut w, till);
+    later(&mut w, 10 * SECOND);
+    w.app.desk.heard_of_tidied();
+    w.rest();
+    let at = w.app.desk.settled_by_itself(till);
+    assert!(at.is_some() && !w.app.desk.thing(till).unwrap().tidied, "it still says so");
+    assert_eq!(w.app.desk.settled_today(), [till]);
+    // The next day another one goes, and one is settled by hand.
+    later(&mut w, 24 * 60 * MINUTE);
+    here(&mut w, 11);
+    goes(&mut w, shop);
+    w.app.desk.settle(stock, true);
+    later(&mut w, 10 * SECOND);
+    assert_eq!((w.app.desk.settled_today(), w.app.desk.settled_by_itself(stock)), (vec![shop], None));
+    w.app.desk.bring_back_today();
+    w.rest();
+    let settled = |id| w.app.desk.thing(id).unwrap().settled;
+    assert_eq!([till, shop, stock].map(settled), [true, false, true]);
+    assert_eq!((w.app.desk.settled_by_itself(till), w.app.desk.settled_by_itself(shop)), (at, None));
+}
+
+#[test]
+fn the_word_says_on_which_day_it_went() {
+    const HOUR: Ms = 60 * MINUTE;
+    // 31 December 2026, at ten in the evening here and at nine by the clock of the world.
+    let now = (20_818 * 24 + 21) * HOUR;
+    let says = |hours: Ms| words::by_itself(now - hours * HOUR, now, HOUR);
+    let all = [0, 22, 23, 46, 47, 6 * 24, 7 * 24].map(says);
+    let days = ["today", "today", "yesterday", "yesterday", "Tuesday", "Friday", "24 December"];
+    assert_eq!(all, days.map(|it| format!("by itself, {it}")));
+}
+
+#[test]
+fn the_search_finds_what_is_closed_or_settled_as_all_others_and_opens_it() {
+    let (mut w, [till, shop, stock]) = three();
+    for (id, name) in [(till, "Milk for the till"), (shop, "Milk for the shop"), (stock, "Milk in stock")] {
+        w.all[0].change(id, |it| it.name = name.into());
+        later(&mut w, SECOND);
+    }
+    let tab = w.app.desk.tabs().iter().find(|it| it.look.name == "Milk for the shop").unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.app.desk.settle(stock, true);
+    w.rest();
+    w.app.desk.find("milk");
+    w.rest();
+    let hits: Vec<_> = w.app.desk.hits().map(|it| it.thing).collect();
+    let mut all: Vec<_> = [till, shop, stock].map(|id| w.app.desk.thing(id).unwrap()).to_vec();
+    all.sort_by_key(|it| (std::cmp::Reverse(it.touched), it.id));
+    assert_eq!(hits, all.iter().map(|it| it.id).collect::<Vec<_>>(), "the newest first, whatever is settled or closed");
+    w.app.desk.go_to(shop, None);
+    w.rest();
+    assert_eq!(w.app.desk.front(), View::Thing(shop));
+    assert!(!w.app.desk.closed_tabs().iter().any(|it| it.main == View::Thing(shop)));
+}
+
+#[test]
+fn a_link_leads_there_when_its_tab_is_closed_or_its_session_settled() {
+    let (mut w, [till, shop, stock]) = three();
+    w.app.desk.go(View::Thing(till));
+    let page = Kind::Page { url: "https://shop.example/till".into(), profile: Profile::Mine };
+    let page = w.app.desk.start_beside(till, page, "The page");
+    w.rest();
+    w.app.desk.go(View::Thing(stock));
+    let tab = w.app.desk.tabs().iter().find(|it| it.look.name == "Shop").unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.app.desk.shut_tool(View::Thing(page));
+    w.app.desk.settle(till, true);
+    w.rest();
+    let end = |id: ThingId| tools::short(id.0);
+    // As an agent writes it, and as it is copied out of a menu.
+    for link in [format!("nova:{}", end(till)), format!("nova://{}", end(till)), format!("nova://{}/", end(till))] {
+        w.app.desk.go(View::Thing(stock));
+        assert!(w.app.desk.follow(stock, &link));
+        w.rest();
+        assert_eq!(w.app.desk.front(), View::Thing(till), "{link}");
+        assert!(w.app.desk.over() == Over::Nothing && w.app.notes.is_empty(), "at once and without a question");
+    }
+    for to in [page, shop] {
+        w.app.desk.go(View::Thing(stock));
+        assert!(w.app.desk.follow(stock, &format!("nova:{}", end(to))));
+        w.rest();
+        assert_eq!(w.app.desk.front(), View::Thing(to));
+    }
+    // Only looked at it stays settled. With a word in it, it is back in the list.
+    assert!(w.app.desk.thing(till).unwrap().settled);
+    w.app.desk.go(View::Thing(till));
+    w.app.desk.typed(till, "Go on");
+    w.app.desk.send(till, None);
+    w.rest();
+    assert!(!w.app.desk.thing(till).unwrap().settled);
 }

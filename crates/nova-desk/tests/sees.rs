@@ -10589,10 +10589,9 @@ fn a_session_is_found_by_the_name_of_its_project() {
     assert_eq!(w.app.desk.hits().nth(1).unwrap().around, "Granite maps");
 }
 
-/// What is settled is over, so whoever types finds what goes on before it, also when only its last line has the words. Whoever
-/// is settled while one reads the list stays where it stands.
+/// Whoever types looks for it, whether it is settled or not. Whoever is settled while one reads the list stays where it stands.
 #[test]
-fn what_is_settled_is_found_last() {
+fn what_is_settled_is_found_as_all_others() {
     let mut w = World::new(1);
     let [over, open, says] = ["Granite maps", "More granite maps", "Hills"].map(|name| w.thread(0, name));
     w.all[0].change(over, |t| (t.settled, t.touched) = (true, t.touched + 9000));
@@ -10601,10 +10600,10 @@ fn what_is_settled_is_found_last() {
     let hits = |w: &World| w.app.desk.hits().map(|it| it.thing).collect::<Vec<_>>();
     w.app.desk.find("granite maps");
     w.act();
-    assert_eq!(hits(&w), [open, says, over]);
+    assert_eq!(hits(&w), [over, open, says], "the newest of those that are called so is first");
     w.all[0].change(open, |t| t.settled = true);
     w.rest();
-    assert_eq!(hits(&w), [open, says, over], "nobody typed");
+    assert_eq!(hits(&w), [over, open, says], "nobody typed");
 }
 
 /// Whoever settles one looks for it at the top, however long ago it was done, and on whichever computer it is.
