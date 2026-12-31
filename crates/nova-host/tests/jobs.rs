@@ -452,9 +452,15 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
     let one = p.session("Till").await;
     p.leaves(one, &till).await;
     let (mut kept, mut again) = (0, 0);
-    for n in 0..30 {
+    let [holds, looks] = ["slow-look", "looks"].map(|it| p.folder.path().join(it));
+    for n in 0..31 {
         let (lines, starts) = (stopped_lines(&p.w, one).len(), till.starts());
-        if n % 3 == 0 {
+        if n == 30 {
+            // Which of the two is quicker in the rounds before is not for this test to say. Here it is still looking.
+            std::fs::write(&holds, "").unwrap();
+            p.settle(one, true).await;
+            p.w.until("that it looks", |_| looks.exists()).await;
+        } else if n % 3 == 0 {
             // In one breath: a look at everything can be quicker than an answer to the window.
             p.w.send(Up::Do(Do { id: ActId::new(), act: Act::Settle { id: one, settled: true, at: None } }));
         } else {
@@ -466,9 +472,14 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
             w.words(one).iter().filter(|it| **it == "Still here").count() == n as usize + 1 && !w.busy(one)
         })
         .await;
+        let held = holds.exists();
+        if held {
+            std::fs::remove_file(&holds).unwrap();
+        }
         p.w.wait(100).await;
         if stopped_lines(&p.w, one).len() > lines {
             // It had stopped before they were back.
+            assert!(!held, "they were back before it stopped");
             p.leaves(one, &till).await;
             continue;
         }
@@ -479,6 +490,7 @@ async fn who_comes_back_before_it_stopped_keeps_the_server() {
         }
         let port = till.port();
         p.w.until("the server in the list", |w| on(w, one) == [port]).await;
+        assert!(!held || till.starts() == starts, "it never stopped, and started again");
         if till.starts() > starts { again += 1 } else { kept += 1 }
     }
     println!("went on {kept} times, started again {again} times");
