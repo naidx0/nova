@@ -858,14 +858,13 @@ impl Screen {
 
     /// Changes a routine in its open row: when, and what it does.
     pub fn rewrites(&mut self, row: &str, when: &str, what: &str) {
-        self.press(&format!("{row} [data-does=change]"));
-        self.run(100.0);
+        self.press("#routine-when");
         self.instead(when);
         self.press("#routine-what");
         self.instead(what);
         self.press(&format!("{row} [data-does=save]"));
         self.run(100.0);
-        assert!(self.all("#routine-what").is_empty(), "it is taken");
+        assert!(self.all(&format!("{row} [data-does=save]")).is_empty(), "it is taken");
     }
 
     pub fn typed(&self, field: &str) -> &str {
