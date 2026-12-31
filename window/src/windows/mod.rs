@@ -438,7 +438,9 @@ fn comes_along(nova: &mut Nova, id: LentId) {
     let Some((to, of)) = one.map(|it| (it.to, it.of)) else { return };
     let mut all = open(nova);
     all.retain(|it| it.of == of);
-    let known = |nova: &Nova, it: &Open| windows_of(nova, to).any(|one| one.of == of && one.there.contains(&it.id));
+    let known = |nova: &Nova, it: &Open| {
+        windows_of(nova, to).any(|one| one.window() == Some(it.id) || one.of == of && one.there.contains(&it.id))
+    };
     let new: Vec<_> = all.iter().filter(|it| it.no.is_none() && !known(nova, it)).collect();
     for it in new {
         takes_one(nova, to, it);
