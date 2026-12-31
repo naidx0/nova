@@ -332,6 +332,18 @@ impl Choosing {
         self.on.filter(|on| rows.contains(on)).or_else(lit)
     }
 
+    /// Nothing comes after the line where the keys are, that way.
+    pub fn ends(&self, way: Move) -> bool {
+        let rows = self.rows();
+        let mut all = rows.iter().filter(|it| !matches!(it, InList::Head(_)));
+        let end = match way {
+            Move::Up => all.next(),
+            Move::Down => all.next_back(),
+            _ => return false,
+        };
+        end.is_some() && end == self.at().as_ref()
+    }
+
     pub fn rows(&self) -> Vec<InList> {
         let (g, folds, finds) = (&self.groups, self.folds(), !self.find.is_empty());
         let find = self.find.to_lowercase();
@@ -452,7 +464,7 @@ impl Choosing {
             let it = self.providers.iter().find(|it| it.agent == m.agent)?;
             Some(it.whose.clone()).filter(|it| !it.is_empty())
         };
-        self.groups = Groups::new(&self.all, self.chosen, whose, |m| self.used[at(m)?], star);
+        self.groups = Groups::new(&self.all, whose, |m| self.used[at(m)?], star);
         self.titles = self.all.iter().map(|m| parts(&m.name).1.to_string()).collect();
         let above = (0..self.all.len()).filter(|i| self.groups.of[*i] == self.groups.stars);
         let twice: Vec<_> = above.map(|i| (i, self.title_alone(i))).collect();

@@ -56,11 +56,10 @@ pub fn parts(name: &str) -> (&str, &str) {
 impl Groups {
     /// Program after program and gateway after gateway, each in its own order: its maker puts the best first. Older ones
     /// wait under a line. Of a large group everything does but what was used, the last one first, or the first few. What nobody signed in to cannot be used and
-    /// is not here, unless it is the one that is chosen. `used` says how long ago a model was used: 0 is the last one.
+    /// is not here. `used` says how long ago a model was used: 0 is the last one.
     /// Those with a `star` stand together before all others, in its order.
     pub fn new(
         all: &[Model],
-        chosen: Option<usize>,
         whose: impl Fn(&Model) -> Option<String>,
         used: impl Fn(&Model) -> Option<usize>,
         star: impl Fn(&Model) -> Option<usize>,
