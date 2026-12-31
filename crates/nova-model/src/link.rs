@@ -935,6 +935,12 @@ pub struct AgentInfo {
     /// Its program has a way to say whether somebody is signed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub says_who: bool,
+    /// The program has offered usable models without confirming a sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works_without_sign_in: bool,
+    /// The program answered, but it could not offer any of its models. A sign-in alone cannot fix that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_failed: bool,
     /// The program's own command to sign in. Empty: nobody knows one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sign_in: String,
@@ -988,6 +994,9 @@ impl Listed {
 #[serde(default)]
 pub struct Renewal {
     pub agent: String,
+    /// A talk opened after a refusal. Ask again, since that need not mean anybody signed in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_sign_in: bool,
     pub version: String,
     /// Empty: as before.
     pub models: Vec<ModelInfo>,

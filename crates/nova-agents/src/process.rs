@@ -1008,7 +1008,14 @@ mod tests {
             assert!(all.contains(&home.join(below)), "{below}");
         }
         #[cfg(windows)]
-        for below in ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Microsoft/WinGet/Links"] {
+        for below in [
+            "Programs/OpenAI/Codex/bin",
+            "agy/bin",
+            "devin/cli/bin",
+            "omp",
+            "Microsoft/WinGet/Links",
+            "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        ] {
             assert!(all.contains(&PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(below)), "{below}");
         }
     }

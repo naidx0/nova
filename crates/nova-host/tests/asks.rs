@@ -132,7 +132,8 @@ impl Agent for Counted {
             let (events, heard) = tokio::sync::mpsc::channel(8);
             let folder = start.folder.file_name().unwrap().to_string_lossy().into_owned();
             let _ = events.send(Event::Ready { resume: None, model: None }).await;
-            let _ = events.send(Event::Who { signed_in: true, models: vec![named(&folder)] }).await;
+            let _ =
+                events.send(Event::Who { signed_in: Some(true), models: vec![named(&folder)], selected: None }).await;
             tokio::spawn(async move {
                 while told.recv().await.is_some() {}
                 drop(events);

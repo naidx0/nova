@@ -523,7 +523,7 @@ impl Desk {
     }
 
     pub fn who(&mut self, signed_in: bool, models: Vec<ModelInfo>) {
-        self.events.push(Event::Who { signed_in, models });
+        self.events.push(Event::Who { signed_in: Some(signed_in), models, selected: None });
     }
 
     pub fn named(&mut self, name: &str) {

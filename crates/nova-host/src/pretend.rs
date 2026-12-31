@@ -412,7 +412,7 @@ impl Agent for MadeUp {
             }
             // As one of the protocol tells it, before it ends.
             let (events, heard) = mpsc::channel(4);
-            let _ = events.send(Event::Who { signed_in: false, models: vec![] }).await;
+            let _ = events.send(Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
             if let Some(gone) = session.events.recv().await {
                 let _ = events.send(gone).await;
             }

@@ -374,6 +374,21 @@ mod tests {
         assert!(!of(acp, chunk(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "image"}}))));
     }
 
+    #[test]
+    fn the_words_of_another_message_begin_anew() {
+        let of = |id: Option<&str>| {
+            let mut update = json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a"}});
+            if let Some(id) = id {
+                update["messageId"] = id.into();
+            }
+            let line = json!({"method": "session/update", "params": {"sessionId": "s", "update": update}}).to_string();
+            acp(line.as_bytes()).unwrap().of.kept()
+        };
+        assert!(of(Some("one")) == of(Some("one")));
+        assert!(of(Some("one")) != of(Some("two")));
+        assert!(of(None) == of(None));
+    }
+
     fn says(index: u64, text: &str) -> Vec<u8> {
         let event =
             json!({"type": "content_block_delta", "index": index, "delta": {"type": "text_delta", "text": text}});

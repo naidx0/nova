@@ -777,6 +777,7 @@ impl Talk {
                 | Event::Fill(_)
                 | Event::Forbidden(_)
                 | Event::Who { .. }
+                | Event::Efforts { .. }
                 | Event::Used(..)
                 | Event::Shortens(_)
                 | Event::Shortened

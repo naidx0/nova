@@ -364,6 +364,7 @@ impl Host {
         let says = known.pressed || self.may_renew();
         let (stuck, renew) = if says { (known.stuck, known.renew) } else { Default::default() };
         Renewal {
+            check_sign_in: false,
             agent: agent.into(),
             version: version.into(),
             models: vec![],
