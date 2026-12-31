@@ -26,6 +26,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
+`--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -501,6 +502,7 @@ def main():
     ask.add_argument("--proof", action="store_true")
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
+    ask.add_argument("--parts", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -524,6 +526,9 @@ def main():
         if ask.rest:
             from rests import rest
             return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.parts:
+            import parts_hold
+            return parts_hold.main(programs, min(ask.rounds, 3))
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")
