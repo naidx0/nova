@@ -219,6 +219,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
         }
         _ => None,
     };
+    let late = matches!(at, At::Need(Need::Asks(thing)) if through.own_too_late(&nova.desk) == Some(thing));
     let ticked = match card.answers.first().map(|it| &it.does) {
         Some(Press::Tick(ask, _)) if card.many => Some((*ask, through.ticks(*ask))),
         _ => None,
@@ -254,7 +255,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             if let Some(id) = reply {
                 <div class="need-reply">{|doc: &mut Document, at| editor(doc, at, nova, through, id)}</div>
             }
-            if reply.is_none() && !card.busy {
+            if reply.is_none() && !card.busy && !late {
                 <div class="need-acts" class:tall={card.tall}>
                     <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows}>
                         for (n, it) in card.answers.iter().enumerate(), key = key_of(&it.does, n) {
@@ -271,13 +272,20 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
                         }}><i:more-horizontal/></button>
                     }
                 </div>
-                if let Some(own) = card.own.clone() {
-                    <div class="need-own">{|doc: &mut Document, at| {
-                        let does = own.does.clone();
-                        let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
-                        row::begun(doc, at, page, ("own-words", &own.words, format!("{:?}", own.does)), says)
-                    }}</div>
-                }
+            }
+            // Each question has a field of its own, so that no words go to the next one.
+            for own in card.own.clone().filter(|_| reply.is_none() && !card.busy), key = own_of(&own.does) {
+                <div class="need-own">{|doc: &mut Document, at| {
+                    let does = own.does.clone();
+                    let says = move |n: &mut Nova, text: &str| answers(n, |through, d| { through.press(d, &does); through.written(d, text) });
+                    row::begun(doc, at, page, ("own-words", &own.words, own_of(&own.does)), says)
+                }}</div>
+            }
+            if late {
+                <div class="need-answers">
+                    <button class="act large need-answer" data-does="leave" on:click={press(leave)}>"Close"<kbd>"Esc"</kbd></button>
+                    <p class="need-small need-over" role="status">{ELSEWHERE}</p>
+                </div>
             }
         </div>
     )
@@ -308,8 +316,15 @@ fn others(nova: &mut Nova, under: String, all: &[Button]) {
     nova.menu(Under::Node(under), "More", all.iter().cloned().map(one).collect());
 }
 
+/// By this name the words are kept that one began to say to a question.
+pub fn own_of(does: &Press) -> String {
+    format!("{does:?}")
+}
+
+const ELSEWHERE: &str = "This was answered or cleared elsewhere.";
+
 /// Escape: what is being written goes, and nothing has changed.
-fn leave(nova: &mut Nova) {
+pub fn leave(nova: &mut Nova) {
     change(nova, |page, _| page.through.shut());
     nova.later(beside::keeps_keys);
 }
@@ -411,7 +426,7 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: De
             <div class="need-answers">
                 if !late { <button class="act large need-answer main" data-does="send" on:click={press(send)}>{sends}<kbd>{if likely { "Enter".into() } else { crate::keys::here("Ctrl Enter") }}</kbd></button> }
                 <button class="act large need-answer" data-does="leave" on:click={press(leave)}>{if late { "Close" } else { "Not now" }}<kbd>"Esc"</kbd></button>
-                if late { <p class="need-small need-over" role="status">"This was answered or cleared elsewhere."</p> }
+                if late { <p class="need-small need-over" role="status">{ELSEWHERE}</p> }
             </div>
         </div>
     );

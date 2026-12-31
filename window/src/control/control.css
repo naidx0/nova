@@ -126,7 +126,7 @@
 .need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
 .need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
 .need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }
-.need-editor .need-over { align-self: center; margin-left: 4px; }
+.need-more .need-over { align-self: center; margin-left: 4px; }
 /* What an agent said that read it: first whether it would take it, then what is not good and what is. */
 .need-checked { display: grid; gap: 6px; font: var(--interface); color: var(--words2); user-select: text; }
 .need-would { display: flex; align-items: center; gap: 8px; font: var(--name); color: var(--words); }

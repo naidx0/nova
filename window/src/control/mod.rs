@@ -275,6 +275,8 @@ impl Page {
             self.show(List::General);
         }
         self.hides(d);
+        let Self { through, begun, .. } = self;
+        through.owns(d, |it| begun.get(&inbox::own_of(it)).is_some_and(|it| !it.trim().is_empty()));
         let answered = self.through.turn(d);
         self.mail = self.list == List::Inbox && !matches!(self.only, Some(Only::Memory | Only::Library));
         let look = &d.came().look;

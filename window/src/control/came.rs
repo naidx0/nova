@@ -501,7 +501,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
     let pull = pull_of(&nova.desk, page);
     // Another one is drawn anew, so that nothing written for one stands in the next.
     let key = format!("{:?} {asks:?}", page.open);
-    let late = page.through.too_late(&nova.desk).is_some();
+    let late = page.through.too_late(&nova.desk).is_some() || page.through.own_too_late(&nova.desk).is_some();
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = talk {
