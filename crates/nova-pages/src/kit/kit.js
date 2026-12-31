@@ -434,7 +434,8 @@
         new MutationObserver(again).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bars', 'data-lines', 'data-curve'] });
         new ResizeObserver(() => {
             if (room !== root.clientWidth) { room = root.clientWidth; again(); }
-            tells({ high: Math.ceil(document.body.getBoundingClientRect().height) });
+            // A frame can stand there before it has a width, and how high its words would be then is no height of theirs.
+            if (room) tells({ high: Math.ceil(document.body.getBoundingClientRect().height) });
         }).observe(document.body);
     });
     addEventListener('wheel', (at) => {
