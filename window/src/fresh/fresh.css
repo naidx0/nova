@@ -22,13 +22,14 @@
 /* What one can do lies over the time, so that nothing gives way for it. */
 .run-ways { position: absolute; right: 8px; top: 6px; display: flex; gap: 2px; opacity: 0; }
 .run-line:hover .run-ways, .run-ways:has(:focus-visible), .run-ways.run-again { opacity: 1; }
-:is(.run-line:hover:has(.run-does), .run-line:has(.run-ways :focus-visible)) .run-goes > button > :is(.goes-for, .goes-when) { opacity: 0; }
+:is(.run-line:hover:has(.run-does), .run-line:has(.run-ways :focus-visible)) { --when-seen: 0; }
 /* The words lie on the line itself, and it is as high as they are. */
 .run-ways.run-again { top: 4px; right: 4px; }
 /* How much, for how long and where, each under the one before. */
-.now-on .goes-when { min-width: 44px; text-align: right; }
+.now-on { --when-wide: 44px; }
 .goes-holds, .goes-for { flex: none; color: var(--words3); font: var(--second); }
 .goes-holds { color: var(--words2); }
+.goes-for { opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
 .made-last { max-width: 180px; }
 .made-line:not(.made-whole) { flex-wrap: nowrap; }
 /* The signs of the lists are drawn at the edge of their place, 2 further in than those of the row. */

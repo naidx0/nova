@@ -311,16 +311,20 @@ pub(super) fn drawn(
     let still = to.is_none();
     let to = to.unwrap_or_else(|| press(|_| ()));
     let words = does.iter().any(|it| it.sign.is_none());
+    let called = |it: &Does| match &it.of {
+        Some(of) => format!("{}, {of}", it.says),
+        None => format!("{} {}", it.says, names[0]),
+    };
     ui!(retain doc, at =>
         <div class="run-line" class:run-over={over} title={title.to_owned()}>
             <div class="run-goes" class:run-still={still}>{|doc: &mut Document, at| pages::leads(doc, at, false, |doc, at| sign(doc, at, icon), names, when.clone(), to.clone())}</div>
             if !does.is_empty() {
                 <div class="run-ways" class:run-again={words}>
-                    for it in does.iter(), key = it.says {
-                        <button class="run-does" class:icon={it.sign.is_some()} class:small={it.sign.is_some()} class:act={it.sign.is_none()} class:bare={it.sign.is_none()} title={it.says}
-                            aria-label={match &it.of { Some(of) => format!("{}, {of}", it.says), None => format!("{} {}", it.says, names[0]) }} on:click={Press::clone(&it.does)}>
-                            if let Some(sign) = it.sign { <i:{sign}/> } else { <span>{it.says}</span> }
-                        </button>
+                    for (it, sign) in does.iter().filter_map(|it| Some((it, it.sign?))), key = it.says {
+                        <button class="icon small run-does" title={it.says} aria-label={called(it)} on:click={Press::clone(&it.does)}><i:{sign}/></button>
+                    }
+                    for it in does.iter().filter(|it| it.sign.is_none()), key = it.says {
+                        <button class="act bare run-does" title={it.says} aria-label={called(it)} on:click={Press::clone(&it.does)}>{it.says}</button>
                     }
                 </div>
             }

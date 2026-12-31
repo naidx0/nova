@@ -11,7 +11,7 @@ use crate::float::Under;
 use crate::fresh::runs::AGAIN;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{Press, press, soon};
+use crate::press::{Press, opens, press, soon};
 use crate::start::Icon;
 use crate::{clock, marks, pages, rove};
 
@@ -166,7 +166,7 @@ fn of_job(nova: &Nova, it: &Job, name: String) -> Line {
         heard: None,
         end: (it.state != JobState::Stopping).then_some(end),
         looks: None,
-        goes: press(move |n| n.act(|d| d.go_to(talk, call))),
+        goes: opens(move |n| n.act(|d| d.go_to(talk, call))),
     }
 }
 
