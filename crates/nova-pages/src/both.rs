@@ -1414,23 +1414,20 @@ impl Page {
         ))
     }
 
-    /// Before a page of the person falls asleep, once: what one sees of it, for when it is put away and comes back. True: it goes
-    /// on to sleep when that is there, or when it takes too long.
-    pub fn looks_once_more(self: &Rc<Self>) -> bool {
-        if !self.is_persons() || self.lent() || self.placed() || !self.loads_again() || self.looked.replace(true) {
+    /// The last thing before it ends, once: what one saw of it, for when it comes back. Not before it sleeps, for a picture that
+    /// never comes would keep it running. True: it ends when that is there, or when it takes too long.
+    fn looks_once_more(self: &Rc<Self>) -> bool {
+        if !self.is_persons() || !self.may_be_put_away() || self.looked.replace(true) {
             return false;
         }
+        self.answers_within(DRAWS);
         let page = self.same_profile();
         self.last_look(Box::new(move |picture| {
-            // An engine that draws late may be done when the page sleeps already. The picture is as good then.
-            if let Some(page) = page().filter(|page| !page.awake()) {
+            if let Some(page) = page().filter(|page| page.may_be_put_away()) {
                 *page.last.borrow_mut() = picture;
-                if page.asleep.get().is_none() {
-                    page.sleep();
-                }
+                page.answers_within(Duration::ZERO);
             }
         }));
-        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Rest, DRAWS));
         true
     }
 
@@ -1470,8 +1467,9 @@ impl Page {
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
-            self.last.take();
         }
+        self.looked.set(false);
+        self.last.take();
         if away {
             self.draws_again.set(true);
             return inner.start(self);
@@ -1583,7 +1581,9 @@ impl Page {
         if self.asks_to_go.get() {
             self.holds_on.set(true);
         }
-        self.gone();
+        if !self.looks_once_more() {
+            self.gone();
+        }
     }
 
     /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more, and a yes that took so long
@@ -1612,8 +1612,6 @@ impl Page {
     }
 
     fn is_used(&self) {
-        self.looked.set(false);
-        self.last.take();
         self.used_by_hand.set((Instant::now(), true));
     }
 

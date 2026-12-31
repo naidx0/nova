@@ -768,7 +768,8 @@ impl Page {
             how.setAfterScreenUpdates(false);
             how
         };
-        self.shot(NSBitmapImageFileType::JPEG, Some(&how), done);
+        // For Nova it sleeps on.
+        self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
     }
 
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
@@ -790,7 +791,17 @@ impl Page {
         how: Option<&WKSnapshotConfiguration>,
         done: impl FnOnce(Option<Vec<u8>>) + 'static,
     ) {
-        let Some(view) = self.roused() else { return done(None) };
+        self.shot_of(self.roused(), kind, how, done);
+    }
+
+    fn shot_of(
+        &self,
+        view: Option<Retained<Sheet>>,
+        kind: NSBitmapImageFileType,
+        how: Option<&WKSnapshotConfiguration>,
+        done: impl FnOnce(Option<Vec<u8>>) + 'static,
+    ) {
+        let Some(view) = view else { return done(None) };
         let done = Cell::new(Some(done));
         let answer = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
             // SAFETY: the engine hands over a live picture or nothing.

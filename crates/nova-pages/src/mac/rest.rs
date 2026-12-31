@@ -142,9 +142,6 @@ impl Page {
         if view.hears_or_sees() || seen || loads {
             return self.rest();
         }
-        if self.looks_once_more() {
-            return;
-        }
         let page = self.same_profile();
         let plays = RcBlock::new(move |how: WKMediaPlaybackState| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
@@ -241,7 +238,7 @@ impl Page {
     pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.leaves_its_view();
-        } else if self.holds_on.get() && self.asleep.get().is_some() {
+        } else if self.asleep.get().is_some() && !self.awake() {
             // It asked back, and sleeps on as it is.
             self.falls_asleep(|_| {});
         }

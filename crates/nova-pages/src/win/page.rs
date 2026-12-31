@@ -526,9 +526,6 @@ impl Page {
                 return self.rest();
             }
         }
-        if self.looks_once_more() {
-            return;
-        }
         let page = self.same_profile();
         self.keep(move |small| {
             let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) else { return };
@@ -630,13 +627,16 @@ impl Page {
     pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.ends();
-        } else if self.holds_on.get()
+        } else if self.asleep.get().is_some()
             && let Some(control) = self.control().filter(|_| !self.awake())
         {
             // It asked back, and sleeps on as it is.
             let ready = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
             // SAFETY: as above.
-            let _ = unsafe { control.view.TrySuspend(&ready) };
+            unsafe {
+                let _ = control.controller.SetIsVisible(false);
+                let _ = control.view.TrySuspend(&ready);
+            }
         }
     }
 
@@ -1002,6 +1002,9 @@ impl Page {
 
     /// As large as it is in the window, and packed well: it is kept for a while.
     pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
+        // The engine draws nothing for one that nobody sees, and never says so. It is out of every window.
+        // SAFETY: a live controller on its own thread.
+        let _ = self.control().map(|control| unsafe { control.controller.SetIsVisible(true) });
         self.call(
             "",
             "Page.captureScreenshot",
