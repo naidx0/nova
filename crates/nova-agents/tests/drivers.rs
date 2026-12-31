@@ -563,7 +563,8 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         assert_eq!(talk.used, says, "{}", talk.name);
         let called = match talk.name {
-            "claude" => "max",
+            // As its maker calls it. "max" is what an older word beside the numbers says of the same plan.
+            "claude" => "Ultra",
             "codex" => "plus",
             _ => "",
         };
