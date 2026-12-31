@@ -161,25 +161,66 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
 }
 
-/// Every program has a sign: its own, or while Nova finds none that of a page.
+/// The sign of a browser comes out of its program. Nothing stands in for one that has none, and the names begin on one edge.
 #[test]
-fn a_program_shows_its_own_sign_and_one_without_an_icon_that_of_a_page() {
+fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     let (mut s, _) = begins(|home| {
         browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
         browser(home, "Edge", &["Default"], &["https://bread.example/"], &[]);
         std::fs::write(home.join("programs/Chrome"), [201, 128, 60, 255].repeat(48 * 48)).unwrap();
     });
     opened(&mut s);
-    s.until("both signs", |s| {
-        s.all("#set-chrome .boxed.theirs .site-mark").len() == 1
-            && s.all("#set-edge .boxed:not(.theirs) .ico").len() == 1
-    });
-    assert_eq!(s.all("#set-passwords .boxed .ico").len(), 1);
+    s.until("its own", |s| s.all("#set-chrome .site-mark").len() == 1);
+    s.run(1000.0);
     assert_eq!(
         s.each(".set-up .set-name"),
         ["Bring over everything", "Chrome", "Edge", "Passwords", "A file", "Another computer", "A service", "A plugin"]
     );
-    assert_eq!(s.all(".set-up .boxed").len(), s.all(".set-up .set-line").len(), "each has one");
+    assert!(s.all("#set-edge :is(.ico, .site-mark)").is_empty(), "Edge has only its name");
+    s.over_nothing();
+    s.run(400.0);
+    let mut begin = vec![];
+    for line in s.all(".set-up .set-line") {
+        let (row, name) = (s.rect(line), s.part(line, ".set-name"));
+        begin.push(s.rect(name)[0]);
+        assert_eq!(row[3], 32.0, "as high as a line of a menu");
+        if s.window.ui.attr(line, "id").is_none_or(|it| it.text().as_deref() != Some("set-edge")) {
+            let [_, y, w, h] = s.bare_sign(line);
+            assert_eq!([w, h], [16.0, 16.0]);
+            assert!((y + h / 2.0 - row[1] - row[3] / 2.0).abs() <= 0.5);
+        }
+    }
+    begin.dedup();
+    assert_eq!(begin.len(), 1, "{begin:?}");
+}
+
+/// It has 32 dots, and here each of them is one of the screen. A picture of a site in such dark colours gets a light plate, a
+/// program never.
+#[test]
+fn the_sign_of_a_browser_is_sharp_and_lies_on_nothing() {
+    let dot = |n: i32| match (n % 32 - 16).pow(2) + (n / 32 - 16).pow(2) {
+        256.. => [0; 4],
+        _ if n % 2 == 0 => [20, 30, 90, 255],
+        _ => [31, 35, 40, 255],
+    };
+    let (mut s, _) = begins(|home| {
+        browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]);
+        std::fs::write(home.join("programs/Chrome"), (0..32 * 32).flat_map(dot).collect::<Vec<_>>()).unwrap();
+    });
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    opened(&mut s);
+    s.until("its own", |s| s.all("#set-chrome .site-mark").len() == 1);
+    s.over_nothing();
+    s.run(1000.0);
+    let image = s.image();
+    let [x, y, w, h] = s.rect(s.one("#set-chrome .site-mark")).map(|it| (it * 2.0).round() as usize);
+    assert_eq!((w, h), (32, 32));
+    let seen = |a: usize, b: usize| image.pixels[(y + b) * image.width as usize + x + a].0;
+    let row: Vec<_> = (8..24).map(|a| seen(a, 16)[2]).collect();
+    assert!(row.as_chunks::<2>().0.iter().all(|[a, b]| a.abs_diff(90) < 4 && b.abs_diff(40) < 4), "{row:?}");
+    for (a, b) in [(1, 1), (30, 1), (1, 30), (30, 30)] {
+        assert!(seen(a, b)[..3].iter().all(|it| *it < 90), "nothing light behind it: {:?}", seen(a, b));
+    }
 }
 
 /// Waits until Nova has asked the browser for its page.
@@ -426,7 +467,7 @@ fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
     s.until("pair while importing", |s| !s.all("#join-link").is_empty());
 }
 
-/// Somebody with much in two browsers. Their signs are made up: a square of one colour.
+/// Somebody with much in two browsers. Their programs are not here, so they have no sign: a picture shows none that is made up.
 fn with_much() -> (Screen, PathBuf) {
     let many = |what: &str, n: usize| (0..n).map(|n| format!("https://{what}{n}.example/")).collect::<Vec<_>>();
     let (marked, used, more) = (many("mark", 214), many("site", 90), many("work", 31));
@@ -436,9 +477,33 @@ fn with_much() -> (Screen, PathBuf) {
     begins(|home| {
         browser(home, "Chrome", &["Default"], &all(&marked), &all(&used));
         browser(home, "Edge", &["Default"], &all(&marked[..12]), &all(&more));
-        std::fs::write(home.join("programs/Chrome"), [201, 128, 60, 255].repeat(48 * 48)).unwrap();
-        std::fs::write(home.join("programs/Edge"), [63, 143, 158, 255].repeat(48 * 48)).unwrap();
     })
+}
+
+/// The browsers of the computer that this runs on, with the signs that come out of their programs: `NOVA_PICTURES=<folder>`.
+/// The signs are only in the pictures.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_real_signs_of_the_browsers_here() {
+    let folder = PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
+    let (mut s, _) = begins(|home| {
+        for name in ["Chrome", "Edge", "Brave"] {
+            let Some(program) = nova_pages::programs::place(name) else { continue };
+            let sign = nova_pages::programs::sign(&program, 48);
+            println!("{name}: {:?}", sign.as_ref().map(|it| it.side));
+            browser(home, name, &["Default"], &["https://bread.example/"], &[]);
+            std::fs::write(home.join("programs").join(name), sign.map(|it| it.dots).unwrap_or_default()).unwrap();
+        }
+    });
+    for (scale, size) in [(1.0, "1"), (1.5, "1.5"), (2.0, "2"), (6.0, "large")] {
+        s.window.ui.set_viewport(720.0, 640.0, scale);
+        opened(&mut s);
+        s.run(1500.0);
+        s.over_nothing();
+        s.picture(&folder.join(format!("signs-{size}.png")));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(500.0);
+    }
 }
 
 /// What Chrome saves, where one downloads.
@@ -471,7 +536,6 @@ fn film_of_setting_up_this_computer() {
         }
         film.rolls(700.0);
         taps(&mut film, "#bring-first");
-        waits(&mut film, |s| s.all(".boxed.theirs .site-mark").len() == 2);
         film.rolls(1100.0);
         taps(&mut film, "#set-all");
         waits(&mut film, |s| s.says("#set-all").contains("bookmarks,"));
@@ -511,7 +575,6 @@ fn pictures_of_setting_up_this_computer() {
                 s.shot(&format!("set-up-{name}-{frame}-{wide}"));
             };
             opened(&mut s);
-            s.until("both signs", |s| s.all(".boxed.theirs .site-mark").len() == 2);
             shot(&mut s, "1-menu");
             s.press("#set-all");
             s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));

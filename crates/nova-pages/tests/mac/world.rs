@@ -14,7 +14,7 @@ use objc2_app_kit::*;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGEvent, CGEventField, CGScrollEventUnit};
 use objc2_foundation::*;
-use objc2_web_kit::{WKWebView, WKWebsiteDataStore};
+use objc2_web_kit::{WKContentWorld, WKWebView, WKWebsiteDataStore};
 
 use crate::site::{Site, Touch};
 
@@ -80,6 +80,24 @@ impl Room {
     pub fn place(&self) -> Option<Place> {
         let visual = Retained::as_ptr(&self.0).cast_mut().cast();
         Some(Place { visual, device: visual, room: [0; 4], scale: 1.0, small: false })
+    }
+
+    /// A computer at GitHub has all movement switched off, and then a page of Nova rightly keeps still as well. So here Nova's own
+    /// corner of the page hears that things move, whatever the computer says.
+    fn moves(&self) {
+        let says = "{ const asks = matchMedia; globalThis.matchMedia = (what) => \
+                    /prefers-reduced-motion/.test(what) ? { matches: false } : asks.call(window, what); }";
+        // SAFETY: a live view on its own thread, and the corner that Nova's words run in.
+        unsafe {
+            let its = WKContentWorld::worldWithName(ns_string!("nova"), main_thread());
+            let page = self.page().expect("a page in its room");
+            page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &NSString::from_str(says),
+                None,
+                &its,
+                None,
+            );
+        }
     }
 
     /// The page that lies in it.
@@ -170,6 +188,7 @@ impl World {
         let room = Room::new(self, [0.0, 0.0, 1000.0, 800.0]);
         self.pages.place(page, room.place());
         self.pages.keyboard(Some(page));
+        room.moves();
         self.rooms.borrow_mut().push(room);
         self.wait(Duration::from_millis(200));
     }

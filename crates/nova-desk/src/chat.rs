@@ -20,7 +20,6 @@ use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
-    sources::{Page, Read, marks},
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -43,11 +42,7 @@ pub enum Part {
     /// One of the steps in such a row.
     Step,
     Item,
-    /// The pages of the web that were read for an answer that names them, under all else of it, and those of them that
-    /// could not be read. The second has no row: it is only open or shut.
-    Read,
-    Unread,
-    /// What came out of a turn to be looked at, under those.
+    /// What came out of a turn to be looked at, right under its last words.
     Made,
     /// The pictures that its agent looked at since it changed something last, while its steps are put away.
     Saw,
@@ -516,11 +511,6 @@ pub(crate) struct Away {
 
 fn is_work(item: &Item) -> bool {
     matches!(item.body, Body::Call(_) | Body::Thought { .. })
-}
-
-/// What was read for this answer, when it names a source.
-pub(crate) fn read_for(ended: &Ended) -> Option<&Read> {
-    ended.read.as_deref().filter(|it| it.names_one())
 }
 
 pub(crate) fn is_end(item: &Item) -> bool {
@@ -1153,8 +1143,6 @@ impl Chat {
             | Part::Bunch
             | Part::Step
             | Part::Item
-            | Part::Read
-            | Part::Unread
             | Part::Made
             | Part::Saw
             | Part::Files
@@ -1193,15 +1181,6 @@ impl Chat {
         } else if id.part == Part::Item && self.at(n).is_some_and(crate::story::is_thought) {
             // Closed again it goes to its work.
             self.refresh(n, n, &[n], &[])
-        } else if id.part == Part::Read
-            && let Some((from, ..)) = self.turn_of(n)
-        {
-            // Its numbers stand in the words as long.
-            let named = |n: &u64| {
-                self.at(*n).is_some_and(|it| matches!(&it.body, Body::Words { text, .. } if !marks(text).is_empty()))
-            };
-            let all: Vec<_> = (from..n).filter(named).chain([n]).collect();
-            self.refresh(all[0], n, &all, &[])
         } else {
             self.touch(id.item)
         }
@@ -2191,7 +2170,7 @@ impl Chat {
         let come = |new: &mut Vec<Slot>, behind: u64| {
             let before = new.len();
             new.extend(
-                (END + 5..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
+                (END + 4..).zip(self.read_behind(behind)).map(|(at, i)| slot(behind, at, i.id, Part::Item, same(i.n))),
             );
             new.len() > before
         };
@@ -2283,9 +2262,6 @@ impl Chat {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
-                }
-                if read_for(ended).is_some() {
-                    new.push(slot(n, END + 4, item.id, Part::Read, same(n)));
                 }
             } else if starts(item)
                 && let all = self.job(n)
@@ -3212,27 +3188,6 @@ impl Chat {
             _ => return None,
         };
         if let Body::Ended(it) = &end.body { Some((end, it)) } else { None }
-    }
-
-    /// What was read for the turn that this item is in. The first is nothing while that goes on.
-    pub(crate) fn read_in(&self, item: ItemId) -> Option<Option<&Read>> {
-        let (_, end, _) = self.turn_of(self.item(item)?.n)?;
-        let Body::Ended(ended) = &self.at(end)?.body else { return None };
-        Some(ended.read.as_deref())
-    }
-
-    /// Whether what was read for the turn that this item is in stands open under it.
-    pub(crate) fn shows_sources(&self, item: ItemId) -> bool {
-        let end = self.item(item).and_then(|it| self.at(self.turn_of(it.n)?.1));
-        end.is_some_and(|end| self.is_open(RowId { item: end.id, part: Part::Read }))
-    }
-
-    /// The page that goes by this number in the answers that are here.
-    pub(crate) fn source(&self, n: u32) -> Option<&Page> {
-        self.newest()
-            .filter_map(|item| if let Body::Ended(it) = &item.body { it.read.as_deref() } else { None })
-            .find_map(|it| it.page(n))
-            .filter(|it| it.no.is_none())
     }
 
     /// All words after the last step of the turn that this item is in.

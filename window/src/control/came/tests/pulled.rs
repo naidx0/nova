@@ -1,45 +1,10 @@
-//! What is pulled that is no line of this computer: a card that came, and a letter of another computer. And the film of it.
+//! What is pulled that is no line of this computer: a letter of another computer. And the film of it.
 
 use super::*;
 use nova_model::brain::{Entry, GotBrain};
 use nova_model::{Down, Got};
 use std::path::PathBuf;
 use stencil_ui::{InputEvent, NodeId, Pointer};
-
-/// One session is in front, and another one asks something, which came as a card.
-fn with_a_card() -> Screen {
-    let mut s = Screen::with(boat);
-    s.asks_first();
-    s.press("#new-tab");
-    s.say("hold\nask rm -r old");
-    s.press("#new-tab");
-    s.run(100.0);
-    s.say("say The harbour is far");
-    s.until("an answer", |s| s.says(".answer").contains("The harbour is far"));
-    std::fs::write(s.folder().join("go"), "").unwrap();
-    // That it asks comes before what it asks.
-    s.until("its card", |s| s.all(".call:not(.bye)").len() == 1 && s.says(".call-about").contains("rm -r"));
-    s.run(700.0);
-    s
-}
-
-/// It stays as long as it is held, lies in the box as itself, and the agent that asked still waits.
-#[test]
-fn a_card_that_came_is_pulled_into_a_chat_and_nothing_is_answered_by_it() {
-    let mut s = with_a_card();
-    let needs = s.window.nova.desk.needs().len();
-    let (card, paper) = (s.one(".call .call-open"), s.one(".pane.on .box"));
-    let (from, to) = (middle(&mut s, card), middle(&mut s, paper));
-    s.carries(from, to);
-    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
-    s.run(30_000.0);
-    assert_eq!((s.all(".carried.gives").len(), s.all(".call:not(.bye)").len()), (1, 1), "it is still in the hand");
-    lets_go(&mut s, to);
-    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
-    assert!(s.says(".chip-letter").contains("rm -r"), "{}", s.says(".chip-letter"));
-    assert_eq!(s.window.nova.desk.needs().len(), needs, "nothing is answered");
-    assert!(!s.log().contains(nova_model::FROM_INBOX), "nothing went");
-}
 
 /// Also at the edges, where a letter opens beside the talk: there one could not read what happens.
 #[test]
@@ -346,19 +311,8 @@ fn film_of_pulling() {
     film.runs(&mut s, 60);
     assert_eq!(s.all(".chip-letter").len(), 3);
 
-    let mut s = with_a_card();
-    film.begins(&mut s, "3  A card into a chat");
-    let card = s.one(".call .call-open");
-    film.takes(&mut s, card);
-    let paper = s.one(".pane.on .box");
-    let to = middle(&mut s, paper);
-    film.moves(&mut s, to, 60);
-    film.runs(&mut s, 20);
-    film.lets_go(&mut s, 80);
-    assert_eq!(s.all(".chip-letter").len(), 1);
-
     let mut s = beside_a_session();
-    film.begins(&mut s, "4  A letter beside a chat");
+    film.begins(&mut s, "3  A letter beside a chat");
     let row = row_of(&s, "The boat");
     film.takes(&mut s, row);
     let line = s.one(".session .what");
@@ -373,7 +327,7 @@ fn film_of_pulling() {
     assert_eq!(s.all(".pane").len(), 2);
 
     let mut s = beside_a_session();
-    film.begins(&mut s, "5  Nobody takes it");
+    film.begins(&mut s, "4  Nobody takes it");
     let row = row_of(&s, "Search finds nothing");
     film.takes(&mut s, row);
     let (x, y) = film.hand;

@@ -41,6 +41,11 @@ pub fn engine(data: &TempDir) {
     std::thread::spawn(move || nova_host::program([folder, "--pretend".into()].into_iter().chain(tools)));
 }
 
+/// `NOVA_ONE_BY_ONE=8 cargo nextest run ...`: in all these tests, as with `Screen::one_by_one`.
+pub fn pause() -> u64 {
+    std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
+}
+
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
 #[test]
 #[ignore = "the engine of a test starts it"]
@@ -223,6 +228,12 @@ impl Screen {
 
     pub fn new() -> Self {
         Self::with(|_| ())
+    }
+
+    /// What the engine says comes one word after the other from now on, with so many milliseconds between two of them, as over a
+    /// slow line. Here it comes in heaps, and what stands between two words of a heap is in no picture. A person sees it.
+    pub fn one_by_one(&self, ms: u64) {
+        self.window.nova.one_by_one.store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// What its engine keeps.
@@ -661,36 +672,6 @@ impl Screen {
         self.all(what).into_iter().map(|it| self.window.ui.text_content(it)).collect()
     }
 
-    /// What is heard of the first of these: its label. Nothing while it is not there.
-    pub fn heard(&self, what: &str) -> String {
-        let label = self.all(what).first().and_then(|it| self.window.ui.attr(*it, "aria-label")?.text());
-        label.map(|it| it.into_owned()).unwrap_or_default()
-    }
-
-    /// How full the context is that this ring shows, as it is heard: "16%". Nothing while it is not there.
-    pub fn context(&self, ring: &str) -> String {
-        let label = self.heard(ring);
-        label.strip_prefix("Context ").and_then(|it| it.split(',').next()).unwrap_or_default().to_owned()
-    }
-
-    /// A second computer of the person, there and with one session on it.
-    pub fn other_computer(&mut self, name: &str, made: nova_model::computer::Kind) -> nova_model::ThingId {
-        use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
-        let (road, now) = (format!("ssh:{name}"), crate::nova::now());
-        let (system, laptop, version) = ("linux".into(), false, "1".into());
-        let host = Host { id: HostId::new(), name: name.into(), system, laptop, made: Some(made), version };
-        let space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
-        let it = Thing::new(ThingId::new(), space.id, Kind::Thread { pick: None }, format!("On {name}"), now);
-        let id = it.id;
-        self.window.nova.act(|d| {
-            d.link(&road);
-            d.hear(&road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
-            d.hear(&road, Down::Rows { rev: 1, rows: vec![Row::Workspace(space), Row::Thing(it)], anew: true });
-        });
-        self.run(200.0);
-        id
-    }
-
     /// The line of a menu that says this.
     pub fn choose(&mut self, says: &str) {
         // One that was chosen from is drawn a moment longer.
@@ -938,6 +919,21 @@ impl Screen {
     pub fn image(&mut self) -> stencil_ui::gfx::Image {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);
         drawn(&mut self.window.ui, gpu, renderer)
+    }
+
+    /// The first sign of this line, where it lies on the screen. It stands on the ground of the line, and in no box of its own.
+    pub fn bare_sign(&mut self, line: NodeId) -> [f32; 4] {
+        let says = self.window.ui.text_content(line);
+        let all = self.window.ui.query_all_in(line, ".ico, .site-mark, .plug-site-icon").unwrap();
+        let at = self.rect(*all.first().unwrap_or_else(|| panic!("no sign: {says}")));
+        let (image, scale) = (self.image(), self.window.ui.scale);
+        let dot = |x: f32, y: f32| image.pixel((x * scale) as u32, (y * scale) as u32).rgb().0;
+        for y in [at[1] - 2.0, at[1] + at[3] / 2.0, at[1] + at[3] + 1.0] {
+            let (near, far) = (dot(at[0] - 3.0, y), dot(at[0] - 8.0, y));
+            let apart: i32 = (0..3).map(|c| i32::from(near[c].abs_diff(far[c]))).sum();
+            assert!(apart < 10, "{says}: something lies behind its sign, {near:?} beside {far:?}");
+        }
+        at
     }
 
     /// The folder of this name, in the sheet for the project.
@@ -1814,61 +1810,6 @@ fn the_same_thing_has_the_same_picture_in_every_menu() {
     assert!(pictures.len() > 25, "they were found: {pictures:?}");
     let two: Vec<_> = pictures.iter().filter(|it| it.1.len() > 1).collect();
     assert!(two.is_empty(), "{two:?}");
-}
-
-/// The sign that stands with these words: on the same line of the source, else the last one before them.
-fn signs_with<'a>(source: &'a str, says: &str) -> Vec<&'a str> {
-    let icons = |part: &'a str| {
-        let name = |it: &'a str| it.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
-        part.split("Icon::").skip(1).map(name).collect::<Vec<_>>()
-    };
-    let at = source.match_indices(says).map(|it| it.0).filter(|at| !source[..*at].ends_with("const "));
-    at.filter_map(|at| {
-        let begins = source[..at].rfind('\n').map_or(0, |it| it + 1);
-        let ends = source[at..].find('\n').map_or(source.len(), |it| at + it);
-        let before = source[..begins].rfind(";\n").map_or(0, |it| it + 1);
-        icons(&source[begins..ends]).first().or(icons(&source[before..begins]).last()).copied()
-    })
-    .collect()
-}
-
-/// One sign stands for one thing: the cross closed and signed out, a folder was a project, the library and a program, and
-/// the arrows of "Update" also found a name and brought back.
-#[test]
-fn a_sign_says_what_it_is() {
-    let planted = "(Icon::X, way(\"Close\"));\nall.push((\n    Icon::Folder,\n    way(\"program\", \"Choose\"),\n));\n";
-    assert_eq!((signs_with(planted, "\"Close\""), signs_with(planted, "\"Choose\"")), (vec!["X"], vec!["Folder"]));
-    let all: Vec<_> = files("rs").into_iter().filter(|it| !it.0.contains("tests")).collect();
-    let mut wrong = vec![];
-    for (says, icon) in [
-        ("\"Sign out\"", "SignOut"),
-        ("\"Sign out of ", "SignOut"),
-        ("\"Another password\"", "Key"),
-        ("\"Find a better name\"", "Spark"),
-        ("\"Choose the program\"", "Terminal"),
-        ("\"Use {other}\"", "Terminal"),
-        ("\"The maker's own program\"", "Terminal"),
-        (", CHANGE, move", "Person"),
-        ("accounts::CHANGE, changes", "Person"),
-        ("SWITCH, move", "Person"),
-        ("keep::NAME, move", "Zap"),
-        ("\"Library\", icon", "Library"),
-        ("came::IMPORTANT, icon", "Flag"),
-        ("this one is important\"", "Flag"),
-        ("All from {who} is important\"", "Flag"),
-        ("\"Messages on this Mac\", adds", "Message"),
-        ("Kind::Message => Icon", "Message"),
-        ("{if settled {", "Undo"),
-    ] {
-        let found: Vec<_> = all.iter().flat_map(|(_, source)| signs_with(source, says)).collect();
-        if found.is_empty() || found.iter().any(|it| *it != icon) {
-            wrong.push(format!("{says}: {found:?}, not {icon}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
-    // Both say when.
-    let drawn = |name: &str| std::fs::read_to_string(format!("{}/svg/{name}.svg", env!("OUT_DIR"))).unwrap();
-    assert_eq!(drawn("clock"), drawn("time"));
 }
 
 #[test]
@@ -4174,4 +4115,38 @@ fn the_head_of_the_front_script_names_only_what_is_here() {
     for word in words.filter(|it| it.contains('/') || it.ends_with(".py")) {
         assert!(top.join(word).exists(), "{word}");
     }
+}
+
+/// The note comes while one holds something.
+#[test]
+fn what_is_in_the_hand_lies_over_a_note() {
+    use stencil_ui::{InputEvent, Pointer};
+    let mut s = Screen::new();
+    s.say("say Here");
+    s.until("one is in a talk", |s| s.says(".answer").contains("Here"));
+    s.run(100.0);
+    let from = s.middle(s.one(".tab.on"));
+    let mut words_at = |s: &mut Screen, to: (f32, f32)| {
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerMove { x: to.0, y: to.1, pointer, mods });
+        s.run(100.0);
+        let node = s.one(".carried .grows");
+        let [x, y, w, h] = s.rect(node);
+        let image = s.image();
+        let bright = |x: u32, y: u32| image.pixels[(y * image.width + x) as usize].0[0] > 170;
+        let (x, y) = (x.round() as u32, y.round() as u32);
+        (0..h as u32)
+            .flat_map(|b| (0..w as u32).map(move |a| (a, b)))
+            .map(|(a, b)| bright(x + a, y + b))
+            .collect::<Vec<_>>()
+    };
+    s.carries(from, (600.0, 500.0));
+    let page = words_at(&mut s, (601.0, 500.0));
+    s.window.nova.tell("Something that is good to know while one holds a tab");
+    s.run(700.0);
+    let [x, y, w, h] = s.rect(s.one(".note"));
+    let card = words_at(&mut s, ((x + w / 2.0).round(), (y + h / 2.0).round()));
+    let all = page.iter().filter(|it| **it).count();
+    let seen = page.iter().zip(&card).filter(|(page, card)| **page && **card).count();
+    assert!(all > 30 && seen * 10 >= all * 9, "{seen} of {all} points of its words are seen");
 }

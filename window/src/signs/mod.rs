@@ -6,7 +6,6 @@
 pub mod boxed;
 pub mod cells;
 mod face;
-mod fills;
 mod gleam;
 pub mod lent;
 pub mod letters;
@@ -28,11 +27,10 @@ use crate::start::Icon;
 pub use cells::Cells;
 use cells::Ring;
 pub use face::{Face, Form, Mood};
-pub use fills::fills;
 #[cfg(test)]
 pub use gleam::Gleam;
 use gleam::Goes;
-use nova_desk::{Absent, Far, Machine, RanAt, Shape, Sign, words};
+use nova_desk::{Absent, Far, RanAt, Shape, Sign, words};
 use small::Dots;
 
 /// While something moves. No screen is so slow that it would show fewer.
@@ -246,19 +244,6 @@ pub fn face(doc: &mut Document, at: NodeId, mood: Mood, (colour, form): (&str, F
     node
 }
 
-/// A computer, the same wherever one stands: its own sign, and beside it a name only where two look the same. One that is away
-/// is `gone`. Its whole name is under the pointer, and that is what one hears. `tells`: not where the line around it does.
-pub fn computer(doc: &mut Document, at: NodeId, it: &Machine, tells: bool) -> NodeId {
-    if let Some(gone) = it.absent.as_ref().filter(|it| !it.engine) {
-        return self::gone(doc, at, gone, tells);
-    }
-    ui!(retain doc, at =>
-        <span class="machine" role={tells.then_some("img")} title={tells.then_some(&*it.name)} aria-label={tells.then_some(&*it.name)}>
-            <i:{marks::computer(it.made)}/>if !it.beside.is_empty() { <span class="fades">{&it.beside}</span> }
-        </span>
-    )
-}
-
 /// What a computer is, dimmed, and the mark that it is away.
 pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind) -> NodeId {
     ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/><i:{Icon::Away} class="gone-mark"/></span>)
@@ -281,17 +266,16 @@ pub fn place(doc: &mut Document, at: NodeId, is: &RanAt, gone: bool) -> NodeId {
     )
 }
 
-/// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and beside it its name
-/// only where two look the same. Under the pointer stands who it is, since when and what it means, and that is what one hears.
-/// `tells`: not where the line around it says so already. The engine of the computer that one sits at has no sign, as that one
-/// is not away.
+/// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and its short name.
+/// Under the pointer stands since when and what it means, and that is what one hears. `tells`: not where the line around it
+/// says so already. The engine of the computer that one sits at has no sign, as that one is not away.
 pub fn gone(doc: &mut Document, at: NodeId, it: &Absent, tells: bool) -> NodeId {
     if it.engine {
         return ui!(retain doc, at => <span class="fades">{it.says()}</span>);
     }
     let mut heard = NodeId::default();
     let node = ui!(retain doc, at =>
-        <span class="gone"><span ref={&mut heard} class="gone-in" role={tells.then_some("img")}>{|doc: &mut Document, at| asleep(doc, at, it.made)}if !it.beside.is_empty() { <span class="fades">{&it.beside}</span> }</span></span>
+        <span class="gone"><span ref={&mut heard} class="gone-in" role={tells.then_some("img")}>{|doc: &mut Document, at| asleep(doc, at, it.made)}<span class="fades">{&it.nick}</span></span></span>
     );
     if tells {
         for (node, attribute) in [(node, "title"), (heard, "aria-label")] {

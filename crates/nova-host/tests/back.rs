@@ -376,6 +376,81 @@ async fn what_waits_at_a_limit_waits_on_after_a_start_and_goes_once() {
     assert!(w.decisions.is_empty() && programs.none() && no_message(&mut p));
 }
 
+/// It can wait for days, and none of that is work: neither while it waits nor when it goes on.
+#[tokio::test]
+async fn what_waits_at_a_limit_is_at_rest_until_it_goes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 50 * HOUR;
+    refused(&mut w, &mut p, thing, "I am back", until).await;
+    let times = w.thing(thing).times.clone();
+    assert!(times.last.iter().all(|it| it.until.is_some()) && times.heard == 0, "{times:?}");
+    nova_store::AHEAD.fetch_add(50 * HOUR, Relaxed);
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    w.until("it works", |w| !w.thing(thing).waits).await;
+    let times = w.thing(thing).times.clone();
+    let works = times.last.last().filter(|it| it.until.is_none() && !it.waits);
+    assert!(works.is_some_and(|it| nova_store::now() - it.from < MINUTE), "since it went: {times:?}");
+    p.words(&key, "Here.").await;
+    p.end(key, Why::Done).await;
+    w.until("it is through", |w| !w.busy(thing)).await;
+    let worked: Ms = w.thing(thing).times.hours.iter().map(|it| it.1).sum();
+    assert!(worked < MINUTE, "{worked} ms");
+}
+
+/// After a start it is known how often the message that goes next was refused, and not that of the oldest one.
+#[tokio::test]
+async fn after_a_start_the_pause_is_that_of_the_message_that_goes_next() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + HOUR;
+    let one = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let two = w.say(thing, "and this").await;
+    w.ok(Act::Waiting { thing, does: DoWaiting::Order { items: vec![two, one] } }).await;
+    // Its maker opens late: it is tried again after a minute, and after three more.
+    for minutes in [60, 1] {
+        drop(refused_again(&mut w, &mut programs, thing, minutes, Some(until)).await);
+        w.until("it waits on", |w| stands_soon(w, thing, until)).await;
+    }
+    let starts = w.starts.len();
+    drop(host);
+    let _host = Here::start(folder.path(), &[&a]);
+    w.until("the host again", |w| w.starts.len() > starts).await;
+    w.wait(1_000).await;
+    assert!(programs.none(), "it is not time yet");
+    nova_store::AHEAD.fetch_add(3 * MINUTE + 1_500, Relaxed);
+    assert!(answers(&mut programs.next().await).await.ends_with("and this"));
+}
+
+/// Its maker says so while something else works with that plan. Nobody waits for the time that was said before.
+#[tokio::test]
+async fn when_its_maker_says_that_there_is_room_again_it_goes_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (other, q) = talked(&mut w, &mut programs, "a").await;
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 3 * HOUR;
+    let span = |percent| health::Span { minutes: Some(300), model: String::new(), percent, until: Some(until) };
+    q.tell(Event::Used(vec![span(100)], String::new())).await;
+    refused(&mut w, &mut p, thing, "I am back", until).await;
+    // The loop has looked, and rests.
+    w.wait(300).await;
+    assert!(!w.busy(other));
+    let since = Instant::now();
+    q.tell(Event::Used(vec![span(4)], String::new())).await;
+    assert!(answers(&mut p).await.ends_with("I am back"));
+    assert!(since.elapsed() < ms(1_500), "{:?}", since.elapsed());
+}
+
 /// Another model has a plan of its own, and the person can say that it goes all the same.
 #[tokio::test]
 async fn what_waits_at_a_limit_goes_at_once_with_another_model_or_by_hand() {

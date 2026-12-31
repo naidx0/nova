@@ -17,7 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::thread;
 
-use nova_desk::{Absent, Command, Fact, Number, Over, Reach, Show, View, load_words, percent, size, speed, words};
+use nova_desk::{Command, Fact, Number, Over, Reach, Show, View, load_words, percent, size, speed, words};
 use nova_host::load::Clock;
 use nova_model::{ThingId, Up, changes::AskChanges, health::Load};
 use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
@@ -31,7 +31,7 @@ use crate::nova::{HERE, Nova};
 use crate::press::{choice, hand, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::projects;
-use crate::{changes, marks, setup, signs};
+use crate::{changes, marks, setup};
 
 pub const SHEET: Sheet = sheet!("foot.css");
 
@@ -324,15 +324,14 @@ pub fn heard(nova: &mut Nova, road: &str, load: Load) {
     }
 }
 
-/// One that cannot be reached is always said: with its sign, or in words when there is something to do about it. Only on this
-/// computer there is an engine to speak of.
-fn away(nova: &Nova) -> Vec<(String, Result<Absent, String>)> {
+/// One that cannot be reached is always said.
+fn away(nova: &Nova) -> Vec<String> {
     let all = nova.desk.computers().into_iter().filter(|c| c.reach == Reach::Away && !c.words.is_empty());
-    all.map(|c| {
-        let silent = [nova_model::AWAY, words::AWAY].contains(&&*c.words) && c.road != Some(HERE);
-        let sign = c.road.filter(|_| silent).and_then(|road| nova.desk.absent_at(road));
-        let says = if c.road == Some(HERE) { c.words } else { format!("{}: {}", c.name, c.words) };
-        (c.road.unwrap_or(c.name).to_owned(), sign.ok_or(says))
+    all.map(|c| match c.road {
+        Some(HERE) => c.words,
+        // Only on this computer there is an engine to speak of.
+        _ if c.words == nova_model::AWAY => format!("{} is away. Your words wait here", c.name),
+        _ => format!("{}: {}", c.name, c.words),
     })
     .collect()
 }
@@ -385,12 +384,7 @@ impl Area for Foot {
                 if setup::says(nova) { {|doc: &mut Document, at| setup::lines(doc, at, nova)} }
                 </div>
                 <span class="foot-space"></span>
-                for (road, it) in away(nova), key = road {
-                    <span class="foot-away" class:fades={it.is_err()}>{|doc: &mut Document, at| match &it {
-                        Ok(it) => signs::gone(doc, at, it, true),
-                        Err(words) => ui!(retain doc, at => <span>{words}</span>),
-                    }}</span>
-                }
+                for words in away(nova), key = words.clone() { <span class="foot-away fades">{words}</span> }
                 <div id="foot-says" class="foot-numbers" retain="fragment" role="group" aria-label="Your plans, and how busy it is">
                     for it in numbers.iter(), key = it.key.clone() {
                         <div>{|doc: &mut Document, at| number(doc, at, nova, it, None)}</div>
@@ -561,17 +555,20 @@ fn elsewhere(nova: &Nova, thing: ThingId) -> Option<String> {
 /// `of`: the session under whose box it stands.
 fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<ThingId>) -> NodeId {
     let fact = it.fact;
-    let machine = of.filter(|_| fact == Fact::Computers).and_then(|it| nova.desk.machine_of(it));
+    let road = of.and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE);
     let sign = match fact {
         Fact::Processor => Some(Icon::Processor),
         Fact::Memory => Some(Icon::Memory),
         Fact::Disk => Some(Icon::Disk),
         Fact::Network => Some(Icon::Network),
-        // It has more to it than a sign: `signs::computer`.
-        Fact::Computers => None,
+        Fact::Computers => {
+            let far = of.filter(|it| elsewhere(nova, *it).is_some()).and_then(|it| nova.desk.computer_for(it));
+            let at = far.or_else(|| nova.desk.computer_at(road));
+            Some(marks::computer(at.map(|it| it.made).unwrap_or_default()))
+        }
         Fact::Folder => Some(Icon::Folder),
         Fact::Branch => Some(Icon::GitBranch),
-        Fact::Talk => Some(Icon::MessageSquare),
+        Fact::Talk => None,
         Fact::Plans => Some(marks::agent(&it.agent)),
     };
     // The card says more than a name beside it would, and says it to whoever hears it, too.
@@ -581,16 +578,8 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
     let left = gone.clone();
     let by_key = on.clone();
     let key = it.key.clone();
-    let far = machine.as_ref().and_then(|it| it.absent.as_ref()).filter(|it| !it.engine);
-    // Under the box no card comes with the keys. What a sign means then stands beside it.
-    let keys = match (far, fact) {
-        (Some(it), _) => Some(it.says()),
-        (None, Fact::Computers) => Some(it.heard.clone()),
-        (None, Fact::Talk) => it.part.map(|part| format!("Context {part}%")),
-        _ => None,
-    };
-    let node = ui!(retain doc, at =>
-        <button id={of.map_or(format!("says-{}", it.key), |of| format!("says-{}-{of}", it.key))} class={format!("foot-number says-{}", it.key)} class:nearly={it.nearly} aria-haspopup="dialog" title={of.map(|_| &*it.heard)} data-keys={keys.filter(|_| of.is_some())} aria-describedby={foot.then_some("foot-card")}
+    ui!(retain doc, at =>
+        <button id={of.map_or(format!("says-{}", it.key), |of| format!("says-{}-{of}", it.key))} class={format!("foot-number says-{}", it.key)} class:nearly={it.nearly} aria-haspopup="dialog" title={of.map(|_| &*it.heard)} aria-describedby={foot.then_some("foot-card")}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| if foot {
                 // One typed until now, and what goes by key does not move. This is a hand.
                 doc.toggle_class(doc.root(), "by-key", false);
@@ -600,16 +589,13 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
             on:pointerleave={move |doc: &mut Document, _: &mut Event| if foot { let key = gone.clone(); soon(doc, move |n| card::out(n, &key)) }}
             on:focus={move |doc: &mut Document, ev: &mut Event| if foot && doc.matches(ev.current, ":focus-visible") { let on = by_key.clone(); soon(doc, move |n| card::over(n, on)) }}
             on:blur={move |doc: &mut Document, _: &mut Event| if foot { let key = left.clone(); soon(doc, move |n| card::out(n, &key)) }}
-            aria-expanded={if foot { sheet::selected(nova, fact, &agent) } else { more::is(nova, fact, of) }.to_string()} on:click={press(move |n| pressed(n, fact, of, &agent, &key))}>
-            if let Some(it) = &machine { {|doc: &mut Document, at| signs::computer(doc, at, it, far.is_some())} } else if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
-            if let Some(part) = it.part { {|doc: &mut Document, at| signs::fills(doc, at, part)} }
+            aria-expanded={if foot { sheet::selected(nova, fact, &agent) } else { more::is(nova, fact, of) }.to_string()} aria-label={&it.heard} on:click={press(move |n| pressed(n, fact, of, &agent, &key))}>
+            if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
             // Those two are names, and a number in a name does not change.
-            if machine.is_some() {} else if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
+            if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
                 <span class="fades">{|doc: &mut Document, at| crate::count::awake(doc, at, &it.words)}</span>
             } else if !it.words.is_empty() { <span class="fades">{&it.words}</span> }
             for (n, (name, says)) in it.parts.iter().enumerate(), key = (n, name.clone()) { <span class="foot-part">{name}<em>{|doc: &mut Document, at| crate::count::awake(doc, at, says)}</em></span> }
         </button>
-    );
-    signs::hears_gone(doc, node, it.heard.clone(), far);
-    node
+    )
 }

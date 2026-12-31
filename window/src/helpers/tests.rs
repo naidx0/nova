@@ -167,9 +167,7 @@ fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
     s.window.nova.act(|d| d.go(View::Thing(who[1])));
     s.run(400.0);
     let button = format!("[id=\"says-computers-{}\"]", who[1]);
-    // It is a sign, and its name is what one hears.
-    let heard = s.window.ui.attr(s.one(&button), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert_eq!((heard.as_deref(), s.says(&button).trim()), (Some("Runs on Mac mini"), ""));
+    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
     s.press(&button);
     s.run(200.0);
     assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");

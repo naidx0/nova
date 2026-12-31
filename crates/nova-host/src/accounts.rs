@@ -479,6 +479,8 @@ impl Host {
                 core.not_soon(window);
             }
         }
+        // What waits for the plan of one may be for another one now.
+        self.swarm.moves.notify_one();
         // A look that has begun is about the one before.
         core.programs += 1;
         self.forgets();

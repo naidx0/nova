@@ -109,7 +109,8 @@ def scrolls(programs, rounds, room, out):
                 # By the clock, or each wait would add its own lateness.
                 while (left := begins + n * every - time.perf_counter()) > 0: time.sleep(left if left > 0.002 else 0)
                 if not by:
-                    if n == 0: win.post(0x201, 1, *thumb(0))
+                    # The pointer of the system lies elsewhere, and so the window heard by now that it is gone.
+                    if n == 0: win.post(0x200, 0, *thumb(0)); win.post(0x201, 1, *thumb(0))
                     win.post(0x200, 1, *thumb(n)); continue
                 user.PostMessageW(win.hwnd, 0x20A, (by & 0xFFFF) << 16, (place.y << 16) | (place.x & 0xFFFF))
             if not by: win.post(0x202, 0, *thumb(many))
@@ -132,7 +133,8 @@ def scrolls(programs, rounds, room, out):
                 for it in lines:
                     if not (said := line(it)).get("ok"): raise SystemExit(f"{it}: {said}")
                     time.sleep(0.6)
-            for n in range(works): does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "stream 120"', "key Enter")
+            # One line alone would be looked for in the web.
+            for n in range(works): does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Begun.\\nstream 120"', "key Enter")
             if (busy := len(line("tree .session.busy").get("nodes") or [])) < works: raise SystemExit(f"{busy} of {works} at work")
             does('click "#new-tab"', 'click "#new-page"', f'type "{at}/?{kind}&run={Site.run}"', "key Enter")
             time.sleep(4)
@@ -145,7 +147,7 @@ def scrolls(programs, rounds, room, out):
 
     def edge(kind):
         folder = pathlib.Path(tempfile.mkdtemp(dir=room))
-        win = Window([EDGE, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--password-store=basic",
+        win = Window([EDGE, f"--user-data-dir={folder}", "--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain",
                       "--disable-features=CalculateNativeWinOcclusion", f"--app={at}/?{kind}&run={Site.run}"], folder / "log.txt").find()
         try:
             user.SetWindowPos(win.hwnd, None, 0, 0, 1440, 900, 0x14)

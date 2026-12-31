@@ -9,7 +9,6 @@ use nova_model::{
     AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
     files, first_line, plain_line, plugs,
     routines::{Came, Run},
-    sources::Read,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -1639,11 +1638,6 @@ pub fn context(it: &nova_model::Fill) -> String {
     format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
 }
 
-/// The same as a sentence of its own.
-pub fn context_is(it: &nova_model::Fill) -> String {
-    format!("Context {:.0}%, {}", it.part() * 100.0, context(it))
-}
-
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
     let all = it.parts.map(|it| [("Talk", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);
@@ -1791,7 +1785,7 @@ const SIGN: usize = 3;
 /// gives its column some to spare, so that this is seldom, and none gets narrower again.
 pub fn columns(text: &str) -> Vec<Vec<[usize; 2]>> {
     let (mut all, mut inside, mut code) = (Vec::<Vec<[usize; 2]>>::new(), false, false);
-    for line in crate::sources::without_numbers(text).replace("\\|", "/").lines().map(str::trim) {
+    for line in text.replace("\\|", "/").lines().map(str::trim) {
         code ^= line.starts_with("```");
         let row = line.strip_prefix('|').filter(|_| !code);
         if row.is_some() && !inside {
@@ -2229,7 +2223,7 @@ fn link_name(name: &str) -> String {
     name.chars().map(|c| if "\\[]*_`<&$|~".contains(c) { format!("&#{};", c as u32) } else { c.into() }).collect()
 }
 
-pub(crate) fn encode(text: &str, reserved: &str) -> String {
+fn encode(text: &str, reserved: &str) -> String {
     text.chars().map(|c| if reserved.contains(c) { format!("%{:02X}", c as u32) } else { c.into() }).collect()
 }
 
@@ -2298,14 +2292,8 @@ pub fn helpers_by_name(text: &str, who: impl Fn(&str) -> Option<(String, usize)>
     helpers(text, who, false)
 }
 
-pub(crate) fn answer_copy(
-    text: &str,
-    live: bool,
-    read: Option<&Read>,
-    who: impl Fn(&str) -> Option<(String, usize)>,
-) -> String {
+pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, usize)>) -> String {
     let text = nova_model::marks::out(text).0;
-    let text = crate::sources::copied(&text, read);
     let text = file_citations(&text, live, true);
     let mut out = helpers(&text, who, true).into_owned();
     out.retain(|c| !matches!(c, '\u{e200}'..='\u{e202}'));
