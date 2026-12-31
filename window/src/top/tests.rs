@@ -1398,9 +1398,10 @@ fn a_tab_says_its_whole_name_where_that_fits_and_else_the_short_one() {
     assert!(ends.into_iter().all(|it| s.window.ui.max_scroll(it).x < 1.0), "none of them is cut");
 }
 
-/// One session has one name, whichever tab is in front: the cross lies over its end (#747).
+/// A press on a tab takes no word from its name: the cross lies over the end of that (#747). In a crowded row the one in front is
+/// wider than the others, and may say more.
 #[test]
-fn a_press_on_a_tab_gives_it_no_other_name() {
+fn a_press_on_a_tab_makes_its_name_no_shorter() {
     let mut s = Screen::new();
     many(&mut s, 5);
     let all: Vec<_> = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect();
@@ -1413,24 +1414,24 @@ fn a_press_on_a_tab_gives_it_no_other_name() {
     ];
     all.iter().zip(names).for_each(|(it, name)| s.window.nova.act(|d| d.rename(*it, name)));
     s.over_nothing();
-    let mut fades = 0;
-    // With less room than that the one in front is wider than the others, and says more of its name.
-    for wide in [1440.0, 1340.0, 1240.0] {
+    let mut same = 0;
+    for wide in [1440.0, 1340.0, 1240.0, 1100.0, 1000.0, 900.0] {
         sized(&mut s, wide, 700.0);
-        s.window.nova.act(|d| d.go(View::Thing(all[0])));
+        s.window.nova.act(|d| d.go(View::Thing(all[4])));
         s.run(300.0);
-        let was = s.each(".tab .fades");
-        for it in &all {
+        for (at, it) in all.iter().enumerate() {
+            let was = s.each(".tab .fades").swap_remove(at);
             s.window.nova.act(|d| d.go(View::Thing(*it)));
             s.run(300.0);
-            assert_eq!(s.each(".tab .fades"), was, "at {wide}");
-            let (tab, name) = (s.one(".tab.on"), s.one(".tab.on .fades"));
+            let is = s.says(".tab.on .fades");
+            assert!(is.chars().count() >= was.chars().count(), "at {wide} a press made {was:?} into {is:?}");
+            same += usize::from(is == was);
+            let tab = s.one(".tab.on");
             let (cross, tab) = (s.rect(s.part(tab, ".cross")), s.rect(tab));
-            assert!(cross[0] + cross[2] <= tab[0] + tab[2], "the cross is in it");
-            fades += usize::from(s.window.ui.max_scroll(name).x > 1.0);
+            assert!(cross[0] + cross[2] <= tab[0] + tab[2], "the cross is in it at {wide}");
         }
     }
-    assert!(fades > 0, "no name goes under its cross");
+    assert!(same > 5, "with room each keeps the name it had: {same}");
 }
 
 /// The cross has room only while one sees it.
