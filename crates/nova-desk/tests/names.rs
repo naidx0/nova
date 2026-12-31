@@ -160,8 +160,7 @@ fn slash_offers_skills_what_the_program_knows_and_what_nova_does_each_name_once(
     assert_eq!(w.rows("/comp"), ["Nova: compact"]);
     assert_eq!(w.rows("please /re"), ["Skill: release"], "in the middle only what is read there");
     let all = w.rows("/");
-    // #731: "No line in a menu for somebody who has none", so of the acts of Nova the two for routines are not there.
-    assert_eq!(all.len(), 2 + 1 + 16, "all there is, and one goes through it: {all:?}");
+    assert_eq!(all.len(), 2 + 1 + 17, "all there is, and one goes through it: {all:?}");
     for group in ["Skill", "Claude Code", "Nova"] {
         assert!(all.iter().any(|it| it.starts_with(group)), "{group} in {all:?}");
     }

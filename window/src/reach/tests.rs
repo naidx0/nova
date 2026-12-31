@@ -42,16 +42,7 @@ fn screen() -> Screen {
     s.say("say The shop is mended.");
     s.until("an answer", |s| s.says(".answer").contains("mended"));
     s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
-    // The tests of the one line before the routines are in `control::tests::routines`.
-    crate::control::itself::looks(&mut s.window.nova);
     s
-}
-
-/// What stood behind "New" until #731, "Routines out of sight". A box that was left with the plate still has it.
-fn plate_is_there(s: &mut Screen) {
-    s.window.nova.act(|d| d.plate(true));
-    s.window.nova.focus_box();
-    s.run(200.0);
 }
 
 /// Its talk over what is in front.
@@ -670,11 +661,7 @@ fn activity_and_library_are_two_tabs_and_the_last_one_comes_back() {
     let all = [".nova-who .glyph", ".nova-who h2", "#nova-role", ".side-tabs .several"].map(|it| middle(&mut s, it));
     assert!(all.iter().all(|it| (it - all[0]).abs() < 1.0), "{all:?}");
     assert_eq!(s.rect(s.one(".nova-who .glyph"))[2], 64.0);
-    assert_eq!(
-        s.each(".nova-does h3 .grows, .nova-does h3:not(:has(.grows))"),
-        ["Now", "Instructions"],
-        "of routines nothing, for there are none"
-    );
+    assert_eq!(s.each(".nova-does h3 .grows, .nova-does h3:not(:has(.grows))"), ["Now", "Instructions", "Routines"]);
     s.press("#nova-library");
     s.run(300.0);
     assert!(s.all("#nova-wants, #routines, .now-rests").is_empty());
@@ -682,7 +669,6 @@ fn activity_and_library_are_two_tabs_and_the_last_one_comes_back() {
     place(&mut s);
     assert_eq!(s.says(".side-tabs [aria-checked=true]"), "Library");
     // Whoever is led to a routine sees the routines.
-    makes(&mut s, "Every day at 9 say Two orders came");
     crate::control::itself::show(&mut s.window.nova, None);
     s.run(300.0);
     assert_eq!((s.says(".side-tabs [aria-checked=true]"), s.all("#routines").len()), ("Activity".into(), 1));
@@ -834,17 +820,13 @@ fn what_nova_made_stands_beside_its_talk() {
     s.say(&format!("tool start {{\"words\": \"{}\", \"name\": \"Taxes\"}}\nsay On it.", does));
     s.until("both", |s| s.all(".piece").len() == 2);
     let row = s.says(".library");
-    // Its card says from whom it is and when, each in a place of its own.
-    assert!(row.contains("report.md") && s.each(".library .piece-from") == ["Taxes", "Taxes"], "{row}");
+    assert!(row.contains("report.md") && row.contains("Taxes, "), "{row}");
     s.say(r#"tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}"#);
     s.until("the table, too", |s| s.says(".library").contains("Hotels in Oslo"));
     assert!(s.window.ui.text_content(s.all(".piece")[0]).starts_with("Hotels in Oslo"), "the newest first");
     assert!(s.all("#find-made").is_empty(), "three need no search");
     let at = s.all(".piece").into_iter().position(|it| s.window.ui.text_content(it).contains("report.md")).unwrap();
-    // What one seldom does with it stands behind one button of its card.
-    s.press_with(s.all(".piece-more")[at], PointerButton::Primary);
-    s.run(100.0);
-    s.choose("Show in its folder");
+    s.press_with(s.all(".piece-folder")[at - 1], PointerButton::Primary);
     s.run(100.0);
     assert!(
         s.window.nova.went.last().is_some_and(|it| it.starts_with("show ") && it.ends_with("report.md")),
@@ -870,32 +852,30 @@ fn what_it_knows_and_may_do_stands_in_the_inbox_and_is_changed_where_it_stands()
     );
     s.press("#nova-knows");
     s.until("all three parts", |s| {
-        ["New this week", "What Nova decides by itself", "What agents may do"]
+        ["What is known", "What Nova decides by itself", "What agents may do"]
             .iter()
             .all(|it| s.says(".nova-about").contains(it))
+            && s.all("[id^=\"knows-\"]").len() == 2
     });
-    // The owner since: "one press opens a panel over the page with my sentences".
-    s.press(".of-you .panel-opens");
-    s.until("both sentences", |s| s.all("[id^=\"knows-\"]").len() == 2);
     s.press("#may-0");
     s.run(200.0);
     s.choose("Ask before commands");
     s.until("it is changed where it stands", |s| s.says("#may-0").ends_with("Ask before commands"));
     // A sentence, too: a press, other words, Enter.
     let id = s.window.nova.desk.memories().iter().find(|it| it.text == "Short answers").unwrap().id;
-    s.press(&format!("#knows-{id} .knows-says"));
+    s.press(&format!("#knows-{id} .entry"));
     s.run(100.0);
     s.instead("Long answers");
     s.key(Key::Enter, Modifiers::default());
     s.until("other words", |s| s.window.nova.desk.memories().iter().any(|it| it.text == "Long answers"));
 }
 
-/// What one says to the plate in Nova's own box becomes a routine, which stands in the talk as a piece to use.
+/// "New" puts a plate into Nova's own box. What one says there becomes a routine, which stands in the talk as a piece to use.
 #[test]
 fn a_new_routine_is_said_in_novas_box_and_stands_in_the_talk_to_be_used() {
     let mut s = screen();
     place(&mut s);
-    plate_is_there(&mut s);
+    s.press("#new-routine");
     s.run(200.0);
     assert_eq!(s.says(".box .plate"), "Routine");
     s.key(Key::Enter, Modifiers::default());
@@ -1169,12 +1149,7 @@ fn beside_the_talk_and_in_its_pieces_there_is_one_left_and_one_right_edge() {
                 s.run(600.0);
             }
             let column = s.all(".nova-does")[0];
-            // What a small picture shows has the edges that the file has.
-            s.one_edge(
-                column,
-                ".nova-who, .side-tabs, .centre-new, .made-picture, .piece-more",
-                &format!("{part} at {wide}"),
-            );
+            s.one_edge(column, ".nova-who, .side-tabs, .centre-new", &format!("{part} at {wide}"));
         }
     }
     let mut s = screen();
@@ -1263,36 +1238,36 @@ fn the_name_of_a_routine_is_never_cut_for_its_time() {
 }
 
 #[test]
-fn the_plate_goes_with_backspace_or_its_cross_and_comes_by_no_word() {
+fn the_plate_goes_with_backspace_its_cross_or_comes_by_its_word() {
     let mut s = screen();
     place(&mut s);
     let plate = |s: &Screen| s.all(".box .plate").len();
-    plate_is_there(&mut s);
+    s.press("#new-routine");
     s.run(100.0);
     s.backspace();
     s.run(100.0);
     assert_eq!(plate(&s), 0);
-    plate_is_there(&mut s);
+    s.press("#new-routine");
     s.run(100.0);
     s.press(".box .plate");
     s.run(100.0);
     assert_eq!(plate(&s), 0);
-    // "No line in a menu" (#731), and none that one has to know either.
-    s.types("/rout");
+    s.types("/routine");
+    s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    assert_eq!(plate(&s), 0);
-    assert!(!s.text().contains("outine"), "{}", s.text());
+    assert_eq!((plate(&s), s.window.nova.desk.paper(nova(&s)).text), (1, ""));
 }
 
-/// It stands there with what, when, a switch, and after a run what came of it, which leads there. The three ready ones that
-/// this began with went with #731, "Routines out of sight".
+/// Whoever has no routine sees three ready ones. One press, and it stands there with what, when, a switch, and after a run
+/// what came of it, which leads there.
 #[test]
-fn a_routine_stands_there_and_says_what_came_of_it() {
+fn a_ready_routine_is_there_with_one_press_and_says_what_came_of_it() {
     let mut s = screen();
     place(&mut s);
-    assert!(s.all(".to-start").is_empty());
-    s.window.nova.act(|d| d.add_routine("Every day at 8:00: What came in overnight"));
+    assert_eq!(s.all(".to-start").len(), 3);
+    s.press_with(s.all(".to-start .pill")[0], PointerButton::Primary);
     s.until("it stands there", |s| s.window.nova.desk.routines().iter().any(|it| it.rev > 0));
+    assert!(s.all(".to-start").is_empty());
     let id = s.window.nova.desk.routines()[0].id;
     let row = format!("#itself-{id}");
     let says = s.says(&row);
@@ -1321,7 +1296,7 @@ fn a_routine_stands_there_and_says_what_came_of_it() {
 fn an_opened_routine_says_who_does_it_and_one_can_choose() {
     let mut s = screen();
     place(&mut s);
-    s.window.nova.act(|d| d.add_routine("Every day at 8:00: What came in overnight"));
+    s.press_with(s.all(".to-start .pill")[0], PointerButton::Primary);
     s.until("it stands there", |s| s.window.nova.desk.routines().iter().any(|it| it.rev > 0));
     let id = s.window.nova.desk.routines()[0].id;
     let row = format!("#itself-{id}");
@@ -1407,7 +1382,7 @@ fn pictures_of_nova_at_work() {
     s.until("one is done", |s| s.says(".talk").contains("due on 15 April"));
     s.run(600.0);
     both(&mut s, "novas-hands");
-    s.window.nova.act(|d| d.add_routine("Every day at 8:00: What came in overnight"));
+    s.press_with(s.all(".to-start .pill")[0], PointerButton::Primary);
     s.until("it stands there", |s| s.window.nova.desk.routines().iter().any(|it| it.rev > 0));
     let id = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{id} .entry"));
@@ -1419,7 +1394,7 @@ fn pictures_of_nova_at_work() {
     both(&mut s, "novas-routine");
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    plate_is_there(&mut s);
+    s.press("#new-routine");
     s.types("fridays at 16 sum up what was done this week");
     both(&mut s, "novas-plate");
     s.key(Key::Enter, Modifiers::default());
