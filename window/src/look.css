@@ -106,11 +106,13 @@ button.head:hover, button.head.here { background: var(--raised); }
 .glass .row:hover { background: var(--row-over); }
 .glass .row.on { background: var(--row-held); }
 /* On the clear kind over white a lit row leaves room for white words only. */
-.glass:not(.deep) .row:hover, .glass:not(.deep) .row.on { color: var(--row-light); --words: var(--row-light); --on-glass: var(--row-light); --idle: var(--row-light); --words3: var(--row-light); }
+.glass:not(.deep) .row:hover, .glass:not(.deep) .row.on { color: var(--row-light); --words: var(--row-light); --words2: var(--row-light); --words3: var(--row-light); --on-glass: var(--row-light); --idle: var(--row-light); --step: var(--row-light); --helps: var(--row-light); --row-rests: var(--row-light); }
 /* Dusk is the lightest look: with more colour behind them they had too little on the chosen row of the other kinds. */
 :root.dusk .glass .row.on, :root.dusk .pop .mi.sel:not(:hover) { --idle: var(--row-light); --words3: var(--row-light); --row-rests: var(--row-light); --glass-t3: var(--row-light); --glass-t4: var(--row-light); }
 /* Grey words are read over a white picture too. */
 :is(.glass, .tooltip) { --on-glass: #e4e4e4; --idle-on-glass: var(--on-glass); --row-read: var(--on-glass); }
+/* So is every other grey that something on the clear kind takes. The box has its own. */
+.glass:not(.deep, .box) { --words2: var(--on-glass); --step: var(--on-glass); --helps: var(--on-glass); }
 .row > .fades { flex: 1; }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }

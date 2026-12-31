@@ -839,6 +839,31 @@ pub fn fill(all: &mut Options, quick: bool) {
     wind(folder.join("clock"), rests);
 }
 
+/// The program that brings a new version, see `newest.rs`: it says what stands in `<folder>/newest`, a line each, as they come,
+/// until one says `end`. `<folder>/newest-asked` has a line for each start.
+pub const NEWEST: &str = "pretend-newest";
+
+pub fn newest(folder: &std::path::Path, begins: bool) {
+    use std::io::Write;
+    let asked = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("newest-asked"));
+    _ = asked.and_then(|mut to| writeln!(to, "{begins}"));
+    let mut said = 0;
+    for _ in 0..6_000 {
+        let all = std::fs::read_to_string(folder.join("newest")).unwrap_or_default();
+        // Only whole lines.
+        let whole = all.rsplit_once('\n').map_or("", |it| it.0);
+        for line in whole.lines().skip(said) {
+            if line == "end" {
+                return;
+            }
+            // Nobody may read it any more, and that ends nothing.
+            _ = writeln!(std::io::stdout(), "{line}");
+            said += 1;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Its clock goes ahead by as many milliseconds as this file says, from the start on. `once`: nobody writes it later.
 fn wind(file: PathBuf, once: bool) {
     let look = move || {

@@ -367,6 +367,8 @@ impl Guest {
                     it.agent = nova_model::of_account(&it.agent).0.into();
                     // Where an agent read can be a place of the owner alone.
                     it.read = None;
+                    // They come from what a command printed, with the command.
+                    it.numbers.clear();
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
@@ -585,6 +587,8 @@ mod tests {
             model: Some("opus".into()),
             agent: "claude@2".into(),
             wrote: vec![],
+            changed_at: None,
+            numbers: vec![],
             made: vec![],
             sites: vec![],
             goes_on: None,
@@ -616,6 +620,27 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended)), item(words)]);
         assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
         assert!(matches!(&items[1].body, Body::Words { text, .. } if text == "It costs 4 euros."), "{items:?}");
+    }
+
+    /// A guest sees no command, so they see none of its numbers either.
+    #[test]
+    fn no_item_tells_a_guest_what_a_command_measured() {
+        use nova_model::{Ended, proof::Measured};
+        let thing = ThingId::new();
+        let number = Measured {
+            command: "cargo bench --secret".into(),
+            name: "Private week".into(),
+            before: "40".into(),
+            after: "24".into(),
+            unit: "ms".into(),
+            runs: [1, 3],
+        };
+        let ended = Ended { numbers: vec![number], ..Ended::default() };
+        let item =
+            Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body: Body::Ended(ended) };
+        let (_, items) = guest(thing, 1).items(vec![item]);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
     }
 
     #[test]

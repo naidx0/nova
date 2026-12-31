@@ -24,10 +24,26 @@ pub fn program_with_door(
     args: impl Iterator<Item = String>,
     door: impl FnOnce(&std::path::Path, bool) -> Option<Box<dyn nova_link::Door>>,
 ) -> ExitCode {
+    program_with(args, door, None)
+}
+
+/// The same, and with what brings this computer to the newest Nova.
+pub fn program_with(
+    args: impl Iterator<Item = String>,
+    door: impl FnOnce(&std::path::Path, bool) -> Option<Box<dyn nova_link::Door>>,
+    newest: Option<crate::Brings>,
+) -> ExitCode {
     let args: Vec<String> = args.collect();
     #[cfg(feature = "pretend")]
     if args.first().is_some_and(|word| word == "pretend-server") {
         crate::pretend_server::run(&args[1..]);
+        return ExitCode::SUCCESS;
+    }
+    #[cfg(feature = "pretend")]
+    if let [word, folder, begins] = &args[..]
+        && word == crate::pretend::NEWEST
+    {
+        crate::pretend::newest(folder.as_ref(), begins == "true");
         return ExitCode::SUCCESS;
     }
     let Some(folder) = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from) else {
@@ -61,6 +77,7 @@ pub fn program_with_door(
         outside: vec![],
         keys: None,
     };
+    options.limits.newest = newest;
     if pretend {
         nova_mcp::client::pretends();
     } else {
