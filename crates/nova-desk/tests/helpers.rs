@@ -449,7 +449,9 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);
     assert_eq!(hosts[0].asked_places, 2);
     assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))));
-    assert!(app.desk.helpers_of(boss).iter().all(|it| it.elsewhere.is_some()), "every one of them");
+    let all_have =
+        |all: Vec<nova_desk::Helper>| all.iter().filter(|it| it.starts.is_some() && it.elsewhere.is_some()).count();
+    assert_eq!(all_have(app.desk.helpers_of(boss)), 30, "every one of them");
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", Some("busy too"))]);
     assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))), "there is only one with room");
     later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", None)]);

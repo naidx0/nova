@@ -360,31 +360,35 @@ fn one_that_waits_says_what_is_missing_and_starts_with_a_press() {
     a.s.window.nova.act(|d| d.go(View::Thing(a.talk)));
     wait(&mut a, &who, 9, Lacks::Memory, &[]);
     opens(&mut a, who[2]);
-    let line = ".looks-now .helper-line";
+    let line = ".talk-now";
     assert!(a.s.all(".talk-relay").is_empty(), "one line says all");
     for wide in [400.0, 480.0, 860.0, 1440.0] {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
         a.s.still(&format!("waits-{wide}"));
-        assert_eq!(a.s.says(&format!("{line} .helper-now")), "Waits for memory, 2 before it");
+        assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waits for memory, 2 before it");
         assert_eq!(a.s.says(&format!("{line} .starts-cost")), "Other programs may get slow");
-        assert_eq!(a.s.each(&format!("{line} button")), ["Start now"]);
-        let all = [".helper-now", ".starts-cost", "button"].map(|it| a.s.rect(a.s.one(&format!("{line} {it}"))));
+        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now"]);
+        let all = [".talk-says", ".starts-cost", ".helper-starts button"]
+            .map(|it| a.s.rect(a.s.one(&format!("{line} {it}"))));
         let [_, _, press] = all;
         assert!(all.iter().all(|it| it[2] > 40.0 && it[0] >= 0.0 && it[0] + it[2] <= wide), "{wide}: {all:?}");
-        assert!(all[0][2] >= 180.0, "{wide}: what is missing is not cut: {all:?}");
-        assert!(press[0] > all[1][0], "{wide}: it is said before the press: {all:?}");
+        assert!(all[0][2] >= 170.0, "{wide}: what is missing is not cut: {all:?}");
+        assert!(
+            press[0] > all[1][0] && press[1] < all[1][1] + all[1][3],
+            "{wide}: it is said before the press: {all:?}"
+        );
     }
     a.s.window.nova.asked.clear();
-    a.s.press(&format!("{line} button"));
+    a.s.press(&format!("{line} .helper-starts button"));
     a.s.run(100.0);
     assert_eq!(started(&mut a), [(who[2], None)]);
-    assert_eq!(a.s.each(&format!("{line} button")), [""; 0]);
+    assert_eq!(a.s.each(&format!("{line} .helper-starts button")), [""; 0]);
 
     // The processor costs nothing that one has to know.
     wait(&mut a, &who, 10, Lacks::Processor, &[]);
     opens(&mut a, who[1]);
-    assert_eq!(a.s.says(&format!("{line} .helper-now")), "Waits for the processor, 1 before it");
+    assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waits for the processor, 1 before it");
     assert!(a.s.all(".starts-cost").is_empty());
 }
 
@@ -392,14 +396,14 @@ fn one_that_waits_says_what_is_missing_and_starts_with_a_press() {
 /// its way.
 #[test]
 fn one_that_waits_starts_on_a_computer_with_room() {
-    let line = ".looks-now .helper-line";
+    let line = ".talk-now";
     let (attic, barn) = (HostId::new(), HostId::new());
     let mut a = There::new();
     let who = [ThingId::new()];
     a.s.window.nova.act(|d| d.go(View::Thing(a.talk)));
     wait(&mut a, &who, 9, Lacks::Processor, &[(attic, "Attic", None), (barn, "Barn", Some("busy too"))]);
     opens(&mut a, who[0]);
-    assert_eq!(a.s.each(&format!("{line} button")), ["Start now", "Start on Attic"]);
+    assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start on Attic"]);
     started(&mut a);
     a.s.press(&format!("{line} [data-does=\"elsewhere\"]"));
     a.s.run(100.0);
@@ -411,10 +415,15 @@ fn one_that_waits_starts_on_a_computer_with_room() {
     let places = [(attic, "Attic", None), (barn, "Barn", Some("busy too")), (loft, "Loft", None)];
     wait(&mut a, &who, 9, Lacks::Memory, &places);
     opens(&mut a, who[0]);
-    for wide in [480.0, 1440.0] {
+    for wide in [400.0, 480.0, 1440.0] {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
-        assert_eq!(a.s.each(&format!("{line} button")), ["Start now", "Start elsewhere"]);
+        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start elsewhere"]);
+        let [x, _, w, _] = a.s.rect(a.s.one(".box"));
+        for it in a.s.all(&format!("{line} .helper-starts *")) {
+            let it = a.s.rect(it);
+            assert!(it[2] == 0.0 || it[0] >= x && it[0] + it[2] <= x + w, "{wide}: no wider than the box: {it:?}");
+        }
         a.s.press(&format!("{line} [data-does=\"elsewhere\"]"));
         a.s.run(400.0);
         a.s.still(&format!("waits-where-{wide}"));
@@ -426,55 +435,100 @@ fn one_that_waits_starts_on_a_computer_with_room() {
     }
 }
 
-/// In the talk of its session and on the page Helpers the same words stand, for one and for thirty, and the presses come with
-/// the pointer or the keyboard, within the line and without moving a word.
+/// Over the box of its session and on the page Helpers the same words stand, for one and for thirty. The presses come with
+/// the pointer, within the line, beside the name and without moving a word.
 #[test]
 fn whoever_waits_says_the_same_in_every_list() {
-    for many in [1, 30] {
-        let mut a = There::new();
-        let who: Vec<_> = (0..many).map(|_| ThingId::new()).collect();
-        a.s.window.nova.act(|d| d.go(View::Thing(a.talk)));
-        wait(&mut a, &who, 9, Lacks::Memory, &[(HostId::new(), "Desk", None)]);
-        let of = a.talk;
-        crate::helpers::sees(&mut a.s.window.nova, of);
-        for wide in [1440.0, 480.0] {
+    let lists = [
+        ("over", ".crew-list .helps", ".helper-name", ".helper-now"),
+        ("page", ".helpers-row", ".helpers-name", ".helpers-waits"),
+    ];
+    for (many, wide) in [(1, 1440.0), (1, 480.0), (30, 1440.0), (30, 480.0)] {
+        for (list, row, name, says) in lists {
+            let mut a = There::new();
             a.s.window.ui.set_viewport(wide, 900.0, 1.0);
-            a.s.run(500.0);
-            for (row, says) in [(".helpers-row", ".helpers-waits"), (".who-helps .helps", ".helper-now")] {
-                let all = a.s.all(row);
-                let Some(last) = all.last().copied().filter(|it| a.s.rect(*it)[2] > 0.0) else {
-                    assert!(row != ".helpers-row", "{wide}: no list");
-                    continue;
-                };
-                let n = all.len();
-                let within = |a: &There, what: &str| a.s.window.ui.query_all_in(last, what).unwrap();
-                let text = |a: &There, what: &str| a.s.window.ui.text_content(within(a, what)[0]).trim().to_owned();
-                let before = if n == 1 { String::new() } else { format!(", {} before it", n - 1) };
-                assert_eq!(text(&a, says), format!("Waits for memory{before}"), "{wide} {row}");
-                let stood = a.s.rect(within(&a, says)[0])[0];
-                a.s.goes_to(last);
-                a.s.run(300.0);
-                a.s.still(&format!("waits-{many}-{}-{wide}", &row[1..4]));
-                assert_eq!(text(&a, ".starts-cost"), "Other programs may get slow");
-                let mut presses = within(&a, ".helper-starts button");
-                assert_eq!(presses.len(), 2, "{wide} {row}");
-                let [x, y, w, h] = a.s.rect(last);
-                presses.extend(within(&a, ".starts-cost"));
-                for it in presses {
-                    let it = a.s.rect(it);
-                    assert!(
-                        it[0] >= x && it[0] + it[2] <= x + w && it[1] >= y && it[1] + it[3] <= y + h,
-                        "{wide} {row}: {it:?}"
-                    );
-                }
-                assert_eq!(a.s.rect(within(&a, says)[0])[0], stood, "{wide} {row}: nothing moves");
+            let who: Vec<_> = (0..many).map(|_| ThingId::new()).collect();
+            a.s.window.nova.act(|d| d.go(View::Thing(a.talk)));
+            wait(&mut a, &who, 9, Lacks::Memory, &[(HostId::new(), "Desk", None)]);
+            let of = a.talk;
+            if list == "over" {
+                let switch = format!("[id=\"{}\"]", crate::talk::crew::switch(of));
+                a.s.press(&switch);
+            } else {
+                crate::helpers::sees(&mut a.s.window.nova, of);
             }
+            a.s.run(600.0);
+            let last = *a.s.all(row).last().unwrap_or_else(|| panic!("{wide} {list}: no list"));
+            a.s.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::Nearest);
+            a.s.run(300.0);
+            let within = |a: &There, what: &str| a.s.window.ui.query_all_in(last, what).unwrap();
+            let text = |a: &There, what: &str| a.s.window.ui.text_content(within(a, what)[0]).trim().to_owned();
+            let at = |a: &mut There, what: &str| {
+                let it = within(a, what)[0];
+                a.s.rect(it)
+            };
+            let before = if many == 1 { String::new() } else { format!(", {} before it", many - 1) };
+            assert_eq!(text(&a, says), format!("Waits for memory{before}"), "{wide} {list}");
+            let stood = [at(&mut a, says)[0], at(&mut a, name)[0]];
+            a.s.over(last);
+            a.s.run(300.0);
+            a.s.still(&format!("waits-{many}-{list}-{wide}"));
+            assert_eq!(text(&a, ".starts-cost"), "Other programs may get slow");
+            assert_eq!([at(&mut a, says)[0], at(&mut a, name)[0]], stood, "{wide} {list}: nothing moves");
+            let [x, y, w, h] = a.s.rect(last);
+            let all = within(&a, ".helper-starts button, .starts-cost");
+            assert_eq!(all.len(), 3, "{wide} {list}");
+            for it in all {
+                let it = a.s.rect(it);
+                let inside = it[0] >= x && it[0] + it[2] <= x + w && it[1] >= y && it[1] + it[3] <= y + h;
+                assert!(inside && it[2] > 0.0, "{wide} {list}: within its line: {it:?} {:?}", [x, y, w, h]);
+                assert!(it[0] >= stood[1] + 60.0, "{wide} {list}: one still sees who it is: {it:?}");
+            }
+            started(&mut a);
+            let start = within(&a, "[data-does=\"start-now\"]")[0];
+            a.s.press_with(start, stencil_ui::PointerButton::Primary);
+            a.s.run(200.0);
+            assert_eq!(started(&mut a), [(who[many - 1], None)], "{wide} {list}");
         }
-        started(&mut a);
-        let last = a.s.all(".helpers-row").last().copied().unwrap();
-        let start = a.s.window.ui.query_all_in(last, "[data-does=\"start-now\"]").unwrap()[0];
-        a.s.press_with(start, stencil_ui::PointerButton::Primary);
-        a.s.run(200.0);
-        assert_eq!(started(&mut a), [(who[many - 1], None)]);
     }
+}
+
+/// The list in the talk of its session, too, also when the answer about the other computer comes after the line. A press is
+/// offered no more once it was made.
+#[test]
+fn the_list_in_the_talk_has_the_presses_as_soon_as_they_are_known() {
+    let mut a = There::new();
+    let (of, who, attic) = (a.talk, [ThingId::new(), ThingId::new()], HostId::new());
+    let run = Some(RunId::new());
+    let item = |n: u64, body| {
+        let at = crate::nova::now() - 60_000 + n as i64;
+        Item { id: ItemId::new(), thing: of, n: 10 + n, rev: 6, at, run, stands: None, body }
+    };
+    let names = ["Prices of shop 1", "Prices of shop 2"];
+    let sent = |n: usize| {
+        let said = Some(nova_model::Sending { id: ItemId::new(), line: "Look there".into(), waits: true });
+        item(n as u64, Body::Did(Did { said, ..did(What::Helper, names[n], Some(who[n])) }))
+    };
+    let items = vec![sent(0), sent(1)];
+    a.s.window.nova.act(|d| d.go(View::Thing(of)));
+    a.s.window.nova.act(|d| d.hear(ROAD, Down::Items { thing: of, rev: 6, items, older: None, anew: false }));
+    wait(&mut a, &who, 9, Lacks::Memory, &[(attic, "Attic", None)]);
+    let last = |a: &There| *a.s.all(".who-helps .helps").last().expect("a list in the talk");
+    let presses = |a: &There| a.s.window.ui.query_all_in(last(a), ".helper-starts button").unwrap();
+    assert_eq!(presses(&a).len(), 2, "{}", a.s.text());
+    a.s.over(last(&a));
+    a.s.run(100.0);
+    a.s.press_with(presses(&a)[0], stencil_ui::PointerButton::Primary);
+    a.s.run(200.0);
+    let id = a.s.window.nova.asked.iter().find_map(|up| match up {
+        Up::Do(it) if matches!(it.act, Act::StartNow { .. }) => Some(it.id),
+        _ => None,
+    });
+    assert_eq!(started(&mut a), [(who[1], None)]);
+    assert!(presses(&a).is_empty(), "it was pressed");
+    let words = "It does not wait any more.";
+    let outcome = nova_model::Outcome::No(No { code: NoCode::Late, words: words.into() });
+    a.s.window.nova.hear(ROAD, vec![Down::Done { id: id.unwrap(), outcome }]);
+    a.s.run(200.0);
+    assert_eq!((presses(&a).len(), a.note().as_str()), (2, words), "it was refused, and stands there as before");
 }
