@@ -661,13 +661,13 @@ fn heads(two: &Two) -> Vec<(Where, usize)> {
     two.list.groups(d).into_iter().map(of).collect()
 }
 
-/// What a new session here is offered of the Desk: its models once the session goes there, and nothing while it is away. The
-/// list of this computer has none of them.
+/// What a new session here is offered of the Desk: its models once the session goes there, also while it is away, for what one
+/// writes then waits for it. The list of this computer has none of them.
 fn from_there(two: &mut Two) -> usize {
     let (d, new) = (&mut two.app.desk, ThingId::new());
     d.choose_model(new);
     assert_eq!(of_the_desk(d), 0, "that is the list of this computer");
-    if d.absent(DESK).is_some() || d.own_computers().iter().all(|it| it.0 != DESK) {
+    if d.own_computers().iter().all(|it| it.0 != DESK) {
         return 0;
     }
     d.choose_computer(new, DESK);
@@ -689,7 +689,7 @@ fn what_is_lent_stands_there_away_and_back_and_while_the_other_one_waits_for_a_y
     assert_eq!(was, [(Where::Here, 1), (Where::There, 12)]);
     assert_eq!(from_there(&mut two), 7);
     two.cut(DESK);
-    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 0), "away");
+    assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 7), "away, and its list stands as it was");
     assert!(two.app.desk.absent(DESK).is_some());
     two.rest();
     assert_eq!((heads(&two), from_there(&mut two)), (was.clone(), 7), "back");

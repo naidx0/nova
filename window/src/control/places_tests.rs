@@ -198,13 +198,12 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     no(&mut b);
     b.until("all three", |s| under(s, THERE).len() == 3);
     b.over_nothing();
-    // The list has the models of one computer, so a new session goes there first. One that is away stands at its end.
+    // The list has the models of one computer, so a new session goes there first.
     let chooses = |s: &mut Screen| {
         let (new, d) = (nova_model::ThingId::new(), &s.window.nova.desk);
         let there = d.own_computers().into_iter().map(|it| it.0).find(|at| d.nick(*at) == "Desk");
         s.window.nova.act(|d| d.choose_model(new));
-        let away = s.window.nova.desk.choosing().unwrap().asleep.iter().any(|it| it.agent == "mine");
-        if let Some(at) = there.filter(|_| !away) {
+        if let Some(at) = there {
             s.window.nova.act(|d| d.choose_computer(new, at));
         }
         let some = s.window.nova.desk.choosing().unwrap().all.iter().any(|it| it.agent == "mine");
@@ -218,7 +217,8 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     engine.off();
     b.until("it is away, everywhere in the list", |s| s.each(&format!("{row} .gone")).len() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
-    assert!(!b.says("#works-there").contains("Works while") && !chooses(&mut b), "{}", b.says(".plugs"));
+    assert!(!b.says("#works-there").contains("Works while"), "{}", b.says(".plugs"));
+    assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();
     b.until("it is back", |s| s.all(&format!("{row} .gone")).is_empty());
