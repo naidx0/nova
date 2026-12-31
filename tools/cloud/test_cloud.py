@@ -62,10 +62,13 @@ class Tells(unittest.TestCase):
         self.assertIn("`nova-a::all real_red`: 2 times", self.says(one * 2 + "     Summary [   1.0s] 3 tests run: 1 failed\n" + one))
 
 
+    def test_what_was_green_at_its_second_try_is_no_red(self):
+        said = self.says("   TRY 1 FAIL [   0.010s] (2/3) nova-a::all unsteady\n" + LOG); self.assertEqual(said.count("nova-a::all unsteady`"), 1); self.assertIn("came and went: `nova-a::all unsteady`", said)
+
     def test_what_the_runner_is_told_never_stands_in_a_result(self):
         """`::add-mask::` hides a password in the log of GitHub, and the file of the log has it in clear."""
         told = "::add-mask::made-up-1\n  ::set-output name=x::made-up-2\n::group::made-up-3\n"
-        panic = "thread 'x' panicked at src/a.rs:1:1:\n" + told + "    nova::talk::the reason stays\nerror: ::add-mask::made-up-4\n"
+        panic = "thread 'x' panicked at src/a.rs:1:1:\n" + told + "    nova::talk::the reason stays\nerror: ::add-mask::made-up-4\nerror: ::set-output name=x::made-up-5\n"
         self.assertIn("nova::talk::the reason stays", self.says(panic)); self.assertNotIn("made-up", self.says(panic)); self.assertNotIn("::add-mask", self.says(panic))
         start = "middle, ms from the start\n" + told + "first picture 300\n"
         said = self.says(start, what="start"); self.assertIn("first picture 300", said); self.assertNotIn("made-up", said)
@@ -198,7 +201,7 @@ class Land(unittest.TestCase):
     def test_when_none_is_red_alone_they_are_halved(self):
         code, said = self.asked(); self.assertIn("none is red alone", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*join --ready <file> --again 1 --without naid/b --push")
     def test_what_does_not_build_is_asked_again_whole_for_each(self):
-        self.up(("a", {"a.txt": "x\n"})); self.pretend(self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": "error[E0425]: cannot find\n"})); self.land("look", "1", "--push")
+        self.up(("a", {"a.txt": "x\n"})); self.pretend(self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.BUILD})); self.land("look", "1", "--push")
         self.assertIn("Test: linux:engine:none()", git(self.far, "log", "-1", "--format=%B", "naid/land-1-1"))
 
 
@@ -226,11 +229,40 @@ class Land(unittest.TestCase):
         self.assertRegex(self.land("join", ready=ready)[1], "left out naid/b: .*naid/a"); ok = ready.replace(" seen", " nobody sees it")
         self.assertRegex(self.land("join", ready=ok)[1], "would join naid/b"); self.assertRegex(self.land("join", "--without", "naid/a", ready=ok)[1], "left out naid/b: .*naid/a")
 
-    def test_a_job_that_broke_off_hides_no_red_and_blames_nobody(self):
-        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "linux engine 2": "failure"}, {"linux engine 1": self.RED, "linux engine 2": "no net\n"})
-        self.pretend(whole); self.land("look", "1", "--push"); self.assertIn("Test: linux:engine:test(=talk::real_red)", git(self.far, "log", "-1", "--format=%B", "naid/land-1-1"))
-        for n in range(3): whole |= self.ran(f"naid/land-1-{n}")
-        self.pretend(whole); said = self.land("look", "1")[1]; self.assertNotIn("--without", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+    BROKE = "no net\n"
+    BUILD = "error[E0425]: cannot find\nerror: could not compile `nova-a` (lib) due to 1 previous error\n"
+    def test_a_job_that_broke_off_is_run_again_before_anybody_is_asked(self):
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "linux engine 2": "failure"}, {"linux engine 1": self.RED, "linux engine 2": self.BROKE})
+        self.pretend(whole); said = self.land("look", "1", "--push")[1]; self.assertIn("talk::real_red", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed"); self.assertEqual(self.far_head("naid/land-1-0"), "")
+        whole[next(k for k in whole if k.startswith("head_sha"))]["workflow_runs"][0]["run_attempt"] = 2; self.pretend(whole); self.assertRegex(self.land("look", "1")[1].splitlines()[-1], "^NEXT: read the log of linux engine 2")
+
+    def test_a_job_that_broke_off_blames_no_piece(self):
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED}); self.pretend(whole); self.land("look", "1", "--push")
+        for broke in (0, 2):
+            now = dict(whole)
+            for n in range(3): now |= self.ran(f"naid/land-1-{n}", *(("failure", None, {"linux engine 1": self.BROKE}) if n == broke else ()))
+            self.pretend(now); said = self.land("look", "1")[1]; self.assertNotIn("red alone", said); self.assertIn(f"naid/land-1-{broke} broke off", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+
+    def test_a_prefix_of_the_word_is_not_the_word(self):
+        self.up(("a", {"a.txt": "x\n"})); before = self.far_head(self.BASE); self.pretend(self.ran("naid/land-1"))
+        for word in ("--move", "--move-the"): self.assertNotEqual(self.land("move", "1", word)[0], 0); self.assertEqual(self.far_head(self.BASE), before)
+
+    def test_no_commit_of_who_is_left_out_comes_in_with_another(self):
+        c1 = self.piece("naid/a", {"a.txt": "x\n"}); b = self.piece("naid/b", {"b.txt": "x\n"}, c1); c2 = self.piece("naid/a", {"a.txt": "y\n"}, c1); own = self.piece("naid/own", {"own.txt": "x\n"}); self.piece("naid/on-own", {"on.txt": "x\n"}, own)
+        for line in (f"READY: naid/a {c2} seen", "READY: naid/a seen"): self.assertRegex(self.land("join", ready=f"READY: naid/b {b} nobody sees it\n{line}")[1], "left out naid/b: .*naid/a")
+        self.assertRegex(self.land("join", ready=f"READY: naid/b {b} seen, approved: entry 3 with naid/a\nREADY: naid/a {c2} seen")[1], "would join naid/b")
+        self.assertRegex(self.land("join", ready=f"READY: naid/own {own} nobody sees it\nREADY: naid/on-own {self.far_head('naid/on-own')} seen")[1], "would join naid/own")
+
+    def test_a_line_that_cannot_run_goes_not_up(self):
+        a = self.piece("naid/a", {"a.txt": "x\n"}); code, said = self.land("join", "--push", "--test", "windows:nothing", ready=f"READY: naid/a {a} nobody sees it"); self.assertNotEqual(code, 0); self.assertIn("not a test that can run", said); self.assertIn("NEXT: ", said.splitlines()[-1]); self.assertEqual(self.far_head("naid/land-1"), "")
+
+    def test_a_clash_that_only_the_lead_solved_for_themself_stays_a_clash(self):
+        a = self.piece("naid/a", {"a.txt": "1\nA\n3\n"}); b = self.piece("naid/b", {"a.txt": "1\nB\n3\n"}); git(self.at, "config", "rerere.enabled", "true"); git(self.at, "checkout", "-q", "--detach", a); git(self.at, "merge", "-q", b, ok=False); self.write({"a.txt": "1\nmine\n3\n"}); self.commit("Merge"); git(self.at, "checkout", "-q", "naid/base")
+        self.assertRegex(self.land("join", ready=f"READY: naid/a {a} nobody sees it\nREADY: naid/b {b} nobody sees it")[1], "left out naid/b: it clashes")
+
+    def test_a_comment_of_a_stranger_stops_nothing(self):
+        a = self.piece("naid/a", {"a.txt": "x\n"}); self.pretend({"issues/7/comments": json.dumps(["stranger", "one\u2028two"], ensure_ascii=False) + "\n" + json.dumps([self.far.parent.name, f"READY: naid/a {a} nobody sees it"])})
+        code, said = self.land("join", "--ready", "7"); self.assertIn("would join naid/a", said)
 
     def test_who_could_not_be_asked_alone_is_said(self):
         c = self.piece("naid/c", {"a.txt": "1\nA\n3\n"}); d = self.piece("naid/d", {"d.txt": "x\n"}); self.assertEqual(self.land("join", "--push", ready=f"READY: naid/d {d} nobody sees it\nREADY: naid/c {c} nobody sees it")[0], 0)
@@ -248,7 +280,7 @@ class Land(unittest.TestCase):
 
     def test_a_job_without_a_log_hides_no_other(self):
         self.up(("a", {"a.txt": "x\n"})); it = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "windows engine 5": "cancelled"}, {"linux engine 1": self.RED}); jobs = next(k for k in it if k.endswith("/jobs"))
-        n = next(j["id"] for j in it[jobs]["jobs"] if j["name"] == "windows engine 5"); del it[f"jobs/{n}/logs"]; self.pretend(it); said = self.land("look", "1")[1]; self.assertIn("talk::real_red", said); self.assertIn("windows:engine ended before its tests", said)
+        n = next(j["id"] for j in it[jobs]["jobs"] if j["name"] == "windows engine 5"); del it[f"jobs/{n}/logs"]; self.pretend(it); said = self.land("look", "1")[1]; self.assertIn("talk::real_red", said); self.assertIn("windows:engine broke off", said)
 
 
 class Ready(unittest.TestCase):
