@@ -1863,7 +1863,9 @@ impl Chat {
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
                 let after = || (i.n + 1..self.end()).filter_map(|n| self.at(n));
-                let begins = i.run.and_then(|_| after().find(|it| it.run == i.run)).map(|it| it.n);
+                let first = i.run.and_then(|_| after().find(|it| it.run == i.run));
+                let begins = first.map(|it| it.n);
+                let not_sent = matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
                 // Where it was read. A message that came meanwhile stands behind it.
                 let read = |place: u64| {
                     let works = |n: &u64| self.at(*n).is_some_and(|it| !matches!(it.body, Body::Said(_)));
@@ -1872,6 +1874,8 @@ impl Chat {
                 let behind = match i.run {
                     _ if waits(i) => wait.then_some(u64::MAX),
                     _ if i.stands.is_some() => i.stands.and_then(read),
+                    // It began nothing, so it stays before what was written behind it.
+                    _ if not_sent && first.is_some_and(is_end) => None,
                     Some(_) => {
                         let end =
                             after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
