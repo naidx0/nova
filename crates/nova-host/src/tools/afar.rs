@@ -3175,7 +3175,7 @@ impl Host {
                 (Err(_), None) => continue,
             };
             let why = match (&it.there, &repo) {
-                (Err(AWAY), _) => Some("away".into()),
+                (Err(why @ (AWAY | UNKNOWN)), _) => Some((*why).into()),
                 (Err(_), _) => Some("needs a newer Nova".into()),
                 (Ok(_), _) if !needs => None,
                 (Ok(_), None) => has_folder.then(|| "its project is no git repository".into()),

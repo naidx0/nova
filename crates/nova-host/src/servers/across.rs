@@ -10,8 +10,9 @@ use serde_json::json;
 use tokio::time::{Instant as Now, timeout, timeout_at};
 
 pub(crate) const AWAY: &str = "The other computer is away. Try again when it is back.";
-const UNKNOWN: &str = "The other computer could not be reached in 45 seconds. Nothing was asked there. Try again.";
-const OPENS: &str = "Nova is still opening the way to the other computers. Try again in a moment.";
+pub(crate) const UNKNOWN: &str =
+    "The other computer could not be reached in 45 seconds. Nothing was asked there. Try again.";
+pub(crate) const OPENS: &str = "Nova is still opening the way to the other computers. Try again in a moment.";
 /// How long one has to answer: for a list, and to open a line for a call as long as nobody knows whether it is away.
 const ASK: Duration = Duration::from_secs(2);
 const WANTED: Duration = Duration::from_secs(45);
@@ -83,7 +84,18 @@ pub(crate) struct Pipe {
 }
 
 impl Pipe {
-    pub(crate) async fn open(peer: &Computer) -> Came<Self> {
+    /// Nothing was asked there yet, so it may take as many tries as it needs, until it is certain that the computer is away.
+    pub(crate) async fn opens(peer: &Computer) -> Came<Self> {
+        let once = || async { Self::open(peer).await.ok() };
+        nova_link::until_known(&*peer.road, ASK, WANTED, once).await.map_err(|why| {
+            failed(match why {
+                nova_link::Missed::Away => AWAY,
+                nova_link::Missed::Unknown => UNKNOWN,
+            })
+        })
+    }
+
+    async fn open(peer: &Computer) -> Came<Self> {
         let stream = peer.road.dial().await.map_err(|_| failed(AWAY))?;
         let (ear, line, send) = nova_link::open(stream);
         Ok(Self { ear, line, send: Box::pin(send) })
@@ -205,16 +217,7 @@ impl Host {
             }
             let mut pipe = match saved.take() {
                 Some(pipe) => pipe,
-                None => {
-                    // Nothing was asked yet, so it may take as many tries as it needs.
-                    let opens = || async { Pipe::open(&peer).await.ok() };
-                    nova_link::until_known(&*peer.road, ASK, WANTED, opens).await.map_err(|why| {
-                        Error::No(failed(match why {
-                            nova_link::Missed::Away => AWAY,
-                            nova_link::Missed::Unknown => UNKNOWN,
-                        }))
-                    })?
-                }
+                None => Pipe::opens(&peer).await.map_err(Error::No)?,
             };
             self.write(Keep::Disk, |w| {
                 if w.item(ItemId(id))?.is_some() {

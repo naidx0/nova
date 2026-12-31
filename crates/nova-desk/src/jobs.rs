@@ -121,7 +121,7 @@ impl Desk {
             let is = it.idle.is_some() && (it.state != JobState::Stopped || self.starts_again(it));
             is && (it.thing == talk || self.works_for(it.thing, talk))
         };
-        let hosts = self.hosts.iter().filter(|it| it.reach == Reach::Here);
+        let hosts = self.hosts.iter().filter(|it| it.reach != Reach::Away);
         let it = hosts.flat_map(|it| &it.jobs).filter(there).max_by_key(|it| (it.idle, std::cmp::Reverse(it.id)))?;
         Some(LeftBehind { name: job_name(it), holds: holds(it.idle?).unwrap_or_default(), job: it.clone() })
     }

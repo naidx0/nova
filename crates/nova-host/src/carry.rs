@@ -8,7 +8,7 @@
 use crate::{
     Host,
     memory::secret,
-    servers::across::{AWAY, Pipe},
+    servers::across::{AWAY, OPENS, Pipe, UNKNOWN},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_link::{Computer, Ear, Line, Out};
@@ -136,7 +136,7 @@ impl Host {
         match ask {
             AskCarry::Has(all) => self.windows_say(all).map(|()| GotCarry::Has),
             AskCarry::From { road } => {
-                let mut pipe = Pipe::open(&self.peer(&road).await?).await?;
+                let mut pipe = Pipe::opens(&self.peer(&road).await?).await?;
                 let (_, all) = lists(&mut pipe).await?;
                 let host = self.clone();
                 let looks = move || all.into_iter().map(|it| host.beside(it)).collect::<Came<Vec<_>>>();
@@ -150,7 +150,7 @@ impl Host {
     }
 
     async fn peer(&self, road: &str) -> Came<Computer> {
-        let all = timeout(LOOKS, self.computers()).await.map_err(|_| failed(AWAY))??;
+        let all = timeout(LOOKS, self.computers()).await.map_err(|_| failed(OPENS))??;
         all.into_iter().find(|it| it.id == road).ok_or_else(|| no(NoCode::Missing, NOT_PAIRED))
     }
 
@@ -183,14 +183,14 @@ impl Host {
     async fn brings_over(self: &Arc<Self>, road: &str, ticked: Vec<Ticked>) -> Came<Vec<Arrived>> {
         let peer = self.peer(road).await?;
         let looks = async {
-            let mut pipe = Pipe::open(&peer).await?;
+            let mut pipe = Pipe::opens(&peer).await?;
             let (computer, all) = lists(&mut pipe).await?;
             Came::Ok((pipe, computer, all))
         };
         let waits = |it: Ticked| Arrived { kind: it.kind, key: it.key, id: None, why: Some(AWAY.into()), waits: true };
         let mut ticked = ticked.into_iter().take(MOST);
         let (mut pipe, computer, all) = match looks.await {
-            Err(no) if no.words == AWAY => return Ok(ticked.map(waits).collect()),
+            Err(no) if [AWAY, UNKNOWN].contains(&&*no.words) => return Ok(ticked.map(waits).collect()),
             it => it?,
         };
         let mut came = vec![];
