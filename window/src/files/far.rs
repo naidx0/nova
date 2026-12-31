@@ -574,28 +574,27 @@ pub mod tests {
     pub fn there(id: ThingId, nova: ThingId) -> (Screen, ThingId) {
         let mut s = Screen::new();
         let space = WorkspaceId::new();
-        let host = Host {
-            id: HostId::new(),
-            name: "Studio".into(),
-            system: "macos".into(),
-            laptop: false,
-            made: None,
-            version: "1".into(),
-        };
         let workspace = if id == nova { WorkspaceId(Default::default()) } else { space };
         let thread = Thing { rev: 1, ..Thing::new(id, workspace, Kind::Thread { pick: None }, "Review".into(), 1) };
         let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
-        s.window.nova.act(|d| {
-            d.link("other");
-            d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova });
-            d.hear("other", Down::Rows { rev: 1, rows: vec![Row::Workspace(project), Row::Thing(thread)], anew: true });
-            // Its list is whole once the question behind it has an answer.
-            let no = || No { code: NoCode::Missing, words: String::new() };
-            (1..99).for_each(|id| d.hear("other", Down::Got { id, got: Err(no()) }));
-            d.go(nova_desk::View::Thing(id));
-        });
+        links(&mut s, ("other", "Studio", HostId::new()), nova, vec![Row::Workspace(project), Row::Thing(thread)]);
+        s.window.nova.act(|d| d.go(nova_desk::View::Thing(id)));
         s.run(48.0);
         (s, id)
+    }
+
+    /// One more computer on this road, with this in its list.
+    pub fn links(s: &mut Screen, (road, name, id): (&str, &str, HostId), nova: ThingId, rows: Vec<Row>) {
+        let (name, system) = (name.into(), "macos".into());
+        let host = Host { id, name, system, laptop: false, made: None, version: "1".into() };
+        s.window.nova.act(|d| {
+            d.link(road);
+            d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova });
+            d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+            // Its list is whole once the question behind it has an answer.
+            let no = || No { code: NoCode::Missing, words: String::new() };
+            (1..99).for_each(|id| d.hear(road, Down::Got { id, got: Err(no()) }));
+        });
     }
 
     pub fn opening(s: &Screen) -> u64 {

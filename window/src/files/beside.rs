@@ -507,12 +507,13 @@ pub fn says(nova: &Nova, thing: ThingId, page: bool) -> Option<String> {
     })
 }
 
-/// The questions on their way: each with the whole path there and from where on.
+/// The questions on their way there: each with the whole path and from where on.
 #[cfg(test)]
-pub fn asked(nova: &Nova) -> Vec<(u64, String, u64)> {
+pub fn asked(nova: &Nova, road: &str) -> Vec<(u64, String, u64)> {
     let mine = &nova.see::<Files>().far.beside;
     let whole = |it: &Asked| format!("{}/{}", mine.places[&it.key.0].1, it.key.1);
-    let mut all: Vec<_> = mine.asked.iter().map(|(id, it)| (*id, whole(it), it.at)).collect();
+    let there = mine.asked.iter().filter(|it| it.1.road == road);
+    let mut all: Vec<_> = there.map(|(id, it)| (*id, whole(it), it.at)).collect();
     all.sort();
     all
 }
@@ -521,6 +522,13 @@ pub fn asked(nova: &Nova) -> Vec<(u64, String, u64)> {
 #[cfg(test)]
 pub fn gave(nova: &mut Nova) -> Vec<(u64, Result<Part, Lacks>)> {
     std::mem::take(&mut mine(nova).gave)
+}
+
+/// As if all that is on its way had been for a while.
+#[cfg(test)]
+pub fn takes_long(nova: &mut Nova) {
+    let long = Instant::now().checked_sub(2 * SLOW).expect("this computer runs for longer than that");
+    mine(nova).asked.values_mut().for_each(|it| it.since = long);
 }
 
 /// As if nobody had looked for a while.

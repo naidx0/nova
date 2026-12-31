@@ -5,24 +5,30 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use base64::prelude::{BASE64_STANDARD, Engine};
-use nova_model::{Down, FilePiece, Got as Answer, Host, HostId, Ms, No, NoCode, PROTOCOL, StartId, ThingId, far_page};
-use nova_pages::{Lacks, News, Part, Wants};
+use nova_model::files::file_url;
+use nova_model::{
+    Down, FilePiece, Got as Answer, Host, HostId, Kind, Ms, No, NoCode, PROTOCOL, Profile, Row, StartId, Thing,
+    ThingId, Workspace, WorkspaceId, far_page,
+};
+use nova_pages::{Lacks, News, PageId, Part, Wants};
 
-use super::far::tests::{far, opening, there};
+use super::far::tests::{far, links, opening, there};
 use super::{beside, far as afar, open, path};
-use crate::pages::tests::hears;
+use crate::pages::tests::{has_arrived, hears};
 use crate::pages::{self, did};
 use crate::tests::Screen;
 
 const HOME: &str = "/home/ada/shop";
 const PIECE: usize = 128 << 10;
 
-/// The other computer. It gives a file as the engine there does.
+/// Another computer. It gives a file as the engine there does.
 #[derive(Default)]
 struct Studio {
+    /// Which one, when it is not the first.
+    road: Option<&'static str>,
     files: RefCell<HashMap<String, (Ms, Vec<u8>)>>,
     /// Where a link leads.
-    leads: HashMap<&'static str, &'static str>,
+    leads: RefCell<HashMap<&'static str, &'static str>>,
     asked: RefCell<Vec<(String, u64)>>,
     no: Cell<u64>,
 }
@@ -34,12 +40,16 @@ impl Studio {
         it
     }
 
+    fn road(&self) -> &'static str {
+        self.road.unwrap_or("other")
+    }
+
     fn writes(&self, name: &str, written: Ms, bytes: &[u8]) {
         self.files.borrow_mut().insert(format!("{HOME}/{name}"), (written, bytes.to_vec()));
     }
 
     fn gives(&self, name: &str, at: u64) -> Result<Answer, No> {
-        let path = self.leads.get(name).map_or(name, |it| it).to_owned();
+        let path = self.leads.borrow().get(name).map_or(name, |it| it).to_owned();
         let files = self.files.borrow();
         let Some((written, all)) = files.get(name) else {
             return Err(No { code: NoCode::Missing, words: "The file is not there any more.".into() });
@@ -51,10 +61,10 @@ impl Studio {
 
     /// Answers until nobody asks for more.
     fn serves(&self, s: &mut Screen) {
-        while let Some((id, name, at)) = beside::asked(&s.window.nova).into_iter().next() {
+        while let Some((id, name, at)) = beside::asked(&s.window.nova, self.road()).into_iter().next() {
             self.asked.borrow_mut().push((name.clone(), at));
             let got = self.gives(&name, at);
-            s.window.nova.hear("other", vec![Down::Got { id, got }]);
+            s.window.nova.hear(self.road(), vec![Down::Got { id, got }]);
         }
     }
 
@@ -63,7 +73,7 @@ impl Studio {
         assert!(open(&mut s.window.nova, talk, name, false));
         let id = opening(s);
         let got = self.gives(&whole, u64::MAX);
-        s.window.nova.hear("other", vec![Down::Got { id, got }]);
+        s.window.nova.hear(self.road(), vec![Down::Got { id, got }]);
         let page = s.window.nova.here().unwrap();
         self.reads(s, page);
         s.run(48.0);
@@ -77,17 +87,32 @@ impl Studio {
             let name = path(&s.window.nova, page).unwrap().to_string_lossy().into_owned();
             // Only the first question of a look has an end here: the next look asks behind the last byte.
             let got = self.gives(&name, 0);
-            s.window.nova.hear("other", vec![Down::Got { id, got }]);
+            s.window.nova.hear(self.road(), vec![Down::Got { id, got }]);
         }
+    }
+
+    /// It is looked at whether somebody wrote the page or what lies beside it.
+    fn looks(&self, s: &mut Screen, page: ThingId) {
+        beside::looks(&mut s.window.nova, page);
+        self.serves(s);
     }
 
     /// The engine wants this for the page.
     fn wants(&self, s: &mut Screen, page: ThingId, name: &str, part: Option<(u64, Option<u64>)>) -> u64 {
         let no = self.no.get() + 1;
         self.no.set(no);
-        let on = s.window.nova.desk.host_on("other").unwrap();
+        let on = s.window.nova.desk.host_on(self.road()).unwrap();
         hears(s, page, News::Wants(Wants { no, place: far_page::place(on, HOME), name: name.into(), part }));
         no
+    }
+
+    /// What the page has at once when it wants this.
+    fn gets(&self, s: &mut Screen, page: ThingId, name: &str) -> Result<Part, Lacks> {
+        let no = self.wants(s, page, name, None);
+        self.serves(s);
+        let mut all = beside::gave(&mut s.window.nova);
+        assert_eq!(all.iter().map(|it| it.0).collect::<Vec<_>>(), [no]);
+        all.remove(0).1
     }
 
     fn takes(&self) -> Vec<(String, u64)> {
@@ -104,6 +129,15 @@ fn all(size: usize) -> Result<Part, Lacks> {
     Ok(Part { size: size as u64, at: 0, bytes: long(size) })
 }
 
+fn whole(bytes: &[u8]) -> Result<Part, Lacks> {
+    Ok(Part { size: bytes.len() as u64, at: 0, bytes: bytes.to_vec() })
+}
+
+/// How often this page was loaded again.
+fn again(s: &Screen, page: ThingId) -> usize {
+    did(&s.window.nova).iter().filter(|it| it.0 == page && it.1 == "again").count()
+}
+
 fn line(s: &Screen) -> String {
     s.says(".file-line .file-kind")
 }
@@ -118,7 +152,7 @@ fn what_lies_beside_a_page_far_away_comes_when_the_page_wants_it_and_only_once()
         ("empty.js", b""),
     ]);
     let page = studio.opens(&mut s, talk, "index.html");
-    assert!(beside::asked(&s.window.nova).is_empty(), "nothing before somebody wants it");
+    assert!(beside::asked(&s.window.nova, "other").is_empty(), "nothing before somebody wants it");
     // The page itself is here already.
     let first = studio.wants(&mut s, page, "index.html", None);
     let got = beside::gave(&mut s.window.nova);
@@ -127,7 +161,7 @@ fn what_lies_beside_a_page_far_away_comes_when_the_page_wants_it_and_only_once()
     let two = studio.wants(&mut s, page, "in/two.css", None);
     let again = studio.wants(&mut s, page, "in/one.png", None);
     let (gone, empty) = (studio.wants(&mut s, page, "gone.png", None), studio.wants(&mut s, page, "empty.js", None));
-    assert_eq!(beside::asked(&s.window.nova).len(), 4, "all at once, and each once");
+    assert_eq!(beside::asked(&s.window.nova, "other").len(), 4, "all at once, and each once");
     studio.serves(&mut s);
     let mut got = beside::gave(&mut s.window.nova);
     got.sort_by_key(|it| it.0);
@@ -181,6 +215,11 @@ fn a_film_beside_a_page_far_away_comes_by_the_parts_that_are_played() {
     // All of it at once is too much, and only the first piece came to find that out.
     let (got, asked) = film(&mut s, 0, Some(1));
     assert!(got.is_ok() && asked == 0);
+    // Nor behind the last number there is.
+    let last = usize::MAX - 1;
+    for to in [None, Some(last)] {
+        assert!(film(&mut s, last, to) == (Ok(Part { size: size as u64, at: last as u64, bytes: vec![] }), 0));
+    }
     studio.wants(&mut s, page, "films/one.mp4", None);
     studio.serves(&mut s);
     assert_eq!(beside::gave(&mut s.window.nova).pop().unwrap().1, Err(Lacks::TooLarge));
@@ -190,11 +229,11 @@ fn a_film_beside_a_page_far_away_comes_by_the_parts_that_are_played() {
 fn a_page_far_away_gets_nothing_from_above_its_folder_nothing_hidden_and_nothing_behind_a_link_that_leads_out() {
     let (mut s, talk) = far();
     let studio = Studio {
-        leads: HashMap::from([
+        leads: RefCell::new(HashMap::from([
             ("/home/ada/shop/in/out.png", "/home/ada/private.png"),
             ("/home/ada/shop/in/hidden.png", "/home/ada/shop/.git/config"),
             ("/home/ada/shop/in/near.png", "/home/ada/shop/other/one.png"),
-        ]),
+        ])),
         ..Studio::new(&[
             ("index.html", b"<img>"),
             ("in/out.png", b"secret"),
@@ -209,7 +248,7 @@ fn a_page_far_away_gets_nothing_from_above_its_folder_nothing_hidden_and_nothing
         let no = studio.wants(&mut s, page, name, None);
         assert_eq!(beside::gave(&mut s.window.nova), [(no, Err(Lacks::Shut))], "{name}");
     }
-    assert!(beside::asked(&s.window.nova).is_empty(), "nobody was even asked");
+    assert!(beside::asked(&s.window.nova, "other").is_empty(), "nobody was even asked");
     for (name, gets) in [
         ("in/out.png", Err(Lacks::Shut)),
         ("in/hidden.png", Err(Lacks::Shut)),
@@ -229,7 +268,7 @@ fn a_page_far_away_gets_nothing_from_above_its_folder_nothing_hidden_and_nothing
     ] {
         hears(&mut s, page, News::Wants(Wants { no: 99, place, name: "one.png".into(), part: None }));
         assert_eq!(beside::gave(&mut s.window.nova), [(99, Err(Lacks::Shut))]);
-        assert!(beside::asked(&s.window.nova).is_empty());
+        assert!(beside::asked(&s.window.nova, "other").is_empty());
     }
 }
 
@@ -242,7 +281,7 @@ fn a_page_in_a_room_of_somebody_else_gets_no_file() {
     let it = Wants { no: 1, place: far_page::place(on, HOME), name: "index.html".into(), part: None };
     afar::wants(&mut s.window.nova, talk, nova_pages::PageId(3), it);
     assert_eq!(beside::gave(&mut s.window.nova), [(1, Err(Lacks::Shut))]);
-    assert!(beside::asked(&s.window.nova).is_empty());
+    assert!(beside::asked(&s.window.nova, "other").is_empty());
     assert!(beside::lies(&s.window.nova, talk, "/home/ada/shop/index.html").is_none(), "and it has no address");
 }
 
@@ -289,9 +328,9 @@ fn a_page_whose_computer_goes_away_keeps_what_came_says_so_and_goes_on_when_it_i
     s.run(700.0);
     assert_eq!(line(&s), "Studio is away");
     assert!(s.all(".file-not").is_empty(), "what came stays: {}", s.text());
-    assert!(beside::gave(&mut s.window.nova).is_empty() && beside::asked(&s.window.nova).is_empty());
+    assert!(beside::gave(&mut s.window.nova).is_empty() && beside::asked(&s.window.nova, "other").is_empty());
     comes_back(&mut s, on);
-    s.until("it is asked for", |s| !beside::asked(&s.window.nova).is_empty());
+    s.until("it is asked for", |s| !beside::asked(&s.window.nova, "other").is_empty());
     s.run(700.0);
     assert_eq!(line(&s), "Coming from Studio");
     studio.serves(&mut s);
@@ -383,6 +422,197 @@ fn a_page_far_away_loads_again_when_it_or_what_lies_beside_it_was_written() {
     assert_eq!(beside::gave(&mut s.window.nova), [(no, Ok(new))]);
 }
 
+#[test]
+fn a_style_that_is_gone_or_leads_out_is_none_and_the_page_is_loaded_again_when_it_is_back() {
+    const LOOK: &str = "/home/ada/shop/look.css";
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>"), ("look.css", b"p {}")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    assert_eq!(studio.gets(&mut s, page, "look.css"), whole(b"p {}"));
+    studio.files.borrow_mut().remove(LOOK);
+    studio.looks(&mut s, page);
+    assert_eq!(again(&s, page), 0, "who writes a file anew takes it away for a moment");
+    studio.looks(&mut s, page);
+    assert_eq!(again(&s, page), 1);
+    assert_eq!(studio.gets(&mut s, page, "look.css"), Err(Lacks::Gone), "not one with nothing in it");
+    (0..2).for_each(|_| studio.looks(&mut s, page));
+    assert_eq!(again(&s, page), 1, "it is as gone as before");
+    studio.writes("look.css", 7, b"p {}");
+    (0..2).for_each(|_| studio.looks(&mut s, page));
+    assert_eq!(again(&s, page), 2);
+    assert_eq!(studio.gets(&mut s, page, "look.css"), whole(b"p {}"));
+    // Its time and its size are the same, and it is another one.
+    studio.leads.borrow_mut().insert(LOOK, "/home/ada/look.css");
+    (0..2).for_each(|_| studio.looks(&mut s, page));
+    assert_eq!(again(&s, page), 3);
+    assert_eq!(studio.gets(&mut s, page, "look.css"), Err(Lacks::Shut));
+}
+
+/// Two of them stand side by side and are looked at in the same moment. Nobody sees the third one meanwhile.
+#[test]
+fn every_page_that_has_a_style_in_it_is_loaded_again_when_somebody_writes_that() {
+    let (mut s, talk) = far();
+    let names = ["index.html", "two.html", "three.html"];
+    let studio = Studio::new(&[
+        (names[0], b"<h1>Boats</h1>"),
+        (names[1], b"<h1>Two</h1>"),
+        (names[2], b"<h1>Three</h1>"),
+        ("look.css", b"p {}"),
+    ]);
+    let all = names.map(|it| studio.opens(&mut s, talk, it));
+    all.iter().for_each(|it| _ = studio.gets(&mut s, *it, "look.css"));
+    studio.writes("look.css", 8, b"p { color: red }");
+    let many = |s: &Screen| all.map(|it| again(s, it));
+    for _ in 0..2 {
+        all[..2].iter().for_each(|it| beside::looks(&mut s.window.nova, *it));
+        studio.serves(&mut s);
+    }
+    assert_eq!(many(&s), [1, 1, 0]);
+    all.iter().for_each(|it| _ = studio.gets(&mut s, *it, "look.css"));
+    // It got the new one by itself in the meantime.
+    for _ in 0..2 {
+        all.iter().for_each(|it| studio.looks(&mut s, *it));
+    }
+    assert_eq!(many(&s), [1, 1, 0]);
+    studio.writes("look.css", 9, b"p { color: blue }");
+    (0..2).for_each(|_| studio.looks(&mut s, all[0]));
+    assert_eq!(many(&s), [2, 1, 0]);
+    // Somebody sees them again.
+    (0..2).for_each(|_| all[1..].iter().for_each(|it| studio.looks(&mut s, *it)));
+    assert_eq!(many(&s), [2, 2, 1]);
+}
+
+/// Not all of them can be looked at every two seconds. What somebody writes comes first.
+#[test]
+fn a_page_with_many_pictures_is_still_loaded_again_when_its_style_is_written() {
+    let (mut s, talk) = far();
+    let names: Vec<_> = (0..30).map(|n| format!("{n}.png")).collect();
+    let mut files: Vec<(&str, &[u8])> = names.iter().map(|it| (it.as_str(), &b"one"[..])).collect();
+    files.extend([("index.html", &b"<h1>Boats</h1>"[..]), ("look.css", b"p {}"), ("till.js", b"1")]);
+    files.push(("two.html", b"<h1>Two</h1>"));
+    let studio = Studio::new(&files);
+    let page = studio.opens(&mut s, talk, "index.html");
+    ["look.css", "till.js"].iter().for_each(|it| _ = studio.gets(&mut s, page, it).unwrap());
+    names.iter().for_each(|it| _ = studio.gets(&mut s, page, it).unwrap());
+    studio.takes();
+    studio.looks(&mut s, page);
+    let asked = studio.takes();
+    assert_eq!(asked.len(), 10);
+    assert!(["look.css", "till.js"].iter().all(|name| asked.iter().any(|it| it.0 == *name)), "{asked:?}");
+    // Nor do they hold up another page that is looked at in the same moment.
+    let two = studio.opens(&mut s, talk, "two.html");
+    studio.gets(&mut s, two, "0.png").unwrap();
+    studio.writes("0.png", 8, b"two");
+    for _ in 0..2 {
+        [page, two].iter().for_each(|it| beside::looks(&mut s.window.nova, *it));
+        studio.serves(&mut s);
+    }
+    assert_eq!(again(&s, two), 1);
+}
+
+/// It was opened for what lies in its folder. Under a name that leads to another one now stands another page.
+#[test]
+fn a_page_whose_name_leads_out_of_its_folder_now_is_not_shown_until_it_is_there_again() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    let is_new = |s: &mut Screen| {
+        afar::looks(&mut s.window.nova, page);
+        studio.reads(s, page);
+        s.run(48.0);
+    };
+    studio.leads.borrow_mut().insert("/home/ada/shop/index.html", "/home/ada/private/index.html");
+    studio.writes("index.html", 8, b"<h1>Secret</h1>");
+    is_new(&mut s);
+    assert!(s.says(".file-not").contains("leads out of its folder"), "{}", s.text());
+    let it = Wants { no: 99, place: far_page::place(on, "/home/ada/private"), name: "index.html".into(), part: None };
+    hears(&mut s, page, News::Wants(it));
+    assert_eq!(beside::gave(&mut s.window.nova), [(99, Err(Lacks::Shut))]);
+    assert_eq!(again(&s, page), 0);
+    studio.leads.borrow_mut().clear();
+    studio.writes("index.html", 9, b"<h1>Ships</h1>");
+    is_new(&mut s);
+    assert!(s.all(".file-not").is_empty(), "{}", s.text());
+    assert_eq!(studio.gets(&mut s, page, "index.html"), whole(b"<h1>Ships</h1>"));
+    assert_eq!(again(&s, page), 1, "the engine still has the one from before");
+}
+
+/// Over a slow line the page of the first one waits for more pictures than are asked for at once, and then it goes to sleep.
+#[test]
+fn a_computer_that_is_away_holds_up_no_page_of_another_one() {
+    let (mut s, talk) = far();
+    let names: Vec<_> = (0..20).map(|n| format!("in/{n}.png")).collect();
+    let mut files: Vec<(&str, &[u8])> = names.iter().map(|it| (it.as_str(), &b"one"[..])).collect();
+    files.push(("index.html", b"<h1>Boats</h1>"));
+    let studio = Studio::new(&files);
+    let page = studio.opens(&mut s, talk, "index.html");
+    names.iter().for_each(|it| _ = studio.wants(&mut s, page, it, None));
+    let asked = beside::asked(&s.window.nova, "other");
+    assert_eq!(asked.len(), 8);
+    beside::takes_long(&mut s.window.nova);
+    for (id, name, at) in &asked[..3] {
+        s.window.nova.hear("other", vec![Down::Got { id: *id, got: studio.gives(name, *at) }]);
+    }
+    beside::gave(&mut s.window.nova);
+    goes_away(&mut s);
+    let space = WorkspaceId::new();
+    let near = Thing { rev: 1, ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, "Barn".into(), 1) };
+    let project = Workspace { rev: 1, ..Workspace::new(space, "Barn".into(), None, 1) };
+    let talk = near.id;
+    let rows = vec![Row::Workspace(project), Row::Thing(near)];
+    links(&mut s, ("third", "Barn", HostId::new()), ThingId::new(), rows);
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    s.run(48.0);
+    let barn = Studio {
+        road: Some("third"),
+        ..Studio::new(&[("index.html", b"<h1>Hay</h1>"), ("one.png", &long(1_300_000))])
+    };
+    let page = barn.opens(&mut s, talk, "index.html");
+    assert_eq!(barn.gets(&mut s, page, "index.html"), whole(b"<h1>Hay</h1>"));
+    barn.wants(&mut s, page, "one.png", None);
+    assert_eq!(beside::asked(&s.window.nova, "third").len(), 8, "its own line is quick");
+    barn.serves(&mut s);
+    assert!(beside::gave(&mut s.window.nova).pop().unwrap().1 == all(1_300_000));
+}
+
+/// A tab went over there with this page in it.
+fn in_another_window(one: &mut Screen, page: ThingId, url: &str) -> Screen {
+    let (mut two, space) = (Screen::new(), WorkspaceId::new());
+    let kind = Kind::Page { url: url.into(), profile: Profile::Mine };
+    let thing = Thing { rev: 1, ..Thing::new(page, space, kind, "Boats".into(), 1) };
+    let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
+    let on = one.window.nova.desk.host_on("other").unwrap();
+    links(&mut two, ("other", "Studio", on), ThingId::new(), vec![Row::Workspace(project), Row::Thing(thing)]);
+    two.window.nova.act(|d| d.go(nova_desk::View::Thing(page)));
+    pages::goes_along(&mut one.window.nova, &mut two.window.nova, &[page]);
+    has_arrived(&mut two);
+    two.run(48.0);
+    two
+}
+
+#[test]
+fn a_page_that_went_to_a_site_comes_back_to_its_file_in_another_window_too() {
+    let (mut one, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
+    let page = studio.opens(&mut one, talk, "index.html");
+    hears(&mut one, page, News::Address("https://boats.example/".into()));
+    let mut two = in_another_window(&mut one, page, "https://boats.example/");
+    assert_eq!(studio.gets(&mut two, page, "index.html"), whole(b"<h1>Boats</h1>"));
+}
+
+#[test]
+fn a_page_far_away_is_loaded_again_in_the_window_it_went_to() {
+    let (mut one, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>"), ("look.css", b"p {}")]);
+    let page = studio.opens(&mut one, talk, "index.html");
+    studio.gets(&mut one, page, "look.css").unwrap();
+    let mut two = in_another_window(&mut one, page, &file_url(&format!("{HOME}/index.html")));
+    studio.writes("look.css", 8, b"p { color: red }");
+    (0..2).for_each(|_| studio.looks(&mut two, page));
+    assert_eq!(again(&two, page), 1);
+}
+
 /// Where the page went is its file there, and no address that only the engine knows.
 #[test]
 fn a_page_far_away_that_leads_to_the_next_one_is_that_file_from_then_on() {
@@ -449,7 +679,7 @@ fn many_pictures_come_a_few_at_once_and_the_first_one_soon() {
     names.iter().for_each(|it| _ = studio.wants(&mut s, page, it, None));
     let (mut first, mut rounds, mut there) = (0, 0, 0);
     while there < 25 {
-        let asked = beside::asked(&s.window.nova);
+        let asked = beside::asked(&s.window.nova, "other");
         assert!((1..=8).contains(&asked.len()), "a talk goes on meanwhile: {}", asked.len());
         rounds += 1;
         for (id, name, at) in asked {

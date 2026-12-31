@@ -338,6 +338,21 @@ fn a_page_shows_through_the_engine_and_again_when_what_lies_beside_it_is_written
     s.until("it again", |s| again(s) == 1);
 }
 
+/// The engine still has the one from before when a page is there again under its name.
+#[test]
+fn a_page_that_was_gone_is_loaded_again_when_it_is_there_again() {
+    let (mut s, work) = talk("I made [shop.html](shop.html).", &[("shop.html", b"Tea")]);
+    s.press(".row-answer a");
+    s.until("the page", |s| !s.all(".file-room .web").is_empty());
+    let again = |s: &Screen| crate::pages::did(&s.window.nova).iter().filter(|it| it.1 == "again").count();
+    std::fs::remove_file(work.join("shop.html")).unwrap();
+    s.until("that it is gone", |s| !s.all(".file-not").is_empty());
+    assert_eq!(again(&s), 0);
+    writes(&work.join("shop.html"), "Coffee");
+    s.until("the page once more", |s| !s.all(".file-room .web").is_empty());
+    assert_eq!(again(&s), 1);
+}
+
 /// The card under the answer: what was made, and not all that was touched for it.
 #[test]
 fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
