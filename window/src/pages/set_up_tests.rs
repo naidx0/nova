@@ -134,7 +134,7 @@ fn everything_goes_through_all_browsers_that_are_here_and_says_the_sum() {
     assert!(s.says("#set-all").contains("Chrome and Edge"), "{}", s.says("#set-all"));
     assert!(s.all("#set-brave").is_empty());
     s.press("#set-all");
-    s.until("it counts", |s| s.says("#set-all").contains("Bring over"));
+    s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
     // A site that both know is one.
     assert!(s.says("#set-all").contains("2 bookmarks, 2 sites"), "{}", s.says("#set-all"));
     assert!(s.says("#set-edge").contains("1 bookmark, 2 sites"));
@@ -293,7 +293,7 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
         };
         let before = at(&mut s);
         s.press("#set-all");
-        s.until("it counts", |s| s.says("#set-all").contains("Bring over"));
+        s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
         assert_eq!(at(&mut s), before, "{wide}");
         s.press("#set-all");
         s.until("all ticks", |s| s.all(".set-tick").len() == 3);
@@ -474,7 +474,7 @@ fn film_of_setting_up_this_computer() {
         waits(&mut film, |s| s.all(".boxed.theirs .site-mark").len() == 2);
         film.rolls(1100.0);
         taps(&mut film, "#set-all");
-        waits(&mut film, |s| s.says("#set-all").contains("Bring over"));
+        waits(&mut film, |s| s.says("#set-all").contains("bookmarks,"));
         film.rolls(1300.0);
         taps(&mut film, "#set-all");
         waits(&mut film, |s| s.all(".set-tick").len() == 3);
@@ -514,7 +514,7 @@ fn pictures_of_setting_up_this_computer() {
             s.until("both signs", |s| s.all(".boxed.theirs .site-mark").len() == 2);
             shot(&mut s, "1-menu");
             s.press("#set-all");
-            s.until("it counts", |s| s.says("#set-all").contains("Bring over"));
+            s.until("it counts", |s| s.says("#set-all").contains("bookmarks,"));
             shot(&mut s, "2-counted");
             s.press("#set-all");
             s.until("all ticks", |s| s.all(".set-tick").len() == 3);
