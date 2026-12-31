@@ -200,14 +200,13 @@ def main():
         pid = int(subprocess.run(["pgrep", "-f", f"^{exe} serve --control {port}"], capture_output=True, text=True).stdout.split()[0])
 
         def says(when):
-            """Gives what of the heap is in use, and what was given back and stays."""
             own, it, tabs = of(pid), line("stats"), len(line.tabs())
             by = owners(line, data)
             print(f"HOLDS {when}: {own:.0f} MB its own; {it['nodes']} nodes, {it['images']} pictures, {tabs} tabs")
             print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
-            return by["in use, of that:"] + by["given back, and still with Nova"]
+            return own
         first, last = lives(line, data, says, int(how.get("rest", 300)), int(how.get("sessions", 30)), int(how.get("long", 10)), how.get("look"))
-        print(f"THE DAY LEFT {last - first:.1f} MB in the heap")
+        print(f"THE DAY LEFT {last - first:.1f} MB")
         if wrap: line("quit"); run.wait(600)
     finally:
         ends()
