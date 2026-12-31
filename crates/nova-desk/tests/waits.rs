@@ -1125,3 +1125,36 @@ fn what_changed_words_name_stands_in_them_and_nowhere_else() {
         assert_eq!(named, [(8..15, format!("{}{prices}", tools::NAMED))], "it still goes along, restart: {restart}");
     }
 }
+
+/// What a card of questions gave was written on that card, and once it is back the card asks again with it. So its lines go
+/// into no box and no field, and are joined with no other message, which the card would not know again.
+#[test]
+fn what_a_card_gave_goes_back_to_the_card_alone() {
+    const GAVE: &str = "Before I begin\nWhich boxes? | Small | changed\nHow many? | 120 | as you guessed";
+    for way in ["pressed", "with the arrow", "stopped", "removed by a guest"] {
+        let (mut w, t) = at_work(&["One."]);
+        if way == "removed by a guest" {
+            w.all[0].room = true;
+            w.app.link_anew(&mut w.all, 0);
+            w.rest();
+        }
+        w.app.desk.say_back(t, GAVE, vec![]);
+        w.act();
+        w.rest();
+        let it = w.app.desk.said_waiting(t).last().map(|it| (it.item, it.text.to_owned())).unwrap();
+        assert!(it.1.ends_with(GAVE), "{it:?}");
+        assert_eq!(w.app.desk.joins(t, it.0), None, "{way}");
+        match way {
+            "pressed" => assert!(w.app.desk.edit(t, it.0)),
+            "with the arrow" => assert!(w.app.desk.edit_next(t, false)),
+            "stopped" => w.app.desk.stop(t),
+            _ => _ = w.app.desk.remove(t, it.0),
+        }
+        assert!(w.app.desk.edits(t).is_none(), "{way}: nobody writes in it");
+        w.act();
+        w.rest();
+        assert!(!says(&w, t).contains(&it.1), "{way}");
+        let one = if way == "stopped" { "One." } else { "" };
+        assert_eq!(w.app.desk.paper(t).text, one, "{way}");
+    }
+}

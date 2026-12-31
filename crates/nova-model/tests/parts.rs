@@ -489,6 +489,14 @@ fn what_went_back_is_read_again_as_it_was() {
     // One is the beginning of another one, and one has all the others in it.
     let all = questions("Which? | any of Small; Small, blue; Blue; Small, blue; Blue; Small");
     assert_eq!(all[0].given("Small, blue; Blue"), ["Small, blue", "Blue"]);
+    // Own words stand behind what was ticked, and are not one word with it.
+    let all = questions("Which boxes? | any of *Small, Family, Office\nWho? | *Ada, Bo");
+    assert_eq!(
+        all[0].given("Small, Office, one for the neighbours, and a ribbon"),
+        ["Small", "Office", "one for the neighbours, and a ribbon"]
+    );
+    assert_eq!(all[0].given("One for the neighbours, Small"), ["One for the neighbours, Small"]);
+    assert_eq!(all[1].given("Ada, or her brother"), ["Ada, or her brother"], "of these one takes one");
     let mut it = form(FIVE);
     it.title = String::new();
     let back = it.back(&given(&[&["Office"]]));

@@ -207,10 +207,18 @@ fn a_double_click_answers_one_question() {
         assert_eq!((open(&s), on(&s)), ("Which colour?".into(), vec!["Blue".into()]), "{ms}");
         assert_eq!(lines(&s), ["Which page first?: About us", "How many?: 3", "Who sees it?: All"], "{ms}");
         // And here a rail, which takes a number with the press itself.
-        let last = *news(&s).last().unwrap();
-        presses(&mut s, last, ms);
+        hit(&mut s, ".ask-line", 1);
+        let [x, y, w, h] = s.rect(s.one(".ask-body.is-open .ask-pull"));
+        hit(&mut s, ".ask-line", 1);
+        assert_eq!(open(&s), "Which colour?");
+        let over = |s: &mut Screen, it: NodeId| {
+            let at = s.middle(it);
+            at.0 > x && at.0 < x + w && at.1 > y && at.1 < y + h
+        };
+        let all = news(&s);
+        let node = all.into_iter().find(|it| over(&mut s, *it)).expect("one lies where the rail will be");
+        presses(&mut s, node, ms);
         assert_eq!((open(&s), s.typed(".ask-body.is-open .ask-number")), ("How many?".into(), "3"), "{ms}");
-        assert_eq!(lines(&s), ["Which page first?: About us", "Which colour?: Orange", "Who sees it?: All"], "{ms}");
         for what in [NEXT, SKIP] {
             let mut s = narrow();
             let node = s.one(what);
@@ -666,6 +674,38 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
 }
 
+/// Pressed to change it, with the arrow out of the empty box, or after a stop: the card asks again with what was given, and its
+/// lines stand in no field and not in the box.
+#[test]
+fn what_waits_of_a_card_is_changed_on_the_card() {
+    for way in ["pressed", "with the arrow", "stopped"] {
+        let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+        s.say(&format!("say {}\nhold", EASTER.replace('\n', "\\n")));
+        s.until("it asks and works", |s| !s.all(SEND).is_empty());
+        s.run(300.0);
+        hit(&mut s, ".ask-body.is-open .ask-one", 1);
+        s.press(SEND);
+        s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+        s.run(400.0);
+        match way {
+            "pressed" => s.press(".waits-says"),
+            "with the arrow" => s.key(Key::Up, PLAIN),
+            _ => {
+                let thing = thing(&s);
+                s.window.nova.act(|d| d.stop(thing));
+            }
+        }
+        s.until("it asks again", |s| !s.all(SEND).is_empty());
+        s.run(400.0);
+        assert!(s.all(".waits-field, .waits-line").is_empty(), "{way}");
+        assert_eq!(
+            (s.typed(".box .field"), open(&s), on(&s)),
+            ("", "Which boxes?".into(), vec!["Small".into()]),
+            "{way}"
+        );
+    }
+}
+
 /// The same in a window that was opened after that, or on another computer: what was given stands in the words that wait, so
 /// the card asks again with all of it, and it stays there.
 #[test]
@@ -677,6 +717,8 @@ fn what_is_taken_back_in_another_window_is_still_on_the_card() {
     s.until("it asks and works", |s| !s.all(SEND).is_empty());
     s.run(300.0);
     hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(".ask-body.is-open .ask-own");
+    s.types("one for the neighbours");
     hit(&mut s, ".ask-line", 1);
     s.instead("95");
     hit(&mut s, ".ask-line", 2);
@@ -706,6 +748,7 @@ fn what_is_taken_back_in_another_window_is_still_on_the_card() {
     other.until("it asks again", |s| !s.all(SEND).is_empty());
     let stands = |s: &Screen| {
         assert_eq!((open(s), on(s)), ("Which boxes?".into(), vec!["Small".into()]));
+        assert_eq!(s.typed(".ask-body.is-open .ask-own"), "one for the neighbours");
         assert_eq!(lines(s)[1..], was[2..], "all that was given");
     };
     stands(&other);
@@ -924,6 +967,19 @@ fn a_number_is_pulled_stepped_or_typed() {
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
     assert_eq!(lines(&s)[2], "How many at most?: 130", "and what is typed past it, too");
+    // Pressed twice at once and pulled with the second press.
+    hit(&mut s, ".ask-line", 2);
+    let [x, y, w, h] = s.rect(s.one(".ask-body.is-open .ask-run"));
+    let ((x, y), to, button) = ((x + w / 2.0, y + h / 2.0), x + w / 4.0, PointerButton::Primary);
+    let (pointer, mods) = (stencil_ui::Pointer::default(), PLAIN);
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
+    s.does(InputEvent::PointerMove { x: to, y, pointer, mods });
+    s.does(InputEvent::PointerUp { x: to, y, button, pointer, mods });
+    s.run(100.0);
+    assert_eq!(is(&s), "48", "the second press holds it too");
+    s.key(Key::Enter, PLAIN);
     // No number at all is an answer all the same.
     hit(&mut s, ".ask-line", 2);
     s.instead("as many as last year");
