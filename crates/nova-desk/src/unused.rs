@@ -293,6 +293,10 @@ impl Desk {
         all
     }
 
+    pub fn has_closed_tabs(&self) -> bool {
+        !self.closed_tabs().is_empty()
+    }
+
     /// It is open again where it stood, and the person is in it.
     pub fn open_closed(&mut self, id: TabId) {
         self.stale = true;

@@ -2313,8 +2313,33 @@ pub fn short_address(url: &str) -> Option<String> {
     Some(path.map_or(name.clone(), |path| format!("{name}/{}", nova_model::clip(path, 24))))
 }
 
-/// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
+/// What Markdown reads as a link when it is written as one can: a file with spaces or on a drive, and what the menu of a
+/// session copies.
 pub fn drives(text: &str) -> Cow<'_, str> {
+    match copied_links(text) {
+        Cow::Borrowed(text) => file_links(text),
+        Cow::Owned(text) => Cow::Owned(file_links(&text).into_owned()),
+    }
+}
+
+/// `nova://9f3ab2` that stands there by itself leads to what it names.
+fn copied_links(text: &str) -> Cow<'_, str> {
+    let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
+    for at in nova_model::tools::links_at(text) {
+        if text[..at.start].ends_with(['(', '[', '<', '`']) && !text[..at.start].ends_with(" (")
+            || examples.has(at.start)
+        {
+            continue;
+        }
+        let Some(end) = nova_model::tools::end_of(&text[at.clone()]) else { continue };
+        out += &format!("{}[{}](nova:{end})", &text[done..at.start], &text[at.clone()]);
+        done = at.end;
+    }
+    if done == 0 { Cow::Borrowed(text) } else { Cow::Owned(out + &text[done..]) }
+}
+
+/// Protect spaces and quotes in file destinations before Markdown reads them. A drive needs a file URL.
+fn file_links(text: &str) -> Cow<'_, str> {
     let (mut out, mut done, mut examples) = (String::new(), 0, Examples::new(text));
     for (at, _) in text.match_indices("](") {
         let pointed = text[at + 2..].starts_with('<');
@@ -2349,6 +2374,28 @@ mod tests {
 
     // How many letters were read to know whether a link stands in an example.
     thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    #[test]
+    fn a_link_as_it_is_copied_leads_there_and_one_in_an_example_does_not() {
+        let is = "[nova://9f3ab2](nova:9f3ab2)";
+        for (written, leads) in [
+            ("nova://9f3ab2", is.to_owned()),
+            ("See nova://9f3ab2, or (nova://9f3ab2).", format!("See {is}, or ({is}).")),
+        ] {
+            assert_eq!(drives(written), leads);
+        }
+        for same in [
+            "[it](nova:9f3ab2)",
+            "[nova://9f3ab2](nova:9f3ab2)",
+            "<nova://9f3ab2>",
+            "`nova://9f3ab2`",
+            "nova://join/#5d",
+        ] {
+            assert_eq!(drives(same), same);
+        }
+        let example = "```\nnova://9f3ab2\n```";
+        assert_eq!(drives(example), example);
+    }
 
     /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
     #[test]

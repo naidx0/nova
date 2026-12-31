@@ -110,7 +110,9 @@
 .new { flex: none; width: 32px; height: var(--tab-high); margin: 8px 0 0; display: grid; place-items: center; border-radius: var(--r-tab); color: var(--words2); app-region: no-drag; }
 .new:hover { background: var(--raised); }
 /* On their way they pass over the place of the new tab, which would take the press. */
-.tabs ~ :is(.new, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.closed-place { flex: none; width: 24px; }
+.closed-tabs { width: 24px; color: var(--words3); }
 .hold { flex: 1 0 12px; align-self: stretch; }
 
 .system { flex: none; display: flex; app-region: no-drag; }

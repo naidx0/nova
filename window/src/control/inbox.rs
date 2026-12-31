@@ -355,7 +355,7 @@ fn shows(
             let all = cut.map_or(whole.clone(), |at| format!("{}...", whole[..at].trim_end()));
             ui!(retain doc, host =>
                 <div class="need-letter">
-                    if !all.is_empty() { <p class="need-read">{all}</p> }
+                    if !all.is_empty() { <p class="need-read">{|doc: &mut Document, at| super::came::linked(doc, at, &all)}</p> }
                     if let (Some(id), true) = (id, cut.is_some()) {
                         <button class="act bare need-quiet" on:click={press(move |n| change(n, |page, _| page.through.whole = Some(id)))}>"All of it"</button>
                     }

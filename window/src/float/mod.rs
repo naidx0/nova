@@ -28,7 +28,7 @@ use crate::start::Icon;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tidied_tests;
+pub mod tidied_tests;
 mod yes;
 
 pub use yes::{Ask, Writes, Yes};

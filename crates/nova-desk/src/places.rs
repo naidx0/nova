@@ -1037,7 +1037,7 @@ impl Places {
                     group: None,
                     closed: None,
                     tidied: false,
-            by_itself: false,
+                    by_itself: false,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1160,7 +1160,19 @@ impl Places {
         let closed = Some(now);
         self.closes(
             0,
-            Tab { id, strip, tree, at, full: None, talk: None, project: None, group: None, closed, tidied: false, by_itself: false },
+            Tab {
+                id,
+                strip,
+                tree,
+                at,
+                full: None,
+                talk: None,
+                project: None,
+                group: None,
+                closed,
+                tidied: false,
+                by_itself: false,
+            },
         );
     }
 
