@@ -305,3 +305,117 @@ fn one_preview_lets_me_add_several_skills_without_sending_a_pending_choice_twice
     assert!(d.skill_adding(project, &choices[0]));
     assert!(d.take().contains(&Out::Show(Show::Control)));
 }
+
+fn listed(d: &mut Desk, road: &str, project: WorkspaceId, skills: &[Skill], ways: &SkillWays) {
+    let asked: Vec<_> = d.take().into_iter().collect();
+    let mut both = 0;
+    for out in asked {
+        let Out::Say { road: to, up: Up::Get { id, get } } = out else { continue };
+        let got = match get {
+            Get::Skills(p) if p == project => Got::Skills(skills.to_vec()),
+            Get::SkillWays(p) if p == project => Got::SkillWays(ways.clone()),
+            _ => continue,
+        };
+        assert_eq!(to, road, "only its own computer knows");
+        d.hear(road, Down::Got { id, got: Ok(got) });
+        both += 1;
+    }
+    assert_eq!(both, 2, "the list, and which of them can go");
+}
+
+fn acted(d: &mut Desk) -> Vec<(String, ActId, Act)> {
+    let all = d.take().into_iter().filter_map(|out| match out {
+        Out::Say { road, up: Up::Do(it) } => Some((road.to_string(), it.id, it.act)),
+        _ => None,
+    });
+    all.collect()
+}
+
+/// It says "gone" only when its computer said so, and what is refused is there again with the reason.
+#[test]
+fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
+    use nova_desk::skills::Is;
+    let mut d = Desk::open([], 1_750_000_000_000, [4; 16]);
+    connect(&mut d, "one", 0);
+    let project = connect(&mut d, "two", 1);
+    let skill = |id: SkillId| Skill { id, name: "notes".into(), description: "Take notes.".into(), notice: None };
+    let (own, cup) = (skill(SkillId::Project("notes".into())), skill(SkillId::Home("plugins/x/cup".into())));
+    let goes = vec![
+        (own.id.clone(), SkillGoes::Shared),
+        (cup.id.clone(), SkillGoes::Stays("Comes with the plugin Figma".into())),
+    ];
+    let mut ways = SkillWays { goes, gone: vec![] };
+    d.take();
+    d.ask_skills(project);
+    assert_eq!(d.skill_goes(project, &own.id), None, "nobody knows yet");
+    listed(&mut d, "two", project, &[own.clone(), cup.clone()], &ways);
+    assert_eq!(d.skill_goes(project, &own.id), Some(&SkillGoes::Shared));
+
+    d.remove_skill(project, &cup);
+    assert!(acted(&mut d).is_empty(), "one that stays is not even asked for");
+    d.remove_skill(project, &own);
+    d.remove_skill(project, &own);
+    let all = acted(&mut d);
+    let [(road, act, Act::RemoveSkill { id, workspace, skill })] = &all[..] else { panic!("not once: {all:?}") };
+    assert_eq!((&**road, *workspace, skill), ("two", project, &own.id));
+    let is = |d: &Desk| d.skills_went().iter().map(|it| (it.id, it.is)).collect::<Vec<_>>();
+    assert_eq!(is(&d), [(*id, Is::Going)]);
+    let no = No { code: NoCode::Failed, words: "A file of it is open.".into() };
+    d.hear("two", Down::Done { id: *act, outcome: Outcome::No(no.clone()) });
+    assert!(is(&d).is_empty());
+    let outs = d.take();
+    assert!(outs.iter().any(|it| matches!(it, Out::Show(Show::Note(words)) if *words == no.words)), "{outs:?}");
+
+    d.remove_skill(project, &own);
+    let all = acted(&mut d);
+    let [(_, act, Act::RemoveSkill { id, .. })] = &all[..] else { panic!("{all:?}") };
+    d.hear("two", Down::Done { id: *act, outcome: Outcome::Ok });
+    assert_eq!(is(&d), [(*id, Is::Gone)]);
+    ways.goes.remove(0);
+    ways.gone.push(SkillGone { id: *id, skill: own.id.clone(), name: "notes".into(), until: 9 });
+    listed(&mut d, "two", project, std::slice::from_ref(&cup), &ways);
+    assert_eq!(d.skills_gone(project), &ways.gone[..]);
+
+    let gone = ways.gone.remove(0);
+    d.bring_skill(project, &gone);
+    d.bring_skill(project, &gone);
+    let all = acted(&mut d);
+    let [(road, act, Act::BringSkill { id: back, workspace })] = &all[..] else { panic!("not once: {all:?}") };
+    assert_eq!((&**road, back, *workspace), ("two", id, project));
+    assert_eq!(is(&d), [(*id, Is::Coming)]);
+    d.hear("two", Down::Done { id: *act, outcome: Outcome::No(no) });
+    assert_eq!(is(&d), [(*id, Is::Gone)], "it can be asked for again");
+    d.take();
+    d.bring_skill(project, &gone);
+    let act = acted(&mut d).remove(0).1;
+    d.hear("two", Down::Done { id: act, outcome: Outcome::Ok });
+    assert_eq!(is(&d), [(*id, Is::Coming)], "until the list has it");
+    listed(&mut d, "two", project, &[own.clone(), cup], &ways);
+    assert!(is(&d).is_empty() && d.skills_gone(project).is_empty());
+    assert!(d.skills(project).unwrap().unwrap().contains(&own));
+}
+
+#[test]
+fn an_older_computer_shows_its_skills_and_offers_nothing_that_it_cannot_do() {
+    let mut d = Desk::open([], 1_750_000_000_000, [6; 16]);
+    let project = connect(&mut d, "one", 0);
+    let skill = Skill {
+        id: SkillId::Home("notes".into()),
+        name: "notes".into(),
+        description: "Take notes.".into(),
+        notice: None,
+    };
+    d.take();
+    d.ask_skills(project);
+    let no = No { code: NoCode::Invalid, words: "Update Nova on that computer.".into() };
+    for out in d.take() {
+        let Out::Say { up: Up::Get { id, get }, .. } = out else { continue };
+        let got = if let Get::Skills(_) = get { Ok(Got::Skills(vec![skill.clone()])) } else { Err(no.clone()) };
+        d.hear("one", Down::Got { id, got });
+    }
+    assert_eq!(d.skills(project), Some(Ok(std::slice::from_ref(&skill))));
+    assert!(d.skill_goes(project, &skill.id).is_none() && d.skills_gone(project).is_empty());
+    assert!(!d.take().iter().any(|it| matches!(it, Out::Show(Show::Note(_)))), "and nobody is told of it");
+    d.remove_skill(project, &skill);
+    assert!(acted(&mut d).is_empty());
+}

@@ -11,6 +11,9 @@ use std::time::Duration;
 mod heavy;
 
 const DROP: &str = "(wait)";
+/// Enough that it can be known again.
+pub const FERRY: &str = "The ferry over the harbour leaves every 20 minutes from the old pier. On Sundays it does not run after \
+    eight in the evening. A ticket for one person costs 4 euros and is sold on board.";
 
 /// What a site asks before it offers a passkey, and it tells what it heard.
 const ASKS_KEYS: &str = "<script>(async()=>{const P=PublicKeyCredential,C=navigator.credentials,all=P.getClientCapabilities?await P.getClientCapabilities():{};const here=[await P.isUserVerifyingPlatformAuthenticatorAvailable(),await P.isConditionalMediationAvailable()];const yes=Object.keys(all).filter(k=>all[k]&&/passkey|conditional|hybrid|platform/i.test(k));fetch(`/passkeys-${who}?asks=${[typeof C.get,typeof C.create]}&here=${here}&yes=${yes.join()||'none'}`)})()</script>";
@@ -168,6 +171,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "<h1>Thank you, {}</h1><p>Number <b id=number>4711</b> to {} in {} on {}, terms {}</p>",
             field(body, "name"), field(body, "mail"), field(body, "country"), field(body, "day"), field(body, "terms"),
         )),
+        "/ferry" => page(&format!(
+            r#"<link rel=canonical href="/first"><meta property="article:published_time" content="2026-05-14T10:00:00Z"><nav>Home</nav><main>{FERRY}</main>"#
+        )),
+        "/gone/ferry" => page(FERRY),
+        "/club" => page("<h1>Members</h1><form>Name <input autocomplete=username> Password <input type=password></form>"),
         "/drips" => page(&format!("<h1>The beginning</h1>{DROP}<h2>The end</h2>")),
         "/slow" => {
             std::thread::sleep(Duration::from_millis(1500));
@@ -389,6 +397,25 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             r#"<label>Password <input id=p type=password value="tiger-4711"></label><button onclick="p.type=p.type=='text'?'password':'text'">Show</button>
             <button onclick="out.textContent='You typed '+p.value;document.title=p.value">Echo</button><p id=out></p>"#,
         ),
+        // One field lies in a shadow, and the site writes down what stands in them.
+        "/till" => page(
+            r#"<form onsubmit='return false'><label>Card number <input id=c autocomplete=cc-number></label><label>Until <input id=e autocomplete=cc-exp></label>
+            <label>CVC <input id=s name=cvc></label><label>City <input id=t></label></form><div id=h></div><button>Fill</button><button>Echo</button><p id=out></p><script>
+            const r=h.attachShadow({mode:'open'});r.innerHTML='<label>Code <input autocomplete=one-time-code></label>';
+            const all=[c,e,s,t,r.querySelector('input')],on=[...document.querySelectorAll('button')];
+            on[0].onclick=()=>['4111111111111111','11 / 31','737','Berlin','482913'].forEach((it,n)=>all[n].value=it);
+            on[1].onclick=()=>out.textContent='You wrote '+c.value+' and 4111 1111 1111 1111 and '+all[4].value</script>"#,
+        ),
+        // As shops build it: four boxes, a word that only stands beside a field, no word at all, and the frame of a service.
+        "/shops" => page(&format!(
+            r#"<h1>Pay</h1><form onsubmit='return false'><div><span>Number</span><input maxlength=4 size=4><input maxlength=4 size=4><input maxlength=4 size=4><input maxlength=4 size=4></div>
+            <div><b>CVV</b></div><div><input id=v></div><p>Anything</p><input id=x><label>City <input id=t value=Berlin></label></form>
+            <iframe title=Service width=400 height=120 src='http://localhost:{port}/service'></iframe><button>Fill</button><button>Pay</button><p id=out></p><script>
+            const all=[...document.querySelectorAll('input[maxlength]')],on=[...document.querySelectorAll('button')];
+            on[0].onclick=()=>{{['5555','5555','5555','4444'].forEach((it,n)=>all[n].value=it);v.value='919';x.value='4242 4242 4242 4242'}};
+            on[1].onclick=()=>out.textContent='Paid with 5555555555554444, ends in 4444, and 4242-4242-4242-4242'</script>"#
+        )),
+        "/service" => page("<label>Card number <input name=n value='4000 0566 5566 5556'></label><p>For 4000056655665556, ends in 5556</p>"),
         // Uncovered before any agent looks at it.
         "/shown" => page("<label>Password <input id=p type=password value=tiger-4711></label><script>setTimeout(()=>p.type='text',50)</script>"),
         "/room" => page("<button id=wide style='width:300px;height:36px;text-align:center'>Pay <b>now</b></button><button id=small>Go on</button><p id=out></p><script>onmousedown=e=>{const b=e.target.closest('button'),r=document.createRange();if(!b)return;r.selectNodeContents(b);const w=r.getBoundingClientRect();out.textContent+=b.id+(e.clientX>w.right?' beside':' on')+' its words. '}</script>"),
