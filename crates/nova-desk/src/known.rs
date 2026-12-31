@@ -141,6 +141,12 @@ pub fn has_free(agent: &str) -> bool {
     agent == "opencode"
 }
 
+/// What its maker writes about its free models, so that one knows it before the first word:
+/// https://opencode.ai/docs/zen/#privacy. Which of them do changes all the time.
+pub fn learns(agent: &str) -> &'static str {
+    if has_free(agent) { "Some free models may be trained on what you send" } else { "" }
+}
+
 /// How much its installer loads, where that is so much that one waits for it.
 pub fn loads(agent: &str) -> &'static str {
     if agent == "omp" { "About 400 MB" } else { "" }
@@ -447,6 +453,8 @@ mod tests {
         assert_eq!(it.windows, "winget install --id Anomaly.OpenCode --exact --source winget");
         assert!(has_free("opencode") && !takes_others("opencode") && !signs_in_itself("opencode"));
         assert_eq!(under("opencode"), "Free models");
+        assert_eq!(learns("opencode"), "Some free models may be trained on what you send");
+        assert!(KNOWN.iter().all(|it| learns(it.agent).is_empty() != has_free(it.agent)));
         let sign_in = "'/My tools/opencode' auth login".into();
         let info = AgentInfo { name: "opencode".into(), sign_in, ..AgentInfo::default() };
         assert_eq!(updates(&info).as_deref(), Some("'/My tools/opencode' upgrade"));

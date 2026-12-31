@@ -667,6 +667,10 @@ fn goes_on(nova: &mut Nova) {
         // It can answer. The terminal has done its work, unless somebody has gone on typing there.
         let sends = nova.my::<Minute>().sends.take_if(|it| *it == page);
         nova.my::<Minute>().brings = None;
+        // Its installer can be done before one has read that.
+        if !known::learns(&agent).is_empty() {
+            nova.tell(known::learns(&agent));
+        }
         if known::signs_in_itself(&agent) && !terminal::rests(nova, terminal) {
             // It has more to ask, and nobody waits for that. It goes when it is done.
             let command = known::known(&agent).map(known::Known::installs).unwrap_or_default();
@@ -986,10 +990,13 @@ fn sign_of(next: &Could) -> Icon {
     next.uses.filter(|_| next.here).map_or_else(|| marks::agent(&next.agent), |it| marks::service(it.id))
 }
 
-/// How much is on its way, else what its maker says about this sign-in.
+/// How much is on its way, else what its maker says about its free models or about this sign-in.
 fn about(next: &Could, comes: bool) -> Option<&'static str> {
-    let it = if comes { known::loads(&next.agent) } else { next.uses.filter(|_| next.here)?.says };
-    (!it.is_empty()).then_some(it)
+    let it = match comes {
+        true => [known::loads(&next.agent), known::learns(&next.agent)],
+        false => [next.uses.filter(|_| next.here)?.says, ""],
+    };
+    it.into_iter().find(|it| !it.is_empty())
 }
 
 /// So many of them stand on a first page. All are in Connections.

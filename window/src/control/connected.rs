@@ -248,6 +248,9 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         // One that was taken out of Nova before is wanted again.
         Does::Run(command) if let Row::Agent(at) = row => {
             let missing = agent(&nova.desk, at).filter(|it| it.is() == Is::Missing).map(|it| it.name.clone());
+            if let Some(it) = missing.as_deref().map(programs::learns).filter(|it| !it.is_empty()) {
+                nova.tell(it);
+            }
             // Beside another computer it runs behind this list, and its row finds out by itself.
             if first::round::takes(nova, row, does) {
                 return;
