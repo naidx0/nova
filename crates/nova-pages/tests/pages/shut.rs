@@ -484,6 +484,19 @@ fn a_page_says_no_height_before_it_has_a_width() {
     }
 }
 
+/// The words of this one are as wide as they are, whatever the frame is, so nothing of them changes when that gets its width.
+#[cfg_attr(windows, test)]
+fn a_page_with_a_width_of_its_own_says_its_height_once_its_frame_has_one() {
+    let (_data, w) = world();
+    let html = "<style>body{width:600px}</style><p>Words that need a line</p>";
+    let id = w.pages.open(ACCOUNT, &Small { html, wide: 0, ..Small::default() }.address().expect("it is short"));
+    w.until("it is there", || w.heard(id, |news| matches!(news, News::Loaded { .. })));
+    w.wait(Duration::from_millis(500));
+    assert_eq!(last(&w, id).map_or(0.0, |it| it.high), 0.0);
+    w.does(id, "document.querySelector('iframe').style.width = '640px'");
+    w.until("its height", || last(&w, id).is_some_and(|it| it.high > 0.0));
+}
+
 /// Nobody takes a part for all of it.
 #[cfg_attr(windows, test)]
 fn what_is_cut_is_said() {
