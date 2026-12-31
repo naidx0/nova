@@ -4,7 +4,7 @@ use std::sync::Weak;
 
 use crate::lend::Inner;
 use crate::line::Line;
-use crate::{Ear, Messages, Open, Room, Said, Still, Want, WindowId};
+use crate::{Ear, Installed, Messages, Open, Room, Said, Still, Want, WindowId};
 
 const NONE: &str = "Not on Linux.";
 
@@ -84,6 +84,18 @@ pub fn moves() -> bool {
 
 pub fn open() -> Vec<Open> {
     vec![]
+}
+
+pub fn installed() -> Vec<Installed> {
+    vec![]
+}
+
+pub fn starts(_: &Installed) -> Result<(), String> {
+    Err(NONE.into())
+}
+
+pub fn is_of(_: WindowId, _: &Installed) -> bool {
+    false
 }
 
 pub fn picture(_: Line) -> Result<Vec<u8>, String> {

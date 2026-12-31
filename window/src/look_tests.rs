@@ -25,7 +25,7 @@ use super::tests::{page, says};
 use crate::control::{self, List};
 use crate::nova::WALL;
 use crate::tests::Screen;
-use crate::windows::tests::{lies_open, window};
+use crate::windows::tests::{installed, lies_open, of, window};
 
 const LOOKS: [&str; 2] = ["night", "black"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
@@ -434,6 +434,7 @@ fn filling_in_a_password() {
 }
 
 const JARS: &str = "How many jars are left in the stock list?";
+const BOOKS: &str = "Is the rent for December in the books?";
 const CLOSE: &str = "Is the stock list closed for this year?";
 const ORDERS: &str = "Put this month's orders into the stock list.";
 
@@ -445,6 +446,7 @@ fn two_windows() -> Screen {
         (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
         (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
         (ORDERS, borrow("Order form") + "\nwait"),
+        (BOOKS, borrow("Ledger") + "\nsay Yes, the rent is paid."),
         (CLOSE, "call read {\"what\":\"Stock list\"}\nwait".to_owned()),
     ];
     let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
@@ -494,6 +496,30 @@ fn a_window_that_a_lent_program_opens() {
         it.s.say(CLOSE);
         it.s.until("it worked there", |s| s.log().contains("tool read"));
         it.shot("1-opened");
+    });
+}
+
+/// 35, third step: an agent needs a program that is not open.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_program_that_opens_after_the_question() {
+    let made = || {
+        let mut s = two_windows();
+        installed(&mut s, "Ledger", true);
+        s
+    };
+    each("35-start", made, |it| {
+        it.s.say(BOOKS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        it.s.run(600.0);
+        it.shot("1-question");
+        assert!(it.press(&[".question .pill:nth-child(2)"]));
+        it.s.run(300.0);
+        it.shot("2-opens");
+        lies_open(&mut it.s, vec![of(22, "Book of 2026", "Ledger", 30)]);
+        it.s.until("it has it", |s| s.text().contains("Nova may use this window") || s.text().contains("rent is paid"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        it.shot("3-lent");
     });
 }
 
