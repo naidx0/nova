@@ -728,3 +728,28 @@ fn what_the_engine_refuses_stands_in_its_field_again() {
     s.run(400.0);
     assert!(s.all("#centre-words").is_empty());
 }
+
+/// "Z takes back what went last", however long each of them can be taken back.
+#[test]
+fn z_takes_back_the_letter_that_went_after_a_sentence() {
+    let mut s = Screen::with(|data| {
+        super::super::came::tests::letters(data, &[("Ada", "Paper", true), ("Bo", "Plums", true)]);
+    });
+    s.window.nova.act(|d| _ = d.remember(0, "Never on a Friday", None));
+    s.until("the engine has it", |s| s.window.nova.desk.memories().first().is_some_and(|it| it.rev > 0));
+    memory(&mut s);
+    reads(&mut s);
+    s.press(&format!("{SENTENCES} [data-does=forget]"));
+    s.until("it is forgotten", |s| s.window.nova.desk.memories().is_empty());
+    s.run(1_000.0);
+    s.press("#way-everything");
+    s.until("the letters", |s| s.all(".mail-list .mail-one").len() == 2);
+    let line = s.all(".mail-list .mail-one")[0];
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+    super::letter(&mut s, 'e');
+    s.until("one is cleared", |s| s.all(".mail-list .mail-one").len() == 1);
+    super::letter(&mut s, 'z');
+    s.until("the letter is back", |s| s.all(".mail-list .mail-one").len() == 2);
+    assert!(s.window.nova.desk.memories().is_empty(), "and the sentence is not");
+}

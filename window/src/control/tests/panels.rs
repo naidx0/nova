@@ -1202,16 +1202,109 @@ fn a_panel_that_is_put_last_stays_in_sight() {
     let taken = now.remove(1);
     now.push(taken.clone());
     assert_eq!(s.each(NAMES), now);
-    // By key it goes no further than one sees either.
+}
+
+/// "Taken along past the ninth place by key: the panel stays in sight and the keys stay on it. The list opens when it has to."
+#[test]
+fn a_panel_that_is_taken_past_the_last_one_by_key_opens_the_list() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    (0..12).for_each(|n| _ = of(&mut studio, &format!("Project {n:02}"), "Something"));
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("nine", |s| s.each(NAMES).len() == 9);
+    let was = s.each(NAMES);
+    (0..5).for_each(|_| key(&mut s, Key::Down));
+    while s.says(".panel-place.here .panel-name") != was[8] {
+        key(&mut s, Key::Right);
+    }
     s.key(Key::Right, Modifiers { alt: true, ..Modifiers::default() });
     s.run(400.0);
-    assert_eq!(s.each(NAMES), now);
-    s.press("#panels-more");
+    let now = s.each(NAMES);
+    assert_eq!((now.len(), &now[9]), (12, &was[8]));
+    assert_eq!(s.says(".panel-place.here .panel-name"), was[8]);
+    let at = s.one(".panel-place.here");
+    let [_, y, _, h] = s.rect(at);
+    let high = s.window.ui.viewport.h;
+    assert!(y > 0.0 && y + h <= high, "{y} {h} of {high}");
+}
+
+/// "A panel whose last sentence was forgotten stays for the ten seconds, with Undo in it, also when one goes back from it."
+#[test]
+fn the_way_back_stays_on_its_panel_when_one_goes_back_to_all_of_them() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let only = of(&mut studio, "Harbour", "Boats leave at nine");
+    (0..3).for_each(|n| _ = of(&mut studio, &format!("Project {n}"), "Something"));
+    let first = of(&mut studio, "Project 0", "Something else");
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("four", |s| s.each(NAMES).len() == 4);
+    let was = s.each(NAMES);
+    let forgets = |s: &mut Screen, name: &str, id: nova_model::MemoryId, by_key: bool| {
+        super::memory::panel(s, name);
+        s.press(&format!("#knows-{id} [data-does=forget]"));
+        s.until("it is forgotten", |s| s.window.nova.desk.memory_of(id).is_none());
+        s.run(200.0);
+        assert_eq!(s.all(".knows-gone .need-undo").len(), 1, "in its place");
+        if by_key {
+            key(s, Key::Escape)
+        } else {
+            s.press("#panel-back")
+        }
+        s.run(400.0);
+    };
+    forgets(&mut s, "Harbour", only, false);
+    assert_eq!(s.each(NAMES), was, "it stays, and where it was");
+    let place = |s: &Screen, name: &str| {
+        let all = s.all(".panel-place");
+        all.into_iter().find(|it| s.window.ui.text_content(*it).starts_with(name)).unwrap()
+    };
+    let harbour = place(&s, "Harbour");
+    assert!(s.window.ui.text_content(harbour).contains("Boats leave at nineUndo"), "{}", s.says(".knows-panels"));
+    s.press(".panel-place .need-undo");
+    s.until("it is back", |s| s.window.nova.desk.memories().iter().any(|it| it.text == "Boats leave at nine"));
     s.run(200.0);
-    assert_eq!(s.each(NAMES)[..9], now);
-    s.key(Key::Right, Modifiers { alt: true, ..Modifiers::default() });
-    s.run(400.0);
-    assert_eq!(s.each(NAMES)[9], taken);
+    assert!(s.all(".need-undo").is_empty());
+    // One that has others keeps it in the same way, and a press on the rest of it opens it.
+    forgets(&mut s, "Project 0", first, true);
+    let node = place(&s, "Project 0");
+    assert!(s.window.ui.text_content(node).contains("Something elseUndo"), "{}", s.says(".knows-panels"));
+    s.jump(11.0);
+    s.until("after ten seconds it is gone", |s| s.all(".need-undo").is_empty());
+    let only = s.window.nova.desk.memories().iter().find(|it| it.text == "Boats leave at nine").unwrap().id;
+    forgets(&mut s, "Harbour", only, false);
+    assert_eq!(s.each(NAMES).len(), 4);
+    s.jump(11.0);
+    s.until("then the panel goes", |s| s.each(NAMES).len() == 3);
+}
+
+/// "An open panel that is no longer there goes back to all of them, once nothing in it can be taken back."
+#[test]
+fn an_open_panel_that_is_no_longer_there_leads_back_to_all_of_them() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let waits = outside(&mut studio, "Guests get an answer");
+    let only = of(&mut studio, "Harbour", "Boats leave at nine");
+    of(&mut studio, "Tea shop", "Tea is sold in tins");
+    studio.comes(&mut s);
+    memory(&mut s);
+    s.until("three", |s| s.all(".panel-place").len() == 3);
+    s.press(".of-waits .panel-opens");
+    s.until("open", |s| !s.all("#panel-back").is_empty());
+    s.press(&format!("#knows-{waits} [data-does=keep]"));
+    s.until("all of them, for none waits", |s| s.all("#panel-back").is_empty() && s.all(".panel-place").len() == 3);
+    super::memory::panel(&mut s, "Harbour");
+    s.press(&format!("#knows-{only} [data-does=forget]"));
+    s.until("it is forgotten", |s| s.window.nova.desk.memory_of(only).is_none());
+    s.run(500.0);
+    assert_eq!(s.all("#panel-back").len(), 1, "it can be taken back");
+    s.jump(11.0);
+    s.until("all of them", |s| s.all("#panel-back").is_empty() && s.each(NAMES).len() == 2);
+    // The keys are for the page.
+    key(&mut s, Key::Down);
+    s.run(100.0);
+    assert_eq!(s.all(".panel-place.here").len(), 1);
 }
 
 /// "The keyboard is lost when a panel opens or closes": with Tab and Enter one is at the way back, and that leads to the panel.

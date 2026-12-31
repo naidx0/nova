@@ -745,6 +745,42 @@ mod tests {
         assert_eq!(pages::small::waits(&s.window.nova), 1);
     }
 
+    /// "Each picture is written once. Then the 200 hold as many pages as before."
+    #[test]
+    fn the_picture_of_a_page_is_written_once_for_its_card_and_for_the_library() {
+        let mut s = crate::tests::Screen::new();
+        s.window.nova.act(|d| d.go(nova_desk::View::Control));
+        s.run(300.0);
+        s.press("#came-library");
+        s.until("the Library", |s| !s.all(".library").is_empty());
+        let path = s.folder().join("till.html");
+        std::fs::write(&path, "<h1>Till</h1>").unwrap();
+        let (url, site) = (files::file_url(&path.to_string_lossy()), "http://localhost:8080/".to_owned());
+        let nova = &mut s.window.nova;
+        pages::small::fills(nova);
+        for (n, of) in [(1, &url), (2, &url), (1, &site)] {
+            let nova = &mut s.window.nova;
+            nova.my::<Files>().small.retain(|_| false);
+            let had = std::fs::read_dir(nova.data.join("small")).map_or(0, Iterator::count);
+            let id = format!("made-{n}-{of}");
+            asks(nova, id.clone(), of.clone(), ROOM, 2);
+            if n == 1 {
+                s.until("it is to be drawn", |s| pages::small::waits(&s.window.nova) == 1);
+                let mut pixels = vec![PremulRgba8([200, 90, 60, 255]); 1_280 * 960];
+                pixels[..9_000].fill(PremulRgba8([20, 20, 20, 255]));
+                pages::small::shows(&mut s.window.nova, PremulBitmap { width: 1_280, height: 960, pixels });
+            }
+            s.until("its picture", |s| s.window.nova.see::<Files>().small.contains_key(&id));
+            let nova = &mut s.window.nova;
+            let all = std::fs::read_dir(nova.data.join("small")).unwrap().count();
+            assert_eq!(all - had, usize::from(n == 1), "{id}");
+            asks(nova, format!("library-1-{of}"), of.clone(), IN_LIBRARY.1, 2);
+            let its =
+                |s: &crate::tests::Screen| s.window.nova.see::<Files>().small.contains_key(&format!("library-1-{of}"));
+            s.until("the Library has it, too", its);
+        }
+    }
+
     #[test]
     fn a_new_preview_keeps_the_other_warm_previews_and_unfinished_requests() {
         let mut s = crate::tests::Screen::new();

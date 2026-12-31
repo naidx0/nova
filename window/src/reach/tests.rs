@@ -1160,7 +1160,8 @@ fn beside_the_talk_and_in_its_pieces_there_is_one_left_and_one_right_edge() {
                 s.run(600.0);
             }
             let column = s.all(".nova-does")[0];
-            // What a small picture shows has the edges that the file has.
+            // What a small picture shows has the edges that the file has, and the button for more lies over its corner and not
+            // at an edge of the column. All else is asked as before.
             s.one_edge(
                 column,
                 ".nova-who, .side-tabs, .centre-new, .made-picture, .piece-more",

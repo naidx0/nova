@@ -94,6 +94,13 @@ pub fn fills(nova: &mut Nova) {
     }
 }
 
+/// The next one that waits looks like that.
+#[cfg(test)]
+pub fn shows(nova: &mut Nova, dots: PremulBitmap) {
+    let (_, then) = nova.my::<Waits>().0.pop_front().unwrap();
+    then(nova, Some(dots));
+}
+
 #[cfg(test)]
 pub fn waits(nova: &Nova) -> usize {
     nova.see::<Waits>().0.len()
