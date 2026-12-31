@@ -26,6 +26,7 @@ use crate::start::Icon;
 use crate::top::{self, GAP, HAND, LINE, Slots};
 
 mod sorts;
+pub use sorts::{by_key, glides};
 
 pub const SHEET: Sheet = sheet!("moving.css");
 

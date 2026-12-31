@@ -837,6 +837,9 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         // Under the last of them the list goes on.
         if along || to.is_some() || matches!(key, Key::Left | Key::Right) {
             ev.prevent();
+            if let Some(here) = drawn(doc, ".panel-place.here").filter(|_| along) {
+                crate::moving::by_key(doc, here);
+            }
             hand(doc, move |n| {
                 if along {
                     return panels::takes_along(n, matches!(key, Key::Left | Key::Up));

@@ -139,6 +139,27 @@ impl Sorts {
     }
 }
 
+/// Where each stood before keys put one of them elsewhere. Several of those can come between two pictures.
+struct Stood(HashMap<String, Vec2>);
+
+/// A key is about to put one of them elsewhere. `glides` lets them glide there once they are drawn.
+pub fn by_key(doc: &mut Document, node: NodeId) {
+    let named = doc.parent(node).filter(|_| name_of(doc, node).is_some());
+    let Some(among) = named.filter(|it| doc.state::<Stood>(*it).is_none()) else { return };
+    let all = places(doc, among).into_iter().map(|(_, name, r)| (name, corner(r))).collect();
+    doc.set_state(among, Stood(all));
+}
+
+/// This one was put elsewhere, and is over those that it goes by.
+pub fn glides(doc: &mut Document, node: NodeId) {
+    let Some(among) = doc.parent(node) else { return };
+    let (Some(Stood(seen)), Some(name)) = (doc.take_state::<Stood>(among), name_of(doc, node)) else { return };
+    if !doc.reduced_motion {
+        doc.add_class(node, HELD);
+    }
+    rests(doc, among, &seen, &name);
+}
+
 fn rests(doc: &mut Document, among: NodeId, seen: &HashMap<String, Vec2>, held: &str) {
     if !doc.is_attached(among) {
         return;
@@ -154,7 +175,12 @@ fn rests(doc: &mut Document, among: NodeId, seen: &HashMap<String, Vec2>, held: 
         }
         if name == held {
             // Until it has arrived it stays over the others.
-            doc.after_for(node, SLIDES, move |doc| doc.remove_class(node, HELD));
+            doc.after_for(node, SLIDES, move |doc| {
+                // Put elsewhere once more meanwhile, it is still on its way.
+                if glide::off(doc, node).length() < 1.0 {
+                    doc.remove_class(node, HELD);
+                }
+            });
         }
     }
 }

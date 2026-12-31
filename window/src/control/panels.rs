@@ -118,8 +118,13 @@ pub fn takes_along(nova: &mut Nova, back: bool) {
     let before = if back { at.checked_sub(1).map(|to| all.get(to)) } else { Some(all.get(at + 2)) };
     if let Some(before) = before.filter(|_| back || at + 1 < all.len()) {
         nova.act(|d| d.put_panel(&all[at], before));
-        nova.later(|doc, _| in_sight(doc));
     }
+    nova.later(|doc, _| {
+        if let Some(it) = drawn(doc, ".panel-place.here") {
+            moving::glides(doc, it);
+        }
+        in_sight(doc);
+    });
 }
 
 pub fn in_sight(doc: &mut Document) {
