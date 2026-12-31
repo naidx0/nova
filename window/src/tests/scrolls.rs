@@ -155,6 +155,66 @@ fn the_page_keys_go_through_a_talk() {
     assert!(at(&s) > was + high * 0.5, "with less motion it is there at once");
 }
 
+/// Decided 81. However long the way is, its last piece is seen, and one sees from where it came. With less motion it is there
+/// at once, and at the very same place.
+#[test]
+fn whatever_leads_through_a_talk_glides_there() {
+    let mut s = long(8, 0);
+    let (talk, thing) = (s.one(".pane.on .talk-scroll"), s.window.nova.here().unwrap());
+    let at = |s: &Screen| s.window.ui.node(talk).scroll.y;
+    let high = s.rect(talk)[3];
+    // The last words of an early turn.
+    let place = s.window.nova.desk.row_ids(thing).nth(6).unwrap().0.item;
+    let shift = Modifiers { shift: true, ..Modifiers::default() };
+    let press = |key, mods| Box::new(move |s: &mut Screen| s.key(key, mods)) as Box<dyn Fn(&mut Screen)>;
+    let ways = [
+        ("Home", press(Key::Home, Modifiers::default())),
+        ("End", press(Key::End, Modifiers::default())),
+        ("a place in the talk", Box::new(move |s: &mut Screen| s.window.nova.act(|d| d.go_to(thing, Some(place))))),
+        ("Page Down", press(Key::PageDown, Modifiers::default())),
+        ("Page Up", press(Key::PageUp, Modifiers::default())),
+        ("Space", press(Key::Space, Modifiers::default())),
+        ("Shift and Space", press(Key::Space, shift)),
+    ];
+    let mut faults = vec![];
+    for (name, goes) in ways {
+        let from = at(&s);
+        goes(&mut s);
+        let mut way = vec![from];
+        for _ in 0..180 {
+            s.frame();
+            way.push(at(&s));
+        }
+        let to = *way.last().unwrap();
+        let steps: Vec<f32> = way.windows(2).map(|it| it[1] - it[0]).filter(|it| *it != 0.0).collect();
+        // From far away it begins one page before its end.
+        let far = usize::from((to - from).abs() > high);
+        let largest = steps.iter().skip(far).fold(0.0_f32, |most, it| most.max(it.abs()));
+        if (to - from).abs() < 100.0 || steps.len() < 12 || largest > high / 6.0 {
+            faults.push(format!("{name}: from {from} to {to} in {} steps, the largest {largest}", steps.len()));
+        }
+        // What is measured on the way moves the numbers a little, and nobody sees that.
+        if steps.iter().skip(1).any(|it| it.signum() != (to - from).signum() && it.abs() > 60.0) {
+            faults.push(format!("{name} went back: {steps:?}"));
+        }
+        if name == "a place in the talk" {
+            s.window.ui.reduced_motion = true;
+            s.key(Key::End, Modifiers::default());
+            s.run(300.0);
+            goes(&mut s);
+            s.frame();
+            s.frame();
+            let once = at(&s);
+            s.run(300.0);
+            if (at(&s) - once).abs() > 2.0 || (at(&s) - to).abs() > 2.0 {
+                faults.push(format!("{name}: glided to {to}, at once {once}, and then {}", at(&s)));
+            }
+            s.window.ui.reduced_motion = false;
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
 /// `NOVA_PICTURES=<folder>`: Page Up, then Page Down and End, every second picture of a screen of 60.
 #[test]
 #[ignore = "a film to look at"]
