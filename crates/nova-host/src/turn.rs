@@ -1752,7 +1752,7 @@ impl Worker {
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
         let inside = Instant::now() + host.limits.inside;
         let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen);
-        let rest_services = Instant::now() + (host.limits.idle / 2).min(Duration::from_secs(5 * 60));
+        let rest_services = Instant::now() + host.limits.unused();
         let answers = Instant::now() + RECEIPT;
         let tidy = Instant::now() + host.limits.tidy;
         let tidies = self.would_tidy();

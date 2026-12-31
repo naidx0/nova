@@ -243,6 +243,13 @@ pub struct Limits {
     pub paired: Duration,
 }
 
+impl Limits {
+    /// How long a server of agents stays when nobody asks it for anything.
+    fn unused(&self) -> Duration {
+        (self.idle / 2).min(Duration::from_secs(5 * 60))
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
