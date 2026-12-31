@@ -582,6 +582,9 @@ impl Host {
                 None => {}
             }
             if let Some(said) = said {
+                if who.is_none() {
+                    core.plan_of_no_name(&key);
+                }
                 core.plan(Used { agent: key, at: now(), of: who.and_then(|it| it.mark), ..said });
             }
             return;
@@ -716,11 +719,19 @@ impl Core {
             _ = self.store.write(Keep::Soon, |w| w.keep(PLAN_OF, key("plan", agent), Some(&who)));
         }
         let Some(of) = self.plans.iter().find(|it| it.agent == agent).map(|it| it.of) else { return false };
-        let other = !was.is_some_and(|it| it.is(who)) || of.is_some_and(|it| Some(it) != who.mark);
+        let other = was.is_some_and(|it| !it.is(who)) || of.map_or(was.is_none(), |it| Some(it) != who.mark);
         if other {
             self.forget_plan(agent);
         }
         other || of != who.mark
+    }
+
+    /// Whoever is in there now has no name that anybody could tell, so the last one who had one counts as gone. The numbers stay:
+    /// they say themselves whose they are.
+    pub fn plan_of_no_name(&mut self, agent: &str) {
+        if self.plan_of(agent).is_some() {
+            _ = self.store.write(Keep::Soon, |w| w.keep::<Who>(PLAN_OF, key("plan", agent), None));
+        }
     }
 
     /// Nobody is signed in there any more.

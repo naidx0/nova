@@ -36,11 +36,14 @@ pub struct Heard {
     /// The person let it be told to `who`, and to nobody else. Without a name: as long as nobody can tell who is there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lets: bool,
+    /// The program that has it now works with the sign-in of this one, who can be another than the one whose talk it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    with: Option<Who>,
 }
 
 impl Heard {
     pub fn by(who: Option<Who>) -> Self {
-        Self { run: Uuid::new_v4(), who, lets: false }
+        Self { run: Uuid::new_v4(), who, lets: false, with: None }
     }
 
     pub fn lets(who: Option<Who>) -> Self {
@@ -362,32 +365,50 @@ impl Host {
         });
         let theirs = was.ok().flatten().and_then(|it| it.who).filter(|_| goes_on);
         let (host, key, agent, run) = (self.clone(), key.to_owned(), agent.clone(), new.run);
+        self.core().early.insert(run, None);
         self.spawn(async move {
-            let Some(before) = before.await.ok().flatten() else { return };
-            let who = host.who_is_in(&*agent).await.filter(|it| *it == before);
-            host.is_in(&key, who);
-            let who = who.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
-            _ = host.write(Keep::Soon, |w| {
-                // Another program may have it by now.
-                if who.is_none() || heard(w, thing, &key)?.is_none_or(|it| it.run != run) {
-                    return Ok(());
-                }
-                hears(w, thing, &key, Some(&Heard { who, ..new }))
-            });
+            let before = before.await.ok().flatten();
+            let now = if before.is_some() { host.who_is_in(&*agent).await } else { None };
+            if now.is_some() {
+                host.is_in(&key, now);
+            } else {
+                host.core().plan_of_no_name(&key);
+            }
+            let with = now.filter(|_| now == before);
+            let who = with.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
+            if with.is_some() {
+                _ = host.write(Keep::Soon, |w| {
+                    // Another program may have it by now.
+                    if heard(w, thing, &key)?.is_none_or(|it| it.run != run) {
+                        return Ok(());
+                    }
+                    hears(w, thing, &key, Some(&Heard { who, with, ..new }))
+                });
+            }
+            let said = host.core().early.remove(&run).flatten();
+            if let Some((spans, plan)) = said {
+                host.says_used(thing, &key, spans, plan);
+            }
         });
     }
 
-    /// This talk says what is used of the plan. One that began with another account than the one that is in now can mean either
-    /// of them, so that is asked.
+    /// This talk says what is used of the plan. It counts when its program works with the sign-in of who is in now, or when
+    /// neither of them has a name. Else it can mean anybody, so that is asked. What comes before it is known waits for that.
     pub(crate) fn says_used(self: &Arc<Self>, thing: ThingId, key: &str, spans: Vec<Span>, plan: String) {
-        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten().and_then(|it| it.who);
+        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten();
         let mut core = self.core();
-        let both = its.zip(core.plan_of(key));
-        if both.is_some_and(|(its, now)| its.same(now) == Some(false)) {
-            drop(core);
-            return self.plan_soon(key);
+        if let Some(waits) = its.as_ref().and_then(|it| core.early.get_mut(&it.run)) {
+            *waits = Some((spans, plan));
+            return;
         }
-        let of = both.filter(|(its, now)| its.is(*now)).and_then(|(_, now)| now.mark);
+        let of = match (its.and_then(|it| it.with), core.plan_of(key)) {
+            (Some(its), Some(now)) if its.is(now) => now.mark,
+            (None, None) => None,
+            _ => {
+                drop(core);
+                return self.plan_soon(key);
+            }
+        };
         core.used(key, spans, plan, of);
     }
 
@@ -438,6 +459,7 @@ impl Host {
         if first.at(Path::new("")).is_none() {
             return is;
         }
+        let programs = self.core().programs;
         let mut asks = JoinSet::new();
         for id in all.all().filter(|id| is.version.is_some() && *id != all.uses).map(str::to_owned) {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
@@ -449,6 +471,13 @@ impl Host {
         }
         let mut said: Vec<_> = asks.join_all().await.into_iter().flatten().collect();
         said.push((all.uses.clone(), is.signed_in));
+        {
+            let mut core = self.core();
+            // Who signed in while this was asked has numbers of their own by now.
+            let out = said.iter().filter(|it| core.programs == programs && it.1 == Some(false));
+            let out: Vec<_> = out.map(|it| account_key(&is.name, &it.0)).collect();
+            out.iter().for_each(|key| core.plan_of_nobody(key));
+        }
         self.came(&is.name, &mut all, &said);
         let one = |id: &str| {
             let help = self.agent_of(&account_key(&is.name, id)).map(|it| it.help()).unwrap_or_default();

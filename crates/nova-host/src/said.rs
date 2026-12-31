@@ -149,6 +149,9 @@ impl Host {
         if !models.is_empty() {
             lock(&self.models).insert(agent.into(), models.clone());
         }
+        if !signed_in {
+            self.core().plan_of_nobody(agent);
+        }
         let name = of_account(agent).0;
         if self.key_in_use(name) == agent {
             if signed_in {

@@ -89,7 +89,7 @@ use nova_model::{
 use nova_model::{
     LIBRARY,
     files::Files,
-    health::{Device, First, Used},
+    health::{Device, First, Span, Used},
     servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
@@ -488,6 +488,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
+    early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
@@ -683,6 +685,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
