@@ -512,7 +512,7 @@ const SLIDES: [(&str, usize, &str); 22] = [
     ("float/mod.rs", 1, "a menu holds its size while it goes"),
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),
     ("gives.rs", 1, "what was let go over a box is a chip in it: goes"),
-    ("glide.rs", 6, "the pieces themselves"),
+    ("glide.rs", 7, "the pieces themselves"),
     ("helpers/mod.rs", 1, "a line of the list takes another place: goes"),
     ("left/mod.rs", 1, "a line comes, goes or takes another place: slide"),
     ("moving.rs", 2, "what nobody took goes back to its line, its place among the tabs or in the list: goes"),
@@ -520,6 +520,11 @@ const SLIDES: [(&str, usize, &str); 22] = [
     ("pages/view.rs", 1, "a page is told its size once"),
     ("panes/mod.rs", 5, "a half opens and closes, the list gets slim, whole or goes: shapes, covered, goes"),
     ("rove.rs", 1, "the plate under one of several: transform"),
+    (
+        "shown/card.rs",
+        3,
+        "the open question goes past the lines between and they to their place, and once it is sent or put away its edge goes up with all that is under it: goes, draws_up",
+    ),
     ("talk/activity.rs", 1, "the bubble with what Nova does now is as wide as its words: ends"),
     ("talk/crew.rs", 1, "a line of a block of helpers comes in the place of another one: goes, closes"),
     (

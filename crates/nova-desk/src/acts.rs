@@ -21,7 +21,7 @@ use nova_model::{
     changes::DoChanges,
     files,
     plans::DoPlan,
-    rooms::Chosen,
+    rooms::{AGENT, Chosen},
     tools::{HELPER, NAMED, ROUTINE, helpers_in, is_for},
 };
 use serde::{Deserialize, Serialize};
@@ -1121,9 +1121,11 @@ impl Desk {
         self.generated(thing, words, files.into_iter().collect(), false);
     }
 
-    /// What the person gave to a part of an answer that asked for it.
-    pub fn say_back(&mut self, thing: ThingId, words: &str, _files: Vec<String>) {
-        self.say(thing, words);
+    /// What the person gave to a part of an answer that asked for it. In a room only who is called hears it, so its agent is.
+    pub fn say_back(&mut self, thing: ThingId, words: &str, files: Vec<String>) {
+        let called = self.company(thing).map(|_| format!("@{AGENT} {words}"));
+        let words = called.as_deref().unwrap_or(words);
+        if files.is_empty() { self.say(thing, words) } else { self.generated(thing, words, files, false) }
     }
 
     /// What stands in the box of a helper that hears only its session goes there. A session that stands still until this

@@ -4,9 +4,14 @@ For #735.
 
 ## The card in the app
 
-The flow of A in the card of B, as the owner chose it. Two films of the real window with the real engine, only the agent pretends: [wide](card/wide.mp4) and at [400](card/400.mp4). First by hand, then by key.
+The flow of A in the card of B, as the owner chose it. Films of the real window with the real engine, only the agent pretends:
+
+- Answered, first by hand, then by key, and sent: [wide](card/wide.mp4), at [400](card/400.mp4).
+- Put away with "Not now", and opened again: [wide](card/not-now-wide.mp4), at [400](card/not-now-400.mp4).
 
 One question is open, the others say in one line what is filled in. Answered, it closes into its line and the next one opens in the same movement. The card stays as high as it is, so nothing else in the talk moves. Any line opens again. "Send" is there from the first moment, "Skip" at each question, "Not now" at the card.
+
+Sent or put away, it draws up to what is left of it. Its lines, its edge and all that stands under it go as one, and nothing over it moves. The bubble says only what is not as it was guessed.
 
 | Key | |
 |---|---|

@@ -194,10 +194,12 @@ fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
         assert_eq!(s.each(".said .bubble").last().map(String::as_str), Some("As you guessed"));
     }
     two.go("its agent has it", |t| t.a.log().contains("Which boxes? | Small, Family | as you guessed"));
+    two.go("and is done", |t| t.a.window.nova.desk.running().is_empty());
     // The same for a choice of one thing.
     two.a.say("@agent say ```choice\\nThe blue one\\nThe green one\\n```");
     two.there("a choice", |s| !s.all(".part-pick:not([disabled])").is_empty());
-    two.b.press(".part-pick");
+    let blue = two.b.all(".part-pick")[0];
+    two.b.press_with(blue, PointerButton::Primary);
     two.b.press("[data-does=send-picks]");
     two.go("its agent has that too", |t| {
         t.a.log().lines().any(|it| it.contains("The blue one") && !it.contains("choice"))

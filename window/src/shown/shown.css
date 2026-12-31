@@ -156,8 +156,8 @@
 .part-not-free > .digits { font: var(--finds); }
 .part-day b { font: var(--finds); color: var(--words2); }
 .part-day:hover:not([disabled]) { background: var(--soft-on); }
-.part-day:is(.on, .is-open:not(.part-takes)) { background: var(--soft-on); color: var(--words2); }
-.part-day:is(.on, .is-open:not(.part-takes)) b { color: var(--words); }
+.part-day:is(.on, :not(.part-takes).is-open) { background: var(--soft-on); color: var(--words2); }
+.part-day:is(.on, :not(.part-takes).is-open) b { color: var(--words); }
 .picks-rest .says-nothing .part-day { background: var(--under); }
 .picks-rest .says-nothing .part-day b { color: var(--words2); }
 .part-all-hours { display: grid; margin-top: 14px; }

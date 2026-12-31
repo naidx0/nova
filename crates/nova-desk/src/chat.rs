@@ -821,6 +821,13 @@ impl Chat {
         self.items.iter().rev().take(2_000)
     }
 
+    /// Everything behind this one, also what stands beyond a hole, waits to be read, or is on its way to its computer.
+    pub fn after(&self, id: ItemId) -> impl Iterator<Item = &Item> {
+        let from = self.place(id).map_or(self.items.len(), |at| at + 1);
+        let all = self.items.range(from..).chain(self.above.values()).chain(self.typed.iter().map(|it| &it.item));
+        all.filter(move |it| it.id != id)
+    }
+
     pub fn at(&self, n: u64) -> Option<&Item> {
         self.items.get(usize::try_from(n.checked_sub(self.from())?).ok()?)
     }

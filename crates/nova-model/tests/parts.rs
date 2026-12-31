@@ -63,6 +63,9 @@ fn a_comma_can_stand_inside_an_answer() {
         ["Paris, France", "Lyon, France", "Nice, France"]
     );
     assert_eq!(field("Where? | *Paris, France;"), words("", "Paris, France"), "one alone is a guess in words");
+    assert_eq!(field("Where? | words, *The Easter shop"), words("", "The Easter shop"), "as a day has its guess");
+    assert_eq!(field("The sign? | a file, *logo.png"), words("a file", "logo.png"), "nobody chose that one yet");
+    assert!(matches!(field("What is in it? | words, pictures"), Field::List { all, .. } if all.len() == 2));
     // What nobody means as two is one without that.
     assert_eq!(
         several("Small (€18, twelve stems), Family [red, white]"),
@@ -148,6 +151,29 @@ fn a_number_has_an_end_on_both_sides_and_keeps_its_unit() {
     assert_eq!(list(&field("? | 1 to 3 days, *4 to 7 days")).0, ["1 to 3 days", "4 to 7 days"]);
     assert_eq!(field("? | 130 to 20"), words("130 to 20", ""));
     assert_eq!(field("? | 20 to 130, *150"), words("20 to 130", "150"), "a guess that it cannot hold is not lost");
+}
+
+/// Thousands are parted as its agent parts them, and from ten thousand on in any case. A year is none of these.
+#[test]
+fn a_number_is_shown_as_its_agent_writes_numbers() {
+    let number = |line: &str| if let Field::Number(it) = field(line) { it } else { panic!("no number: {line}") };
+    for (line, is, says) in [
+        ("€0 to €1,000 by €50, *400", 1000.0, "€1,000"),
+        ("€1,000.50 to €5,000.50, *€2,500", 2500.0, "€2,500.00"),
+        ("1.000 € to 5.000 €, *2.500 €", 2500.0, "2.500 €"),
+        ("0,5 to 2,5 %, *1,500 %", 1.5, "1,500 %"),
+        ("1000€ to 250000€", 1000.0, "1,000€"),
+        ("1000€ to 250000€", 125_500.0, "125,500€"),
+        ("1990 to 2030, *2027", 2027.0, "2027"),
+        ("0 to 5000 km", 5000.0, "5000 km"),
+        ("-50,000 to 50,000", -1250.0, "-1,250"),
+        ("$-500 to $1,500", -500.0, "-$500"),
+        ("1 % to 8 % by 0.5 %, *4 %", 4.0, "4.0 %"),
+    ] {
+        let it = number(&format!("? | {line}"));
+        assert_eq!(it.says(is), says, "{line}");
+        assert_eq!(it.of(says), Some(is), "{line}: and read again");
+    }
 }
 
 /// What a person types is read as one writes it, never past the ends. A step ends on the next one that there is.

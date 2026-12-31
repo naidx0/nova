@@ -142,3 +142,15 @@ In the line that every answer ends with (copy, how long ago, how long it took) s
 Who hears the window hears of each number which page that is, with nothing opened.
 
 Nova writes all of this down itself ([sources.rs](crates/nova-model/src/sources.rs)). An address is shown without what could be a key in it, and neither an address nor a word of a page goes into a log or an error. The pictures: `pictures_of_an_answer_with_its_sources` in `window/src/talk/sources_tests.rs`.
+
+## Questions in an answer
+
+What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.
+
+Blue is what is chosen and what counts, and nothing else on the card has a color. A cell stands for a question: a line around its number while it waits, a blue one while it is open, and full with a tick once it is answered.
+
+Sent, the open question closes into its line. The lines under it, the edge of the card and all that stands under that go up as one, in 160 ms, by hand and by key. What is left is a record. The bubble of the person says only what is not as it was guessed, question and answer in two columns. Put away, the card is one line, 44 high, and a press opens it again.
+
+What is sent are words that an agent reads as facts, and every window reads from the same words what was answered (`nova_model::parts::Back`). A yes that gives a right and a purchase are never asked for in it, and there is no field for a password, a card or a key.
+
+Look at a change with `pictures_of_the_card`, `pictures_of_a_card_that_is_long` and `film_of_the_card` in [card_tests.rs](window/src/shown/card_tests.rs).

@@ -226,7 +226,7 @@ fn sends(doc: &mut Document, from: NodeId) {
     rests(doc, row);
     hand(doc, move |n| {
         n.quiet::<Kept>().0.remove(&(thing, id));
-        n.say_to(thing, &words);
+        n.act(|d| d.say_back(thing, &words, vec![]));
         n.focus_box();
     });
 }

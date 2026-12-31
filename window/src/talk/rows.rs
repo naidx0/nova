@@ -699,11 +699,12 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let blocks = words.contains("```") || words.contains("~~~");
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
+    let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
     let shown = Shown {
         id: row.id,
-        heard: heard.map(|it| {
+        heard: cards.as_ref().map(|cards| {
             let mut hash = DefaultHasher::new();
-            it.hash(&mut hash);
+            (heard, cards).hash(&mut hash);
             hash.finish()
         }),
         version: row.version,
@@ -807,9 +808,10 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let lists = told.as_ref().is_some_and(|it| it.pages.is_some() && nova.desk.shows_sources(thing, row.id.item));
     doc.toggle_class(node, "row-lists", lists);
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
-    if asks {
+    if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
+        shown::card::stands(doc, node, (thing, shown.id), cards);
     }
     if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
@@ -1498,6 +1500,7 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
         Who::Caller(by) => Some((nova_desk::door::program(&by.name), None)),
         Who::Agent(id) => Some((nova.desk.thing(*id).map_or("another agent".into(), |t| t.name.clone()), Some(*id))),
     };
+    let back = nova_model::parts::Back::read(words);
     // What another agent sends can be a whole report, and what a person pastes a whole page. They come with their beginning.
     let agent = matches!(it.by, Who::Agent(_));
     let long = if agent { words.lines().count() > LINES || words.len() > LETTERS } else { is_long(words) };
@@ -1530,7 +1533,8 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
                         }
                     </div>
                 }
-                if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), shows, &named[..seen])}
+                if let Some(back) = &back { {|doc: &mut Document, at| shown::card::bubble(doc, at, back)} }
+                else if !words.is_empty() { <p class:begins={long && !it.open} class:of-person={!agent}>{|doc: &mut Document, at| super::names::sent(doc, at, (nova, thing), shows, &named[..seen])}
                     if shows.len() < words.len() { {|doc: &mut Document, at| copied_too(doc, at, &words[shows.len()..])} }</p> }
                 if !others.is_empty() {
                     <div class="files">

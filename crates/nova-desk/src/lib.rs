@@ -2981,9 +2981,10 @@ impl Desk {
         self.chat(thing).map_or(&[][..], Chat::rows).iter().map(|slot| (slot.id, slot.version))
     }
 
-    /// What was said and done after this row, from the next one on.
-    pub fn below(&self, _thing: ThingId, _i: usize) -> impl Iterator<Item = &nova_model::Item> {
-        std::iter::empty()
+    /// All that was said and done after this one, also what waits to be read. None of it is made ready to be drawn, so it is
+    /// quick.
+    pub fn below(&self, thing: ThingId, id: ItemId) -> impl Iterator<Item = &nova_model::Item> {
+        self.chat(thing).into_iter().flat_map(move |chat| chat.after(id))
     }
 
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while

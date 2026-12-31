@@ -703,6 +703,24 @@ pub fn opens(doc: &mut Document, node: NodeId, by: f32) {
     doc.animate(node, frames, Timing { duration: UNROLLS, easing: LANDS, ..Timing::default() });
 }
 
+/// It got lower, and its edge goes up from `by` under where it ends. This is the ground of something and nothing is in it.
+pub fn draws_up(doc: &mut Document, node: NodeId, by: f32) {
+    let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));
+    let hold = || Keyframe::new().text(Property::Height, &format!("{}px", (high + by) / zoom));
+    doc.animate(node, vec![hold(), hold()], Timing { duration: SLIDES, easing: LANDS, ..Timing::default() });
+    let [from, to] = [0.0, by].map(|it| format!("inset(0 0 {}px 0 round var(--r-box))", it / zoom));
+    runs(doc, node, Property::ClipPath, &from, &to, SLIDES);
+}
+
+/// What lies over it goes up and uncovers it. `over`: how far down that reaches in it, at first and at the end.
+pub fn bares(doc: &mut Document, node: NodeId, over: [f32; 2]) {
+    if over[0] > LEAST {
+        let zoom = doc.current_zoom(node);
+        let [from, to] = over.map(|it| format!("inset({}px 0 0 0)", it / zoom));
+        runs(doc, node, Property::ClipPath, &from, &to, SLIDES);
+    }
+}
+
 /// `over`: how far its upper edge is under the one that goes down, at first and at the end.
 pub fn uncovers(doc: &mut Document, node: NodeId, over: [f32; 2], long: f64) {
     let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));

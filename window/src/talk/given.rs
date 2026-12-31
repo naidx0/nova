@@ -12,6 +12,7 @@ use nova_pages::others::{Holds, archive_holds, holds};
 use stencil_image::Bitmap;
 use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, PointerButton, ui};
 use stencil_window::read_clipboard;
+use stencil_window::system::OpenDialog;
 
 use super::projects;
 use super::rows::short;
@@ -60,6 +61,24 @@ pub fn put(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     if !free.is_empty() {
         lands(nova, thing, free);
     }
+}
+
+/// One file out of the system's own window, for whoever wants just one. What holds passwords is none of them here either.
+pub fn one_file(nova: &mut Nova, then: impl FnOnce(&mut Nova, PathBuf) + Send + 'static) {
+    nova.choose(OpenDialog::default(), move |nova, all| {
+        let Some(path) = all.into_iter().next() else { return };
+        match holds(&path) {
+            Holds::Nothing => then(nova, path),
+            Holds::Passwords => pages::brings(nova, path),
+            Holds::Archive => {
+                let post = nova.post();
+                std::thread::spawn(move || {
+                    let has = archive_holds(&path);
+                    post.send(move |n: &mut Nova| if has { pages::brings(n, path) } else { then(n, path) });
+                });
+            }
+        }
+    });
 }
 
 fn looks(nova: &mut Nova, thing: ThingId, path: PathBuf) {
