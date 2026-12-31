@@ -169,7 +169,7 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     turns(&mut s, &who[3..4], 703, |it| it.mark = Mark::Asks);
     away(&mut s);
     assert_eq!(names(&s), ["Part 4", "Part 2", "Part 3", "Part 5", "Part 1"]);
-    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waiting", "Testing", "Done"]);
+    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waits", "Testing", "Done"]);
     assert!(s.all(".helpers-all .helpers-head").is_empty());
     assert_eq!(s.each(".helpers-line .helpers-model")[2], "GPT-6.3 Astra");
     assert!(s.each(".helpers-line .helpers-model").iter().all(|it| !it.is_empty()));
@@ -338,7 +338,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
         for it in &words {
             let part = match it.as_str() {
                 "Needs you" => "needs you",
-                "Waiting" => "wait",
+                "Waits" => "wait",
                 "Done" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",

@@ -300,7 +300,7 @@ fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     let line = s.one(&format!("#side-{id}"));
     let end = s.window.ui.text_content(s.part(line, ".end"));
     assert!(
-        end.strip_prefix("until ")
+        end.strip_prefix("Until ")
             .and_then(|it| it.split_once(':'))
             .is_some_and(|(h, m)| h.parse::<u8>().is_ok() && m.len() == 2),
         "{end}"
@@ -451,7 +451,7 @@ fn hour(wide: f32, high: f32) {
     let seen = s
         .sees(".list .session .end")
         .iter()
-        .filter(|it| ["Needs you", "Error", "Stopped", "limit"].iter().any(|word| it.contains(word)))
+        .filter(|it| ["Needs you", "Failed", "Stopped", "limit"].iter().any(|word| it.contains(word)))
         .count();
     h.knows(&format!("the list shows {seen} of {needs}"));
     h.press(s, "#control");

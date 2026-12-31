@@ -65,7 +65,8 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert!(s.all("#about").is_empty(), "not while it only passes");
     s.run(100.0);
     assert_eq!(s.says(".about-name"), name(&s, 0));
-    // Since 25 December a sign says what a line is, and no word does.
+    // Since 25 December a sign said what a line is, and no word did. "Legible text for waiting, running and finished, not just an
+    // icon" (#730): what is done says so, and one that was read and rests has nothing to say.
     // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
     let facts = s.each(".about-says");
     assert!(!facts.is_empty() && !s.says(".about").contains("MacBook"), "{facts:?}");
@@ -813,8 +814,10 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
         ("ready", ".ico", ""),
         ("wrong", ".ico", ""),
         ("busy", ".glyph", "1 min"),
-        ("holds", ".glyph", ""),
-        ("holds", ".ico", "until "),
+        // Two that hold have two signs since 31 December, and each its word: one waited as a Comb that stood still, and that is no
+        // other sign in a glance.
+        ("holds", ".ico", ""),
+        ("holds", ".ico", "Until "),
     ];
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
@@ -824,7 +827,9 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
             let has = |s: &Screen, it: &NodeId| {
                 !s.window.ui.query_all_in(*it, &format!(".stands {sign}")).unwrap().is_empty()
             };
-            let row = s.all(&format!(".session.{light}")).into_iter().find(|it| has(&s, it)).unwrap();
+            let limit = |s: &Screen, it: &NodeId| s.window.ui.text_content(s.part(*it, ".end")).starts_with("Until ");
+            let row = s.all(&format!(".session.{light}")).into_iter();
+            let row = row.into_iter().find(|it| has(&s, it) && limit(&s, it) == (says == "Until ")).unwrap();
             let (stands, end, name) = (s.part(row, ".stands"), s.part(row, ".end"), s.part(row, ".name"));
             let time = s.window.ui.text_content(end);
             assert!(time.starts_with(says) && !time.is_empty() && time != "Waiting", "{light}: {time}");
@@ -852,6 +857,47 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
     }
     let turned = s.all(".turned").len();
     assert_eq!(turned, 0, "nothing moves when the program begins");
+}
+
+/// "Every state has its word, in the row, in the list and for a screen reader" (#730). What works has the Comb, which turns, and
+/// what rests has its dot, and neither has a word.
+#[test]
+fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
+    let mut s = real();
+    let states = [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waits for npm run build")];
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.run(400.0);
+        for (light, word) in states {
+            for row in s.all(&format!(".list .session.{light}")) {
+                let (what, seen) = (s.part(row, ".what"), s.window.ui.text_content(row));
+                let heard = attr(&s, what, "aria-label");
+                if seen.contains("Until ") {
+                    assert!(heard.contains("Until "), "{heard}");
+                    continue;
+                }
+                assert!(heard.contains(word), "{light}: {heard}");
+                // One line has room for the first word alone.
+                let short = if lines == Lines::One { word.split(" for").next().unwrap() } else { word };
+                assert!(seen.contains(short), "{light} in {lines:?}: {seen}");
+            }
+        }
+        for light in ["busy", "read:not(.holds)"] {
+            let all = s.all(&format!(".list .session.{light}"));
+            assert!(!all.is_empty());
+            assert!(
+                all.iter().all(|it| s.window.ui.query_all_in(*it, ".how, .comes-for").unwrap().is_empty()),
+                "{light}"
+            );
+        }
+    }
+    // The slim list has no room for a word: the hint has it, on the card beside the tile.
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(400.0);
+    s.over(s.all(".list .session.holds")[0]);
+    s.run(600.0);
+    let says = s.says(".about-stands");
+    assert!(says.starts_with("Waits for ") || says.starts_with("Until "), "{says}");
 }
 
 #[test]
@@ -884,7 +930,7 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
 fn a_session_whose_command_runs_on_waits_and_is_not_done() {
     let mut s = Screen::new();
     s.say("behind npm run build => 3 files\nsay It builds.");
-    s.until("it waits", |s| !s.all(".session.holds .stands .glyph").is_empty());
+    s.until("it waits", |s| !s.all(".session.holds .stands .ico").is_empty());
     assert_eq!(s.says(".session .end"), "now");
     assert!(s.window.nova.desk.running().is_empty(), "its turn is over");
     let heard = s
@@ -894,7 +940,8 @@ fn a_session_whose_command_runs_on_waits_and_is_not_done() {
         .and_then(|it| it.text())
         .unwrap_or_default()
         .into_owned();
-    assert!(heard.contains("Waiting") && !heard.contains("Done"), "{heard}");
+    assert!(heard.contains("Waits for npm run build") && !heard.contains("Done"), "{heard}");
+    assert!(s.says(".session .where-it-works").starts_with("Waits for npm run build"));
 }
 
 /// Else it looks like one that is done, and somebody who comes back does not know which of them they ended.
@@ -957,9 +1004,9 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     let thing = |s: &Screen, id| mine(s, id, ".where-it-works");
     s.until("their names", |s| all.iter().all(|id| mine(s, *id, ".name").len() > 30));
     assert_eq!(s.rect(s.one(".left"))[2], 272.0);
-    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "One request now, not 41"];
+    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "DoneOne request now, not 41"];
     assert_eq!(all.iter().map(|id| thing(&s, *id)).collect::<Vec<_>>(), says);
-    for (id, word) in all.iter().zip(["Asks you", "Asks you", "Failed", "Done"]) {
+    for (id, word) in all.iter().zip(["Needs you", "Needs you", "Failed", "Done"]) {
         assert_eq!(s.all(&format!("#side-{id} .stands")).len(), 1);
         assert!(!mine(&s, *id, ".end").contains(word), "the sign says it, and here is the time");
         assert!(!mine(&s, *id, ".far").is_empty(), "the computer is on every row");
@@ -982,7 +1029,8 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     s.window.nova.act(|d| d.set("lines", "3"));
     s.run(100.0);
     let word = |id| mine(&s, id, ".comes-for");
-    assert_eq!([all[0], all[2], all[3]].map(word), ["Asks you", "Failed", ""]);
+    // "Needs you" in the list and over the box, and the word for what is done is the owner's: "not just an icon" (#730).
+    assert_eq!([all[0], all[2], all[3]].map(word), ["Needs you", "Failed", ""]);
     assert!(
         all.iter().all(|id| !mine(&s, *id, "").contains("prices.csv") && mine(&s, *id, ".where-it-works").is_empty())
     );
@@ -2468,10 +2516,12 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
     let head = s.rect(head)[0];
     let mut seen = std::collections::BTreeMap::new();
     for row in rows {
-        for (of, ends) in [(".name", false), (".works-in .fades", false), (".end", true), (".far", true)] {
+        // Since a word says how it stands (#730) that begins the second line, and the project stands behind it.
+        const SECOND: &str = ".where-it-works > *";
+        for (of, ends) in [(".name", false), (SECOND, false), (".end", true), (".far", true)] {
             // In the group of its folder the head says the project, once for all of them.
             let its = s.window.ui.query_all_in(row, of).unwrap();
-            let within = of == ".works-in .fades" && !s.window.ui.query_all_in(row, "[id^='in-']").unwrap().is_empty();
+            let within = of == SECOND && !s.window.ui.query_all_in(row, "[id^='in-']").unwrap().is_empty();
             let Some(node) = its.first().copied() else {
                 assert!(within, "{of} of {:?}", s.window.ui.text_content(row));
                 continue;

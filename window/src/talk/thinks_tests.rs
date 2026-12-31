@@ -442,6 +442,19 @@ fn long() -> String {
     format!("think {}The end.\nhold", "It asks once more, and then again.\\n\\n".repeat(30))
 }
 
+/// Where the talk stands in this picture and in the four after it: on GitHub's Windows one was wrong that is right elsewhere.
+fn goes_on_as(s: &mut Screen) -> String {
+    let mut all = vec![];
+    for _ in 0..5 {
+        let list = s.one(".talk-scroll");
+        let ui = &s.window.ui;
+        let (y, most) = (ui.node(list).scroll.y, ui.max_scroll(list).y);
+        all.push(format!("{y} of {most}, hidden: {}, unseen: {}", ui.occluded(), s.window.nova.unseen));
+        s.frame();
+    }
+    all.join("; ")
+}
+
 /// The newest line of a long thought stands in sight, in this picture and in all that follow.
 fn stands_at_its_end(s: &mut Screen) {
     for n in 0..20 {
@@ -456,7 +469,8 @@ fn stands_at_its_end(s: &mut Screen) {
         let box_ = s.rect(s.one(".dock"))[1];
         assert!(
             words <= box_ + 1.0 && words > box_ - 160.0,
-            "picture {n}: its end is at {words}, the box at {box_}, {place}"
+            "picture {n}: its end is at {words}, the box at {box_}, {place}; {}",
+            goes_on_as(s)
         );
         s.frame();
     }

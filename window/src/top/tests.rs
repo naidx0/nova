@@ -1802,3 +1802,18 @@ fn presses_twice(wide: f32) -> bool {
     }
     stays
 }
+
+/// "In tabs there is no room for a word: there the shape alone has to do it, and the hint says the word" (#730).
+#[test]
+fn the_hint_of_a_tab_says_for_whom_it_waits() {
+    let mut s = Screen::new();
+    s.say("behind npm run build => 3 files\nsay It builds.");
+    s.until("it waits", |s| !s.all(".session.holds .stands .ico").is_empty());
+    s.run(100.0);
+    let tab = s.one(".tab.on");
+    let says = |what: &str| s.window.ui.attr(tab, what).and_then(|it| it.text()).unwrap_or_default().into_owned();
+    assert!(says("title").contains("\nWaits for npm run build"), "{}", says("title"));
+    assert!(says("aria-label").ends_with(", Waits for npm run build"), "{}", says("aria-label"));
+    assert_eq!(s.window.ui.query_all_in(tab, ".held .ico").unwrap().len(), 1, "and its shape");
+    assert!(!s.window.ui.text_content(tab).contains("Waits"), "no word on it");
+}
