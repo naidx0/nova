@@ -355,6 +355,34 @@ async fn page(w: &mut Window, look: brain::Look) -> Vec<brain::Talk> {
     found.unwrap()
 }
 
+/// The window asks for a look and for the list at once, and both look at the cards. The one that began before these came was
+/// over last, and all three went to Done with their cards still open.
+#[tokio::test]
+async fn a_look_that_is_over_late_puts_nothing_away_that_came_meanwhile() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let slack = Slack::open().await;
+    slack.connected(&mut w, at).await;
+    let [late, held] = ["slow-cards", "held-cards"].map(|it| at.join(it));
+    std::fs::write(&late, "").unwrap();
+    let look = brain::Look { count: 20, ..brain::Look::default() };
+    w.send(Up::Get { id: 80, get: Get::Inbox(brain::AskBrain::Look(look)) });
+    w.until("it saw the cards", |_| held.exists()).await;
+    slack.says("D0000ADA", "", "U0000ADA", 9, "Is the paper 300 g?");
+    slack.says("C00DESIGN", "", "U000GRACE", 7, &format!("Can <@{ME}> look at the plan?"));
+    w.until("two wait", |w| came(w, "slack").len() == 2).await;
+    let had = w.got.len();
+    w.send(Up::Get { id: 81, get: Get::Inbox(brain::AskBrain::Now) });
+    w.until("the look after it", |w| w.got.len() > had).await;
+    std::fs::remove_file(&held).unwrap();
+    w.until("the one before", |w| w.got.len() > had + 1).await;
+    let all = talks(&mut w, "").await;
+    let wait: Vec<_> = all.iter().filter(|it| it.feed == "slack" && it.card.is_some()).map(|it| &*it.who).collect();
+    assert_eq!(wait.len(), 2, "their cards are open: {all:?}");
+}
+
 #[tokio::test]
 async fn what_was_written_to_me_in_slack_comes_once_with_names_and_the_rest_of_a_channel_does_not() {
     let folder = tempfile::tempdir().unwrap();

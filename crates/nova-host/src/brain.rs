@@ -663,6 +663,13 @@ impl Host {
         let why = |no: No| no.words;
         let lost = |e: nova_store::Error| e.to_string();
         let cards = self.standing(&self.core()).map_err(lost)?;
+        #[cfg(feature = "pretend")]
+        if fs::rename(self.folder.join("slow-cards"), self.folder.join("held-cards")).is_ok() {
+            // As on a busy computer: another look is quicker than this one, here until a test says so.
+            while self.folder.join("held-cards").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
         self.from_cards();
         // One that was answered as a card is done here, too.
         let open: HashMap<String, (DecisionId, String)> = cards
