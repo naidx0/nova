@@ -334,6 +334,67 @@ fn a_stop_brings_the_changed_words_back_too() {
     assert_eq!(w.app.desk.paper(t).text, "One.\n\nThree.\n\nTwo, changed.");
 }
 
+/// Nova said that nothing there can be stopped, and once the line was back the messages were gone from their turn all the same.
+#[test]
+fn a_stop_that_is_given_up_takes_nothing_back_either() {
+    let went = |w: &World| -> Vec<&'static str> {
+        let is = |up: &Up| match up {
+            Up::Do(it) if matches!(it.act, Act::TakeBack { .. }) => Some("back"),
+            Up::Do(it) if matches!(it.act, Act::Stop { .. }) => Some("stop"),
+            _ => None,
+        };
+        w.app.ups.iter().filter_map(is).collect()
+    };
+    let (both, box_of) =
+        (|| vec!["One.".to_owned(), "Two.".into()], |w: &World, t| w.app.desk.paper(t).text.to_owned());
+    for comes in [true, false] {
+        let (mut w, t) = at_work(&["One.", "Two."]);
+        w.app.link_anew(&mut w.all, 0);
+        w.act();
+        w.app.notes.clear();
+        let pressed = w.app.now;
+        w.app.desk.stop(t);
+        w.act();
+        if comes {
+            w.rest();
+            assert_eq!(went(&w), ["back", "back", "stop"], "none of them begins when the turn has ended");
+        } else {
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)]);
+            w.app.now += 2 * 60 * 60_000;
+            w.rest();
+            assert_eq!(went(&w), Vec::<&str>::new());
+            assert_eq!((says(&w, t), box_of(&w, t)), (both(), String::new()), "as if nobody had pressed it");
+            w.app.desk.stop(t);
+            w.act();
+            w.rest();
+        }
+        assert_eq!((says(&w, t), box_of(&w, t)), (vec![], "One.\n\nTwo.".into()), "the line came in time: {comes}");
+    }
+}
+
+/// The new words are in the box at once. The message waits on as it was, and the next Stop brings its words back too.
+#[test]
+fn a_stop_that_is_given_up_loses_no_words_of_the_one_that_is_being_changed() {
+    let (mut w, t) = at_work(&["One.", "Two."]);
+    let two = of(&w, t, "Two.");
+    w.app.desk.edit(t, two);
+    w.app.desk.edited(t, |it| it.text = "Two, changed.".into());
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.desk.stop(t);
+    w.app.now += 30_000;
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into(), "Two.".into()], "Two, changed."));
+    w.app.desk.typed(t, "");
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec![], "One.\n\nTwo."));
+}
+
 /// The second is removed before the answer about the first has come. Neither is in the box, and Undo brings back each.
 #[test]
 fn two_that_are_removed_at_once_are_in_no_box_and_both_come_back() {

@@ -16394,6 +16394,23 @@ fn a_server_is_not_started_by_a_press_that_waited_for_the_line() {
     assert_eq!(starts(&w), 1, "pressed again it goes out");
 }
 
+/// What its agent may do goes out before it, and is not answered yet.
+#[test]
+fn end_now_that_waits_goes_out_once_however_often_it_is_pressed() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.desk.stop(t);
+    w.app.desk.let_here(t, Rights::Reads);
+    w.app.desk.end_now(t);
+    w.app.desk.end_now(t);
+    w.act();
+    w.rest();
+    let ends = w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::End { .. })));
+    assert_eq!(ends.count(), 1);
+}
+
 /// Three presses in three sessions, and one thing to say.
 #[test]
 fn several_stops_that_no_line_came_for_say_so_once() {
