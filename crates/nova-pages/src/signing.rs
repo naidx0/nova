@@ -14,7 +14,7 @@ use super::{Inner, Pages};
 use crate::line::Job;
 #[cfg(windows)]
 use crate::signs::lasting;
-use crate::signs::{Agents, OTHER, Sent, has_marks, list_of, signed_in};
+use crate::signs::{Agents, Sent, has_marks, list_of, signed_in};
 use crate::{End, Form, Holder, Logins, Making, News, Offer, PageId, Profile, Secret, Uuid, origin_of, site_of};
 
 /// A site has taken a sign-in when its form is gone for so long. Some take it away while they look.
@@ -96,7 +96,7 @@ impl Pages {
     }
 
     /// Writes one that is kept into the form of the page that the person has in front of them. Never while an agent has
-    /// the page, and never into another site than the one it was kept for.
+    /// the page, and never into another site than the one it was kept for, with a lock or before it had one.
     pub fn fill(&self, id: PageId, name: &str, done: impl FnOnce(Result<(), String>) + 'static) {
         let Some(page) = self.0.page(id).filter(|page| !page.lent()) else {
             return done(Err("Nothing is filled in on a page that an agent has.".into()));
@@ -550,20 +550,13 @@ impl Page {
         });
     }
 
-    /// Nothing is offered that is kept already, or that nobody could keep. Neither is what is sealed until Hello opens it:
-    /// it is kept, and nobody can say yet whether it is another.
+    /// Nothing is offered that is kept already, or that nobody could keep.
     fn offers(&self, sent: Sent) {
-        let known = self.up.upgrade().and_then(|inner| {
+        let other = self.up.upgrade().and_then(|inner| {
             let logins = inner.logins.borrow();
-            logins.as_ref().map(|all| all.secret(&sent.origin, &sent.name))
+            logins.as_ref()?.can_keep(&sent.origin, &sent.name, &sent.secret)
         });
-        let other = match known {
-            Some(Ok(None)) => false,
-            Some(Ok(Some(kept))) if kept != sent.secret => true,
-            // Nobody opens the one that is there any more.
-            Some(Err(why)) if why == OTHER => true,
-            _ => return,
-        };
+        let Some(other) = other else { return };
         let offer = Offer { origin: sent.origin.clone(), name: sent.name.clone(), other };
         self.signing.borrow_mut().offered = Some(sent);
         self.tell(News::Offers(Some(offer)));
