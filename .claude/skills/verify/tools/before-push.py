@@ -117,6 +117,14 @@ def the_words(change):
             if re.search("[\u2014\u00b7]", it): raise Red(f"{file}, line {no}, has a long dash or a middle dot. Write a comma, a colon or two sentences.")
 
 
+def the_clash(change):
+    """Whether it still goes into `next`. No run is red for it, whoever joins it has the work."""
+    if not git("rev-parse", "--verify", "-q", "origin/next", ok=False): return
+    done = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", change.commit, "origin/next"], capture_output=True, text=True)
+    # An older git knows no such words and ends with more than 1.
+    if done.returncode == 1: left_out.append(f"it clashes with `next` in {', '.join(done.stdout.split()[1:4])}")
+
+
 def the_format(change):
     """How a file is set out turns no run red, so it is only said."""
     rustfmt = os.path.join(os.path.dirname(CARGO), "rustfmt")
@@ -332,6 +340,7 @@ def unchecked(change):
 def quick(change):
     the_message(change)
     the_words(change)
+    the_clash(change)
     the_format(change)
 
 
