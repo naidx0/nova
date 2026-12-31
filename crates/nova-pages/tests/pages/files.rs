@@ -26,11 +26,13 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_file_without_a_page_is_loaded_again", a_file_without_a_page_is_loaded_again),
     ("a_file_gets_its_name_when_all_of_it_is_there", a_file_gets_its_name_when_all_of_it_is_there),
     ("a_file_that_nobody_can_look_for_is_not_taken_for_gone", a_file_that_nobody_can_look_for_is_not_taken_for_gone),
+    ("a_file_on_a_disk_that_is_away_is_not_taken_for_gone", a_file_on_a_disk_that_is_away_is_not_taken_for_gone),
     (
         "a_file_that_took_the_name_meanwhile_stays_and_so_does_mine",
         a_file_that_took_the_name_meanwhile_stays_and_so_does_mine,
     ),
     ("a_file_that_somebody_took_away_did_not_come", a_file_that_somebody_took_away_did_not_come),
+    ("what_came_when_nova_ended_goes_at_a_later_start", what_came_when_nova_ended_goes_at_a_later_start),
     ("a_file_that_is_stopped_ends_no_other_of_its_name", a_file_that_is_stopped_ends_no_other_of_its_name),
     ("a_file_comes_to_its_end_though_its_page_is_closed", a_file_comes_to_its_end_though_its_page_is_closed),
 ];
@@ -286,6 +288,30 @@ fn a_file_that_somebody_took_away_did_not_come() {
     assert_eq!(folder.join("huge.bin").exists(), !gone);
 }
 
+/// Nobody can go on with it, and nobody knows what it is.
+#[cfg_attr(windows, test)]
+fn what_came_when_nova_ended_goes_at_a_later_start() {
+    let (data, w) = world();
+    let folder = data.path().join("down");
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    std::fs::write(folder.join("own.bin"), "mine").expect("a file");
+    drop(w);
+    let left = || std::fs::read_dir(&folder).expect("the folder").count();
+    assert_eq!(left(), 2);
+    // On Windows the engine has its hand on it for a moment longer than Nova lives.
+    for _ in 0..20 {
+        let next = World::new(data.path());
+        next.wait(Duration::from_millis(500));
+        if left() == 1 {
+            break;
+        }
+    }
+    assert_eq!(left(), 1, "the half file stays for ever");
+    assert_eq!(std::fs::read(folder.join("own.bin")).expect("their own"), b"mine");
+}
+
 /// A disk that is away for a moment gives no answer. The file is whole, and was deleted.
 #[cfg(target_os = "macos")]
 fn a_file_that_nobody_can_look_for_is_not_taken_for_gone() {
@@ -300,6 +326,22 @@ fn a_file_that_nobody_can_look_for_is_not_taken_for_gone() {
     let ended = || said(&w, page).into_iter().find(|(_, it)| matches!(it, Download::Done | Download::Stopped));
     w.until("its end", || ended().is_some());
     may(0o755);
+    let (file, how) = ended().expect("its end");
+    assert_eq!((how, std::fs::metadata(file).map(|it| it.len()).ok()), (Download::Done, Some(700_000)));
+}
+
+/// Its folder is not there at all then, and a file that is missing in no folder was not taken away.
+#[cfg(target_os = "macos")]
+fn a_file_on_a_disk_that_is_away_is_not_taken_for_gone() {
+    let (data, w) = world();
+    let (folder, away) = (data.path().join("down"), data.path().join("away"));
+    w.pages.downloads_into(&folder);
+    let page = w.open_as(Profile::Mine, "/huge");
+    w.until("half of it", || said(&w, page).iter().any(|(_, it)| matches!(it, Download::Comes(50..))));
+    std::fs::rename(&folder, &away).expect("away");
+    let ended = || said(&w, page).into_iter().find(|(_, it)| matches!(it, Download::Done | Download::Stopped));
+    w.until("its end", || ended().is_some());
+    std::fs::rename(&away, &folder).expect("back");
     let (file, how) = ended().expect("its end");
     assert_eq!((how, std::fs::metadata(file).map(|it| it.len()).ok()), (Download::Done, Some(700_000)));
 }

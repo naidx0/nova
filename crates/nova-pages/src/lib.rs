@@ -22,6 +22,7 @@ mod look;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod others;
+mod parts;
 mod program;
 pub mod programs;
 mod reads;
