@@ -474,10 +474,16 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, words: &str, lit:
     // Whoever connects one is led there by its name.
     let id = if let Hit::Connect(it) = hit { Some(format!("find-{}", it.key)) } else { None };
     let heard = heard(nova, hit, words, alike);
+    let site = match hit {
+        Hit::Thing(id, _) if matches!(sign, Sign::None | Sign::Seen) => pages::icon(nova, Some(*id)),
+        Hit::Visited(address, _) => pages::known_icon(nova, address),
+        _ => None,
+    };
     let (to, mut button) = (hit.clone(), NodeId::default());
     let node = ui!(retain doc, at =>
         <button ref={&mut button} id={id} class="hit" class:on={lit} role="option" aria-selected={lit.to_string()} tabindex="-1" on:click={opens(move |n| go(n, to.clone()))}>
             if *hit == Hit::Nova { <span class="mark">{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> }
+            else if let Some(site) = site { {|doc: &mut Document, at| pages::site(doc, at, site)} }
             else { {|doc: &mut Document, at| marks::draw(doc, at, sign, icon)} }
             <span class="says">
                 if *hit == Hit::Nova { <span class="fades more">{ASKS}<span class="name">{&*name}</span></span> }
