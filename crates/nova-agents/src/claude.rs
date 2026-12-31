@@ -13,7 +13,7 @@ use crate::{
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
     AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Rights, Slash, Spent,
-    Step, StepState, Tool, Wants, Why,
+    Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -404,13 +404,27 @@ fn models(all: &[Value]) -> Vec<ModelInfo> {
 
 fn model(model: &Value) -> ModelInfo {
     let efforts = list(&model["supportedEffortLevels"]).iter();
+    let is = model["resolvedModel"].as_str();
     ModelInfo {
         id: text(&model["value"]).into(),
-        label: text(&model["displayName"]).into(),
+        label: numbered(text(&model["displayName"]), is.unwrap_or_default()),
         efforts: efforts.map(|effort| text(effort).into()).collect(),
         usual: None,
-        is: model["resolvedModel"].as_str().map(Into::into),
+        is: is.map(Into::into),
     }
+}
+
+/// Where its program may ask nobody it calls its models "Opus" and "Sonnet (1M context)" alone. Which one that is changes with
+/// its version, so the number stands there: "Opus 5.6".
+fn numbered(name: &str, is: &str) -> String {
+    let (own, more) = name.split_at(name.find(" (").unwrap_or(name.len()));
+    // Where another shop sells it, its id has more in it than that.
+    let ours = is.starts_with("claude-") && !is.contains(['@', ':']);
+    if !ours || own.contains(|c: char| c.is_ascii_digit()) {
+        return name.into();
+    }
+    let named = model_name(is);
+    if named.starts_with(own) { named + more } else { named }
 }
 
 /// How long a command may run, for this program. https://code.claude.com/docs/en/tools-reference
