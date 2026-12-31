@@ -16219,6 +16219,9 @@ fn stop_waits_for_a_line_that_is_being_made_and_goes_out_once() {
             w.app.notes.clear();
             press(&mut w.app.desk, t, item);
             w.act();
+            // Nothing shows for some of them that it was pressed, so it is pressed again.
+            press(&mut w.app.desk, t, item);
+            w.act();
             let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
             assert_eq!((sent(&w), &w.app.notes), (0, &vec![]), "{what}: too early, and nobody is away");
             if fails {
@@ -16296,6 +16299,98 @@ fn a_stop_waits_half_a_minute_for_the_line_and_then_it_goes_nowhere_and_says_so(
             assert_eq!(sent(&w), 1, "{what}: pressed again it goes out");
         }
     }
+}
+
+/// The first line can be given up for a fresh one before anybody greets. What was pressed meanwhile was gone without a word.
+#[test]
+fn a_stop_that_waits_goes_out_with_a_fresh_line_and_its_time_runs_on() {
+    for (what, press, is) in STOPS {
+        for comes in [true, false] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let (pressed, stops) = (w.app.now, w.app.desk.stopping(t));
+            w.app.now += 5_000;
+            w.app.link_anew(&mut w.all, 0);
+            w.act();
+            assert_eq!(w.app.desk.stopping(t), stops, "{what}: what it said is gone");
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            if comes {
+                w.rest();
+                assert_eq!((sent(&w), &w.app.notes), (1, &vec![]), "{what}: it went with the line before");
+                // What left on a line that broke is not sent once more: nobody knows whether it did its work.
+                w.app.link_anew(&mut w.all, 0);
+                w.rest();
+                assert_eq!(sent(&w), 1, "{what}: once");
+                continue;
+            }
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)], "{what}");
+            assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
+            w.rest();
+            assert_eq!(sent(&w), 0, "{what}: too late");
+        }
+    }
+}
+
+/// What its agent may do goes out before all else, and its computer has to answer that first. It never did, and the talk said
+/// for ever that it stops.
+#[test]
+fn a_stop_behind_what_nobody_answers_is_given_up_too() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.notes.clear();
+    w.app.desk.let_here(t, Rights::Reads);
+    w.app.desk.stop(t);
+    let pressed = w.app.now;
+    let host = w.all[0].me.clone();
+    let nova = ThingId(host.id.0);
+    let start = StartId(w.all[0].id());
+    w.app.desk.hear(&road(0), Down::Welcome { protocol: PROTOCOL, host, start, nova });
+    w.act();
+    let left = |w: &World| w.app.ups.iter().any(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::Stop { .. })));
+    assert!(!left(&w), "the other one goes first");
+    w.app.now = pressed + 20_000;
+    w.act();
+    assert_eq!((w.app.desk.button(t), w.app.desk.stops_in(t)), (Round::Stopping, None), "nobody there heard of it");
+    w.app.now = pressed + 30_000;
+    w.act();
+    assert_eq!(w.app.notes, [words::no_stop(words::COMPUTER_SILENT)]);
+    assert!(!w.app.desk.stopping(t) && !left(&w));
+}
+
+/// It waited with the Stops, and nobody took it back: two hours later a server started.
+#[test]
+fn a_server_is_not_started_by_a_press_that_waited_for_the_line() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    w.app.notes.clear();
+    w.app.desk.turn_job(t, JobId(t.0), true);
+    w.act();
+    assert_eq!(w.app.notes, [words::no_change(words::COMPUTER_SILENT)], "nobody said that it is away");
+    w.app.now += 2 * 60 * 60_000;
+    w.rest();
+    let starts =
+        |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if matches!(it.act, Act::Job { .. }))).count();
+    assert_eq!(starts(&w), 0);
+    w.app.desk.turn_job(t, JobId(t.0), true);
+    w.act();
+    assert_eq!(starts(&w), 1, "pressed again it goes out");
 }
 
 /// Three presses in three sessions, and one thing to say.

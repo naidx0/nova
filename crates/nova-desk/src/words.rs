@@ -1042,6 +1042,11 @@ pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
 }
 
+/// The same of what counts only at once.
+pub fn no_change(away: &str) -> String {
+    format!("{away}, so nothing there was changed.")
+}
+
 pub fn lost(computer: &str) -> String {
     format!("{} is away. It goes on when that is back", or_computer(computer))
 }
