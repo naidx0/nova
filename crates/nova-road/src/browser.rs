@@ -2,6 +2,7 @@
 use crate::{
     dial,
     exchange::refused,
+    stands::Stand,
     wire::{self, OPEN, gone},
 };
 use iroh::{
@@ -38,7 +39,7 @@ impl Profile {
     }
 }
 
-pub struct Reader(RecvStream, dial::Watch, Connection);
+pub struct Reader(RecvStream, dial::Watch, Connection, Arc<Stand>);
 
 impl AsyncRead for Reader {
     fn poll_read(
@@ -51,7 +52,12 @@ impl AsyncRead for Reader {
         if buf.filled().len() > before {
             self.1.read();
         }
-        result.map_err(|error| wire::why(&self.2, error))
+        result.map_err(|error| {
+            if wire::says_bye(&self.2) {
+                self.3.bye();
+            }
+            wire::why(&self.2, error)
+        })
     }
 }
 
@@ -78,6 +84,7 @@ pub struct Browser {
     broke: Arc<dial::Broke>,
     /// The line that is in use, or was.
     line: Arc<Mutex<Option<WeakConnectionHandle>>>,
+    stand: Arc<Stand>,
 }
 
 async fn bind(builder: Builder, key: &SecretKey, relays: &RelayMode) -> io::Result<Endpoint> {
@@ -126,7 +133,7 @@ impl Browser {
         let host = profile.host;
         let map = relays.relay_map();
         let endpoint = bind(builder, &profile.key, &relays).await?;
-        let broke = Arc::new(dial::Broke::default());
+        let (broke, stand) = (Arc::new(dial::Broke::default()), Arc::new(Stand::default()));
         let mut line = None;
         let first = if profile.pending {
             let offer = request.map(|((_, id), digits)| (id, digits));
@@ -136,7 +143,7 @@ impl Browser {
             profile.pending = false;
             profile.save(store).await?;
             line = Some(peer.weak_handle());
-            Some((Reader(from, watch(&peer, &broke), peer), to))
+            Some((Reader(from, watch(&peer, &broke), peer, stand.clone()), to))
         } else {
             None
         };
@@ -150,7 +157,27 @@ impl Browser {
             first: Arc::new(Mutex::new(first)),
             broke,
             line: Arc::new(Mutex::new(line)),
+            stand,
         })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn works(&self) -> bool {
+        for relay in self.relays.urls::<Vec<_>>() {
+            if dial::answers(&relay).await {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ends once it is certain that the computer is away. While the phone itself has no net nobody knows that.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn gone(&self) {
+        let line = || self.line.lock().ok().and_then(|it| it.as_ref()?.upgrade());
+        let heard = || line().map_or(0, |it| it.stats().udp_rx.bytes);
+        let up = || self.end.try_lock().is_ok_and(|it| it.endpoint.as_ref().is_some_and(dial::seems));
+        self.stand.gone(heard, up, || self.works()).await
     }
 
     async fn endpoint(&self) -> io::Result<Endpoint> {
@@ -219,7 +246,8 @@ impl Browser {
         self.end.lock().await.anew = None;
         let (mut to, from) = peer.open_bi().await.map_err(gone)?;
         to.write_u8(OPEN).await?;
-        Ok((Reader(from, watch(&peer, &self.broke), peer), to))
+        self.stand.here();
+        Ok((Reader(from, watch(&peer, &self.broke), peer, self.stand.clone()), to))
     }
 }
 

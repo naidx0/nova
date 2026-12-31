@@ -49,6 +49,10 @@ enum Ask {
     Connect(EndpointId),
     InviteThread(ThingId),
     Guests,
+    /// The answer comes once it is certain that this one is away.
+    Gone(EndpointId),
+    /// And here when it says that it is awake.
+    Calls(EndpointId),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,6 +177,15 @@ impl Control {
         Ok(())
     }
 
+    /// Waits for an answer that can take hours. An error: the engine ended, or it is an older one that hangs up on this.
+    async fn waits(mut pipe: Box<dyn Stream>, what: Ask) -> io::Result<()> {
+        send(&mut *pipe, what).await?;
+        match read(&mut *pipe).await? {
+            Answer::Done => Ok(()),
+            _ => Err(refused(())),
+        }
+    }
+
     pub fn road(&self, id: EndpointId) -> impl nova_link::Road + Clone + use<> {
         Via(self.clone(), id)
     }
@@ -187,6 +200,31 @@ impl nova_link::Road for Via {
 
     fn patience(&self) -> Duration {
         crate::dial::PATIENCE
+    }
+
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            // While the engine here starts anew nobody knows anything. One that never knows the question is an older one.
+            let mut tries = crate::stands::LONG.as_secs();
+            while tries > 0 {
+                if let Ok(pipe) = self.0.0.dial().await {
+                    if Control::waits(pipe, Ask::Gone(self.1)).await.is_ok() {
+                        return;
+                    }
+                    tries -= 1;
+                }
+                sleep(Duration::from_secs(1)).await;
+            }
+        })
+    }
+
+    fn calls(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            let Ok(pipe) = self.0.0.dial().await else { return std::future::pending().await };
+            if Control::waits(pipe, Ask::Calls(self.1)).await.is_err() {
+                std::future::pending().await
+            }
+        })
     }
 
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
@@ -390,6 +428,15 @@ impl Service {
                 let road = if let Some((_, road)) = first { road } else { self.get().await?.road(id)? };
                 return Ok((Answer::Done, Some(road.dial().await?)));
             }
+            Ask::Gone(_) | Ask::Calls(_) if !self.known()? => return Err(refused(())),
+            Ask::Gone(id) => {
+                self.get().await?.road(id)?.gone().await;
+                Answer::Done
+            }
+            Ask::Calls(id) => {
+                self.get().await?.road(id)?.calls().await;
+                Answer::Done
+            }
         };
         Ok((answer, None))
     }
@@ -416,7 +463,13 @@ impl Service {
     async fn serve(&self, mut local: Box<dyn Stream>) -> io::Result<()> {
         let ask = timeout(WAIT, read(&mut *local)).await.map_err(gone)??;
         let invites = matches!(ask, Ask::Invite);
-        let (reply, remote) = match self.answer(ask).await {
+        let waits = matches!(ask, Ask::Gone(_) | Ask::Calls(_));
+        let answer = tokio::select! {
+            it = self.answer(ask) => it,
+            // Whoever asked has heard it in another way, or left.
+            _ = local.read_u8(), if waits => return Ok(()),
+        };
+        let (reply, remote) = match answer {
             Ok(ok) => ok,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (Answer::Refused, None),
             Err(e) if e.to_string() == nova_keys::OLDER => (Answer::Closed, None),

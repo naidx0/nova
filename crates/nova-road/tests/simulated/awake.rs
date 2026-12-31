@@ -9,16 +9,18 @@ use super::{
     window::Window,
 };
 use nova_desk::Reach;
-use nova_link::{Out, Road, open};
+use nova_link::{Out, Road, open, until_known};
 use nova_model::afar::{Between, Helps, Looked};
 use std::time::Duration;
 use tokio::{
     task::JoinSet,
-    time::{Instant, advance, sleep, timeout, timeout_at},
+    time::{Instant, advance, timeout, timeout_at},
 };
 
 /// What an agent's question gets, `ASK` in `nova-host/src/tools/afar.rs`.
 const ASK: Duration = Duration::from_secs(3);
+/// Who comes from sleep is there again within this time.
+const WAKES: Duration = Duration::from_secs(1);
 const SEEDS: u64 = 3;
 
 #[derive(Clone, Copy)]
@@ -60,13 +62,18 @@ struct Days<'a> {
     agent: Option<Instant>,
     asks: JoinSet<bool>,
     asleep: bool,
+    /// When it was awake again. It has a second to be there.
+    woke: Option<Instant>,
+    /// How often the window was opened.
+    opened: u128,
     /// Since when the window says away of one that is awake.
     since: Option<Instant>,
 }
 
 /// One look as `start` does it for an agent.
 async fn looks(road: nova_road::Road) -> bool {
-    let once = async || {
+    let road = &road;
+    let once = || async move {
         let (mut ear, line, send) = open(road.dial().await.ok()?);
         line.send(Out::words(&Between::Helpers(Helps::Look { repo: None, stands: false })).ok()?);
         tokio::select! {
@@ -74,22 +81,13 @@ async fn looks(road: nova_road::Road) -> bool {
             it = ear.next::<Looked>() => it.ok(),
         }
     };
-    let asks = async {
-        for _ in 0..3 {
-            if once().await.is_some() {
-                return true;
-            }
-            sleep(Duration::from_millis(100)).await;
-        }
-        false
-    };
-    timeout(ASK, asks).await.unwrap_or(false)
+    until_known(road, ASK, 15 * ASK, once).await.is_ok()
 }
 
 impl Days<'_> {
     fn sees(&mut self) {
         let away = self.far.desk.computers().first().is_some_and(|it| it.reach == Reach::Away);
-        if away && !self.asleep {
+        if away && !self.asleep && self.woke.is_none_or(|at| at.elapsed() >= WAKES) {
             if self.since.is_none() {
                 self.count.said += 1;
                 self.since = Some(Instant::now());
@@ -116,6 +114,9 @@ impl Days<'_> {
                 }
                 until = until.min(*next);
             }
+            if let Some(at) = self.woke.map(|at| at + WAKES).filter(|at| *at > Instant::now()) {
+                until = until.min(at);
+            }
             if let Ok(step) = timeout_at(until, self.far.step()).await {
                 step.expect("what comes is in order and once");
             }
@@ -141,17 +142,24 @@ impl Days<'_> {
                 self.net.restore();
             }
             Shut(s) => {
-                self.net.cut();
                 self.asleep = true;
+                self.devices.host.leaves();
+                self.passes(Duration::from_millis(200)).await;
+                self.net.cut();
                 self.passes(secs(s)).await;
                 self.asleep = false;
                 self.net.restore();
+                self.woke = Some(Instant::now());
+                let host = self.devices.host.clone();
+                tokio::spawn(async move { host.back().await });
             }
             Moves(at) => self.net.move_node(at),
             Opens(s) => {
                 self.net.cut();
                 let saved = std::mem::take(&mut self.far.saved);
-                self.far = self.devices.open(saved, 5).expect("the window opens");
+                // Two windows of the same salt give the same ids.
+                self.opened += 1;
+                self.far = self.devices.open(saved, 5 + self.opened).expect("the window opens");
                 self.far.flush().expect("it asks");
                 self.passes(secs(s)).await;
                 self.net.restore();
@@ -165,6 +173,8 @@ async fn plays(seed: u64, day: &Day, all: &[It], agent: bool, forgets: bool) -> 
     let net = Net::new(seed, day.clone());
     let devices = Devices::new(&net).await.expect("devices");
     let engine = start(dir.path(), &devices);
+    // A computer that wakes calls the others, as it does with a real one behind each window.
+    let _door = devices.window.door();
     let mut far = devices.pair().await.expect("pair");
     far.until(|w| w.listed && w.here() && w.agents).await.expect("first list");
     if forgets {
@@ -180,6 +190,8 @@ async fn plays(seed: u64, day: &Day, all: &[It], agent: bool, forgets: bool) -> 
         agent,
         asks: JoinSet::new(),
         asleep: false,
+        woke: None,
+        opened: 0,
         since: None,
     };
     let mut said = vec![];

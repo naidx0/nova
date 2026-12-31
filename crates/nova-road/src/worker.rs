@@ -40,6 +40,10 @@ impl Road for Browser {
         crate::dial::PATIENCE
     }
 
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(Browser::gone(self))
+    }
+
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async move {
             let (from, to) = self.streams().await?;
