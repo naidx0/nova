@@ -666,21 +666,26 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
 /// one every 3. Helpers are not in it: their programs go as soon as they are done.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
 /// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
+/// "Before" is ten minutes out of sight and nothing before Enter, as it was on a Mac and Linux.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, of a minute"]
+#[ignore = "a measurement, of two minutes"]
 async fn a_day_of_programs() {
     const MINUTE: Duration = Duration::from_millis(40);
     println!(
-        "| day | rests unseen for | agent | programs begun | of them for an old talk | rest for, on average | at most |"
+        "| day | out of sight | stay ready | agent | programs begun | of them for an old talk | rest for, on average | at most |"
     );
-    println!("|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|");
     let real = Limits::default();
-    for (day_is, apart, minutes_long, unseen) in [
-        ("calm", 14, 480, 1),
-        ("calm", 14, 480, 10),
-        ("full", 3, 210, 1),
-        ("full", 3, 210, 10),
-        ("full, memory is short", 3, 210, 10),
+    let mut sums = vec![];
+    for (day_is, apart, minutes_long, unseen, ready) in [
+        ("calm", 14, 480, 10, 5),
+        ("calm", 14, 480, 2, 5),
+        ("calm", 14, 480, 2, 2),
+        ("full", 3, 210, 10, 5),
+        ("full", 3, 210, 2, 5),
+        ("full", 3, 210, 2, 2),
+        ("full, memory is short", 3, 210, 10, 5),
+        ("full, memory is short", 3, 210, 2, 5),
     ] {
         let folder = tempfile::tempdir().unwrap();
         let lives = Lives::default();
@@ -689,8 +694,11 @@ async fn a_day_of_programs() {
         assert_eq!(names.len(), 7, "{names:?}");
         let scaled = |it: Duration| it.mul_f64(MINUTE.as_secs_f64() / 60.0);
         let limits = Limits {
+            ready,
             idle: scaled(real.idle),
             unseen: MINUTE * unseen,
+            inside: scaled(real.inside),
+            soon: scaled(real.soon),
             wakes: scaled(real.wakes),
             short: if day_is.contains("short") { |_| true } else { |_| false },
             tight: scaled(real.tight),
@@ -710,20 +718,8 @@ async fn a_day_of_programs() {
         }
         let began = Instant::now();
         let mut alive: Vec<(usize, usize)> = vec![];
-        // Who is worked with in which minute: each session four times within half an hour, two others in between, and every
-        // third once more an hour later.
-        let mut day: Vec<(u32, usize, &str)> = vec![];
-        for n in 0..30 {
-            let from = apart * n as u32;
-            let words = |turn: u32| match (n % 10, turn) {
-                (4, 3) => "serve it",
-                (_, 0) => "what is this",
-                _ => "test it",
-            };
-            day.extend((0..4).map(|turn| (from + turn * 9, n, words(turn))));
-            day.extend((n % 3 == 0).then_some((from + 27 + 60, n, "test it")));
-        }
-        day.sort_unstable();
+        let day = day(apart);
+        let later = day.len() - 30;
         let mut next = day.into_iter().peekable();
         for minute in 0..minutes_long {
             while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
@@ -748,7 +744,7 @@ async fn a_day_of_programs() {
             let rested: Vec<_> =
                 all.iter().filter_map(|it| Some(minutes(it.gone?.saturating_duration_since(it.rests)))).collect();
             println!(
-                "| {day_is} | {unseen} min | {agent} | {} | {} | {:.1} min | {:.1} min |",
+                "| {day_is} | {unseen} min | {ready} | {agent} | {} | {} | {:.1} min | {:.1} min |",
                 all.len(),
                 all.iter().filter(|it| it.resumed).count(),
                 rested.iter().sum::<f64>() / rested.len().max(1) as f64,
@@ -756,13 +752,92 @@ async fn a_day_of_programs() {
             );
         }
         let sum = |of: fn(&(usize, usize)) -> usize| alive.iter().map(of).sum::<usize>() as f64 / alive.len() as f64;
-        println!(
-            "| {day_is} | {unseen} min | **all** | {} | {} | alive {:.1} on average, {} at most; at rest {:.1} on average | |",
+        let anew = all.iter().filter(|it| it.resumed).count();
+        sums.push(format!(
+            "| {day_is} | {unseen} min | {ready} | {} | {:.1} | {} | {:.1} | {} of {later} |",
             all.len(),
-            all.iter().filter(|it| it.resumed).count(),
             sum(|it| it.0),
             alive.iter().map(|it| it.0).max().unwrap_or_default(),
             sum(|it| it.1),
-        );
+            later.saturating_sub(anew),
+        ));
+    }
+    println!(
+        "\n| day | out of sight | stay ready | programs begun | there on average | at most | at rest on average | later messages that found theirs there |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
+    sums.iter().for_each(|it| println!("{it}"));
+    println!(
+        "\nHow often the one that is wanted next would be among those that rest, when so many stay for so long:\n"
+    );
+    println!("| day | out of sight | 1 | 2 | 3 | 4 | 5 | 6 | 8 |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for (day_is, apart) in [("calm", 14), ("full", 3)] {
+        for most in [2, 10, u32::MAX] {
+            let day = day(apart);
+            let found = |stay: usize| {
+                let there = |at: usize| {
+                    let (minute, n, _) = day[at];
+                    let Some(last) = day[..at].iter().rposition(|it| it.1 == n) else { return false };
+                    let others: std::collections::HashSet<_> = day[last + 1..at].iter().map(|it| it.1).collect();
+                    others.len() < stay && minute - day[last].0 <= most
+                };
+                (0..day.len()).filter(|at| there(*at)).count()
+            };
+            let all = [1, 2, 3, 4, 5, 6, 8].map(|it| found(it).to_string()).join(" | ");
+            let most = if most == u32::MAX { "no end".into() } else { format!("{most} min") };
+            println!("| {day_is}, {} later messages | {most} | {all} |", day.len() - 30);
+        }
+    }
+}
+
+/// Who is worked with in which minute: each session four times within half an hour, two others in between, and every third
+/// once more an hour later.
+fn day(apart: u32) -> Vec<(u32, usize, &'static str)> {
+    let mut day = vec![];
+    for n in 0..30 {
+        let from = apart * n as u32;
+        let words = |turn: u32| match (n % 10, turn) {
+            (4, 3) => "serve it",
+            (_, 0) => "what is this",
+            _ => "test it",
+        };
+        day.extend((0..4).map(|turn| (from + turn * 9, n, words(turn))));
+        day.extend((n % 3 == 0).then_some((from + 27 + 60, n, "test it")));
+    }
+    day.sort_unstable();
+    day
+}
+
+/// Somebody comes back to a session whose agent has gone, types for two seconds and sends. "Before" is without a word to the
+/// engine while they type. `cargo nextest run -p nova-host --run-ignored all -E 'test(how_long_one_waits)' --no-capture`
+#[tokio::test]
+#[ignore = "a measurement, of half a minute"]
+async fn how_long_one_waits_for_an_agent_that_had_gone() {
+    println!("| its start takes | from Enter until it hears, before | now |");
+    println!("|---|---|---|");
+    for start in [100, 1_000, 3_000] {
+        let mut took = vec![];
+        for writes in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+            let limits = Limits { unseen: Duration::from_millis(200), spare: || true, ..Limits::default() };
+            let _host = Here::with(folder.path(), &[&a], limits);
+            let mut w = Window::open(folder.path());
+            let (thing, p) = worked(&mut w, &mut programs).await;
+            timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays");
+            w.look_at(thing).await;
+            a.slow.store(start, SeqCst);
+            if writes {
+                let workspace = w.things[&thing].workspace;
+                w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of("a") })));
+            }
+            w.wait(2_000).await;
+            let since = Instant::now();
+            w.say(thing, "and now?").await;
+            programs.next().await.hear().await;
+            took.push(since.elapsed().as_millis());
+        }
+        println!("| {start} ms | {} ms | {} ms |", took[0], took[1]);
     }
 }
