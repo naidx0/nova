@@ -420,10 +420,17 @@ pub struct Entry<'a> {
     pub leave: Option<fn(&mut Nova)>,
 }
 
+/// This field in this place, if it stands there already. By its name alone one would find that of the pane that is just left:
+/// the new one is drawn before the old one goes.
+pub fn stands(doc: &Document, at: NodeId, id: &str) -> Option<NodeId> {
+    let is = |it: NodeId| doc.attr(it, "id").and_then(|it| it.text()).is_some_and(|it| it == id);
+    doc.children(at).iter().find_map(|it| if is(*it) { Some(*it) } else { stands(doc, *it, id) })
+}
+
 impl Entry<'_> {
     pub fn draw(self, doc: &mut Document, at: NodeId) -> NodeId {
         let Self { id, name, begins, secret, types, enter, leave } = self;
-        let fresh = doc.get_element_by_id(id).is_none();
+        let fresh = stands(doc, at, id).is_none();
         let node = ui!(retain doc, at =>
             <input id={id} class="types centre-entry" type={if secret { "password" } else { "text" }} autocomplete="off" placeholder={name} aria-label={name}
                 on:input={move |doc: &mut Document, ev: &mut Event| {
@@ -458,7 +465,7 @@ pub fn begun(
     says: impl Fn(&mut Nova, &str) + 'static,
 ) -> NodeId {
     let begins = page.begun.get(&about).map_or("", |it| it);
-    let fresh = doc.get_element_by_id(id).is_none();
+    let fresh = stands(doc, at, id).is_none();
     let of = about.clone();
     let some = |it: &str| !it.trim().is_empty();
     let types = move |n: &mut Nova, text: &str| {
@@ -498,7 +505,7 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
     };
     let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
     let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
-    let fresh = doc.get_element_by_id(WORDS).is_none();
+    let fresh = stands(doc, at, WORDS).is_none();
     let node = ui!(retain doc, at =>
         <div class="says-to">
             <div>{|doc: &mut Document, at| Entry { id: WORDS, name, begins: "", secret: false, types: Some(Rc::new(types)), enter: enter.clone(), leave: Some(leave) }.draw(doc, at)}</div>
@@ -508,7 +515,7 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
             }}><i:arrow-up/></button>
         </div>
     );
-    if let Some(it) = doc.get_element_by_id(WORDS).filter(|_| fresh) {
+    if let Some(it) = stands(doc, node, WORDS).filter(|_| fresh) {
         doc.focus(it);
     }
     node
@@ -519,7 +526,7 @@ pub fn field<'a>(what: Field, name: &'a str, begins: &'a str) -> impl Fn(&mut Do
     move |doc, at| {
         let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
         let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
-        let fresh = doc.get_element_by_id(WORDS).is_none();
+        let fresh = stands(doc, at, WORDS).is_none();
         let node =
             Entry { id: WORDS, name, begins, secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at);
         if fresh {

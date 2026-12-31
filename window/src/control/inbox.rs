@@ -404,7 +404,7 @@ fn editor(doc: &mut Document, at: NodeId, nova: &Nova, through: &Through, id: De
     } else {
         "Your words there"
     };
-    let fresh = doc.get_element_by_id(WORDS).is_none();
+    let fresh = row::stands(doc, at, WORDS).is_none();
     let mut field = NodeId::default();
     let send = move |n: &mut Nova| pressed(n, &Press::Send(id));
     let as_it_is = likely.then(|| begins.to_owned());
