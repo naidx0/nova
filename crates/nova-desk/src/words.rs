@@ -233,6 +233,21 @@ pub(crate) fn it_is_away(computer: &str) -> String {
     if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
 }
 
+/// Of a letter that was sent in that moment.
+pub(crate) fn line_broke(computer: &str) -> String {
+    let (it, to) = if computer.is_empty() { ("it", String::new()) } else { (computer, format!(" to {computer}")) };
+    format!("The line{to} broke. You see here whether it went once {it} is back.")
+}
+pub(crate) fn did_not_arrive(computer: &str) -> String {
+    let to = if computer.is_empty() { String::new() } else { format!(" to {computer}") };
+    format!("It did not go, the line{to} broke. Press Send again.")
+}
+
+pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
+    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    format!("{name}: {words}")
+}
+
 /// Of a letter that the person sent.
 pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
     let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };

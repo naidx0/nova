@@ -52,6 +52,8 @@ pub struct Letter {
     typed: Option<Ms>,
     /// The question that is on its way.
     asks: Option<(u64, Did)>,
+    /// The line broke after Send, before this question. It is not known whether its engine heard it.
+    broke: Option<u64>,
     /// Its engine has it since this question.
     kept: Option<u64>,
     /// Files of this computer that wait until it is begun.
@@ -378,8 +380,14 @@ impl Desk {
         if it.at < had.it.at {
             return;
         }
+        // What goes is what its engine has.
+        let goes = !matches!(it.stage, Stage::Draft | Stage::Unknown);
+        if goes {
+            (had.typed, had.broke) = (None, None);
+            had.wrong.clear();
+        }
         let own = had.typed.is_some() || had.asks.is_some();
-        let says = if own && had.is_draft() { had.it.says.clone() } else { it.says.clone() };
+        let says = if own && had.is_draft() && !goes { had.it.says.clone() } else { it.says.clone() };
         if says != had.it.says {
             had.turn += 1;
         }
@@ -403,6 +411,12 @@ impl Desk {
         let was = self.writes.all.clone();
         for it in all {
             self.letter_in(on, it, clock);
+        }
+        let name = self.came_at(on).map(|h| self.nick(h)).unwrap_or_default();
+        for it in self.writes.all.iter_mut().filter(|it| it.on == on) {
+            if it.broke.take_if(|since| *since < asked).is_some() && it.it.stage == Stage::Draft {
+                it.wrong = words::did_not_arrive(&name);
+            }
         }
         self.writes.all.retain(|it| {
             let gone = it.on == on && it.kept.is_some_and(|since| since < asked) && !ids.contains(&it.it.id);
@@ -452,12 +466,35 @@ impl Desk {
             }
             // It was dropped.
             Ok(_) => {}
+            Err(no) if did == Did::Sends && no.words == nova_model::BROKE => self.send_broke(id),
+            // It went with the words of the press on Send, and says so itself.
+            Err(_) if did == Did::Keeps && !had.is_draft() => {}
             Err(no) => match did {
                 Did::Begins | Did::Sends => had.wrong = no.words,
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
         }
+        self.show(Show::Control);
+    }
+
+    /// The line to this computer ended. A press on Send ends with it: hours later the letter can say something else.
+    pub(crate) fn letters_lost(&mut self, on: HostId) {
+        let sends = |it: &&Letter| it.on == on && it.sends();
+        let lost: Vec<_> = self.writes.all.iter().filter(sends).map(|it| (it.it.id, it.asks)).collect();
+        for (id, ask) in lost {
+            ask.map(|it| self.asked.remove(&it.0));
+            self.send_broke(id);
+        }
+    }
+
+    fn send_broke(&mut self, id: Uuid) {
+        let on = self.letter(id).and_then(|it| self.came_at(it.on)).map(|h| self.nick(h)).unwrap_or_default();
+        let asks = self.asks;
+        let Some(it) = self.letter_mut(id) else { return };
+        (it.asks, it.broke, it.wrong) = (None, Some(asks), words::line_broke(&on));
+        let words = words::of_letter(&it.it, &it.wrong);
+        self.say_note(&words);
         self.show(Show::Control);
     }
 

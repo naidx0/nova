@@ -1160,6 +1160,7 @@ impl Desk {
     pub(crate) fn came_lost(&mut self, h: usize) {
         self.sends_lost(h);
         let Some(on) = self.hosts[h].id else { return };
+        self.letters_lost(on);
         if let Some(part) = self.came.part(on) {
             if part.waits {
                 part.asks_anew();

@@ -206,14 +206,15 @@ impl Host {
             DoLetter::Send { id, says } => {
                 let until = now() + self.limits.undo.as_millis() as Ms;
                 self.changes_letter(id, |it| match it.stage {
-                    Stage::Draft | Stage::Unknown => {
+                    // The second press on it changes nothing, unless the line broke in between and there are other words.
+                    Stage::Holds(_) if it.says == says => Ok(()),
+                    Stage::Draft | Stage::Unknown | Stage::Holds(_) => {
                         it.says = says;
                         check(it)?;
                         it.stage = Stage::Holds(until);
                         it.wrong.clear();
                         Ok(())
                     }
-                    // The second press on it.
                     _ => Ok(()),
                 })
             }

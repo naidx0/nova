@@ -1622,6 +1622,7 @@ impl Link {
             }
             Up::Close { thing } => drop(self.open.remove(&thing)),
             Up::Do(it) => self.acts.push(it),
+            Up::Get { get, .. } if get.is_once() && (self.away || self.at.is_none()) => return,
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
@@ -2021,8 +2022,7 @@ impl App {
             link.away = true;
             link.old.clear();
             // The link says this only once, and here the window hears nothing of that but the end of the line.
-            link.gets
-                .retain(|(_, get)| !matches!(get, Get::Inbox(brain::AskBrain::Letter(wrote::DoLetter::Send { .. }))));
+            link.gets.retain(|(_, get)| !get.is_once());
             self.desk.time(self.now);
             let road = self.road(at);
             self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });

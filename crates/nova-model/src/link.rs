@@ -16,6 +16,8 @@ use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
+/// The line broke after something that is said only once. See `Get::is_once`.
+pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 /// For whoever comes to a room with a key that opens nothing any more, or never did.
@@ -428,6 +430,13 @@ pub enum Gone {
     Server(ServerId),
     Plan(PlanId),
     Draft(DraftId),
+}
+
+impl Get {
+    /// The person did it now, and not hours later. After a break the link does not ask it again: it answers with `BROKE`.
+    pub fn is_once(&self) -> bool {
+        matches!(self, Self::Inbox(crate::brain::AskBrain::Letter(crate::wrote::DoLetter::Send { .. })))
+    }
 }
 
 /// Something to know. It changes nothing, except `Use`, which has an id of its own so that it counts once.

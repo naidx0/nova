@@ -163,12 +163,13 @@ fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
     let it = w.app.desk.letter(id).unwrap();
     assert!(it.is_draft() && !it.sends(), "the button is no longer grey");
     assert!(it.wrong.contains("line to Laptop broke"), "{}", it.wrong);
-    assert_eq!(w.app.notes.iter().filter(|it| it.contains("The proof")).count(), 1, "{:?}", w.app.notes);
     w.types(id, "Page five is wrong.");
     w.app.desk.look_at_came();
     w.after(6_000);
     w.app.desk.look_at_came();
     w.after(6_000);
+    let said = w.app.notes.iter().filter(|it| it.contains("The proof") && it.contains("line to Laptop broke"));
+    assert_eq!(said.count(), 1, "{:?}", w.app.notes);
     // The computer is there again. Nothing went, the new words are there, and it says so.
     let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
     assert_eq!((there.stage, &*there.says.text), (Stage::Draft, "Page five is wrong."));
