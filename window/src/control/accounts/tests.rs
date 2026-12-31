@@ -274,20 +274,24 @@ fn at_its_limit_nothing_moves() {
     s.run(200.0);
     plays(&s, "limit 1430");
     s.press("#new-tab");
-    s.say("First");
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
-    s.run(1_000.0);
-    s.still("at-its-limit");
-    assert!(!crate::signs::at_work(&s.window.ui), "a sign says that somebody works");
-    assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
-    // Nova's face looks about for half a minute.
-    crate::tests::asked(&mut s, 35_000.0);
-    let moves = (0..250).filter(|_| {
-        s.frame();
-        s.window.ui.animating()
-    });
-    assert_eq!(moves.count(), 0, "of 250 pictures");
-    assert!(!s.window.rate.at_work());
+    // The second one is the last thing said there, and nothing answers it before the plan opens.
+    for says in ["First", "And a photo of it"] {
+        s.say(says);
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.run(1_000.0);
+        s.still("at-its-limit");
+        assert!(!crate::signs::at_work(&s.window.ui), "{says}: a sign says that somebody works");
+        assert_eq!(s.all(".pane.on .talk-does .held .ico").len(), 1, "the sign that it has in the list");
+        assert_eq!(s.all(".pane.on .send.stops").len(), 1, "{says}: the button takes it back");
+        // Nova's face looks about for half a minute.
+        crate::tests::asked(&mut s, 35_000.0);
+        let moves = (0..250).filter(|_| {
+            s.frame();
+            s.window.ui.animating()
+        });
+        assert_eq!(moves.count(), 0, "{says}: of 250 pictures");
+        assert!(!s.window.rate.at_work());
+    }
 }
 
 /// Each says it for itself, and with one account nothing is said of accounts.

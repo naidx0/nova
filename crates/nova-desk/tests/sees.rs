@@ -7188,6 +7188,14 @@ fn the_button_is_a_ring_from_send_until_the_agent_gives_a_sign() {
     w.all[0].change(thing, |t| t.mark = Mark::Working { work: Work::Think });
     w.rest();
     assert_eq!(w.app.desk.button(thing), Round::Waits, "it works and has said nothing");
+    // At the limit of its plan nobody looks at it, and that can be so for days.
+    let limit = nova_model::AtLimit { until: Some(w.app.now + 3_600_000) };
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (true, Some(limit)));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Stop, "it takes the message back, and nothing turns");
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (false, None));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Waits);
     w.app.desk.typed(thing, "and this");
     assert_eq!(w.app.desk.button(thing), Round::Send, "more can be said all the time");
     w.app.desk.typed(thing, "");
