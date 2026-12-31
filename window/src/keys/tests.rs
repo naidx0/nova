@@ -20,8 +20,8 @@ const DOES: [(&str, &str); 26] = [
     ("Ctrl+W", "other, 1 tab, 1 half, keys in it"),
     ("Ctrl+E", "other, 1 tab, 1 half, keys in it, settled"),
     ("Ctrl+0", "inbox, 2 tabs"),
-    // Over the box of the session, which stays in front.
-    ("Ctrl+I", "it, 2 tabs, 1 half, keys in it"),
+    // At the side of the session, whose talk stays in sight.
+    ("Ctrl+I", "its inbox, 2 tabs, 2 halves, keys in it"),
     ("Ctrl+,", "it, 2 tabs, 1 half, Settings, keys there"),
     // Nobody waits.
     ("Ctrl+Shift+A", "it, 2 tabs, 1 half, keys in it"),
@@ -164,6 +164,7 @@ impl World {
             View::New(_) => "new",
             View::Control => "inbox",
             View::Usage => "usage",
+            View::Inbox(id) if id == self.it => "its inbox",
             _ => "?",
         };
         let mut all = vec![front.to_owned(), some(nova.desk.tabs().len(), "tab", "tabs")];
@@ -217,14 +218,14 @@ fn but(place: &str, keys: &str) -> Option<String> {
             "it, 2 tabs, 3 halves, Menu, keys there".into()
         }
         // Where one stays, so does it. Nova stays beside what one goes to, so that one can say "this one".
+        // What lies over the window is not for that key.
+        ("settings", "Ctrl+I") => rests.replace("in it", "there").replace("half,", "half, Settings,"),
+        ("find", "Ctrl+I") => rests.replace("in it", "there").replace("half,", "half, Find,"),
         (
             "settings",
-            "Ctrl+I" | "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+="
-            | "Ctrl+-",
+            "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
         ) => over("Settings"),
-        ("find", "Ctrl+I" | "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => {
-            over("Find")
-        }
+        ("find", "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-") => over("Find"),
         (
             "models",
             "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
