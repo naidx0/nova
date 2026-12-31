@@ -534,6 +534,7 @@ impl Host {
         for id in crate::lock(&self.inbox.closed).remove(&batch).unwrap_or_default() {
             _ = self.write(Keep::Soon, |w| crate::decisions::undo(w, id).map(drop));
         }
+        crate::loops::held(self, "undo", || "cards".into());
     }
 
     /// What the person and their agents said to each other. Not what an agent thought or did on the way.
@@ -673,6 +674,7 @@ impl Host {
             .collect();
         // The first look after a start knows of no change.
         let had = crate::lock(&self.inbox.cards).replace(open.clone());
+        crate::loops::held(self, "services", || format!("{} open", open.len()));
         let was = had.as_ref().unwrap_or(&open);
         for (url, (_, source)) in was.iter().filter(|it| !open.contains_key(it.0)) {
             self.inbox.with(|b| b.decided(source, url)).map_err(why)?;

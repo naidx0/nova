@@ -618,6 +618,69 @@ async fn letters_taken_back_while_they_are_cleared_are_as_new_as_before() {
     }
 }
 
+/// First came the cards back and then the letters. Whoever looked in between opened them as read.
+#[tokio::test]
+async fn letters_are_as_new_as_before_when_somebody_looks_while_they_come_back() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let talks = two_letters(&mut s, other.path()).await;
+    let done = AskBrain::Do { talks, does: DoTalk::Done, how: How::default() };
+    let GotBrain::Did(batch) = s.asked(done).await else { panic!("nothing was done") };
+
+    std::fs::write(at.join("holds-undo"), "cards").unwrap();
+    let (mut takes, mut looks) = (Post::open(at), Post::open(at));
+    let takes = tokio::spawn(async move { takes.asked(AskBrain::Undo(batch)).await });
+    s.w.until("the cards are back", |_| at.join("held-undo").exists()).await;
+    let mut looks = tokio::spawn(async move { looks.stream(Which::Open).await });
+    // In between if it can, and else right after that.
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut looks).await;
+    std::fs::remove_file(at.join("holds-undo")).unwrap();
+    takes.await.unwrap();
+    let seen = s.stream(Which::Open).await;
+    assert!(seen.talks.len() == 2 && seen.talks.iter().all(|it| it.stand == Stand::New), "{seen:?}");
+}
+
+/// What was decided as a card is done in the Inbox, too, and it is open there again when the card is, whoever looked meanwhile.
+#[tokio::test]
+async fn a_review_taken_back_while_nova_looks_stays_in_the_inbox() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let made = chrono::DateTime::from_timestamp_millis(nova_store::now() - 3_600_000).unwrap().to_rfc3339();
+    let pull = json!({"id": "P7", "url": "https://github.com/small/shop/pull/7", "number": 7, "title": "Search fix",
+        "body": "It looks in both lists.", "state": "OPEN", "createdAt": made, "author": {"login": "bo"},
+        "headRefOid": "sha7", "repository": {"name": "shop"}, "comments": {"nodes": []}});
+    let all = json!({"data": {"asked": {"nodes": [pull]}, "mine": {"nodes": []}}, "involves": [pull]});
+    std::fs::write(at.join("gh.json"), all.to_string()).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    s.w.until("a review", |w| cards(w) == 1).await;
+    s.asked(AskBrain::Now).await;
+    assert_eq!(s.stream(Which::Open).await.talks.len(), 1);
+    // The next one who looks reads the cards, too.
+    s.w.wait(3_100).await;
+
+    let card = s.w.decisions.iter().find(|it| it.state == Decided::Open).unwrap().clone();
+    let leave = card.choices.iter().position(|it| it.does == Does::Back).unwrap();
+    std::fs::write(at.join("holds-services"), "0 open").unwrap();
+    s.w.ok(card.press(leave as u32).unwrap()).await;
+    let mut first = Post::open(at);
+    let first = tokio::spawn(async move { first.asked(AskBrain::Now).await });
+    s.w.until("it has read that no card is open", |_| at.join("held-services").exists()).await;
+    s.w.ok(Act::Undo { decision: card.id }).await;
+    let mut second = Post::open(at);
+    let mut second = tokio::spawn(async move { second.stream(Which::Open).await });
+    _ = tokio::time::timeout(Duration::from_secs(1), &mut second).await;
+    std::fs::remove_file(at.join("holds-services")).unwrap();
+    first.await.unwrap();
+    for _ in 0..2 {
+        s.asked(AskBrain::Now).await;
+        let seen = s.stream(Which::Open).await;
+        assert_eq!(seen.talks.len(), 1, "{seen:?}");
+    }
+}
+
 /// Gmail has judged its letters already, and says so over the way that Nova reads them.
 #[tokio::test]
 async fn what_gmail_calls_important_comes_first_and_its_categories_come_last() {
