@@ -12778,6 +12778,43 @@ fn of_six_providers_each_is_one_line_and_only_one_is_open() {
     }
 }
 
+/// In a short list no provider has a line of its own, and there nothing said why one is not in it.
+#[test]
+fn one_whose_models_did_not_load_says_so_in_a_short_list_and_in_a_long_one() {
+    for (many, signed_in) in [(2, None), (20, None), (2, Some(true)), (20, Some(true))] {
+        let says = if signed_in.is_none() { "has no model yet" } else { "could not load models" };
+        let mut w = World::new(1);
+        let mut all = six();
+        all.retain(|it| it.name == "claude" || it.name == "codex");
+        all.iter_mut().for_each(|it| it.models.truncate(many));
+        let open = AgentInfo { name: "opencode".into(), label: "OpenCode".into(), ..all[0].clone() };
+        let mine = Pick { agent: "opencode".into(), model: Some("own/one".into()), effort: None };
+        all.push(AgentInfo { models: vec![], signed_in, catalog_failed: true, ..open });
+        w.all[0].agents = all;
+        w.app = App::here(1, 1);
+        w.rest();
+        let t = w.thread(0, "a");
+        w.app.desk.choose_model(t);
+        let c = w.app.desk.choosing().unwrap();
+        let line = c.rows().into_iter().find_map(|it| if let InList::Provider(n) = it { Some(n) } else { None });
+        assert_eq!(c.folds(), many == 20);
+        let its = c.providers.iter().position(|it| it.agent == "opencode").unwrap();
+        assert!(c.rows().contains(&InList::Provider(its)) && (c.folds() || line == Some(its)), "{many}");
+        assert_eq!((&*c.providers[its].says, c.offers(its)), (says, 0));
+        let presses = [&c.providers[its].does, &c.providers[its].also].map(|it| it.as_ref().map(|it| it.0));
+        let sign_in = [Some("Sign in"), Some("Try again")];
+        assert_eq!(presses, if signed_in.is_none() { sign_in } else { [Some("Try again"), None] });
+        w.app.desk.find_model("opencode");
+        let c = w.app.desk.choosing().unwrap();
+        assert_eq!(c.rows(), [InList::Provider(its)], "{many}: what is looked for is that line, and no model");
+        w.app.desk.close_models();
+        // A chat that has a model of it keeps that, and the list does not say that it is gone.
+        w.app.desk.pick(t, mine);
+        w.app.desk.choose_model(t);
+        assert_eq!(w.app.desk.choosing().unwrap().unlisted.as_ref().unwrap().says, says);
+    }
+}
+
 /// "We should only show so many models. Maybe four. Just make it obvious." Forty of one provider stood there at once.
 #[test]
 fn decided_an_opened_provider_shows_four_models_and_then_show_more() {
@@ -15571,6 +15608,25 @@ fn nova_has_no_hand_in_the_tab_where_i_let_a_service_in() {
     w.rest();
     assert!(!w.app.desk.has_tab(tab));
     assert_eq!(w.app.desk.front(), View::Thing(a));
+}
+
+/// The page Connections is not kept, as an older Nova does not know it. All else is, also while it is in front.
+#[test]
+fn the_page_connections_takes_no_tab_with_it_over_a_restart() {
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "a"), w.thread(0, "b"));
+    w.app.desk.go(View::Connections);
+    w.rest();
+    w.app.desk.go(View::Thing(a));
+    w.app.desk.go(View::Thing(b));
+    assert!(w.app.desk.has_tab(View::Connections));
+    w.rest();
+    w.app.flush();
+    w.app.die();
+    w.rest();
+    assert!(!w.app.desk.has_tab(View::Connections));
+    assert!(w.app.desk.has_tab(View::Thing(a)) && w.app.desk.has_tab(View::Thing(b)));
+    assert_eq!(w.app.desk.front(), View::Thing(b), "what was in front");
 }
 
 /// Signed out and in again at once: the address comes before the engine has said that it knows of either.

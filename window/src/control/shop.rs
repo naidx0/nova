@@ -355,6 +355,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             <h2>"What do you work with?"</h2>
             <div class="shop-field">{|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}</div>
             if quiet {
+                <div class="shop-over">{|doc: &mut Document, at| whole::over(doc, at, nova)}</div>
                 <div class="shop-grid" role="group" aria-label="Services">
                     for it in all.iter().copied().take(shown), key = it.key {
                         <div>{|doc: &mut Document, at| offer(doc, at, &format!("connect-{}", it.key), connect::mark(it), (it.name, it.what), press(move |n| connect::one(n, it)))}</div>
@@ -380,6 +381,9 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     )
 }
 
+/// What one can press at the head of what is open: which it is, its words, and whether it is the one that mends it.
+type Act = (&'static str, String, bool, Press);
+
 /// One of them in the place of the shop: its sign, its name and what it is, with the way back, and under that all that one
 /// can do about it.
 fn opened(
@@ -387,7 +391,7 @@ fn opened(
     at: NodeId,
     sign: impl Fn(&mut Document, NodeId) -> NodeId,
     (id, name, what): (&str, &str, &str),
-    act: Option<(String, bool, Press)>,
+    acts: &[Act],
     more: impl Fn(&mut Document, NodeId) -> NodeId,
 ) -> NodeId {
     ui!(retain doc, at =>
@@ -395,8 +399,8 @@ fn opened(
             <div class="shop-of"><i class="shop-sign">{|doc: &mut Document, at| sign(doc, at)}</i><h2 class="fades">{name}</h2>
                 <button id="shop-shut" class="icon" title="Close" aria-label="Close" on:click={press(shuts)}><i:x/></button>
             </div>
-            if !what.is_empty() || act.is_some() {
-                <div class="shop-is"><p>{what}</p>if let Some((words, white, does)) = &act { <button id={format!("does-{id}")} class="act" class:main={*white} data-does="does" on:click={Press::clone(does)}>{words}</button> }</div>
+            if !what.is_empty() || !acts.is_empty() {
+                <div class="shop-is"><p>{what}</p>for (which, words, white, does) in acts.iter(), key = *which { <button id={format!("{which}-{id}")} class="act" class:main={*white} data-does={*which} on:click={Press::clone(does)}>{words}</button> }</div>
             }
             <div class="shop-more">{|doc: &mut Document, at| more(doc, at)}</div>
         </div>
@@ -433,13 +437,15 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> N
     says.extend(it.ends.iter().map(|it| &**it).filter(|end| *end != it.about));
     let says = says.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ");
     let id = row::id_of(it.at);
-    let act = it.act.as_ref().map(|(words, does)| (words.clone(), it.bad, Press::clone(does)));
+    let act = |which, white, (words, does): &(String, Press)| (which, words.clone(), white, Press::clone(does));
+    let also = it.also.as_ref().map(|it| act("also", false, it));
+    let acts: Vec<_> = also.into_iter().chain(it.act.as_ref().map(|one| act("does", it.bad, one))).collect();
     opened(
         doc,
         at,
         |doc, at| mark(doc, at, &it.mark),
         (&id, &it.name, &says),
-        act,
+        &acts,
         |doc, at| match it.at {
             At::Connected(row) => connected::more(doc, at, nova, page, row, &page.connected.stands(d, row)),
             At::Plugin(id) => match works::plugins(d).iter().find(|it| it.id == id) {
@@ -459,7 +465,7 @@ fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skill
         at,
         |doc, at| ui!(retain doc, at => <i:{Icon::Skill}/>),
         (&id, &skill.name, &skill.description),
-        None,
+        &[],
         |doc, at| skill_table::opened(doc, at, &nova.desk, page, it),
     )
 }
@@ -512,10 +518,10 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     match &page.side {
         Side::Shop => shop(doc, at, nova, page),
         Side::Skills => skill_table::draw(doc, at, nova, page),
-        Side::Sites => opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), None, |doc, at| {
-            signed::rows(doc, at, nova)
-        }),
-        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), None, |doc, at| {
+        Side::Sites => {
+            opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), &[], |doc, at| signed::rows(doc, at, nova))
+        }
+        Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), &[], |doc, at| {
             agents(doc, at, nova, page)
         }),
         Side::Computers => opened(
@@ -523,7 +529,7 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             at,
             icon(marks::computer(Default::default())),
             ("computers", "Add a computer", ""),
-            None,
+            &[],
             |doc, at| computers(doc, at, nova, page),
         ),
         Side::Extension(key) => match extensions::all(nova).iter().find(|it| it.key == *key) {
@@ -532,7 +538,7 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                 at,
                 |doc, at| extensions::mark(doc, at, nova, key),
                 ("extension", &it.name, if it.on { "" } else { "Off" }),
-                None,
+                &[],
                 |doc, at| extensions::more(doc, at, it),
             ),
             // It was removed here.

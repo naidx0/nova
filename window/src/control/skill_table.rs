@@ -50,14 +50,11 @@ pub fn fit(doc: &mut Document, area: NodeId, nova: &Nova) {
 const BEFORE: &str = "Not counted before 0.0.12";
 
 /// The columns beside the name. One that would say nothing stays out.
-fn columns(d: &Desk, page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
+fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
     let skills = &page.skills;
     let known = skills.says(|it| it.adds.is_some());
     let wide = skills.fit == Fit::Wide;
     let mut all = vec![];
-    if wide && skills.differ(d) {
-        all.push((By::In, "of-in", "Works in", 92));
-    }
     if wide && skills.says(|it| it.here.is_some()) {
         all.push((By::Added, "of-added", "Added", 90));
     }
@@ -101,7 +98,6 @@ fn cell(d: &Desk, fit: Fit, by: By, it: &One) -> (String, String) {
     let facts = &it.facts;
     let known = facts.adds.is_some();
     match by {
-        By::In => (skills::works_in(d, it), skills::works_in(d, it)),
         By::Added => (facts.here.map(|at| day(d, at)).unwrap_or_default(), String::new()),
         By::Adds => (facts.adds.map(|n| n.to_string()).unwrap_or_default(), String::new()),
         By::Used if !known => Default::default(),
@@ -117,7 +113,7 @@ fn cell(d: &Desk, fit: Fit, by: By, it: &One) -> (String, String) {
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let skills = &page.skills;
-    let columns = columns(&nova.desk, page);
+    let columns = columns(page);
     let cols = columns.iter().map(|it| format!(" {}px", it.3)).collect::<String>();
     let heads = [(By::Name, "of-name", "Name")]
         .into_iter()
@@ -162,7 +158,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
 fn head(doc: &mut Document, at: NodeId, page: &Page, (by, class, name): (By, &'static str, &'static str)) -> NodeId {
     let (on, turned) = (page.skills.by == by, page.skills.turned);
     // A name goes up from A, and all else down from the most.
-    let up = turned != matches!(by, By::Name | By::In);
+    let up = turned != (by == By::Name);
     ui!(retain doc, at =>
         <div class={class} role="columnheader" aria-sort={if !on { "none" } else if up { "ascending" } else { "descending" }}>
             <button class="act bare table-sort" class:on={on} class:turned={on && turned} aria-label={format!("Sort by {name}")} on:click={press(move |n| links(n, |page, _| page.skills.sorts(by)))}><span>{name}</span>if on { <i:{Icon::ChevronDown12}/> }</button>
@@ -219,32 +215,30 @@ pub fn bind(doc: &mut Document, list: NodeId, nova: &Nova, page: &Page) {
 fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeId {
     let (key, skill, skills) = (it.key(), it.skill(), &page.skills);
     let taken = skills.taken.contains(&key);
-    let cells: Vec<_> =
-        columns(d, page).into_iter().map(|(by, class, ..)| (class, cell(d, skills.fit, by, it))).collect();
+    let cells: Vec<_> = columns(page).into_iter().map(|(by, class, ..)| (class, cell(d, skills.fit, by, it))).collect();
     // Of today it is said how long ago, and that goes on.
     let lately = it.facts.last.as_ref().map(|it| it.0).filter(|at| d.now() - at < 24 * 3_600_000);
     let lately = lately.filter(|_| skills.fit != Fit::Wide);
-    // Where there is no column for it, what is unusual stands behind the name.
-    let odd = skills::odd(d, it);
-    let odd =
-        if skills.fit == Fit::Wide && !odd.is_empty() && odd == skills::works_in(d, it) { String::new() } else { odd };
+    // Only one that does not work everywhere says where, before what it does.
+    let place = skills::works_in(d, it);
+    let what = if place.is_empty() { skill.description.clone() } else { format!(". {}", skill.description) };
     let of = cells.iter().map(|(class, (says, more))| match *class {
         "of-added" => format!("added {says}"),
         "of-adds" => format!("{says} words in each session"),
-        "of-in" if says.is_empty() => "all projects".into(),
         "of-used" if !more.is_empty() => more.clone(),
         "of-used" => format!("used {}", says.to_lowercase()),
         _ => says.clone(),
     });
-    let heard = [skill.name.clone(), skill.description.clone(), odd.clone()].into_iter().chain(of).collect::<Vec<_>>();
+    let heard =
+        [skill.name.clone(), skill.description.clone(), place.clone()].into_iter().chain(of).collect::<Vec<_>>();
     let heard = listed(&heard.iter().map(|it| &**it).collect::<Vec<_>>());
     ui!(retain doc, at =>
         <div id={skills::id_of(key)} class="skill" class:here={page.at == Some(At::Skill(key))} class:ticked={taken} role="row">
             <button class="icon mail-box" role="checkbox" aria-checked={taken.to_string()} aria-label={format!("Choose {}", skill.name)} on:click={press(move |n| links(n, |page, _| page.skills.takes(key)))}><i:{Icon::Check12}/></button>
             <i class="skill-sign"><i:{Icon::Skill}/></i>
             <button class="skill-opens" aria-label={heard} on:click={press(move |n| shop::shows(n, At::Skill(key)))}>
-                <span class="skill-words"><span class="skill-title"><b class="skill-name fades">{&skill.name}</b>if !odd.is_empty() { <span class="skill-odd">{&odd}</span> }</span><span class="skill-what fades">{&skill.description}</span></span>
-                for (class, (says, more)) in cells.iter(), key = *class { <span class={*class} class:fades={*class == "of-in"} title={(!more.is_empty()).then(|| more.clone())}>if let Some(then) = lately.filter(|_| *class == "of-used") { {|doc: &mut Document, at| clock::brief(doc, at, then)} } else { {says} }</span> }
+                <span class="skill-words"><span class="skill-title"><b class="skill-name fades">{&skill.name}</b></span><span class="skill-what fades">if !place.is_empty() { <span class="skill-where">{&place}</span> }{&what}</span></span>
+                for (class, (says, more)) in cells.iter(), key = *class { <span class={*class} title={(!more.is_empty()).then(|| more.clone())}>if let Some(then) = lately.filter(|_| *class == "of-used") { {|doc: &mut Document, at| clock::brief(doc, at, then)} } else { {says} }</span> }
             </button>
         </div>
     )

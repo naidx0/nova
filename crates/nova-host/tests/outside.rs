@@ -87,6 +87,14 @@ impl Place {
         all
     }
 
+    /// How often sessions were given each sentence.
+    async fn given(&mut self) -> Vec<(MemoryId, u64)> {
+        self.w.send(Up::Get { id: 7, get: Get::Given });
+        self.w.until("how often", |w| !w.got.is_empty()).await;
+        let Some(Got::Given(it)) = self.w.got.pop() else { panic!("no count") };
+        it.of
+    }
+
     async fn page(&mut self, url: &str) -> ThingId {
         let id = self.make(Kind::Page { url: url.into(), profile: Profile::Agents }, "Prices").await;
         self.w.send(Up::Pages(vec![id]));
@@ -1349,4 +1357,41 @@ async fn a_sentence_that_came_from_two_computers_is_forgotten_whole() {
     assert_eq!(p.moments(None).await.len(), 1, "it was noted here");
     p.w.ok(Act::Forget { id: older.id, at: None }).await;
     assert_eq!(p.moments(None).await, []);
+}
+
+/// Forgotten and taken back it has another name, and it was given to sessions as often as before. So it is on a computer that
+/// hears of it, and where two had the same words under two names.
+#[tokio::test]
+async fn a_sentence_that_is_back_or_had_two_names_was_given_as_often_as_before() {
+    let mut p = Place::new().await;
+    let older = MemoryId::new();
+    p.writes("Always answer in French").await;
+    p.says("Look").await;
+    let it = p.known("Always answer in French");
+    assert_eq!(p.given().await, [(it.id, 1)]);
+    p.w.ok(Act::Forget { id: it.id, at: None }).await;
+    let back = Memory { id: MemoryId::new(), was: Some(it.id), ..it.clone() };
+    p.w.ok(Act::Recall(Box::new(back.clone()))).await;
+    assert_eq!(p.given().await, [(back.id, 1)]);
+    let twin = Memory::new(older, it.text.clone(), None, None, nova_store::now());
+    p.w.ok(Act::Know(Box::new(twin.clone()))).await;
+    assert_eq!(p.given().await, [(older, 1)]);
+    p.w.ok(Act::Know(Box::new(twin.forgotten(nova_store::now() + 1)))).await;
+    let again = Memory { id: MemoryId::new(), was: Some(older), ..twin };
+    p.w.ok(Act::Know(Box::new(again.clone()))).await;
+    assert_eq!(p.given().await, [(again.id, 1)]);
+}
+
+/// "At most 300 letters" are as many in Chinese as in English, and an agent hears the longest one, too.
+#[tokio::test]
+async fn a_sentence_has_300_letters_in_every_writing() {
+    let mut p = Place::new().await;
+    let mut talk = p.says("Look").await;
+    let long = |many: usize| format!("Always {}", "\u{8336}".repeat(many - 7));
+    let id = MemoryId::new();
+    let too_long = Act::Remember { id, text: long(301), folder: None, at: None };
+    assert_eq!(p.w.no(too_long).await, NoCode::Invalid);
+    let id = p.writes(&long(300)).await;
+    p.says_then(&mut talk, "Go on").await;
+    assert_eq!(p.given().await, [(id, 1)]);
 }

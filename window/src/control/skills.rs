@@ -83,7 +83,6 @@ impl Facts {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum By {
     Name,
-    In,
     Added,
     #[default]
     Used,
@@ -321,13 +320,6 @@ impl Skills {
         let most = |it: i64| std::cmp::Reverse(it);
         match self.by {
             By::Name => {}
-            By::In => all.sort_by_cached_key(|at| match &self.rows[*at] {
-                // What does not work everywhere is what one looks for.
-                Row::Here(it) => {
-                    Some(state(it)).filter(|it| !it.is_empty()).map_or((true, String::new()), |it| (false, it))
-                }
-                Row::Went(_) => (true, String::new()),
-            }),
             By::Added => all.sort_by_key(|at| most(of(at).here.unwrap_or(0))),
             By::Adds => all.sort_by_key(|at| most(of(at).adds.map_or(-1, i64::from))),
             By::Used => all.sort_by_key(|at| {
@@ -338,7 +330,7 @@ impl Skills {
         }
         // What nobody knows is neither the most nor the least, so it stands last both ways.
         let known = |at: &usize| match self.by {
-            By::Name | By::In => true,
+            By::Name => true,
             By::Added => of(at).here.is_some(),
             By::Adds => of(at).adds.is_some(),
             By::Used => of(at).last.is_some() || of(at).never,
@@ -375,11 +367,6 @@ impl Skills {
     /// Whether one of them says that.
     pub fn says(&self, so: impl Fn(&Facts) -> bool) -> bool {
         self.rows.iter().any(|it| matches!(it, Row::Here(it) if so(&it.facts)))
-    }
-
-    /// Whether one of them does not work everywhere.
-    pub fn differ(&self, d: &Desk) -> bool {
-        self.rows.iter().any(|it| matches!(it, Row::Here(it) if !works_in(d, it).is_empty()))
     }
 
     /// Another order or other words: the list is new.

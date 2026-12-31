@@ -25,12 +25,14 @@ use crate::nova::Nova;
 use crate::press::{hand, press, rests, soon, taken};
 use crate::start::Icon;
 
+mod picks;
 #[cfg(test)]
 pub mod tests;
 #[cfg(test)]
 pub mod tidied_tests;
 mod yes;
 
+pub use picks::{Group, Pick, Picks};
 pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");
@@ -262,9 +264,12 @@ impl Nova {
         self.small && name == crate::reach::NAME || self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name)
     }
 
-    /// Something lies over the talk: the settings, the search, a sheet or a question.
+    /// Something lies over the talk in which somebody may be in the middle of something: the search, a sheet, a question or
+    /// the settings, but not their page with the news of Nova.
     pub fn is_covered(&self) -> bool {
-        self.desk.over() != Over::Nothing || self.see::<Mine>().0.is_some() || self.see::<Top>().0.is_some()
+        self.desk.over() != Over::Nothing && !crate::control::is_general(self)
+            || self.see::<Mine>().0.is_some()
+            || self.see::<Top>().0.is_some()
     }
 
     pub fn is_open_over(&self, name: &str) -> bool {

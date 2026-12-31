@@ -164,9 +164,9 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     s.press("[data-does=\"skills-in\"]");
     s.choose("In Shop");
     s.until("they are off there", |s| {
-        cell(s, "letters", ".of-in") == "Not in Shop" && cell(s, "tables", ".of-in") == "Not in Shop"
+        cell(s, "letters", ".skill-where") == "Not in Shop" && cell(s, "tables", ".skill-where") == "Not in Shop"
     });
-    assert_eq!(cell(&s, "deploy", ".of-in"), "", "only what does not work everywhere says where");
+    assert_eq!(cell(&s, "deploy", ".skill-where"), "", "only what does not work everywhere says where");
     s.press("[data-does=\"skills-away\"]");
     s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Removed", "Removed"]);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");

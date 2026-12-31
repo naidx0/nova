@@ -924,3 +924,156 @@ fn what_is_closed_is_gone_and_what_an_agent_has_in_its_hand_goes_on() {
     s.rest();
     assert!(s.app.desk.thing(s.shop).unwrap().busy());
 }
+
+impl Stage {
+    /// Opens these from the list, one after the other, and then Shop again.
+    fn used(&mut self, all: &[&str]) {
+        for name in all {
+            let it = View::Thing(self.named(name));
+            self.desk().go(it);
+            self.rest();
+        }
+        let shop = View::Thing(self.shop);
+        self.desk().go(shop);
+        self.rest();
+    }
+
+    /// A page in a tab of its own.
+    fn page(&mut self, name: &str) {
+        let shop = self.shop;
+        self.cmd(false, |d| d.page_beside(shop, site(name), name));
+        self.rest();
+    }
+
+    fn splits(&mut self, side: Side) -> ThingId {
+        let half = self.desk().split(side).unwrap();
+        self.rest();
+        half
+    }
+
+    fn offers(&self, half: ThingId) -> Vec<String> {
+        self.app.desk.offered(half).iter().map(|it| self.says(it.main)).collect()
+    }
+
+    /// Splits to the right, and presses this one there.
+    fn brings(&mut self, name: &str) {
+        let half = self.splits(Side::Right);
+        let all = self.app.desk.offered(half);
+        let tab = all.iter().find(|it| self.says(it.main) == name).unwrap_or_else(|| panic!("no {name}")).id;
+        self.desk().comes_into(half, tab);
+        self.rest();
+    }
+}
+
+#[test]
+fn a_tab_that_is_offered_in_a_half_comes_into_it() {
+    all_so(&[
+        ("a session", |s| (s.used(&["Taxes"]), s.brings("Taxes")).1, "*[Shop !Taxes]"),
+        (
+            "a page stands beside the session",
+            |s| (s.page("a.example"), s.brings("a.example")).1,
+            "*[Shop !(>a.example)]",
+        ),
+        (
+            "a session brings its side",
+            |s| {
+                s.used(&["Taxes"]);
+                let taxes = s.taxes;
+                s.desk().go(View::Thing(taxes));
+                s.desk().page_beside(taxes, site("a.example"), "a.example");
+                s.used(&[]);
+                s.brings("Taxes");
+            },
+            "*[Shop Taxes !(>a.example)]",
+        ),
+        (
+            "below",
+            |s| {
+                s.used(&["Taxes"]);
+                let half = s.splits(Side::Down);
+                let tab = s.app.desk.offered(half)[0].id;
+                s.desk().comes_into(half, tab);
+            },
+            "*[Shop !Taxes]",
+        ),
+        (
+            "one that is found, and was open nowhere",
+            |s| {
+                let half = s.splits(Side::Right);
+                let taxes = s.taxes;
+                s.desk().finds_into(half, taxes);
+            },
+            "*[Shop !Taxes]",
+        ),
+        (
+            "one that is found, and stands beside it already",
+            |s| {
+                let half = s.splits(Side::Right);
+                let shop = s.shop;
+                s.desk().finds_into(half, shop);
+            },
+            "*[!Shop new]",
+        ),
+    ]);
+}
+
+#[test]
+fn a_half_offers_what_was_used_last_first_and_nothing_that_cannot_come() {
+    let mut s = stage();
+    s.page("a.example");
+    s.used(&["a.example", "Taxes"]);
+    let new = s.desk().new_tab(Strip::Agent);
+    s.desk().typed(new, "Half a sentence");
+    s.used(&["Taxes"]);
+    let half = s.splits(Side::Right);
+    assert_eq!(s.offers(half), ["Taxes", "new", "a.example"], "words that wait are something to come back to");
+    assert_eq!(s.offers(new), [""; 0], "a tab of its own is no half");
+
+    // With no room for a third session one that has two does not come, and a single one does.
+    let mut s = stage();
+    s.used(&["Taxes", "Helper"]);
+    let pane = s.pane(View::Thing(s.shop));
+    let (taxes, helper) = (s.taxes, s.helper);
+    s.desk().put_down(Hold::Thing(taxes), Onto::Pane(pane, Side::Right));
+    s.desk().go(View::Thing(helper));
+    let half = s.splits(Side::Right);
+    s.desk().set_most_beside(2);
+    assert_eq!(s.offers(half), [""; 0]);
+    s.desk().set_most_beside(3);
+    assert_eq!(s.offers(half), ["Shop"]);
+}
+
+#[test]
+fn what_was_typed_in_the_half_is_not_lost_and_the_half_keeps_its_size() {
+    let mut s = stage();
+    s.used(&["Taxes"]);
+    let half = s.splits(Side::Right);
+    let divider = s.app.desk.tab().unwrap().dividers()[0].id;
+    s.desk().share(divider, 0.7);
+    s.desk().typed(half, "Half a sentence");
+    let tab = s.app.desk.offered(half)[0].id;
+    s.desk().comes_into(half, tab);
+    s.rest();
+    assert_eq!(s.stands(), "*[Shop !Taxes]");
+    assert_eq!(s.app.desk.tab().unwrap().dividers()[0].share, 0.7);
+    s.desk().run(Command::Reopen);
+    s.rest();
+    assert_eq!(s.app.desk.paper(half).text, "Half a sentence");
+}
+
+/// Escape in the box of a half: nothing was chosen, so it closes. A tab of its own and one with words in it stay.
+#[test]
+fn an_empty_half_is_left_again_and_one_with_words_stays() {
+    let mut s = stage();
+    s.used(&["Taxes"]);
+    let half = s.splits(Side::Right);
+    s.desk().typed(half, "Half a sentence");
+    assert!(!s.desk().leaves_half(half));
+    assert_eq!(s.stands(), "*[Shop !new] [Taxes]");
+    s.desk().typed(half, "");
+    assert!(s.desk().leaves_half(half));
+    s.rest();
+    assert_eq!(s.stands(), "*[!Shop] [Taxes]");
+    let new = s.desk().new_tab(Strip::Agent);
+    assert!(!s.desk().leaves_half(new), "a tab of its own is no half");
+}

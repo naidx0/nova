@@ -235,6 +235,9 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         // One that was taken out of Nova before is wanted again.
         Does::Run(command) if let Row::Agent(at) = row => {
             let missing = agent(&nova.desk, at).filter(|it| it.is() == Is::Missing).map(|it| it.name.clone());
+            if let Some(it) = missing.as_deref().map(programs::learns).filter(|it| !it.is_empty()) {
+                nova.tell(it);
+            }
             // Beside another computer it runs behind this page, and its row finds out by itself.
             if first::round::takes(nova, row, does) {
                 return;
@@ -378,6 +381,8 @@ pub(super) struct Line {
     /// Somebody just connected it.
     pub just: bool,
     pub act: Option<(String, Press)>,
+    /// A second way out, where one is.
+    pub also: Option<(String, Press)>,
 }
 
 impl Line {
@@ -447,6 +452,7 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
         idle: false,
         just: false,
         act,
+        also: None,
     }
 }
 
@@ -677,6 +683,10 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         let does = does.clone();
         (words.to_string(), press(move |n| act(n, row, &does)) as Press)
     });
+    let also = it.also.as_ref().map(|(words, does)| {
+        let does = does.clone();
+        (*words, press(move |n| act(n, row, &does)))
+    });
     // When it is the same as the name, that stands there already.
     let short = |nick: &str| if nick == title { "Short name".into() } else { format!("Short name: {nick}") };
     let action = action.or_else(|| {
@@ -733,6 +743,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         just,
         name: title,
         act: action,
+        also: also.map(|(words, does)| (words.to_owned(), does)),
     }
 }
 

@@ -92,7 +92,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::Usage => Icon::Usage,
         View::Connections => Icon::Plug,
         View::Changes(_) => Icon::Diff,
-        View::Plan(_) => Icon::Goal,
+        View::Plan(_) => Icon::Plan,
         View::Helpers(_) => Icon::Users,
         View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
