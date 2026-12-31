@@ -4,7 +4,8 @@ use super::reading;
 use nova_desk::{Desk, words};
 use nova_model::{
     Down, FilePiece, Get, Got, No, NoCode, ThingId, Up,
-    changes::{AskChanges, GotChanges},
+    changes::{AskChanges, GotChanges, Holds},
+    files::FileKind,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +14,8 @@ use std::collections::VecDeque;
 /// A press reads no larger file, and of a drawing not even that: `nova-host`, `changes.rs`.
 const READS: u64 = 8 << 20;
 const DRAWS: u64 = 2 << 20;
+const TOO_LARGE: &str = "Too large for the phone";
+const PRESS: &str = "Large. Press to see it";
 /// Beside those of `reading` and `prints`.
 const SMALL: u64 = 1 << 43;
 
@@ -77,8 +80,11 @@ impl Small {
                 Ok(Got::File(FilePiece { piece, .. })) if !piece.is_empty() => json!({"picture":piece}),
                 Ok(Got::File(it)) => {
                     let most = if file.to_ascii_lowercase().ends_with(".svg") { DRAWS } else { READS };
-                    let says = if it.size > most { "Too large for the phone" } else { "Large. Press to see it" };
-                    json!({"says":says})
+                    json!({"says":if it.size > most { TOO_LARGE } else { PRESS }})
+                }
+                // From an engine before the question for a picture: it is one, and nothing there makes it small.
+                Ok(Got::Changes(GotChanges::File(it))) if of_answer && FileKind::of(&it.path) == FileKind::Picture => {
+                    json!({"says":if it.holds == Holds::Large { TOO_LARGE } else { PRESS }})
                 }
                 Err(No { code: NoCode::Missing, .. }) if of_answer => json!({"says":"This picture is not there"}),
                 // It knows better: the file can lie on a third computer.
@@ -103,7 +109,7 @@ impl Small {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nova_model::changes::{Holds, Paper};
+    use nova_model::changes::Paper;
 
     fn got(small: &Small, got: Result<Got, No>) -> Down {
         Down::Got { id: SMALL + small.count, got }

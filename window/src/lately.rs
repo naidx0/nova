@@ -59,6 +59,14 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         Some(&one.it)
     }
 
+    /// The same for who only looks through them: that is no reason to keep one longer than another.
+    pub fn look<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        self.all.get(key).map(|one| &one.it)
+    }
+
     pub fn contains_key<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,

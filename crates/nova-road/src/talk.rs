@@ -264,12 +264,11 @@ pub fn read(text: &str, live: bool) -> Vec<String> {
     let (text, _) = nova_model::marks::out(text);
     let text = words::drives(&text);
     if !live {
-        return parts(&text, true);
+        return parts(&text, false);
     }
     let (from, last) = words::on_its_way(&text);
-    // The last line of a fence that is still open may be half of one.
     let open = text[from..].lines().filter(|it| it.trim_start().starts_with("```")).count() % 2 == 1;
-    [parts(&text[..from], true), parts(&last, !open || text.ends_with('\n'))].concat()
+    [parts(&text[..from], false), parts(&last, open)].concat()
 }
 
 /// The pictures of an answer, `compare` and `pictures`, each with its place. The page asks for them when they are in sight,
@@ -322,8 +321,8 @@ fn cites(all: &[Event]) -> bool {
     on_the_net(dest_url) && sources::number(&words.collect::<String>()).is_some()
 }
 
-/// `whole`: nothing more of its last line comes.
-fn parts(text: &str, whole: bool) -> Vec<String> {
+/// `open`: its last fence is not at its end yet.
+fn parts(text: &str, open: bool) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
     let (mut ends, mut diff, mut drawn) = (vec![], false, None::<(bool, String)>);
     let events: Vec<_> =
@@ -341,15 +340,15 @@ fn parts(text: &str, whole: bool) -> Vec<String> {
             vec![]
         }
         Event::End(TagEnd::CodeBlock) if let Some((two, all)) = drawn.take() => {
-            if whole || last != Some(at) {
+            if !open || last != Some(at) {
                 return match shots(two, &all) {
                     Some(it) => vec![raw(it)],
                     // One with a mistake in it stands there as its words.
                     None => vec![Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)), Event::Text(all.into()), event],
                 };
             }
-            let all = all.trim_end();
-            let there = &all[..all.rfind('\n').unwrap_or(0)];
+            // Its last line may be half of one.
+            let there = if text.ends_with('\n') { &*all } else { &all[..all.trim_end().rfind('\n').unwrap_or(0)] };
             vec![raw(shots(two, there).unwrap_or_else(|| "<div class=\"shots\"></div>\n".into()))]
         }
         // Nobody writes into the page itself.

@@ -386,24 +386,24 @@ pub fn rests(nova: &mut Nova) {
     }
 }
 
-/// A temporary break retries the same file request. An unlinked or replaced computer cannot answer it.
+/// A temporary break retries the same requests. An unlinked or replaced computer cannot answer them.
 pub fn cancel_opens(nova: &mut Nova, road: &str) {
     beside::ended(nova, road);
-    nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
-}
-
-/// A link that only broke asks again by itself. This one is taken away, and nobody answers any more what was asked on it.
-pub fn ended(nova: &mut Nova, road: &str) {
-    let far = &nova.see::<Files>().far;
-    let lost: Vec<_> = far.small.iter().filter(|it| it.1.0 == road).map(|(id, it)| (*id, it.1.clone())).collect();
-    let large: Vec<_> = far.all.keys().copied().filter(|it| nova.desk.road_of(*it) == Some(road)).collect();
-    for (id, is) in lost {
+    let small = nova.see::<Files>().far.small.iter().filter(|it| it.1.0 == road);
+    for (id, is) in small.map(|(id, it)| (*id, it.1.clone())).collect::<Vec<_>>() {
         nova.quiet::<Files>().far.small.remove(&id);
         match is {
             Small::Step(place) => sees::not_yet(nova, &place),
             Small::Shot(wants) | Small::Whole(wants, ..) => pictures::not_yet(nova, &wants),
         }
     }
+    nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
+}
+
+/// A link that only broke asks again by itself. This one is taken away, and nobody answers any more what was asked on it.
+pub fn ended(nova: &mut Nova, road: &str) {
+    let far = &nova.see::<Files>().far;
+    let large: Vec<_> = far.all.keys().copied().filter(|it| nova.desk.road_of(*it) == Some(road)).collect();
     cancel_opens(nova, road);
     let far = &mut nova.quiet::<Files>().far;
     far.all.iter_mut().filter(|it| large.contains(it.0)).for_each(|it| it.1.waits = None);

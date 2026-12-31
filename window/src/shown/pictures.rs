@@ -233,7 +233,12 @@ pub fn come(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
     let mut asked = vec![];
     for shot in shots {
         let Some(wants) = doc.state::<File>(shot).and_then(|it| it.0.clone()) else { continue };
-        let is = cache.get(&wants, nova.clock);
+        let row = doc.closest(shot, ".part-row").map_or(room, |it| doc.rect(it).raw());
+        let at = doc.rect(shot).raw();
+        let within = |it: Rect| at.x < it.x + it.w && at.x + at.w > it.x && at.y < it.y + it.h && at.y + at.h > it.y;
+        let seen = at.w > 0.0 && within(room) && within(row);
+        // One out of sight never pushes one in sight out of what is kept: that would be asked for again, without end.
+        let is = if seen { cache.get(&wants, nova.clock) } else { cache.look(&wants) };
         let none = doc.painted::<Stage>(shot).is_none() && !matches!(is, Some(Is::There(_)));
         let why = match is {
             Some(Is::Not(why)) => Some(*why),
@@ -244,10 +249,7 @@ pub fn come(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
         if free == 0 || stands_whole(doc, shot) || cache.contains_key(&wants) || asked.contains(&wants) {
             continue;
         }
-        let row = doc.closest(shot, ".part-row").map_or(room, |it| doc.rect(it).raw());
-        let at = doc.rect(shot).raw();
-        let seen = |it: Rect| at.x < it.x + it.w && at.x + at.w > it.x && at.y < it.y + it.h && at.y + at.h > it.y;
-        if at.w > 0.0 && seen(room) && seen(row) {
+        if seen {
             asked.push(wants.clone());
             soon(doc, move |n| {
                 if is_new(n, &wants) {

@@ -676,6 +676,10 @@ export function talk(view, thread, press, open, changed) {
         sight.disconnect()
         near.clear()
     }
+    // What was missing can be there again for who comes back, and when the computer does.
+    const back = view.reach === "Here" && shownNow?.reach !== "Here"
+    if (changed || back) for (const [at, it] of firsts) if (it?.says) firsts.delete(at)
+    if (back) for (const tile of history.querySelectorAll(".shot>i")) if (tile.place && !firsts.has(tile.place)) sight.observe(tile)
     shownNow = view
     const stay = changed || ended()
     older = view.older ? () => press("older") : null
