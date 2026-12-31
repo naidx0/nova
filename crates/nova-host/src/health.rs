@@ -335,6 +335,11 @@ impl Host {
             let mut core = self.core();
             core.checks += 1;
             core.windows.values_mut().for_each(|w| w.look = None);
+            drop(core);
+            // They look once they signed in, and that can be as somebody else.
+            if info.signed_in == Some(true) {
+                self.spawn(self.clone().finds_who(self.key_in_use(name)));
+            }
         }
         // The person looks again, and may have made room.
         if !info.stuck.is_empty() && info.renew.is_empty() {
@@ -614,6 +619,13 @@ impl Host {
         }
     }
 
+    /// Whoever is signed in there can have changed without a word to Nova.
+    async fn finds_who(self: Arc<Self>, key: String) {
+        if let Some(agent) = self.agent_of(&key) {
+            self.is_in(&key, self.who_is_in(&*agent).await);
+        }
+    }
+
     /// This one is signed in there now, so what is used of the plan of somebody else is not said any more, and it is asked.
     pub(crate) fn is_in(self: &Arc<Self>, key: &str, who: Option<Who>) {
         if who.is_some_and(|who| self.in_now(&mut self.core(), key, who)) {
@@ -644,8 +656,7 @@ impl Host {
 pub(crate) async fn whose_plans(host: Arc<Host>) {
     let all: Vec<_> = host.core().plans.iter().map(|it| it.agent.clone()).collect();
     for key in all {
-        let Some(agent) = host.agent_of(&key) else { continue };
-        host.is_in(&key, host.who_is_in(&*agent).await);
+        host.clone().finds_who(key).await;
     }
 }
 
