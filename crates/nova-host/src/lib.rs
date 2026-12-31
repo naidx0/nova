@@ -510,6 +510,9 @@ pub async fn run_with_door(options: Options, other: Option<Box<dyn Door>>) -> Re
 async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -> Result<(), String> {
     leave::begins();
     let Options { folder, name, agents, limits, tools, mut outside, keys } = options;
+    // Beside the log of the pretended agent, and `examples/fits` changes them from one session to the next.
+    #[cfg(feature = "pretend")]
+    nova_mcp::OTHERS.get_or_init(|| folder.join("words"));
     let cannot = |e: std::io::Error| format!("Nova cannot use its folder {}: {e}", folder.display());
     fs::create_dir_all(&folder).map_err(cannot)?;
     #[cfg(unix)]

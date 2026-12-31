@@ -4,7 +4,7 @@
 use super::{afar, *};
 use nova_model::{
     Call, HostId, Plan, Relay,
-    parts::{Is, Part, Parts},
+    listed::{Is, Part, Parts},
     sources::Read,
 };
 use serde::{Deserialize, Serialize};

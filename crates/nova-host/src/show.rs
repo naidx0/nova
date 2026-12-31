@@ -5,6 +5,7 @@ use crate::{
     library,
     tools::{refuse, stands},
 };
+use nova_mcp::words;
 use nova_model::{
     Body, ItemId, NoCode, ThingId, Want,
     tools::Shape::{self, *},
@@ -24,10 +25,10 @@ pub fn show(w: &mut Write, thing: ThingId, id: ItemId, want: Want) -> Result<Str
         return refuse(NoCode::Invalid, "This shows nothing.");
     };
     if title.is_empty() && columns.is_empty() && rows.is_empty() {
-        return Ok(FENCES.trim_end().into());
+        return Ok(words("fences.md", FENCES).trim_end().into());
     }
     if title.trim().eq_ignore_ascii_case("page") && columns.is_empty() && rows.is_empty() {
-        return Ok(PAGE.trim_end().into());
+        return Ok(words("page-kit.md", PAGE).trim_end().into());
     }
     let text = markdown(shape, &one_line(&title), columns.iter().map(|it| one_line(it)).collect(), &rows)?;
     if w.item(id)?.is_none() {

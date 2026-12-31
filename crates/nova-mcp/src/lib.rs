@@ -28,6 +28,18 @@ use std::{
 use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
+/// A folder with other words for agents, each file by its name. Only a test has one.
+#[cfg(feature = "pretend")]
+pub static OTHERS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// What agents are told in this file, which is what was built in.
+#[cfg_attr(not(feature = "pretend"), expect(unused_variables))]
+pub fn words(name: &str, ours: &'static str) -> &'static str {
+    #[cfg(feature = "pretend")]
+    if let Some(other) = OTHERS.get().and_then(|it| std::fs::read_to_string(it.join(name)).ok()) {
+        return other.leak();
+    }
+    ours
+}
 /// Every tool as a model gets to see it.
 pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
@@ -51,6 +63,8 @@ pub fn program(mut args: impl Iterator<Item = String>) -> ExitCode {
     if folder == mailbox::MAILBOX {
         return mailbox::program(&args.collect::<Vec<_>>());
     }
+    #[cfg(feature = "pretend")]
+    OTHERS.get_or_init(|| Path::new(&folder).join("words"));
     let who: Vec<String> = args.collect();
     let proof = std::env::var(PROOF).unwrap_or_default();
     let (send, lines) = mpsc::unbounded_channel();
@@ -192,8 +206,8 @@ enum Heard {
 pub fn list(who: &[String]) -> Vec<Value> {
     let is = |word: &str| who.iter().any(|it| it == word);
     let read = |all: &str| serde_json::from_str::<Vec<Value>>(all).unwrap_or_default();
-    let mut all = read(TOOLS);
-    all.extend(if is(NOVA) { read(MORE) } else { vec![] });
+    let mut all = read(words("tools.json", TOOLS));
+    all.extend(if is(NOVA) { read(words("more.json", MORE)) } else { vec![] });
     let words: Vec<_> = who.iter().map(String::as_str).collect();
     all.retain(|tool| !refused(&words, tool["name"].as_str().unwrap_or_default()));
     // A run of a routine works for Nova, and in every project.
@@ -300,6 +314,20 @@ mod tests {
             Heard::Say(said) => said,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// So `examples/fits` of the engine asks with two versions of them. Nobody who got Nova can.
+    #[test]
+    fn a_test_can_give_an_agent_other_words() {
+        let folder = std::env::temp_dir().join(format!("nova-words-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("words")).unwrap();
+        std::fs::write(folder.join("words/tools.json"), r#"[{"name": "show", "description": "Other"}]"#).unwrap();
+        assert!(list(&[]).len() > 9);
+        _ = OTHERS.set(folder.join("words"));
+        let is: Vec<_> = list(&[]).into_iter().map(|it| (it["name"].clone(), it["description"].clone())).collect();
+        assert_eq!(is, [(json!("show"), json!("Other"))]);
+        assert_eq!(words("more.json", MORE), MORE, "what is not there stays");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

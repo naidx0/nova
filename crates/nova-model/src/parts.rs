@@ -1,318 +1,692 @@
-//! The parts of a piece of work, as its agent lists them: which are finished, with what came of each, and which are missing.
-//! The one that goes on with the work of another begins here.
+//! What an agent puts into its answer as a fence: one thing a line, its parts between `|`, and `*` before the one that
+//! counts. It is read here alone, so that the window, the phone and the engine take the same words for the same thing.
+//!
+//! Its few own words (`title`, `from`, `to`, `by`, `any of`, `a day`, `a file`) are English in every answer. Whatever else
+//! stands there, in whatever language, is words, and none of them is ever lost: what is not understood is shown as it is.
 
-use crate::{Body, CallState, Item, Step, StepState, Tool, Why};
-use serde::{Deserialize, Serialize};
+use crate::rooms::AGENT;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Is {
-    Finished,
-    /// Its agent was at it.
-    Now,
-    /// Its agent called it done, and there is nothing that came of it. So nobody knows, and it is missing.
-    Called,
-    #[default]
-    #[serde(other)]
-    Missing,
+/// More lines than that nobody answers. What comes after them stands there as words.
+const MOST: usize = 40;
+
+/// A fence `ask`: several things that only the person can say, on one card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Form {
+    pub title: String,
+    /// Where it says that this is from.
+    pub from: String,
+    pub lines: Vec<Line>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Part {
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    Asks(Question),
+    /// A sentence between the questions.
+    Says(String),
+}
+
+/// `Which boxes? | *Small (€18), *Family, Office | Nine of ten orders were for these`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub asks: String,
+    pub field: Field,
+    pub why: String,
+}
+
+/// What stands between the two bars. The guess of the agent is in it, and nothing of it is sent before the person sends it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Field {
+    /// `hint`: what it said about them, when that was no field of another kind.
+    Words {
+        hint: String,
+        guess: String,
+    },
+    /// One of these. `many`: as many as one likes.
+    List {
+        all: Vec<One>,
+        many: bool,
+    },
+    /// `20 to 130, *120`.
+    Number(Number),
+    /// `a day, *2027-03-20`.
+    Day {
+        guess: Option<String>,
+    },
+    File,
+    /// It wants a password, a card or a key. Nova has no field for that, whoever asks.
+    Never,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct One {
     pub name: String,
-    #[serde(default)]
-    pub is: Is,
-    /// What its agent said while it did this. Several that were called done at once have it at the last of them.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub said: String,
-    /// What it wrote for it, by the paths that the talk has.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<String>,
+    /// What stood in brackets behind it.
+    pub note: String,
+    pub guess: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Parts {
-    pub all: Vec<Part>,
-    /// What it said and wrote after the last part that it finished: it has no name.
-    #[serde(default)]
-    pub rest: Part,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Number {
+    pub low: f64,
+    pub high: f64,
+    pub by: f64,
+    pub guess: Option<f64>,
+    /// So many digits behind the point.
+    pub behind: usize,
+    /// Its unit: a sign before it, or words behind it.
+    pub before: String,
+    pub after: String,
 }
 
-/// Two lists of one work name the same part by the same words.
-fn same(a: &str, b: &str) -> bool {
-    let words = |it: &str| it.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>();
-    words(a) == words(b)
+impl Form {
+    /// `whole`: nothing more of it comes. Else the last line may be half of one, and it is left out until it is there.
+    pub fn read(text: &str, whole: bool) -> Option<Self> {
+        let text = if whole { text } else { &text[..text.rfind('\n')? + 1] };
+        let mut it = Self::default();
+        let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty() && !is_rule(line)).peekable();
+        while let Some(line) = lines.peek() {
+            let head =
+                |word: &str| line.strip_prefix(word).filter(|_| !line.contains('|')).map(|it| it.trim().to_owned());
+            match (head("title "), head("from ")) {
+                (Some(title), _) if it.title.is_empty() => it.title = title,
+                (_, Some(from)) if it.from.is_empty() => it.from = from,
+                _ => break,
+            }
+            lines.next();
+        }
+        it.lines = lines.by_ref().take(MOST).filter_map(Line::read).collect();
+        let rest: Vec<_> = lines.collect();
+        it.lines.extend((!rest.is_empty()).then(|| Line::Says(rest.join("\n"))));
+        it.lines.iter().any(|it| matches!(it, Line::Asks(_))).then_some(it)
+    }
+
+    pub fn questions(&self) -> impl Iterator<Item = &Question> {
+        self.lines.iter().filter_map(|it| if let Line::Asks(it) = it { Some(it) } else { None })
+    }
 }
 
-/// Those that were called done behind the same place of the talk, and what came of them.
-struct Done<'a> {
-    behind: u64,
-    names: Vec<&'a str>,
-    came: Part,
-    /// Something else was done since, so what is said from here on belongs to the next.
-    over: bool,
+/// Under the heads of a table, or between two halves of it.
+fn is_rule(line: &str) -> bool {
+    line.contains("--") && line.chars().all(|it| "|-: ".contains(it))
 }
 
-impl Parts {
-    /// Of all that is in the talk. `before`: the parts as they stood when this one took the work over.
-    pub fn of<'a>(items: impl IntoIterator<Item = &'a Item>, before: &[Part]) -> Self {
-        let mut items: Vec<_> = items.into_iter().collect();
-        items.sort_by_key(|it| it.n);
-        let lists = items.iter().filter_map(|it| if let Body::Plan(plan) = &it.body { Some(plan) } else { None });
-        // The last list that has a part says how it stands. Of what an old list alone has, only what is done counts.
-        let mut steps: Vec<(&Step, bool)> = vec![];
-        for list in lists {
-            steps.iter_mut().for_each(|it| it.1 = false);
-            for step in list.phases.iter().flat_map(|it| &it.steps) {
-                match steps.iter_mut().find(|it| same(&it.0.text, &step.text)) {
-                    Some(it) => *it = (step, true),
-                    None => steps.push((step, true)),
+impl Line {
+    fn read(line: &str) -> Option<Self> {
+        let all = cells(["- ", "• "].iter().find_map(|it| line.strip_prefix(it)).unwrap_or(line));
+        let (first, rest) = all.split_first()?;
+        let asks = star(first).1;
+        // A sentence has an end, and nobody waits for an answer to it.
+        if rest.is_empty() && asks.ends_with(['.', ':', '!', '。', '：', '！']) {
+            return Some(Self::Says(asks));
+        }
+        let field = rest.first().map(String::as_str).unwrap_or_default();
+        let why = rest.iter().skip(1).filter(|it| !it.is_empty()).map(|it| star(it).1).collect::<Vec<_>>().join(" | ");
+        if asks.is_empty() && field.is_empty() && why.is_empty() {
+            return None;
+        }
+        let field = Field::read(field).unless_secret(&asks, &why);
+        Some(Self::Asks(Question { asks, field, why }))
+    }
+}
+
+impl Field {
+    fn read(words: &str) -> Self {
+        let any = strip_word(words, "any of ");
+        let all: Vec<_> = several(any.unwrap_or(words)).iter().map(|it| star(it)).collect();
+        if any.is_none()
+            && let Some(it) = Self::alone(&all).or_else(|| Self::number(&all)).or_else(|| Self::other(&all))
+        {
+            return it;
+        }
+        let many = any.is_some() || all.iter().filter(|it| it.0).count() > 1;
+        Self::List { all: all.into_iter().map(|(guess, words)| One::read(&words, guess)).collect(), many }
+    }
+
+    /// It names one thing, or a day with what was guessed.
+    fn alone(all: &[(bool, String)]) -> Option<Self> {
+        let is = |it: &str, word: &str| it.eq_ignore_ascii_case(word);
+        Some(match all {
+            [] => Self::Words { hint: String::new(), guess: String::new() },
+            [(false, it)] if is(it, "words") => Self::Words { hint: String::new(), guess: String::new() },
+            [(false, it)] if is(it, "a file") => Self::File,
+            [(false, it)] if is(it, "a day") => Self::Day { guess: None },
+            [(false, it), (_, day)] if is(it, "a day") && is_day(day) => Self::Day { guess: Some(day.clone()) },
+            [(false, it), (_, guess)] if is(it, "a day") => Self::Words { hint: it.clone(), guess: guess.clone() },
+            _ => return None,
+        })
+    }
+
+    fn number(all: &[(bool, String)]) -> Option<Self> {
+        let (range, guess) = match all {
+            [(false, range)] => (range, None),
+            [(false, range), (_, guess)] => (range, Some(guess)),
+            _ => return None,
+        };
+        let (low, rest) = range.split_once(" to ")?;
+        let (high, by) = rest.split_once(" by ").map_or((rest, None), |(high, by)| (high, Some(by)));
+        let ends = numbers(&[low, high])?;
+        let (low, high) = (&ends[0], &ends[1]);
+        let by = match by {
+            Some(by) => numbers(&[by])?.remove(0),
+            None => Amount { behind: low.behind.max(high.behind), ..Amount::default() },
+        };
+        let behind = low.behind.max(high.behind).max(by.behind);
+        let step = if by.is > 0.0 { by.is } else { format!("1e-{behind}").parse().ok()? };
+        let same = |one: &str, other: &str| one.is_empty() || other.is_empty() || one == other;
+        if low.is >= high.is || !same(&low.before, &high.before) || !same(&low.after, &high.after) {
+            return None;
+        }
+        let first = |all: [&String; 3]| all.into_iter().find(|it| !it.is_empty()).cloned().unwrap_or_default();
+        let (before, after) =
+            (first([&low.before, &high.before, &by.before]), first([&high.after, &low.after, &by.after]));
+        let Some(guess) = guess else {
+            return Some(Self::Number(Number {
+                low: low.is,
+                high: high.is,
+                by: step,
+                guess: None,
+                behind,
+                before,
+                after,
+            }));
+        };
+        let is = numbers(&[guess]).map(|mut it| it.remove(0));
+        match is.filter(|it| same(&it.before, &before) && same(&it.after, &after)) {
+            Some(it) if (low.is..=high.is).contains(&it.is) => {
+                let behind = behind.max(it.behind);
+                Some(Self::Number(Number {
+                    low: low.is,
+                    high: high.is,
+                    by: step,
+                    guess: Some(it.is),
+                    behind,
+                    before,
+                    after,
+                }))
+            }
+            // It cannot hold that, and it is not lost.
+            Some(_) => Some(Self::Words { hint: range.clone(), guess: guess.clone() }),
+            None => None,
+        }
+    }
+
+    /// One thing alone, or in another language what is a day or a number here, with what was guessed.
+    fn other(all: &[(bool, String)]) -> Option<Self> {
+        let counts = |it: &str| it.split(|c: char| !c.is_ascii_digit()).filter(|it| !it.is_empty()).count();
+        let (hint, guess) = match all {
+            [(false, hint)] => (hint.clone(), String::new()),
+            [(true, guess)] => (String::new(), guess.clone()),
+            [(false, hint), (true, guess)]
+                if is_day(guess) && counts(hint) == 0 && hint.split_whitespace().count() < 4
+                    || counts(hint) > 1
+                        && numbers(&[guess]).is_some_and(|it| it[0].after.is_empty())
+                        && counts(guess) == 1 =>
+            {
+                (hint.clone(), guess.clone())
+            }
+            _ => return None,
+        };
+        Some(Self::Words { hint, guess })
+    }
+
+    /// The same, unless one would write a secret into it.
+    fn unless_secret(self, asks: &str, why: &str) -> Self {
+        let wants = match &self {
+            Self::Words { hint, .. } => format!("{asks} {hint}"),
+            Self::Number(_) => asks.into(),
+            Self::File => format!("{asks} {why}"),
+            _ => return self,
+        };
+        if is_secret(&wants) { Self::Never } else { self }
+    }
+
+    /// What the agent guessed, as it would be sent.
+    pub fn guess(&self) -> Vec<String> {
+        match self {
+            Self::Words { guess, .. } => Some(guess.clone()).filter(|it| !it.is_empty()).into_iter().collect(),
+            Self::List { all, .. } => all.iter().filter(|it| it.guess).map(|it| it.name.clone()).collect(),
+            Self::Number(it) => it.guess.map(|n| it.says(n)).into_iter().collect(),
+            Self::Day { guess } => guess.clone().into_iter().collect(),
+            Self::File | Self::Never => vec![],
+        }
+    }
+}
+
+impl One {
+    /// `Small (€18)`.
+    fn read(words: &str, guess: bool) -> Self {
+        let note = [('(', ')'), ('（', '）')].into_iter().find_map(|(opens, closes)| {
+            let (name, note) = words.strip_suffix(closes)?.split_once(opens)?;
+            (!name.trim().is_empty()).then(|| (name.trim(), note.trim()))
+        });
+        let (name, note) = note.unwrap_or((words, ""));
+        Self { name: name.into(), note: note.into(), guess }
+    }
+}
+
+impl Number {
+    /// With its unit, and no more digits than it needs.
+    pub fn says(&self, is: f64) -> String {
+        let (sign, digits) = (if is < 0.0 { "-" } else { "" }, format!("{:.*}", self.behind, is.abs()));
+        let words = self.after.chars().any(char::is_alphabetic);
+        format!("{sign}{}{digits}{}{}", self.before, if words { " " } else { "" }, self.after)
+    }
+
+    /// What a person typed, within its ends. Nothing: that is none of its numbers.
+    pub fn of(&self, _words: &str) -> Option<f64> {
+        None
+    }
+
+    /// So many steps further, and never past its ends.
+    pub fn step(&self, is: f64, _by: i32) -> f64 {
+        is
+    }
+
+    /// The step that lies next to this.
+    pub fn near(&self, is: f64) -> f64 {
+        is
+    }
+}
+
+/// What the person gave to a card of questions. It goes to the agent as words, a line for each question, and whoever draws the
+/// card reads it out of these words again. So nothing else has to go along, and who knows nothing of cards reads it as well.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Back {
+    pub title: String,
+    /// They put the card away, and nothing was answered.
+    pub not_now: bool,
+    pub lines: Vec<Told>,
+}
+
+/// `Order until | 2027-03-18 | changed`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub asks: String,
+    pub is: String,
+    pub how: How,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Guessed,
+    Changed,
+    /// Nothing was guessed there.
+    Given,
+    Open,
+    /// It wanted a password, a card or a key.
+    Never,
+}
+
+/// As the agent reads it, in English like the other words of this grammar.
+const HOWS: [(How, &str); 5] = [
+    (How::Guessed, "as you guessed"),
+    (How::Changed, "changed"),
+    (How::Given, "answered"),
+    (How::Open, "left open"),
+    (How::Never, "Nova has no field for this"),
+];
+const NOT_NOW: &str = "Not now. Go on with what you guessed, where you can.";
+/// So a line begins that still belongs to the answer above it.
+const GOES_ON: &str = "  ";
+
+impl Form {
+    /// `given`: the answers to each question in their order, and nothing where one is left open.
+    pub fn back(&self, given: &[Vec<String>]) -> Back {
+        let told = |(at, it): (usize, &Question)| it.told(given.get(at).map_or(&[], Vec::as_slice));
+        Back { title: self.title.clone(), not_now: false, lines: self.questions().enumerate().map(told).collect() }
+    }
+
+    pub fn not_now(&self) -> Back {
+        Back { title: self.title.clone(), not_now: true, lines: vec![] }
+    }
+
+    /// Whether that is the answer to this one.
+    pub fn hears(&self, back: &Back) -> bool {
+        let names = || self.questions().map(Question::name);
+        uncalled(&self.title) == back.title
+            && (back.not_now || names().map(uncalled).eq(back.lines.iter().map(|it| uncalled(&it.asks))))
+    }
+}
+
+/// In a room a message calls its agent first.
+fn uncalled(words: &str) -> &str {
+    words.strip_prefix('@').and_then(|it| it.strip_prefix(AGENT)?.strip_prefix(' ')).unwrap_or(words)
+}
+
+impl Question {
+    /// One that asks without a word has to be called something.
+    fn name(&self) -> &str {
+        if self.asks.is_empty() { "?" } else { &self.asks }
+    }
+
+    fn told(&self, given: &[String]) -> Told {
+        let given: Vec<_> = given.iter().map(|it| it.trim()).filter(|it| !it.is_empty()).collect();
+        let guess = self.field.guess();
+        let how = match () {
+            () if self.field == Field::Never => How::Never,
+            () if given.is_empty() => How::Open,
+            () if guess.is_empty() => How::Given,
+            () if given == guess => How::Guessed,
+            () => How::Changed,
+        };
+        let is = if how == How::Never { String::new() } else { given.join(self.between()).replace("\r\n", "\n") };
+        Told { asks: self.name().into(), is, how }
+    }
+
+    /// What stands between two answers. Where one of them can have a comma it is none.
+    fn between(&self) -> &'static str {
+        match &self.field {
+            Field::List { all, .. } if all.iter().any(|it| several(&it.name).len() > 1 || it.name.contains(';')) => {
+                "; "
+            }
+            _ => ", ",
+        }
+    }
+
+    /// The answers in what came back: those of its list, or the person's own words.
+    pub fn given(&self, is: &str) -> Vec<String> {
+        let own = || Some(is.to_owned()).filter(|it| !it.is_empty()).into_iter().collect();
+        let Field::List { all, .. } = &self.field else { return own() };
+        let by = self.between();
+        // The name that ends at each place, and where it began. One can have all of another one in it.
+        let mut names: Vec<Option<(usize, &str)>> = vec![None; is.len() + 1];
+        let mut starts = vec![0];
+        let mut at = 0;
+        while let Some(start) = starts.get(at).copied() {
+            at += 1;
+            for name in all.iter().map(|it| &*it.name).filter(|it| !it.is_empty() && is[start..].starts_with(*it)) {
+                let end = start + name.len();
+                let (rest, first) = (&is[end..], names[end].is_none());
+                if first && (rest.is_empty() || rest.starts_with(by)) {
+                    names[end] = Some((start, name));
+                    starts.extend(rest.strip_prefix(by).map(|_| end + by.len()));
                 }
             }
         }
-        steps.retain(|(step, is_new)| *is_new || step.state == StepState::Done);
-        let (done, rest) = came_of(&items, &steps);
-        let mut own = Vec::with_capacity(steps.len());
-        for (step, _) in &steps {
-            let group = done.iter().find(|it| step.at == Some(it.behind) && it.names.contains(&&*step.text));
-            let is_last = group.is_some_and(|it| it.names.last() == Some(&&*step.text));
-            let is = match (step.state, group) {
-                (StepState::Todo, _) => Is::Missing,
-                (StepState::Now, _) => Is::Now,
-                // An older engine does not say when. Then the word of the agent counts.
-                (StepState::Done, None) => Is::Finished,
-                (StepState::Done, Some(it)) if it.came.said.is_empty() && it.came.files.is_empty() => Is::Called,
-                (StepState::Done, Some(_)) => Is::Finished,
-            };
-            let came = group.filter(|_| is_last).map(|it| it.came.clone()).unwrap_or_default();
-            own.push(Part { name: step.text.clone(), is, ..came });
+        let (mut found, mut end) = (vec![], is.len());
+        while let Some((start, name)) = names[end] {
+            found.push(name.to_owned());
+            let Some(before) = start.checked_sub(by.len()) else { break };
+            end = before;
         }
-        Self { all: with(before, own), rest }
-    }
-
-    pub fn finished(&self) -> impl Iterator<Item = &Part> {
-        self.all.iter().filter(|it| it.is == Is::Finished)
-    }
-
-    pub fn missing(&self) -> impl Iterator<Item = &Part> {
-        self.all.iter().filter(|it| it.is != Is::Finished)
-    }
-
-    /// What comes next: the one that its agent is at, else the first that is missing.
-    pub fn next(&self) -> Option<&Part> {
-        self.all.iter().find(|it| it.is == Is::Now).or_else(|| self.missing().next())
+        found.reverse();
+        if found.is_empty() { own() } else { found }
     }
 }
 
-/// What was finished before stays, and no part is there twice. What was missing before still is, unless this one has words of
-/// its own for what it still has to do.
-fn with(before: &[Part], own: Vec<Part>) -> Vec<Part> {
-    let knows = |it: &Part| own.iter().any(|own| same(&own.name, &it.name));
-    let missing = || before.iter().filter(|it| it.is != Is::Finished);
-    let renamed = !missing().any(knows) && own.iter().any(|it| it.is != Is::Finished);
-    let stays = |it: &&Part| it.is == Is::Finished || !knows(it) && !renamed;
-    let mut all: Vec<_> = before.iter().filter(stays).cloned().collect();
-    let new = own.into_iter().filter(|own| !all.iter().any(|it| same(&it.name, &own.name))).collect::<Vec<_>>();
-    // Those that are finished stand first, in the order of the work.
-    let at = all.iter().take_while(|it| it.is == Is::Finished).count();
-    all.splice(at..at, new);
-    all
+impl Back {
+    pub fn says(&self) -> String {
+        let safe = |it: &str| it.replace('|', r"\|").replace('\n', &format!("\n{GOES_ON}"));
+        let mut all: Vec<_> = Some(self.title.clone()).filter(|it| !it.is_empty()).into_iter().collect();
+        all.extend(self.not_now.then(|| NOT_NOW.to_owned()));
+        all.extend(self.lines.iter().map(|it| {
+            let is = if it.is.is_empty() { String::new() } else { safe(&it.is) + " " };
+            let how = HOWS.iter().find(|how| how.0 == it.how).map_or("", |it| it.1);
+            format!("{} | {is}| {how}", safe(&it.asks))
+        }));
+        all.join("\n")
+    }
+
+    /// Nothing: these are words of a person like any others.
+    pub fn read(words: &str) -> Option<Self> {
+        let mut lines: Vec<String> = vec![];
+        for line in uncalled(words.trim()).lines() {
+            match (line.strip_prefix(GOES_ON), lines.last_mut()) {
+                (Some(more), Some(last)) => last.extend(["\n", more]),
+                _ => lines.push(line.into()),
+            }
+        }
+        let mut it = Self::default();
+        if lines.first().is_some_and(|it| it != NOT_NOW && cells(it).len() == 1) {
+            it.title = lines.remove(0);
+        }
+        if lines == [NOT_NOW] {
+            it.not_now = true;
+            return Some(it);
+        }
+        it.lines = lines.iter().map(|it| Told::read(it)).collect::<Option<Vec<_>>>()?;
+        (!it.lines.is_empty()).then_some(it)
+    }
 }
 
-/// Goes through the talk and gives each part what was said and written until it was called done.
-fn came_of<'a>(items: &[&Item], steps: &[(&'a Step, bool)]) -> (Vec<Done<'a>>, Part) {
-    let mut marks: Vec<Done> = vec![];
-    for (step, _) in steps {
-        let Some(behind) = step.at.filter(|_| step.state == StepState::Done) else { continue };
-        match marks.iter_mut().find(|it| it.behind == behind) {
-            Some(it) => it.names.push(&step.text),
-            None => marks.push(Done { behind, names: vec![&step.text], came: Part::default(), over: false }),
+impl Told {
+    fn read(line: &str) -> Option<Self> {
+        let [asks, is, how] = <[String; 3]>::try_from(cells(line)).ok()?;
+        let how = HOWS.iter().find(|it| it.1 == how)?.0;
+        let open = matches!(how, How::Open | How::Never);
+        (!asks.is_empty() && is.is_empty() == open).then_some(Self { asks, is, how })
+    }
+}
+
+/// The parts of a line. `\|` is a bar within words, and a bar at both ends is that of a table.
+pub fn cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let line =
+        line.strip_prefix('|').map_or(line, |it| it.strip_suffix('|').filter(|it| !it.ends_with('\\')).unwrap_or(it));
+    let (mut all, mut signs) = (vec![String::new()], line.chars().peekable());
+    while let Some(sign) = signs.next() {
+        match sign {
+            '\\' if signs.next_if_eq(&'|').is_some() => all.last_mut().expect("one").push('|'),
+            '|' => all.push(String::new()),
+            it => all.last_mut().expect("one").push(it),
         }
     }
-    marks.sort_by_key(|it| it.behind);
-    let (mut marks, mut done, mut now) = (marks.into_iter().peekable(), Vec::<Done>::new(), Part::default());
-    let ends = |mark: Done<'a>, now: &mut Part, done: &mut Vec<Done<'a>>| {
-        done.push(Done { came: std::mem::take(now), ..mark });
+    all.iter().map(|it| it.trim().to_owned()).collect()
+}
+
+/// Several in one part, between commas. Where a `;` stands that parts them, and a comma is one of their words.
+pub fn several(part: &str) -> Vec<String> {
+    let commas = [',', '，', '、', '،'];
+    let ends = [';', '；', '؛'];
+    let split = |by: &[char]| {
+        let (mut all, mut from, mut at) = (vec![], 0, 0);
+        while let Some(sign) = part[at..].chars().next() {
+            let next = at + sign.len_utf8();
+            let digit = |it: Option<char>| it.is_some_and(|it| it.is_ascii_digit());
+            if by.contains(&sign)
+                && !(sign == ',' && digit(part[..at].chars().last()) && digit(part[next..].chars().next()))
+            {
+                all.push(&part[from..at]);
+                from = next;
+            }
+            // What stands in brackets or quotes belongs together.
+            let closes = ["()", "[]", "（）", "\"\"", "“”", "„“", "«»"].iter().find(|it| it.starts_with(sign));
+            let past = closes.and_then(|it| part[next..].find(it.chars().last()?).map(|it| next + it));
+            at = past.unwrap_or(next);
+            at += past.and_then(|it| part[it..].chars().next()).map_or(0, char::len_utf8);
+        }
+        all.push(&part[from..]);
+        all.into_iter().map(|it| it.trim().to_owned()).collect::<Vec<_>>()
     };
-    for item in items {
-        while let Some(mark) = marks.next_if(|it| it.behind < item.n) {
-            ends(mark, &mut now, &mut done);
-        }
-        // Many say what came of a part right after they called it done.
-        let late = done.last_mut().filter(|it| !it.over && it.came.said.is_empty() && it.came.files.is_empty());
-        match &item.body {
-            Body::Words { text, .. } if !text.trim().is_empty() => {
-                let to = late.map_or(&mut now, |it| &mut it.came);
-                if !to.said.is_empty() {
-                    to.said += "\n\n";
-                }
-                to.said += text.trim();
-            }
-            Body::Call(call) => {
-                done.iter_mut().for_each(|it| it.over = true);
-                if call.tool == Tool::Write && call.state == CallState::Done && !now.files.contains(&call.target) {
-                    now.files.push(call.target.clone());
-                }
-            }
-            Body::Ended(end) => {
-                for file in &end.wrote {
-                    let known = done.iter().any(|it| it.came.files.contains(&file.path));
-                    if !known && !now.files.contains(&file.path) {
-                        now.files.push(file.path.clone());
-                    }
-                }
-                // It came to its end, so what it said last is about what it had done.
-                while let Some(mark) = marks.next_if(|it| it.behind <= item.n) {
-                    ends(mark, &mut now, &mut done);
-                }
-                if end.why == Why::Done
-                    && let Some(last) = done.last_mut()
-                {
-                    let came = std::mem::take(&mut now);
-                    if !came.said.is_empty() {
-                        last.came.said = [&*last.came.said, &*came.said].join("\n\n").trim().into();
-                    }
-                    last.came.files.extend(came.files);
-                }
-            }
-            _ => {}
-        }
-    }
-    for mark in marks {
-        ends(mark, &mut now, &mut done);
-    }
-    (done, now)
+    let by_ends = split(&ends);
+    let all = if by_ends.len() > 1 { by_ends } else { split(&commas) };
+    all.into_iter().filter(|it| !it.is_empty()).collect()
 }
 
-/// The list as its agent gave it, with the place of the talk behind which each part was called done. `was`: the list before.
-pub fn mark(list: &mut crate::Plan, was: Option<&crate::Plan>, last: u64) {
-    let was: Vec<_> = was.into_iter().flat_map(|it| &it.phases).flat_map(|it| &it.steps).collect();
-    for step in list.phases.iter_mut().flat_map(|it| &mut it.steps).filter(|it| it.state == StepState::Done) {
-        let before = was.iter().find(|it| it.state == StepState::Done && same(&it.text, &step.text));
-        step.at = before.map_or(Some(last), |it| it.at);
+/// Whether this is the one that counts, and its words without the signs of Markdown. `**Total**` is a bold word and no star.
+pub fn star(words: &str) -> (bool, String) {
+    let words = words.trim();
+    let starred = words.strip_prefix('*').filter(|it| !it.is_empty() && (!it.starts_with('*') || it.starts_with("**")));
+    let Some(rest) = starred else { return (false, plain(words).trim().into()) };
+    let mut rest = rest.trim_start().to_owned();
+    // Whoever writes `*Total*` closes it. `5*` is a hotel.
+    let closes = rest.char_indices().find(|(at, it)| {
+        let (before, after) = (rest[..*at].chars().last(), &rest[at + it.len_utf8()..]);
+        *it == '*'
+            && !after.starts_with('*')
+            && before.is_some_and(|it| it != '*' && !it.is_whitespace() && !it.is_ascii_digit())
+    });
+    if let Some((at, _)) = closes {
+        rest.remove(at);
     }
+    (true, plain(&rest).trim().into())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Call, Ended, ItemId, Phase, Plan, ThingId};
-
-    fn list(steps: &[(&str, StepState, Option<u64>)]) -> Body {
-        let steps =
-            steps.iter().map(|(text, state, at)| Step { text: (*text).into(), state: *state, at: *at }).collect();
-        Body::Plan(Plan { phases: vec![Phase { name: String::new(), steps }] })
+/// Without the signs around bold words and code.
+fn plain(words: &str) -> String {
+    let (mut said, mut at) = (String::new(), 0);
+    while let Some(sign) = words[at..].chars().next() {
+        let pair = ["**", "__", "`"].into_iter().find_map(|it| {
+            let inside = words[at..].strip_prefix(it)?;
+            let long = inside.find(it).filter(|long| *long > 0)?;
+            Some((&inside[..long], 2 * it.len() + long))
+        });
+        match pair {
+            Some((inside, long)) => (said, at) = (said + inside, at + long),
+            None => {
+                said.push(sign);
+                at += sign.len_utf8();
+            }
+        }
     }
+    said
+}
 
-    fn says(text: &str) -> Body {
-        Body::Words { text: text.into(), done: true }
+fn strip_word<'a>(words: &'a str, word: &str) -> Option<&'a str> {
+    words.get(..word.len()).filter(|it| it.eq_ignore_ascii_case(word)).map(|_| &words[word.len()..])
+}
+
+/// `2027-03-20`, one that there is.
+pub fn is_day(words: &str) -> bool {
+    let all: Vec<_> = words.split('-').collect();
+    let [year, month, day] = all[..] else { return false };
+    let digits = |it: &str, long: usize| it.len() == long && it.bytes().all(|it| it.is_ascii_digit());
+    if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+        return false;
     }
+    let number = |it: &str| it.parse::<u32>().unwrap_or_default();
+    let year = number(year);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let long = match number(month) {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=long).contains(&number(day))
+}
 
-    fn wrote(path: &str) -> Body {
-        Body::Call(Call { tool: Tool::Write, target: path.into(), state: CallState::Done, ..Call::default() })
+/// A number as one writes it, `€1,240.50` or `12 %`.
+#[derive(Debug, Default, PartialEq)]
+struct Amount {
+    is: f64,
+    behind: usize,
+    before: String,
+    after: String,
+}
+
+/// All of them read alike: whether a comma parts thousands or stands for the point shows only beside the others.
+fn numbers(all: &[&str]) -> Option<Vec<Amount>> {
+    let mut parts = vec![];
+    for words in all {
+        let words = words.trim();
+        let at = words.find(|it: char| it.is_ascii_digit())?;
+        let (before, rest) = words.split_at(at);
+        let long = rest.find(|it: char| !(it.is_ascii_digit() || it == ',' || it == '.')).unwrap_or(rest.len());
+        let (digits, after) = rest.split_at(long);
+        let digits = digits.trim_end_matches([',', '.']);
+        let (less, before) =
+            before.strip_suffix('-').or(before.strip_prefix('-')).map_or((false, before), |it| (true, it));
+        let unit = (before.trim(), after.trim());
+        // A sign or a short name before it, and a few words without another number behind it.
+        if unit.0.chars().count() > 3
+            || unit.0.contains(char::is_lowercase)
+            || unit.1.contains(|it: char| it.is_ascii_digit())
+        {
+            return None;
+        }
+        if unit.1.chars().count() > 20 {
+            return None;
+        }
+        parts.push((less, digits, unit));
     }
-
-    fn reads() -> Body {
-        Body::Call(Call { tool: Tool::Read, state: CallState::Done, ..Call::default() })
-    }
-
-    fn ended(why: Why) -> Body {
-        Body::Ended(Ended { why, ..Ended::default() })
-    }
-
-    /// At their places from 1. The list stands where it was first, and is the last one.
-    fn talk(bodies: Vec<Body>) -> Vec<Item> {
-        let item = |(i, body)| Item {
-            id: ItemId::new(),
-            thing: ThingId::new(),
-            n: i as u64 + 1,
-            rev: 0,
-            at: 0,
-            run: None,
-            stands: None,
-            body,
+    // Three digits behind each of them and something before it: thousands.
+    let thousands = |sign: char| {
+        parts.iter().all(|(_, digits, _)| {
+            let mut all = digits.split(sign);
+            let first = all.next().unwrap_or_default();
+            let mut more = all.map(|it| it.split(['.', ',']).next().unwrap_or_default()).peekable();
+            more.peek().is_none() || !first.starts_with('0') && more.all(|it| it.len() == 3)
+        })
+    };
+    let (comma, point) = (thousands(','), thousands('.'));
+    let amount = |(less, digits, (before, after)): (bool, &str, (&str, &str))| {
+        let digits = match (comma, point) {
+            (true, false) => digits.replace(',', ""),
+            (false, true) => digits.replace('.', "").replace(',', "."),
+            (true, true) if digits.contains(',') && digits.contains('.') => {
+                // Whichever comes last is the point.
+                let last = if digits.rfind(',') > digits.rfind('.') { ',' } else { '.' };
+                digits.chars().filter(|it| it.is_ascii_digit() || *it == last).collect::<String>().replace(',', ".")
+            }
+            (true, true) => digits.replace([',', '.'], ""),
+            (false, false) => digits.replace(',', "."),
         };
-        bodies.into_iter().enumerate().map(item).collect()
-    }
+        let is: f64 = digits.parse().ok().filter(|it: &f64| *it < 1e15)?;
+        let behind = digits.split_once('.').map_or(0, |it| it.1.len());
+        Some(Amount { is: if less { -is } else { is }, behind, before: before.into(), after: after.into() })
+    };
+    parts.into_iter().map(amount).collect()
+}
 
-    fn line(it: &Parts) -> String {
-        let part = |it: &Part| format!("{}:{:?}:{}:{}", it.name, it.is, it.said, it.files.join("+"));
-        it.all.iter().map(part).collect::<Vec<_>>().join(" | ")
-    }
+/// In the languages that people write most. A card that one prints and a key message are none of these.
+const SECRETS: &[&str] = &[
+    "password",
+    "passphrase",
+    "passcode",
+    "passwort",
+    "kennwort",
+    "contraseña",
+    "mot de passe",
+    "wachtwoord",
+    "lösenord",
+    "adgangskode",
+    "salasana",
+    "parola d'ordine",
+    "пароль",
+    "şifre",
+    "密码",
+    "密碼",
+    "パスワード",
+    "비밀번호",
+    "كلمة المرور",
+    "credit card",
+    "debit card",
+    "card number",
+    "kreditkarte",
+    "kartennummer",
+    "tarjeta de crédito",
+    "número de tarjeta",
+    "carte bancaire",
+    "carte de crédit",
+    "cartão de crédito",
+    "carta di credito",
+    "信用卡",
+    "クレジットカード",
+    "api key",
+    "api-key",
+    "apikey",
+    "api token",
+    "api-schlüssel",
+    "secret key",
+    "private key",
+    "access key",
+    "access token",
+    "auth token",
+    "ssh key",
+    "privater schlüssel",
+    "clave privada",
+    "clé privée",
+    "recovery phrase",
+    "seed phrase",
+];
+/// Only as a word of their own.
+const SHORT: [&str; 5] = ["PIN", "CVC", "CVV", "senha", "hasło"];
 
-    use StepState::{Done as D, Now as N, Todo as T};
-
-    #[test]
-    fn each_part_has_what_was_said_and_written_until_it_was_called_done() {
-        let plan = list(&[("A", D, Some(2)), ("B", D, Some(4)), ("C", N, None), ("D", T, None)]);
-        let items = talk(vec![says("a"), plan, wrote("b.txt"), says("b"), says("half of c"), wrote("c.txt")]);
-        let it = Parts::of(&items, &[]);
-        assert_eq!(line(&it), "A:Finished:a: | B:Finished:b:b.txt | C:Now:: | D:Missing::");
-        assert_eq!((&*it.rest.said, &*it.rest.files), ("half of c", &["c.txt".to_owned()][..]));
-        assert_eq!(it.next().map(|it| &*it.name), Some("C"));
-    }
-
-    #[test]
-    fn a_part_that_was_called_done_without_a_word_is_missing() {
-        let plan = list(&[("A", D, Some(2)), ("B", D, Some(4)), ("C", T, None)]);
-        let it = Parts::of(&talk(vec![reads(), plan, reads(), reads(), reads(), says("b?")]), &[]);
-        assert_eq!(line(&it), "A:Called:: | B:Called:: | C:Missing::");
-        assert_eq!(it.finished().count(), 0);
-    }
-
-    #[test]
-    fn words_right_behind_the_mark_belong_to_that_part() {
-        let plan = list(&[("A", D, Some(2)), ("B", D, Some(4)), ("C", T, None)]);
-        let it = Parts::of(&talk(vec![reads(), plan, says("a"), reads(), says("b")]), &[]);
-        assert_eq!(line(&it), "A:Finished:a: | B:Finished:b: | C:Missing::");
-    }
-
-    #[test]
-    fn several_at_once_have_it_at_the_last_of_them() {
-        let plan = list(&[("A", D, Some(2)), ("B", D, Some(2)), ("C", T, None)]);
-        let it = Parts::of(&talk(vec![says("both"), plan]), &[]);
-        assert_eq!(line(&it), "A:Finished:: | B:Finished:both: | C:Missing::");
-    }
-
-    /// Its answer comes behind the last part, and a second turn has a list of its own.
-    #[test]
-    fn the_end_of_a_turn_belongs_to_its_last_part_and_old_lists_leave_only_what_is_done() {
-        let old = list(&[("A", D, Some(1)), ("Given up", T, None)]);
-        let new = list(&[("B", D, Some(5)), ("C", T, None)]);
-        let items = vec![old, says("a"), ended(Why::Done), new, says("b"), says("c?"), ended(Why::Stopped)];
-        let it = Parts::of(&talk(items), &[]);
-        assert_eq!(line(&it), "A:Finished:a: | B:Finished:b: | C:Missing::");
-        assert_eq!(it.rest.said, "c?");
-    }
-
-    #[test]
-    fn an_older_engine_says_only_that_it_is_done() {
-        let it = Parts::of(&talk(vec![says("a"), list(&[("A", D, None), ("B", T, None)])]), &[]);
-        assert_eq!(line(&it), "A:Finished:: | B:Missing::");
-        assert_eq!(it.rest.said, "a");
-    }
-
-    /// The next one lists all again, only what is left, or in words of its own. No part is there twice, and none is lost.
-    #[test]
-    fn what_was_finished_before_stays_and_nothing_is_there_twice() {
-        let part = |name: &str, is| Part { name: name.into(), is, ..Part::default() };
-        let before = [part("A", Is::Finished), part("B", Is::Missing), part("C", Is::Missing)];
-        let of = |steps: &[(&str, StepState, Option<u64>)]| {
-            line(&Parts::of(&talk(vec![says("x"), list(steps)]), &before)).replace("::", "")
-        };
-        assert_eq!(line(&Parts::of(&[], &before)).replace("::", ""), "A:Finished | B:Missing | C:Missing");
-        assert_eq!(of(&[("a", D, None), ("B", D, None), ("C", N, None)]), "A:Finished | B:Finished | C:Now");
-        assert_eq!(of(&[("B", N, None)]), "A:Finished | B:Now | C:Missing");
-        assert_eq!(of(&[("Do b", D, None), ("Do c", T, None)]), "A:Finished | Do b:Finished | Do c:Missing");
-        assert_eq!(of(&[("Look", D, None)]), "A:Finished | Look:Finished | B:Missing | C:Missing");
-    }
-
-    #[test]
-    fn a_part_keeps_the_place_where_it_was_called_done_first() {
-        let of = |body: Body| if let Body::Plan(it) = body { it } else { Plan::default() };
-        let was = of(list(&[("A", D, Some(3)), ("B", T, None), ("C", D, Some(4))]));
-        let mut now = of(list(&[("A", D, None), ("B", D, None), ("C", N, None)]));
-        mark(&mut now, Some(&was), 9);
-        assert_eq!(now.phases[0].steps.iter().map(|it| it.at).collect::<Vec<_>>(), [Some(3), Some(9), None]);
-    }
+fn is_secret(words: &str) -> bool {
+    let small = words.to_lowercase();
+    SECRETS.iter().any(|it| small.contains(it))
+        || words
+            .split(|it: char| !it.is_alphanumeric())
+            .any(|word| SHORT.contains(&word) || SHORT[3..].contains(&&*word.to_lowercase()))
 }

@@ -3339,7 +3339,7 @@ impl Worker {
                         t.mark(w, thing, Work::Think, None)?;
                         // Another one may go on with this, and what came of a part stands before the moment it was done.
                         let was = tools::relay::last_list(w, thing)?;
-                        nova_model::parts::mark(&mut plan, was.as_ref(), w.last(thing)?);
+                        nova_model::listed::mark(&mut plan, was.as_ref(), w.last(thing)?);
                         let item = put(w, thing, t.run, t.plan, Body::Plan(plan))?;
                         tools::relay::counts(w, thing)?;
                         Ok(item)
