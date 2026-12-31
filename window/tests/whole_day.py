@@ -117,6 +117,14 @@ def owners(line, data):
     return {name.strip(): float(mb) for mb, name in (it.split(" MB ", 1) for it in at.read_text().splitlines() if " MB " in it)}
 
 
+def card(stats):
+    """What the kit counts of the memory of the graphics, in MB by kind. Without a card of its own it lies in the program."""
+    gpu = stats.get("gpu") or {}
+    mb = lambda it: (it.get("total", 0) if isinstance(it, dict) else it or 0) / 1e6
+    kinds = "root scratch shown hidden recycler glyphs images freeImages".split()
+    return f"      the card has {mb(gpu.get('allocated')):.1f} MB, counted {mb(gpu.get('counted')):.1f}: " + ", ".join(f"{it} {mb(gpu.get(it)):.1f}" for it in kinds)
+
+
 def begun(line, data, ends):
     """A Nova that pretends begins the folder, so its tables are those of this Nova, and then some weeks of work are put in."""
     import large_store
@@ -203,6 +211,7 @@ def main():
             own, it, tabs = of(pid), line("stats"), len(line.tabs())
             by = owners(line, data)
             print(f"HOLDS {when}: {own:.0f} MB its own; {it['nodes']} nodes, {it['images']} pictures, {tabs} tabs")
+            print(card(it))
             print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
             return own
         first, last = lives(line, data, says, int(how.get("rest", 300)), int(how.get("sessions", 30)), int(how.get("long", 10)), how.get("look"))

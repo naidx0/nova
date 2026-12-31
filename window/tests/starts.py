@@ -466,6 +466,7 @@ def day(program, rest):
         own, it, tabs = run.memory_info().private / 1e6, line("stats"), len(line.tabs())
         by = whole_day.owners(line, win.at / "data")
         print(f"DAY {program.name}, {when}: {own:.0f} MB; {it.get('nodes')} nodes, {it.get('images')} pictures, {tabs} tabs")
+        print(whole_day.card(it))
         print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
         return own
     try: first, last = whole_day.lives(line, win.at / "data", tells, rest)
