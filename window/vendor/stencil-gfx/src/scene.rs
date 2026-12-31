@@ -706,7 +706,7 @@ pub trait GlyphSource {
 	/// (an opaque backing, on the display's pixel grid), keeping `key`
 	/// elsewhere. `None` (the default) draws `key` everywhere.
 	#[cfg(any(windows, test))]
-	fn subpixel(&mut self, _key: GlyphKey, _ink: Rgb8) -> Option<GlyphKey> {
+	fn subpixel(&mut self, _key: GlyphKey, _ink: LcdInk) -> Option<GlyphKey> {
 		None
 	}
 }
@@ -722,7 +722,28 @@ pub struct RunGlyphs<'a> {
 	/// Its solid ink when it draws without effects: the ink its glyphs'
 	/// subpixel variants are for (`GlyphSource::subpixel`).
 	#[cfg(windows)]
-	pub ink:    Option<Rgb8>,
+	pub ink:    Option<LcdInk>,
+}
+
+/// The ink bucket for LCD text coverage, using the top three bits of each sRGB
+/// channel. Nova: in the kit from 94792a0ae on it stands in `stencil-color`.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LcdInk([u8; 3]);
+
+#[cfg(any(windows, test))]
+impl LcdInk {
+	/// The red, green and blue pre-blend table indices, each in `0..=7`.
+	pub const fn tables(self) -> [u8; 3] {
+		self.0
+	}
+}
+
+#[cfg(any(windows, test))]
+impl From<Rgb8> for LcdInk {
+	fn from(ink: Rgb8) -> Self {
+		Self(ink.0.map(|channel| channel >> 5))
+	}
 }
 
 /// A positioned glyph.
@@ -2502,7 +2523,7 @@ impl Scene {
 					glyphs,
 					#[cfg(windows)]
 					ink: match cmd {
-						Cmd::Glyphs { paint: PaintRef::Solid(c), .. } => Some(c.to_rgba8().rgb()),
+						Cmd::Glyphs { paint: PaintRef::Solid(c), .. } => Some(c.to_rgba8().rgb().into()),
 						_ => None,
 					},
 				}

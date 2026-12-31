@@ -7,11 +7,11 @@
 
 use std::collections::hash_map::Entry;
 
-#[cfg(any(windows, test))]
-use stencil_color::Rgb8;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
+#[cfg(any(windows, test))]
+use crate::scene::LcdInk;
 use crate::{
 	Filter, Gpu, Layer, Renderer,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
@@ -428,11 +428,11 @@ pub struct Atlas {
 	unplaced:   u64,
 	/// Draws [`GlyphScene`]s for their slots, made on the first one.
 	painter:    Option<Box<Painter>>,
-	/// The subpixel variants the source named ([`GlyphSource::subpixel`]):
-	/// each grayscale glyph and ink to its variant's key. Dropped with the
-	/// glyphs a compaction or clear forgets, as every run is placed again.
+	/// The variants the source named for each grayscale glyph and LCD ink
+	/// bucket. Also holds failed placements until planning has seen them.
+	/// Nova: as the kit has it from 94792a0ae on, where nothing bounded it.
 	#[cfg(any(windows, test))]
-	subpixel:   HashMap<(GlyphKey, Rgb8), GlyphKey>,
+	subpixel:   HashMap<(GlyphKey, LcdInk), GlyphKey>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -559,14 +559,25 @@ impl Atlas {
 			} else {
 				&mut self.mono
 			};
-			if sheet.begin_frame(frame) {
+			let compacted = sheet.begin_frame(frame);
+			if compacted {
 				tracing::debug!(rgba, "compacting the glyph atlas: the last frame ran out of room");
 				self
 					.glyphs
 					.retain(|_, slot| slot.is_none_or(|slot| slot.format.rgba() != rgba));
-				#[cfg(any(windows, test))]
-				self.subpixel.clear();
 				self.epoch += 1;
+			}
+			#[cfg(any(windows, test))]
+			if rgba {
+				if compacted {
+					self.subpixel.clear();
+				} else if frame > 1 && sheet.overflow == frame - 1 {
+					// When compaction backs off, discard last frame's failed
+					// placements.
+					self
+						.subpixel
+						.retain(|_, variant| self.glyphs.contains_key(&variant.0));
+				}
 			}
 		}
 	}
@@ -683,7 +694,7 @@ impl Atlas {
 		gpu: &Gpu,
 		glyphs: &mut GlyphPass<'_>,
 		key: GlyphKey,
-		ink: Rgb8,
+		ink: LcdInk,
 		frame: u64,
 	) -> Option<GlyphSlot> {
 		let variant = match self.subpixel.entry((key, ink)) {
@@ -696,7 +707,7 @@ impl Atlas {
 	/// What [`Self::get_subpixel`] did with `key` and `ink`, read-only:
 	/// `None` when the source named no variant.
 	#[cfg(any(windows, test))]
-	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: Rgb8) -> Option<Lookup> {
+	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: LcdInk) -> Option<Lookup> {
 		self
 			.subpixel
 			.get(&(key, ink))
@@ -802,6 +813,14 @@ impl Atlas {
 		}
 		if let Some(p) = evicted {
 			tracing::debug!(page = p, rgba, "evicting a glyph atlas page");
+			#[cfg(any(windows, test))]
+			if rgba {
+				// Only evict aliases of this page, not failures planning has yet to
+				// see.
+				self.subpixel.retain(
+					|_, variant| !matches!(self.glyphs.get(&variant.0), Some(Some(slot)) if slot.page == p),
+				);
+			}
 			self
 				.glyphs
 				.retain(|_, s| s.is_none_or(|s| s.format.rgba() != rgba || s.page != p));
@@ -896,6 +915,8 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
+	use stencil_color::Rgb8;
+
 	use super::*;
 
 	/// Every letter is 12 by 12, and has a picture of its own for each of
@@ -918,9 +939,9 @@ mod tests {
 			})
 		}
 
-		fn subpixel(&mut self, key: GlyphKey, ink: Rgb8) -> Option<GlyphKey> {
+		fn subpixel(&mut self, key: GlyphKey, ink: LcdInk) -> Option<GlyphKey> {
 			self.0 += 1;
-			let [r, g, b] = ink.0.map(|c| u64::from(c >> 5));
+			let [r, g, b] = ink.tables().map(u64::from);
 			Some(GlyphKey((key.0 << 9) | r | (g << 3) | (b << 6)))
 		}
 	}

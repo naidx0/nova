@@ -145,6 +145,8 @@ pub use path::{Edges, PreparedStroke, prepare_stroke, stretch};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, raster_stretch, transform_scale};
 pub use renderer::{PreparedImage, Renderer};
+#[cfg(any(windows, test))]
+pub use scene::LcdInk;
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphFormat,
 	GlyphImage, GlyphInstance, GlyphKey, GlyphScene, GlyphSource, ImageId, ImageLease, Layer,
