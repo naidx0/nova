@@ -156,7 +156,7 @@ def read(root, path, module, is_root, maybe, on, whose, out, seen):
             if not dead: out.append(Test(*whose, fn if whose[1] == "own" else "::".join(module + inside + [fn]), ignored, os.path.relpath(path, root).replace(os.sep, "/"), line, unsure or whose[1] == "own"))
         elif call and not dead and call in macros:
             end = text.find("\n", it.start())
-            if not text[:end].endswith("}"): end = text.find("\n" + space + "}", it.start())
+            if text[end - 1] not in "};)": end = text.find("\n" + space + "}", it.start())
             for name in re.findall(r"\b[a-z]\w*_\w+\b", text[it.end():end if end > 0 else it.end()]):
                 out.append(Test(*whose, "::".join(module + inside + [name]), False, os.path.relpath(path, root).replace(os.sep, "/"), line, True))
 

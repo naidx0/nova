@@ -17,7 +17,7 @@ SYSTEM = {"linux": "linux", "darwin": "mac"}.get(sys.platform, "windows")
 CARGO = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo")
 NOT_ON_LINUX = re.findall(r"--exclude (\S+)", asks.NO_LINUX)
 # At most so many tests of the parts that were touched. All of them are for GitHub.
-MOST = {"engine": 400, "window": 60}
+MOST = {"engine": 200, "window": 60}
 left_out = []
 
 
@@ -182,7 +182,6 @@ FN = re.compile(r"^( *)(?:pub(?:\([^)\n]*\))? )?(?:async |const |unsafe )*fn (\w
 READS = re.compile(r"CARGO_MANIFEST_DIR|include_str!\(")
 OWN_CALLS = re.compile(r"(?<![\w.:])(\w+)\(")
 CALLS = re.compile(r"\b(\w+)::(\w+)\(")
-SOURCE = re.compile(r'"src"|/src|\.css"|"css"|"rs"|sources?\(|sheets\(|"\.\./|\.rs"|files\(')
 OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(|set_viewport\(")
 
 
@@ -197,7 +196,7 @@ def functions(text):
 
 
 def guards(part, all_tests):
-    """The tests that read our own code and open neither a window nor an engine. Found by what they do, so a new one is in it."""
+    """The tests that read files of this repository and open neither a window nor an engine. Found by what they do, so a new one is in it."""
     texts, readers = {}, {}
     for base in ("window/src", "crates"):
         for folder, _, names in os.walk(os.path.join(ROOT, base)):
@@ -227,7 +226,7 @@ def guards(part, all_tests):
             return those
         reads = with_callers({name for name, (body, _) in ours.items() if READS.search(body) or from_elsewhere(body)})
         opens = with_callers({name for name, (body, _) in ours.items() if OPENS.search(body)})
-        out += [tests[line] for name, (body, line) in ours.items() if line in tests and name in reads - opens and SOURCE.search(body) and "async fn" not in body[:80]]
+        out += [tests[line] for name, (body, line) in ours.items() if line in tests and name in reads - opens and "async fn" not in body[:80]]
     return out
 
 

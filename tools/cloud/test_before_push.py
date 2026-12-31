@@ -28,7 +28,7 @@ class Pushes(unittest.TestCase):
             shutil.copy(os.path.join(ROOT, one), os.path.join(self.at, one))
         self.write("crates/nova-a/Cargo.toml", '[package]\nname = "nova-a"\n')
         self.write("crates/nova-a/src/lib.rs", LIB)
-        self.write("crates/nova-a/src/more.rs", 'macro_rules! each {\n    ($($name:ident)*) => {$(\n        #[test]\n        fn $name() {}\n    )*};\n}\neach! { made_one made_two }\n')
+        self.write("crates/nova-a/src/more.rs", 'macro_rules! each {\n    ($($name:ident)*) => {$(\n        #[test]\n        fn $name() {}\n    )*};\n}\neach! { made_one made_two }\neach!(made_three made_four);\neach! {\n    made_five\n    made_six\n}\n')
         self.git("init", "-q", "-b", "work")
         self.commit("begin")
         self.git("update-ref", "refs/remotes/origin/next", "HEAD")
@@ -60,7 +60,7 @@ class Pushes(unittest.TestCase):
 
     def test_a_clean_change_goes(self):
         self.write("docs/a.md", "Words.\n")
-        self.commit("docs: words\n\nTest: linux:engine:test(it_adds)\nTest: windows:engine:test(only_on_windows)\nTest: linux:engine:test(=more::made_two)\nLook: linux:engine:test(it_draws)")
+        self.commit("docs: words\n\nTest: linux:engine:test(it_adds)\nTest: windows:engine:test(only_on_windows)\nTest: linux:engine:test(=more::made_two)\nTest: linux:engine:test(=more::made_four)\nTest: linux:engine:test(=more::made_six)\nLook: linux:engine:test(it_draws)")
         self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
 
     def test_a_filter_that_names_nothing(self): self.refused("fix: a\n\nTest: linux:engine:test(it_ads)", "names no test")
