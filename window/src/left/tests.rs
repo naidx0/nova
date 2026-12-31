@@ -221,6 +221,52 @@ fn a_card_waits_until_the_pointer_lies_still() {
     assert!(s.all("#about").is_empty(), "it only passes again");
 }
 
+/// Its row can go at once, with less motion or where only the lines in sight are drawn, and then nobody says that the keyboard
+/// left it. The card stayed over the talk, and no key put it away.
+#[test]
+fn the_card_goes_with_the_row_of_a_session_that_is_settled_by_key() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.ui.set_reduced_motion(true);
+    s.over_nothing();
+    let line = s.part(row(&s, "Letter to all customers"), ".what");
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    let mut key = |s: &mut Screen, key| {
+        s.key(key, Modifiers::default());
+        s.run(17.0);
+    };
+    for _ in 0..12 {
+        if s.window.ui.focused() != Some(line) {
+            key(&mut s, Key::Down);
+        }
+    }
+    assert_eq!(s.says(".about-name"), "Letter to all customers");
+    key(&mut s, Key::Right);
+    key(&mut s, Key::Right);
+    key(&mut s, Key::Enter);
+    s.until("it is put away", |s| s.window.nova.desk.settled().len() == 3);
+    s.run(400.0);
+    let about = s.each(".about-name");
+    assert!(about.iter().all(|it| it != "Letter to all customers"), "{about:?}");
+}
+
+/// The slim list has what is settled in a sheet beside it. The card stands beside that, and not behind it.
+#[test]
+fn the_card_of_a_settled_session_stands_beside_the_sheet_of_the_slim_list() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.make_slim(true));
+    s.run(400.0);
+    s.press("#settled");
+    s.run(600.0);
+    let line = s.all(".put-away .session")[0];
+    s.over(line);
+    s.run(600.0);
+    let (sheet, about) = (s.rect(s.one(".put-away")), s.rect(s.one("#about")));
+    assert!(about[0] >= sheet[0] + sheet[2], "{about:?} beside {sheet:?}");
+}
+
 /// Decided 88: who goes through the list by key has the card of each row at once, without a pointer.
 #[test]
 fn the_card_of_a_session_comes_with_the_keys_and_goes_with_escape() {

@@ -358,6 +358,8 @@ fn the_list() {
             let row = row(s, "Names for the new teas and their labels");
             s.over(row);
             shot(s, &format!("{name}-narrow-pointer"));
+            s.over(s.one("#default"));
+            shot(s, &format!("{name}-narrow-head"));
         }
         s.window.nova.act(|d| {
             d.show_lines(Lines::Two);
@@ -375,6 +377,10 @@ fn the_list() {
         if !small {
             s.window.nova.act(|d| d.make_slim(true));
             shot(s, "tiles");
+            s.press("#settled");
+            s.run(600.0);
+            s.over(s.all(".put-away .session")[0]);
+            shot(s, "tiles-settled-card");
         }
     });
 }
