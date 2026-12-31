@@ -14,6 +14,7 @@ import psutil
 
 from hidden import Control
 from parts_hold import Site
+from who_asks import Trace
 
 MB = 1e6
 
@@ -46,9 +47,11 @@ def says(name, was, now, stats):
         if abs(size) > 150_000: print(f"        {size / MB:+7.2f} {it}{'' if it in was['files'] else ' (new)'}")
 
 
-def main(program, rounds, port):
+def main(program, rounds, port, exe):
     from starts import ends
     for turn in range(rounds):
+        # What Windows writes down makes it slower and not larger.
+        trace = Trace(program.at)
         win = program.start(f"grows-{turn}")
         try:
             line, was = Control(win.port), None
@@ -61,6 +64,7 @@ def main(program, rounds, port):
                 now, stats = takes(win.pid), line("stats")
                 says(f"run {turn + 1}, {name}", was, now, stats.get("stats") or stats)
                 was = now
+                trace.mark(name)
             def opens(n):
                 name = f"grows-{turn}-{n}"
                 does('click "#new-tab"', 'click "#new-page"', f'type "http://made-up-{n}.localhost:{port}/page/{name}"', "key Enter", rest=0.15)
@@ -91,4 +95,5 @@ def main(program, rounds, port):
             look("closed")
             time.sleep(60)
             look("closed, a minute later")
+            trace.tells(win.pid, exe)
         finally: ends(win.at)

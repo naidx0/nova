@@ -527,7 +527,7 @@ def main():
     try:
         if ask.grows:
             import parts_grow, parts_hold
-            return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves())
+            return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
