@@ -1122,6 +1122,62 @@ fn shop_with(before: impl FnOnce(&Path)) -> Screen {
     s
 }
 
+/// 117: something goes into the work and something waits for its end, and what the "+" offers for that.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_one_writes_while_an_agent_works() {
+    const LETTER: &str = "Write to the oven maker about the new door.";
+    each("117", shop, |it| {
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        plays(
+            it.s.folder(),
+            &[(LETTER, "between\nsay I have the last two letters to them and begin with the offer.\nhold")],
+        );
+        it.s.say(LETTER);
+        it.s.until("it works", |s| s.says(".answer").contains("the offer"));
+        it.s.say("Ask for the price with the old door taken away");
+        it.s.until("its agent has it", |s| s.text().contains("Sent"));
+        let of = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| {
+            d.typed(of, "Then put the offer into the folder of the bakery");
+            d.send(of, Some(nova_model::How::Next));
+        });
+        it.s.until("both", |s| s.all(".waits-says").len() == 2);
+        it.shot("1-sent-and-queued");
+        it.s.window.nova.act(|d| d.typed(of, "And tell me when they open"));
+        let plus = format!("#plus-{of}");
+        if it.press(&[&plus]) {
+            it.shot("2-plus");
+            it.escape();
+        }
+    });
+    // OpenCode hears nothing until it is done.
+    let one = || {
+        shop_with(|data| {
+            let mut all = six();
+            let last = all.as_array_mut().unwrap().last_mut().unwrap();
+            (last["name"], last["label"]) = (json!("opencode"), json!("OpenCode"));
+            last["models"] = json!([{"name": "GLM 5", "efforts": ["low", "medium", "high"]}]);
+            last["can"]["steer"] = json!(false);
+            agents(data, &all);
+        })
+    };
+    each("117-cannot", one, |it| {
+        it.s.window.nova.act(|d| d.begin_with(0, "opencode"));
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        plays(it.s.folder(), &[(LETTER, "say I have the last two letters to them and begin with the offer.\nhold")]);
+        it.s.say(LETTER);
+        it.s.until("it works", |s| s.says(".answer").contains("the offer"));
+        it.s.say("Ask for the price with the old door taken away");
+        it.s.until("it waits", |s| s.all(".waits-says").len() == 1);
+        let of = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| d.typed(of, "And tell me when they open"));
+        it.shot("3-waits");
+    });
+}
+
 /// The person has two accounts at the one that answers here.
 fn with_two_accounts() -> Screen {
     let mut s = shop_with(|data| std::fs::create_dir(data.join("accounts")).unwrap());
