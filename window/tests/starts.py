@@ -25,17 +25,11 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
+`--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
-
-if "--help" in sys.argv:
-    sys.stdout = sys.stderr
-    os.environ.setdefault("STARTS_OUT", str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "starts"))
-    import afar
-    afar.main([])
-    sys.exit("only a try")
 
 import psutil
 from PIL import Image, ImageChops
