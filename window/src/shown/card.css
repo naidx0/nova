@@ -107,6 +107,8 @@ button.ask-line:hover { background: var(--under); }
 .ask-ends { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--words3); font: var(--second); }
 
 .ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
+/* It stands at the button that it is about. */
+.ask-later { flex: 1; min-width: 0; color: var(--words3); text-align: right; }
 .ask-only { padding: 0 10px; color: var(--words3); }
 /* What is written in the box goes with Enter, so no other button looks as if it did. */
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]) { background: var(--soft); color: var(--words); }
@@ -124,7 +126,22 @@ button.ask-line:hover { background: var(--under); }
 .over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }
 .over-card .ask-ground { background: linear-gradient(var(--frost-fill, var(--kind)), var(--frost-fill, var(--kind))), var(--page); }
-.over-card .ask-list { flex: 0 1 auto; min-height: 0; }
+/* It is as high as with the highest of its questions, up to the most that it takes. Where that is less, the open one gives way
+   until it is as high as itself, so nothing empty stands between it and its "Next". Is even that too much, the rest is scrolled,
+   and "Next" stays. */
+.over-card .ask-list { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; animation-name: asks-down; }
+@keyframes asks-down {
+  0% { mask-image: linear-gradient(to bottom, #000 0px, #000 0px, #000 calc(100% - 12px), transparent 100%); }
+  2%, 98% { mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 12px), transparent 100%); }
+  100% { mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 100%, #000 100%); }
+}
+.over-card .ask-row { flex: none; }
+.over-card .ask-row.is-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: calc(var(--own, 102px) + 62px); }
+.over-card .ask-slot { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
+.over-card .ask-bodies { flex: 1 1 auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.over-card .ask-body:not(.is-open) { min-height: 102px; overflow: hidden; }
+.over-card .ask-body.is-open { align-self: start; }
+.over-card .ask-ways { position: sticky; z-index: 1; bottom: 0; flex: none; margin-top: 0; padding: 10px 0 12px; border-radius: 0 0 var(--r-pane) var(--r-pane); background: linear-gradient(to bottom, transparent, var(--chosen) 10px); }
 .over-card :is(.ask-head, .ask-foot) { flex: none; }
 
 /* What is said to it, in the bubble of the person. */
@@ -138,7 +155,7 @@ button.ask-line:hover { background: var(--under); }
 
 @container pane (max-width: 520px) {
   .ask-with { margin-left: 0; }
-  .ask-bodies { min-height: 130px; }
+  .ask-bodies, .over-card .ask-body:not(.is-open) { min-height: 130px; }
   .ask-top.has-turns { padding-right: 0; }
   .ask-turns { position: static; margin: -4px -4px 4px 0; }
   .ask-days { gap: 3px; }

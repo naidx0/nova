@@ -1144,6 +1144,9 @@ impl Area for Talk {
             self.eye.y.set((y + came).clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
         }
+        for it in doc.query_all_in(self.question, ".over-card:not(.card-goes) .ask-card").unwrap_or_default() {
+            doc.parent(it).into_iter().for_each(|it| crate::shown::card::fits(doc, it));
+        }
         // Also while it goes: what is said stands still under it.
         let question = doc.rect(self.question).raw().h;
         // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
