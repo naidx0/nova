@@ -754,7 +754,8 @@ fn choices(nova: &mut Nova, under: String, it: &Piece, folder: Option<String>) {
     let now = nova.desk.now();
     let before = it.before.iter().rev().filter(|was| nova.desk.thing(was.thing).is_some()).map(|was| {
         let (thing, item) = (was.thing, was.item);
-        let says = format!("As it was {}", words::ago(now - was.at));
+        let (day, at) = (words::on_day(was.at, now, super::wall()), words::hour(was.at + super::wall()));
+        let says = format!("As it was {day} at {at}");
         Some(lined(Icon::Clock, says, move |n| super::visit(n, thing, Some(item))))
     });
     let all = crate::press::in_groups([vec![goes, folder], before.collect()]);
