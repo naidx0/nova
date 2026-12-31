@@ -881,7 +881,7 @@ impl Desk {
                 slip.pick.clone_from(pick);
                 slip.picked = false;
             }
-            self.back_to(thing, words::said_with(text).0, files, chosen);
+            self.back_to((thing, item), words::said_with(text).0, files, chosen);
         }
         self.keep_slip(thing.0, true);
         self.overlay(thing.0);
@@ -939,7 +939,7 @@ impl Desk {
             }
             Sent::TakenBack | Sent::Taken if self.is_removed(item.thing, item.id) => {}
             Sent::TakenBack | Sent::Taken => {
-                self.back_to(item.thing, &said.text, &said.files, &said.chosen);
+                self.back_to((item.thing, item.id), &said.text, &said.files, &said.chosen);
                 self.keep_slip(item.thing.0, true);
             }
             _ => {}
@@ -953,9 +953,9 @@ impl Desk {
 
     /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
     /// where one tells several.
-    fn back_to(&mut self, thing: ThingId, said: &str, files: &[String], chosen: &[Chosen]) {
+    fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
         // What was given to a card is there, and no words that anybody typed.
-        if Back::read(said).is_some() {
+        if Back::read(said).is_some_and(|it| self.form_of(thing, item, &it).is_some()) {
             return;
         }
         let Some((names, _)) = nova_model::to_helpers(said) else {
@@ -2006,7 +2006,7 @@ impl Desk {
                         DoWaiting::Back { item } if !late => {
                             let said = self.chat(thing).and_then(|it| it.item(item)).map(|it| &it.body);
                             if let Some(Body::Said(said)) = said.cloned() {
-                                self.back_to(thing, &said.text, &said.files, &said.chosen);
+                                self.back_to((thing, item), &said.text, &said.files, &said.chosen);
                                 self.keep_slip(about, true);
                             }
                             self.say_note(&why);
@@ -2063,8 +2063,8 @@ impl Desk {
                 self.answered.insert(about);
             }
         }
-        if let Some((said, files, chosen)) = back.filter(|_| item.is_none_or(|item| !self.is_removed(thing, item))) {
-            self.back_to(thing, &said, &files, &chosen);
+        if let Some(((said, files, chosen), item)) = back.zip(item).filter(|it| !self.is_removed(thing, it.1)) {
+            self.back_to((thing, item), &said, &files, &chosen);
             self.keep_slip(about, true);
         }
         if let Some((id, back, done)) = moved {

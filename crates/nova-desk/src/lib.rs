@@ -145,6 +145,7 @@ use nova_model::{
     Up, Work, WorkspaceId,
     files::Files,
     health::{Device, Logged, Part as Of, Spending, Used},
+    parts,
 };
 use places::Places;
 use serde::{Deserialize, Serialize};
@@ -2987,6 +2988,19 @@ impl Desk {
     /// quick.
     pub fn below(&self, thing: ThingId, id: ItemId) -> impl Iterator<Item = &nova_model::Item> {
         self.chat(thing).into_iter().flat_map(move |chat| chat.after(id))
+    }
+
+    /// The card that this answers, a message of the person: the last one above it that asks this. In which row it is, which card
+    /// of that, and what it asks. None: that page of the talk is not here, or somebody wrote such a line by hand.
+    pub fn form_of(&self, thing: ThingId, item: ItemId, back: &parts::Back) -> Option<(RowId, usize, parts::Form)> {
+        let chat = self.chat(thing)?;
+        let last = chat.stands_under(item);
+        (0..self.rows(thing)).rev().find_map(|i| {
+            let row = self.row(thing, i)?;
+            let Is::Words { text, .. } = row.is else { return None };
+            let (nth, form) = parts::forms(text).enumerate().find(|it| it.1.hears(back))?;
+            (chat.item(row.id.item)?.n <= last).then_some((row.id, nth, form))
+        })
     }
 
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while

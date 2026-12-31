@@ -814,11 +814,27 @@ impl Chat {
         self.items.iter().rev().take(2_000)
     }
 
-    /// Everything behind this one, also what stands beyond a hole, waits to be read, or is on its way to its computer.
+    /// Everything that stands under this one, also what is beyond a hole or on its way to its computer. What was said into the
+    /// work stands where its agent read it, and under everything as long as it waits.
     pub fn after(&self, id: ItemId) -> impl Iterator<Item = &Item> {
-        let from = self.place(id).map_or(self.items.len(), |at| at + 1);
-        let all = self.items.range(from..).chain(self.above.values()).chain(self.typed.iter().map(|it| &it.item));
-        all.filter(move |it| it.id != id)
+        let at = self.place(id);
+        let from = at.map_or(self.items.len(), |at| at + 1);
+        let late = at.map(|at| self.items[at].n).into_iter().flat_map(|n| {
+            let under = self.late.iter().filter(move |it| it.1 < n && n <= it.0);
+            under.filter_map(|it| self.at(it.1))
+        });
+        let typed = self.typed.iter().map(|it| &it.item);
+        self.items.range(from..).chain(late).chain(self.above.values()).chain(typed).filter(move |it| it.id != id)
+    }
+
+    /// The place of the last that stands above this message. What nobody has read stands under everything, whenever it was
+    /// said, and so it did when it was taken back.
+    pub(crate) fn stands_under(&self, id: ItemId) -> u64 {
+        let Some(item) = self.item(id) else { return u64::MAX };
+        if is_unread(item) || matches!(&item.body, Body::Said(it) if it.sent == Sent::TakenBack) {
+            return u64::MAX;
+        }
+        self.late.iter().find(|it| it.1 == item.n).map_or(item.n, |it| it.0)
     }
 
     pub fn at(&self, n: u64) -> Option<&Item> {
@@ -3962,6 +3978,24 @@ mod tests {
             line.into_iter().for_each(|id| chat.unfold(id));
             stands_once(&mut chat, vec![words(1, 2, "I look at it.")]);
         }
+    }
+
+    /// An answer is one to every card that asked before its agent read it, also to one that came after it was said.
+    #[test]
+    fn what_was_said_into_the_work_stands_under_all_that_came_until_it_was_read() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let asks = |n, run| item(n, 1, Some(run), Body::Words { text: "Which?".into(), done: true });
+        let answer = ItemId(id(3));
+        let under = |chat: &Chat, n| chat.after(ItemId(id(n))).filter(|it| it.id == answer).count();
+        let first = item(1, 1, Some(1), said(Sent::Taken));
+        chat.take(vec![first, asks(2, 1), item(3, 1, None, said(Sent::Waiting)), asks(4, 1)]);
+        assert_eq!([2, 4].map(|n| under(&chat, n)), [1, 1]);
+        assert_eq!(chat.stands_under(answer), u64::MAX);
+        // It begins the next turn, and what that one asks again is a new question.
+        let ends = item(5, 1, Some(1), Body::Ended(Ended::default()));
+        chat.take(vec![item(3, 2, Some(2), said(Sent::Taken)), ends, asks(6, 2)]);
+        assert_eq!([2, 4, 6].map(|n| under(&chat, n)), [1, 1, 0]);
+        assert_eq!(chat.stands_under(answer), 5);
     }
 
     #[test]

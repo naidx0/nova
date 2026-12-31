@@ -1545,7 +1545,7 @@ fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Me
             }
             if it.again { <button class="act bare" on:click={press(move |n| n.act(|d| d.send_again(thing, item)))}>{words::SEND_AGAIN}</button> }
             if it.now { <button class="act bare" title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{words::SEND_NOW}</button> }
-            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::card::comes_back(n, thing, (&text, &files), false); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
+            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::card::comes_back(n, thing, item, (&text, &files), false); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
         </div>
     )
 }

@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Duration, Local, NaiveDate};
-use nova_desk::{Is, RowId, words};
-use nova_model::parts::{Back, Field, Form, How, Line, Number, One, Question, Told};
+use nova_desk::{RowId, words};
+use nova_model::parts::{self, Back, Field, Form, How, Line, Number, One, Question, Told};
 use nova_model::rooms::May;
-use nova_model::{Body, Sent, ThingId, Who, own_name};
+use nova_model::{Body, ItemId, Sent, ThingId, Who, own_name};
 use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBlock, Sheet, sheet, ui};
@@ -28,7 +28,7 @@ use crate::talk::{self, one_file};
 
 pub const SHEET: Sheet = sheet!("card.css");
 
-pub const LANG: &str = "ask";
+pub const LANG: &str = parts::ASKS;
 
 /// The cell of `icons/own`, for a line around it.
 const CELL: &str = "M7.232 0.603A1.536 1.536 0 0 1 8.768 0.603L14.022 3.637A1.536 1.536 0 0 1 14.790 4.967L14.790 11.033A1.536 1.536 0 0 1 14.022 12.363L8.768 15.397A1.536 1.536 0 0 1 7.232 15.397L1.978 12.363A1.536 1.536 0 0 1 1.210 11.033L1.210 4.967A1.536 1.536 0 0 1 1.978 3.637Z";
@@ -115,21 +115,15 @@ impl All {
     pub fn of(nova: &Nova, thing: ThingId, id: RowId, text: &str, past: bool) -> Self {
         let may = nova.desk.room(thing).is_none_or(|it| it.may() == May::Ask);
         let here = !nova.desk.is_far(thing) && !nova.desk.thing(thing).is_some_and(|it| it.inside);
-        let all = super::parts::forms(text).map(|form| {
+        let all = parts::forms(text).map(|form| {
             let (mut away, mut back, mut waits) = (None, None, None);
-            for (n, item) in nova.desk.below(thing, id.item).enumerate() {
+            // Asked the very same twice before that, both have their answer.
+            for item in nova.desk.below(thing, id.item) {
                 let Body::Said(said) = &item.body else { continue };
                 if said.left_out || said.sent == Sent::TakenBack || !matches!(said.by, Who::Me | Who::Person(_)) {
                     continue;
                 }
                 let Some(it) = Back::read(&said.text).filter(|it| form.hears(it)) else { continue };
-                // Asked the very same once more, the answer is for that one.
-                let again = nova.desk.below(thing, id.item).take(n).any(|item| {
-                    matches!(&item.body, Body::Words { text, .. } if super::parts::forms(text).any(|it| it == form))
-                });
-                if again {
-                    break;
-                }
                 if !it.not_now {
                     back = Some(it);
                     waits = (said.sent != Sent::Taken).then(|| said.files.clone());
@@ -210,10 +204,11 @@ impl Card {
         (self.form.back(&given), files)
     }
 
-    /// This was sent, here or elsewhere, and can come back: then all of it is in the card.
+    /// This was sent, here or elsewhere, and can come back: then all of it is in the card. Two files can have one name.
     fn holds(&mut self, back: &Back, files: &[String]) {
         self.held.given.resize(self.count(), None);
-        if !back.not_now && self.back().0 != *back {
+        let (words, with) = self.back();
+        if !back.not_now && (words != *back || with != files) {
             self.held = Held::before(&self.form, back, files);
         }
     }
@@ -1023,17 +1018,11 @@ fn folds(doc: &mut Document, at: NodeId, away: bool, says: Option<String>) {
 }
 
 /// The person wants back what they said there. When it is what they gave to a card, that one has all of it, and comes into sight
-/// however far up it stands. `writes`: to change it. False: it is something else.
-pub fn comes_back(nova: &mut Nova, thing: ThingId, (text, files): (&str, &[String]), writes: bool) -> bool {
-    let Some(back) = Back::read(text) else { return false };
-    let card = (0..nova.desk.rows(thing)).rev().find_map(|i| {
-        let row = nova.desk.row(thing, i)?;
-        let Is::Words { text, .. } = row.is else { return None };
-        let (nth, form) = super::parts::forms(text).enumerate().find(|it| it.1.hears(&back))?;
-        Some((row.id, nth, form))
-    });
-    let Some((id, nth, form)) = card else { return true };
-    let (place, files) = ((thing, id, nth), files.to_vec());
+/// however far up it stands. `writes`: to change it. False: no card has it, so it is changed as words.
+pub fn comes_back(nova: &mut Nova, thing: ThingId, item: ItemId, given: (&str, &[String]), writes: bool) -> bool {
+    let Some(back) = Back::read(given.0) else { return false };
+    let Some((id, nth, form)) = nova.desk.form_of(thing, item, &back) else { return false };
+    let (place, files) = ((thing, id, nth), given.1.to_vec());
     nova.later(move |doc, _| {
         let there = at_place(doc, place);
         let mut card = there.and_then(|at| doc.take_state::<Card>(at)).unwrap_or_else(|| Card::new(form, true));

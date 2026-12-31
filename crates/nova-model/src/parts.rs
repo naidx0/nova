@@ -9,7 +9,10 @@ use crate::rooms::AGENT;
 /// More lines than that nobody answers. What comes after them stands there as words.
 const MOST: usize = 40;
 
-/// A fence `ask`: several things that only the person can say, on one card.
+/// The language of a fence with several things that only the person can say.
+pub const ASKS: &str = "ask";
+
+/// Such a fence. All of it stands on one card.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Form {
     pub title: String,
@@ -512,6 +515,35 @@ impl Told {
         let open = matches!(how, How::Open | How::Never);
         (!asks.is_empty() && is.is_empty() == open).then_some(Self { asks, is, how })
     }
+}
+
+/// The cards with questions in it.
+pub fn forms(text: &str) -> impl Iterator<Item = Form> {
+    fences(text).filter(|it| it.0 == ASKS).filter_map(|it| Form::read(it.1, true))
+}
+
+/// The sign that a line begins or ends a fence with, how many of it, and what stands behind them.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let line = line.trim();
+    let sign = line.chars().next().filter(|it| matches!(it, '`' | '~'))?;
+    let lang = line.trim_start_matches(sign);
+    let many = line.len() - lang.len();
+    // Three of them around a word in a sentence begin nothing.
+    (many > 2 && !(sign == '`' && lang.contains(sign))).then_some((sign, many, lang.trim()))
+}
+
+/// The language of each fence, and what is in it. The last one may still come.
+pub fn fences(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut lines = text.split_inclusive('\n').scan(0, |at, line| {
+        *at += line.len();
+        Some((*at, line))
+    });
+    std::iter::from_fn(move || {
+        let (from, (sign, many, lang)) = lines.find_map(|(end, line)| Some((end, fence(line)?)))?;
+        let ends = |line: &str| fence(line).is_some_and(|it| it.0 == sign && it.1 >= many && it.2.is_empty());
+        let to = lines.find(|(_, line)| ends(line)).map_or(text.len(), |(end, line)| end - line.len());
+        Some((lang, &text[from..to]))
+    })
 }
 
 /// The parts of a line. `\|` is a bar within words, and a bar at both ends is that of a table.

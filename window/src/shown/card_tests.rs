@@ -639,6 +639,108 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
     }
 }
 
+/// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
+/// back the answer is in both. The first one stood there open, as if nothing had been said, and the answer was in the other.
+#[test]
+fn asked_the_very_same_twice_one_answer_is_in_both() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let form = "```ask\nWhich boxes? | any of Small, Family, Office\n```\n".replace('\n', "\\n");
+    s.say(&format!("say {form}"));
+    s.until("it asks", |s| !s.all(".ask-card").is_empty() && s.window.nova.desk.running().is_empty());
+    s.say(&format!("hold\nsay {form}\nhold later"));
+    s.until("it works", |s| !s.window.nova.desk.running().is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it asks the same again", |s| s.all(".ask-card").len() == 2);
+    s.run(400.0);
+    assert!(s.all(SEND).is_empty(), "nobody is asked what they answered already");
+    s.press(".waits-says");
+    s.until("both ask", |s| s.all(SEND).len() == 2);
+    s.run(400.0);
+    assert_eq!(on(&s), ["Family", "Family"]);
+    // One goes on in the upper one as well as in the other, and both have what is sent.
+    hit(&mut s, ".ask-one", 2);
+    hit(&mut s, SEND, 0);
+    s.until("it waits again", |s| s.each(".waits-says") == ["Which boxes?Family, Office"]);
+    s.run(400.0);
+    assert!(s.all(SEND).is_empty());
+    s.press(".waits-says");
+    s.until("both ask again", |s| s.all(SEND).len() == 2);
+    s.run(400.0);
+    assert_eq!(on(&s), ["Family", "Office", "Family", "Office"]);
+    // Its agent reads it, and both stay answered. What it asks after that is a new question.
+    hit(&mut s, SEND, 1);
+    s.until("it waits a third time", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("later"), "").unwrap();
+    s.until("it was read", |s| s.all(".waits-line").is_empty() && s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    assert!(s.all(SEND).is_empty(), "and nobody is asked again");
+    s.say(&format!("say {form}"));
+    s.until("it asks anew", |s| !s.all(SEND).is_empty() && s.window.nova.desk.running().is_empty());
+    s.run(400.0);
+    assert_eq!(s.all(SEND).len(), 1);
+}
+
+/// In two windows a file of the same name was chosen, and one of them was sent. That one comes back, also where the other was
+/// chosen: only their names were compared, and the other went to the agent.
+#[test]
+fn the_very_file_that_was_sent_comes_back() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say("say ```ask\\nA picture for the top | a file\\n```\\n");
+    s.until("it asks", |s| !s.all(".ask-card").is_empty() && s.window.nova.desk.running().is_empty());
+    s.say("hold");
+    s.until("it works", |s| !s.window.nova.desk.running().is_empty());
+    let talk = thing(&s);
+    let mut b = s.beside();
+    b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
+    b.until("it asks here too", |b| !b.all(SEND).is_empty());
+    let chooses = |s: &mut Screen, folder: &str| {
+        let file = s.window.nova.data.join(folder).join("hare.png");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, folder).unwrap();
+        s.run(300.0);
+        hit(s, "[data-does=choose-file]", 0);
+        let (_, then) = s.window.nova.take_dialogs().pop().expect("the window of the system");
+        then(&mut s.window.nova, vec![file.clone()]);
+        s.run(200.0);
+        file.to_string_lossy().into_owned()
+    };
+    chooses(&mut s, "old");
+    let new = chooses(&mut b, "new");
+    b.press(SEND);
+    b.until("its computer has it", |b| {
+        !b.all(".waits-line").is_empty() && b.window.nova.desk.said_waiting(talk)[0].now
+    });
+    s.until("it waits here too", |s| !s.all(".waits-line").is_empty() && s.all(SEND).is_empty());
+    s.run(400.0);
+    s.press(".waits-says");
+    s.until("it asks again", |s| !s.all(SEND).is_empty() && s.all(".waits-line").is_empty());
+    s.run(400.0);
+    s.press(SEND);
+    s.until("it waits again", |s| !s.all(".waits-line").is_empty());
+    assert_eq!(s.window.nova.desk.said_waiting(talk)[0].files, [new]);
+}
+
+/// Its card stands on a page of the talk that is not here, or somebody wrote such a line by hand. It is changed as any other
+/// words then: with the press it was gone, and nothing had what it said.
+#[test]
+fn an_answer_whose_card_is_not_here_is_changed_as_words() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    s.say("say Good\nhold");
+    s.until("it works", |s| !s.window.nova.desk.running().is_empty());
+    let given = "Which one? | Rye | answered";
+    s.say(given);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    s.run(400.0);
+    s.press(".waits-says");
+    s.run(400.0);
+    assert_eq!(s.window.nova.desk.said_waiting(thing(&s)).len(), 1, "it is not gone");
+    assert_eq!(s.typed(".waits-edit textarea"), given);
+}
+
 /// Words in the box go as always, and the card stays as it is, with what was chosen so far.
 #[test]
 fn who_writes_in_the_box_instead_leaves_the_card_as_it_is() {
@@ -668,6 +770,10 @@ fn what_was_answered_is_there_on_every_window() {
     hears(&mut s, [wrote(EASTER), says_it(&back), wrote(EASTER)]);
     s.run(300.0);
     assert_eq!((s.all(".ask-card").len(), s.all(SEND).len()), (2, 1));
+    // Asked twice before anybody answered, that is one question: the first one stood there open after it was answered.
+    hears(&mut s, [wrote(EASTER), says_it("Wait."), wrote(EASTER), says_it(&back)]);
+    s.run(300.0);
+    assert_eq!((s.all(".ask-card").len(), s.all(SEND).len()), (2, 0));
 }
 
 /// Only the person answers. The same words of another agent are what it said, and what the person took back again was never

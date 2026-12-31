@@ -134,12 +134,12 @@ fn pulls(doc: &mut Document, ev: &Event) {
     soon(doc, move |n| n.act(|d| d.place_waiting(thing, item, to)));
 }
 
-/// What was given to a card goes back into it, and that one asks again as soon as this waits no more. False: it is something else.
+/// What was given to a card goes back into it, and that one asks again as soon as this waits no more. False: no card has it.
 fn card_has(nova: &mut Nova, thing: ThingId, item: ItemId, writes: bool) -> bool {
     let all = nova.desk.said_waiting(thing);
     let Some(it) = all.iter().find(|it| it.item == item && it.changes) else { return false };
     let (text, files) = (it.text.to_owned(), it.files.to_vec());
-    card::comes_back(nova, thing, (&text, &files), writes)
+    card::comes_back(nova, thing, item, (&text, &files), writes)
 }
 
 /// The person presses it, and writes in it.

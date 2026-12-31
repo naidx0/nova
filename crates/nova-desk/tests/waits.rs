@@ -301,9 +301,11 @@ fn the_arrow_goes_through_them() {
 }
 
 /// What was given to a card is changed in the card, and its lines are nothing that a person writes. The arrow passes over them,
-/// and taken back they come into no box: from its agent, with a stop, and while its computer is away.
+/// and taken back they come into no box: from its agent, with a stop, and while its computer is away. When the card is not here
+/// nothing else has them, so then they do.
 #[test]
 fn what_was_given_to_a_card_comes_into_no_box() {
+    let card = "```ask\ntitle Before I begin\nWhich boxes? | any of Small, *Family\nOrder until | a day\n```";
     let lines = "Before I begin\nWhich boxes? | Small | changed\nOrder until | | left open";
     let (mut w, t) = at_work(&["One."]);
     let one = of(&w, t, "One.");
@@ -313,6 +315,14 @@ fn what_was_given_to_a_card_comes_into_no_box() {
         w.rest();
         of(w, t, lines)
     };
+    let given = gives(&mut w);
+    w.app.desk.take_back(t, given);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], lines), "its card is not here");
+    w.app.desk.typed(t, "");
+    w.all[0].add(t, Body::Words { text: card.into(), done: true });
+    w.rest();
     let given = gives(&mut w);
     assert!(w.app.desk.edit_next(t, false));
     assert_eq!(w.app.desk.edits(t).map(|it| it.0), Some(one), "the arrow passes over it");
