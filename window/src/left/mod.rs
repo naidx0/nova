@@ -15,6 +15,7 @@ use stencil_ui::{
 
 use crate::areas::Area;
 use crate::float::Under;
+use crate::gives::To;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::once::once;
@@ -120,6 +121,58 @@ pub fn hides(nova: &mut Nova) {
     edge::goes(nova);
     if nova.is_open(OVER) {
         nova.shut();
+    }
+}
+
+/// The ids of the heads that hide what stands under them.
+const DEFAULT: &str = "default";
+const SETTLES: &str = "settled";
+const MORE_OF_IT: &str = "more-default";
+const GROUP: &str = "group-";
+
+pub fn can_fold(id: &str) -> bool {
+    [DEFAULT, SETTLES, MORE_OF_IT].contains(&id) || id.starts_with(GROUP)
+}
+
+/// As a press on this head: it opens, or closes.
+pub fn folds(nova: &mut Nova, id: &str) {
+    match id {
+        SETTLES => {
+            let mine = nova.my::<Mine>();
+            mine.settled = if mine.settled > 0 { 0 } else { FEW };
+        }
+        DEFAULT => nova.act(|d| d.fold_default()),
+        MORE_OF_IT => nova.act(|d| d.more_default()),
+        _ => id.strip_prefix(GROUP).into_iter().for_each(|name| nova.act(|d| d.fold_group(name))),
+    }
+}
+
+/// Whether one sees what stands under this head.
+pub fn is_open(nova: &Nova, id: &str) -> bool {
+    match id {
+        SETTLES => nova.see::<Mine>().settled > 0,
+        DEFAULT => nova.desk.is_unfolded(None),
+        MORE_OF_IT => nova.desk.has_more_default(),
+        _ => id.strip_prefix(GROUP).is_some_and(|name| nova.desk.is_unfolded(Some(name))),
+    }
+}
+
+/// Under which head a group's sessions stand, and those in none.
+pub fn head_named(group: Option<&str>) -> String {
+    group.map_or(DEFAULT.into(), |name| format!("{GROUP}{name}"))
+}
+
+/// Whether what stands under `into` would go out of sight with this head.
+pub fn shows_in(head: &str, into: &str) -> bool {
+    head == into || head == MORE_OF_IT && into == DEFAULT
+}
+
+/// Under which head it stands when it was let go there.
+pub fn head_of(nova: &Nova, to: &To) -> Option<String> {
+    match to {
+        To::Line(thing) => Some(head_named(nova.desk.thing(*thing)?.group.as_deref())),
+        To::New(group) => Some(head_named(group.as_deref())),
+        _ => None,
     }
 }
 
@@ -244,7 +297,7 @@ impl Area for Left {
                     </button>
                 } else {
                 <button id="settled" class="head" aria-expanded={(shown > 0).to_string()} aria-label={heard}
-                    on:click={press(|n| { let mine = n.my::<Mine>(); mine.settled = if mine.settled > 0 { 0 } else { FEW }; })}>
+                    on:click={press(|n| folds(n, SETTLES))}>
                     <span>{words::SETTLED}</span>{|doc: &mut Document, at| arrow(doc, at, shown > 0)}<span class="grows"></span>
                     <span class="count digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &many.to_string())}</span>
                 </button>
