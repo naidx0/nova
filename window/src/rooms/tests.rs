@@ -268,6 +268,24 @@ fn over_the_session_of_somebody_else_a_letter_says_why_it_cannot_go_there() {
     assert_eq!((s.all(".mail-one").len(), s.window.nova.note()), (3, None));
 }
 
+/// Whose it is not says so, and no new session has it instead.
+#[test]
+fn a_file_over_the_session_of_somebody_else_goes_nowhere() {
+    use crate::gives::files_tests::{comes, drops, file, nothing_is_left};
+    let mut two = Two::both(|_| (), boat);
+    two.comes(&["#may-ask"], "Ben");
+    let (thing, s) = (two.thing, &mut two.b);
+    s.run(300.0);
+    let path = file(s, "prices.txt");
+    let line = s.one(&format!("#side-{thing}, #in-{thing}"));
+    let (at, tabs) = (s.middle(line), s.window.nova.desk.tabs().len());
+    comes(s, at, 1);
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    drops(s, at, &[&path]);
+    assert_eq!((s.window.nova.desk.paper(thing).files.len(), s.window.nova.desk.tabs().len()), (0, tabs));
+    nothing_is_left(s);
+}
+
 /// It lay in the box when somebody came in: they are asked about before it goes.
 #[test]
 fn a_letter_that_lay_there_before_somebody_came_waits_for_a_yes() {

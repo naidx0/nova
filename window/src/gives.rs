@@ -29,6 +29,9 @@ use crate::rooms;
 use crate::start::Icon;
 use crate::table::{self, Does, Place, Taken, What};
 
+#[cfg(test)]
+pub mod files_tests;
+
 /// A fifth of a pane at its edge is beside it, but no less and no more than this.
 const EDGE: (f32, f32) = (80.0, 160.0);
 /// Held still over a session for so long, in seconds, one is in it and goes on pulling.

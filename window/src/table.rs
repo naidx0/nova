@@ -83,4 +83,4 @@ pub fn does(what: What, place: Place) -> Does {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

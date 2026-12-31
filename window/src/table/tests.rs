@@ -16,14 +16,14 @@ use crate::terminal::tests::shell;
 use crate::tests::Screen;
 
 /// Sessions with these names, the last one in front. Each has answered.
-fn sessions(names: &[&str]) -> (Screen, Vec<ThingId>) {
+pub fn sessions(names: &[&str]) -> (Screen, Vec<ThingId>) {
     let mut s = Screen::new();
     let all = names.iter().map(|name| begins(&mut s, name)).collect();
     s.run(400.0);
     (s, all)
 }
 
-fn begins(s: &mut Screen, name: &str) -> ThingId {
+pub fn begins(s: &mut Screen, name: &str) -> ThingId {
     s.press("#new-tab");
     s.say(&format!("say The words of {name}"));
     s.until("an answer", |s| s.says(".answer").contains(&format!("The words of {name}")));
@@ -39,7 +39,7 @@ fn tab_of(s: &Screen, thing: ThingId) -> NodeId {
     s.one(&format!("#tab-{id}"))
 }
 
-fn row_of(s: &Screen, thing: ThingId) -> NodeId {
+pub fn row_of(s: &Screen, thing: ThingId) -> NodeId {
     let all = s.all(&format!("[id=\"side-{thing}\"], [id=\"in-{thing}\"]"));
     // Over the window it is there a second time.
     *all.last().unwrap()
