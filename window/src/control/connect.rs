@@ -292,7 +292,12 @@ impl Plugs {
 
 /// Before each picture, whatever is in front. Gives when it has to be looked at again though nothing happens.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
-    while let Some((id, visit)) = nova.desk.take_visit() {
+    // One that nobody pressed for waits with its page until nobody writes.
+    let itself = nova.desk.next_visit().is_some_and(|id| first::round::began_itself(nova, id));
+    let rests = Some(first::round::rests_at(nova)).filter(|at| itself && nova.clock < *at);
+    while rests.is_none()
+        && let Some((id, visit)) = nova.desk.take_visit()
+    {
         // The page of the service is next, so nothing stands in front of it. Its row says the rest.
         if let Some((_, yes)) = take_yes(nova) {
             yes.leaves(nova);
@@ -337,7 +342,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     connected::asks_no_more(nova);
     let plugs = &nova.see::<Mine>().0.borrow().plugs;
-    plugs.just.iter().map(|it| it.1).chain(plugs.signed.iter().map(|it| it.1)).reduce(f64::min)
+    plugs.just.iter().map(|it| it.1).chain(plugs.signed.iter().map(|it| it.1)).chain(rests).reduce(f64::min)
 }
 
 fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
@@ -421,6 +426,11 @@ pub fn sign_in(nova: &mut Nova, id: ServerId) {
 fn ours(d: &Desk, want: &Want) -> Option<ServerId> {
     let Some(Row::Server(id)) = works::row_of(d, want) else { return None };
     (d.host_of(id.0) == nova_desk::connected::here(d)).then_some(id)
+}
+
+/// Whether this one is that part.
+pub fn is_ours(d: &Desk, want: &Want, id: ServerId) -> bool {
+    ours(d, want) == Some(id)
 }
 
 /// The person is at it, or the service is asked.
