@@ -925,6 +925,7 @@ async fn meetings_and_messages_come_when_the_person_adds_them_and_go_when_they_t
     assert!(places(&seen) == ["agents"] && seen.talks.is_empty(), "{seen:?}");
 }
 
+<<<<<<< the-base
 /// Another program holds it, or its cloud has not brought it yet: what was read of it stays, and it is read once it can be.
 #[cfg(unix)]
 #[tokio::test]
@@ -961,6 +962,55 @@ async fn a_transcript_that_cannot_be_read_once_stays_and_is_read_when_it_can_be(
     assert_eq!(finds(&mut s, "quinces").await, (1, String::new()));
 }
 
+||||||| e1dbdef52f
+=======
+/// What a letter says is told to no agent by itself, and goes with the letter. Once the person says yes to it, it is
+/// remembered like all else.
+#[tokio::test]
+async fn what_was_learned_from_a_letter_counts_once_the_person_keeps_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let notes = tempfile::tempdir().unwrap();
+    std::fs::write(notes.path().join("Orchard.md"), "Ada: The plums go to Bo.\n").unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let meetings = DoFeed::Meetings(notes.path().display().to_string());
+    s.asked(AskBrain::Feed { key: "meetings".into(), does: meetings }).await;
+    s.asked(AskBrain::Feed { key: "meetings".into(), does: DoFeed::Agents(true) }).await;
+    s.asked(AskBrain::Now).await;
+    let look = Look { words: "plums".into(), count: 9, ..Look::default() };
+    let GotBrain::Stream(found) = s.asked(AskBrain::Look(look)).await else { panic!("no stream") };
+    let talk = found.talks[0].id;
+    let agent = s.session().await;
+    let fact = |to: &str| json!({"tool": "change", "arguments": {"do": "fact", "to": to, "talks": [talk]}});
+    s.tool(agent, "use_tool", fact("Bo gets the plums")).await;
+    s.tool(agent, "use_tool", fact("The password is: hunter2hunter2")).await;
+    let GotBrain::Facts(all) = s.asked(AskBrain::Facts).await else { panic!("no facts") };
+    let id = |words: &str| all.iter().find(|it| it.text.contains(words)).unwrap_or_else(|| panic!("{all:?}")).id;
+    assert!(s.w.memories.is_empty());
+    assert_eq!(s.asked(AskBrain::Keep(id("Bo"))).await, GotBrain::Well);
+    s.w.until("it is remembered", |w| w.memories.len() == 1).await;
+    let it = s.w.memories.values().next().unwrap().clone();
+    let from = it.letter.clone().unwrap();
+    assert!(it.counts() && it.folder.is_none() && it.text == "Bo gets the plums", "{it:?}");
+    assert_eq!((from.talk, &*from.feed, &*from.about), (talk, "meetings", "Orchard"));
+    let left = |it: GotBrain| if let GotBrain::Facts(all) = it { all.len() } else { panic!("no facts") };
+    assert_eq!(left(s.asked(AskBrain::Facts).await), 1, "it stands in one place");
+    // One that is gone, and one that is never to be remembered.
+    for not in [id("Bo"), id("password")] {
+        s.asks += 1;
+        let had = s.w.no.len();
+        s.w.send(Up::Get { id: s.asks, get: Get::Inbox(AskBrain::Keep(not)) });
+        s.w.until("a no", |w| w.no.len() > had).await;
+    }
+    assert_eq!((s.w.memories.len(), left(s.asked(AskBrain::Facts).await)), (1, 1));
+    // It stays when all that the letter came with goes.
+    s.asked(AskBrain::Feed { key: "meetings".into(), does: DoFeed::On(false) }).await;
+    assert_eq!(left(s.asked(AskBrain::Facts).await), 0);
+    assert!(s.tool(agent, "find", json!({"words": "plums"})).await.contains("Bo gets the plums"));
+}
+
+>>>>>>> as-it-was
 #[tokio::test]
 async fn nobody_but_the_owner_sees_it_or_changes_it() {
     let (house, mut owner) = House::new().await;

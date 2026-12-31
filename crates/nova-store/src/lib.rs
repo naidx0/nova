@@ -8,6 +8,7 @@ mod hops;
 mod kinds;
 mod library;
 pub mod logs;
+mod moments;
 mod pieces;
 mod plans;
 mod rooms;
@@ -208,7 +209,12 @@ impl Store {
         let no_ends = version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'ends'")?.exists([])?;
         let names = "SELECT count(*) < 2 FROM sqlite_schema WHERE name IN ('sessions', 'talks_named')";
         let no_names: bool = tx.query_row(names, [], |r| r.get(0))?;
+        let no_moments =
+            version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'moments'")?.exists([])?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        if no_moments {
+            moments::begins(&tx)?;
+        }
         if no_names {
             tx.execute("INSERT OR IGNORE INTO sessions SELECT resume, thing FROM talks WHERE resume IS NOT NULL", [])?;
             // A new file misses none.
@@ -266,6 +272,7 @@ impl Store {
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
         kinds::sums_given(&tx, now())?;
+        moments::tidies(&tx, now())?;
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
         tx.commit()?;
@@ -348,7 +355,14 @@ impl Store {
         self.keeps(keep)?;
         let (value, news) = {
             let news = News { rev: self.rev + 1, ..News::default() };
-            let mut write = Write { db: self.db.transaction()?, growing: &self.growing, now: now(), news };
+            let mut write = Write {
+                db: self.db.transaction()?,
+                growing: &self.growing,
+                now: now(),
+                news,
+                before: Default::default(),
+                noted: None,
+            };
             let value = change(&mut write)?;
             let Write { db, mut news, .. } = write;
             if news.rows.is_empty() && news.items.is_empty() {

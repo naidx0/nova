@@ -641,21 +641,56 @@ pub fn perform(
                     // It waited for this press, and so did what it does to another one.
                     let old =
                         if let Came::Outside { instead: Some(old), .. } = before.came { w.memory(old)? } else { None };
-                    let it = Memory { text, folder, came: Came::Here, over: None, ..before };
+                    let it =
+                        Memory { text, folder, came: Came::Here, over: None, asleep: None, leaves: None, ..before };
                     if let Some(old) = old { decisions::over(w, it, &old)? } else { it }
                 }
                 None => Memory::new(*id, text, folder, None, at.unwrap_or(w.now)),
             };
             decisions::keeps_at(w, it, *at)?;
         }
-        Act::Forget { id, at } => w.delete_memory_at(*id, *at)?,
+        Act::Forget { id, at } => {
+            let was = w.memory(*id)?;
+            if was.is_some() {
+                w.delete_memory_at(*id, *at)?;
+            }
+            if w.memory(*id)?.is_none() {
+                // One that is gone already can still stand in the moment in which it went.
+                let some = w.unsays_memory(*id)?;
+                match was {
+                    Some(was) => decisions::unwaits(w, &was)?,
+                    None if !some => w.delete_memory_at(*id, *at)?,
+                    None => {}
+                }
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: false } => {
+            // The person wants both, so nobody holds one against the other again.
+            for (one, other) in w.take_back_moment(*moment, *line)? {
+                decisions::stay(w, &one, &other)?;
+            }
+        }
+        Act::TakeBackMoment { moment, line, again: true } => w.moment_again(*moment, *line)?,
+        Act::Lasts { id, until } => {
+            let it = found(w.memory(*id)?)?;
+            w.put_memory(Memory { until: *until, ..it })?;
+        }
+        Act::Wake { id } => {
+            let it = found(w.memory(*id)?)?;
+            w.put_memory(Memory { asleep: None, ..it })?;
+        }
+        Act::TidyAtNight(on) => decisions::tidies(w, *on)?,
         Act::Know(it) => decisions::knows(w, (**it).clone())?,
         Act::Recall(it) => {
             if w.memory(it.id)?.is_none() {
                 decisions::both(w, it)?;
                 // One for everything was never gone when only a project had it otherwise.
                 if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
-                    decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
+                    // What went for it was forgotten with it.
+                    decisions::keeps(
+                        w,
+                        Memory { text: memory::sentence(&it.text)?, over: None, leaves: None, ..(**it).clone() },
+                    )?;
                 }
             }
         }

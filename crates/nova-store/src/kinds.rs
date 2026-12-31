@@ -62,7 +62,44 @@ impl Write<'_> {
     }
 
     /// The window may have written this before the word we already have, including a deletion.
-    pub fn put_memory_at(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
+    pub fn put_memory_at(&mut self, it: Memory, at: Option<Ms>) -> Result<()> {
+        let old = self.memory(it.id)?;
+        self.sets_memory(it.clone(), at)?;
+        // Not when a later word was there already.
+        let now =
+            self.memory(it.id)?.filter(|now| (&now.text, now.until, now.asleep) == (&it.text, it.until, it.asleep));
+        let Some(mut now) = now.filter(|now| !now.own()) else { return Ok(()) };
+        // That an agent was given it is nothing to look for others.
+        if old.as_ref().is_none_or(|old| !old.same_as(&now)) {
+            now = self.only_one(now)?;
+        }
+        self.notes_memory(old.as_ref(), &now)
+    }
+
+    /// Those that say the same go. When the person said one of them, it is theirs.
+    fn only_one(&mut self, mut it: Memory) -> Result<Memory> {
+        for twin in self.all_memories()?.into_iter().filter(|one| one.id != it.id && !one.gone() && !one.own()) {
+            if twin.same_as(&it) {
+                self.delete_memory(twin.id)?;
+                if twin.outright() && !it.outright() {
+                    it.learned = true;
+                    self.sets_memory(it.clone(), None)?;
+                }
+            }
+        }
+        Ok(it)
+    }
+
+    fn touches(&mut self, id: MemoryId) -> Result<()> {
+        if !self.before.contains_key(&id) {
+            let it = self.memory(id)?;
+            self.before.insert(id, it);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn sets_memory(&mut self, mut it: Memory, at: Option<Ms>) -> Result<()> {
+        self.touches(it.id)?;
         let old = self.one::<Memory>(it.id.0)?;
         if let Some(changed) = at {
             if old.is_some_and(|old| !old.accepts(at, &it.text)) {
@@ -88,6 +125,7 @@ impl Write<'_> {
     }
 
     pub fn delete_memory_at(&mut self, id: MemoryId, at: Option<Ms>) -> Result<()> {
+        self.touches(id)?;
         match self.one::<Memory>(id.0)? {
             None => missing(),
             Some(it) if it.gone() && at.is_none() => missing(),
@@ -100,7 +138,7 @@ impl Write<'_> {
     /// What agents hear, the newest first.
     pub fn memories(&self) -> Result<Vec<Memory>> {
         let mut all = self.all_memories()?;
-        all.retain(Memory::counts);
+        all.retain(|it| it.counts() && !it.rests(self.now));
         all.sort_by_key(|it| std::cmp::Reverse(it.rev));
         Ok(all)
     }

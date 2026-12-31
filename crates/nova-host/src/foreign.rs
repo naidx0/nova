@@ -3,8 +3,8 @@
 //! the rest of that talk, because its agent still has it in mind, and for every talk that reads in it from then on.
 
 use crate::{
-    Host,
     decisions::{shared, stem, topics},
+    tools::Me,
     words,
 };
 use nova_model::{Body, Call, CallState, FROM_INBOX, ItemId, Kind, Row, Thing, ThingId, Tool, Who, tools::IN_FRONT};
@@ -172,11 +172,11 @@ pub fn mine(w: &Write, thing: ThingId) -> Result<Vec<(ItemId, u64, Vec<String>)>
 }
 
 /// The message in which the person said this, here or to Nova. In other words it is what an agent made of it.
-pub fn said(host: &Host, w: &Write, thing: ThingId, sentence: &str) -> Result<Option<ItemId>> {
+pub fn said(nova: ThingId, w: &Write, thing: ThingId, sentence: &str) -> Result<Option<ItemId>> {
     let sentence = bare(sentence);
     let says = |one: &String| !one.trim_end().ends_with('?') && bare(one) == sentence;
     let mut all = mine(w, thing)?;
-    all.extend(mine(w, host.nova)?);
+    all.extend(mine(w, nova)?);
     Ok(all.into_iter().find(|(.., all)| all.iter().any(says)).map(|it| it.0))
 }
 
@@ -201,6 +201,24 @@ pub fn holds(w: &Write, thing: ThingId, words: &str) -> Result<bool> {
     };
     let ended = turn_began(w, thing)?;
     Ok(mine(w, thing)?.iter().any(|(_, n, all)| *n > ended && all.iter().any(says)))
+}
+
+/// Who began this turn, unless it was the person with words of their own in this talk. What they said themselves is only
+/// changed or taken away in a turn of theirs. Anywhere else that waits for them.
+pub fn began(w: &Write, me: &Me) -> Result<Option<&'static str>> {
+    if me.room || me.alone {
+        return Ok(Some(if me.room { "a room" } else { "a routine" }));
+    }
+    if let Some(turn) = w.turn(me.thing.id)? {
+        for (id, _, all) in mine(w, me.thing.id)? {
+            // One that came into a turn that ran did not begin it.
+            let began = w.item(id)?.is_some_and(|it| it.run == Some(turn.run) && it.stands.is_none());
+            if began && all.iter().any(|one| !one.trim().is_empty()) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some("a turn that the person did not begin"))
 }
 
 /// Where nobody finds the end of the turn before, the turn began longer ago than is looked back.

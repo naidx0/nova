@@ -1,7 +1,7 @@
 //! What agents, and Nova itself, can do with Nova. `nova mcp` turns a tool call into a `Use`; the host decides from the
 //! proof who is calling and answers in words that a model reads.
 
-use crate::{ItemId, MemoryId, Ms, Rev, Thing, ThingId};
+use crate::{ItemId, MemoryId, MomentId, Ms, Rev, Thing, ThingId};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 use std::fmt;
@@ -203,6 +203,9 @@ pub enum Want {
         /// For the main agent: these are the words for what the person makes of it, in place of the old ones.
         #[serde(default, rename = "as")]
         own: Option<Own>,
+        /// The last day on which it holds, when it ends by itself: `2027-01-10`.
+        #[serde(default)]
+        until: Option<String>,
     },
     Forget {
         what: String,
@@ -567,6 +570,9 @@ pub struct Did {
     /// It did this with talks of the Inbox, and the person can take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sorted: Option<Sorted>,
+    /// It changed what is remembered, or proposes that. The name is what is remembered now, or was until now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Kept>,
     /// It leads to a `Lead`, in its words, and not to a `thing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leads: Option<String>,
@@ -579,6 +585,20 @@ pub struct Did {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sorted {
     pub batch: i64,
+    /// It was taken back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
+}
+
+/// A change of what is remembered, as it stands in the talk in which it happened.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    /// The words that had to go for it. Empty: none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub was: String,
+    /// The line that `Act::TakeBackMoment` takes back. Nothing: it waits for the person, on the Memory page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<(MomentId, i64)>,
     /// It was taken back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub back: bool,
@@ -806,6 +826,28 @@ pub struct Memory {
     /// Both could not be true, and this one had to go.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<Box<Memory>>,
+    /// From then on it does not hold any more. No agent is told it then, and a search still finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Ms>,
+    /// Nova put it to sleep then, as nobody needs it. No agent is told it, and a search still finds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep: Option<Ms>,
+    /// What came in and says so. The person kept it from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<Box<KeptFrom>>,
+    /// This session wants it gone, and only the person takes away what they said. It holds until they forget it. When they
+    /// keep it, by the same words once more, this is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<ThingId>,
+}
+
+/// A talk of the Inbox, as it was when something was kept from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFrom {
+    pub talk: i64,
+    pub feed: String,
+    pub about: String,
+    pub who: String,
 }
 
 /// Where a sentence comes from. Its words cannot tell whether to trust it, this can.
@@ -825,7 +867,25 @@ pub enum Came {
 impl Memory {
     pub fn new(id: MemoryId, text: String, folder: Option<String>, from: Option<ThingId>, now: Ms) -> Self {
         let (by, said, over, learned, came) = (None, None, None, false, Came::Here);
-        Self { id, rev: 0, text, folder, from, made: now, changed: now, used: now, by, said, learned, came, over }
+        Self {
+            id,
+            rev: 0,
+            text,
+            folder,
+            from,
+            made: now,
+            changed: now,
+            used: now,
+            by,
+            said,
+            learned,
+            came,
+            over,
+            until: None,
+            asleep: None,
+            letter: None,
+            leaves: None,
+        }
     }
 
     /// Only the writer advances past the word they saw, even on a stopped clock.
@@ -856,6 +916,26 @@ impl Memory {
     /// Whether this is a later word than that.
     pub fn after(&self, other: &Self) -> bool {
         other.accepts(Some(self.changed), &self.text)
+    }
+
+    pub fn ended(&self, now: Ms) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+
+    /// It ended or sleeps: agents only find it.
+    pub fn rests(&self, now: Ms) -> bool {
+        self.asleep.is_some() || self.ended(now)
+    }
+
+    /// The person said it themselves, wrote it down or kept it. Nova takes none of that away by itself.
+    pub fn outright(&self) -> bool {
+        self.learned || self.from.is_none()
+    }
+
+    /// Whether both say the same, to the same agents and for as long. One of them is enough.
+    pub fn same_as(&self, other: &Self) -> bool {
+        let of = |it: &Self| (it.until, it.asleep, it.counts());
+        of(self) == of(other) && self.folder == other.folder && self.text.to_lowercase() == other.text.to_lowercase()
     }
 
     /// Whether agents hear it.

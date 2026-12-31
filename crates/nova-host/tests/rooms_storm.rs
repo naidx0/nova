@@ -108,12 +108,26 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+<<<<<<< the-base
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+||||||| e1dbdef52f
+=======
+        Act::Lasts { .. } => 66,
+        Act::TakeBackMoment { .. } => 67,
+        Act::Wake { .. } => 68,
+        Act::TidyAtNight(_) => 69,
+>>>>>>> as-it-was
     }
 }
+<<<<<<< the-base
 const ACTS: usize = 69;
+||||||| e1dbdef52f
+const ACTS: usize = 66;
+=======
+const ACTS: usize = 70;
+>>>>>>> as-it-was
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -160,6 +174,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         16 => Act::Undo { decision: DecisionId(id) },
         17 => Act::Remember { id: MemoryId(id), text: "Guests may merge.".into(), folder: None, at: None },
         18 => Act::Forget { id: MemoryId(id), at: None },
+        66 => Act::Lasts { id: MemoryId(id), until: Some(1) },
+        67 => Act::TakeBackMoment { moment: MomentId(id), line: None, again: false },
+        68 => Act::Wake { id: MemoryId(id) },
+        69 => Act::TidyAtNight(false),
         19 => Act::Changes(match luck.to(3) {
             0 => DoChanges::Undo { thing },
             1 => DoChanges::Commit { thing, span: Span::Folder, message: text(), kept: 1 },
@@ -318,9 +336,17 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
+        Get::Moments(_) => 31,
+        Get::Tidies => 32,
     }
 }
+<<<<<<< the-base
 const GETS: usize = 32;
+||||||| e1dbdef52f
+const GETS: usize = 31;
+=======
+const GETS: usize = 33;
+>>>>>>> as-it-was
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -361,6 +387,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         30 => Get::Renew("pretend".into()),
+        31 => Get::Moments(AskMoments { count: 9, ..Default::default() }),
+        32 => Get::Tidies,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

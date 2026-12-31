@@ -11,20 +11,24 @@ pub mod learn;
 mod letters;
 pub use letters::{mailbox_goes, may_draft, sender_of};
 mod mail;
+mod night;
 mod outside;
 mod pages;
 #[cfg(feature = "pretend")]
 mod pretend_gh;
 mod services;
 pub mod sort;
+#[cfg(test)]
+mod storm;
 mod trouble;
 
 use crate::{
     Host, acts, copies, foreign, goals, lock, loops, memory, plans, routines, tools::refuse, turn::Order, words::GO_ON,
 };
-pub use clash::{both, keeps, keeps_at, knows, over};
+pub use clash::{both, keeps, keeps_at, knows, over, stay, unwaits};
 pub use github::GitHub;
 pub use mail::{Mailbox, offers_mail};
+pub use night::{nights, tidies, tidying};
 use nova_model::{
     Act, AskId, AskKind, AskState, Body, Decided, Decision, DecisionId, DoControl, Does, Gone, How, ItemId, Kind, Mark,
     MemoryId, Ms, NoCode, Pick, RoutineId, Row, Rule, RuleId, RunId, Sent, ServerId, Thing, ThingId, Way, Who,

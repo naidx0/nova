@@ -26,7 +26,8 @@ use nova_model::{
     given_name, place_of,
     plugs::{self, sets},
     routines::{A_DAY, DoRoutine, MINUTES, SAY_WHEN, When},
-    tools::{COMPUTER, Drawn, ErrandState, NAMED, PROOF, ROUTINE, RoutineState, Set, When as Hurry, is, short},
+    step_of_line,
+    tools::{COMPUTER, Drawn, ErrandState, Kept, NAMED, PROOF, ROUTINE, RoutineState, Set, When as Hurry, is, short},
 };
 use nova_store::{Chain, Error, Keep, News, Result, Wait, Write, no, now, step_of};
 use std::{
@@ -328,12 +329,23 @@ pub struct Me {
     /// The last place hidden from this room's agent. Zero also covers a room with full history.
     after: u64,
     /// Nobody sits there: a run of a routine, or a helper of one.
+<<<<<<< the-base
     alone: bool,
     /// Another program on this computer is behind it: of sessions it reaches only those of that one.
     pub program: Option<CallerId>,
+||||||| e1dbdef52f
+    alone: bool,
+=======
+    pub alone: bool,
+>>>>>>> as-it-was
 }
 
 impl Me {
+    #[cfg(test)]
+    pub fn sits(thing: Thing, folder: &str, room: bool, alone: bool) -> Self {
+        Self { thing, folder: folder.into(), nova: false, room, after: 0, alone }
+    }
+
     /// A file as one says it here: within its folder without that.
     fn says(&self, path: &str) -> String {
         let path = Path::new(path);
@@ -1264,7 +1276,12 @@ impl Host {
                 }
             }
             let remembered = memories.iter().map(|m| {
-                format!("{} {}{}", short(m.id.0), plain(&m.text), memory::doubt(&memory::home(&me, m), &m.came))
+                format!(
+                    "{} {}{}",
+                    short(m.id.0),
+                    memory::text(m, nova_store::now()),
+                    memory::doubt(&memory::home(&me, m), &m.came)
+                )
             });
             part("Remembered", remembered.collect(), "");
             let project = |it: &Piece| {
@@ -1511,7 +1528,9 @@ impl Host {
                     .join("\n"))
             }
             Is::Memory(home, it, source) => {
-                let doubt = spawn_blocking(move || it.text + &memory::doubt(&home, &it.came)).await;
+                let doubt =
+                    spawn_blocking(move || memory::text(&it, nova_store::now()) + &memory::doubt(&home, &it.came))
+                        .await;
                 doubt.map_or_else(
                     |_| refuse(NoCode::Failed, "It could not be read."),
                     |text| {
@@ -3622,6 +3641,14 @@ pub fn did(w: &mut Write, me: &Me, what: What, thing: Option<ThingId>, name: &st
     did_as(w, me, ItemId::new(), what, thing, name)
 }
 
+/// What it did with what is remembered: the last change of this write, or a proposal, and what had to go for it.
+pub fn did_keep(w: &mut Write, thing: ThingId, what: What, name: &str, was: &str, waits: bool) -> Result<()> {
+    let line = w.noted().filter(|_| !waits);
+    let id = line.map_or_else(ItemId::new, |(moment, n)| step_of_line(moment, n));
+    let kept = (waits || line.is_some()).then(|| Kept { was: words::line(was), line, back: false });
+    put_step(w, thing, id, Did { kept, ..step(what, None, words::line(name)) })
+}
+
 /// What a routine does, when that is not what it did before.
 fn what_is_new(now: Option<&Routine>, old: Option<&Routine>) -> Option<String> {
     now.filter(|it| old.is_none_or(|old| old.what != it.what)).map(|it| it.what.clone())
@@ -3655,6 +3682,7 @@ pub fn step(what: What, thing: Option<ThingId>, name: String) -> Did {
         set: None,
         said: None,
         sorted: None,
+        kept: None,
         leads: None,
         shown: false,
     }
@@ -3738,10 +3766,18 @@ fn tell_person(w: &mut Write, thing: ThingId, id: ItemId, words: &str) -> Result
 }
 
 pub fn put_did(w: &mut Write, me: &Me, id: ItemId, did: Did) -> Result<()> {
+<<<<<<< the-base
     did_by(w, me.thing.id, id, did)
 }
 
 fn did_by(w: &mut Write, thing: ThingId, id: ItemId, did: Did) -> Result<()> {
+||||||| e1dbdef52f
+=======
+    put_step(w, me.thing.id, id, did)
+}
+
+fn put_step(w: &mut Write, thing: ThingId, id: ItemId, did: Did) -> Result<()> {
+>>>>>>> as-it-was
     let line = did.line();
     w.add(thing, id, run(w, thing)?, Body::Did(did))?;
     if let Some(mut mine) = w.thing(thing)?.filter(|t| matches!(t.mark, Mark::Working { .. })) {

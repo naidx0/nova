@@ -512,6 +512,9 @@ impl Brain {
                  ALTER TABLE was ADD COLUMN says TEXT NOT NULL DEFAULT ''; COMMIT;",
             )?;
         }
+        if db.query_row("SELECT count(*) = 0 FROM pragma_table_info('facts') WHERE name = 'until'", [], |r| r.get(0))? {
+            db.execute_batch("ALTER TABLE facts ADD COLUMN until INTEGER;")?;
+        }
         if version == 0 {
             db.pragma_update(None, "user_version", VERSION)?;
         }
@@ -1398,6 +1401,11 @@ impl Brain {
         self.facts("a.id > ?", 0, SHOWN)
     }
 
+    /// One of them, as far as it may be seen.
+    pub fn learned_one(&self, fact: i64) -> Result<Option<Fact>> {
+        Ok(self.facts("a.id = ?", fact, 1)?.pop())
+    }
+
     pub fn forget(&mut self, fact: i64) -> Result<bool> {
         Ok(self.db.execute("DELETE FROM facts WHERE id = ?", [fact])? > 0)
     }
@@ -1405,7 +1413,7 @@ impl Brain {
     fn facts(&self, way: &str, given: i64, most: usize) -> Result<Vec<Fact>> {
         self.db
             .prepare(&format!(
-                "SELECT a.id, a.text, a.talk, a.at, t.feed, t.title, coalesce(p.name, ''), t.line FROM facts a JOIN talks t ON t.id = a.talk
+                "SELECT a.id, a.text, a.talk, a.at, t.feed, t.title, coalesce(p.name, ''), t.line, a.until FROM facts a JOIN talks t ON t.id = a.talk
                  JOIN feeds f ON f.key = t.feed AND f.away = 0 LEFT JOIN people p ON p.id = t.person WHERE {way} ORDER BY a.at DESC, a.id LIMIT {most}"
             ))?
             .query_map([given], |r| {
@@ -1418,6 +1426,7 @@ impl Brain {
                     about: r.get(5)?,
                     who: r.get(6)?,
                     said: r.get(7)?,
+                    until: r.get(8)?,
                 })
             })?
             .collect()

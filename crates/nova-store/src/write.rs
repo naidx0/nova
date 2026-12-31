@@ -1,10 +1,18 @@
 use crate::{Growing, News, PLACES, Result, column, json, no, streams};
 use nova_model::{
+<<<<<<< the-base
     AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Kind, Ms, NoCode, Rev, RoomId, Row, RunId, Sent,
     Thing, ThingId, Workspace, WorkspaceId, of_account,
+||||||| e1dbdef52f
+    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Ms, NoCode, Rev, Row, RunId, Sent, Thing, ThingId,
+    Workspace, WorkspaceId,
+=======
+    AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Memory, MemoryId, MomentId, Ms, NoCode, Rev, Row,
+    RunId, Sent, Thing, ThingId, Workspace, WorkspaceId,
+>>>>>>> as-it-was
 };
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 /// One write in progress. What it reads is what is there now, with its own changes and the words still in memory.
@@ -12,6 +20,9 @@ pub struct Write<'a> {
     pub(crate) db: Transaction<'a>,
     pub(crate) growing: &'a HashMap<ItemId, Growing>,
     pub(crate) news: News,
+    /// The sentences that this changed, as they were before, until a moment has them.
+    pub(crate) before: BTreeMap<MemoryId, Option<Memory>>,
+    pub(crate) noted: Option<(MomentId, i64)>,
     pub now: Ms,
 }
 

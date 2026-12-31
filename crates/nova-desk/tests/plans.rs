@@ -422,6 +422,7 @@ fn a_plan_that_waits_for_start_comes_at_the_box_until_the_talk_goes_on() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Plan,

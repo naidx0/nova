@@ -24,6 +24,7 @@ fn did(what: What, name: &str) -> Body {
         drew: None,
         said: None,
         sorted: None,
+        kept: None,
         leads: None,
         shown: false,
     })

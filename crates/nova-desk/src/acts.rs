@@ -272,6 +272,8 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         }
         (Act::Delete { .. } | Act::Forget { .. }, _) => return None,
         (Act::Know(new), Row::Memory(it)) if new.after(it) => it.clone_from(new),
+        (Act::Lasts { until, .. }, Row::Memory(it)) => it.until = *until,
+        (Act::Wake { .. }, Row::Memory(it)) => it.asleep = None,
         (Act::Remember { text, folder, at: when, .. }, Row::Memory(it)) if it.accepts(*when, text.trim()) => {
             (it.text, it.folder, it.came) = (text.trim().into(), folder.clone(), Came::Here);
             it.changed = when.unwrap_or_else(|| it.next_change(at));

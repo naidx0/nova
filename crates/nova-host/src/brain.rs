@@ -3,18 +3,28 @@
 //! its own at each place, off until the person says yes there: one question a day goes to the agent they chose for Nova.
 
 use crate::{
-    Host,
-    decisions::{SERVICES, calls::Calls, sender_of},
-    foreign, loops, no,
+    Host, days,
+    decisions::{self, SERVICES, calls::Calls, sender_of},
+    foreign, loops, memory, no,
     tools::{ago, data, did, put_did, refuse, step},
     words,
 };
 use nova_brain::{Brain, Came, ask, page, read};
 use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
 use nova_model::{
+<<<<<<< the-base
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
     brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
+||||||| e1dbdef52f
+    Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
+    ThingId, What, Who,
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, Talk, Which},
+=======
+    Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, KeptFrom, MAIL, Memory, MemoryId, Ms, No, NoCode,
+    Pick, Row, Sent, Server, ThingId, What, Who,
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, Talk, Which},
+>>>>>>> as-it-was
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -1034,6 +1044,27 @@ impl Host {
         }
     }
 
+    /// The person says yes to what a letter said. From then on it is a sentence like any other, which agents hear, and it
+    /// stays when the letter goes. Written there first: when this breaks in between, pressing again does the rest.
+    fn keeps_fact(self: &Arc<Self>, fact: i64) -> Result<(), No> {
+        let Some(it) = self.inbox.with(|b| b.learned_one(fact))? else {
+            return Err(no(NoCode::Missing, "This is not there any more."));
+        };
+        let kept = self.write(Keep::Disk, |w| {
+            let id = MemoryId(Uuid::new_v5(&self.nova.0, format!("{}\n{}", it.talk, it.text).as_bytes()));
+            let text = memory::sentence(&it.text)?;
+            let letter = KeptFrom { talk: it.talk, feed: it.feed, about: it.about, who: it.who };
+            let new =
+                Memory { until: it.until, letter: Some(Box::new(letter)), ..Memory::new(id, text, None, None, w.now) };
+            if w.memory(id)?.is_some() { Ok(()) } else { decisions::keeps(w, new) }
+        });
+        kept.map_err(|e| match e {
+            nova_store::Error::No(no) => no,
+            e => no(NoCode::Failed, e.to_string()),
+        })?;
+        self.inbox.with(|b| b.forget(fact)).map(drop)
+    }
+
     async fn dream(self: &Arc<Self>, since: Ms) {
         let names = || -> nova_store::Result<Vec<String>> {
             Ok(self.finds()?.things()?.1.into_iter().filter(|it| !it.closed).map(|it| it.name).collect())
@@ -1046,8 +1077,9 @@ impl Host {
         self.mailboxes();
         let since = since.max(at - 7 * 24 * HOUR);
         let Ok(Some((question, ids))) = self.inbox.with(|b| b.question(since)) else { return };
+        let question = format!("Today is {}.\n\n{question}", days::today(now()));
         if let Some(said) = self.asks_own(question).await {
-            _ = self.inbox.with(|b| b.learns(&said, &ids, now()));
+            _ = self.inbox.with(|b| b.learns(&said, &ids, &|day| days::end(day, now()), now()));
         }
     }
 
@@ -1173,8 +1205,13 @@ impl Host {
                 host.waits_now();
                 Ok(GotBrain::Well)
             }
+<<<<<<< the-base
             AskBrain::Unlearn(person) => host.inbox.with(|b| b.unlearns(person).map(|()| GotBrain::Well)),
             AskBrain::Given(talk) => host.inbox.with(|b| b.given(talk, now()).map(|()| GotBrain::Well)),
+||||||| e1dbdef52f
+=======
+            AskBrain::Keep(fact) => host.keeps_fact(fact).map(|()| GotBrain::Well),
+>>>>>>> as-it-was
             AskBrain::Forget(fact) => host.inbox.with(|b| b.forget(fact).map(|_| GotBrain::Well)),
             AskBrain::Pull(id) => {
                 let card = host.write(Keep::Soon, |w| w.decision(id)).ok().flatten();

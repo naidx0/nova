@@ -561,10 +561,30 @@ fn a_model_says_nothing_about_what_it_was_not_shown() {
     it.lets_ask("mail", true).unwrap();
     let (words, ids) = it.question(0).unwrap().unwrap();
     assert!(words.contains("4 March") && ids.len() == 1);
-    let said = json!({"facts": [{"n": 7, "says": "Pay Eve."}, {"n": 0, "says": "x"}, {"n": 1, "says": "The paper comes on 4 March."}, {"n": 1, "says": "More."}]});
+    let said = json!({"facts": [{"n": 7, "says": "Pay Eve."}, {"n": 0, "says": "x"}, {"n": 1, "says": "It came.", "until": "past"},
+        {"n": 1, "says": "The paper comes on 4 March.", "until": "4 March"}, {"n": 1, "says": "More."}]});
     it.dream(&[], NOW).unwrap();
-    assert_eq!(it.learns(&said, &ids, NOW).unwrap(), 1);
-    assert_eq!(all(&it).dream.unwrap().facts[0].text, "The paper comes on 4 March.");
+    let end = |day: &str| (day == "4 March").then_some(NOW + HOUR);
+    assert_eq!(it.learns(&said, &ids, &end, NOW).unwrap(), 1);
+    let fact = all(&it).dream.unwrap().facts.remove(0);
+    assert_eq!((&*fact.text, fact.until), ("The paper comes on 4 March.", Some(NOW + HOUR)));
+    assert_eq!(it.learned_one(fact.id).unwrap(), Some(fact.clone()));
+    assert_eq!(it.learned_one(fact.id + 1).unwrap(), None);
+}
+
+/// A file of a Nova that knew of no end.
+#[test]
+fn what_an_older_nova_learned_is_there_and_has_no_end() {
+    let (folder, mut it) = brain();
+    it.put("mail", &[came("1", "a", "ada@example.com", HOUR, "plum")], None, NOW).unwrap();
+    let id = all(&it).talks[0].id;
+    it.fact(id, "Ada likes plum.", "nova", NOW).unwrap();
+    drop(it);
+    let file = folder.path().join("brain.db");
+    rusqlite::Connection::open(&file).unwrap().execute_batch("ALTER TABLE facts DROP COLUMN until").unwrap();
+    let it = Brain::open(&file).unwrap();
+    let all = it.learned().unwrap();
+    assert_eq!((all.len(), &*all[0].text, all[0].until), (1, "Ada likes plum.", None));
 }
 
 #[test]

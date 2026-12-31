@@ -212,6 +212,7 @@
         "instead": { "type": "string", "description": "Id it replaces, alone: forget it" },
         "corrected": { "type": "boolean", "description": "You did it wrong" },
         "where": { "type": "string", "description": "src/pay.ts:12-30" },
+        "until": { "type": "string", "description": "Its last day, if it ends: 2027-01-10" },
         "project": { "type": "string", "description": "Only for Nova. Usual: all" },
         "as": { "type": "string", "enum": ["role", "instructions"], "description": "Only for Nova: who you are, or how you always work. words: all of it" }
       }

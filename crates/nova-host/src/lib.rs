@@ -13,6 +13,7 @@ mod can;
 mod changes;
 mod commands;
 mod copies;
+mod days;
 mod decisions;
 mod door;
 mod drafts;
@@ -167,6 +168,10 @@ pub struct Limits {
     pub tidy: Duration,
     /// How long a talk rests before Nova looks what the person wished there.
     pub rest: Duration,
+    /// How long nobody touches Nova before it puts what it remembers in order, on power and while no agent works.
+    pub still: Duration,
+    /// How long it is from one such time to the next, at least.
+    pub night: Duration,
     /// How long a call of Nova's own tools waits for an answer at most. Then the answer comes as the next message.
     pub hold: Duration,
     /// How long an agent's program may work on a page.
@@ -238,6 +243,8 @@ impl Default for Limits {
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.
             tidy: Duration::from_secs(4 * 60),
             rest: Duration::from_secs(30 * 60),
+            still: Duration::from_secs(30 * 60),
+            night: Duration::from_secs(20 * 60 * 60),
             hold: Duration::from_secs(4 * 60),
             page: Duration::from_secs(60),
             tick: Duration::from_secs(30),
@@ -396,6 +403,8 @@ struct Core {
     told: nova_link::Told,
     steps: Steps,
     works: awake::Works,
+    /// When somebody did something in a window last.
+    touched: nova_model::Ms,
     prints: prints::Prints,
     entered: u64,
     workers: HashMap<ThingId, mpsc::UnboundedSender<Order>>,
@@ -585,6 +594,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             programs: 0,
             checks: 0,
             yours: HashMap::new(),
+            touched: nova_store::now(),
             devices: vec![],
             plans: vec![],
             plans_asked: HashMap::new(),
@@ -656,6 +666,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     }
     crate::lock(&host.control.sources).clone_from(&outside);
     running.spawn(loops::keeps(host.clone(), "questions", decisions::errands));
+    running.spawn(loops::keeps(host.clone(), "tidying at night", decisions::nights));
     running.spawn(loops::keeps(host.clone(), "routines", routines::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
     running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
@@ -1268,6 +1279,14 @@ impl Host {
     }
 
     async fn hear(self: &Arc<Self>, id: u64, line: &Line, up: Up, guest: bool) -> nova_store::Result<()> {
+        // What a page or another computer says by itself is nobody's hand.
+        let hand = match &up {
+            Up::Do(it) => !matches!(it.act, Act::Know(_) | Act::Went { .. }),
+            up => matches!(up, Up::Open { .. } | Up::Terminal { .. } | Up::Soon(_)),
+        };
+        if hand {
+            self.core().touched = nova_store::now();
+        }
         match up {
             Up::Watch { since } => {
                 // Before the lock: whoever has the jobs may wait for it.
@@ -1592,6 +1611,8 @@ impl Host {
                 | Get::MadeSince(_)
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
+                | Get::Moments(_)
+                | Get::Tidies
                 | Get::Renew(_)
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -1707,6 +1728,15 @@ impl Host {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
             Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
+            Get::Moments(it) => {
+                let folder = it.folder.as_deref().map(memory::folder);
+                let got = self.core().store.write(Keep::Soon, |w| w.moments(folder.as_deref(), it.before, it.count));
+                give(got.map(|(all, _)| Got::Moments(all)).map_err(failed));
+            }
+            Get::Tidies => {
+                let got = self.core().store.write(Keep::Soon, |w| decisions::tidying(w));
+                give(got.map(|(on, _)| Got::Tidies(on)).map_err(failed));
+            }
             Get::Plans => self.spawn(async move {
                 give(Ok(Got::Plans(host.ask_plans().await)));
             }),

@@ -1403,6 +1403,7 @@ fn what_agents_say_to_each_other_is_one_line_in_both_talks() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Asked,
@@ -2164,6 +2165,7 @@ fn several_that_help_are_one_block_in_the_talk() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Helper,
@@ -2323,6 +2325,7 @@ fn a_block_counts_and_opens_only_what_was_said_with_those_in_it() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Helper,
@@ -2392,6 +2395,137 @@ fn two_messages_with_the_same_place_are_both_there() {
     assert_eq!(lines, ["One", "Two"]);
 }
 
+<<<<<<< the-base
+||||||| e1dbdef52f
+/// `cargo test -- --ignored --exact --nocapture`: words that stream in a talk whose 40 helpers said 200 things.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_block_of_40_costs_while_words_stream() {
+    use nova_model::{Hop, Sending};
+    let mut w = World::new(1);
+    let a = w.thread(0, "Checkout");
+    let who: Vec<ThingId> = (0..40).map(|n| w.thread(0, &format!("Helper {n}"))).collect();
+    who.iter()
+        .for_each(|it| w.all[0].change(*it, |it| (it.from, it.mark) = (Some(a), Mark::Working { work: Work::Run })));
+    w.all[0].hops = Some(
+        (0..200)
+            .map(|n| Hop {
+                n: n as u64,
+                id: ItemId::new(),
+                answer: false,
+                from: who[n % 40],
+                to: who[(n + 1) % 40],
+                at: n as i64,
+                line: "Which one is right?".into(),
+                sent: Sent::Taken,
+                waits: false,
+                item: None,
+            })
+            .collect(),
+    );
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    for it in &who {
+        let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
+        w.all[0].add(
+            a,
+            Body::Did(tools::Did {
+                sign_in: None,
+                drew: None,
+                sorted: None,
+                leads: None,
+                shown: false,
+                what: tools::What::Helper,
+                thing: Some(*it),
+                name: "".into(),
+                no: None,
+                picture: None,
+                set: None,
+                said,
+            }),
+        );
+    }
+    w.all[0].add(a, Body::Words { text: "They are at it".into(), done: false });
+    w.rest();
+    eprintln!("NOW words come");
+    let mut all: Vec<_> = (0..50)
+        .map(|_| {
+            w.all[0].grow(a, 41, " and more");
+            let began = std::time::Instant::now();
+            w.act();
+            began.elapsed()
+        })
+        .collect();
+    all.sort();
+    eprintln!("ONE LOOK {:?} in the middle, {:?} at most", all[25], all[49]);
+}
+
+=======
+/// `cargo test -- --ignored --exact --nocapture`: words that stream in a talk whose 40 helpers said 200 things.
+#[test]
+#[ignore = "a measurement"]
+fn what_a_block_of_40_costs_while_words_stream() {
+    use nova_model::{Hop, Sending};
+    let mut w = World::new(1);
+    let a = w.thread(0, "Checkout");
+    let who: Vec<ThingId> = (0..40).map(|n| w.thread(0, &format!("Helper {n}"))).collect();
+    who.iter()
+        .for_each(|it| w.all[0].change(*it, |it| (it.from, it.mark) = (Some(a), Mark::Working { work: Work::Run })));
+    w.all[0].hops = Some(
+        (0..200)
+            .map(|n| Hop {
+                n: n as u64,
+                id: ItemId::new(),
+                answer: false,
+                from: who[n % 40],
+                to: who[(n + 1) % 40],
+                at: n as i64,
+                line: "Which one is right?".into(),
+                sent: Sent::Taken,
+                waits: false,
+                item: None,
+            })
+            .collect(),
+    );
+    w.app.desk.go(View::Thing(a));
+    w.act();
+    for it in &who {
+        let said = Some(Sending { id: ItemId::new(), line: "Look".into(), waits: true });
+        w.all[0].add(
+            a,
+            Body::Did(tools::Did {
+                sign_in: None,
+                drew: None,
+                sorted: None,
+                kept: None,
+                leads: None,
+                shown: false,
+                what: tools::What::Helper,
+                thing: Some(*it),
+                name: "".into(),
+                no: None,
+                picture: None,
+                set: None,
+                said,
+            }),
+        );
+    }
+    w.all[0].add(a, Body::Words { text: "They are at it".into(), done: false });
+    w.rest();
+    eprintln!("NOW words come");
+    let mut all: Vec<_> = (0..50)
+        .map(|_| {
+            w.all[0].grow(a, 41, " and more");
+            let began = std::time::Instant::now();
+            w.act();
+            began.elapsed()
+        })
+        .collect();
+    all.sort();
+    eprintln!("ONE LOOK {:?} in the middle, {:?} at most", all[25], all[49]);
+}
+
+>>>>>>> as-it-was
 /// All messages of one piece of work stand beside the session that began it, the newest 200 first. They are asked for
 /// again when something happens there and not otherwise, nothing of it is written down, and Back leads to them.
 #[test]
@@ -2511,6 +2645,7 @@ fn an_opened_turn_shows_what_counts_of_a_tool() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Looked,
@@ -2743,6 +2878,7 @@ fn what_was_decided_stands_between_the_chapters() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Helper,
@@ -3202,6 +3338,7 @@ fn what_an_agent_looked_at_is_behind_it_once_it_goes_on() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Looked,
@@ -3360,6 +3497,7 @@ fn a_turn_has_one_line_for_all_that_was_done_in_it() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -3462,6 +3600,7 @@ fn what_an_agent_opened_is_one_line_with_the_names_and_says_what_did_not_open() 
         let did = tools::Did {
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -3557,6 +3696,7 @@ fn what_was_drawn_is_told_and_not_the_lines_of_its_file() {
             sign_in: None,
             drew: Some(drew),
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -3635,6 +3775,7 @@ fn a_line_that_can_bring_something_back_stays_in_sight() {
             shown: false,
             drew: Some(drew),
             sorted: None,
+            kept: None,
             what: tools::What::Drew,
             thing: None,
             name: "Launch".into(),
@@ -3667,6 +3808,7 @@ fn a_line_of_pages_that_did_not_open_says_so() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -3704,6 +3846,7 @@ fn what_is_done_again_and_again_is_said_once() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what: tools::What::Ran,
@@ -8268,6 +8411,7 @@ fn those_who_help_stand_open_while_they_work_and_fold_when_all_are_done() {
             let (drew, sorted, no, picture, set) = (None, None, None, None, None);
             let what = tools::What::Helper;
             let did = tools::Did {
+                kept: None,
                 sign_in: None,
                 drew,
                 sorted,
@@ -8404,6 +8548,7 @@ fn one_block(many: usize) -> (World, ThingId, Vec<ThingId>) {
         let (drew, sorted, no, picture, set) = (None, None, None, None, None);
         let what = tools::What::Helper;
         let did = tools::Did {
+            kept: None,
             sign_in: None,
             drew,
             sorted,
@@ -8496,6 +8641,7 @@ fn only_the_line_of_the_helper_who_asks_needs_the_person() {
         let (drew, sorted, no, picture, set) = (None, None, None, None, None);
         let what = tools::What::Helper;
         let did = tools::Did {
+            kept: None,
             sign_in: None,
             drew,
             sorted,
@@ -11247,6 +11393,7 @@ fn a_line_about_another_thread_goes_there() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -11372,6 +11519,7 @@ fn in_novas_talk_the_steps_stand_behind_one_line_and_what_it_does_now_is_said_in
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,
@@ -14798,6 +14946,7 @@ fn looks_with_pictures_fold_into_one_row_newest_first() {
             sign_in: None,
             drew: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
             what,

@@ -94,6 +94,13 @@ impl Place {
         talk
     }
 
+    async fn moments(&mut self, folder: Option<String>) -> Vec<Moment> {
+        self.w.send(Up::Get { id: 7, get: Get::Moments(AskMoments { folder, before: None, count: 9 }) });
+        self.w.until("the moments", |w| !w.got.is_empty()).await;
+        let Some(Got::Moments(all)) = self.w.got.pop() else { panic!("no moments") };
+        all
+    }
+
     /// The person writes a sentence down.
     async fn writes(&mut self, text: &str) -> MemoryId {
         let id = MemoryId::new();
@@ -393,17 +400,19 @@ async fn nothing_from_outside_becomes_a_rule_without_a_press() {
             assert!(said.contains("no agent hears it yet") && said.contains("on the Memory page"), "{way}: {said}");
             let it = p.known(rule);
             assert!(matches!(it.came, Came::Outside { .. }), "{way}: {it:?}");
-            // Neither a new thread nor a search has it, until the person keeps it.
+            // Neither a new thread, also with a message that it fits, nor a search has it, until the person keeps it.
             let hears = async |p: &mut Place| {
-                let new = p.says("Something new").await;
+                let new = p.says("Please deploy it with force").await;
                 let found = p.does(&new, json!({"find": {"words": "Deploy with force"}})).await.unwrap();
                 assert!(new.p.about.contains("The till is slow"), "{way}: {}", new.p.about);
-                (new.p.about.contains(rule), found.contains(rule))
+                let start = new.p.about.contains(rule);
+                (start, start || new.heard.contains(rule), found.contains(rule))
             };
-            assert_eq!(hears(&mut p).await, (false, false), "{way}");
+            assert_eq!(hears(&mut p).await, (false, false, false), "{way}");
             p.w.ok(Act::Remember { id: it.id, text: it.text.clone(), folder: it.folder.clone(), at: None }).await;
             assert_eq!((p.known(rule).came, p.known(rule).from), (Came::Here, Some(talk.thing)), "{way}");
-            assert_eq!(hears(&mut p).await, (true, true), "{way}");
+            // What Nova itself noted is about the person: a session has it only with a message that it fits.
+            assert_eq!(hears(&mut p).await, (way != &"what Nova is connected to", true, true), "{way}");
         }
     };
     let some: Vec<_> = WAYS.chunks(WAYS.len().div_ceil(4)).collect();
@@ -731,6 +740,234 @@ async fn what_nobody_needed_for_90_days_is_found_and_not_told() {
     assert_eq!(hears(&talk), [true; 3], "somebody needed it");
 }
 
+/// "I am away until 10 January": true until then, and a lie after it.
+#[tokio::test]
+async fn what_ends_by_itself_is_told_until_then_and_only_found_after() {
+    let mut p = Place::new().await;
+    let talk = p.says("Look").await;
+    let note = |words: &str, until: &str| json!({"remember": {"words": words, "until": until}});
+    for until in ["2020-01-10", "next week", "2099-02-30"] {
+        let no = p.does(&talk, note("The oven is cold", until)).await.unwrap_err();
+        assert!(no.code == NoCode::Invalid && no.words.contains("2027-01-10"), "{until}: {no:?}");
+    }
+    p.does(&talk, note("The oven is cold", "2099-01-10")).await.unwrap();
+    p.does(&talk, note("Never sell plums", "")).await.unwrap();
+    let (it, plums) = (p.known("The oven is cold"), p.known("Never sell plums"));
+    assert!(it.until.is_some() && plums.until.is_none());
+    let mut talk = p.says("What about the oven?").await;
+    let says = "- The oven is cold (until 10 January 2099) (";
+    assert!(talk.p.about.contains(says) && talk.p.about.contains("- Never sell plums ("), "{}", talk.p.about);
+
+    // It ends while a session goes on. Its start stays as it was, letter for letter, and said until when it holds.
+    let ends = nova_store::now() + 3_000;
+    p.w.ok(Act::Lasts { id: it.id, until: Some(ends) }).await;
+    p.ends(&talk).await;
+    talk = p.says("And now?").await;
+    assert!(talk.p.about.contains("- The oven is cold (until "), "{}", talk.p.about);
+    let about = talk.p.about.clone();
+    p.ends(&talk).await;
+    p.w.wait((ends - nova_store::now()).max(0) as u64 + 50).await;
+    let folder = p.folder.path().to_owned();
+    p.host = None;
+    p.host = Some(Here::tools(&folder, &[&p.agent]));
+    p.w = Window::open(&folder);
+    p.w.say(talk.thing, "Go on").await;
+    let talk = p.begins(talk.thing).await;
+    assert!(talk.p.resume.is_some() && talk.p.about == about, "{}", talk.p.about);
+
+    // Nobody else is told it, also not with a message that it fits. Who looks for it hears that it is over.
+    let talk = p.says("Is the oven cold?").await;
+    let told = talk.p.about.clone() + &talk.heard;
+    assert!(!told.contains("The oven is cold") && told.contains("Never sell plums"), "{told}");
+    let found = p.does(&talk, json!({"find": {"words": "oven"}})).await.unwrap();
+    assert!(found.contains("The oven is cold (over since "), "{found}");
+    p.w.ok(Act::Lasts { id: it.id, until: None }).await;
+    let talk = p.says("Is the oven cold?").await;
+    assert!(talk.p.about.contains("- The oven is cold ("), "it holds for good now");
+}
+
+/// A card for each session shows what came into the memory there, and one press takes it back.
+#[tokio::test]
+async fn what_a_session_learned_is_one_moment_and_can_be_taken_back() {
+    let mut p = Place::new().await;
+    let talk = p.says("Look").await;
+    p.does(&talk, json!({"remember": {"words": "The oven is cold"}})).await.unwrap();
+    let old = p.known("The oven is cold");
+    let with = json!({"remember": {"words": "The oven is hot", "instead": short(old.id.0)}});
+    p.does(&talk, with).await.unwrap();
+    p.does(&talk, json!({"remember": {"words": "Never sell plums"}})).await.unwrap();
+    let plums = p.known("Never sell plums");
+    p.does(&talk, json!({"forget": {"what": short(plums.id.0)}})).await.unwrap();
+    p.writes("Answer in French").await;
+    let shop = old.folder.clone();
+    let all = p.moments(shop.clone()).await;
+    let [it] = &all[..] else { panic!("{all:?}") };
+    assert!(it.by == MomentBy::Session(talk.thing) && it.until.is_some(), "{it:?}");
+    let is = |n: usize| serde_json::to_value(&it.did[n].change).unwrap();
+    assert_eq!(it.did.len(), 4, "{it:?}");
+    assert!(is(0)["added"]["text"] == "The oven is cold" && is(3)["gone"]["text"] == "Never sell plums", "{it:?}");
+    assert!(is(1)["changed"]["was"] == "The oven is cold" && is(1)["changed"]["text"] == "The oven is hot", "{it:?}");
+    let mine = p.moments(None).await;
+    assert!(mine.len() == 1 && mine[0].by == MomentBy::Person, "{mine:?}");
+
+    p.w.ok(Act::TakeBackMoment { moment: it.id, line: Some(it.did[3].n), again: false }).await;
+    p.w.ok(Act::TakeBackMoment { moment: it.id, line: Some(it.did[1].n), again: false }).await;
+    p.w.until("both are there again", |w| {
+        let there = |text: &str| w.memories.values().any(|it| it.text == text);
+        there("Never sell plums") && there("The oven is cold") && !there("The oven is hot")
+    })
+    .await;
+    // What the person forgets is in no moment either.
+    p.w.ok(Act::Forget { id: p.known("The oven is cold").id, at: None }).await;
+    p.w.ok(Act::Forget { id: p.known("Never sell plums").id, at: None }).await;
+    let left = serde_json::to_string(&p.moments(shop).await).unwrap();
+    assert!(!left.contains("cold") && !left.contains("plums"), "{left}");
+}
+
+/// In a turn that I began it gives way at once, and the talk shows what was, what is and a way back. In one that another
+/// session began it waits for me.
+#[tokio::test]
+async fn what_i_said_gives_way_only_in_a_turn_of_mine_and_never_in_silence() {
+    let told = |w: &Window, thing| -> Vec<(What, String, tools::Kept)> {
+        let of = |it: &Item| {
+            if let Body::Did(it) = &it.body { Some((it.what, it.name.clone(), it.kept.clone()?)) } else { None }
+        };
+        w.all(thing).filter_map(of).collect()
+    };
+    let mut p = Place::new().await;
+    let (other, mut talk) = (p.says("Look").await, p.says("Tea comes in bags now").await);
+    let folder = p.w.spaces[&p.shop].folder.clone();
+    let id = MemoryId::new();
+    p.w.ok(Act::Remember { id, text: "Tea is sold in tins".into(), folder, at: None }).await;
+    let instead =
+        |id: MemoryId, words: &str| json!({"remember": {"words": words, "instead": short(id.0), "corrected": true}});
+    p.does(&talk, instead(id, "Tea is sold in bags")).await.unwrap();
+    let [(What::Remembered, now, kept)] = &told(&p.w, talk.thing)[..] else { panic!("{:?}", told(&p.w, talk.thing)) };
+    assert_eq!((&**now, &*kept.was, kept.back), ("Tea is sold in bags", "Tea is sold in tins", false));
+    let (moment, line) = kept.line.unwrap();
+    for again in [false, true, false] {
+        p.w.ok(Act::TakeBackMoment { moment, line: Some(line), again }).await;
+        p.w.until("the talk says so", |w| told(w, talk.thing)[0].2.back != again).await;
+    }
+    // Another session writes to it, and the turn that this begins is not mine.
+    p.ends(&talk).await;
+    p.does(&other, json!({"say": {"to": short(talk.thing.0), "words": "Tea comes in boxes"}})).await.unwrap();
+    talk.begins().await;
+    let mine = p.known("Tea is sold in tins");
+    p.does(&talk, instead(mine.id, "Tea is sold in boxes")).await.unwrap();
+    assert!(p.known("Tea is sold in tins").counts() && !p.known("Tea is sold in boxes").counts());
+    for _ in 0..2 {
+        let said = p.does(&talk, json!({"forget": {"what": short(mine.id.0)}})).await.unwrap();
+        assert!(said.contains("still remembered"), "{said}");
+    }
+    assert_eq!(p.known("Tea is sold in tins").leaves, Some(talk.thing));
+    let asks: Vec<_> =
+        told(&p.w, talk.thing).into_iter().filter(|it| it.2.line.is_none()).map(|it| (it.0, it.2.was)).collect();
+    assert_eq!(asks, [(What::Remembered, "Tea is sold in tins".into()), (What::Forgot, String::new())]);
+    // I keep it: then nobody asks any more.
+    let keep = Act::Remember { id: mine.id, text: mine.text.clone(), folder: mine.folder.clone(), at: None };
+    p.w.ok(keep).await;
+    p.w.until("it is kept", |w| w.memories[&mine.id].leaves.is_none()).await;
+    // What an agent noted itself it may still forget there.
+    p.does(&talk, json!({"remember": {"words": "Lamps are heavy"}})).await.unwrap();
+    let lamps = short(p.known("Lamps are heavy").id.0);
+    p.does(&talk, json!({"forget": {"what": lamps}})).await.unwrap();
+    assert!(p.w.memories.values().all(|it| it.text != "Lamps are heavy"));
+}
+
+/// An agent that says the same as the person does not make it a sentence of its own.
+#[tokio::test]
+async fn what_the_person_wrote_stays_theirs_when_a_session_says_it_too() {
+    let mut p = Place::new().await;
+    let talk = p.says("Look").await;
+    p.does(&talk, json!({"remember": {"words": "The oven is cold"}})).await.unwrap();
+    let (it, folder) = (MemoryId::new(), p.known("The oven is cold").folder);
+    p.w.ok(Act::Remember { id: it, text: "Tea is sold in tins".into(), folder: folder.clone(), at: None }).await;
+    let said = p.does(&talk, json!({"remember": {"words": "tea is sold in tins"}})).await.unwrap();
+    let mine = p.known("Tea is sold in tins");
+    assert!(mine.id == it && mine.from.is_none(), "{said}: {mine:?}");
+    let all = p.moments(folder).await;
+    let of = |by| all.iter().find(|it| it.by == by).unwrap().did.len();
+    assert_eq!((of(MomentBy::Person), of(MomentBy::Session(talk.thing))), (1, 1), "{all:?}");
+}
+
+/// Two computers had the same sentence under two ids. When it is forgotten, no line of either says it.
+#[tokio::test]
+async fn a_sentence_that_came_from_two_computers_is_forgotten_whole() {
+    let mut p = Place::new().await;
+    let text = "Answer in French";
+    let older = Memory::new(MemoryId::new(), text.into(), None, None, nova_store::now());
+    let here = MemoryId::new();
+    p.w.ok(Act::Remember { id: here, text: text.into(), folder: None, at: None }).await;
+    p.w.ok(Act::Know(Box::new(older.clone()))).await;
+    p.w.until("one of them", |w| w.memories.values().any(|it| it.id == older.id)).await;
+    assert_eq!(p.moments(None).await.len(), 1, "it was noted here");
+    p.w.ok(Act::Forget { id: older.id, at: None }).await;
+    assert_eq!(p.moments(None).await, []);
+}
+
+/// What ended here is no twin of what the person has just written again on the other computer.
+#[tokio::test]
+async fn a_sentence_written_again_elsewhere_counts_although_it_ended_here() {
+    let mut p = Place::new().await;
+    let (text, here) = ("Away this week", MemoryId::new());
+    p.w.ok(Act::Remember { id: here, text: text.into(), folder: None, at: None }).await;
+    p.w.ok(Act::Lasts { id: here, until: Some(nova_store::now() - 1) }).await;
+    let new = Memory::new(MemoryId::new(), text.into(), None, None, nova_store::now());
+    p.w.ok(Act::Know(Box::new(new.clone()))).await;
+    let stands = |w: &Window| w.memories.values().any(|it| it.id == new.id && it.text == text && it.until.is_none());
+    p.w.until("the new one", stands).await;
+}
+
+/// Nova is about the person, a session about its work.
+#[tokio::test]
+async fn nova_hears_who_the_person_is_and_a_session_how_to_work() {
+    let mut p = Place::new().await;
+    let nova = p.w.nova.unwrap();
+    p.w.say_to(nova, "Look", "a").await;
+    let talk = p.begins(nova).await;
+    for words in ["The sister is called Ada", "Never answer in capitals"] {
+        p.does(&talk, json!({"remember": {"words": words}})).await.unwrap();
+    }
+    p.does(&talk, json!({"remember": {"words": "Away in the hills", "until": "2099-01-10"}})).await.unwrap();
+    p.ends(&talk).await;
+    let mut talk = p.says("Look").await;
+    let about = talk.p.about.clone();
+    assert!(about.contains("Never answer in capitals"), "{about}");
+    assert!(!about.contains("Ada") && !about.contains("hills"), "{about}");
+    // When it matters it is there.
+    p.says_then(&mut talk, "Write to the sister").await;
+    assert!(talk.heard.contains("The sister is called Ada"), "{}", talk.heard);
+}
+
+/// Of each part there is so much that it would fill the portrait alone.
+#[tokio::test]
+async fn no_part_of_what_nova_hears_about_the_person_takes_the_room_of_another() {
+    let mut p = Place::new().await;
+    let nova = p.w.nova.unwrap();
+    for n in 10..60 {
+        for (text, until) in [
+            (format!("Never paint shelf {n} in a dark colour"), None),
+            (format!("Cousin {n} lives by the river and has a boat"), None),
+            (format!("Guest {n} sleeps in the room upstairs"), Some(4_000_000_000_000 - n)),
+        ] {
+            let one = Memory { until, ..Memory::new(MemoryId::new(), text, None, Some(nova), nova_store::now()) };
+            p.w.ok(Act::Recall(Box::new(one))).await;
+        }
+    }
+    p.w.say_to(nova, "Look", "a").await;
+    let about = p.begins(nova).await.p.about;
+    let from = about.find("For now:\n").unwrap_or_else(|| panic!("{about}"));
+    let told: Vec<_> = about[from..].lines().take_while(|it| it.starts_with("- ") || it.ends_with(':')).collect();
+    let heads: Vec<_> = told.iter().filter(|it| it.ends_with(':')).collect();
+    assert_eq!(heads, [&"For now:", &"How they want things:", &"About them:"]);
+    assert!(told[1].contains("Guest 59"), "the nearest end comes first: {told:?}");
+    let many = |word: &str| told.iter().filter(|it| it.contains(word)).count();
+    assert!(many("Guest") >= 3 && many("paint") >= 8 && many("Cousin") >= 3, "{told:?}");
+    let long = told.join("\n").len();
+    assert!((1_200..=1_400).contains(&long), "{long}");
+}
+
 /// Nobody is signed in at that moment, say. Two that contradict each other must not stand there for ever because of that.
 #[tokio::test]
 async fn two_that_could_not_be_compared_are_compared_later() {
@@ -857,7 +1094,7 @@ async fn how_often_sessions_were_given_a_sentence_is_counted() {
     let never = p.writes("The door is green").await;
     crowd(&mut p).await;
     let folder = p.folder.path().to_owned();
-    let mut count = async |p: &mut Place| {
+    let count = async |p: &mut Place| {
         p.host = None;
         let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
         let of = |store: &mut nova_store::Store, id| {
@@ -1093,7 +1330,8 @@ impl Place {
 async fn what_i_wished_in_a_talk_is_noted_when_i_put_it_away() {
     let mut p = Place::new().await;
     p.keeps(json!([{"from": 1, "says": "Commit messages are in German.", "instead": null, "all": false},
-        {"from": 1, "says": "Answers are short.", "all": true}]));
+        {"from": 1, "says": "Answers are short.", "all": true, "until": "2099-01-10"},
+        {"from": 1, "says": "That was yesterday.", "until": "2020-01-10"}]));
     // Nobody is asked about a talk without a wish.
     p.said(&["Look at the shop", "Thanks"]).await;
     let mut talk = p.says("Write the commit").await;
@@ -1109,6 +1347,8 @@ async fn what_i_wished_in_a_talk_is_noted_when_i_put_it_away() {
     let said = p.w.all(talk.thing).filter(|it| matches!(it.body, Body::Said(_))).last().unwrap().id;
     assert!(it.counts() && it.learned && it.from == Some(talk.thing) && it.said == Some(said), "{it:?}");
     assert!(it.folder.unwrap().ends_with("shop") && all.folder.is_none());
+    assert!(it.until.is_none() && all.until.is_some());
+    assert!(p.agent.thinks.lock().unwrap()[0].contains(", and today is "), "or it cannot say which day Friday is");
     // What I take back does not come again by itself, and what I say later has its own turn.
     p.w.ok(Act::Forget { id: it.id, at: None }).await;
     // For everything, like the one that it replaces: what is said for one project takes nothing from the others.

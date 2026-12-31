@@ -51,6 +51,7 @@ impl Turn {
             drew: None,
             said: None,
             sorted: None,
+            kept: None,
             leads: None,
             shown: false,
         }));

@@ -544,6 +544,10 @@ pub enum Get {
     },
     /// Everything that came in. Only for the owner.
     Inbox(crate::brain::AskBrain),
+    /// When something came into what is remembered. Only for the owner.
+    Moments(crate::AskMoments),
+    /// Whether Nova puts what it remembers in order at night.
+    Tidies,
     /// Nova's own command for this terminal, one line. The host types it once the shell stands at its prompt and says as
     /// `Down::Does` how it goes, also when no window looks. Asked again with the same `id` it runs once. Only a window of this
     /// computer's person may.
@@ -656,6 +660,8 @@ pub enum Got {
         over: bool,
     },
     Inbox(crate::brain::GotBrain),
+    Moments(Vec<crate::Moment>),
+    Tidies(bool),
     Hops {
         hops: Vec<Hop>,
         /// There are some before these.
