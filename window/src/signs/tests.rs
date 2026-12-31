@@ -957,12 +957,21 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
             let whole = s.all(".talk-does .line-stop").len() == usize::from(long);
             whole && s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty()
         });
-        let (words, mut lends) = (s.one(".talk-says"), Lends::default());
+        let (mut words, mut lends) = (s.one(".talk-says"), Lends::default());
         if long {
-            // At the end of the talk this line says only since when, in few words. Further up it says the whole command.
-            s.window.ui.set_text(words, &"Running check the till and what was paid back, ".repeat(5));
-            s.window.ui.toggle_class(words, "brief", false);
+            // At the end of the talk this line says only since when, in few words. One that says a whole command takes its place:
+            // the box writes its own words anew whenever the engine has something new for it.
+            let (doc, few) = (&mut s.window.ui, words);
+            words = doc.create(stencil_ui::Tag::Span);
+            ["talk-says", "fades"].iter().for_each(|it| doc.add_class(words, it));
+            doc.set_text(words, &"Running check the till and what was paid back, ".repeat(5));
+            let place = doc.parent(few).unwrap();
+            doc.insert_before(place, words, Some(few));
+            doc.set_style(few, "display: none");
+            clock::shine(doc, Some(words), clock::Light::Words);
         }
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.changed(nova_desk::Show::Box(thing));
         s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
         let looks = lends.out[&words];
