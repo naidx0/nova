@@ -226,6 +226,17 @@ impl Desk {
         all.iter().find(|it| it.name == agent).filter(|it| told && !can(it))
     }
 
+    /// This agent would rest in this session, because it cannot be told that.
+    pub fn rests(&self, thing: ThingId, agent: &str) -> Option<Rights> {
+        let (h, agent) = (self.host_for(thing), of_account(agent).0);
+        self.agent_may(h, agent).filter(|it| self.held_by(h, agent, *it).is_some())
+    }
+
+    /// What one can choose for this session alone: only what its program can be told.
+    pub fn ways_of(&self, thing: ThingId) -> Vec<Rights> {
+        self.pick_of(thing).map_or(vec![], |it| self.agent_ways(self.host_for(thing), of_account(&it.agent).0))
+    }
+
     pub fn let_agents(&mut self, at: usize, rights: Rights) {
         let id = self.tell_do(at, Act::Rights(rights));
         // It says what counts as soon as it has it.
