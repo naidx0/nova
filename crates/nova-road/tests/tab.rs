@@ -1785,7 +1785,8 @@ async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
     phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
     phone.press(json!({"action":"send","thread":thread}));
     phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
-    let page = |address: &str, title: &str, no| sources::Page {
+    let page = |n, address: &str, title: &str, no| sources::Page {
+        n,
         address: address.into(),
         title: title.into(),
         no,
@@ -1793,8 +1794,8 @@ async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
     };
     let read = |stands| sources::Read {
         pages: vec![
-            page("https://harbour.example/ferry", "The ferry to the island", None),
-            page("https://town.example/old", "", Some(sources::Unread::NotThere)),
+            page(1, "https://harbour.example/ferry", "The ferry to the island", None),
+            page(2, "https://town.example/old", "", Some(sources::Unread::NotThere)),
         ],
         own: sources::Own { many: 2, what: vec!["ferry prices".into(), "https://sea.example/boats".into()] },
         stands,
