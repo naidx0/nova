@@ -1051,10 +1051,11 @@ impl Page {
         let refused = format!("The engine did not do {method}");
         let why = |refused: &str, why: windows::core::Error| format!("{refused}: {}", why.message());
         let said = refused.clone();
+        let is_tree = method == crate::look::TREE;
         let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, text| {
             if let Some(reply) = answer.take() {
                 reply(match result {
-                    Ok(()) => serde_json::from_str(&text).map_err(|e| e.to_string()),
+                    Ok(()) => crate::look::answer(is_tree, &text),
                     Err(no) => Err(reason(&text).unwrap_or_else(|| why(&said, no))),
                 });
             }
