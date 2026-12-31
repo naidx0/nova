@@ -200,7 +200,7 @@ impl Request {
     /// Kinds and numbers, and no word of an answer or of a maker.
     pub fn line(&self, it: &Stood) -> String {
         if let Some(no) = it.no {
-            return format!("no answer: {}", if it.said.is_empty() { no.word() } else { &it.said });
+            return no.word().into();
         }
         let (is, wants) = match self.is_met(it) {
             true => ("fits ", String::new()),
@@ -212,7 +212,7 @@ impl Request {
 
     /// The answer, for who wants to read them. Of one that did not come only why: what stands there can be of its maker.
     pub fn kept(&self, it: &Stood) -> String {
-        format!("> {}\n\n{}\n", self.says, it.text.trim_end())
+        format!("> {}\n\n{}\n", self.says, it.no.map_or(it.text.trim_end(), |no| no.word()))
     }
 }
 

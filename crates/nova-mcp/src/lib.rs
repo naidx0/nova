@@ -35,7 +35,9 @@ pub static OTHERS: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock
 #[cfg_attr(not(feature = "pretend"), expect(unused_variables))]
 pub fn words(name: &str, ours: &'static str) -> &'static str {
     #[cfg(feature = "pretend")]
-    let _ = name;
+    if let Some(other) = OTHERS.get().and_then(|it| std::fs::read_to_string(it.join(name)).ok()) {
+        return other.leak();
+    }
     ours
 }
 /// Every tool as a model gets to see it.

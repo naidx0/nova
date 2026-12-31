@@ -142,8 +142,8 @@ async fn runs(Wish { pick, which, keep, other }: Wish) -> ExitCode {
     if all.is_empty() {
         return ExitCode::FAILURE;
     }
-    for set in 0..sets.len() {
-        println!("{}", if sets.len() > 1 { format!("\n{}", NAMES[set]) } else { String::new() });
+    for (set, name) in NAMES.iter().enumerate().take(sets.len()) {
+        println!("{}", if sets.len() > 1 { format!("\n{name}") } else { String::new() });
         sums(&all.iter().filter(|it| it.0 == set).map(|(_, ask, it)| (*ask, it)).collect::<Vec<_>>());
     }
     ExitCode::SUCCESS
