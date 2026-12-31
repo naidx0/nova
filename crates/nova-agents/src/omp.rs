@@ -1570,6 +1570,16 @@ mod tests {
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
     }
 
+    /// Nova hears of it as of a page, and it ends with OMP. A search is no such thing.
+    #[test]
+    fn a_browser_of_omp_stays_open_until_it_is_closed() {
+        let desk = Desk::new(words::Folder::new(std::path::Path::new("/work")));
+        let holds = |name, input| came(name, &input, &json!({}), false, &desk).holds;
+        assert_eq!(holds("browser", json!({"action": "open", "url": "https://example.com"})), Some(true));
+        assert_eq!(holds("browser", json!({"action": "close"})), Some(false));
+        assert_eq!(holds("web_search", json!({"query": "tea"})), None);
+    }
+
     /// It marks that in the details, so words that a command printed are not taken for it.
     #[test]
     fn a_command_that_the_clock_ended_did_not_fail() {

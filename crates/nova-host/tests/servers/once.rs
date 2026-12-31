@@ -123,6 +123,45 @@ async fn one_that_was_old_and_is_new_works_with_the_next_press() {
     assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
 }
 
+/// The other way round: an older version was put back, and it ends at a word that it does not know. The session that asks next
+/// has its answer, and not only the one after the next start of Nova.
+#[tokio::test]
+async fn one_that_was_new_and_is_old_again_answers_the_next_call() {
+    let mut h = House::new("modern", 1, Engine::start).await;
+    assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
+    h.w.ok(Act::Server(DoServer::Switch { id: h.id, on: false })).await;
+    h.shop.none_runs(Duration::from_secs(5)).await;
+    h.shop.behave("strict");
+    h.w.ok(Act::Server(DoServer::Switch { id: h.id, on: true })).await;
+    works(&mut h.w, h.id).await;
+    let thing = h.all[0];
+    h.w.say(thing, &find("milk")).await;
+    h.w.ended(thing, 2).await;
+    assert_eq!(h.w.words(thing).last(), Some(&"find: milk"));
+}
+
+/// The newest version keeps nothing between two calls, and a browser stands open all the same: two sessions would click in
+/// one page. After a start of the engine it is asked in the way that it knows, too.
+#[tokio::test]
+async fn a_browser_is_never_shared_whatever_version_it_speaks() {
+    let mut h = House::new("modern", 2, Engine::start).await;
+    let tool = |name: &str| json!({"name": name, "description": "", "inputSchema": {"type": "object"}});
+    fs::write(h.shop.at.path().join("tools.json"), json!([tool("browser_navigate")]).to_string()).unwrap();
+    h.w.ok(Act::Server(DoServer::Try { id: h.id })).await;
+    works(&mut h.w, h.id).await;
+    for (starts, engine) in [(2, "the first"), (4, "the next")] {
+        for who in 0..2 {
+            let turns = h.w.ends(h.all[who]).len() + 1;
+            h.w.say(h.all[who], &find("tea")).await;
+            h.w.ended(h.all[who], turns).await;
+            assert_eq!(h.w.words(h.all[who]).last(), Some(&"find: tea"), "{engine}");
+        }
+        assert_eq!((h.starts(), h.shop.running()), (starts, 2), "{engine}");
+        h.host.kill_and_start();
+        h.shop.none_runs(Duration::from_secs(5)).await;
+    }
+}
+
 /// Each needs its own, so nobody waits until that of another one has said so.
 #[tokio::test]
 async fn five_that_need_one_each_start_them_at_the_same_moment() {
