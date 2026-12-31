@@ -11,6 +11,9 @@ const PIECE: usize = 2 << 20;
 pub(super) const LARGE: usize = 40 << 20;
 /// So many files of one letter are named.
 const FILES: usize = 40;
+/// So many copies of one letter are looked at: one from a list, and one from its writer.
+const COPIES: usize = 4;
+const TWO: &str = "Another letter calls itself the same, so the files of this one are only in your mailbox.";
 /// Parts lie in parts, but nobody writes so deep.
 const DEEP: usize = 20;
 
@@ -87,13 +90,15 @@ struct File {
     alone: bool,
 }
 
-/// The files among the parts. `part`: the number of this one, as its server counts.
-fn files(it: &Word, part: &str, found: &mut Vec<File>) {
+/// The files among the parts. `part`: the number of this one, as its server counts. `text`: it lies in what belongs to the
+/// text.
+fn files(it: &Word, part: &str, text: bool, found: &mut Vec<File>) {
     let all = it.all();
     let under = |n: usize| if part.is_empty() { (n + 1).to_string() } else { format!("{part}.{}", n + 1) };
     if matches!(all.first(), Some(Word::All(_))) {
         let parts = all.iter().take_while(|it| matches!(it, Word::All(_)));
-        return parts.enumerate().for_each(|(n, it)| files(it, &under(n), found));
+        let text = text || all.get(parts.clone().count()).is_some_and(|it| it.is("related"));
+        return parts.enumerate().for_each(|(n, it)| files(it, &under(n), text, found));
     }
     let [kind, sub, params, id, _, how, size, ..] = all else { return };
     let named = |all: &Word| {
@@ -110,8 +115,9 @@ fn files(it: &Word, part: &str, found: &mut Vec<File>) {
     let (away, name) =
         place.map_or((false, false), |it| (it.all()[0].is("attachment"), it.all().get(1).is_some_and(&named)));
     let letter = kind.is("message") && sub.is("rfc822");
-    // A picture that stands in the text has a name, too, and one by which the text calls it.
-    let shown = matches!(id, Word::Text(_)) && !away;
+    // A picture that stands in the text has a name, too, and one by which the text calls it. A phone gives such a one also
+    // to a photo that lies beside the words.
+    let shown = text && matches!(id, Word::Text(_)) && !away;
     if away || letter || (name || named(params)) && !shown {
         let size: u64 = size.text().parse().unwrap_or(0);
         let bytes = if how.is("base64") { size / 78 * 57 + size % 78 * 3 / 4 } else { size };
@@ -125,7 +131,7 @@ fn files_of(said: Vec<Said>) -> Vec<File> {
     for it in said {
         let Some((_, rest)) = it.words.split_once("BODYSTRUCTURE ") else { continue };
         if let Some((all, _)) = word(rest, &mut it.pieces.into_iter(), DEEP) {
-            files(&all, "", &mut found);
+            files(&all, "", false, &mut found);
         }
     }
     found.truncate(FILES);
@@ -133,8 +139,9 @@ fn files_of(said: Vec<Said>) -> Vec<File> {
 }
 
 impl Imap {
-    /// The first of these letters that is there, wherever it lies. Its folder is open then.
-    fn found(&mut self, ids: &[String]) -> Came<u32> {
+    /// The first of these letters that is there, in every folder where it lies, by that and its number. Whoever got a letter
+    /// can send another one that calls itself the same, so there can be more than one.
+    fn found(&mut self, ids: &[String]) -> Came<Vec<(String, u32)>> {
         let all = self.called("\\all")?;
         let sent = self.sent()?;
         for id in ids.iter().take(super::BY) {
@@ -145,7 +152,7 @@ impl Imap {
                 if let Ok(n) = n.parse()
                     && era(&self.ask(&format!("EXAMINE \"{folder}\""))?) == then
                 {
-                    return Ok(n);
+                    return Ok(vec![(folder.into(), n)]);
                 }
                 continue;
             }
@@ -153,14 +160,32 @@ impl Imap {
                 Some(all) => vec![Some(all.clone())],
                 None => vec![Some("INBOX".into()), self.called("\\archive")?, sent.clone()],
             };
+            let mut found = vec![];
             for folder in places.into_iter().flatten() {
                 self.ask(&format!("EXAMINE \"{folder}\""))?;
-                if let Some(n) = self.search_for(&[("HEADER Message-ID", format!("<{id}>"))])?.pop() {
-                    return Ok(n);
-                }
+                let here = self.search_for(&[("HEADER Message-ID", format!("<{id}>"))])?;
+                found.extend(here.into_iter().map(|n| (folder.clone(), n)));
+            }
+            if !found.is_empty() {
+                return Ok(found);
             }
         }
         no("This letter is not in the mailbox any more.")
+    }
+
+    /// The same of each copy of the letter. When they differ nobody knows which one the person reads, and it is nothing.
+    fn of_each<T: PartialEq>(&mut self, ids: &[String], of: impl Fn(&mut Self, u32) -> Came<T>) -> Came<T> {
+        let found = self.found(ids)?;
+        let mut first = None;
+        for (folder, n) in found.iter().take(COPIES) {
+            self.ask(&format!("EXAMINE \"{folder}\""))?;
+            let it = of(self, *n)?;
+            if first.as_ref().is_some_and(|first| *first != it) {
+                return no(TWO);
+            }
+            first = Some(it);
+        }
+        first.filter(|_| found.len() <= COPIES).ok_or_else(|| Fault::No(TWO.into()))
     }
 
     /// All of one part of a letter, piece after piece, or all of the letter when `part` is empty.
@@ -195,7 +220,7 @@ impl Imap {
         for it in all {
             let mut head = self.head_of(letter, &it)?;
             head.extend(b"\r\n\r\n");
-            let name = read(&head).and_then(|it| it.attachment_name().map(super::flat)).map(seen);
+            let name = read(&head).and_then(|it| it.attachment_name().map(super::flat)).map(|it| seen(&it));
             let name = name.filter(|it| !it.is_empty());
             let name = name.unwrap_or_else(|| if it.letter { "Letter.eml".into() } else { "File".into() });
             told.push(json!({"name": name, "bytes": it.bytes, "part": it.part}));
@@ -223,28 +248,36 @@ impl Imap {
     }
 }
 
-/// Without what turns a name around or hides a part of it: "cod.exe" is not to look like something else.
-fn seen(name: String) -> String {
-    let hides =
-        |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-    name.replace(hides, "")
+/// So many letters of a name stand under a letter, the first and the last of them.
+const LONG: usize = 160;
+const ENDS: usize = 50;
+
+/// Without what turns a name around, hides a part of it or moves it out of sight: "cod.exe" is not to look like something
+/// else.
+fn seen(name: &str) -> String {
+    let hides = |c: char| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{2800}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    let name = name.replace(hides, "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let all: Vec<char> = name.chars().collect();
+    if all.len() <= LONG {
+        return name;
+    }
+    all[..LONG - ENDS - 1].iter().chain(&['…']).chain(&all[all.len() - ENDS..]).collect()
 }
 
 impl Mailbox {
     /// What is attached to the first of these letters that is there.
     pub(super) fn names_files(&mut self, ids: &[String]) -> Came<Value> {
-        self.with(|imap| {
-            let letter = imap.found(ids)?;
-            imap.attached(letter).map(Value::Array)
-        })
+        self.with(|imap| imap.of_each(ids, Imap::attached).map(Value::Array))
     }
 
     /// Puts a file of it where Nova says, and over nothing that lies there.
     pub(super) fn takes_file(&mut self, ids: &[String], part: &str, to: &str) -> Came<Value> {
-        let data = self.with(|imap| {
-            let letter = imap.found(ids)?;
-            imap.file(letter, part)
-        })?;
+        let data = self.with(|imap| imap.of_each(ids, |imap, letter| imap.file(letter, part)))?;
         let written = fs::File::create_new(to).and_then(|mut it| it.write_all(&data));
         written.map_err(|why| Fault::No(format!("The file could not be written: {why}")))?;
         Ok(json!(data.len()))

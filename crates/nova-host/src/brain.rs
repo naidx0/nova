@@ -1106,6 +1106,15 @@ impl Host {
                 });
             }
         }
+        // With a mailbox go the files of its letters.
+        let (all, ids) = (self.folder.join(LETTERS_AT), there.iter().map(|it| it.id.0.simple().to_string()));
+        let ids: HashSet<_> = ids.collect();
+        _ = spawn_blocking(move || {
+            let all = fs::read_dir(all).into_iter().flatten().flatten();
+            all.filter(|it| !ids.contains(&*it.file_name().to_string_lossy()))
+                .for_each(|it| _ = fs::remove_dir_all(it.path()));
+        })
+        .await;
         self.mailboxes();
         let reads: Vec<_> = boxes.iter().filter(|it| it.works == Works::Yes).collect();
         // One that is only cut off for now keeps its place and its letters. Why it is, is said to whoever looks, and never
@@ -1116,9 +1125,12 @@ impl Host {
         self.marks_mail().await;
         for it in reads {
             let looks = async {
-                // First, so that nothing comes between the look and this.
-                self.hears_mail(it).await?;
-                self.letters(it).await
+                // First, so that nothing comes between the look and this. The letters come whatever becomes of it, but a
+                // password that was refused is not said once more.
+                match self.hears_mail(it).await {
+                    Err(why) if why.is_empty() || nova_mcp::mailbox::is_not_taken(&why) => Err(why),
+                    _ => self.letters(it).await,
+                }
             };
             let wrong = looks.await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
@@ -1397,9 +1409,13 @@ impl Host {
 
     /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
     async fn takes_file(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
-        let all = self.folder.join(LETTERS_AT);
+        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
+        let mailbox = feed.strip_prefix(MAILS).and_then(|it| Uuid::parse_str(it).ok()).ok_or_else(gone)?;
+        // The number of a letter is given again when it went, so its file lies under its mailbox and what it is called there.
+        let all = self.folder.join(LETTERS_AT).join(mailbox.simple().to_string());
         let part: String = file.part.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
-        let place = all.join(format!("{letter}-{part}"));
+        let place = all.join(format!("{}-{part}", Uuid::new_v5(&mailbox, ext.as_bytes()).simple()));
         let to = place.join(crate::given::plain(&file.name));
         if !to.is_file() {
             let failed = |e: std::io::Error| no(NoCode::Failed, format!("The file could not be kept: {e}"));
