@@ -21,7 +21,8 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 90
     steps:
-      - run: git config --global core.autocrlf false; git config --global core.longpaths true
+      # The first line of the log, until what is built and tested writes over it: tells.py knows by it that the tests never began.
+      - run: git config --global core.autocrlf false; git config --global core.longpaths true; echo "the machine broke off before the tests began" > "$RUNNER_TEMP/log.txt"
       - uses: actions/checkout@v5
       # The crates of others, as warm.yml built them last. Where some differ, or where there are none, cargo builds them.
       - id: kept
@@ -91,8 +92,15 @@ jobs:
           icacls "$env:LOCALAPPDATA\ms-playwright" /grant "*S-1-15-2-1:(OI)(CI)(RX)" "*S-1-15-2-2:(OI)(CI)(RX)" /T /Q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # What draws the window without a graphics card, and letters of the system for what Nova's own have not.
-      - if: matrix.at == 'window' && runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-color-emoji
+      # It takes a quarter of a minute. Once its list of packages stood still for an hour, so each try has an end of its own,
+      # a hard one: at a mild one the shell goes and what it began stays, with the lock that the next try needs.
+      - name: packages
+        if: matrix.at == 'window' && runner.os == 'Linux'
+        run: |
+          for n in 1 2 3; do
+            sudo timeout -s KILL 300 sh -c 'dpkg --configure -a && apt-get update && apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-color-emoji' && exit
+            echo "try $n of the packages broke off"; sleep $((n * 10))
+          done; exit 1
       - if: matrix.what != 'start'
         name: build and test
         working-directory: ${{ matrix.at }}

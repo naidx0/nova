@@ -7,14 +7,12 @@ import asks
 
 WHOLE = ["linux:engine", "linux:window", "windows:engine", "windows:window"]
 CLOUD = (HERE.parents[1] / ".github/workflows/cloud.yml").read_text()
-# A Mac has no `timeout`: this does as it does there, a stop to the whole group and then the hard one.
+# A Mac has no `timeout`: this does as `timeout -s KILL <seconds>` does, to the whole group.
 TIMEOUT = f"""#!{sys.executable}
 import os, signal, subprocess, sys
 it = subprocess.Popen(sys.argv[4:], start_new_session=True)
-for wait, how in ((int(sys.argv[3]), signal.SIGTERM), (int(sys.argv[2]), signal.SIGKILL)):
-    try: sys.exit(it.wait(wait))
-    except subprocess.TimeoutExpired: os.killpg(it.pid, how)
-it.wait(); sys.exit(124)
+try: sys.exit(it.wait(int(sys.argv[3])))
+except subprocess.TimeoutExpired: os.killpg(it.pid, signal.SIGKILL); it.wait(); sys.exit(137)
 """
 
 
@@ -103,7 +101,7 @@ class Packages(unittest.TestCase):
     def installs(self, *tries):
         """How it ends when apt-get does this at its first, second and third try, and how often it was asked."""
         step = re.search(r"- name: packages\n.*?run: \|\n(.*?)\n      - ", CLOUD, re.S)[1]
-        self.assertRegex(step, r"timeout -k 10 300 "); step = step.replace("-k 10 300", "-k 1 1").replace("sleep $((n * 10))", "sleep 0")
+        self.assertRegex(step, r"timeout -s KILL 300 "); step = step.replace("KILL 300", "KILL 1").replace("sleep $((n * 10))", "sleep 0")
         with tempfile.TemporaryDirectory() as at:
             at = pathlib.Path(at); count = at / "count"; count.write_text("")
             does = "\n".join(f"  {n}) {it} ;;" for n, it in enumerate(tries, 1))
@@ -295,7 +293,7 @@ class Land(unittest.TestCase):
         for broke in (0, 2):
             now = dict(whole)
             for n in range(3): now |= self.ran(f"naid/land-1-{n}", *(("failure", None, {"linux engine 1": self.BROKE}) if n == broke else ()))
-            self.pretend(now); said = self.land("look", "1")[1]; self.assertNotIn("red alone", said); self.assertIn(f"naid/land-1-{broke} broke off", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+            self.pretend(now); said = self.land("look", "1")[1]; self.assertNotIn("red alone", said); self.assertIn(f"naid/land-1-{broke}: linux engine 1 broke off", said); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
 
     def test_a_prefix_of_the_word_is_not_the_word(self):
         self.up(("a", {"a.txt": "x\n"})); before = self.far_head(self.BASE); self.pretend(self.ran("naid/land-1"))
@@ -334,7 +332,7 @@ class Land(unittest.TestCase):
 
     def test_a_job_without_a_log_hides_no_other(self):
         self.up(("a", {"a.txt": "x\n"})); it = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "windows engine 5": "cancelled"}, {"linux engine 1": self.RED}); jobs = next(k for k in it if k.endswith("/jobs"))
-        n = next(j["id"] for j in it[jobs]["jobs"] if j["name"] == "windows engine 5"); del it[f"jobs/{n}/logs"]; self.pretend(it); said = self.land("look", "1")[1]; self.assertIn("talk::real_red", said); self.assertIn("windows:engine broke off", said)
+        n = next(j["id"] for j in it[jobs]["jobs"] if j["name"] == "windows engine 5"); del it[f"jobs/{n}/logs"]; self.pretend(it); said = self.land("look", "1")[1]; self.assertIn("talk::real_red", said); self.assertIn("windows engine 5 broke off", said)
 
 
 class Ready(unittest.TestCase):

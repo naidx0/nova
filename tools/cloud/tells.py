@@ -2,6 +2,7 @@
 import collections, json, os, pathlib, re
 
 ENDS = r"(?:FAIL|TIMEOUT|TMT|SIG\w+|ABORT)(?: \+ LEAK)?"
+MACHINE = "the machine broke off before the tests began"
 NAME = r" \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(.*?)\r?$"
 
 
@@ -27,12 +28,19 @@ def went(text):
 def tell():
     run = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     print(f"TESTS: `{os.environ['GITHUB_SHA'][:9]}` on `{os.environ['GITHUB_REF_NAME']}`: **{os.environ['RESULT']}**. [Run]({run})\n")
-    for n, job in enumerate(json.loads(os.environ["JOBS"])):
+    jobs = json.loads(os.environ["JOBS"])
+    for n, job in enumerate(jobs):
         log = pathlib.Path(f"logs/log-{n}/log.txt")
-        if not log.exists():
-            # With one artifact alone the folder is not named after it.
+        if not log.exists() and len(jobs) == 1:
+            # With one artifact alone the folder is not named after it. Of several jobs nobody knows whose it is.
             log = pathlib.Path("logs/log.txt")
         text = ours(log.read_text(errors="replace")) if log.exists() else ""
+        if not log.exists():
+            print(f"- {job['name']} `{job['only'][:200]}`: its log did not come, see the run")
+            continue
+        if text.strip() == MACHINE:
+            print(f"- {job['name']} `{job['only'][:200]}`: **the machine**, not the piece: it broke off before the tests began. `gh run rerun {os.environ['GITHUB_RUN_ID']} -R {os.environ['GITHUB_REPOSITORY']} --failed` asks again")
+            continue
         if job["what"] == "start":
             said = re.search(r"^(?:middle, ms from|One hour in which) .*?(?=^marks in the profile|\Z)", text, re.M | re.S)
             print(f"- {job['name']} `{job['only']}`\n\n```\n{(said[0] if said else text[-1500:]).strip()[:6000]}\n```")

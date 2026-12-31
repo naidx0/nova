@@ -191,15 +191,23 @@ def state(branch, head):
 
 
 BUILD = "does not build"
-def reds(bad):
+def reds(bad, alone=False):
     """(part, test) of each red, or (part, BUILD), and the names of the jobs that broke off before they said anything of the code."""
     got = set(); broke = []
     for name, job in bad.items():
         part = ":".join(name.split()[:2]); log = log_of(job); names = tells.reds(log) if "Summary [" in log else ()
         if names: got |= {(part, it.split()[-1]) for it in names}
         elif re.search(r"^error: could not compile", log, re.M): got.add((part, BUILD))
+        # A test that a piece brought is not there without it, and nextest ends red where there is none.
+        elif alone and re.search(r"^error: no tests to run", log, re.M): continue
         else: broke.append(name)
     return got, broke
+
+
+def off(name, jobs):
+    """Whether it came to its tests stands in its steps."""
+    began = any(s["name"] == "build and test" and s["conclusion"] not in (None, "skipped") for s in (jobs[name] or {}).get("steps", ()))
+    return f"{name} broke off" + (" while it built or tested, and names no test" if began else ": the machine, not the piece")
 
 
 def went(jobs):
@@ -215,7 +223,7 @@ def look(a):
     if now.how != "red": return next_is(f"{ME} look {a.n}, a little later")
     went(now.jobs); (red, broke) = reds(now.bad); parts = collections.defaultdict(list)
     for part, test in sorted(red): print(f"  {part} {test}"); parts[part] += [test] if test != BUILD else []
-    for job in broke: print(f"  {':'.join(job.split()[:2])} broke off, and says nothing of the code")
+    for job in broke: print(f"  {off(job, now.jobs)}")
     if broke: return next_is(rerun(now.run) if now.tries < 2 else f"read the log of {broke[0]}, it broke off twice: {now.more}")
     ask = [f"{part}:" + (" + ".join(f"test(={t})" for t in tests) or "none()") for part, tests in parts.items()]
     if f"{name}-0" not in there:
@@ -234,8 +242,8 @@ def look(a):
         if one not in there: continue
         then = state(one, there[one])
         if then.how not in ("green", "red"): print(f"{one} is {then.how}. {then.more}"); return next_is(f"{ME} look {a.n}, a little later")
-        alone[k], broke = reds(then.bad)
-        if broke: print(f"{one} broke off, and says nothing of the code: {', '.join(broke)}"); return next_is(rerun(then.run) if then.tries < 2 else f"read its log, it broke off twice: {then.more}")
+        alone[k], broke = reds(then.bad, alone=True)
+        if broke: print(f"{one}: {', '.join(off(job, then.jobs) for job in broke)}"); return next_is(rerun(then.run) if then.tries < 2 else f"read its log, it broke off twice: {then.more}")
     old = alone[0]; guilty = [p for k, p in enumerate(it.pieces, 1) if alone.get(k, set()) - old]; unasked = [p for k, p in enumerate(it.pieces, 1) if k not in alone]
     for part, test in sorted(old): print(f"  red on the base as well: {part} {test}")
     for p in guilty: print(f"{p.branch} is red alone: {', '.join(f'{part} {test}' for part, test in sorted(alone[it.pieces.index(p) + 1] - old))}")
