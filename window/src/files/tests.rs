@@ -35,7 +35,7 @@ fn talk_in(mut s: Screen, says: &str, files: &[(&str, &[u8])]) -> (Screen, PathB
         let mut file = std::fs::File::create(work.join(name)).unwrap();
         std::io::Write::write_all(&mut file, bytes).unwrap();
         // The turn made them, however late it begins on a computer that is busy.
-        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60 * 60)).unwrap();
     }
     let folder = work.to_string_lossy().into_owned();
     let thing = s.window.nova.here().unwrap();

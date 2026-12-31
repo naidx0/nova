@@ -18,6 +18,8 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// For whoever comes to a room with a key that opens nothing any more, or never did.
+pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
 /// So many of what was made a window gets at once. It asks for the next ones as soon as they are here:
 /// the menus say how much there is of each.

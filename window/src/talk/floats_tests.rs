@@ -297,13 +297,35 @@ fn a_line_that_stands_alone_over_the_box_is_on_the_page_too() {
     let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".answer")), s.rect(s.one(".talk-settled")));
     let one = downwards(&s.image(), x + w / 2.0, y - 26.0, 33);
     assert!(one[0] == 255 && is_soft(&one), "{one:?}");
-    // With nothing there the talk goes on up to the box.
+    // With nothing there the talk goes on up to the box, and goes out softly over the last 20.
     s.window.nova.act(|d| d.settle(thing, false));
     s.until("nothing", |s| s.all(".talk-settled").is_empty());
     s.run(400.0);
     let [_, paper, ..] = s.rect(s.one(".box"));
     let one = downwards(&s.image(), x + w / 2.0, paper - 30.0, 29);
-    assert!(one.iter().all(|it| *it == 255), "{one:?}");
+    assert!(one[..20].iter().all(|it| *it == 255) && is_soft(&one), "{one:?}");
+}
+
+/// "It should just be a fluid transition": also with nothing said over the box, and over a question, no line of the talk is cut in
+/// half. It goes out over 20 before that, and the last words of the talk stand 24 above it.
+#[test]
+fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
+    for (then, on) in [("", ".box"), ("\nchoose Refund both, Only tell me", ".question")] {
+        let mut s = middle(then);
+        s.until("what stands there", |s| !s.all(on).is_empty());
+        s.window.ui.set_viewport(900.0, 700.0, 2.0);
+        white(&mut s);
+        s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
+        s.run(400.0);
+        let ([x, _, w, _], [_, y, ..], image) = (s.rect(s.one(".answer")), s.rect(s.one(on)), s.image());
+        let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 24.0, 23));
+        for one in &all {
+            assert!(one.iter().zip(&all[0]).all(|(a, b)| a.abs_diff(*b) <= 2), "{on}, at each place the same: {all:?}");
+        }
+        let one = &all[0];
+        assert!(one[..6].iter().all(|it| *it == 255) && is_soft(one), "{on}: {one:?}");
+        assert!(*one.last().unwrap() < 120, "{on}: what goes on there is cut in half, {one:?}");
+    }
 }
 
 /// "Just clean fading around that whole top part": in the pane and in Nova's glass, and at the very begin of a talk nothing is
@@ -367,6 +389,62 @@ fn the_head_of_a_long_table_stands_below_where_the_talk_goes_out() {
     s.stands();
     let whole = bright(&mut s);
     assert!(whole.abs_diff(seen) * 100 < whole, "it is as bright as without a fade: {seen} of {whole}");
+}
+
+/// What leads to a table, words or a heading, stands whole over its head. What covers the rows that go under the head cut the
+/// feet of the line before it.
+#[test]
+fn the_line_before_a_table_is_whole() {
+    for before in ["Every jug, query by query:", "### Every jug, query by query"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(900.0, 700.0, 2.0);
+        send(&mut s, format!("say {before}\\n\\n| Day | Orders |\\n|---|---|\\n| Monday | 214 |"));
+        s.until("all of it", |s| s.all(".answer td").len() == 2 && s.window.nova.desk.running().is_empty());
+        s.over_nothing();
+        s.run(600.0);
+        let line = s.one(".answer :is(p, h3)");
+        assert!(s.rect(line)[1] < s.rect(s.one(".answer thead"))[1]);
+        let place = s.rect(line);
+        let seen = crate::tests::dots(&s.image(), place);
+        let head = ".reads:not(.messenger) .talk-scroll .md .even:not(.broad) thead";
+        s.window.ui.add_sheet("bare", &format!("{head} {{ box-shadow: none; }}"));
+        s.stands();
+        let whole = crate::tests::dots(&s.image(), place);
+        let cut = seen.iter().zip(&whole).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 2).count();
+        assert!(cut == 0, "{before}: {cut} dots of it are cut off");
+    }
+}
+
+/// The arrow behind the word of the last column stands beside the table, and the ring of a head cell that has the keyboard goes
+/// around it. What ends the cover of the rows cut both.
+#[test]
+fn the_arrow_and_the_ring_at_the_head_of_a_table_are_whole() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 2.0);
+    let rows = [("Monday", 214), ("Tuesday", 187), ("Friday", 342)].map(|it| format!("\\n| {} | {} |", it.0, it.1));
+    send(&mut s, format!("say Every day:\\n\\n| Day | Orders |\\n|---|---|{}", rows.concat()));
+    s.until("all of it", |s| s.all(".answer th.sorts").len() == 2 && s.window.nova.desk.running().is_empty());
+    s.over_nothing();
+    s.run(600.0);
+    let last = s.all(".answer th.sorts")[1];
+    let [x, y, w, h] = s.rect(last);
+    let place = [x - 6.0, y - 5.0, w + 20.0, h + 10.0];
+    let looks = |s: &mut Screen| {
+        s.stands();
+        crate::tests::dots(&s.image(), place)
+    };
+    let bare = looks(&mut s);
+    s.window.ui.focus(last);
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    let seen = looks(&mut s);
+    let table = ".reads:not(.messenger) .talk-scroll .md .even:not(.broad)";
+    s.window.ui.add_sheet("bare", &format!("{table} {{ clip-path: none; }} {table} thead {{ box-shadow: none; }}"));
+    let whole = looks(&mut s);
+    let other = |a: &[Rgba8], b: &[Rgba8]| a.iter().zip(b).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 2).count();
+    assert!(other(&bare, &whole) > 100, "there is a ring, and an arrow");
+    let cut = other(&seen, &whole);
+    assert!(cut == 0, "{cut} dots of them are cut off");
 }
 
 /// In a narrow pane the groups stand close to each other, and no scrap of a word is left between or beside them.
@@ -611,7 +689,7 @@ fn novas_talk_goes_on_behind_its_box_too() {
         s.window.ui.set_style(row, "background: white");
         let paper = s.window.ui.query_all_in(s.one(".messenger"), ".box").unwrap()[0];
         let [x, y, _, h] = s.rect(paper);
-        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 2.0), (x - 3.0, y + 12.0)]);
+        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 22.0), (x - 3.0, y + 12.0)]);
         assert!(at.iter().all(|it| it.0[0] > 110), "beside {beside}: {at:?}");
         assert!(is_over(&mut s, x + 60.0, y + h / 2.0, ".box"));
         assert!(read(&mut s, ".messenger .model") >= 4.5, "beside {beside}");
@@ -760,6 +838,8 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     let is_foot = |it: &&NodeId| s.window.ui.node(**it).pseudo == Some(stencil_ui::css::PseudoElement::Before);
     let foot = *s.window.ui.children(dock).iter().find(is_foot).unwrap();
     let (picture, footer) = side.split_at((s.rect(foot)[1] - y) as usize);
+    // The first 3 are the end of what goes out before the box.
+    let picture = &picture[3..];
     assert!((20..60).contains(&picture.len()), "{}", picture.len());
     // Two steps are the grain of what is drawn here without a graphics card.
     assert!(picture.iter().all(|it| *it == 204) && footer.is_sorted_by(|a, b| a + 2 >= *b), "{side:?}");

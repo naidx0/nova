@@ -262,6 +262,7 @@ impl Nova {
         let blocks = crate::talk::chosen_blocks(&kept);
         let mut desk = Desk::open(kept, now(), uuid::Uuid::new_v4().into_bytes());
         desk.knows_blocks(blocks);
+        desk.draws_cards();
         // Before anything is opened that asks for it: a limit says its hour in the first talk.
         desk.wall(crate::control::wall());
         if desk.tabs().is_empty() {
@@ -388,6 +389,11 @@ impl Nova {
             n.desk.time(now());
             n.desk.end_going_on(&it);
         });
+    }
+
+    /// What came by itself is in front now. It gets the keyboard with a press there and not before, for Enter is a yes in there.
+    pub fn no_keys(&mut self) {
+        self.later(|doc, _| doc.blur());
     }
 
     /// The same, and what is typed next goes into the box in front.

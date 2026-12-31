@@ -86,12 +86,30 @@ pub(crate) struct Slip {
     pub rights: Option<Rights>,
     pub known: Known,
     pub acts: Vec<Sending>,
+    /// What is filled into the cards of its answers and not sent: in which answer, which card of that, and what the window
+    /// wrote down of it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<(ItemId, usize, String)>,
     /// Only on the disk: what is typed in a message that waits while its computer does not hear of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit: Option<crate::waits::Edit>,
     /// Which computer it is for. Written down as its id, or as its road when it was never there yet.
     #[serde(skip)]
     pub h: usize,
+}
+
+/// What was given to a card and came back, as it was sent. The window reads it among what is filled into that card, and puts
+/// it into the fields as soon as it draws them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameBack {
+    pub words: String,
+    pub files: Vec<String>,
+}
+
+impl CameBack {
+    fn in_card(&self) -> String {
+        serde_json::json!({ "came": self }).to_string()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -403,6 +421,28 @@ impl Desk {
         self.typed_at(thing, text, None);
     }
 
+    /// The window of this desk shows what an agent asks in a card, so what was given to one comes back into it. On a phone it
+    /// comes into the box, as all words do.
+    pub fn draws_cards(&mut self) {
+        self.draws_cards = true;
+    }
+
+    /// What is filled into the cards of this answer and not sent: which card, and what the window wrote down of it.
+    pub fn in_cards(&self, thing: ThingId, item: ItemId) -> impl Iterator<Item = (usize, &str)> {
+        let all = self.slips.get(&thing.0).into_iter().flat_map(|it| &it.cards);
+        all.filter(move |it| it.0 == item).map(|it| (it.1, it.2.as_str()))
+    }
+
+    /// It is kept as the words in the box are, and is none of them. None: it went out.
+    pub fn fills_card(&mut self, thing: ThingId, item: ItemId, nth: usize, is: Option<String>) {
+        if self.in_cards(thing, item).find(|it| it.0 == nth).map(|it| it.1) == is.as_deref() {
+            return;
+        }
+        let cards = &mut self.slip(thing).cards;
+        cards.retain(|it| (it.0, it.1) != (item, nth));
+        cards.extend(is.map(|is| (item, nth, is)));
+    }
+
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
@@ -556,6 +596,7 @@ impl Desk {
         if self.is_nova(thing) {
             self.back_read();
         }
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let named = self.slips.get(&thing.0).map(|slip| self.named(thing, &slip.text)).unwrap_or_default();
         self.draft_sent(thing);
@@ -623,6 +664,7 @@ impl Desk {
     /// `waits`: also while a turn runs that would take it.
     fn generated(&mut self, thing: ThingId, words: &str, files: Vec<String>, waits: bool) {
         let Some((h, busy)) = self.thing_or_made(thing) else { return };
+        self.reads_no_more(thing);
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
@@ -951,11 +993,18 @@ impl Desk {
         self.named_in(text, files.iter()).into_iter().map(|it| it.1).collect()
     }
 
-    /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
-    /// where one tells several.
+    /// Words that were taken back go where they were written: the card of an answer, the box of the session, that of the
+    /// helper they are for, or where one tells several.
     fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
-        // What was given to a card is there, and no words that anybody typed.
-        if Back::read(said).is_some_and(|it| self.form_of(thing, item, &it).is_some()) {
+        if self.draws_cards
+            && let Some(back) = Back::read(said)
+            && let Some((row, nth, _)) = self.form_of(thing, item, &back)
+        {
+            // It is written down here, because the card can stand where nobody drew it. "Not now" gave nothing to it.
+            if !back.not_now {
+                let came = CameBack { words: said.into(), files: files.to_vec() };
+                self.fills_card(thing, row.item, nth, Some(came.in_card()));
+            }
             return;
         }
         let Some((names, _)) = nova_model::to_helpers(said) else {
@@ -1891,7 +1940,7 @@ impl Desk {
         }
         if for_host(&slip.acts[at].act) {
             let act = slip.acts.remove(at).act;
-            let empty = slip.acts.is_empty() && slip.is_empty();
+            let empty = slip.acts.is_empty() && slip.is_empty() && slip.cards.is_empty();
             self.acts.remove(&id);
             if empty {
                 self.slips.remove(&about);

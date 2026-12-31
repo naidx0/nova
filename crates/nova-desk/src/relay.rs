@@ -118,7 +118,7 @@ impl Desk {
     /// Whether a session in sight says over its box that the computer at the end of this road is away. A question that is open
     /// has the place of that line.
     pub fn says_away(&self, road: &str) -> bool {
-        self.places.in_front().into_iter().any(|it| {
+        self.in_sight().into_iter().any(|it| {
             let View::Thing(id) = it else { return false };
             let there = self.lies_on(id).is_some_and(|h| self.hosts[h].road.as_deref() == Some(road));
             let says = |gone: crate::Absent| self.stands_at(id).is_some_and(|it| it.head == gone.says());

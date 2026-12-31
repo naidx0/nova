@@ -7188,6 +7188,14 @@ fn the_button_is_a_ring_from_send_until_the_agent_gives_a_sign() {
     w.all[0].change(thing, |t| t.mark = Mark::Working { work: Work::Think });
     w.rest();
     assert_eq!(w.app.desk.button(thing), Round::Waits, "it works and has said nothing");
+    // At the limit of its plan nobody looks at it, and that can be so for days.
+    let limit = nova_model::AtLimit { until: Some(w.app.now + 3_600_000) };
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (true, Some(limit)));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Stop, "it takes the message back, and nothing turns");
+    w.all[0].change(thing, |t| (t.waits, t.limit) = (false, None));
+    w.rest();
+    assert_eq!(w.app.desk.button(thing), Round::Waits);
     w.app.desk.typed(thing, "and this");
     assert_eq!(w.app.desk.button(thing), Round::Send, "more can be said all the time");
     w.app.desk.typed(thing, "");
@@ -9634,6 +9642,35 @@ fn a_helper_stands_in_settled_by_itself_only_once_its_session_is_gone() {
     assert_eq!((all, many), (vec![helper, own], 2), "nobody could bring it back from anywhere else");
 }
 
+/// A room of somebody else has no session of this person's helpers, and one that lets nobody in never says what it has. Nobody
+/// waits for either: a settled helper whose session was deleted stood nowhere until then.
+#[test]
+fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
+    let closed = "This room is not open to you. Ask its owner for a new invitation.";
+    for (room, bye) in [(true, None), (true, Some(closed)), (false, Some(nova_model::NO_ENTRY))] {
+        let (mut w, _) = two(room);
+        let helper = w.thread(0, "helper");
+        w.all[0].change(helper, |it| (it.from, it.settled) = (Some(ThingId::new()), true));
+        close_all(&mut w);
+        assert_eq!(w.app.desk.put_by(), [helper]);
+        begins_without_lists(&mut w);
+        hears_only(&mut w, 0);
+        assert_eq!(w.app.desk.put_by(), [], "nothing is known of the other one");
+        match bye {
+            Some(words) => w.app.desk.hear(&road(1), Down::Bye { words: words.into() }),
+            // It said who it is, and its list is still on the way.
+            None => {
+                while !w.app.desk.computers()[1].room {
+                    assert!(w.app.step(&mut w.all, 1, &mut w.rng));
+                    w.act();
+                }
+            }
+        }
+        w.act();
+        assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![helper], 1), "{room} {bye:?}");
+    }
+}
+
 /// As large as the list of somebody who has many at work: helpers of helpers, at both computers, half of them settled.
 #[test]
 fn of_hundreds_of_helpers_none_stands_in_settled_by_itself() {
@@ -10738,6 +10775,32 @@ fn a_plan_at_its_limit_is_no_error_and_is_on_top_only_with_a_way_out() {
     w.app.desk.look_again();
     w.rest();
     assert!(place(&w, "Far") < place(&w, "Works"), "{:?}", left(&w));
+}
+
+/// Its message waits for the plan and goes by itself, so there is nothing to do about it. While another one that stopped there had
+/// its card open, it jumped over the results and all that work, and fell down again when that card was answered.
+#[test]
+fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped_there() {
+    let mut w = World::new(1);
+    // Another one is signed in.
+    w.all[0].agents = agents();
+    w.app.die();
+    let (shop, now) = (w.all[0].spaces()[0], w.all[0].now);
+    let [stopped, waits, works] = ["Stopped", "Goes", "Works"].map(|name| w.all[0].thread(shop, name));
+    let limit = Some(AtLimit { until: Some(now + 2 * 3_600_000) });
+    w.all[0].change(works, |t| t.mark = WORKS);
+    w.all[0].change(waits, |t| (t.mark, t.waits, t.limit) = (WORKS, true, limit));
+    w.all[0].change(stopped, |t| (t.mark, t.limit) = (Mark::Stopped, limit));
+    w.rest();
+    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
+    assert!(place(&w, "Works") < place(&w, "Goes"), "{:?}", left(&w));
+    let id = DecisionId(w.all[0].id());
+    let mut it = Decision::new(id, "trouble", "The plan's limit is reached", "", now);
+    (it.about, it.holds) = (Some((stopped, None)), true);
+    w.all[0].write(vec![Fact::Decision(it)], vec![]);
+    w.rest();
+    assert!(place(&w, "Stopped") < place(&w, "Works"), "a second agent is a way out for it: {:?}", left(&w));
+    assert!(place(&w, "Works") < place(&w, "Goes"), "nothing can be done there: {:?}", left(&w));
 }
 
 /// Nothing else has to happen in the list for that.
@@ -13756,6 +13819,11 @@ fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
         all.iter().map(|it| it.says(w.app.desk.now() - it.time.unwrap_or(0))).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(goes(&w), "1 agent goes on without you.");
+    // The list says so too, and nothing turns there for days. Its talk has a line for it all the same.
+    let row = w.app.desk.entry(waits).unwrap();
+    assert_eq!((row.sign, row.limit.as_deref(), row.until.is_some()), (Sign::Limit, Some("Limit"), true));
+    assert_eq!(w.app.desk.running(), [works]);
+    assert!(w.app.desk.around(waits).now.is_some());
     w.app.now += 3 * HOUR;
     w.act();
     assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);

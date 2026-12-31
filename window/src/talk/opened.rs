@@ -29,13 +29,17 @@ pub const PLACE: f64 = 250.0;
 const SIX: f32 = 6.0 * 22.0;
 const CUT: f32 = 4.0;
 
+/// Lines, their colours, and how many more there are.
+type Says = (Vec<String>, Vec<String>, usize);
+type Next = (f64, Says);
+
 /// A step as it stands there: whose it is, and from when on what it says is under it, and until when.
 struct Step {
     of: At,
     it: Now,
     under: [f64; 2],
     /// What is new under a line whose place was open, and from when on: of quick steps only the last one is read there.
-    next: Option<(f64, Vec<String>, usize)>,
+    next: Option<Next>,
 }
 
 /// The open place goes on from one step to the next, or closes: since when.
@@ -112,13 +116,13 @@ pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now) {
     if let Some(was) = was.as_ref().filter(|_| open) {
         let at = if more && !gone { Some(opens(&it, now, wall)) } else { was.next.as_ref().map(|it| it.0) };
         if let Some(at) = at.filter(|at| *at > now) {
-            next = Some((at, std::mem::replace(&mut it.last, was.it.last.clone()), it.more));
-            it.more = was.it.more;
+            let old = (was.it.last.clone(), was.it.inked.clone(), was.it.more);
+            next = Some((at, puts(&mut it, old)));
             doc.after_for(node, at - now, move |doc| {
                 let now = doc.now + 1.0;
                 let Some(had) = doc.state_mut::<Step>(node) else { return };
-                if let Some((_, last, more)) = had.next.take_if(|it| it.0 <= now) {
-                    (had.it.last, had.it.more) = (last, more);
+                if let Some((_, new)) = had.next.take_if(|it| it.0 <= now) {
+                    puts(&mut had.it, new);
                     draws(doc, node);
                 }
             });
@@ -137,6 +141,13 @@ pub fn live(doc: &mut Document, node: NodeId, of: At, it: &Now) {
     }
     let came = was.is_none() && crate::nova::now() - since < LATELY as nova_model::Ms;
     comes(doc, node, came);
+}
+
+/// This stands under it now, all of it together. What stood there until now comes back.
+fn puts(it: &mut Now, says: Says) -> Says {
+    let was = (std::mem::take(&mut it.last), std::mem::take(&mut it.inked), it.more);
+    (it.last, it.inked, it.more) = says;
+    was
 }
 
 /// Whether what a step says is under it now. A timer comes a little early at times.
@@ -555,7 +566,7 @@ pub fn step(
                 <pre class:fades={!it.open} class:told-plain={!runs}>{&says}</pre><span class="told-figure told-result digits">if it.times > 1 { <span class="times">{format!("{} times", it.times)}</span> } {result}</span>
             </button>
             if !it.last.is_empty() {
-                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
+                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="told-came" class:thought={it.thought}>

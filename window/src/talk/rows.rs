@@ -48,6 +48,8 @@ impl Around {
 /// What a drawn row shows, so that one that looks the same is not drawn again.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
+    /// The runs of a helper that began here.
+    runs: u64,
     /// Which tools that a message names lead somewhere.
     leads: u64,
     id: RowId,
@@ -697,7 +699,15 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
+    let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
+        runs: if runs.is_empty() {
+            0
+        } else {
+            let mut hash = DefaultHasher::new();
+            runs.iter().for_each(|it| (&it.brief, &it.says, &it.folder).hash(&mut hash));
+            hash.finish() | 1
+        },
         id: row.id,
         heard: cards.as_ref().map(|cards| {
             let mut hash = DefaultHasher::new();
@@ -792,6 +802,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-whole", whole);
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
+    swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
@@ -839,7 +850,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             if it.open && !it.out.is_empty() {
                 format!("{line}\n{}", it.out.trim_end())
             } else {
-                [&[&*line], &*it.last].concat().join("\n")
+                std::iter::once(&line).chain(&it.last).map(|it| &**it).collect::<Vec<_>>().join("\n")
             }
         }
         Is::Passed { all, open } => {
@@ -1840,7 +1851,7 @@ fn work(
                     }
                 </div>
             } else if !it.last.is_empty() {
-                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{*line}</pre> }</div>
+                <div class="gave-last">for (i, line) in it.last.iter().enumerate(), key = i { <pre class:fades={i > 0}>{line}</pre> }</div>
             }
             if !bare && !is_shot { {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="gave" class:thought={it.thought} class:to-agent={told}>
