@@ -1808,6 +1808,18 @@ mod tests {
         assert_eq!(&*given.saw, "iVBORw0KGgo=", "a tool of a server gave it");
     }
 
+    /// Which skill it took only its own tool says. The words of its row stay as they are.
+    #[test]
+    fn a_skill_that_it_calls_comes_with_the_call() {
+        let desk = Desk::new(words::Folder::new(Path::new("/work")));
+        let input = json!({"skill": "nova:notes", "args": "of today"});
+        let block = json!({"type": "tool_result", "tool_use_id": "c1", "content": "Launching skill: nova:notes"});
+        let call = came("Skill", &input, &block, &Value::Null, &desk);
+        assert_eq!((&call.tool, &*call.target), (&Tool::Other("Skill".into()), ""));
+        assert_eq!(call.skill, "nova:notes");
+        assert_eq!(call_of("mcp__cupshop__pour", &input, &desk).skill, "", "a server can take a word of that name");
+    }
+
     /// A file is written for a minute; its name is there after a second.
     #[test]
     fn a_call_says_what_it_is_about_before_all_of_it_is_written() {

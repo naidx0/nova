@@ -610,7 +610,7 @@ impl Host {
         };
         let mut gone: Vec<_> = kept.into_iter().filter_map(mine).collect();
         gone.sort_by_key(|it| std::cmp::Reverse((it.0, it.1.id)));
-        Ok(SkillWays { goes, gone: gone.into_iter().map(|it| it.1).collect() })
+        Ok(SkillWays { goes, gone: gone.into_iter().map(|it| it.1).collect(), ..SkillWays::default() })
     }
 }
 

@@ -707,6 +707,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let ask = AskServer::Install { folder: String::new(), id: Uuid::now_v7(), selected: vec![] };
             return send(get(Get::Server(ask)), Some(NoCode::Forbidden));
         }
+        // It says which and how often, and nothing of the services themselves.
+        AskServerUses => return send(get(Get::Server(AskServer::Uses)), None),
         AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), Some(NoCode::Forbidden)),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));

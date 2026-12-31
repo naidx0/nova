@@ -1,0 +1,166 @@
+//! What an engine knows of each skill: since when it is here, what is in it, and when which agent used it last.
+#![allow(clippy::unwrap_used)]
+use crate::desk;
+
+use desk::{Engine, Window};
+use nova_model::*;
+use std::{fs, path::Path, path::PathBuf};
+
+const WORDS: &str = "---\nname: notes\ndescription: Take short notes.\n---\nWrite them down.\n";
+
+fn skill(base: &Path, key: &str, words: &str) -> PathBuf {
+    let folder = base.join(".agents/skills").join(key);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("SKILL.md"), words).unwrap();
+    folder.join("SKILL.md")
+}
+
+async fn ways(w: &mut Window, project: WorkspaceId) -> SkillWays {
+    let (before, errors) = (w.got.len(), w.no.len());
+    w.send(Up::Get { id: 44, get: Get::SkillWays(project) });
+    w.until("what is known of the skills", |w| w.got.len() > before || w.no.len() > errors).await;
+    assert_eq!(w.no.len(), errors, "{:?}", w.no);
+    let Got::SkillWays(ways) = w.got.pop().unwrap() else { panic!("not the ways of the skills") };
+    ways
+}
+
+async fn facts(w: &mut Window, project: WorkspaceId, id: SkillId) -> SkillFacts {
+    let facts = ways(w, project).await.facts;
+    facts.into_iter().find(|it| it.0 == id).unwrap_or_else(|| panic!("nothing of {id:?}")).1
+}
+
+fn home(key: &str) -> SkillId {
+    SkillId::Home(key.into())
+}
+
+async fn says(w: &mut Window, thread: ThingId, n: usize, words: &str) {
+    w.say(thread, words).await;
+    w.ended(thread, n).await;
+}
+
+#[tokio::test]
+async fn what_is_in_a_skill_and_since_when_it_is_here() {
+    let data = tempfile::tempdir().unwrap();
+    let before = nova_store::now();
+    let file = skill(data.path(), "notes", WORDS);
+    let folder = file.parent().unwrap();
+    fs::create_dir_all(folder.join("scripts/deep")).unwrap();
+    fs::write(folder.join("scripts/deep/count.py"), "print(1)").unwrap();
+    fs::write(folder.join("form.txt"), "A form").unwrap();
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let is = facts(&mut w, project, home("notes")).await;
+    // Not every disk says when something was made.
+    if folder.metadata().unwrap().created().is_ok() {
+        let here = is.here.expect("since when");
+        assert!((before - 2000..=nova_store::now() + 2000).contains(&here), "{here} and not {before}");
+    }
+    assert_eq!((is.files, is.more), (3, false));
+    assert_eq!(is.has, ["form.txt", "scripts/"]);
+    assert_eq!((is.adds, is.reads), (4, 3), "its name and what it is for, and what is under that");
+    assert_eq!(is.uses, None);
+    let counts = ways(&mut w, project).await.counts.expect("since when it is counted");
+    assert!((before..=nova_store::now()).contains(&counts));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_a_link_in_a_skill_leads_to_is_not_looked_through() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS);
+    std::os::unix::fs::symlink("/", file.with_file_name("all")).unwrap();
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let is = facts(&mut w, project, home("notes")).await;
+    assert_eq!((is.files, is.more, &is.has[..]), (2, false, &["all".to_owned()][..]));
+}
+
+/// However an agent takes a skill, it counts once for each turn, and says who did it.
+#[tokio::test]
+async fn a_skill_counts_once_for_a_turn_however_its_agent_took_it() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS).display().to_string();
+    skill(data.path(), "other", &WORDS.replace("notes", "other"));
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let begins = nova_store::now();
+    let takes = [
+        format!("read {file}"),
+        format!("read {file}\nread {file}\nskill notes"),
+        "skill notes".into(),
+        "skill nova:notes".into(),
+        "read skill://notes".into(),
+        "read skill://notes/SKILL.md:1-40".into(),
+        format!("ran cat {file}"),
+        format!("ran cd /tmp && sed -n '1,200p' \"{file}\""),
+        "/notes of today".into(),
+        format!("/notes\nread {file}"),
+    ];
+    for (n, words) in takes.iter().enumerate() {
+        says(&mut w, thread, n + 1, words).await;
+        let uses = facts(&mut w, project, home("notes")).await.uses.unwrap_or_default();
+        assert_eq!((uses.times, &*uses.agent), (n as u32 + 1, "fine"), "{words}");
+        assert!(uses.last >= begins);
+    }
+    assert_eq!(facts(&mut w, project, home("other")).await.uses, None);
+}
+
+/// Who works on a skill, looks for something or takes it into git did not use it.
+#[tokio::test]
+async fn what_only_touches_the_folder_of_a_skill_is_no_use() {
+    let data = tempfile::tempdir().unwrap();
+    let file = skill(data.path(), "notes", WORDS).display().to_string();
+    let _engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    let thread = w.thread().await;
+    let project = w.thing(thread).workspace;
+    let not = [
+        format!("ran git add {file}"),
+        format!("ran rm {file}.old"),
+        format!("ran cat {file}.old"),
+        format!("ran echo cat; cp {file} /tmp/x"),
+        format!("search {file}"),
+        "read skill://note".into(),
+        "read SKILL.md".into(),
+        "skill nova:skill-0".into(),
+        "skill notes2".into(),
+        "say cat notes and /note".into(),
+    ];
+    for (n, words) in not.iter().enumerate() {
+        says(&mut w, thread, n + 1, words).await;
+        assert_eq!(facts(&mut w, project, home("notes")).await.uses, None, "{words}");
+    }
+}
+
+/// One of a project is told apart from one of the same name in another, and a path below the folder is enough.
+#[tokio::test]
+async fn a_skill_of_a_project_counts_there_and_all_of_it_is_there_after_a_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let (till, shop) = (data.path().join("till"), data.path().join("shop"));
+    let mut spaces = vec![];
+    let mut engine = Engine::start(data.path());
+    let mut w = Window::open(data.path());
+    for at in [&till, &shop] {
+        skill(at, "notes", WORDS);
+        let id = WorkspaceId::new();
+        w.ok(Act::MakeWorkspace { id, name: "One".into(), folder: Some(at.display().to_string()) }).await;
+        spaces.push(id);
+    }
+    let (thread, kind) = (ThingId::new(), Kind::Thread { pick: Some(desk::pick("fine")) });
+    w.ok(Act::Make { id: thread, workspace: spaces[0], kind, name: None }).await;
+    w.look_at(thread).await;
+    says(&mut w, thread, 1, "read .agents/skills/notes/SKILL.md").await;
+    let (id, counts) = (SkillId::Project("notes".into()), ways(&mut w, spaces[0]).await.counts);
+    drop(w);
+    engine.kill_and_start();
+    let mut w = Window::open(data.path());
+    assert_eq!(facts(&mut w, spaces[0], id.clone()).await.uses.expect("the use").times, 1);
+    assert_eq!(facts(&mut w, spaces[1], id).await.uses, None);
+    assert_eq!(ways(&mut w, spaces[0]).await.counts, counts, "it does not begin anew");
+}

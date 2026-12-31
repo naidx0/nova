@@ -79,6 +79,7 @@ mod tools;
 mod tools_storm;
 mod turns;
 mod updates;
+mod used_when;
 mod waiting;
 mod whereabouts;
 mod windows;

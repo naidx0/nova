@@ -344,7 +344,7 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
         (own.id.clone(), SkillGoes::Shared),
         (cup.id.clone(), SkillGoes::Stays("Comes with the plugin Figma".into())),
     ];
-    let mut ways = SkillWays { goes, gone: vec![] };
+    let mut ways = SkillWays { goes, ..SkillWays::default() };
     d.take();
     d.ask_skills(project);
     assert_eq!(d.skill_goes(project, &own.id), None, "nobody knows yet");
