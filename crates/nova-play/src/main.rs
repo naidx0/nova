@@ -7,7 +7,7 @@ mod cases;
 mod catalog {
     use nova_desk::Command;
     use nova_model::{
-        Act, DoAccount, DoControl, DoDoor, Get, Up, Want,
+        Act, DoAccount, DoBatch, DoControl, DoDoor, Get, Up, Want,
         brain::{AskBrain, DoFeed, DoTalk},
         changes::{AskChanges, DoChanges},
         plans::{DoPlan, Set},

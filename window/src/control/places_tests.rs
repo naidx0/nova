@@ -21,7 +21,7 @@ pub fn agents(data: &std::path::Path, all: &[(&str, &str, Option<bool>)]) {
     std::fs::write(data.join("agents.json"), json!(all).to_string()).unwrap();
 }
 
-fn connects(s: &mut Screen, link: &str) {
+pub fn connects(s: &mut Screen, link: &str) {
     connected(s);
     s.press("#connect");
     s.types(link);

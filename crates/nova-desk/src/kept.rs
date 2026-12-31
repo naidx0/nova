@@ -61,11 +61,7 @@ pub(crate) struct Known {
     pub figure: Option<String>,
 }
 
-/// "2 files": of a patch of several Codex says only how many they were.
-pub(crate) fn is_a_number_of_files(call: &Call) -> bool {
-    let many = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
-    matches!(call.tool, Tool::Write | Tool::Read) && call.target.strip_suffix(" files").is_some_and(many)
-}
+pub(crate) use nova_model::proof::is_several as is_a_number_of_files;
 
 fn hash(it: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
@@ -74,6 +70,11 @@ fn hash(it: impl Hash) -> u64 {
 }
 
 impl Known {
+    /// It says so itself, and nothing after it hides it.
+    pub(crate) fn went_well(&self) -> bool {
+        self.went == Went::Well
+    }
+
     pub(crate) fn of(item: &Item) -> Self {
         #[cfg(test)]
         tests::READ.set(tests::READ.get() + u64::from(matches!(item.body, Body::Call(_) | Body::Did(_))));
@@ -220,6 +221,24 @@ impl Kept {
             Went::Well => !wrong.iter().any(same),
             Went::Wrong => false,
         }
+    }
+
+    /// Whether both do the same thing with the same.
+    pub(crate) fn is_same(&self, a: &Item, b: &Item) -> bool {
+        let (a, b) = (self.get(a), self.get(b));
+        a.aim.is_some() && a.aim == b.aim && a.stands == b.stands
+    }
+
+    /// Whether the shell stood in the same place for `a` and for `b`. `between`: `a` and all steps after it until `b`.
+    pub(crate) fn is_same_place<'a>(&self, a: &Item, b: &Item, mut between: impl Iterator<Item = &'a Item>) -> bool {
+        let stands = self.get(a).stands;
+        stands == self.get(b).stands
+            && (stands == Stands::There
+                || between.all(|i| match self.get(i).goes {
+                    Goes::Nowhere => true,
+                    Goes::To(to) => stands == Stands::From(Some(to)),
+                    Goes::Anywhere => false,
+                }))
     }
 
     /// What failed and was not put right by anything after it.

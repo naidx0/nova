@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nova_model::files;
+use nova_model::{far_page, files};
 use serde_json::Value;
 
 #[cfg(target_os = "macos")]
@@ -22,8 +22,8 @@ use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
-    Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
-    Told, Turn, Uuid, Want, program,
+    Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
+    Stands, Start, Told, Turn, Uuid, Want, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -139,7 +139,7 @@ impl In {
 }
 
 /// All pages of all windows.
-fn all_pages() -> Vec<Rc<Page>> {
+pub(super) fn all_pages() -> Vec<Rc<Page>> {
     ALL.with_borrow_mut(|all| {
         all.retain(|page| page.strong_count() > 0);
         all.iter()
@@ -623,6 +623,11 @@ impl Pages {
         let pages = self.0.pages.borrow().clone();
         pages.iter().for_each(|page| page.closed.set(true));
         pages.iter().for_each(|page| self.close(page.id));
+    }
+
+    /// What a page that lies on another computer wanted: `News::Wants`. One that is not waiting for it any more says nothing.
+    pub fn brings(&self, id: PageId, no: u64, got: Result<Part, Lacks>) {
+        self.with(id, |page| page.far_gives(no, got));
     }
 
     /// None when there is no such page, or the engine would not.
@@ -1244,7 +1249,8 @@ impl Page {
 
     /// The window opens a web link of the person's. A page of an agent keeps its own profile and opener.
     pub fn link(&self, address: &str, front: bool) -> bool {
-        if self.profile != Profile::Mine || !(address.starts_with("http://") || address.starts_with("https://")) {
+        let web = ["http://", "https://"].iter().any(|it| address.starts_with(it)) || far_page::is(address);
+        if self.profile != Profile::Mine || !web {
             return false;
         }
         self.tell(News::Link { address: address.into(), front });

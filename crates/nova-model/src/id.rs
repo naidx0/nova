@@ -59,6 +59,8 @@ ids! {
     RuleId
     RoutineId
     ErrandId
+    /// The helpers that one session started for one message.
+    BatchId
     ServerId
     PlanId
     /// Made by the window for each skill that it takes away, and brought back by it.
