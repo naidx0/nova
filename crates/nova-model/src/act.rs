@@ -161,6 +161,15 @@ pub enum Act {
         /// The computer it goes on at. Nothing: the one that keeps its session.
         on: Option<crate::HostId>,
     },
+    /// A session goes on at another computer of the person, with its talk, its folder and what waits in it. One that is at work
+    /// goes when its turn is over, and what stops it makes it go at once.
+    GoElsewhere {
+        thing: ThingId,
+        /// What it is called there. The window makes the id, as for `Make`.
+        new: ThingId,
+        /// Nothing: it stays here after all, as long as it is not there yet.
+        on: Option<crate::HostId>,
+    },
     /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
     Batch {
         batch: crate::BatchId,

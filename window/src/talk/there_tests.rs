@@ -234,7 +234,7 @@ fn stopped(a: &mut There, id: ThingId, rev: u64, places: &[(HostId, &str, Option
         _ => None,
     });
     let n = asked.last().expect("Studio is asked where it can go on");
-    let place = |it: &(HostId, &str, Option<&str>)| Place { host: it.0, name: it.1.into(), why: it.2.map(Into::into) };
+    let place = |it: &(HostId, &str, Option<&str>)| Place::new(it.0, it.1, it.2.map(Into::into));
     a.hears(n, Ok(Got::Places(places.iter().map(place).collect())));
     a.s.run(400.0);
 }
@@ -326,7 +326,7 @@ fn wait(a: &mut There, who: &[ThingId], rev: u64, lacks: Lacks, places: &[(HostI
             })
             .collect();
     assert!(asked.len() <= 1, "one question for all of them");
-    let place = |it: &(HostId, &str, Option<&str>)| Place { host: it.0, name: it.1.into(), why: it.2.map(Into::into) };
+    let place = |it: &(HostId, &str, Option<&str>)| Place::new(it.0, it.1, it.2.map(Into::into));
     for id in asked {
         a.hears(id, Ok(Got::Places(places.iter().map(place).collect())));
     }

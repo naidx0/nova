@@ -29,6 +29,7 @@ use tokio::{
 
 /// What of these computers meets the other pieces of Nova.
 mod carries;
+mod elsewhere;
 mod folders;
 mod goes_on;
 mod line_ends;
@@ -250,7 +251,12 @@ impl nova_agents::Agent for Other {
         Box::pin(async {
             let model =
                 |id: &String| ModelInfo { id: id.clone(), label: id.clone(), efforts: vec![], usual: None, is: None };
-            AgentInfo { name: self.0.clone(), models: self.1.iter().map(model).collect(), ..self.2.look().await }
+            AgentInfo {
+                name: self.0.clone(),
+                models: self.1.iter().map(model).collect(),
+                signed_in: Some(!self.0.starts_with("Out")),
+                ..self.2.look().await
+            }
         })
     }
 

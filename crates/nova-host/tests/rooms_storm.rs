@@ -120,9 +120,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Board { .. } => 74,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
+        Act::GoElsewhere { .. } => 77,
     }
 }
-const ACTS: usize = 77;
+const ACTS: usize = 78;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -248,6 +249,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
+        77 => Act::GoElsewhere { thing, new: ThingId::new(), on: Some(HostId(id)) },
         75 => {
             let at = StartAt { new: ThingId::new(), on: HostId(id) };
             Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }
@@ -348,9 +350,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Held => 39,
         Get::Carry(_) => 40,
         Get::Holds => 41,
+        Get::Elsewhere(_) => 42,
     }
 }
-const GETS: usize = 42;
+const GETS: usize = 43;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -398,6 +401,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         33 => Get::Given,
         35 => Get::Running,
         36 => Get::Places(own),
+        42 => Get::Elsewhere(own),
         37 => Get::Show { thing: own, what: InFront::Page(own) },
         38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
         40 => Get::Carry(match luck.to(3) {

@@ -1,0 +1,468 @@
+//! A whole session goes on at another computer: its talk, its folder, what waits in it. One writes, never both.
+
+use super::*;
+
+/// The computers at which this one can go on, as the window hears it.
+async fn places(near: &mut Seat, of: ThingId) -> std::result::Result<Vec<Place>, No> {
+    let id = near.heard.len() as u64 + 1_000;
+    near.up(&Up::Get { id, get: Get::Elsewhere(of) });
+    loop {
+        match timeout(LONG_ENOUGH, near.hear()).await.unwrap().unwrap() {
+            Down::Got { id: is, got } if is == id => match got {
+                Ok(Got::Places(it)) => return Ok(it),
+                Err(no) => return Err(no),
+                other => panic!("{other:?}"),
+            },
+            _ => {}
+        }
+    }
+}
+
+async fn desk(near: &mut Seat, of: ThingId) -> Place {
+    let all = places(near, of).await.unwrap();
+    all.into_iter().find(|it| it.name == "Desk").expect("the other computer")
+}
+
+fn wrote(it: &Two, which: usize, name: &str, text: &str) {
+    std::fs::write(it.shop(which).join(name), text).unwrap();
+}
+
+fn way(it: &Thing) -> Option<Leaving> {
+    it.elsewhere.as_ref().map(|it| it.way)
+}
+
+/// It is there, and here it says so.
+async fn gone(near: &mut Seat, far: &mut Seat, (old, new): (ThingId, ThingId)) -> Thing {
+    until_row(near, old, "it went", |it| way(it) == Some(Leaving::Went)).await;
+    until_row(far, new, "it is there", |_| true).await
+}
+
+async fn notes(it: &Two, which: usize, of: ThingId) -> Vec<String> {
+    let mut look = it.seat(which).await;
+    look.open(of);
+    until(&mut look, "its talk", |s| s.items().iter().any(|it| it.thing == of)).await;
+    let note = |it: Item| if let Body::Note(text) = it.body { Some(text) } else { None };
+    look.items().into_iter().filter(|it| it.thing == of).filter_map(note).collect()
+}
+
+/// Nothing that came lies there and belongs to nobody.
+fn nothing_left(it: &Two, which: usize) {
+    for name in ["comes", "brought"] {
+        let all = std::fs::read_dir(it.folders[which].path().join(name)).into_iter().flatten().flatten();
+        let all: Vec<_> = all.map(|it| it.path()).collect();
+        assert!(all.is_empty(), "{all:?}");
+    }
+}
+
+fn all_said(items: &[Item], of: ThingId) -> Vec<(u64, String)> {
+    let one = |it: &Item| match &it.body {
+        Body::Said(said) => Some((it.n, said.text.clone())),
+        Body::Words { text, .. } => Some((it.n, text.clone())),
+        _ => None,
+    };
+    items.iter().filter(|it| it.thing == of).filter_map(one).collect()
+}
+
+#[tokio::test]
+async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, "say Honey is sold out").await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line.contains("Honey")).await;
+    near.does(Act::Rename { id: it.boss, name: "Prices of honey".into() }).await;
+    near.does(Act::Pin { id: it.boss, pinned: true }).await;
+    let draft = DoDraft {
+        thing: it.boss,
+        draft: DraftId::new(),
+        on: "Laptop".into(),
+        text: "half a word".into(),
+        again: false,
+        over: vec![],
+        last: None,
+    };
+    near.does(Act::Draft(draft)).await;
+    wrote(&it, 0, "till.txt", "two\n");
+    wrote(&it, 0, "new.txt", "new\n");
+    wrote(&it, 0, ".env", "KEY=1\n");
+    let place = desk(&mut near, it.boss).await;
+    assert_eq!((&place.why, &place.stays[..]), (&None, &[".env".to_owned()][..]));
+
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(place.host) }).await;
+    let there = gone(&mut near, &mut far, (it.boss, new)).await;
+    assert_eq!((&*there.name, there.pinned, there.busy()), ("Prices of honey", true, false));
+    let here = rows(&near)[&it.boss].elsewhere.clone().unwrap();
+    assert_eq!((&*here.host.name, here.thing), ("Desk", new));
+
+    // The project lay there just so, so it goes on in that one, and nothing is left beside it.
+    assert_eq!(till(&it.shop(1)), "two\n");
+    assert_eq!(std::fs::read_to_string(it.shop(1).join("new.txt")).unwrap(), "new\n");
+    assert!(!it.shop(1).join(".env").exists());
+    nothing_left(&it, 1);
+    assert_eq!(
+        notes(&it, 1, new).await,
+        ["This came from Laptop. It goes on in the project till here. Stayed there: .env."]
+    );
+    let drafts = far.heard.iter().any(|it| format!("{it:?}").contains("half a word"));
+    assert!(drafts, "what was typed in the box is there");
+
+    // The whole talk, each at its place. Its agent there knows what was said here.
+    far.open(new);
+    until(&mut far, "the talk", |s| !all_said(&s.items(), new).is_empty()).await;
+    assert_eq!(all_said(&far.items(), new), all_said(&near.items(), it.boss));
+    asks(&mut far, new, "say I know").await;
+    far.until_said("I know").await;
+    let told = it.told(1);
+    assert!(told.contains("Honey is sold out") && told.contains("Stayed there: .env."), "{told}");
+
+    // Here nobody writes any more, and one can put it away.
+    let Outcome::No(no) = near.says(it.boss, "say Too late").await else { panic!("it was taken") };
+    assert_eq!(no.words, "This went on at Desk.");
+    near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
+    assert_eq!(till(&it.shop(0)), "two\n", "here nothing is taken away");
+}
+
+/// Somebody works in the project there, so this one gets a folder of its own, with where one can fetch from.
+#[tokio::test]
+async fn a_project_in_which_somebody_works_there_is_not_touched() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, "say One").await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "One").await;
+    wrote(&it, 0, "till.txt", "two\n");
+    wrote(&it, 1, "till.txt", "somebody else's\n");
+    let (new, host) = (ThingId::new(), desk(&mut near, it.boss).await.host);
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    let there = gone(&mut near, &mut far, (it.boss, new)).await;
+    let space = spaces(&far).into_iter().find(|it| it.id == there.workspace).unwrap();
+    let folder = std::path::PathBuf::from(space.folder.unwrap());
+    assert!(folder.starts_with(it.folders[1].path().join("brought")) && space.name == "shop", "{folder:?}");
+    assert_eq!((till(&folder), till(&it.shop(1))), ("two\n".into(), "somebody else's\n".into()));
+    let from = Command::new("git").current_dir(&folder).args(["remote", "get-url", "origin"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&from.stdout).trim(), "https://example.com/acme/shop.git");
+    let notes = notes(&it, 1, new).await;
+    assert_eq!(notes, ["This came from Laptop. Its project has a folder of its own here."]);
+    asks(&mut far, new, "run cat till.txt").await;
+    until_row(&mut far, new, "it is done", |it| !it.busy()).await;
+}
+
+#[tokio::test]
+async fn what_stands_in_the_way_is_said_before_anybody_presses() {
+    let (it, mut near, _far) = Two::new().await;
+    let why = |it: Place| it.why.unwrap_or_default();
+    assert_eq!(why(desk(&mut near, it.boss).await), "");
+    git(&it.shop(0), &["checkout", "-q", "--detach"]);
+    assert_eq!(why(desk(&mut near, it.boss).await), "its project is on no branch");
+    git(&it.shop(0), &["checkout", "-q", "main"]);
+    it.wire.old.store(true, SeqCst);
+    assert_eq!(why(desk(&mut near, it.boss).await), "needs a newer Nova");
+    it.wire.old.store(false, SeqCst);
+    it.wire.cut();
+    assert_eq!(why(desk(&mut near, it.boss).await), "away");
+}
+
+#[tokio::test]
+async fn an_agent_that_is_not_there_or_not_signed_in_is_said_and_refused() {
+    let all = json!({"Outside": ["o1"], "Gone": ["g1"]});
+    let (it, mut near, _far) = with_agents(all, json!({"Outside": ["o1"]})).await;
+    for (agent, says) in [("Outside", "Outside is not signed in there"), ("Gone", "Gone is not there")] {
+        let pick = Pick { agent: agent.into(), model: None, effort: None };
+        near.does(Act::Pick { id: it.boss, pick }).await;
+        // Its agent has to have been looked at there.
+        let place = async {
+            loop {
+                let it = desk(&mut near, it.boss).await;
+                if it.why.is_some() {
+                    return it;
+                }
+            }
+        };
+        let place = timeout(LONG_ENOUGH, place).await.unwrap();
+        assert_eq!(place.why.as_deref(), Some(says));
+        near.does(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: Some(place.host) }).await;
+        let row = until_row(&mut near, it.boss, "it stayed", |it| it.elsewhere.is_none()).await;
+        assert!(!row.busy());
+        let last = notes(&it, 0, it.boss).await.pop().unwrap();
+        assert_eq!(last, format!("It stayed here. {says}."));
+    }
+}
+
+/// It works to the end of its turn. What waits behind that goes along, and is done there, once.
+#[tokio::test]
+async fn one_at_work_goes_when_its_turn_is_over_and_what_waits_goes_along() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    near.open(it.boss);
+    asks(&mut near, it.boss, "hold\nsay The first is done").await;
+    until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    until_row(&mut near, it.boss, "it goes later", |it| way(it) == Some(Leaving::Waits) && it.busy()).await;
+    asks(&mut near, it.boss, "say The second is done").await;
+    quiet(&mut near).await;
+    assert!(!rows(&far).contains_key(&new));
+    std::fs::write(it.folders[0].path().join("go"), "").unwrap();
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    far.open(new);
+    far.until_said("The second is done").await;
+    assert!(far.talk().iter().any(|it| it.1 == "The first is done"));
+    assert!(!it.told(0).contains("The second is done"));
+    assert!(!near.talk().iter().any(|it| it.0.is_none() && it.1 == "The second is done"));
+}
+
+async fn quiet(seat: &mut Seat) {
+    let more = async { while seat.hear().await.is_ok() {} };
+    let _ = timeout(Duration::from_millis(700), more).await;
+}
+
+#[tokio::test]
+async fn it_can_stay_here_after_all_and_stop_makes_it_go_now() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    near.open(it.boss);
+    asks(&mut near, it.boss, "hold\nsay The first is done").await;
+    until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    asks(&mut near, it.boss, "say The second is done").await;
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: None }).await;
+    until_row(&mut near, it.boss, "it stays", |it| it.elsewhere.is_none()).await;
+    let go = it.folders[0].path().join("go");
+    std::fs::write(&go, "").unwrap();
+    near.until_said("The second is done").await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy()).await;
+    assert!(!rows(&far).contains_key(&new));
+
+    std::fs::remove_file(go).unwrap();
+    asks(&mut near, it.boss, "hold\nsay Never").await;
+    until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    near.does(Act::Stop { thing: it.boss }).await;
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    let no = near.act(Act::GoElsewhere { thing: it.boss, new, on: None }).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == "It is there already."), "{no:?}");
+}
+
+/// The line breaks while all of it goes over. Here it is as it was, and there is nothing of it.
+#[tokio::test]
+async fn what_breaks_on_its_way_stays_here_as_it_was() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    near.open(it.boss);
+    asks(&mut near, it.boss, "say One").await;
+    near.until_said("One").await;
+    let mut seed = 7_u32;
+    let large = (0..30_000_000).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+    });
+    std::fs::write(it.shop(0).join("large.bin"), large.collect::<Vec<_>>()).unwrap();
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    until_row(&mut near, it.boss, "it goes", |it| way(it) == Some(Leaving::Goes)).await;
+    let comes = it.folders[1].path().join("comes");
+    let begun = async {
+        while std::fs::read_dir(&comes).map_or(0, Iterator::count) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(LONG_ENOUGH, begun).await.unwrap();
+    it.wire.cut();
+    until_row(&mut near, it.boss, "it stays", |it| it.elsewhere.is_none()).await;
+    assert_eq!(notes(&it, 0, it.boss).await.pop().unwrap(), "It stayed here. Desk went away while it was sent.");
+    asks(&mut near, it.boss, "say Two").await;
+    near.until_said("Two").await;
+    // The next time nothing of the first one is in the way, and then nothing of it is left.
+    it.wire.mend();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    nothing_left(&it, 1);
+}
+
+/// Ended and cut at any step, as often as chance wants it: the message that waits is done once, at one of the two, and the
+/// other one is closed or knows nothing of it.
+#[tokio::test]
+async fn whatever_breaks_one_of_them_goes_on_and_never_both() {
+    let mut luck = 11_u64;
+    let mut next = |most: u64| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) % most
+    };
+    let (mut went, mut stayed) = (0, 0);
+    for round in 0..16 {
+        let (mut it, mut near, far) = Two::new().await;
+        let host = desk(&mut near, it.boss).await.host;
+        wrote(&it, 0, "till.txt", "two\n");
+        asks(&mut near, it.boss, "hold\nsay The first").await;
+        until_row(&mut near, it.boss, "it works", Thing::busy).await;
+        let new = ThingId::new();
+        near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+        asks(&mut near, it.boss, "say The second").await;
+        std::fs::write(it.folders[0].path().join("go"), "").unwrap();
+        drop((near, far));
+        // Each second time from where it is on its way already, so that all steps have their turn.
+        let comes = it.folders[1].path().join("comes");
+        let begun = async {
+            while round % 2 == 1 && std::fs::read_dir(&comes).map_or(0, Iterator::count) == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        timeout(LONG_ENOUGH, begun).await.unwrap();
+        for _ in 0..round % 4 {
+            tokio::time::sleep(Duration::from_millis(next(80))).await;
+            match next(4) {
+                0 => {
+                    it.ends(0);
+                    it.starts(0);
+                }
+                1 => {
+                    it.ends(1);
+                    it.starts(1);
+                }
+                2 => {
+                    it.wire.cut();
+                    tokio::time::sleep(Duration::from_millis(next(200))).await;
+                    it.wire.mend();
+                }
+                _ => it.wire.hiccup(),
+            }
+        }
+        let (mut near, mut far) = (it.seat(0).await, it.seat(1).await);
+        let settled = |it: &Thing| !it.busy() && it.elsewhere.as_ref().is_none_or(|it| it.way == Leaving::Went);
+        let here = until_row(&mut near, it.boss, "it is settled which one goes on", settled).await;
+        let id = if here.elsewhere.is_some() {
+            went += 1;
+            until_row(&mut far, new, "it rests there", |it| !it.busy()).await;
+            far.open(new);
+            until(&mut far, "it was done there", |s| s.talk().iter().any(|it| it.1 == "say The second")).await;
+            1
+        } else {
+            stayed += 1;
+            0
+        };
+        quiet(&mut near).await;
+        quiet(&mut far).await;
+        assert_eq!(rows(&far).contains_key(&new), id == 1, "round {round}");
+        // What a turn was in when its engine ended is not done again by itself, so none is fine and two never are.
+        let [a, b] = [0, 1].map(|which| it.told(which).lines().filter(|it| it.contains("say The second")).count());
+        assert!(a + b <= 1 && [b, a][id] == 0, "round {round}: {a} here and {b} there, and {id} goes on");
+    }
+    assert!(went > 3, "{went} went and {stayed} stayed");
+}
+
+#[tokio::test]
+async fn a_folder_without_git_and_a_session_without_a_project_go_too() {
+    let (it, mut near, mut far) = Two::new().await;
+    let folder = it.work.path().join("letters");
+    std::fs::create_dir_all(folder.join("drafts")).unwrap();
+    std::fs::write(folder.join("a.txt"), "a letter\n").unwrap();
+    std::fs::write(folder.join("id_rsa"), "a key\n").unwrap();
+    let space = WorkspaceId::new();
+    let at = Some(folder.display().to_string());
+    near.does(Act::MakeWorkspace { id: space, name: "Letters".into(), folder: at }).await;
+    let bare = WorkspaceId::new();
+    near.does(Act::MakeWorkspace { id: bare, name: "Loose".into(), folder: None }).await;
+    let pick = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    let mut ids = vec![];
+    for workspace in [space, bare] {
+        let id = ThingId::new();
+        near.does(Act::Make { id, workspace, kind: Kind::Thread { pick: pick.clone() }, name: None }).await;
+        asks(&mut near, id, "say Hello").await;
+        until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "Hello").await;
+        let place = desk(&mut near, id).await;
+        assert_eq!(place.why, None);
+        let new = ThingId::new();
+        near.does(Act::GoElsewhere { thing: id, new, on: Some(place.host) }).await;
+        ids.push((gone(&mut near, &mut far, (id, new)).await, place.stays));
+    }
+    let of = |it: &Thing| spaces(&far).into_iter().find(|space| space.id == it.workspace).unwrap();
+    let (letters, stays) = &ids[0];
+    let at = std::path::PathBuf::from(of(letters).folder.unwrap());
+    assert_eq!((&*of(letters).name, &stays[..]), ("Letters", &["id_rsa".to_owned()][..]));
+    assert_eq!(std::fs::read_to_string(at.join("a.txt")).unwrap(), "a letter\n");
+    assert!(at.join("drafts").is_dir() && !at.join("id_rsa").exists() && !at.join(".git").exists());
+    assert!(of(&ids[1].0).folder.is_none());
+}
+
+#[tokio::test]
+async fn helpers_have_their_own_way_and_nothing_gets_more_rights_there() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("start", json!({"name": "Count", "words": "say One"}))).await;
+    let one = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, one, "it is done", |it| !it.busy()).await;
+    assert!(places(&mut near, one).await.is_err());
+    let no = near.act(Act::GoElsewhere { thing: one, new: ThingId::new(), on: Some(host) }).await;
+    assert!(matches!(no, Outcome::No(_)));
+
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy()).await;
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Reads) }).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    let there = gone(&mut near, &mut far, (it.boss, new)).await;
+    assert_eq!(there.rights.map(|it| it.rights), Some(Rights::Reads));
+}
+
+/// What the person gave it goes along, and its places are those of the other computer.
+#[tokio::test]
+async fn files_that_were_given_along_lie_there_too() {
+    let (it, mut near, mut far) = Two::new().await;
+    let pasted = it.folders[0].path().join("pasted").join(ThingId::new().0.simple().to_string()).join("list.txt");
+    std::fs::create_dir_all(pasted.parent().unwrap()).unwrap();
+    std::fs::write(&pasted, "a list\n").unwrap();
+    let elsewhere = it.work.path().join("private.txt");
+    std::fs::write(&elsewhere, "private\n").unwrap();
+    let files = [pasted, it.shop(0).join("till.txt"), elsewhere.clone()].map(|it| it.display().to_string());
+    let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
+    near.does(Act::Say { thing, item, text, files: files.to_vec(), pick, how, chosen }).await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
+    let (new, host) = (ThingId::new(), desk(&mut near, it.boss).await.host);
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    far.open(new);
+    let files = |s: &Seat| {
+        s.items().into_iter().find_map(|it| if let Body::Said(said) = it.body { Some(said.files) } else { None })
+    };
+    until(&mut far, "what was said", |s| files(s).is_some()).await;
+    let there = files(&far).unwrap();
+    assert_eq!(std::fs::read_to_string(&there[0]).unwrap(), "a list\n");
+    assert!(Path::new(&there[0]).starts_with(it.folders[1].path().join("pasted")), "{there:?}");
+    assert_eq!(Path::new(&there[1]), it.shop(1).join("till.txt"));
+    // A file that lies in neither is only named. Nothing of it went.
+    assert_eq!(there[2], elsewhere.display().to_string());
+}
+
+/// All of it lies there and it is closed here, and then the line breaks: nobody writes until they hear of each other again.
+#[tokio::test]
+async fn a_line_that_breaks_when_it_is_handed_over_leaves_nobody_or_one() {
+    let mut closed = 0;
+    for _ in 0..6 {
+        let (mut it, mut near, far) = Two::new().await;
+        drop(far);
+        let host = desk(&mut near, it.boss).await.host;
+        let new = ThingId::new();
+        near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+        let over = |it: &Thing| matches!(way(it), Some(Leaving::Closed | Leaving::Went));
+        until_row(&mut near, it.boss, "it is closed here", over).await;
+        it.wire.cut();
+        let Outcome::No(_) = near.says(it.boss, "say Mine").await else { panic!("both write") };
+        let row = rows(&near)[&it.boss].clone();
+        if way(&row) == Some(Leaving::Closed) {
+            closed += 1;
+            // Also after a new start of either of them it waits for that word.
+            it.ends(0);
+            it.ends(1);
+            it.starts(1);
+            it.starts(0);
+            near = it.seat(0).await;
+            quiet(&mut near).await;
+            assert_eq!(way(&rows(&near)[&it.boss]), Some(Leaving::Closed));
+        }
+        it.wire.mend();
+        let mut far = it.seat(1).await;
+        gone(&mut near, &mut far, (it.boss, new)).await;
+        asks(&mut far, new, "say Mine now").await;
+        until_row(&mut far, new, "it goes on there", |it| it.line == "Mine now").await;
+    }
+    println!("{closed} times it was closed here and not yet open there");
+}

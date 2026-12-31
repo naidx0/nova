@@ -268,7 +268,7 @@ impl Desk {
         let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
             let why = (it.reach != Reach::Here).then(|| "away".into());
-            Some(Place { host: self.host_on(it.road?)?, name: it.name.into(), why })
+            Some(Place::new(self.host_on(it.road?)?, it.name, why))
         };
         let mut all = if self.can_start_elsewhere(id) {
             // Whether there is room this window does not know by itself.

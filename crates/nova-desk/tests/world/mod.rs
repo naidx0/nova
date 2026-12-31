@@ -697,7 +697,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
-                    Get::Places(_) => Got::Places(self.places.clone()),
+                    Get::Places(_) | Get::Elsewhere(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })

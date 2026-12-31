@@ -1726,6 +1726,7 @@ impl Host {
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
+            | Get::Elsewhere(_)
             | Get::Show { .. }
             | Get::Bring { .. }
             | Get::Paces
@@ -1766,6 +1767,7 @@ impl Host {
                 | Get::Inbox(_)
                 | Get::Renew(_)
                 | Get::Places(_)
+                | Get::Elsewhere(_)
                 | Get::Show { .. }
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -1980,6 +1982,7 @@ impl Host {
             Get::Places(thing) => self.spawn(async move {
                 give(host.places_for(thing).await.map(Got::Places).map_err(failed));
             }),
+            Get::Elsewhere(_) => give(Ok(Got::Places(vec![]))),
             Get::Show { thing, what } => self.spawn(async move {
                 give(host.shows_there(thing, what).await.map(Got::Shown).map_err(|e| match e {
                     nova_store::Error::No(no) => no,

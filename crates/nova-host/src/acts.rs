@@ -735,6 +735,7 @@ pub fn perform(
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
         | Act::GoOn { .. }
+        | Act::GoElsewhere { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)

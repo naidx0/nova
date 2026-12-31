@@ -311,6 +311,8 @@ fn a_project_there_that_is_clean_and_at_the_same_commit_takes_it_and_no_other() 
     }
     anew();
     assert!(lays());
+    // Asked once more it lies there already.
+    assert!(lays());
     assert_eq!((lies(&theirs), status(&theirs)), (lies(&it.w.root), vec![" M a.txt".into(), "?? new.txt".into()]));
     assert_eq!(run(&theirs, &["diff", "--cached", "--name-only"]), "");
 }

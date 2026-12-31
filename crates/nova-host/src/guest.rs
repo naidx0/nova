@@ -495,6 +495,12 @@ mod tests {
             }],
             on: Some(Box::new(another())),
             cloud: true,
+            elsewhere: Some(Box::new(nova_model::Elsewhere {
+                host: another().host,
+                nick: None,
+                thing: ThingId::new(),
+                way: nova_model::Leaving::Went,
+            })),
             plan_off: Some(uuid::Uuid::new_v4()),
             follows: Some("The early secret".into()),
             batch: Some(nova_model::BatchId::new()),
@@ -517,6 +523,7 @@ mod tests {
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
             differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off,
+            elsewhere,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -528,7 +535,7 @@ mod tests {
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows, lacks), (false, None, None));
-        assert_eq!(on, None, "which computers the owner has is theirs");
+        assert_eq!((on, elsewhere), (None, None), "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());

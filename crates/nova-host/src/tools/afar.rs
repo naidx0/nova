@@ -1691,7 +1691,10 @@ impl Host {
         (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
-            Helps::Look { repo, stands, room_for } => {
+            Helps::Comes(_) | Helps::Yours(_) | Helps::Stays(_) => {
+                Looked::No(no(NoCode::Invalid, "This cannot come here yet."))
+            }
+            Helps::Look { repo, stands, room_for, takes: _ } => {
                 Looked::Is(Box::new(self.offers(Look { repo, stands, room_for }).await))
             }
             Helps::Bring { repo, size } => {
@@ -2289,7 +2292,7 @@ impl Host {
         let nick = self.write(Keep::Soon, |w| self.nick(w)).ok().flatten();
         let says = if stands { self.how_it_is().await } else { String::new() };
         let room = self.has_room_for(room_for.as_deref()).await;
-        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room }
+        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room, takes: None }
     }
 
     async fn has_room_for(self: &Arc<Self>, agent: Option<&str>) -> Option<HasRoom> {
@@ -2407,7 +2410,7 @@ struct Look {
 async fn looks(peer: &Computer, Look { repo, stands, room_for }: Look) -> std::result::Result<There, &'static str> {
     let stream = peer.road.dial().await.map_err(|_| AWAY)?;
     let (mut ear, line, send) = nova_link::open(stream);
-    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for })).map_err(|_| AWAY)?);
+    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for, takes: None })).map_err(|_| AWAY)?);
     let reply = async {
         match ear.next::<Looked>().await {
             Ok(Looked::Is(it)) => Ok(*it),
@@ -2690,7 +2693,7 @@ impl Host {
             match reply.map_err(|_| broke(()))? {
                 Looked::Brought(branch) => Ok(branch),
                 Looked::No(no) => Err(Error::No(no)),
-                Looked::Is(_) => Err(broke(())),
+                Looked::Is(_) | Looked::Came => Err(broke(())),
             }
         };
         let mut send = pin!(send);
@@ -3072,7 +3075,7 @@ impl Host {
         let (known, names) = self.write(Keep::Soon, |w| Ok((w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
         let called = |id: HostId, nick: &Option<String>| nick.clone().or(names.get(&id).cloned()).unwrap_or_default();
         let nick = self.write(Keep::Soon, |w| self.nick(w))?;
-        let mut all = vec![Place { host: self.me.id, name: called(self.me.id, &nick), why: full(here) }];
+        let mut all = vec![Place::new(self.me.id, called(self.me.id, &nick), full(here))];
         for it in asked.into_iter().filter(|it| !it.twin) {
             let old = known.iter().map(|it| &it.1).find(|old| !old.gone && old.route == it.route);
             let (id, nick) = match (&it.there, old) {
@@ -3095,7 +3098,7 @@ impl Host {
             };
             let room = it.there.as_ref().ok().and_then(|it| it.room);
             let why = why.or_else(|| full(room));
-            all.push(Place { host: id, name: called(id, &nick), why });
+            all.push(Place::new(id, called(id, &nick), why));
         }
         Ok(all)
     }

@@ -484,7 +484,7 @@ fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
         });
     }
     let (id, desk, studio) = (all[0], HostId::new(), HostId::new());
-    let place = |host, name: &str, why: Option<&str>| Place { host, name: name.into(), why: why.map(Into::into) };
+    let place = |host, name: &str, why: Option<&str>| Place::new(host, name, why.map(Into::into));
     let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
     app.settle(&mut hosts, &mut rng);
     app.desk.go(View::Thing(boss));

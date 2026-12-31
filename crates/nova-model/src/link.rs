@@ -600,6 +600,8 @@ pub enum Get {
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
+    /// The other computers at which this session could go on, and what would stay behind. It is answered with `Places`.
+    Elsewhere(ThingId),
     /// Brings in front, on the computer that has it, what a step of this session is about. Nobody works in it for that, and
     /// nothing of it comes over the line. The answer is `Got::Shown`. Only for the owner.
     Show {
@@ -622,7 +624,11 @@ pub enum InFront {
     Lent(crate::LentId),
 }
 
-/// A computer at which the work of a helper could go on.
+fn is_none(it: &u32) -> bool {
+    *it == 0
+}
+
+/// A computer at which the work of a helper could go on, or a whole session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub host: HostId,
@@ -631,6 +637,17 @@ pub struct Place {
     /// Why not there, in a few words that stand beside the name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Of a whole session that goes there: what of its folder stays here, and how much more there is of that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub more: u32,
+}
+
+impl Place {
+    pub fn new(host: HostId, name: impl Into<String>, why: Option<String>) -> Self {
+        Self { host, name: name.into(), why, stays: vec![], more: 0 }
+    }
 }
 
 /// One message from an agent to another.
