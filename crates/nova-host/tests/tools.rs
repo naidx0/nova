@@ -1199,6 +1199,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
             json!([["Orders", 14, 11, "9, 12, 11, 14"], ["Sent back", 1, null]]),
             "```numbers\ntitle Yesterday\nOrders | 14 | The day before: 11 | 9, 12, 11, 14\nSent back | 1\n```",
         ),
+        // What the person can change, what follows from it, and a sentence with both.
+        (
+            "numbers",
+            "Party",
+            &[],
+            json!([
+                ["Guests", "10 to 60 by 2, *24"],
+                ["*Together", "Guests * \u{20ac}45"],
+                ["With {Guests} it is {Together}."],
+                ["Or {a head | \u{20ac}30 to \u{20ac}60, *45}."]
+            ]),
+            "```numbers\ntitle Party\nGuests | 10 to 60 by 2, *24\n*Together | Guests * \u{20ac}45\nWith {Guests} it is {Together}.\nOr {a head | \u{20ac}30 to \u{20ac}60, *45}.\n```",
+        ),
         (
             "steps",
             "",
@@ -1229,6 +1242,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
         assert!(said.len() == 1 && said[0].starts_with("No: ") && said[0].contains(says), "{said:?}");
     }
     assert_eq!(p.w.words(one).len(), words + many, "none of them is shown");
+}
+
+/// What an agent reads about numbers that a person may change is something that Nova reads itself.
+#[tokio::test]
+async fn the_example_of_numbers_that_one_can_change_can_be_changed() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Party").await;
+    let said = p.does(one, &tool("show", json!({"as": "numbers"}))).await;
+    let sums = nova_model::sums::Sums::of(&said[0]);
+    assert_eq!(sums.free().count(), 1, "{said:?}");
+    let now = sums.reckon(|_| None);
+    assert!(now.iter().all(|it| it.is_finite()) && now.len() > 5, "{now:?}");
 }
 
 #[tokio::test]
