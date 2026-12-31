@@ -3580,6 +3580,25 @@ mod tests {
         assert_eq!(shows, [2, 1, 3].map(|n| (ItemId(id(n)), Part::Item)));
     }
 
+    /// The plan of its agent did not open, so the first was given up, and with it the one that waited behind it.
+    #[test]
+    fn messages_that_were_not_sent_stand_in_the_order_in_which_they_were_written() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let refused = |n, goes_on| {
+            let why = Why::Limit { until: Some(1) };
+            item(n, n, Some(n), Body::Ended(Ended { why, goes_on, ..Ended::default() }))
+        };
+        // Refused at the limit, once more when it was to be open, and then given up: only the last turn is still its own.
+        let one = Some(ItemId(id(1)));
+        chat.take(vec![item(1, 2, Some(2), said(Sent::Waiting)), refused(2, one)]);
+        chat.take(vec![item(3, 3, None, said(Sent::Waiting))]);
+        chat.take(vec![item(1, 4, Some(4), said(Sent::Waiting)), refused(4, one)]);
+        let gone = [(1, Some(5)), (3, None)].map(|(n, run)| item(n, 5, run, said(Sent::NotSent)));
+        chat.take(gone.into_iter().chain([refused(5, None)]).collect());
+        let shows: Vec<_> = chat.slots.iter().map(|s| s.id.item).collect();
+        assert_eq!(shows[..2], [1, 3].map(|n| ItemId(id(n))));
+    }
+
     #[test]
     fn a_message_at_the_box_leaves_the_work_before_an_open_question_as_it_is() {
         let mut chat = Chat::new(ThingId(id(0)), false);
