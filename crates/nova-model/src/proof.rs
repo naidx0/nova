@@ -93,11 +93,14 @@ pub fn each_file(call: &Call) -> Option<Vec<(&str, Vec<&str>)>> {
     (all.len() == many).then_some(all)
 }
 
-/// Whether this step changed a file of code.
-pub fn changes_code(item: &Item) -> bool {
+/// Whether this step changed a file that counts: one of code, or with `any` each one.
+pub fn changes(item: &Item, any: bool) -> bool {
     let Body::Call(call) = &item.body else { return false };
     if call.tool != Tool::Write || call.state != CallState::Done {
         return false;
+    }
+    if any {
+        return true;
     }
     match each_file(call) {
         Some(all) => all.iter().any(|it| is_code(it.0)),
@@ -106,7 +109,13 @@ pub fn changes_code(item: &Item) -> bool {
     }
 }
 
-/// Whether nothing of the code changed after this command began: no step after it, and no file since it ended, which is how
+/// Whether each file counts that this turn changed, because none of them is code: `Cargo.toml`, a page, a table. Tests see
+/// those too, and beside code they are only words about it.
+pub fn any_counts<'a>(mut items: impl Iterator<Item = &'a Item>, ended: &Ended) -> bool {
+    !ended.wrote.iter().any(|it| is_code(&it.path)) && !items.any(|i| changes(i, false))
+}
+
+/// Whether nothing that counts changed after this command began: no step after it, and no file since it ended, which is how
 /// one sees what another command wrote.
 pub fn is_last(run: &Item, last: Option<u64>, ended: &Ended) -> bool {
     let Body::Call(call) = &run.body else { return false };
@@ -119,14 +128,15 @@ pub fn is_last(run: &Item, last: Option<u64>, ended: &Ended) -> bool {
 pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec<Measured> {
     let mut items: Vec<_> = items.filter(|i| matches!(i.body, Body::Call(_))).collect();
     items.sort_unstable_by_key(|i| i.n);
-    let changes: Vec<_> = items.iter().filter(|i| changes_code(i)).map(|i| i.n).collect();
+    let any = any_counts(items.iter().copied(), ended);
+    let changed: Vec<_> = items.iter().filter(|i| changes(i, any)).map(|i| i.n).collect();
     let ran = |i: &&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Run && it.state != CallState::Refused);
     let runs: Vec<_> = items.into_iter().filter(ran).collect();
-    let by_command = ended.wrote.iter().any(|it| is_code(&it.path));
-    let first = match (changes.first(), by_command) {
+    let by_command = ended.wrote.iter().any(|it| any || is_code(&it.path));
+    let first = match (changed.first(), by_command) {
         (None, false) => return vec![],
         // Any command from the first one on can have written it.
-        (_, true) => runs.first().map(|i| i.n + 1).into_iter().chain(changes.first().copied()).min().unwrap_or(0),
+        (_, true) => runs.first().map(|i| i.n + 1).into_iter().chain(changed.first().copied()).min().unwrap_or(0),
         (Some(first), false) => *first,
     };
     // By what ran and where, the last run before the change and the last one after it.
@@ -140,7 +150,7 @@ pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec
         }
         if run.n < first {
             before.insert(key, run);
-        } else if is_last(run, changes.last().copied(), ended) {
+        } else if is_last(run, changed.last().copied(), ended) {
             after.insert(key, run);
         }
     }
@@ -554,8 +564,8 @@ mod tests {
         assert!(each_file(&patch("3 files", two)).is_none(), "one is missing");
         assert!(each_file(&patch("2 files", &format!("{two}\n@@ And more"))).is_none());
         assert!(each_file(&patch("src/a.ts", two)).is_none());
-        assert!(changes_code(&step(1, patch("2 files", two))));
-        assert!(!changes_code(&step(1, patch("2 files", "@@ a.md\n+one\n@@ b.md\n+one"))));
+        assert!(changes(&step(1, patch("2 files", two)), false));
+        assert!(!changes(&step(1, patch("2 files", "@@ a.md\n+one\n@@ b.md\n+one")), false));
         // It stays whole on its way, for only here stands which they were.
         let mut item = step(1, patch("2 files", &format!("{two}{}", "\n+more".repeat(60))));
         item.cut();

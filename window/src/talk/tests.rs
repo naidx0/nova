@@ -4538,7 +4538,7 @@ fn how_long_200_messages_take() {
 fn an_answer_says_what_it_took_and_the_newest_one_always() {
     let mut s = talk("say It was ## so.");
     s.until("it rests", |s| s.says(".answer").contains("so.") && !s.window.nova.desk.paper(thing(s)).works);
-    s.say("say I look.\nran npm test => ok\nedit src/notes.md What it costs\nsay It is **mended**.\\n\\n- once");
+    s.say("say I look.\nedit src/notes.md What it costs\nsay It is **mended**.\\n\\n- once");
     s.until("it rests", |s| {
         s.all(".told").len() == 2 && !s.all(".changed").is_empty() && !s.window.nova.desk.paper(thing(s)).works
     });
@@ -4564,8 +4564,9 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     assert_eq!([old, told].map(|it| seen(&s, it)), [1.0, 1.0]);
     assert_eq!([first, answer, files].map(|it| s.rect(it)), before);
     let says: Vec<_> = s.window.ui.children(told).to_vec().into_iter().map(|it| s.window.ui.text_content(it)).collect();
-    // "Under the answer: Done in 18 s, and what the last run of its tests said" (#730), and nothing of it a second time.
-    assert!(says[0].starts_with("Done in ") && says[1] == "The tests passed" && says[3] == "just now", "{says:?}");
+    // "Under the answer: Done in 18 s" (#730), and nothing of it a second time. What its tests said stands there when it
+    // changed no file, and else in the line of what proves it.
+    assert!(says[0].starts_with("Done in ") && says[2] == "just now", "{says:?}");
     let tokens = s.window.ui.query_all_in(told, ".told-by").unwrap()[0];
     assert!(s.window.ui.text_content(tokens).ends_with(" tokens written") && s.all(".took").is_empty(), "{says:?}");
     assert_eq!(seen(&s, tokens), 0.0, "what it cost is for who asks");
@@ -4590,6 +4591,16 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
         s.press_with(copy, PointerButton::Primary);
         assert_eq!(s.clipboard().as_deref(), Some(text));
     }
+}
+
+/// Where nothing was changed there is nothing to prove, and what the tests said stands with how it ended (#730).
+#[test]
+fn the_tests_of_an_answer_that_changed_no_file_stand_in_its_quiet_line() {
+    let mut s = talk("ran npm test => ok\nsay All is well.");
+    s.until("it rests", |s| !s.all(".told").is_empty() && !s.window.nova.desk.paper(thing(s)).works);
+    let says = s.says(".told");
+    assert!(says.starts_with("Done in ") && says.contains("The tests passed"), "{says}");
+    assert!(s.all(".proof").is_empty(), "it changed nothing");
 }
 
 /// What the person answered comes as they said it: only the answer in the bubble, and the question once, quietly above it.

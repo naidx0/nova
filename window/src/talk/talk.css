@@ -662,8 +662,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .proof-value { flex: none; min-width: 74px; text-align: right; }
 .proof-bar.now .proof-value { font-weight: 500; color: var(--words); }
 .proof-file { width: 100%; display: flex; align-items: center; gap: 12px; height: 30px; }
-.proof-file:hover .fades { color: var(--words); }
-.proof-file .fades { flex: 1 1 0; min-width: 0; }
+.proof-file .fades { flex: 1 1 0; min-width: 0; text-decoration: underline; text-decoration-color: var(--words3); }
+.proof-file:hover .fades { color: var(--words); text-decoration-color: var(--words); }
 .proof-file .lines { gap: 5px; }
 .proof-code { margin: 2px 0 8px 28px; border-radius: 8px; overflow: hidden; }
 .proof-code pre { min-height: 20px; margin: 0; padding: 0 10px; font: var(--output-type); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--words3); }

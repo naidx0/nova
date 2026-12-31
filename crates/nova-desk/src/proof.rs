@@ -161,18 +161,23 @@ impl Chat {
         self.before(end.n).filter(|i| i.run == end.run)
     }
 
-    /// Nothing under a turn that changed no code. `files`: all that it changed.
+    /// Whether a turn is work on code is said here and nowhere else: it changed a file of code, or it changed any file and ran
+    /// tests or measured something twice. Nothing under all others. `files`: all that it changed.
     pub(crate) fn proof(&self, end: &Item, files: &[File]) -> Option<Proof> {
         let Body::Ended(ended) = &end.body else { return None };
         let of_several = |it: &File| it.path.strip_suffix(" files").and_then(|it| it.parse::<usize>().ok());
-        if !files.iter().any(|it| is_code(&it.path) || of_several(it).is_some()) {
+        if files.is_empty() {
+            return None;
+        }
+        let run = self.tests_of(end, ended);
+        let numbers = self.numbers(ended);
+        let ran = run.as_ref().is_some_and(|it| it.0.is != Stand::Never);
+        if !ran && numbers.is_empty() && !files.iter().any(|it| is_code(&it.path) || of_several(it).is_some()) {
             return None;
         }
         // The lines in the file of a drawing say nothing to a person.
         let lines = || files.iter().filter(|it| plugs::of(&it.path).is_none());
         let is = |part| self.is_open(RowId { item: end.id, part });
-        let run = self.tests_of(end, ended);
-        let numbers = self.numbers(ended);
         let open = if is(Part::Tests) {
             run.as_ref().and_then(|it| Some(Shows::Tests(self.ran(end, it.1?, it.0.is))))
         } else if is(Part::Numbers) {
@@ -211,18 +216,19 @@ impl Chat {
             return (!self.steps_of(end).any(|i| self.may_test(i)))
                 .then(|| (quiet(Stand::Never, "No tests ran"), None));
         };
-        let changed = self.steps_of(end).find(|i| proof::changes_code(i)).map(|i| i.n);
+        let any = proof::any_counts(self.steps_of(end), ended);
+        let changed = self.steps_of(end).find(|i| proof::changes(i, any)).map(|i| i.n);
         if !proof::is_last(run, changed, ended) {
             return Some((quiet(Stand::Changed, "Changed after the tests"), Some(run)));
         }
-        // A command wrote code, nobody knows when, and one that may have done it ran after the tests.
+        // A command wrote what counts, nobody knows when, and one that may have done it ran after the tests.
         let writes = |i: &Item| {
             i.n > run.n
                 && call(i).is_some_and(|it| it.tool == Tool::Run && it.state != CallState::Refused)
                 && matches!(self.kept.get(i).what, For::Script | For::Other)
         };
         if ended.changed_at.is_none()
-            && ended.wrote.iter().any(|it| is_code(&it.path))
+            && ended.wrote.iter().any(|it| any || is_code(&it.path))
             && self.steps_of(end).any(writes)
         {
             return None;

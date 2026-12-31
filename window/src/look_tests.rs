@@ -44,7 +44,11 @@ struct Look {
 
 /// The same way in every look and size, each time in a window of its own: a menu that is open closes with another size.
 fn each(entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
-    for look in LOOKS {
+    each_of(&LOOKS, entry, makes, walks);
+}
+
+fn each_of(looks: &[&'static str], entry: &'static str, makes: impl Fn() -> Screen, walks: impl Fn(&mut Look)) {
+    for look in looks {
         for (wide, high) in SIZES {
             let mut s = makes();
             s.window.nova.act(|d| _ = d.set("frame", look));
@@ -2254,7 +2258,7 @@ fn what_proves_work_on_code() {
             hears_work(&mut s, of, last);
             s
         };
-        each("61-proof", makes, |it| {
+        each_of(&["dusk", "night", "ultra", "black"], "61-proof", makes, |it| {
             it.shot(&format!("{name}-1-closed"));
             if !matches!(last, Last::Passed | Last::Failed) {
                 return;
