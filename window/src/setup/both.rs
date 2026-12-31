@@ -67,6 +67,12 @@ impl Run {
     fn is_well(&self) -> bool {
         matches!(&self.stands, Stands::Says(it) if it.far == HowNew::Newest)
     }
+
+    /// It goes on, or another press would change nothing there.
+    fn is_told(&self) -> bool {
+        let cannot = matches!(&self.stands, Stands::Says(it) if it.far == HowNew::Cannot);
+        self.follows.is_some() || self.stands == Stands::Old || cannot || self.is_well()
+    }
 }
 
 impl Wish {
@@ -162,6 +168,7 @@ pub fn knows(nova: &Nova, control: &Control, mine: &[String]) {
 
 /// Something is new at one of them, or here. Every window hears it, and only the first finds something to do.
 pub fn news(nova: &mut Nova) {
+    let still = behind(nova);
     let goes = {
         let mut both = both();
         let mut over = vec![];
@@ -188,9 +195,9 @@ pub fn news(nova: &mut Nova) {
         if goes && (ready || !looks) {
             both.wishes(&nova.data, |wish| wish.this = false);
         }
-        // All is well, and then nothing is said.
+        // All is well, and then nothing is said. One that has the newest there is and is older than this one keeps its line.
         if both.wish.as_ref().is_none_or(|it| !it.this) && both.runs.iter().all(|it| it.follows.is_none()) {
-            both.runs.retain(|it| !it.is_well());
+            both.runs.retain(|run| !run.is_well() || still.iter().any(|it| it.road == run.road));
         }
         goes && ready
     };
@@ -407,22 +414,16 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all = behind(nova);
     let (runs, last): (Vec<_>, _) = {
         let both = both();
-        let lines = both.runs.iter().filter_map(|run| {
+        let moves = both.runs.iter().any(|it| it.follows.is_some());
+        let shown = both.runs.iter().filter(|run| moves || !run.is_well() || all.iter().any(|it| it.road == run.road));
+        let lines = shown.filter_map(|run| {
             let it = nova.desk.computer_at(&run.road)?;
-            let open = run.follows.is_some();
-            Some((
-                run.road.clone(),
-                it.name.to_owned(),
-                tells(&run.stands, it.reach != Reach::Away),
-                open,
-                run.stands == Stands::Old,
-            ))
+            Some((run.road.clone(), it.name.to_owned(), tells(&run.stands, it.reach != Reach::Away), run.is_told()))
         });
         (lines.collect(), both.wish.as_ref().is_some_and(|it| it.this))
     };
     // One that cannot be told is not offered once more.
-    let left: Vec<_> =
-        all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && (run.3 || run.4))).collect();
+    let left: Vec<_> = all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && run.3)).collect();
     let this = takes_part(nova, &left);
     let offer = if last { None } else { offer(&left, this, nova.desk.own_computers().len()) };
     ui!(retain doc, at =>
@@ -433,7 +434,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         <button id="update-all" class="act" on:click={press(begins)}>{it.button}</button>
                     </div>
                 }
-                for (road, name, it, _, _) in runs, key = road.clone() {
+                for (road, name, it, _) in runs, key = road.clone() {
                     <div class="settings-line settings-told update-one">
                         <span>{&name}<span class="settings-about" title={it.tip.clone()}>{&it.words}</span></span>
     for what in it.does, key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
