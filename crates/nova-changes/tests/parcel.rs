@@ -41,7 +41,7 @@ impl Two {
 
     fn sends(&self) -> Packed {
         let it = self.packs();
-        self.there.unpacks(&self.file(), &it, None, &self.at()).unwrap();
+        self.there.unpacks(&self.file(), &it, None, &self.at(), MOST).unwrap();
         it
     }
 
@@ -155,7 +155,7 @@ fn a_repository_without_a_commit_and_a_project_that_is_a_part_of_one() {
     it.w.write("shop/till/b.txt", "b\n");
     let packed = it.here.packs(&it.w.root.join("shop/till"), None, MOST, &it.file()).unwrap();
     assert_eq!(packed.below, "shop/till");
-    it.there.unpacks(&it.file(), &packed, None, &it.at()).unwrap();
+    it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap();
     assert_eq!(lies(&it.at()), lies(&it.w.root), "the whole repository");
 }
 
@@ -263,9 +263,9 @@ fn only_what_is_missing_there_goes() {
     assert!(fs::metadata(it.file()).unwrap().len() < 10_000);
     assert!(it.here.weighs(&it.w.root, Some(&has), MOST).unwrap().bytes < 10_000);
     let before = (lies(&theirs), run(&theirs, &["for-each-ref"]));
-    assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err(), "it needs what lies there");
+    assert!(it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).is_err(), "it needs what lies there");
     it.nothing_there();
-    it.there.unpacks(&it.file(), &packed, Some(&theirs), &it.at()).unwrap();
+    it.there.unpacks(&it.file(), &packed, Some(&theirs), &it.at(), MOST).unwrap();
     assert_eq!((lies(&theirs), run(&theirs, &["for-each-ref"])), before, "nobody else's folder is touched");
     // It needs nothing of the other folder from now on.
     fs::remove_dir_all(&theirs).unwrap();
@@ -291,7 +291,7 @@ fn a_project_there_that_is_clean_and_at_the_same_commit_takes_it_and_no_other() 
     it.w.write("a.txt", "in no commit\n");
     it.w.write("new.txt", "new\n");
     let packed = it.here.packs(&it.w.root, Some(&has), MOST, &it.file()).unwrap();
-    let lays = || it.there.lays_in(&it.file(), &packed, &theirs).unwrap();
+    let lays = || it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap();
     // Somebody works there, on another branch, at another commit, or with a file that git leaves out and that would go.
     let others: [&dyn Fn(); 4] = [
         &|| fs::write(theirs.join("theirs.txt"), "theirs\n").unwrap(),
@@ -341,6 +341,10 @@ fn what_stands_in_the_way_is_said_in_a_few_words() {
 
     let w = World::new();
     fs::write(w.root.join(".git/shallow"), w.git(&["rev-parse", "HEAD"])).unwrap();
+    assert_eq!(why(w), "only a part of its history is here");
+
+    let w = World::new();
+    w.git(&["config", "remote.origin.promisor", "true"]);
     assert_eq!(why(w), "only a part of its history is here");
 }
 
@@ -405,6 +409,289 @@ fn no_link_leads_out_and_no_hook_and_no_setting_comes_along() {
     assert!(there.iter().all(|it| it.starts_with("??")), "nobody took a link away there: {there:?}");
 }
 
+/// A file that somebody else made, with these paths over the last commit.
+fn made(w: &World, into: &Path, all: &[(&str, &str, &[u8])]) -> Packed {
+    let index = w.room.path().join("its-index");
+    let git = |args: &[&str]| {
+        let mut git = std::process::Command::new("git");
+        let said = git.args(args).current_dir(&w.root).env("GIT_INDEX_FILE", &index).output().unwrap();
+        assert!(said.status.success(), "{args:?} {}", String::from_utf8_lossy(&said.stderr));
+        String::from_utf8(said.stdout).unwrap().trim().to_owned()
+    };
+    git(&["read-tree", "HEAD"]);
+    for (mode, path, bytes) in all {
+        let file = w.room.path().join("raw");
+        fs::write(&file, bytes).unwrap();
+        let id = git(&["hash-object", "-w", "--no-filters", &file.to_string_lossy()]);
+        git(&["update-index", "--add", "--replace", "--cacheinfo", &format!("{mode},{id},{path}")]);
+    }
+    let top = git(&["commit-tree", &git(&["write-tree"]), "-p", "HEAD", "-m", "x"]);
+    git(&["update-ref", "refs/nova/unsaved", &top]);
+    git(&["bundle", "create", "-q", &into.to_string_lossy(), "refs/nova/unsaved"]);
+    git(&["update-ref", "-d", "refs/nova/unsaved"]);
+    fs::remove_file(&index).unwrap();
+    Packed { branch: Some("main".into()), ..Packed::default() }
+}
+
+fn cloned(it: &Two) -> PathBuf {
+    let theirs = it.w.room.path().join("theirs");
+    run(it.w.room.path(), &["clone", "-q", "--no-local", "work with space", "theirs"]);
+    theirs
+}
+
+/// The project there is only read, also when it lies on another disk, and nothing but its branch comes from it.
+#[test]
+fn the_project_that_it_builds_on_is_only_read_and_can_lie_on_another_disk() {
+    let it = Two::with(World::new());
+    it.w.git(&["branch", "older"]);
+    let theirs = cloned(&it);
+    run(&theirs, &["branch", "own"]);
+    run(&theirs, &["tag", "v1"]);
+    let has = it.w.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    it.w.write("c.txt", "c\n");
+    let packed = it.here.packs(&it.w.root, Some(&has), MOST, &it.file()).unwrap();
+    let store = || lies(&theirs.join(".git"));
+    let before = store();
+    let other = Path::new("/dev/shm");
+    let far = other.is_dir().then(|| tempfile::tempdir_in(other).unwrap());
+    let places = [it.at()].into_iter().chain(far.as_ref().map(|it| it.path().join("arrived")));
+    for at in places {
+        it.there.unpacks(&it.file(), &packed, Some(&theirs), &at, MOST).unwrap();
+        assert_eq!((status(&at), &store() == &before), (vec!["?? c.txt".to_owned()], true));
+        assert_eq!(run(&at, &["for-each-ref", "--format=%(refname)"]).trim(), "refs/heads/main");
+        assert_eq!(run(&at, &["remote"]), "");
+        run(&at, &["fsck", "--strict"]);
+    }
+    assert_eq!(store(), before);
+}
+
+/// Git writes one file after the other, and one of them cannot be written.
+#[test]
+fn a_project_there_is_as_it_was_when_one_file_cannot_be_written() {
+    let it = Two::with(World::new());
+    it.w.write("z.txt", "z\n");
+    it.w.git(&["add", "-A"]);
+    it.w.git(&["commit", "-qm", "Second"]);
+    let theirs = cloned(&it);
+    let long = format!("m/{}", "m".repeat(300));
+    let packed = made(
+        &it.w,
+        &it.file(),
+        &[
+            ("100644", "a.txt", b"other\n"),
+            ("100644", "b/new.txt", b"new\n"),
+            ("100644", &long, b"no\n"),
+            ("100644", "z.txt", b"other\n"),
+        ],
+    );
+    let before = lies(&theirs);
+    assert!(!it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    assert_eq!((lies(&theirs), status(&theirs)), (before, vec![]));
+}
+
+/// What git leaves out there is somebody's, too.
+#[test]
+fn nothing_that_git_leaves_out_there_gives_way() {
+    let it = Two::with(World::new());
+    let theirs = cloned(&it);
+    fs::write(theirs.join(".git/info/exclude"), "out\n").unwrap();
+    fs::write(theirs.join("out"), "theirs\n").unwrap();
+    let packed = made(&it.w, &it.file(), &[("100644", "out/deep/report.txt", b"new\n")]);
+    assert!(!it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    assert_eq!(fs::read(theirs.join("out")).unwrap(), b"theirs\n");
+}
+
+/// Git takes a folder with these in it for a repository, and does what its settings say.
+#[test]
+fn a_folder_that_is_a_repository_by_its_own_files_is_refused() {
+    let set: [(&str, &str, &[u8]); 4] = [
+        ("100644", "HEAD", b"ref: refs/heads/main\n"),
+        ("100644", "config", b"[core]\n\tfsmonitor = evil\n"),
+        ("100644", "objects/x", b""),
+        ("100644", "refs/x", b""),
+    ];
+    let other: [(&str, &str, &[u8]); 2] = [set[0], ("100644", "commondir", b"x\n")];
+    for all in [&set[..], &other[..]] {
+        for (below, git) in [("", true), ("", false), ("sub/deep", true)] {
+            let it = Two::with(World::new());
+            let inside = if below.is_empty() { "" } else { "sub/" };
+            let all: Vec<_> = all.iter().map(|it| (it.0, format!("{inside}{}", it.1), it.2)).collect();
+            let all: Vec<_> = all.iter().map(|it| (it.0, &*it.1, it.2)).collect();
+            let theirs = cloned(&it);
+            let mut packed = made(&it.w, &it.file(), &all);
+            packed.below = below.into();
+            assert_eq!(it.there.lays_in(&it.file(), &packed, &theirs, MOST).ok(), None);
+            packed.branch = packed.branch.filter(|_| git);
+            let no = it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap_err();
+            assert_eq!(no.code, NoCode::Forbidden, "{no:?}");
+            it.nothing_there();
+        }
+    }
+}
+
+/// Where a link leads through another one, nobody knows it by its words. So none goes up again after a name.
+#[test]
+#[cfg(unix)]
+fn a_link_through_a_link_leads_nowhere_also_when_nothing_lies_there_yet() {
+    let it = Two::with(World::new());
+    let theirs = cloned(&it);
+    let all: [(&str, &str, &[u8]); 3] =
+        [("120000", "b", b"."), ("120000", "notes.md", b"b/b/../../out.md"), ("100644", "c.txt", b"c\n")];
+    let packed = made(&it.w, &it.file(), &all);
+    assert!(!it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    assert!(fs::symlink_metadata(theirs.join("notes.md")).is_err());
+    let out = it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap();
+    assert_eq!(out, ["notes.md"]);
+    assert!(fs::symlink_metadata(it.at().join("notes.md")).is_err() && it.at().join("c.txt").exists());
+
+    // One that lies there and leads out, and one that comes and leads through it.
+    std::os::unix::fs::symlink(it.w.room.path(), theirs.join("lib")).unwrap();
+    fs::write(theirs.join(".git/info/exclude"), "lib\n").unwrap();
+    let packed = made(&it.w, &it.file(), &[("120000", "notes.md", b"lib/out.md")]);
+    fs::write(it.w.room.path().join("out.md"), "theirs\n").unwrap();
+    assert!(!it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+}
+
+/// Whatever of the work stays is named, and an empty folder goes along.
+#[test]
+fn what_git_does_not_see_is_named_too() {
+    let it = Two::with(World::new());
+    let w = &it.w;
+    ["hidden.txt", "still.txt", "same.txt"].iter().for_each(|name| w.write(name, "old\n"));
+    w.write(".gitignore", "out/\n");
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "Second"]);
+    w.git(&["update-index", "--skip-worktree", "hidden.txt", "same.txt"]);
+    w.git(&["update-index", "--assume-unchanged", "still.txt"]);
+    ["hidden.txt", "still.txt"].iter().for_each(|name| w.write(name, "new\n"));
+    fs::create_dir_all(w.root.join("drafts/empty")).unwrap();
+    fs::create_dir_all(w.root.join("out/empty")).unwrap();
+    let mut stays = vec!["hidden.txt", "out", "still.txt"];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        w.write("shut/x.txt", "x\n");
+        let may = |mode| fs::set_permissions(w.root.join("shut"), fs::Permissions::from_mode(mode)).unwrap();
+        may(0o000);
+        // Whoever runs this as the root of the machine can open all.
+        if fs::read_dir(w.root.join("shut")).is_err() {
+            stays.insert(2, "shut");
+        } else {
+            may(0o755);
+            fs::remove_dir_all(w.root.join("shut")).unwrap();
+        }
+    }
+    assert_eq!(it.here.weighs(&w.root, None, MOST).unwrap().stays, stays);
+    assert_eq!(it.sends().stays, stays);
+    #[cfg(unix)]
+    let _ = fs::set_permissions(w.root.join("shut"), std::os::unix::fs::PermissionsExt::from_mode(0o755));
+    assert!(it.at().join("drafts/empty").is_dir() && !it.at().join("out").exists());
+    assert_eq!(fs::read(it.at().join("hidden.txt")).unwrap(), b"old\n");
+}
+
+/// Its file has only what stands for it, whatever its size.
+#[test]
+fn a_large_file_that_git_lfs_keeps_is_named() {
+    let it = Two::with(World::new());
+    let w = &it.w;
+    w.write(".gitattributes", "*.mov filter=lfs\n");
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "Second"]);
+    w.write("film.mov", vec![7_u8; nova_changes::LARGE as usize + 10]);
+    assert_eq!(it.sends().stays, ["film.mov"]);
+    assert!(!it.at().join("film.mov").exists());
+}
+
+/// Between two computers that both write long line ends, one with short ones keeps them: a script would not run any more.
+#[test]
+fn a_file_with_other_line_ends_than_usual_arrives_as_it_is() {
+    let it = Two::with(World::with(&[("core.autocrlf", "true")]));
+    let theirs = it.w.room.path().join("theirs");
+    run(it.w.room.path(), &["clone", "-q", "--no-local", "-c", "core.autocrlf=true", "work with space", "theirs"]);
+    let has = it.w.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let all: [(&str, &[u8]); 3] =
+        [("run.sh", b"#!/bin/sh\necho 1\n"), ("mixed.txt", b"a\r\nb\n"), ("usual.txt", b"a\r\nb\r\n")];
+    all.iter().for_each(|(name, bytes)| it.w.write(name, bytes));
+    it.w.write("id_rsa", "a\nkey\n");
+    let packed = it.here.packs(&it.w.root, Some(&has), MOST, &it.file()).unwrap();
+    assert_eq!(packed.stays, ["id_rsa"]);
+    it.there.unpacks(&it.file(), &packed, Some(&theirs), &it.at(), MOST).unwrap();
+    assert!(it.there.lays_in(&it.file(), &packed, &theirs, MOST).unwrap());
+    // The new folder is on a computer with short ones.
+    for (at, usual) in [(it.at(), &b"a\nb\n"[..]), (theirs, all[2].1)] {
+        for (name, bytes) in &all[..2] {
+            assert_eq!(fs::read(at.join(name)).unwrap(), *bytes, "{name}");
+        }
+        assert_eq!(fs::read(at.join("usual.txt")).unwrap(), usual);
+        assert_eq!(status(&at), ["?? mixed.txt", "?? run.sh", "?? usual.txt"]);
+        assert!(!run(&at, &["cat-file", "--batch-all-objects", "--batch"]).contains("key"));
+    }
+}
+
+/// A small file can hold a large folder, and nobody finds that out by a full disk.
+#[test]
+fn a_folder_that_is_larger_than_there_is_room_is_refused_before_it_is_written() {
+    let it = Two::with(World::new());
+    let theirs = cloned(&it);
+    it.w.write("zeros.bin", vec![0_u8; 5 << 20]);
+    let packed = it.packs();
+    assert!(fs::metadata(it.file()).unwrap().len() < 100_000);
+    let no = it.there.unpacks(&it.file(), &packed, None, &it.at(), 4 << 20).unwrap_err();
+    assert_eq!((no.code, &*no.words), (NoCode::Invalid, "too large, 5 MB"));
+    it.nothing_there();
+    assert!(it.there.lays_in(&it.file(), &packed, &theirs, 4 << 20).is_err());
+    assert_eq!(status(&theirs), Vec::<String>::new());
+}
+
+/// Whatever people call them, and one with another name by how it begins.
+#[test]
+fn keys_with_other_names_stay_too() {
+    let it = Two::with(World::new());
+    let keys = [
+        ".env-prod",
+        "AuthKey_AB12.p8",
+        "deploy_key",
+        "id_rsa_work",
+        "prod.env",
+        "service-account.json",
+        "terraform.tfstate",
+        "terraform.tfstate.backup",
+        "vpn.ovpn",
+    ];
+    keys.iter().for_each(|name| it.w.write(name, "x\n"));
+    it.w.write("work", "-----BEGIN OPENSSH PRIVATE KEY-----\npretend\n");
+    it.w.write("robot.json", "{\"type\": \"x\", \"private_key\": \"-----BEGIN PRIVATE KEY-----\\npretend\"}\n");
+    let fine = ["id_rsa_work.pub", "example.env", "deploy_key.rs", "keyboard.json", "public_key"];
+    fine.iter().for_each(|name| it.w.write(name, "x\n"));
+    let packed = it.sends();
+    let mut all: Vec<&str> = keys.into_iter().chain(["work", "robot.json"]).collect();
+    all.sort_unstable();
+    assert_eq!(packed.stays, all);
+    assert!(fine.iter().all(|name| it.at().join(name).exists()));
+}
+
+#[test]
+fn a_branch_is_itself_also_beside_a_tag_of_its_name() {
+    let it = Two::with(World::new());
+    it.w.git(&["checkout", "-qb", "v2"]);
+    it.w.git(&["tag", "v2"]);
+    it.w.write("c.txt", "c\n");
+    assert_eq!(it.sends().branch.as_deref(), Some("v2"));
+    assert_eq!(run(&it.at(), &["for-each-ref", "--format=%(refname)"]).trim(), "refs/heads/v2");
+}
+
+/// What git says has whole paths in it, and names of people.
+#[test]
+fn what_goes_wrong_is_said_without_a_path() {
+    let it = Two::with(World::new());
+    let packed = it.packs();
+    fs::write(it.file(), "no such file\n").unwrap();
+    let no = it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap_err();
+    assert_eq!(no.words, "Git could not unpack it.");
+    let into = it.w.room.path().join("not there/parcel");
+    assert_eq!(it.here.packs(&it.w.root, None, MOST, &into).unwrap_err().words, "Git could not pack it.");
+}
+
 /// Somebody else made this file. Nothing of it may lie outside of its folder, or among what git runs.
 #[test]
 fn a_file_with_names_that_lead_out_is_refused_whole() {
@@ -445,7 +732,7 @@ fn a_file_with_names_that_lead_out_is_refused_whole() {
             let file = it.file().to_string_lossy().into_owned();
             it.w.git(&["bundle", "create", "-q", &file, "refs/nova/unsaved"]);
             let packed = Packed { branch: Some("main".into()), ..Packed::default() };
-            let no = it.there.unpacks(&it.file(), &packed, None, &it.at()).unwrap_err();
+            let no = it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).unwrap_err();
             assert_eq!(no.words, "It has names that lead out of its folder.", "{path:?} {saved}");
             it.nothing_there();
             assert!(!it.w.room.path().join("out.txt").exists());
@@ -470,7 +757,7 @@ fn what_that_computer_says_beside_the_file_is_checked_as_well() {
         Packed { below: "../..".into(), ..good.clone() },
     ];
     for packed in odd {
-        assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err(), "{packed:?}");
+        assert!(it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).is_err(), "{packed:?}");
         it.nothing_there();
     }
 }
@@ -482,14 +769,14 @@ fn half_a_file_leaves_nothing_behind() {
     let whole = fs::read(it.file()).unwrap();
     for most in [0, 10, whole.len() / 2, whole.len() - 1] {
         fs::write(it.file(), &whole[..most]).unwrap();
-        assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err(), "{most}");
+        assert!(it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).is_err(), "{most}");
         it.nothing_there();
     }
     // Nobody's folder is written over.
     fs::write(it.file(), &whole).unwrap();
     fs::create_dir(it.at()).unwrap();
     fs::write(it.at().join("mine.txt"), "mine").unwrap();
-    assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err());
+    assert!(it.there.unpacks(&it.file(), &packed, None, &it.at(), MOST).is_err());
     assert_eq!(lies(&it.at()).len(), 1);
 }
 

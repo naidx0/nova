@@ -440,14 +440,14 @@ mod unix {
         // It goes to another computer, and what is new there comes after it. The settings here can name what they want.
         let (parcel, moved) = (room.join("parcel"), room.join("moved"));
         let packed = nova.packs(&w.root, None, 1 << 30, &parcel).unwrap();
-        nova.unpacks(&parcel, &packed, None, &moved).unwrap();
+        nova.unpacks(&parcel, &packed, None, &moved, 1 << 30).unwrap();
         run(&moved, &["checkout", "-qf"]);
         let head = run(&moved, &["rev-parse", "HEAD"]);
         let packed = nova.packs(&w.root, Some(head.trim()), 1 << 30, &parcel).unwrap();
-        nova.unpacks(&parcel, &packed, Some(&w.root), &room.join("moved again")).unwrap();
-        assert!(nova.lays_in(&parcel, &packed, &moved).unwrap());
+        nova.unpacks(&parcel, &packed, Some(&w.root), &room.join("moved again"), 1 << 30).unwrap();
+        assert!(nova.lays_in(&parcel, &packed, &moved, 1 << 30).unwrap());
         let packed = nova.packs(&plain, None, 1 << 30, &parcel).unwrap();
-        nova.unpacks(&parcel, &packed, None, &room.join("plain again")).unwrap();
+        nova.unpacks(&parcel, &packed, None, &room.join("plain again"), 1 << 30).unwrap();
         assert_eq!(began(), BTreeSet::new(), "it went to another computer");
 
         // A month later nobody needs most of it any more. A large file is kept in a pack.

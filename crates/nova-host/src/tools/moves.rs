@@ -716,7 +716,7 @@ impl Host {
             if let Some(all) = folder.parent() {
                 std::fs::create_dir_all(all)?;
             }
-            shelf.unpacks(&from, &project.packed, known.as_deref(), &folder)?;
+            shelf.unpacks(&from, &project.packed, known.as_deref(), &folder, repo::MOST)?;
             project.repo.map_or(Ok(()), |it| repo::came_from(&folder, &it))
         };
         spawn_blocking(unpacks).await.unwrap_or_else(|_| odd())
@@ -744,7 +744,7 @@ impl Host {
             let (shelf, packed) = (self.changes.shelf.clone(), project.packed.clone());
             let parts = moved.parts.iter().position(|it| it.0 == Load::Folder).unwrap_or(0);
             let from = it.room.join(parts.to_string());
-            let laid = move || shelf.lays_in(&from, &packed, Path::new(&at)).unwrap_or(false);
+            let laid = move || shelf.lays_in(&from, &packed, Path::new(&at), repo::MOST).unwrap_or(false);
             place = spawn_blocking(laid).await.unwrap_or(false).then_some(space);
         }
         self.puts_files(&it.room, &mut moved)?;

@@ -172,7 +172,14 @@ impl Shelf {
 
     /// Makes the folder `to` of it, which is not there yet. `known`: a folder there of the same repository, with the commit
     /// that the file builds on. It is only read. Gives the links that lead out of the folder, which are left out.
-    pub fn unpacks(&self, from: &Path, it: &Packed, known: Option<&Path>, to: &Path) -> Result<Vec<String>> {
+    pub fn unpacks(
+        &self,
+        from: &Path,
+        it: &Packed,
+        known: Option<&Path>,
+        to: &Path,
+        _most: u64,
+    ) -> Result<Vec<String>> {
         let tools = self.asks_for_git()?;
         is_sound(it)?;
         if fs::symlink_metadata(to).is_ok() {
@@ -192,7 +199,7 @@ impl Shelf {
 
     /// Lays what is unsaved into this project of the same repository, when it is on the same branch and commit and all in it
     /// is saved, or it lies there just so already. False: it is not so, and nothing was written in it.
-    pub fn lays_in(&self, from: &Path, it: &Packed, project: &Path) -> Result<bool> {
+    pub fn lays_in(&self, from: &Path, it: &Packed, project: &Path, _most: u64) -> Result<bool> {
         is_sound(it)?;
         let book = self.book(project)?;
         let mut its = book.inner();
