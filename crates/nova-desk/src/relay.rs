@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use crate::{Asked, Desk, Reach, Said, Show, View};
 
 pub const ELSEWHERE: &str = "Go on elsewhere";
-const START_ELSEWHERE: &str = "Start elsewhere";
+pub const START_ELSEWHERE: &str = "Start elsewhere";
 /// Before "Start now", where memory is what is missing.
 const MAY_SLOW: &str = "Other programs may get slow";
 /// Another computer gets room, or loses it, and nobody tells of that.
@@ -290,12 +290,16 @@ impl Desk {
             Act::GoOn { thing: id, new, on: Some(on) }
         };
         self.act(of.0, act);
+        if waits {
+            self.shows_who_waits();
+        }
     }
 
     /// A person has it begin at once, past the line.
     pub fn start_now(&mut self, id: ThingId) {
         if self.starts_now(id).is_some() {
             self.act(id.0, Act::StartNow { thing: id, at: None });
+            self.shows_who_waits();
         }
     }
 
@@ -353,6 +357,12 @@ impl Desk {
         let Some(alike) = self.alike(id) else { return };
         let Some(it) = self.rooms.0.get_mut(&alike).filter(|it| it.places.as_ref() != Some(&all)) else { return };
         it.places = Some(all);
+        self.shows_who_waits();
+    }
+
+    /// What one can do for those that wait is another now, and none of their rows says so.
+    pub(crate) fn shows_who_waits(&mut self) {
+        self.told = true;
         let wait: Vec<_> = self.awake().filter(|it| it.waits).map(|it| (it.id, it.from)).collect();
         for (id, of) in wait {
             self.show(Show::Box(id));

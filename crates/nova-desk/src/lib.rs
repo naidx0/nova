@@ -3184,6 +3184,8 @@ impl Desk {
             it.who = place;
             self.filled(it);
             it.away = away.clone().filter(|_| it.took.is_none());
+            it.starts = it.thing.and_then(|id| self.starts_now(id));
+            it.elsewhere = it.thing.filter(|_| it.starts.is_some()).and_then(|id| self.goes_on_with(id));
         }
         all.sort_by_key(|h| (h.thing != Some(thing), !h.asks, !h.waits(), h.since, h.thing));
         all

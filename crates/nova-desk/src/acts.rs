@@ -1724,6 +1724,11 @@ impl Desk {
 
     pub(crate) fn done(&mut self, h: usize, id: ActId, outcome: Outcome) {
         let Some(about) = self.acts.get(&id).copied() else { return };
+        // When it was refused the one that waits stands there as before, with what one can do for it.
+        let starts = |it: &crate::Slip| it.acts.iter().any(|s| s.id == id && matches!(s.act, Act::StartNow { .. }));
+        if self.slips.get(&about).is_some_and(starts) {
+            self.shows_who_waits();
+        }
         let Some(slip) = self.slips.get_mut(&about) else { return };
         let Some(at) = slip.acts.iter().position(|s| s.id == id) else { return };
         if h != slip.h {

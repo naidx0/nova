@@ -820,6 +820,50 @@
 .helper-acts.goes-on { flex-wrap: nowrap; }
 .helper-acts .icon { width: 20px; height: 20px; }
 .who-helps .helps:has(.goes-on) .helper-time { display: none; }
+/* What one can do for one that waits, and before that what it means. In a list it comes with the pointer. */
+.helper-starts { flex: none; display: flex; align-items: center; gap: 6px; }
+.helper-starts .act { height: 20px; }
+/* In a list the computer is a sign alone, where its words would lie over the name, and in the smallest window too. */
+.helper-starts [data-does="elsewhere"] .ico { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] { padding: 0 6px; }
+.who-helps .helper-starts [data-does="elsewhere"] > span { display: none; }
+.who-helps .helper-starts [data-does="elsewhere"] .ico { display: block; }
+@container pane (max-width: 760px) {
+  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] { padding: 0 6px; }
+  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] > span { display: none; }
+  :is(.helps, .helpers-row) .helper-starts [data-does="elsewhere"] .ico { display: block; }
+}
+.starts-cost { margin-right: 2px; font: var(--second); color: var(--words3); white-space: nowrap; }
+.helps > .helper-starts { position: absolute; top: 0; right: 0; height: 32px; margin-right: 36px; opacity: 0; pointer-events: none; }
+.helps:has(.helper-starts):hover, .helps:has(.helper-starts :focus-visible) { display: flex; align-items: center; border-radius: 10px; background: var(--helper-over, var(--soft)); }
+.helps:hover > .helper-starts, .helps > .helper-starts:has(:focus-visible) { position: static; opacity: 1; pointer-events: auto; }
+.helps:has(.helper-starts):hover .helper, .helps:has(.helper-starts :focus-visible) .helper { flex: 1; width: auto; min-width: 0; background: none; }
+.who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { max-width: none; }
+/* Of two lines both end before the presses. */
+.crew-list .helps > .helper-starts { height: 42px; }
+.crew-list .helps:has(.helper-starts):hover .helper { padding-right: 10px; }
+.crew-list .helps:has(.helper-end):has(.helper-starts):hover .helper-time { visibility: hidden; }
+/* Who that is and what a press means come first. The computer has its place in the other lists and in its own talk. */
+@container pane (max-width: 640px) {
+  .who-helps .helps:has(.helper-starts):hover .helper-first .helper-name { flex: 0 1 auto; }
+  .who-helps .helps:has(.helper-starts):hover .helper-now, .who-helps .helper-starts [data-does="elsewhere"] { display: none; }
+  .crew-list .helps > .helper-starts { flex-wrap: wrap; justify-content: flex-end; align-content: center; gap: 0 6px; width: 172px; }
+  .crew-list .starts-cost { flex: 0 0 100%; margin: 0; line-height: 18px; text-align: right; }
+}
+/* Over the box how long it waits gives way to what it waits for and what one can do. */
+.talk-now:has(.helper-starts) :is(.with-grows, .talk-since) { display: none; }
+.talk-now .helper-starts { margin: 0 -28px 0 auto; }
+/* Over the box a narrow window has them under the line: what is missing and what a press means are both said in full. */
+@container pane (max-width: 560px) {
+  .talk-now:has(.helper-starts) { flex-wrap: wrap; row-gap: 0; height: auto; }
+  .talk-now .helper-starts { flex: 0 0 calc(100% + 30px); justify-content: flex-end; height: 28px; margin-right: -30px; }
+  .talk-now .starts-cost { flex: 1; }
+  .talk-now .helper-starts .act { padding: 0 9px; }
+}
+@container pane (max-width: 440px) {
+  .talk-now .helper-starts [data-does="elsewhere"] > span { display: none; }
+  .talk-now .helper-starts [data-does="elsewhere"] .ico { display: block; }
+}
 /* How all of a swarm stand: a comb, in which each keeps its place. */
 .comb { position: relative; width: calc((var(--columns) + 0.5) * var(--wide)); height: calc(var(--wide) * 2.85); --wide: 16px; margin: 4px 10px 8px; }
 .comb-one { position: absolute; left: calc(var(--column) * var(--wide)); top: calc(var(--row) * var(--wide) * 0.87); width: var(--wide); height: calc(var(--wide) * 1.1); display: grid; place-items: center; border-radius: var(--r-chip); color: var(--who); }

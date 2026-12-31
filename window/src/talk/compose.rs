@@ -383,6 +383,11 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
     (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
+/// The line over the box.
+pub fn line_of(thing: ThingId) -> String {
+    format!("talk-now-{thing}")
+}
+
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
 fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
@@ -449,6 +454,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let leads = leads(nova, thing);
+    // It waits for room, and that a person can change.
+    let starts = nova.desk.starts_now(thing).and_then(|_| nova.desk.helper(thing));
     let there = leads.is_some()
         || away.is_some()
         || now.is_some()
@@ -482,7 +489,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                 </div>
             }
             if there {
-                <div class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
+                <div id={line_of(thing)} class="talk-now" class:only-signs={nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none()}>
                     if let Some(it) = away.as_ref().filter(|it| !it.engine) {
                         <div class="talk-does talk-gone" role="status">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}if it.waits { <span class="fades">{words::WAITS_HERE}</span> }</div>
                     } else if let Some(it) = &away {
@@ -511,6 +518,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </div>
                     }
                     <span class="with-grows"></span>
+                    if let Some(it) = &starts { {|doc: &mut Document, at| crew::starts(doc, at, thing, it, "own")} }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
                     if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({
