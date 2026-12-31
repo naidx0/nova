@@ -226,6 +226,24 @@ fn a_number_is_read_as_one_types_it_and_goes_in_steps() {
     assert_eq!(all.1.join(" "), "0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0");
 }
 
+/// What one types has no more digits than Nova shows, or a sum would hang on something that nobody sees.
+#[test]
+fn a_number_is_what_it_shows() {
+    let number = |line: &str| if let Field::Number(it) = field(line) { it } else { panic!("no number: {line}") };
+    let seat = number("A seat | €35 to €60, *€45");
+    for (typed, is) in [("42.40", 42.0), ("42.5", 43.0), ("59.99", 60.0), ("35.2", 35.0)] {
+        assert_eq!(seat.of(typed), Some(is), "{typed}");
+    }
+    let rate = number("Rate | 1.5 % to 6 % by 0.05, *3.1 %");
+    assert_eq!([rate.of("2.047"), rate.of("2.044")], [2.05, 2.04].map(Some));
+    for it in [seat, rate] {
+        for n in 0..500 {
+            let is = it.of(&format!("{:.3}", it.low + (it.high - it.low) * f64::from(n) / 500.0)).unwrap();
+            assert_eq!(it.of(&it.says(is)), Some(is), "{is}");
+        }
+    }
+}
+
 #[test]
 fn a_day_is_one_of_the_calendar() {
     assert_eq!(field("? | a day"), Field::Day { guess: None });

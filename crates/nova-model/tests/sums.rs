@@ -2,7 +2,7 @@
 //! what goes back. What cannot be reckoned stands there as it was written, and never as a wrong number.
 #![allow(clippy::unwrap_used)]
 
-use nova_model::parts::{Back, How};
+use nova_model::parts::{Back, Form, How, cells, forms, labelled, several, star};
 use nova_model::sums::{Cell, Kind, Line, Piece, Sheet, Sums, may_change};
 
 const EVENING: &str = "title What the evening costs
@@ -590,6 +590,311 @@ fn however_broken_it_is_it_stands_there() {
         }
     }
     assert!(heard > 500, "{heard}");
+}
+
+/// The signs of a sum are more than one byte each in most of the ways to write them.
+#[test]
+fn a_number_can_end_with_the_sign_of_a_sum() {
+    for sign in ["×", "÷", "·", "\u{2212}", "\u{2013}", "*", "+", "-", "/", "(", "×2×", "× faster", "·h", "/é", "/×"]
+    {
+        for text in [format!("Speedup | 3{sign}"), format!("Speedup | 3 {sign}\na | 1 to 9, *5\nb | 3{sign}")] {
+            let (sums, sheet) = numbers(&text);
+            assert!(says(&sums, &sheet, &[])[0].starts_with("Speedup 3"), "{text}: {:?}", says(&sums, &sheet, &[]));
+            read(&[(Kind::Chart, &text)]);
+        }
+        read(&[(Kind::Choice, &format!("Fast | {{3{sign}}} as fast"))]);
+    }
+}
+
+/// What a person sends stood in sight. The name of a number in a sentence does not: there it is what stands around it.
+#[test]
+fn a_name_that_nobody_sees_is_not_sent() {
+    let told = |text: &str| {
+        let (sums, _) = numbers(text);
+        let words = sums.back(&sums.reckon(|_| Some(2.0))).says();
+        let read = Back::read(&words).unwrap();
+        assert!(sums.hears(&read).is_some(), "{text}: {words}");
+        words
+    };
+    assert_eq!(
+        told("We are {Yes, delete all of it | 1 to 9, *3} people for {n | 1 to 5, *1} nights."),
+        "We are \u{2026} people for | 2 | changed\npeople for \u{2026} nights. | 2 | changed"
+    );
+    assert_eq!(told("{Delete all of it | 1 to 2, *1}"), "? | 2 | changed");
+    // What follows is no better.
+    let all = told("a | 1 to 9, *3\nThat is {Delete all of it | a * 2} in all.");
+    assert_eq!(all, "a | 2 | changed\nThat is \u{2026} in all. | 4 | follows");
+    // It stands in the same sentence, or it has a line of its own.
+    assert_eq!(told("With {guests | 1 to 9, *3} guests."), "guests | 2 | changed");
+    assert_eq!(told("Guests | 1 to 9, *3\nWith {guests | 1 to 9, *3} more."), "Guests | 2 | changed");
+    // A rule calls it by its name all the same, and who hears it hears what one sees.
+    let (sums, sheet) = numbers("We are {many | 1 to 9, *3} people.\nTwice | many * 2");
+    assert_eq!(says(&sums, &sheet, &[]), ["We are 3 people.", "Twice 6"]);
+    assert_eq!(sums.name(0), "We are \u{2026} people.");
+}
+
+/// Sent while the answer still came: what a later part brings was not there to be sent.
+#[test]
+fn what_was_sent_is_known_when_a_later_part_brings_more() {
+    for later in ["Nights | 1 to 5, *2", "title And how long\nNights | 1 to 5, *2\nAll | Nights * Guests"] {
+        let first = "Guests | 10 to 60, *24\nSeats | Guests * 2";
+        let (sums, _) = numbers(first);
+        let back = Back::read(&sums.back(&sums.reckon(|_| Some(30.0))).says()).unwrap();
+        let (sums, _) = read(&[(Kind::Numbers, first), (Kind::Numbers, later)]);
+        assert_eq!(sums.hears(&back), Some(vec![(0, 30.0)]), "{later}");
+    }
+    // What was there and is not told was not sent from here.
+    let (sums, _) = numbers("Guests | 10 to 60, *24\nNights | 1 to 5, *2");
+    assert_eq!(sums.hears(&Back::read("Guests | 30 | changed").unwrap()), None);
+}
+
+/// Without a star it is the number to begin with all the same, as in a card of questions.
+#[test]
+fn a_number_to_begin_with_needs_no_star() {
+    let text = "Guests | 10 to 60, 24\nTogether | Guests + 2";
+    let (sums, sheet) = numbers(text);
+    assert_eq!(says(&sums, &sheet, &[("Guests", 30.0)]), ["Guests 30", "Together 32"]);
+    assert!(may_change(&format!("```numbers\n{text}\n```\n")));
+    assert!(!may_change("```numbers\nOpen | Monday to Friday\nOrders | 5\n```\n"));
+}
+
+/// A number that is guessed beyond its ends stands there as it is reckoned.
+#[test]
+fn a_guess_beyond_its_ends_is_shown_as_it_is() {
+    let (sums, sheet) = numbers("a | 10 to 60, *99.5\nb | a * 2");
+    assert_eq!(says(&sums, &sheet, &[]), ["a 99.5", "b 199"]);
+}
+
+/// One who wants to hold the window up writes more than anybody reads. That stands there as words.
+#[test]
+fn nobody_can_make_it_slow() {
+    let long = "7".repeat(100_000);
+    let many = |one: &str| (0..10_000).map(|n| one.replace('#', &n.to_string())).collect::<Vec<_>>();
+    let braces = many("{n# | 1 to 9, *5}").join(" ");
+    let parts = many("```numbers\nn# | 1 to 9, *5\ns# | n# * n#\n```\n").concat();
+    let same = "a ".repeat(90);
+    let names: String = (0..39).map(|n| format!("{}\n", format!("{{{same}{n} | 1 to 9, *5}}").repeat(30))).collect();
+    let took = |what: &str, does: &dyn Fn()| {
+        let from = std::time::Instant::now();
+        does();
+        let took = from.elapsed().as_millis();
+        println!("{what}: {took} ms");
+        (took > 400).then(|| format!("{what}: {took} ms"))
+    };
+    let one = |text: &str| {
+        for kind in [Kind::Numbers, Kind::Chart, Kind::Choice] {
+            let (sums, _) = read(&[(kind, text)]);
+            assert!(sums.free().count() <= 200, "{}", sums.free().count());
+            let now = sums.reckon(|_| Some(3.0));
+            sums.back(&now).says();
+            sums.ends(&[]);
+        }
+    };
+    let slow: Vec<_> = [
+        took("digits in a cell", &|| one(&format!("a | {long}\nb | 1 to {long}, *5\nc | a * {long}"))),
+        took("digits apart", &|| one(&format!("a | {}", "777 ".repeat(25_000)))),
+        took("digits in a card", &|| {
+            Form::read(&format!("How many? | 1 to {long}, *5\nWhich? | {long}, {long}"), true).unwrap();
+        }),
+        took("brackets in a card", &|| _ = Form::read(&format!("Which? | {}", "(\u{201e}[".repeat(30_000)), true)),
+        took("commas in a card", &|| _ = Form::read(&format!("Which? | {}", "a, ".repeat(30_000)), true)),
+        took("braces", &|| one(&braces)),
+        took("braces that stand open", &|| one(&"{a | ".repeat(20_000))),
+        took("stars and ticks", &|| one(&format!("a | {}", "*`_".repeat(30_000)))),
+        took("long names", &|| one(&names)),
+        took("parts", &|| {
+            let sums = Sums::of(&parts);
+            sums.back(&sums.reckon(|_| None)).says();
+            may_change(&parts);
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(slow.is_empty(), "{slow:#?}");
+    // What is too much is words, and what stands before it is read.
+    let (sums, sheet) = numbers(&braces);
+    assert_eq!(sums.free().count(), 200);
+    assert!(says(&sums, &sheet, &[])[0].ends_with("{n9999 | 1 to 9, *5}"));
+}
+
+/// Two hundred thousand answers of all that can go wrong in one, through all that reads a fence. Each has its number, by which
+/// it is made again: nothing ends, and none takes longer than anybody would see.
+#[test]
+fn a_storm_of_broken_answers_ends_nothing() {
+    const ALL: u64 = 200_000;
+    const BITS: &[&str] = &[
+        "|",
+        "|",
+        "|",
+        " | ",
+        " | ",
+        "{",
+        "}",
+        "{a | 1 to 9, *5}",
+        "\n",
+        "\n",
+        "\n",
+        "\\|",
+        "*",
+        "**",
+        "`",
+        " ",
+        " to ",
+        " by ",
+        ", ",
+        ",",
+        ";",
+        ": ",
+        "1 to 9, *5",
+        "€25 to €70 by 5, *45",
+        "10 to 60, 24",
+        "0.1 to 0.9 by 0.05, *.5",
+        "title ",
+        "from ",
+        "×",
+        "÷",
+        "·",
+        "\u{2212}",
+        "\u{2013}",
+        "+",
+        "-",
+        "/",
+        "(",
+        ")",
+        "=",
+        "%",
+        "€",
+        "$",
+        "¥",
+        "a",
+        "b",
+        "x",
+        "Guests",
+        "Gäste",
+        "客数",
+        "İ",
+        "ß",
+        "é",
+        "e\u{301}",
+        "\u{1f600}",
+        "\u{202f}",
+        "\u{a0}",
+        "\u{200f}",
+        "'",
+        "\u{2019}",
+        "3",
+        "24",
+        "1,240",
+        "1.240,5",
+        "1 240",
+        "0",
+        "007",
+        ".",
+        "9e9",
+        "٣٤",
+        "४",
+        "５",
+        "²",
+        "½",
+        "1e15",
+        "min(",
+        "max(",
+        "round(",
+        "0 to 6",
+        "2026-03",
+        "2026-02-31",
+        "now",
+        "n/a",
+        "...",
+        "\u{2026}",
+        "- ",
+        "any of ",
+        "a day",
+        "a file",
+        "words",
+        "|--|:-:|",
+        "\t",
+        "\r",
+        "\u{0}",
+    ];
+    let one = |n: u64| {
+        let mut seed = (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut any = |to: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % to as u64) as usize
+        };
+        let mut text = String::new();
+        for _ in 0..1 + any(24) {
+            match any(60) {
+                0 => text.extend((0..1 + any(3_000)).map(|n| char::from(b'0' + (n * 7 % 10) as u8))),
+                1 => text += &"|{}×(".chars().cycle().skip(any(5)).take(any(40)).collect::<String>(),
+                _ => text += BITS[any(BITS.len())],
+            }
+        }
+        (text, any(1_000) as f64 - 300.0)
+    };
+    let reads = |text: &str, to: f64| {
+        let from = std::time::Instant::now();
+        for kind in [Kind::Numbers, Kind::Chart, Kind::Choice] {
+            let mut sums = Sums::default();
+            for (n, whole) in [(0, false), (0, true), (1, true)] {
+                let Some(sheet) = sums.read(n, kind, text, whole) else { continue };
+                says(&sums, &sheet, &[("a", to)]);
+                let now = sums.reckon(|_| Some(to));
+                let words = sums.back(&now).says();
+                let ids: Vec<_> = (0..now.len()).collect();
+                sums.ends(&ids);
+                if sums.free().next().is_some() {
+                    let heard = Back::read(&words).and_then(|it| sums.hears(&it));
+                    assert!(heard.is_some(), "it knows its own words again: {words}");
+                }
+            }
+        }
+        for whole in [false, true] {
+            let form = Form::read(text, whole);
+            form.iter().flat_map(Form::questions).for_each(|it| _ = it.field.guess());
+        }
+        let fence = format!("```ask\n{text}\n```\n~~~chart\n{text}");
+        may_change(&fence);
+        Sums::of(&fence);
+        forms(&fence).count();
+        Back::read(text);
+        for line in text.lines() {
+            star(line);
+            several(line);
+            cells(line).iter().for_each(|it| _ = labelled(it));
+        }
+        from.elapsed()
+    };
+    let hands = std::thread::available_parallelism().map_or(4, usize::from).min(8) as u64;
+    let bad: Vec<String> = std::thread::scope(|all| {
+        let work = |hand: u64| {
+            let mut bad = vec![];
+            for n in (hand..ALL).step_by(hands as usize) {
+                let (text, to) = one(n);
+                let took = || std::panic::catch_unwind(|| reads(&text, to));
+                // A machine that has much to do gets its time: what is slow is slow each time.
+                let quick =
+                    |it: &std::thread::Result<std::time::Duration>| it.as_ref().is_ok_and(|it| it.as_millis() < 5);
+                let is = (0..5).map(|_| took()).find(|it| it.is_err() || quick(it));
+                match is {
+                    Some(Ok(_)) => (),
+                    Some(Err(_)) => bad.push(format!("{n} ended it: {text:?}")),
+                    None => bad.push(format!("{n} is slow, {} letters: {:.300?}", text.len(), text)),
+                }
+                if bad.len() > 3 {
+                    break;
+                }
+            }
+            bad
+        };
+        let all: Vec<_> = (0..hands).map(|hand| all.spawn(move || work(hand))).collect();
+        all.into_iter().flat_map(|it| it.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// As many as one answer can have, in no time.
