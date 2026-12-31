@@ -28,4 +28,5 @@ Its unit tests run with `cargo test --lib --features custom-gpu` in this folder,
 left out, and so are their tests. One of theirs counts what the whole program sends to the graphics
 (`readback_only_target_reads_without_submitting_a_blit_buffer`), and can be red beside others and green alone.
 Two of theirs wait a minute for shaders, and here five (`PATIENCE`): a Windows without a graphics card needs longer.
+One of the two holds all threads that could help it, so it has the machine to itself (`.config/nextest.toml`).
 Is a red one ours or theirs? `Test: windows:kit:--own test(name)` runs it in their code too, in the same job.
