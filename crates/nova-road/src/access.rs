@@ -114,7 +114,6 @@ pub(crate) struct Live {
     pub revoked: AtomicBool,
     pub answered: AtomicBool,
     pub watch: Option<crate::dial::Watch>,
-    stand: Arc<Stand>,
     pub reused: tokio::sync::Notify,
 }
 
@@ -128,9 +127,6 @@ impl Live {
     }
     /// Why something failed on it. It can have been stopped here since the last check.
     pub fn why(&self, error: io::Error) -> io::Error {
-        if crate::wire::says_bye(&self.peer) {
-            self.stand.bye();
-        }
         self.check().err().unwrap_or_else(|| crate::wire::why(&self.peer, error))
     }
     fn stop(&self) {
@@ -436,12 +432,12 @@ impl Access {
         });
         if !known {
             book.lines.push(peer.weak_handle());
+            stand.listens(&peer);
         }
         let live = Arc::new(Live {
             peer,
             thread,
             watch,
-            stand,
             revoked: AtomicBool::new(false),
             answered: AtomicBool::new(false),
             reused: tokio::sync::Notify::new(),

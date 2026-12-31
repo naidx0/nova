@@ -3,10 +3,11 @@
 //! That is certain when it said goodbye, or when for a long time nothing at all came from it, while somebody here tried to
 //! reach it and the net of this computer is proven to work. Anything else is "not known": it may be busy, or it is this
 //! computer that has no net, or slept itself.
+use iroh::endpoint::Connection;
 use n0_future::time::{Instant, SystemTime, sleep};
 use std::{
     future::Future,
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use tokio::sync::Notify;
@@ -50,8 +51,23 @@ impl Stand {
         *self.quiet() = None;
     }
 
+    /// Hears it when this line ends with a goodbye. That counts when it comes, and once: whoever reads the line later only hears
+    /// the same again, and the computer there can be back since.
+    pub fn listens(self: &Arc<Self>, line: &Connection) {
+        let (stand, ends) = (self.clone(), line.weak_handle().closed());
+        let hears = async move {
+            if ends.await.is_some_and(|it| crate::wire::is_bye(&it.reason)) {
+                stand.bye();
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::spawn(hears);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(hears);
+    }
+
     /// It said that it goes.
-    pub fn bye(&self) {
+    fn bye(&self) {
         let now = Instant::now();
         *self.quiet() = Some(Quiet { since: now, looked: (now, SystemTime::now()), heard: 0, away: true });
         self.news.notify_waiters();
