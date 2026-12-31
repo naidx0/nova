@@ -1386,7 +1386,10 @@ impl Speaks {
                 words::ran(said, exit)
             };
             let unheard = clock && update["will_wake"] != true;
-            desk.call(id, Call { state, report_exit, unheard, result, out: words::said(said), ..call });
+            desk.call(
+                id,
+                Call { state, report_exit, unheard, result, out: words::said(said), inked: words::inked(said), ..call },
+            );
         }
         desk.runs_on(&self.background);
     }
@@ -1754,9 +1757,14 @@ fn describe(call: &Value, desk: &Desk) -> Call {
         }
         _ => words::found(&said),
     };
+    let inked = match (&tool, state) {
+        (Tool::Run, CallState::Running) if said.is_empty() => words::inked(text(&call["rawOutput"]["stdout"])),
+        (Tool::Run, _) => words::inked(&printed),
+        _ => vec![],
+    };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
+    Call { out, inked, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
@@ -1798,6 +1806,32 @@ mod tests {
     use super::*;
     use crate::Event;
     use nova_model::Changes;
+
+    /// What a command has printed so far stands in its step while it runs: OpenCode since 1.2.20 sends all of it again each time
+    /// that there is more, and Grok Build and others can say it beside that.
+    #[test]
+    fn what_a_command_prints_is_there_while_it_runs() {
+        let desk = Desk::new(words::Folder::new(&env::temp_dir().join("work")));
+        let mut calls = HashMap::new();
+        let mut hears = |more: Value| {
+            let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "kind": "execute", "title": "bash",
+                "status": "in_progress", "rawInput": {"command": "npm test"}});
+            update.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            describe(&merge(&mut calls, &update), &desk)
+        };
+        let says = |text: &str| json!({"content": [{"type": "content", "content": {"type": "text", "text": text}}]});
+        for (more, out) in [
+            (json!({}), ""),
+            (says("till.ts ok"), "till.ts ok"),
+            (says("till.ts ok\nreceipt.ts ok"), "till.ts ok\nreceipt.ts ok"),
+        ] {
+            let call = hears(more);
+            assert_eq!((call.state, &*call.out, &*call.result), (CallState::Running, out, ""));
+        }
+        let beside = json!({"title": "npm test", "kind": "execute", "status": "in_progress",
+            "rawInput": {"command": "npm test"}, "rawOutput": {"stdout": "till.ts ok"}});
+        assert_eq!(describe(&beside, &desk).out, "till.ts ok");
+    }
 
     /// The path only in the change, the exit code only in the output: as Copilot 1.0.129 sends them.
     #[test]

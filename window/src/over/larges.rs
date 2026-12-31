@@ -113,10 +113,12 @@ pub struct Goes {
 }
 
 /// The large window of Nova under this place of this one, and where in it that is. Of two the one that was in front last.
-pub fn under_hand(nova: &Nova, id: TabId, (x, y): (f32, f32)) -> Option<(u32, (f32, f32))> {
-    if !can_go(nova, id) {
-        return None;
-    }
+pub fn under_hand(nova: &Nova, id: TabId, at: (f32, f32)) -> Option<(u32, (f32, f32))> {
+    if can_go(nova, id) { window_at(nova, at) } else { None }
+}
+
+/// The same for what only is given there and stays where it is.
+pub fn window_at(nova: &Nova, (x, y): (f32, f32)) -> Option<(u32, (f32, f32))> {
     both(|b| {
         let own = b.larges.iter().find(|it| it.no == nova.no)?.stands()?;
         let (x, y) = (own.x + x, own.y + y);
@@ -202,6 +204,7 @@ fn comes_back(nova: &mut Nova) {
 /// This window closes. A tab that was just let go is where it was before.
 pub fn closes(nova: &mut Nova) {
     super::hand::leaves(nova.no);
+    crate::moving::leaves(nova);
     match both(|b| b.goes.as_ref().map(|it| (it.from, it.to))) {
         Some((from, _)) if from == nova.no => comes_back(nova),
         Some((from, to)) if to == nova.no => tells(from, comes_back),

@@ -89,7 +89,7 @@ async fn handed_over_without_a_sign_it_is_not_sure_and_not_sent_again() {
 }
 
 #[tokio::test]
-async fn cut_off_while_words_stream_it_keeps_them_and_can_go_on() {
+async fn cut_off_while_words_stream_it_keeps_them_and_goes_on_with_what_waits() {
     let (folder, mut host, mut w, thing) = desk().await;
     let item = w.say(thing, "run make\ntype 5000").await;
     let waits = w.say(thing, "say and push it").await;
@@ -100,23 +100,24 @@ async fn cut_off_while_words_stream_it_keeps_them_and_can_go_on() {
     w.until("enough of them", |w| w.words(thing).last().is_some_and(|t| t.len() > 60)).await;
     let seen = w.words(thing).last().unwrap().to_string();
     kill(&mut host, &mut w).await;
-    w.ended(thing, 1).await;
-    assert_eq!((w.sent(item), w.ends(thing)), (Some(Sent::Taken), vec![Why::CutOff]));
-    let kept = w.words(thing).last().unwrap().to_string();
+    // What waited behind it was never sent, so it goes now, and once.
+    w.ended(thing, 2).await;
+    assert_eq!((w.sent(item), w.ends(thing)), (Some(Sent::Taken), vec![Why::CutOff, Why::Done]));
+    let kept = w.words(thing)[0].to_string();
     // Not a letter that a window has shown is missing.
     assert!(seen.len() > 60 && kept.starts_with(&seen), "{kept}\n{seen}");
     w.assert_closed(thing);
-    assert_eq!(w.sent(waits), Some(Sent::NotSent));
-    assert_eq!((times_told(folder.path(), "run make"), times_told(folder.path(), "say and push")), (1, 0));
+    assert_eq!(w.sent(waits), Some(Sent::Taken));
+    assert_eq!((times_told(folder.path(), "run make"), times_told(folder.path(), "say and push")), (1, 1));
 
     let again = w.say(thing, "say here again").await;
-    w.ended(thing, 2).await;
-    assert_eq!(w.ends(thing), [Why::CutOff, Why::Done]);
+    w.ended(thing, 3).await;
+    assert_eq!(w.ends(thing), [Why::CutOff, Why::Done, Why::Done]);
     assert_eq!(w.sent(again), Some(Sent::Taken));
-    assert_eq!(w.words(thing), [kept.as_str(), "here again"]);
+    assert_eq!(w.words(thing), [kept.as_str(), "and push it", "here again"]);
     assert_eq!(times_told(folder.path(), "say here again"), 1);
     assert_eq!(times_told(folder.path(), "run make"), 1);
-    assert_eq!(times_told(folder.path(), "say and push"), 0);
+    assert_eq!(times_told(folder.path(), "say and push"), 1);
     assert!(told(folder.path()).iter().any(|l| l.starts_with("start fine resume=Some(\"talk-1\")")));
 }
 

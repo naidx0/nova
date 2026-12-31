@@ -3,7 +3,8 @@
 //! Each paints itself from the clock of the picture and asks for the next one while it moves and can be seen. Nothing of
 //! the document changes for that, and at rest nothing is drawn.
 
-mod cells;
+pub mod boxed;
+pub mod cells;
 mod face;
 mod gleam;
 pub mod lent;

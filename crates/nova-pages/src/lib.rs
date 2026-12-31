@@ -8,6 +8,7 @@
 
 pub mod chrome;
 pub mod extension;
+pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
 mod icon;
@@ -22,6 +23,7 @@ mod look;
 mod mac;
 pub mod others;
 mod program;
+pub mod programs;
 mod reads;
 mod rests;
 mod shut;
@@ -62,7 +64,7 @@ pub fn fills_the_screen(address: &str) -> String {
 }
 #[cfg(all(windows, debug_assertions))]
 #[doc(hidden)]
-pub use win::TOLD;
+pub use win::{LOSES_THE_END, SAYS_NO, TOLD};
 #[cfg(windows)]
 pub use win::{Pages, Was, extends, hello_goes, hello_there};
 

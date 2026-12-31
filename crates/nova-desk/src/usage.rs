@@ -713,7 +713,13 @@ pub fn weekday(day: i64) -> &'static str {
     ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][day.rem_euclid(7) as usize]
 }
 
-/// "23 December". The years are counted from March, so that the day of a leap year is the last one.
+/// "23 December", and "23 December 2025" when `today` is in another year.
+pub(crate) fn dated(day: i64, today: i64) -> String {
+    let year = |day| calendar(day).2;
+    if year(day) == year(today) { date(day) } else { format!("{} {}", date(day), year(day)) }
+}
+
+/// "23 December".
 pub(crate) fn date(day: i64) -> String {
     const NAMES: [&str; 12] = [
         "March",
@@ -729,11 +735,19 @@ pub(crate) fn date(day: i64) -> String {
         "January",
         "February",
     ];
+    let (day, month, _) = calendar(day);
+    format!("{day} {}", NAMES[month as usize])
+}
+
+/// The day of a month, that month from March, 0, to February, and the year. The years are counted from March, so that the day
+/// of a leap year is the last one.
+fn calendar(day: i64) -> (i64, i64, i64) {
+    let era = (day + 719_468).div_euclid(146_097);
     let of_era = (day + 719_468).rem_euclid(146_097);
     let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
     let of_year = of_era - (365 * year + year / 4 - year / 100);
     let month = (5 * of_year + 2) / 153;
-    format!("{} {}", of_year - (153 * month + 2) / 5 + 1, NAMES[month as usize])
+    (of_year - (153 * month + 2) / 5 + 1, month, era * 400 + year + i64::from(month >= 10))
 }
 
 /// A model that no list has a name for, by its id: "claude-opus-5-6[1m]" is "Opus 5.6", "gpt-6.2-sol" is "GPT-6.2 Sol".

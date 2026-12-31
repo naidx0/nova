@@ -9,7 +9,7 @@ use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton
 
 use super::*;
 use crate::control::came::tests::{boat, opens, row_of};
-use crate::devices::tests::{joins_with, screen as window, screen_with};
+use crate::devices::tests::{joins_with, screen_with};
 use crate::terminal::tests as shells;
 use crate::tests::Screen;
 use crate::windows::tests as lent;
@@ -28,8 +28,13 @@ impl Two {
 
     /// `before`: what the first computer has already.
     fn with(before: impl FnOnce(&std::path::Path)) -> Self {
+        Self::both(before, |_| ())
+    }
+
+    /// And what the second one has.
+    fn both(before: impl FnOnce(&std::path::Path), there: impl FnOnce(&std::path::Path)) -> Self {
         let book = MemoryLookup::new();
-        let (mut a, b) = (screen_with("Desk", &book, before), window("Laptop", &book));
+        let (mut a, b) = (screen_with("Desk", &book, before), screen_with("Laptop", &book, there));
         a.say("say Before anybody came");
         a.until("the answer", |s| s.says(".answer").contains("Before anybody came"));
         let thing = a.window.nova.here().unwrap();
@@ -160,6 +165,49 @@ fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
     assert!(b.window.nova.desk.thing(thing).is_none(), "also not the next time");
 }
 
+/// What an agent asks in a room is answered by whoever may ask it, and everybody sees the answer. Who may only write reads it.
+/// A file of a guest lies on another computer than the agent, so it goes the way that files go there: with the box.
+#[test]
+fn a_card_in_a_room_is_answered_by_whoever_may_ask_its_agent() {
+    const SEND: &str = "[data-does=send-card]";
+    let mut two = Two::new();
+    two.comes(&["#may-write"], "Visitor");
+    escape(&mut two.a);
+    let (thing, guest) = (two.thing, two.guest());
+    let asks = crate::shown::card_tests::EASTER.replace('\n', "\\n");
+    two.a.say(&format!("@agent say {asks}"));
+    two.here("the card at its owner", |s| !s.all(SEND).is_empty());
+    two.there("the card at the guest", |s| !s.all(".ask-foot").is_empty());
+    assert!(two.b.all(SEND).is_empty(), "nothing there does nothing");
+    assert_eq!(two.b.says(".ask-foot"), "Only who may ask the agent here can answer");
+    two.a.window.nova.act(|d| d.let_guest(thing, guest, May::Ask));
+    two.there("they may ask now", |s| !s.all(SEND).is_empty());
+    let line = two.b.all(".ask-line")[3];
+    two.b.press_with(line, PointerButton::Primary);
+    two.b.run(200.0);
+    assert!(two.b.all("[data-does=choose-file]").is_empty());
+    assert!(two.b.says(".ask-body.is-open").contains("Add the file to the box below"), "{}", two.b.says(".ask-card"));
+    two.b.press(SEND);
+    let answered = |s: &Screen| s.all(SEND).is_empty() && s.each(".ask-line.is-done").len() == 4;
+    two.go("both see the answer", |t| answered(&t.a) && answered(&t.b));
+    for s in [&two.a, &two.b] {
+        assert_eq!(s.each(".said .bubble").last().map(String::as_str), Some("As you guessed"));
+    }
+    two.go("its agent has it", |t| t.a.log().contains("Which boxes? | Small, Family | as you guessed"));
+    two.go("and is done", |t| t.a.window.nova.desk.running().is_empty());
+    // The same for a choice of one thing.
+    two.a.say("@agent say ```choice\\nThe blue one\\nThe green one\\n```");
+    two.there("a choice, and no more of it comes", |s| !s.all(".part-asks:not(.still-comes) .part-pick").is_empty());
+    // It comes up from behind the box, and nobody presses it there.
+    two.b.run(600.0);
+    let blue = two.b.all(".part-pick")[0];
+    two.b.press_with(blue, PointerButton::Primary);
+    two.b.press("[data-does=send-picks]");
+    two.go("its agent has that too", |t| {
+        t.a.log().lines().any(|it| it.contains("The blue one") && !it.contains("choice"))
+    });
+}
+
 #[test]
 fn what_nobody_chose_is_the_smallest_and_it_can_be_changed_while_they_are_there() {
     let mut two = Two::new();
@@ -207,11 +255,48 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
     assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
 }
 
+/// The sixth digit is enough, and many press Enter after it all the same. When they were in by then that Enter was an empty
+/// name: the sheet went before anybody had read it, and nobody was asked again.
+#[test]
+fn the_enter_behind_the_digits_is_no_name() {
+    let mut two = Two::new();
+    let (link, digits) = two.offer(&[]);
+    joins_with(&mut two.b, &link, &digits);
+    two.there("it asks for a name", |s| !s.all("#room-named").is_empty());
+    let b = &mut two.b;
+    b.key(Key::Enter, Modifiers::default());
+    b.run(400.0);
+    assert!(!b.all("#room-named").is_empty(), "it still asks");
+    b.press("#room-named");
+    b.run(400.0);
+    b.types("Ada");
+    assert_eq!(b.typed("#room-name"), "Ada", "also with its button, and the keyboard is where the name goes");
+    b.key(Key::Enter, Modifiers::default());
+    two.here("the sheet says who came", |s| s.says(".room-person").contains("Ada"));
+    assert!(two.b.all("#room-named").is_empty());
+    // Who gives none goes without one: with "Not now", and with Escape.
+    let not_now: fn(&mut Screen) = |s| s.press("#room-cancel");
+    for leaves in [not_now, escape] {
+        let mut two = Two::new();
+        let (link, digits) = two.offer(&[]);
+        joins_with(&mut two.b, &link, &digits);
+        two.there("it asks for a name", |s| !s.all("#room-named").is_empty());
+        two.b.run(200.0);
+        leaves(&mut two.b);
+        two.b.run(400.0);
+        assert!(two.b.all("#room-named").is_empty(), "it lets them go");
+    }
+}
+
 /// The letter of the boat over the first session of the list, and let go.
 fn pulls_the_boat(s: &mut Screen) {
+    pulls_the(s, "The boat");
+}
+
+fn pulls_the(s: &mut Screen, letter: &str) {
     opens(s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
-    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(s.one(".session .what")));
+    let (from, to) = (s.middle(row_of(s, letter)), s.middle(s.one(".session .what")));
     s.pulls(from, to);
     s.run(300.0);
 }
@@ -238,6 +323,69 @@ fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
     two.a.say("@agent What is left for me?");
     two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
     assert!(two.a.all("#gives-yes").is_empty(), "it was said already");
+}
+
+/// The sheet asks before it is shared, for what it names and for nothing else in the box.
+#[test]
+fn each_letter_in_the_box_is_asked_about_by_its_name() {
+    let mut two = Two::with(boat);
+    let thing = two.thing;
+    pulls_the_boat(&mut two.a);
+    two.a.press(".session .what");
+    two.comes(&[], "Ben");
+    escape(&mut two.a);
+    pulls_the(&mut two.a, "Your order");
+    assert!(two.a.says(".deletes").contains("Your order\" to Ben?"), "{}", two.a.says(".deletes"));
+    two.a.press("#gives-yes");
+    two.a.run(300.0);
+    assert_eq!(two.a.window.nova.desk.paper(thing).files.len(), 2);
+    two.a.press(".session .what");
+    two.a.say("@agent What is left for me?");
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    assert!(!two.a.log().contains(nova_model::FROM_INBOX));
+    two.a.press("#gives-yes");
+    two.here("the agent has both", |s| s.log().contains(nova_model::FROM_INBOX));
+}
+
+/// The session of somebody else does not light up, and the hand says why. Let go there it goes back.
+#[test]
+fn over_the_session_of_somebody_else_a_letter_says_why_it_cannot_go_there() {
+    let mut two = Two::both(|_| (), boat);
+    two.comes(&["#may-ask"], "Ben");
+    let (thing, s) = (two.thing, &mut two.b);
+    s.run(300.0);
+    opens(s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3);
+    let line = s.one(&format!("#side-{thing}, #in-{thing}"));
+    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(line));
+    s.carries(from, to);
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    // It opens for nobody who holds something that it cannot take.
+    s.run(900.0);
+    assert_eq!(s.window.nova.desk.front(), View::Control);
+    let ((x, y), pointer, mods) = (to, Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerUp { x, y, button: PointerButton::Primary, pointer, mods });
+    s.run(600.0);
+    assert!(s.all(".carried").is_empty() && s.window.nova.desk.paper(thing).files.is_empty());
+    assert_eq!((s.all(".mail-one").len(), s.window.nova.note()), (3, None));
+}
+
+/// Whose it is not says so, and no new session has it instead.
+#[test]
+fn a_file_over_the_session_of_somebody_else_goes_nowhere() {
+    use crate::gives::files_tests::{comes, drops, file, nothing_is_left};
+    let mut two = Two::both(|_| (), boat);
+    two.comes(&["#may-ask"], "Ben");
+    let (thing, s) = (two.thing, &mut two.b);
+    s.run(300.0);
+    let path = file(s, "prices.txt");
+    let line = s.one(&format!("#side-{thing}, #in-{thing}"));
+    let (at, tabs) = (s.middle(line), s.window.nova.desk.tabs().len());
+    comes(s, at, 1);
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), ("Not your session".into(), 0));
+    drops(s, at, &[&path]);
+    assert_eq!((s.window.nova.desk.paper(thing).files.len(), s.window.nova.desk.tabs().len()), (0, tabs));
+    nothing_is_left(s);
 }
 
 /// It lay in the box when somebody came in: they are asked about before it goes.
@@ -668,7 +816,8 @@ fn read_what_is_chosen_is_done_where_an_invitation_was_only_made() {
     two.offer(&["#may-ask"]);
     escape(&mut two.a);
     escape(&mut two.a);
-    assert!(two.a.window.nova.desk.room(thing).is_some_and(|it| it.alone()));
+    // The digits are there a moment before its engine has written the invitation down.
+    two.a.until("nobody came", |s| s.window.nova.desk.room(thing).is_some_and(|it| it.alone()));
     assert!(settings(&mut two.a), "after it: {}", two.a.window.ui.input_value(two.a.one(&format!("#box-{thing}"))));
 }
 
@@ -1021,4 +1170,76 @@ fn room_names_the_one_that_stays_is_itself_when_one_written_alike_is_deleted() {
     two.a.say("@agent say agent replied");
     two.here("the next answer", |s| s.says(".answer").contains("agent replied"));
     assert!(!two.a.says(".answer").contains("it is for you"), "it was for the person: {}", two.a.text());
+}
+
+/// Whoever comes into a room sees nothing of where the things of its owner work, nor that they have another computer.
+#[test]
+fn a_guest_sees_nothing_of_what_works_where() {
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    crate::control::tests::connected(&mut two.b);
+    two.b.run(400.0);
+    let says = two.b.says(".set");
+    assert!(two.b.all(".plug-places").is_empty(), "one computer of their own: {says}");
+    for word in [
+        "Works here",
+        "works here",
+        "work here",
+        "Needs the other",
+        "Needs another",
+        "Works while",
+        "Works through",
+        "Sign in to all",
+        "a sign-in",
+        "Desk",
+    ] {
+        assert!(!says.contains(word), "{word} in {says}");
+    }
+    assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);
+}
+
+/// By hand the card says who gets it before one lets go. Nothing says so in the menu, so it asks before it is shared, and
+/// tells what became of it.
+#[test]
+fn from_the_menu_it_asks_before_it_is_shared() {
+    use crate::float::Under;
+    use crate::gives;
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let terminal = shells::shell(&mut two.a);
+    two.a.window.nova.act(|d| d.go(View::Thing(thing)));
+    let to = two.a.window.nova.desk.thing(thing).unwrap().name.clone();
+    for search in [false, true] {
+        for (answer, there) in [("#gives-no", false), ("#gives-yes", true)] {
+            let was = card(&two.a, thing).map(|it| it.id);
+            let given = gives::held(&two.a.window.nova, terminal).unwrap();
+            gives::chooses(&mut two.a.window.nova, given, Under::Node("tabs".into()));
+            two.a.run(300.0);
+            if search {
+                two.a.choose("Search sessions");
+                two.a.run(400.0);
+                two.a.types(&to[..5]);
+                two.a.until("it is found", |s| s.all(".hit").len() == 1);
+                two.a.key(Key::Enter, Modifiers::default());
+            } else {
+                two.a.choose(&to);
+            }
+            two.a.run(300.0);
+            assert!(two.a.says(".deletes").contains("Shop\" to Ben?"), "{}", two.a.text());
+            assert_eq!(card(&two.a, thing).map(|it| it.id), was, "not before the answer");
+            two.a.press(answer);
+            if there {
+                two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
+                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+                let id = card(&two.a, thing).unwrap().id;
+                two.a.window.nova.act(|d| d.unshare(thing, id));
+                two.here("it is shared no more", |s| card(s, thing).is_some_and(|it| !it.open));
+            } else {
+                two.a.run(300.0);
+                assert_eq!(card(&two.a, thing).map(|it| it.id), was);
+            }
+        }
+    }
 }

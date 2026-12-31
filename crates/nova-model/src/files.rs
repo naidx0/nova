@@ -41,6 +41,12 @@ impl From<Paths> for Files {
 }
 
 impl Files {
+    /// How large all of it is in memory: the paths, and what makes looking for one quick.
+    pub fn bytes(&self) -> usize {
+        let paths = self.paths.iter().map(|it| it.capacity() + size_of::<String>());
+        paths.sum::<usize>() + self.plain.capacity() + self.starts.capacity() * size_of::<(u32, u8, u32)>()
+    }
+
     /// To send them. Whoever gets them makes the order.
     pub fn bare(folder: String, paths: Vec<String>) -> Self {
         Self { folder, paths, ..Self::default() }
@@ -249,6 +255,17 @@ pub fn file_url(path: &str) -> String {
     let path: String =
         path.chars().map(|c| if "%?# ".contains(c) { format!("%{:02X}", c as u32) } else { c.into() }).collect();
     format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" })
+}
+
+/// The ends of names of programs, and of what they read.
+pub const CODE: &str = " bash c cc cpp cs css dart go h hpp java js json jsx kt less lua mjs php plist ps1 py rb rs scala scss sh sql \
+    svelte swift toml ts tsx vue xml yaml yml zig zsh ";
+
+/// A program or what one reads: no document that a person asked for.
+pub fn is_code(url: &str) -> bool {
+    let Some(path) = file_path(url) else { return false };
+    let end = path.rsplit_once('.').map(|(_, end)| format!(" {} ", end.to_ascii_lowercase()));
+    FileKind::of(&path) == FileKind::Text && end.is_some_and(|end| CODE.contains(&end))
 }
 
 /// The file at this address.

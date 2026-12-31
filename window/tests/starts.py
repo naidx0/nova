@@ -25,10 +25,12 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
+`--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
- `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
+`--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
+`--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
@@ -506,7 +508,9 @@ def main():
     ask.add_argument("--parts", action="store_true")
     ask.add_argument("--ways", nargs="?", const="all", help="with --parts: what each word to the engine of the pages brings, or only those of these numbers: 0,7,8")
     ask.add_argument("--heavy", action="store_true", help="with --parts: pages that hold as much as those of people")
+    ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
+    ask.add_argument("--scrolls", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -517,6 +521,9 @@ def main():
         root = pathlib.Path(__file__).resolve().parents[2]
         subprocess.run(["cargo", "build", "--release", "--locked", "-p", "nova-mcp"], cwd=root, check=True)
         return tools_weigh.main([*(it.resolve() for it in ask.exes), root / "target/release/nova-mcp.exe"])
+    if ask.afar:
+        import afar
+        return afar.main([it.resolve() for it in ask.exes])
     out = pathlib.Path(os.environ.get("STARTS_OUT") or tempfile.mkdtemp(prefix="starts-out-"))
     out.mkdir(exist_ok=True)
     os.environ["STARTS_OUT"] = str(out)
@@ -527,15 +534,18 @@ def main():
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
     print(f"{psutil.cpu_count()} processors, {psutil.virtual_memory().total >> 30} GB, rounds {ask.rounds}, " + ", ".join(f"{name} {exe.stat().st_size / 1e6:.1f} MB" for name, exe in zip(names, ask.exes)), flush=True)
     try:
-        if ask.rest:
-            from rests import rest
-            return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.grows:
             import parts_grow, parts_hold
             return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
             return parts_hold.ways(programs[0], min(ask.rounds, 2), ask.ways) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3), "heavy" if ask.heavy else "page")
+        if ask.rest:
+            from rests import rest
+            return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.scrolls:
+            import scrolls_windows
+            return scrolls_windows.scrolls(programs, ask.rounds, room, out)
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")

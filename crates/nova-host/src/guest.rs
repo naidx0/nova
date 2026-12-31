@@ -259,6 +259,8 @@ impl Guest {
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     t.only = None;
+                    // Which other session of the owner it took over from, and how far its work is.
+                    t.relay = nova_model::Relay::default();
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // When the owner put it away, and which of their programs began it.
@@ -346,6 +348,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough.
                 Body::Call(call) => {
                     call.out.clear();
+                    call.inked.clear();
                     call.at.clear();
                     (call.picture, call.helper) = (None, None);
                     if matches!(call.state, nova_model::CallState::Running | nova_model::CallState::CutOff) {
@@ -359,6 +362,7 @@ impl Guest {
                     // Where an agent read can be a place of the owner alone.
                     it.read = None;
                 }
+                Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
@@ -503,8 +507,8 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, unnamed, renews, browser, differs, before, only, waiting,
-            settled_at, caller, commands, ran, cloud, follows,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, unnamed, renews, browser, differs,
+            before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
@@ -517,10 +521,11 @@ mod tests {
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows), (false, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, differs, before), (vec![], None, None, vec![], Vec::<String>::new()));
-        assert!(browser == Default::default() && waiting.is_empty());
+        assert_eq!((lasting, nick, face, tidy, panels), (vec![], None, None, None, None));
+        assert_eq!((differs, before), (vec![], Vec::<String>::new()));
+        assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
@@ -587,7 +592,7 @@ mod tests {
         assert_eq!((words.matches("claude").count(), words.matches("opus").count()), (3, 3), "{words}");
     }
 
-    /// Where an agent of the owner read can be a place of theirs alone.
+    /// Where an agent of the owner read can be a place of theirs alone, and a number that leads nowhere says nothing.
     #[test]
     fn no_item_tells_a_guest_where_an_agent_read() {
         use nova_model::{
@@ -599,8 +604,10 @@ mod tests {
         kept.takes(Page::new(&Seen { address: "https://ours.example/plans".into(), ..Seen::default() }, 1));
         let ended = Ended { read: Some(kept.since(0, &[1].into()).into()), ..Ended::default() };
         let item = |body| Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
-        let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended))]);
+        let words = Body::Words { text: "It costs 4 euros [s1].".into(), done: true };
+        let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended)), item(words)]);
         assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
+        assert!(matches!(&items[1].body, Body::Words { text, .. } if text == "It costs 4 euros."), "{items:?}");
     }
 
     #[test]
@@ -697,6 +704,7 @@ mod tests {
                 target: "build".into(),
                 result: "private output".into(),
                 out: "private detail".into(),
+                inked: vec!["\u{1b}1private detail".into()],
                 at: "/home/me/secret".into(),
                 helper: Some(ThingId::new()),
                 state,
@@ -707,7 +715,7 @@ mod tests {
                 Item { id: ItemId::new(), thing, n: 2, rev: 1, at: 0, run: None, stands: None, body: Body::Call(call) };
             let (_, items) = guest.items(vec![item]);
             assert!(
-                matches!(&items[0].body, Body::Call(call) if call.target == "build" && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
+                matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
         }
     }

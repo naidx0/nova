@@ -92,7 +92,7 @@ fn show(doc: &mut Document, at: NodeId, says: Option<&str>, room: bool) {
         </div>
     );
     clock::shine(doc, shining, clock::Light::Words);
-    if let Some((from, node)) = from.zip(stood(doc)).filter(|_| !doc.reduced_motion) {
+    if let Some((from, node)) = from.zip(stood(doc)).filter(|_| !crate::pace::at_once(doc)) {
         doc.rect(node);
         glide::ends(doc, node, [from, doc.box_size(node).w], glide::SLIDES);
     }

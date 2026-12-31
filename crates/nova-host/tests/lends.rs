@@ -767,3 +767,92 @@ async fn matching_forms_get_only_the_press_for_the_chosen_id() {
         assert_eq!((p.w.pages.len(), p.w.windows.len()), (before.0 + 1, before.1 + 1));
     }
 }
+
+/// What came of it: where it is in front now, or why it is not.
+async fn shows(w: &mut Window, id: u64, thing: ThingId, what: InFront) {
+    w.got.clear();
+    w.no.clear();
+    w.send(Up::Get { id, get: Get::Show { thing, what } });
+}
+
+/// A step in a lent window leads to that window, on the computer that has it. Only that: nobody works in it, no picture of
+/// it comes, and what was taken back or never was this session's says so.
+#[tokio::test]
+async fn a_press_on_a_step_shows_the_lent_window_where_it_is() {
+    let mut p = Place::new(Engine::start).await;
+    let (one, other) = (p.thread("Clerk").await, p.thread("Baker").await);
+    let it = lent(one, "Invoices");
+    let mut there = Window::open(p.folder.path());
+    there.until("the list", |w| w.nova.is_some()).await;
+    there.send(Up::Lent(vec![it.clone()]));
+    p.w.say(one, &tool("read", json!({"what": "Invoices"}))).await;
+    there.until("a look", |w| w.windows.len() == 1).await;
+    there.send(Up::Paged { id: there.windows[0].id, answer: answer("7 button \"New invoice\"") });
+    p.w.until("the end of the turn", |w| w.ends(one).len() == 1).await;
+    let step = p.w.all(one).find_map(|i| if let Body::Did(d) = &i.body { Some(d.clone()) } else { None }).unwrap();
+    assert_eq!((step.lent(), step.thing), (Some(it.id), None), "the step says in which window it was: {step:?}");
+
+    shows(&mut p.w, 1, one, InFront::Lent(it.id)).await;
+    there.until("it is to come in front", |w| w.shows.len() == 1).await;
+    let (id, which) = there.shows[0];
+    assert_eq!(which, it.id);
+    there.send(Up::Paged { id, answer: answer("") });
+    p.w.until("where it is", |w| !w.got.is_empty()).await;
+    assert_eq!(p.w.got, [Got::Shown(None)]);
+    assert_eq!((there.windows.len(), p.w.shows.len()), (1, 0), "nobody works in it, and no other window is asked");
+
+    // The window of Nova there cannot, and says why.
+    shows(&mut p.w, 2, one, InFront::Lent(it.id)).await;
+    there.until("again", |w| w.shows.len() == 2).await;
+    there.send(Up::Paged { id: there.shows[1].0, answer: PageAnswer { ok: false, ..answer("It was closed.") } });
+    p.w.until("why", |w| !w.no.is_empty()).await;
+    assert_eq!(p.w.no[0].words, "It was closed.");
+
+    // Not this session's, and one that was taken back meanwhile.
+    for (n, thing) in [other, one].into_iter().enumerate() {
+        if thing == one {
+            there.send(Up::Lent(vec![]));
+            there.wait(200).await;
+        }
+        shows(&mut p.w, 3 + n as u64, thing, InFront::Lent(it.id)).await;
+        p.w.until("why", |w| !w.no.is_empty()).await;
+        assert_eq!((p.w.no[0].code, &*p.w.no[0].words), (NoCode::Missing, "It is not lent any more."));
+    }
+    assert_eq!(there.shows.len(), 2, "it hears nothing of that");
+}
+
+/// Where one has to sign in is a page of that computer: it comes in front there. Nothing of the sign-in is asked for or said.
+#[tokio::test]
+async fn a_page_comes_in_front_on_its_own_computer() {
+    let mut p = Place::new(Engine::start).await;
+    let one = p.thread("Clerk").await;
+    let page = Kind::Page { url: "https://bank.example/".into(), profile: Profile::Mine };
+    let page = p.w.make(page).await;
+    shows(&mut p.w, 1, one, InFront::Page(page)).await;
+    p.w.until("it is to come in front", |w| w.heres.len() == 1).await;
+    let here = p.w.heres[0].clone();
+    assert_eq!((here.deed, here.what, here.to), (tools::Deed::Show, Some(page), None));
+    p.w.send(Up::Paged { id: here.id, answer: answer("") });
+    p.w.until("where it is", |w| !w.got.is_empty()).await;
+    assert_eq!(p.w.got, [Got::Shown(None)]);
+    shows(&mut p.w, 2, one, InFront::Page(ThingId::new())).await;
+    p.w.until("why", |w| !w.no.is_empty()).await;
+    assert_eq!(p.w.no[0].words, "This is not there any more.");
+}
+
+/// Neither where it stands nor that it is there.
+#[tokio::test]
+async fn a_guest_brings_no_window_in_front() {
+    let (house, mut owner) = House::new().await;
+    let it = lent(house.thread, "Invoices");
+    owner.up(&Up::Lent(vec![it.clone()]));
+    let (_, mut guest) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    guest.up(&Up::Get { id: 7, get: Get::Show { thing: house.thread, what: InFront::Lent(it.id) } });
+    loop {
+        if let Down::Got { id: 7, got } = guest.hear().await.unwrap() {
+            assert_eq!(got.unwrap_err().code, NoCode::Forbidden);
+            break;
+        }
+    }
+    assert!(!owner.heard.iter().any(|down| matches!(down, Down::ShowLent { .. })));
+}

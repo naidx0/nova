@@ -21,6 +21,8 @@ use crate::signs::lent::{Lent, Signs};
 
 /// In dots, for a screen of GitHub is 1024 by 768.
 const SIZE: [i32; 2] = [1000, 700];
+/// Milliseconds between two moments that are painted to find the one of the screen.
+const FINE: usize = 2;
 
 struct Real {
     s: Screen,
@@ -258,7 +260,8 @@ impl Real {
         turns(self, false);
         let mut best: Option<(f64, usize, f64, stencil_ui::gfx::Image)> = None;
         let mut moments: Vec<Vec<(String, f64, f64)>> = vec![];
-        for ms in (-120..=20).step_by(4).map(f64::from) {
+        // Every 2 ms: with 4 one of 1,600 signs lay so far between two of them that one dot was off by 50.
+        for ms in (-120..=20).step_by(FINE).map(f64::from) {
             assert!(read + ms > self.s.now, "our clock was there already");
             self.s.pictures.invalidate();
             self.s.goes_to_picture(read + ms);
@@ -286,7 +289,7 @@ impl Real {
         // All of them are of that moment, give or take half a picture of a screen. We paint a sign thirty times a second, so
         // ours is up to one such step behind the one of the system.
         let nearest = |n: usize| {
-            let far = if places[n].1.contains("glyph") { 8 } else { 2 };
+            let far = if places[n].1.contains("glyph") { 32 } else { 8 } / FINE;
             let near = &moments[at.saturating_sub(far)..(at + far + 1).min(moments.len())];
             near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
         };

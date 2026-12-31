@@ -8,10 +8,10 @@ use nova_desk::notice::About;
 use nova_desk::table::State;
 use nova_desk::went::Lies;
 use nova_desk::{HERE, Out, Show};
-use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, How, Kind, Moved, Same, Stand, Talk};
+use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Moved, Same, Stand, Stream, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
-    AgentInfo, Along, Body, Down, FROM_INBOX, Get, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
+    AgentInfo, Along, Body, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
 };
 use world::*;
 
@@ -102,6 +102,33 @@ fn both_computers_are_one_list_and_what_is_done_reaches_the_one_whose_talk_it_is
         (&w.all[0].came_did[1..], &w.all[1].came_did[3..]),
         (&[AskBrain::Undo(1)][..], &[AskBrain::Undo(3)][..])
     );
+}
+
+/// A computer looks and clears side by side: what it read before it cleared can come after it said that it did. The letter was
+/// back in the list then, for seconds, and pushed the lines under the pointer down.
+#[test]
+fn a_list_from_before_a_letter_was_cleared_does_not_bring_it_back() {
+    let mut w = World::new(1);
+    w.looks();
+    let (here, id) = (w.app.road(0), w.id(0, 1));
+    w.app.desk.make_table(|it| it.knows_clear = true);
+    w.app.desk.do_talks(vec![id], DoTalk::Done, "Cleared");
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let asked = |w: &World, is: fn(&AskBrain) -> bool| {
+        let id = |it: &Up| if let Up::Get { id, get: Get::Inbox(ask) } = it { is(ask).then_some(*id) } else { None };
+        w.app.ups.iter().rev().find_map(id).unwrap()
+    };
+    let does = asked(&w, |it| matches!(it, AskBrain::Do { .. }));
+    let looks = asked(&w, |it| matches!(it, AskBrain::Look(_)));
+    assert!(looks > does, "it looks after it was asked to clear");
+    let before = Stream { ways: true, open: 1, talks: vec![talk(1, "Of the Studio", 10)], ..Stream::default() };
+    for (id, got) in [(does, GotBrain::Did(1)), (looks, GotBrain::Stream(before))] {
+        w.app.desk.hear(&here, Down::Got { id, got: Ok(Got::Inbox(got)) });
+        assert!(w.shows().is_empty(), "it is back: {:?}", w.shows());
+    }
+    w.rest();
+    assert!(w.shows().is_empty() && w.app.desk.is_all_looked(), "and the list of now was asked for");
 }
 
 /// The line goes at once, and so quickly one also presses Undo.
@@ -560,7 +587,10 @@ fn what_is_done_with_the_same_thing_reaches_the_one_that_was_away_too() {
 /// One letter calls on one computer. Whoever cannot be asked, or is alone, calls as before.
 #[test]
 fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
-    let tells = |w: &World, id: Id| w.app.desk.tells_here(id);
+    let tells = |w: &World, id: Id| {
+        let it = w.app.desk.tells().into_iter().find(|it| it.0 == About::Talk(id)).unwrap();
+        w.app.desk.tells_here(it)
+    };
     let mut alone = World::new(1);
     alone.all[0].came[0].waits = true;
     alone.says_who_waits();
@@ -575,8 +605,9 @@ fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (Some(true), false), "no letter calls at all");
         w.app.desk.call_for_all_or_not();
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (None, true));
-        w.app.desk.asks_who_tells(0);
+        assert!(w.app.desk.asks_who_tells(0, false).is_some());
         assert_eq!((tells(&w, id), w.app.desk.came_unasked()), (None, false), "it is asked once");
+        assert_eq!(w.app.desk.asks_who_tells(0, false), None);
         w.rest();
         tells(&w, id)
     };
@@ -587,7 +618,19 @@ fn the_computer_that_the_person_is_at_is_the_one_that_calls() {
     w.says_who_waits();
     w.app.desk.call_for_all_or_not();
     let id = w.app.desk.waiting().next().unwrap().id;
-    w.app.desk.asks_who_tells(0);
+    let asked = w.app.desk.asks_who_tells(0, false).unwrap();
+    // It has its time, and a question that came later has its own.
+    w.app.desk.nobody_told(asked - 1);
+    assert_eq!(tells(&w, id), None);
+    let mut slow = w;
+    slow.app.desk.nobody_told(asked);
+    assert_eq!(tells(&slow, id), Some(true), "asleep, and nobody has noticed");
+
+    let mut w = World::both_have_linear();
+    w.says_who_waits();
+    w.app.desk.call_for_all_or_not();
+    let id = w.app.desk.waiting().next().unwrap().id;
+    w.app.desk.asks_who_tells(0, false);
     w.cut(0);
     w.cut(1);
     assert_eq!(tells(&w, id), Some(true));
