@@ -34,6 +34,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 nova-mcp = { path = ".", features = ["pretend"] }
+tempfile = "3"
 
 [lints]
 workspace = true
