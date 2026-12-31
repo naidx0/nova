@@ -462,7 +462,9 @@ fn a_letter_that_becomes_a_question_under_a_pointer_that_rests_takes_no_press_at
             s.run(300.0);
             s.window.nova.act(|d| d.hold_needs(false));
         }
-        s.until("a question", |s| s.all(".mail-row").iter().any(|it| s.window.ui.text_content(*it).contains("Paid, thank you.")));
+        s.until("a question", |s| {
+            s.all(".mail-row").iter().any(|it| s.window.ui.text_content(*it).contains("Paid, thank you."))
+        });
         s.run(50.0);
         s.press_at(x, y, PointerButton::Primary);
         s.run(100.0);

@@ -171,10 +171,7 @@ fn aparts(nova: &Nova, page: &Page) -> [Apart; 2] {
     };
     // One that waits for its plan is not at work, and it is found and stopped there.
     let works = one("In progress", Icon::Works, d.busy_now().len() as u32, Only::Works, Which::Open);
-    [
-        Apart { there: !d.all_at_work().is_empty(), ..works },
-        one("Done", Icon::Check, done, Only::Done, Which::Done),
-    ]
+    [Apart { there: !d.all_at_work().is_empty(), ..works }, one("Done", Icon::Check, done, Only::Done, Which::Done)]
 }
 
 /// The first lines of the menu. One without anything behind it is not there, and nobody knows that of the archive.
