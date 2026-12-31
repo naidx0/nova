@@ -35,6 +35,8 @@ pub struct Around {
     messenger: bool,
     /// The line above the box has this list while it is worked by.
     above: Option<ItemId>,
+    /// A plan at its side has this list.
+    beside: Option<ItemId>,
 }
 
 impl Around {
@@ -43,6 +45,7 @@ impl Around {
             thing,
             messenger: nova.desk.nova() == Some(thing),
             above: nova.desk.plan_now(thing).map(|(item, _)| item),
+            beside: nova.desk.own_list(thing).filter(|_| nova.desk.plan(thing).is_none()).map(|(item, _)| item),
         }
     }
 }
@@ -71,6 +74,7 @@ struct Shown {
     /// The sessions that stand under its words by themselves, as one number.
     unnamed: u64,
     above: bool,
+    beside: bool,
     /// The plan that was taken away here can come back.
     comes_back: bool,
     /// What was cleared from a drawing here can come back, or the later one.
@@ -736,6 +740,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             0
         },
         above: around.above == Some(row.id.item),
+        beside: around.beside == Some(row.id.item),
         comes_back: matches!(&row.is, Is::Work(it) if comes_back(nova, thing, it)),
         brings: if let Is::Work(it) = &row.is { brings(nova, it).map(|it| it.2) } else { None },
         last_step: nova.desk.step(thing, i).is_some_and(|it| it[1]),
@@ -1130,7 +1135,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 files(doc, at, nova, thing, id.item, all, &nova.desk.made_files(thing, id.item))
             })
         }
-        Is::Plan { plan, count, .. } => _ = steps(doc, node, plan, &count, shown.above),
+        Is::Plan { plan, count, .. } => _ = steps(doc, node, plan, &count, [shown.above, shown.beside]),
         Is::Ask(it) => _ = answered(doc, node, &it),
         Is::Shared(it) => _ = rooms::card(doc, node, thing, it),
         Is::End(words) => _ = ended(doc, node, &words),
@@ -2088,11 +2093,11 @@ fn files(
     )
 }
 
-/// The agent's own list. While it is worked by, the line above the box says it instead.
-fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool) -> NodeId {
+/// The agent's own list. While it is worked by, the line above the box says it instead, and at the side of the talk the plan does.
+fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, [above, beside]: [bool; 2]) -> NodeId {
     let all = plan.phases.iter().flat_map(|p| &p.steps);
     ui!(retain doc, node =>
-        <div class="card" class:away={above} role="group" aria-label={words::OWN_LIST}>
+        <div class="card" class:away={above} class:at-side={beside} role="group" aria-label={words::OWN_LIST}>
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>

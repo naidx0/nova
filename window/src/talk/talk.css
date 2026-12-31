@@ -707,7 +707,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
 .card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
-.card.away { display: none; }
+.card.away, .plan-beside .card.at-side { display: none; }
+.plan-beside .row-plan:has(.card.at-side) { padding: 0; }
 .card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
 .card-name span { font: var(--interface); color: var(--words3); }
 .todo { display: flex; gap: 8px; color: var(--words2); }
