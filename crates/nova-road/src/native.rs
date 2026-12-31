@@ -441,7 +441,7 @@ impl Device {
             wire::AWAKE => {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
-                    self.access.wake_readers(id)?;
+                    self.access.wake_readers(id).await?;
                     let _ = self.awake.send(id);
                 }
                 return Err(refused(()));

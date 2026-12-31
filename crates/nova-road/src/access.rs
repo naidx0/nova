@@ -244,12 +244,31 @@ impl Access {
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
     }
 
-    pub fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
-        for live in locked(&self.book)?.good(id) {
-            if let Some(watch) = &live.watch {
-                watch.wake();
+    /// It says that it is there, so it may be there anew. Each line to it from before has to answer now, or it goes. Also one
+    /// that it had opened itself: nobody reads on that and waits, and it would keep the old address for all that comes.
+    pub async fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
+        let mut unread = vec![];
+        {
+            let book = locked(&self.book)?;
+            let mut read = vec![];
+            for live in book.good(id) {
+                if let Some(watch) = &live.watch {
+                    watch.wake();
+                    read.push(live.peer.stable_id());
+                }
             }
+            let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+            unread.extend(all.filter(|line| line.remote_id() == id && !read.contains(&line.stable_id())));
         }
+        let mut asked = tokio::task::JoinSet::new();
+        for line in unread {
+            asked.spawn(async move {
+                if !crate::dial::answers_on(&line).await {
+                    line.close(0u32.into(), b"");
+                }
+            });
+        }
+        asked.join_all().await;
         Ok(())
     }
 

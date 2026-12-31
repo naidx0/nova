@@ -167,6 +167,31 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
     reader
 }
 
+/// Whether the other end still answers on a line that nobody reads on. It is asked once, and nothing goes on at rest.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn answers_on(peer: &Connection) -> bool {
+    if peer.max_datagram_size().is_none() {
+        return true; // An earlier one cannot be asked.
+    }
+    let acks = || {
+        let rx = peer.stats().frame_rx;
+        rx.acks + rx.path_acks
+    };
+    let rtt = peer.paths().iter().find(|p| p.is_selected()).map_or(Duration::from_secs(1), |p| p.rtt());
+    let (before, until) = (acks(), Instant::now() + (2 * rtt).max(Duration::from_millis(150)));
+    while peer.close_reason().is_none() && Instant::now() < until {
+        // One of them can be lost on a way that is good.
+        if peer.send_datagram(Default::default()).is_err() {
+            return true;
+        }
+        sleep((rtt / 3).clamp(Duration::from_millis(25), Duration::from_millis(500))).await;
+        if acks() != before {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whoever is left behind in the middle of the greeting calls again at once.
 pub(crate) async fn call(endpoint: &Endpoint, relays: &RelayMap, host: EndpointId) -> io::Result<Connection> {
     loop {
