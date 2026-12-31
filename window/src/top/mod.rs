@@ -530,7 +530,10 @@ impl Top {
         let root = doc.root();
         let behind =
             ["more-tabs", "new-tab", "closed-place", "sweep-place"].iter().filter_map(|id| doc.get_element_by_id(id));
-        let behind = behind.chain(drawn_in(doc, self.at, ".anyone")).map(|it| (it, (doc.offset_in(it, root).x, 0.0)));
+        let behind = behind
+            .chain(drawn_in(doc, self.at, ".anyone"))
+            .chain(drawn_in(doc, self.at, ".out-plays"))
+            .map(|it| (it, (doc.offset_in(it, root).x, 0.0)));
         let mut stood: HashMap<_, _> = behind.collect();
         for place in doc.query_all_in(strip, ".tab-place, .bundle-place").unwrap_or_default() {
             let at = doc.offset_in(place, root).x;
@@ -700,6 +703,7 @@ impl Top {
         let parts = parts.filter(|_| !heads.iter().any(headed));
         let hidden: Vec<_> =
             tabs.iter().zip(&row).filter(|it| it.1.is_none() && hand.lifted != Some(it.0.id)).map(|it| it.0).collect();
+        let plays: Vec<_> = hidden.iter().filter_map(|it| plays(nova, it)).collect();
         // What stands behind the gap gives way by itself, so that nothing else moves when the gap goes on.
         let gap = self.wide.iter().position(|it| it.0 == HAND);
         let wide = gap.map_or(0.0, |at| self.wide[at].1 + GAP);
@@ -783,6 +787,7 @@ impl Top {
                         if hidden.iter().any(|it| calls(nova, it)) { <i class="needs calls"><i:asks/></i> }
                     </button>
                 }
+                if !plays.is_empty() { <div class="out-plays">{|doc: &mut Document, at| sound(doc, at, &plays)}</div> }
                 if pages::listens(nova, None) { <div class="anyone">{|doc: &mut Document, at| pages::live(doc, at, nova, None)}</div> }
                 <button id="new-tab" class="new" title="New tab" aria-label="New tab"
                     on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, pages::expects)}
@@ -954,11 +959,11 @@ fn draw(
     let bright = matches!(state, Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Works(_));
     let session = tab.main.thing().filter(|it| nova.desk.thing(*it).is_some());
     let naming = session.filter(|it| change::on_tab(nova, *it));
-    let sound = tab.main.thing().and_then(|it| Some((it, pages::silent(nova, it)?)));
+    let its_sound = plays(nova, tab);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let (called, main) = (tab.look.name.to_string(), tab.main);
     ui!(retain doc, at =>
-        <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
+        <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={its_sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
             title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| match ev.button {
                 // As in a browser it comes when the button goes down, and not when it comes up again.
@@ -1005,16 +1010,32 @@ fn draw(
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }
             else { <span class="grows fades" class:from-right={marks::from_right(&says)}>{says}</span> }
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
-            if let Some((thing, silent)) = sound {
-                <button class="tab-sound" tabindex="-1" class:silent={silent} title={pages::sounds(silent)}
-                    aria-label={if silent { format!("Let {} be heard", tab.look.name) } else { format!("Silence {}", tab.look.name) }}
-                    on:click={press(move |n| pages::silence(n, thing, !silent))}>
-                    if silent { <i:silent/> } else { <i:sound/> }
-                </button>
-            }
+            if let Some(it) = its_sound { {|doc: &mut Document, at| sound(doc, at, &[it])} }
             <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>
         </div>
+    )
+}
+
+/// A page that is heard, or was silenced: which one, its name, and whether it is silent.
+type Plays<'a> = (ThingId, &'a str, bool);
+
+fn plays<'a>(nova: &Nova, tab: &Open<'a>) -> Option<Plays<'a>> {
+    let thing = tab.main.thing()?;
+    Some((thing, tab.look.name, pages::silent(nova, thing)?))
+}
+
+/// A press silences all of these that are heard, or when none is lets them be heard again. One stays where one is.
+fn sound(doc: &mut Document, at: NodeId, all: &[Plays]) -> NodeId {
+    let silent = all.iter().all(|it| it.2);
+    let names = all.iter().filter(|it| it.2 == silent).map(|it| it.1).collect::<Vec<_>>().join(" and ");
+    let things: Vec<_> = all.iter().map(|it| it.0).collect();
+    ui!(retain doc, at =>
+        <button class="tab-sound" tabindex="-1" class:silent={silent} title={pages::sounds(silent)}
+            aria-label={if silent { format!("Let {names} be heard") } else { format!("Silence {names}") }}
+            on:click={press(move |n| things.iter().for_each(|it| pages::silence(n, *it, !silent)))}>
+            if silent { <i:silent/> } else { <i:sound/> }
+        </button>
     )
 }
 

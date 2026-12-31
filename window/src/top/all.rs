@@ -146,6 +146,7 @@ impl Area for All {
                                     if let Some(whose) = whose(nova, &open, tab) { <span class="all-when">{whose}</span> }
                                     if let Some(then) = used(nova, &open, tab) { <span class="all-when">{|doc: &mut Document, at| clock::brief(doc, at, then)}</span> }
                                 </button>
+                                if let Some(it) = super::plays(nova, tab) { {|doc: &mut Document, at| super::sound(doc, at, &[it])} }
                                 <button class="icon small" title="Close" aria-label={format!("Close {}", tab.look.name)} on:click={press({ let id = tab.id; move |n| n.act(|d| d.close_tab(id)) })}><i:{Icon::X}/></button>
                             </div>
                         }

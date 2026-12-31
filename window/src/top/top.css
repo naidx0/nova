@@ -98,7 +98,12 @@
 .tab-sound:hover { background: var(--pressed); }
 /* Its tab may stand in the list, or have no list beside it: then one stands here for all of them. */
 .anyone { display: none; margin: 15px 0 0 4px; app-region: no-drag; }
-.more-tabs + .anyone, .narrow .anyone { display: block; }
+.more-tabs + .anyone, .more-tabs + .out-plays + .anyone, .narrow .anyone { display: block; }
+/* The same for music out of a tab that has no room. It ends where the plus begins. */
+.out-plays { margin: 15px 0 0 2px; app-region: no-drag; }
+.out-plays .tab-sound { margin: 0; }
+.holds-one > .tab-sound { position: absolute; top: 6px; right: 31px; margin: 0; }
+.holds-one:has(> .tab-sound) > .holds-go { padding-right: 60px; }
 /* All of it is for the sign and the beginning of the name. */
 .tab.tight:not(.on, .tiny) { gap: 6px; padding: 0 4px 0 8px; }
 /* In front the cross stays, and the picture makes room for the name. */
@@ -120,7 +125,7 @@
 .new { flex: none; width: 32px; height: var(--tab-high); margin: 8px 0 0; display: grid; place-items: center; border-radius: var(--r-tab); color: var(--words2); app-region: no-drag; }
 .new:hover { background: var(--raised); }
 /* On their way they pass over the place of the new tab, which would take the press. */
-.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone, .out-plays) { position: relative; z-index: 2; }
 .closed-place { flex: none; width: 24px; }
 .closed-tabs { width: 24px; color: var(--words3); }
 .hold { flex: 1 0 12px; align-self: stretch; }
