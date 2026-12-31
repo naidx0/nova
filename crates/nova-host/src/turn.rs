@@ -4088,7 +4088,7 @@ impl Host {
         self.core().windows.values().any(|it| it.open.contains(&thing))
     }
 
-    fn is_short(&self) -> bool {
+    pub(crate) fn is_short(&self) -> bool {
         self.short.load(std::sync::atomic::Ordering::Relaxed)
     }
 

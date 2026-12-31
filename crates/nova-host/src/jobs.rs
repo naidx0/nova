@@ -12,6 +12,7 @@ use crate::{
 };
 use nova_agents::{
     ends,
+    pauses::Pauses,
     runs::{self, Proc, Ran, bare},
 };
 use nova_model::{
@@ -24,7 +25,10 @@ use std::{
     io::{Read as _, Write as _},
     net::{SocketAddr, TcpStream},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
@@ -81,6 +85,9 @@ pub struct Jobs {
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
+    /// The compilers of agents that stand still while memory is short, and how many those are.
+    pauses: Mutex<Pauses>,
+    waits: AtomicU32,
 }
 
 #[derive(Default)]
@@ -424,6 +431,12 @@ impl Host {
         let Ok((kept, seen)) = read else { return true };
         // Whose session was deleted while they ran.
         all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+        // Not what the person started in a terminal, and nothing of another Nova.
+        let ours = all.iter().filter(|it| it.1.is_none() && of.contains_key(&ThingId(it.0.session)));
+        let cores = std::thread::available_parallelism().map_or(1, |it| it.get());
+        let ours: Vec<&Ran> = ours.map(|it| &it.0).collect();
+        let waits = crate::lock(&self.jobs.pauses).look(self.is_short(), &ours, cores, std::time::Instant::now());
+        self.jobs.waits.store(waits as u32, Relaxed);
 
         let now = nova_store::now();
         let known = &mut *self.jobs();
@@ -847,6 +860,11 @@ impl Host {
         self.write(Keep::Soon, waits).unwrap_or(false)
     }
 
+    /// How many compilers of agents wait until there is memory for them again.
+    pub fn builds_that_wait(&self) -> u32 {
+        self.jobs.waits.load(Relaxed)
+    }
+
     /// How long until the next look when nothing happens before, at least how long after a terminal showed something, and all
     /// whose end it has to know of. `since`: how long nothing happened.
     fn pause(self: &Arc<Self>, since: Duration) -> (Duration, Duration, Vec<Proc>) {
@@ -870,6 +888,8 @@ impl Host {
         } else {
             (since / PART).clamp(often, RESTS)
         };
+        // Memory runs full in seconds, also while nobody has a window open.
+        let pause = if self.builds_that_wait() > 0 || works && self.is_short() { pause.min(LOOKS) } else { pause };
         (pause, pause.min(often), all)
     }
 }

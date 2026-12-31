@@ -65,7 +65,9 @@ impl Host {
         for (thing, job, ids) in self.job_programs() {
             marks.extend(ids.into_iter().map(|id| (id, By::Job { thing, job })));
         }
-        let takes = sums(&all, was, time, &marks, named);
+        let mut takes = sums(&all, was, time, &marks, named);
+        let waits = self.builds_that_wait();
+        takes.extend((waits > 0).then_some(Takes { by: By::Waits(waits), busy: 0.0, size: 0.0 }));
         // Two windows that ask at once do not make the time between two looks too short.
         if at.elapsed() >= APART * 4 {
             *last = Some(looked(&all));

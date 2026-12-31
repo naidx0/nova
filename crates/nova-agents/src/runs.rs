@@ -295,6 +295,11 @@ impl Look {
     }
 }
 
+/// It stands still until it may go on. Whether the system did it, to that very program.
+pub(crate) fn pauses((id, birth): (u32, i64), on: bool) -> bool {
+    system::stands(id, birth, on)
+}
+
 /// The file of this program.
 pub fn file(id: u32) -> Option<String> {
     system::file(id)
@@ -819,6 +824,11 @@ mod unix {
         // SAFETY: takes numbers only. That it is still the same program was looked at right before.
         unsafe { libc::kill(it.id as i32, if hard { libc::SIGKILL } else { libc::SIGTERM }) };
     }
+
+    pub fn stands(id: u32, birth: i64, on: bool) -> bool {
+        // SAFETY: as above.
+        born(id) == Some(birth) && unsafe { libc::kill(id as i32, if on { libc::SIGSTOP } else { libc::SIGCONT }) } == 0
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -988,10 +998,10 @@ mod system {
     use windows_sys::{
         Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation},
         Win32::{
-            Foundation::{FILETIME, UNICODE_STRING},
+            Foundation::{FILETIME, HANDLE, UNICODE_STRING},
             System::Threading::{
-                GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-                QueryFullProcessImageNameW, TerminateProcess,
+                GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SUSPEND_RESUME,
+                PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
             },
         },
     };
@@ -1101,6 +1111,20 @@ mod system {
             // SAFETY: the handle is open, and it is the same program that was found.
             unsafe { TerminateProcess(open.as_raw_handle(), 1) };
         }
+    }
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtSuspendProcess(it: HANDLE) -> i32;
+        fn NtResumeProcess(it: HANDLE) -> i32;
+    }
+
+    /// The system counts how often one was told to pause, so each is told once, and once to go on.
+    pub fn stands(id: u32, birth: i64, on: bool) -> bool {
+        let Some(open) = open(id, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME) else { return false };
+        let it = open.as_raw_handle();
+        // SAFETY: the handle is open, and it is the same program that was found.
+        born(&open) == Some(birth) && unsafe { if on { NtSuspendProcess(it) } else { NtResumeProcess(it) } } >= 0
     }
 
     /// While an agent works it looks every two seconds, and each time it opened every program of the computer to ask when it
