@@ -260,6 +260,34 @@ fn a_command_without_words_stands_in_the_letters_of_code() {
     assert!(!mono(&t, ".told-what"), "what is known by name has its words");
 }
 
+/// "The clock over the box jumps to 0 s. The time of the turn goes on until its end" (LEAD, 31 December, #730): whatever this line
+/// says, for how long that goes on stands in its own row.
+#[test]
+fn the_time_over_the_box_is_that_of_the_turn_whatever_it_says() {
+    let mut t = Told::new();
+    // The turn began so long ago.
+    t.says(nova_model::ItemId::new(), 1, words("I look."), 65_000);
+    let stands = |t: &mut Told, says: &str| {
+        t.s.run(300.0);
+        let line = t.s.says(".talk-says");
+        assert!(line.contains(says), "{line}, and not {says}");
+        assert!(t.s.says(".talk-now").contains("1 min"), "{says}: {}", t.s.says(".talk-now"));
+    };
+    let (id, n) = t.puts(Body::Thought { text: "Both of them round.".into(), took: None }, 0);
+    stands(&mut t, "Thinking");
+    t.says(id, n, Body::Thought { text: "Both of them round.".into(), took: Some(2_000) }, 0);
+    let both = [t.does(runs("npm test")), t.does(runs("npm run build"))];
+    stands(&mut t, "Running 2 commands");
+    for ((id, n), of) in both.into_iter().zip(["npm test", "npm run build"]) {
+        t.says(id, n, Body::Call(ran(of, "")), 0);
+    }
+    let (id, n) = t.does(call(Tool::Agent, "Who else rounds", CallState::Running, ""));
+    stands(&mut t, "Waits for Who else rounds");
+    t.says(id, n, Body::Call(call(Tool::Agent, "Who else rounds", CallState::Done, "")), 0);
+    t.puts(Body::Words { text: "It is".into(), done: false }, 0);
+    stands(&mut t, "Writing the answer");
+}
+
 /// Beside each other: one that runs, a long one, one with a key in it, one that ran twice and a bunch. `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
