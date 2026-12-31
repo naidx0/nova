@@ -17,6 +17,10 @@ Subject: The proof\nMessage-ID: <proof@example.com>\nMIME-Version: 1.0\n\
 Content-Type: multipart/mixed; boundary=\"y\"\n\n--y\nContent-Type: text/plain\n\nHere is the proof. Can you look at page two?\n\
 --y\nContent-Type: text/plain\nContent-Disposition: attachment; filename=\"proof.txt\"\n\nPage two has a mistake.\n--y--\n";
 
+const LEASE: &str = "From: Bo Ek <bo@example.com>\nTo: me@example.com\nSubject: The lease\nMessage-ID: <lease@example.com>\n\
+MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\nContent-Type: text/plain\n\nIt is signed.\n--x\n\
+Content-Type: application/pdf\nContent-Disposition: attachment; filename=\"lease.txt\"\n\nThe barn.\n--x--\n";
+
 struct Desk {
     w: Window,
     asks: u64,
@@ -369,6 +373,163 @@ async fn a_forward_whose_files_were_coming_when_nova_ended_says_so_and_can_go() 
     let says = Says { to: vec!["dan@example.com".into()], ..there.says };
     s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
     s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+}
+
+fn to_bo() -> Says {
+    Says {
+        to: vec!["bo@example.com".into()],
+        subject: "The harvest".into(),
+        text: "We begin on Thursday.".into(),
+        ..Says::default()
+    }
+}
+
+#[tokio::test]
+async fn a_store_that_takes_nothing_is_not_asked_without_a_pause_and_the_letter_goes_once_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let store = rusqlite::Connection::open(folder.path().join("brain.db")).unwrap();
+    // Each try leaves a line there, though it is refused.
+    let refuses = "CREATE TABLE tries (at); CREATE TRIGGER full BEFORE UPDATE ON wrote WHEN NEW.it LIKE '%\"goes\"%'
+        BEGIN INSERT INTO tries VALUES (1); SELECT RAISE(FAIL, 'the disk is full'); END";
+    store.execute_batch(refuses).unwrap();
+    s.does(DoLetter::Send { id: it.id, says: to_bo() }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let tries: i64 = store.query_row("SELECT count(*) FROM tries", [], |r| r.get(0)).unwrap();
+    assert!((1..=3).contains(&tries), "{tries} tries");
+    assert!(post.sent().is_empty(), "nothing goes of which Nova cannot note that it goes");
+    store.execute_batch("DROP TRIGGER full").unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(post.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_clock_that_jumps_sends_nothing_late_and_holds_nothing_for_hours() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let hour = 3_600_000;
+    for shift in [-hour, hour] {
+        let it = s.begins(Begins::New, None).await;
+        s.does(DoLetter::Send { id: it.id, says: to_bo() }).await.unwrap();
+        // The lid was closed for an hour, or somebody set the clock back by one.
+        let mut held = s.letter(it.id).await.unwrap();
+        let Stage::Holds(at) = held.stage else { panic!("{held:?}") };
+        held.stage = Stage::Holds(at + shift);
+        nova_brain::Brain::open(&folder.path().join("brain.db")).unwrap().keeps_letter(&held).unwrap();
+        let there = s.comes(it.id, |it| !matches!(it.stage, Stage::Holds(_) | Stage::Goes)).await;
+        if shift < 0 {
+            assert_eq!((there.stage, post.sent().len()), (Stage::Draft, 0), "{there:?}");
+            assert!(there.wrong.contains("did not go") && there.says == to_bo(), "{there:?}");
+        } else {
+            assert!(matches!(there.stage, Stage::Sent(_)) && post.sent().len() == 1, "{there:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_letter_that_was_going_when_nova_ended_never_goes_again_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    fs::write(folder.path().join("kept-keys"), "{}").unwrap();
+    let host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    s.does(DoLetter::Keep { id: it.id, says: to_bo() }).await.unwrap();
+    let it = s.letter(it.id).await.unwrap();
+    let (feed, asks) = (s.feed.clone(), s.asks);
+    drop(s);
+    drop(host);
+    let going = Wrote { stage: Stage::Goes, ..it.clone() };
+    nova_brain::Brain::open(&folder.path().join("brain.db")).unwrap().keeps_letter(&going).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk { w: Window::open(folder.path()), asks, feed };
+    s.w.until("it works", |w| w.servers.values().any(|it| it.works == Works::Yes)).await;
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let there = s.letter(it.id).await.unwrap();
+    assert_eq!((there.stage, &there.says, post.sent().len()), (Stage::Unknown, &to_bo(), 0));
+    // The person can look in their mailbox, and send it again.
+    s.does(DoLetter::Send { id: it.id, says: there.says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(post.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn an_update_waits_for_a_letter_that_is_just_going() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    post.thinks(Duration::from_secs(3));
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    s.does(DoLetter::Send { id: it.id, says: to_bo() }).await.unwrap();
+    s.comes(it.id, |it| it.stage == Stage::Goes).await;
+    let mut asks = crate::leave::Asks::of(folder.path(), &std::env::current_exe().unwrap()).await;
+    assert_eq!(asks.hears().await, Stays::Until { threads: 1, terminals: 0 });
+    asks.until(Stays::Leaves).await;
+    assert_eq!(post.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_file_that_was_dropped_just_before_send_goes_with_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let files: Vec<_> = (0..8).map(|n| folder.path().join(format!("plan {n}.pdf"))).collect();
+    files.iter().for_each(|it| fs::write(it, vec![b'x'; 2_000_000]).unwrap());
+    // Nobody waits for one answer before the next thing is done.
+    let all = files.iter().map(|at| DoLetter::File { id: it.id, path: at.display().to_string(), gift: false });
+    for (n, it) in (7_000..).zip(all.chain([DoLetter::Send { id: it.id, says: to_bo() }])) {
+        s.w.send(Up::Get { id: n, get: Get::Inbox(AskBrain::Letter(it)) });
+    }
+    s.w.until("all of it", |w| w.no.len() + w.got.len() > 10).await;
+    assert_eq!(s.w.no, []);
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!(read(&post.sent()[0]).attachments().count(), 8);
+}
+
+#[tokio::test]
+async fn a_forward_that_has_not_all_of_the_letter_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let long = format!(
+        "{}{}\n",
+        "From: Ada Byron <ada@example.com>\nTo: me@example.com\nSubject: The report\nMessage-ID: <report@example.com>\n\n",
+        "The orchard had a good year, and the plums were early.\n".repeat(900)
+    );
+    let nameless = LEASE.replace("; filename=\"lease.txt\"", "");
+    let post = PostOffice::open("abcd", &[&long, &nameless]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    for (title, words) in [("The report", "beginning of its words"), ("The lease", "without a name")] {
+        let talk = s.talk(title).await.id;
+        let it = s.begins(Begins::Forward, Some(talk)).await;
+        let it = s.comes(it.id, |it| !it.comes).await;
+        let note = serde_json::to_value(&it).unwrap()["note"].as_str().unwrap_or_default().to_owned();
+        assert!(note.contains(words), "{title}: {note}");
+        assert_eq!(it.wrong, "", "nothing went wrong");
+    }
+}
+
+#[tokio::test]
+async fn who_shows_no_letters_of_the_person_gets_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    s.does(DoLetter::Keep { id: it.id, says: to_bo() }).await.unwrap();
+    let look = Look { count: 50, ..Look::default() };
+    let mut plain = serde_json::to_value(look).unwrap();
+    plain["bare"] = true.into();
+    let look = serde_json::from_value(plain).unwrap();
+    let GotBrain::Stream(it) = s.ask(AskBrain::Look(look)).await.unwrap() else { panic!("no stream") };
+    assert_eq!((it.wrote.len(), it.writes), (0, false));
 }
 
 /// Every file below it that has these words.

@@ -6,6 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex, PoisonError},
     thread,
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -36,6 +37,8 @@ struct Post {
     cut: Option<Cut>,
     /// Nobody lives there.
     refuses: Vec<String>,
+    /// So long it thinks about a letter before it takes it.
+    thinks: Duration,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -132,6 +135,10 @@ impl PostOffice {
 
     pub fn cut(&self, cut: Option<Cut>) {
         self.post().cut = cut;
+    }
+
+    pub fn thinks(&self, long: Duration) {
+        self.post().thinks = long;
     }
 
     /// Whoever writes to this address hears that nobody lives there.
@@ -502,6 +509,8 @@ fn smtp(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 }
                 letter += &line;
             }
+            let thinks = lock(post).thinks;
+            thread::sleep(thinks);
             lock(post).sent.push(letter);
             if cut == Some(Cut::After) {
                 return Ok(());
