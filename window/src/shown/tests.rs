@@ -1668,3 +1668,15 @@ fn what_show_draws_has_the_measures_of_the_kit_of_pages() {
     assert_eq!(s.rect(s.one(".graph-field"))[3], is("field-high"));
     assert!(s.rect(s.all(".graph-bar")[0])[2] <= is("bar-wide"));
 }
+
+/// The tool writes a bar within a name so, and an agent may give a step more than one word beside it.
+#[test]
+fn a_bar_within_a_name_is_a_bar_in_numbers_and_steps_too() {
+    let mut s = answer(
+        "```numbers\nOrders \\| all | 14 | The day before: 11 | 9, 12, 11, 14\n```\n\n```steps\ndone Photos \\| all | 3.1 GB | 212 files\nnext It opens\n```\n",
+    );
+    s.run(200.0);
+    let said = s.window.ui.text_content(s.one(".row-answer"));
+    assert!(said.contains("Orders | all") && said.contains("Photos | all"), "{said}");
+    assert!(said.contains("3.1 GB, 212 files") && !said.contains('\\'), "{said}");
+}

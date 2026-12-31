@@ -501,6 +501,20 @@ fn a_line_of_a_list_has_no_marks_in_it() {
     assert_eq!(line(":::cards\n:::card Fly\n- **Price** 7\n:::\n:::"), "Fly");
 }
 
+/// A turn that ends with a form says in the list what it asks, and not how that is written.
+#[test]
+fn what_one_presses_is_known_by_its_name_in_a_list() {
+    let line = |text: &str| plain_line(text);
+    assert_eq!(line("```ask\ntitle Before I begin\nWhen? | a day, *2027-06-19 | A Saturday\n```"), "Before I begin");
+    assert_eq!(line("```ask\nWhen? | a day, *2027-06-19 | A Saturday\nHow many?\n```"), "When?");
+    assert_eq!(line("```choice\n*Loft \\| new | \u{20ac}320\nBarn | \u{20ac}180\n```"), "Loft | new");
+    assert_eq!(line("```numbers\n\nOrders | 14 | 9, 12, 14\n```\nMore."), "Orders");
+    assert_eq!(line("```steps\ndone Photos | 3.1 GB\nnow: Prices\n```"), "Photos");
+    let all =
+        "Two things first.\n\n```ask\ntitle Before I begin\nWhen? | a day\nWho pays? | *We, You\n```\n\nThen I go on.";
+    assert_eq!(nova_model::plain(all), "Two things first. Before I begin When? Who pays? Then I go on.");
+}
+
 #[test]
 fn all_of_an_answer_reads_as_plain_words_on_one_line() {
     let says = "## Done\n\nCards are **charged once** now, see [the test](/tmp/t.rs):\n\n- `pay.ts` keeps the key\n\n```rust\nlet all = 2 ** 3; // **as it is**\n```\n\n| Part | Before |\n|---|---:|\n| reader | 4.2 ms |";
