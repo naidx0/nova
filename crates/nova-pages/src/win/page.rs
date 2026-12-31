@@ -536,6 +536,7 @@ impl Page {
     /// Now and then the engine shows a page and never says that it is loaded (30 December, WebView2 on Windows Server). So
     /// the page itself is asked, and until it is whole again and again. One that sleeps is asked when it wakes.
     pub fn asks_whether_there(self: &Rc<Self>) {
+        eprintln!("LOOK {:?} rings: comes {}, asleep {}", self.id, self.comes.get(), self.asleep.get().is_some());
         if !self.comes.get() || self.asleep.get().is_some() {
             return;
         }
@@ -546,6 +547,8 @@ impl Page {
             "Runtime.evaluate",
             &ask,
             Box::new(move |found| {
+                let is = page().map(|it| (it.id, it.comes.get(), it.shared.board().document));
+                eprintln!("LOOK answer {found:?} for document {document}, page {is:?}");
                 let Some(page) = page().filter(|it| it.comes.get() && it.shared.board().document == document) else {
                     return;
                 };
@@ -1233,6 +1236,7 @@ impl Page {
                     *page.folder.borrow_mut() = folder(&address);
                 }
                 page.said_itself.set(false);
+                eprintln!("LOOK {:?} starts", page.id);
                 page.starts_to_load();
                 Ok(())
             });
@@ -1254,6 +1258,7 @@ impl Page {
             });
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
+                eprintln!("LOOK {:?} content, moving {}", page.id, page.moving.get());
                 page.typed.set((false, page.typed.get().0));
                 page.forgets_files();
                 page.no_form();
@@ -1269,6 +1274,7 @@ impl Page {
                 Ok(())
             });
             on!(view, add_DOMContentLoaded, DOMContentLoadedEventHandler, |page, _, _| {
+                eprintln!("LOOK {:?} dom", page.id);
                 // The engine's own page about a failure; what failed is said at the end.
                 if !page.broken.get() {
                     page.shared.note(|board| board.loading = false);
@@ -1276,6 +1282,7 @@ impl Page {
                 Ok(())
             });
             on!(view, add_NavigationCompleted, NavigationCompletedEventHandler, |page, _, args| {
+                eprintln!("LOOK {:?} completed, moving {}", page.id, page.moving.get());
                 if page.moving.get() {
                     return Ok(());
                 }
