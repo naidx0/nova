@@ -2978,6 +2978,8 @@ fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
     });
     s.until("only Cleo's items", |s| s.all(".mail-one").len() == 2 && !s.says(".mail-list").contains("Other news"));
     s.until("Clear all is offered", |s| !s.all("#clear-all").is_empty());
+    // What came in this very moment nobody has seen, and it stays.
+    s.run(400.0);
     s.press("#clear-all");
     s.until("the letter is cleared", |s| s.each(".mail-title") == ["Reply in progress"]);
     assert!(s.all("#clear-all").is_empty(), "the remaining visible item has a draft");

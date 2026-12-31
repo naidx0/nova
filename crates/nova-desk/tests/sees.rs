@@ -8766,14 +8766,14 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     let until = w.app.now + 3_600_000;
     w.all[0].add(t, Body::Ended(Ended { why: Why::Limit { until: Some(until) }, ..Ended::default() }));
     w.rest();
-    assert!(matches!(&w.rows(t)[..], [Is::End(it)] if it.contains("It opens again")), "{:?}", w.rows(t));
+    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says.contains("It opens again")), "{:?}", w.rows(t));
     assert_eq!(w.app.desk.due(), Some(until));
     w.app.shows.clear();
     w.app.now = until;
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert_eq!(w.rows(t), [Is::End("The plan's limit was reached.".into())]);
+    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
     assert_eq!(w.app.desk.due(), None);
 }
 

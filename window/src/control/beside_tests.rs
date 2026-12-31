@@ -272,13 +272,13 @@ fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
         let (mut s, of) = session();
         let id = writes_an_answer(&mut s, side, "Tuesday");
         s.run(300.0);
-        let stands = s.rect(s.one(".small #centre-words"));
+        let words = s.rect(s.one(".small #centre-words"));
         answered_elsewhere(&mut s, id, state.clone());
         s.types(" is good");
         let talk = format!("[id=\"{}\"]", box_id(of));
         assert_eq!(s.typed(&talk), "", "side {side}, {state:?}");
         assert_eq!(s.typed(".small #centre-words"), "Tuesday is good", "side {side}, {state:?}");
-        assert_eq!(s.rect(s.one(".small #centre-words")), stands, "nor does the letter over them go");
+        assert_eq!(s.rect(s.one(".small #centre-words")), words, "nor does the letter over them go");
         assert_eq!(s.says(".small .need-over"), ELSEWHERE);
         assert!(s.all(".small [data-does=\"send\"]").is_empty(), "no button that does nothing");
         let (over, open) = (s.rect(s.one(".small [data-does=\"leave\"]")), s.rect(s.one(".small .mail-open")));
@@ -289,8 +289,8 @@ fn words_to_a_letter_that_is_answered_elsewhere_stay_where_they_are() {
         assert_eq!((&*s.typed(".small #centre-words"), &*s.typed(&talk)), ("Tuesday is good", ""));
         stands(&mut s, !side);
         s.run(600.0);
-        let there = (places(&s).0 == 1, s.typed(".small #centre-words"), s.says(".small .need-over"));
-        assert_eq!(there, (side, "Tuesday is good".into(), ELSEWHERE.into()), "they go along to the other place");
+        let there = (places(&s), s.typed(".small #centre-words"), s.says(".small .need-over"));
+        assert_eq!(there, (at(side), "Tuesday is good".into(), ELSEWHERE.into()), "while one writes nothing jumps over");
         plain(&mut s, Key::Escape);
         s.run(300.0);
         assert!(s.all("#centre-words").is_empty(), "side {side}: it is over");

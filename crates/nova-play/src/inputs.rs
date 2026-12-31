@@ -734,7 +734,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let ask = AskServer::Install { folder: String::new(), id: Uuid::now_v7(), selected: vec![] };
             return send(get(Get::Server(ask)), Some(NoCode::Forbidden));
         }
-        AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), Some(NoCode::Forbidden)),
+        // Which plugins are here another computer of the person hears, and nothing of what they run (#727).
+        AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), None),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));
         }
