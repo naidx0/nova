@@ -478,7 +478,7 @@ impl Desk {
             _ => 8,
         };
         // While the pointer is over it, everything stays where it is.
-        let hold = self.list.hold;
+        let hold = self.stands_still();
         let stood: HashMap<Left, usize> = self.groups.lines.iter().enumerate().map(|(i, l)| (*l, i)).collect();
         let place = |(t, sign): &Stands<'_>, line: Left, tabs: bool| {
             let stood = if hold { stood.get(&line).copied().unwrap_or(usize::MAX) } else { 0 };
