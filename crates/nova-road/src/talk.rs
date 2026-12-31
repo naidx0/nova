@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -37,21 +37,22 @@ fn stays(row: &Row) -> bool {
     match &row.is {
         Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
         // Six signs could be a helper, also one that only comes.
-        Is::Words { text, live: false } => {
+        Is::Words { text, live: false } | Is::Head { says: text, .. } => {
             let names = Cell::new(false);
             words::helpers_by_name(&words::citations(text, false), |_| {
                 names.set(true);
                 None
             });
-            !names.get()
+            // What a number stands for is known once the turn is over.
+            !names.get() && nova_model::sources::marks(text).is_empty()
         }
         // Of pictures the page has only their names and files.
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
         Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
-        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
-        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) => false,
+        Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
 }
 
@@ -78,7 +79,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
                 "files":m.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
         }
         Is::Words { text, live } => {
-            json!({"text":desk.by_name(thread, &words::citations(text, live)), "md":true, "live":live})
+            let text = desk.with_links(thread, row.id.item, text);
+            let sources = desk.shows_sources(thread, row.id.item);
+            json!({"text":desk.by_name(thread, &words::citations(&text, live)), "md":true, "live":live, "sources":sources})
         }
         Is::Ask(q) if q.open && (allowed != May::Ask || q.wants.is_some() && desk.nova().is_none()) => {
             json!({"note":"Waiting for the owner"})
@@ -130,6 +133,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
             json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),
+        Is::Read { read, open, .. } => pages(read, open),
         Is::Saw(all) => {
             json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
         }
@@ -149,8 +153,12 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        Is::Thinks { text, open } => {
-            json!({"line":nova_model::plain_line(text), "open":open, "whole":open.then_some(text)})
+        // Its words, as they stood there before they were the head of anything. The phone folds no chapter yet.
+        Is::Head { says, .. } => {
+            json!({"text":desk.by_name(thread, &words::citations(says, false)), "md":true, "live":false})
+        }
+        Is::Thinks { text, open, .. } => {
+            json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
         Is::Service { name, says, figure, open, .. } => {
             json!({"line":format!("{name} {says}"), "result":figure, "open":open})
@@ -164,9 +172,20 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }
-        Is::Live { lines, .. } => {
-            let line = |it: &nova_desk::Now| json!({"says":format!("{} {}", it.who, it.says).trim(), "wrong":it.wrong});
-            json!({"now":lines.iter().map(line).collect::<Vec<_>>()})
+        Is::Live { it, .. } if it.runs => {
+            json!({"now":[{"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong}]})
+        }
+        // Several steps in one line, which opens into them.
+        Is::Live { it, .. } if it.many > 1 => {
+            json!({"line":it.words(), "result":it.came, "lines":it.changes.map(|it| (it.added, it.removed)), "folds":true, "open":it.shows})
+        }
+        // Over, it opens as each other step does.
+        Is::Live { it, .. } => {
+            let open = it.open.as_ref();
+            let out = open.map(|it| &it.out[it.out.ceil_char_boundary(it.out.len().saturating_sub(OUT))..]);
+            json!({"verb":it.who, "thing":it.words(), "lines":it.changes.map(|it| (it.added, it.removed)),
+                "result":if it.wrong.is_empty() { &it.came } else { &it.wrong }, "wrong":it.broken, "open":open.is_some(),
+                "whole":open.map(|it| &it.whole).filter(|whole| !whole.is_empty()), "out":out, "changed":it.changes.is_some()})
         }
         // Of those who helped it says how many failed.
         Is::Rest { about, open, .. } => {
@@ -174,6 +193,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         }
         Is::Shared(it) => json!({"shared":it.id, "name":it.name, "kind":it.is, "open":it.open}),
         Is::End(words) => json!({"note":words}),
+        Is::Over(end, why) => {
+            let all = [&*end.says, &end.tests, &why];
+            json!({"note":all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ")})
+        }
         Is::Speaks(who) => json!({"note":desk.speaker(thread, who).name}),
     };
     shown["id"] = json!(name(row.id));
@@ -202,6 +225,20 @@ pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
             "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
     };
     desk.said_waiting(thread).into_iter().map(one).collect()
+}
+
+/// How many pages were read for an answer, and once that was tapped which.
+fn pages(read: &nova_model::sources::Read, open: bool) -> Value {
+    let one = |it: &sources::Source| {
+        let url = Some(&it.page.address).filter(|it| on_the_net(it));
+        json!({"name":sources::page_called(it.page), "site":it.page.host(), "url":url, "against":it.against.then(|| sources::against(it.page))})
+    };
+    let no = |(page, why): (&nova_model::sources::Page, nova_model::sources::Unread)| {
+        format!("{}: {}", sources::bare(&page.address), why.words())
+    };
+    let all = open.then(|| sources::list(read).iter().map(one).collect::<Vec<_>>());
+    let not = open.then(|| read.unread().map(no).chain(read.own.what.iter().cloned()).collect::<Vec<_>>());
+    json!({"pages":sources::pages_read(read), "open":open, "all":all, "rest":sources::rest(read).filter(|_| open), "not":not})
 }
 
 fn work(desk: &Desk, it: &Line) -> Value {
@@ -254,54 +291,79 @@ fn way(to: &str) -> (String, &'static str) {
 
 fn parts(text: &str) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
-    let (mut ends, mut diff) = (vec![], false);
+    let (mut ends, mut diff): (Vec<&str>, bool) = (vec![], false);
+    // Numbers of sources one after the other: each has its place beside the last one.
+    let (mut beside, mut cites) = (0, false);
     let events =
         Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS);
-    let events = events.flat_map(|event| match event {
-        // Nobody writes into the page itself.
-        Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
-        // What an agent writes on a line of its own stands on one, as in a terminal.
-        Event::SoftBreak => vec![Event::HardBreak],
-        Event::Code(words) => match words::site(&words) {
-            Some((url, _)) if on_the_net(&url) => vec![raw(format!("{}{}</a>", way(&url).0, sign(&words)))],
-            _ if words::is_file(&words) => {
-                let ((begins, ends), (folder, name)) = (way(&words), words.split_at(words::name_in(&words)));
-                let folder =
-                    if folder.is_empty() { String::new() } else { format!("<span hidden>{}</span>", sign(folder)) };
-                vec![raw(format!("{begins}{folder}{}{ends}", sign(name)))]
+    let events = events.flat_map(|event| {
+        if !cites && !matches!(event, Event::Start(Tag::Link { .. })) {
+            beside = 0;
+        }
+        match event {
+            // What stands in the link of a source is its number, and the words behind it end that place.
+            Event::Text(_) if cites => vec![event],
+            Event::End(TagEnd::Link) if cites => {
+                cites = false;
+                vec![raw(ends.pop().unwrap_or_default().into())]
             }
-            _ => vec![raw(format!("<code>{}</code>", sign(&words)))],
-        },
-        // A picture from somewhere would tell that somebody reads it.
-        Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-            let (begins, end) = way(&dest_url);
-            ends.push(end);
-            vec![raw(begins)]
-        }
-        Event::End(TagEnd::Link | TagEnd::Image) => vec![raw(ends.pop().unwrap_or_default().into())],
-        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) => {
-            diff = &*what == "diff";
-            let drawn = (&*what == "mermaid")
-                .then(|| raw("<small>A diagram. The window on your computer draws it.</small>".into()));
-            std::iter::once(Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))).chain(drawn).collect()
-        }
-        Event::End(TagEnd::CodeBlock) => {
-            diff = false;
-            vec![event]
-        }
-        Event::Text(words) if diff => {
-            let line = |line: &str| {
-                let is = match line.as_bytes() {
-                    [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] | [b'@', ..] => "where",
-                    [b'+', ..] => "added",
-                    [b'-', ..] => "less",
-                    _ => return raw(sign(line)),
+            // Nobody writes into the page itself.
+            Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
+            // What an agent writes on a line of its own stands on one, as in a terminal.
+            Event::SoftBreak => vec![Event::HardBreak],
+            Event::Code(words) => match words::site(&words) {
+                Some((url, _)) if on_the_net(&url) => vec![raw(format!("{}{}</a>", way(&url).0, sign(&words)))],
+                _ if words::is_file(&words) => {
+                    let ((begins, ends), (folder, name)) = (way(&words), words.split_at(words::name_in(&words)));
+                    let folder =
+                        if folder.is_empty() { String::new() } else { format!("<span hidden>{}</span>", sign(folder)) };
+                    vec![raw(format!("{begins}{folder}{}{ends}", sign(name)))]
+                }
+                _ => vec![raw(format!("<code>{}</code>", sign(&words)))],
+            },
+            Event::Start(Tag::Link { ref dest_url, ref title, .. }) if let Some(name) = sources::titled(title) => {
+                let (at, name) = (beside, sign(name));
+                (beside, cites) = (beside + 1, true);
+                let of = format!("class=\"cites\" data-at=\"{at}\" aria-label=\"Source {name}\"");
+                let link = on_the_net(dest_url);
+                ends.push(if link { "</a>" } else { "</span>" });
+                vec![raw(if link {
+                    format!("<a {of} href=\"{}\">", sign(dest_url))
+                } else {
+                    format!("<span {of} role=\"note\">")
+                })]
+            }
+            // A picture from somewhere would tell that somebody reads it.
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                let (begins, end) = way(&dest_url);
+                ends.push(end);
+                vec![raw(begins)]
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => vec![raw(ends.pop().unwrap_or_default().into())],
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) => {
+                diff = &*what == "diff";
+                let drawn = (&*what == "mermaid")
+                    .then(|| raw("<small>A diagram. The window on your computer draws it.</small>".into()));
+                std::iter::once(Event::Start(Tag::CodeBlock(CodeBlockKind::Indented))).chain(drawn).collect()
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                diff = false;
+                vec![event]
+            }
+            Event::Text(words) if diff => {
+                let line = |line: &str| {
+                    let is = match line.as_bytes() {
+                        [b'+', b'+', b'+', ..] | [b'-', b'-', b'-', ..] | [b'@', ..] => "where",
+                        [b'+', ..] => "added",
+                        [b'-', ..] => "less",
+                        _ => return raw(sign(line)),
+                    };
+                    raw(format!("<span class=\"{is}\">{}</span>", sign(line)))
                 };
-                raw(format!("<span class=\"{is}\">{}</span>", sign(line)))
-            };
-            words.split_inclusive('\n').map(line).collect()
+                words.split_inclusive('\n').map(line).collect()
+            }
+            event => vec![event],
         }
-        event => vec![event],
     });
     let (mut all, mut one, mut deep) = (vec![], vec![], 0);
     for event in events {
@@ -343,6 +405,19 @@ mod tests {
             );
             assert!(!html.contains("codex-file") && !html.contains("artifact_kind"));
         }
+    }
+
+    /// It leads to its page and says to whoever hears it what that is. Several beside each other have a place each.
+    #[test]
+    fn the_number_of_a_source_is_a_link_to_its_page_on_the_phone() {
+        let text = "It runs[1](https://harbour.example/ferry?a=1%20b \"nova:source 1, The \\\"ferry\\\", harbour.example\")\
+                    [3](https://town.example/ \"nova:source 3, Prices\"), gone[4](# \"nova:source 4, Not there\").";
+        let html = read(text, false).concat();
+        let is = "It runs<a class=\"cites\" data-at=\"0\" aria-label=\"Source 1, The &quot;ferry&quot;, harbour.example\" href=\"https://harbour.example/ferry?a=1%20b\">1</a>\
+                  <a class=\"cites\" data-at=\"1\" aria-label=\"Source 3, Prices\" href=\"https://town.example/\">3</a>, gone\
+                  <span class=\"cites\" data-at=\"0\" aria-label=\"Source 4, Not there\" role=\"note\">4</span>.";
+        assert!(html.contains(is), "{html}");
+        assert!(!read("[x](https://a.example \"nova\")", false).concat().contains("cites"));
     }
 
     #[test]

@@ -136,7 +136,8 @@ fn found(w: &Write, id: RoutineId) -> Result<Routine> {
     w.routine(id)?.map_or_else(|| refuse(NoCode::Missing, "This is not there any more."), Ok)
 }
 
-fn runs(it: &Routine) -> Option<ThingId> {
+/// The run that it is at.
+pub fn runs(it: &Routine) -> Option<ThingId> {
     it.runs.first().filter(|run| run.came == Came::Runs)?.thing
 }
 

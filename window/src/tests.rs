@@ -16,8 +16,10 @@ use crate::start::{THEME, Window};
 
 mod at_work;
 mod flows;
+mod places;
 #[cfg(windows)]
 mod real;
+mod scrolls;
 
 /// Milliseconds between two pictures.
 const FRAME: f64 = 16.0;
@@ -431,9 +433,11 @@ impl Screen {
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
     fn opens_first(&mut self, node: NodeId) {
         for _ in 0..40 {
-            let Some(place) = self.window.ui.closest(node, ".rolls.opens") else { return };
+            let Some(place) = self.window.ui.closest(node, ".rolls.opens, .question") else { return };
             let ([_, y, _, h], [_, top, _, high]) = (self.rect(node), self.rect(place));
-            if y + h <= top + high + 0.5 {
+            // A question comes from below, out of the box.
+            let hidden = self.window.ui.matches(place, ".question") && y < top - 0.5;
+            if !hidden && y + h <= top + high + 0.5 {
                 return;
             }
             self.frame();
@@ -442,8 +446,31 @@ impl Screen {
 
     pub fn press_with(&mut self, node: NodeId, button: PointerButton) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at(x, y, button);
+    }
+
+    /// Nobody presses what comes under the pointer before it is there (`not-yet` in look.css).
+    fn sees_first(&mut self, node: NodeId) {
+        use stencil_ui::css::{Keyword, Property};
+        let ui = &self.window.ui;
+        let hidden = ui.node(node).style().computed.is(Property::PointerEvents, Keyword::None);
+        if hidden && ui.attr(node, "disabled").is_none() {
+            self.over(node);
+            self.run(300.0);
+        }
+    }
+
+    /// A finger, which is over nothing before it touches: how long it stays there.
+    pub fn taps(&mut self, node: NodeId, ms: f64) {
+        let (x, y) = self.middle(node);
+        let pointer = Pointer { kind: stencil_ui::PointerType::Touch, id: 7, pressure: 0.5, ..Pointer::default() };
+        let (button, mods) = (PointerButton::Primary, Modifiers::default());
+        self.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        self.run(ms);
+        self.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        self.frame();
     }
 
     /// Whatever is there.
@@ -453,6 +480,7 @@ impl Screen {
 
     pub fn press_modified(&mut self, node: NodeId, button: PointerButton, mods: Modifiers) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at_with(x, y, button, mods);
     }
@@ -631,6 +659,36 @@ impl Screen {
     /// The words of each of them, from top to bottom.
     pub fn each(&self, what: &str) -> Vec<String> {
         self.all(what).into_iter().map(|it| self.window.ui.text_content(it)).collect()
+    }
+
+    /// What is heard of the first of these: its label. Nothing while it is not there.
+    pub fn heard(&self, what: &str) -> String {
+        let label = self.all(what).first().and_then(|it| self.window.ui.attr(*it, "aria-label")?.text());
+        label.map(|it| it.into_owned()).unwrap_or_default()
+    }
+
+    /// How full the context is that this ring shows, as it is heard: "16%". Nothing while it is not there.
+    pub fn context(&self, ring: &str) -> String {
+        let label = self.heard(ring);
+        label.strip_prefix("Context ").and_then(|it| it.split(',').next()).unwrap_or_default().to_owned()
+    }
+
+    /// A second computer of the person, there and with one session on it.
+    pub fn other_computer(&mut self, name: &str, made: nova_model::computer::Kind) -> nova_model::ThingId {
+        use nova_model::{Down, Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, ThingId, Workspace, WorkspaceId};
+        let (road, now) = (format!("ssh:{name}"), crate::nova::now());
+        let (system, laptop, version) = ("linux".into(), false, "1".into());
+        let host = Host { id: HostId::new(), name: name.into(), system, laptop, made: Some(made), version };
+        let space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
+        let it = Thing::new(ThingId::new(), space.id, Kind::Thread { pick: None }, format!("On {name}"), now);
+        let id = it.id;
+        self.window.nova.act(|d| {
+            d.link(&road);
+            d.hear(&road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+            d.hear(&road, Down::Rows { rev: 1, rows: vec![Row::Workspace(space), Row::Thing(it)], anew: true });
+        });
+        self.run(200.0);
+        id
     }
 
     /// The line of a menu that says this.
@@ -836,6 +894,14 @@ impl Screen {
             self.window.ui.set_viewport(*wide, *high, 2.0);
             self.run(ms);
             self.shot(&format!("{name}-{wide}"));
+        }
+    }
+
+    /// In each of the four looks, narrow and wide.
+    pub fn in_all_looks(&mut self, name: &str) {
+        for look in nova_desk::Ground::ALL.into_iter().filter(|_| std::env::var_os("NOVA_PICTURES").is_some()) {
+            self.window.nova.act(|d| d.set("frame", look.key()));
+            self.shots(&format!("{name}-{}", look.key()), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
         }
     }
 
@@ -1340,6 +1406,54 @@ fn no_sheet_writes_a_time_of_its_own() {
     assert!(own.is_empty(), "{own:?}");
 }
 
+/// What stands behind the last blank of each selector that shows something under the pointer.
+fn comes_under_the_pointer(sheet: &str) -> Vec<String> {
+    let rules = sheet.split('}').filter_map(|it| it.rsplit_once('{'));
+    let shows = rules.filter(|(_, does)| does.split(';').any(|it| it.trim() == "opacity: 1"));
+    let mut all = vec![];
+    for (of, _) in shows {
+        // A comma inside of brackets parts no selectors.
+        let mut deep = 0;
+        let parts = of.split(|c: char| {
+            deep += i32::from(c == '(') - i32::from(c == ')');
+            c == ',' && deep == 0
+        });
+        // A drawn part of the thing itself comes, and the thing was there.
+        for part in parts.filter(|it| it.contains(":hover") && !it.contains("::")) {
+            let last = part.rsplit(":hover").next().unwrap_or_default();
+            all.extend(last.rsplit_once('.').map(|(_, it)| {
+                let ends = it.find(|c: char| !c.is_alphanumeric() && c != '-').unwrap_or(it.len());
+                it[..ends].to_owned()
+            }));
+        }
+    }
+    all
+}
+
+/// A press on what nobody saw did something: a finger at the end of a session settled it. What comes only under the pointer
+/// says beside its `opacity: 0` that it is no place to press until then.
+#[test]
+fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
+    // They are signs in a button, or say something, and are none themselves.
+    // The computer that begins its line stays when the others go: "alone".
+    const SIGNS: [&str; 7] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told", "alone"];
+    let (mut found, mut takes) = (0, vec![]);
+    for (name, sheet) in files("css") {
+        for it in comes_under_the_pointer(&sheet).into_iter().filter(|it| !SIGNS.contains(&it.as_str())) {
+            found += 1;
+            let hides = |rule: &str| {
+                let Some((of, does)) = rule.rsplit_once('{') else { return false };
+                of.contains(&format!(".{it}")) && does.contains("pointer-events: none")
+            };
+            if !sheet.split('}').any(hides) {
+                takes.push(format!("{name}: .{it}"));
+            }
+        }
+    }
+    assert!(takes.is_empty(), "hidden, and they take a press: {takes:?}");
+    assert!(found > 15, "they were found: {found}");
+}
+
 /// `item(Icon::Pencil, "Rename", ..)` in the source: the picture and the words of each line of a menu that always says the same.
 fn lines_of_menus(source: &str) -> Vec<(&str, &str)> {
     let lines = source.split("(Icon::").skip(1).filter_map(|it| {
@@ -1385,9 +1499,9 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-opens more-tabs need-mark need-opens need-part need-words new nova-tile on-air opened-go over-fold page-address \
-        part-colour part-day part-hour part-only part-open part-pick pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
+        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1585,7 +1699,7 @@ fn twenty_signs(s: &mut Screen) {
 
 /// Only what the window asks for itself, for so many seconds, drawn where something is new: how often it woke, how often it was
 /// drawn, milliseconds of the processor, and those of them that drawing took, each for one second. `away`: the system itself says that nobody sees it.
-fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
+pub fn costs(s: &mut Screen, away: bool, seconds: f64) -> [f64; 4] {
     let (end, from, mut woke, mut drawn) = (s.now + seconds * 1000.0, used(), 0, 0);
     let mut draws = 0.0;
     while let Some(at) = s.window.ui.next_timer_due().filter(|at| *at < end) {
@@ -1700,6 +1814,61 @@ fn the_same_thing_has_the_same_picture_in_every_menu() {
     assert!(pictures.len() > 25, "they were found: {pictures:?}");
     let two: Vec<_> = pictures.iter().filter(|it| it.1.len() > 1).collect();
     assert!(two.is_empty(), "{two:?}");
+}
+
+/// The sign that stands with these words: on the same line of the source, else the last one before them.
+fn signs_with<'a>(source: &'a str, says: &str) -> Vec<&'a str> {
+    let icons = |part: &'a str| {
+        let name = |it: &'a str| it.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+        part.split("Icon::").skip(1).map(name).collect::<Vec<_>>()
+    };
+    let at = source.match_indices(says).map(|it| it.0).filter(|at| !source[..*at].ends_with("const "));
+    at.filter_map(|at| {
+        let begins = source[..at].rfind('\n').map_or(0, |it| it + 1);
+        let ends = source[at..].find('\n').map_or(source.len(), |it| at + it);
+        let before = source[..begins].rfind(";\n").map_or(0, |it| it + 1);
+        icons(&source[begins..ends]).first().or(icons(&source[before..begins]).last()).copied()
+    })
+    .collect()
+}
+
+/// One sign stands for one thing: the cross closed and signed out, a folder was a project, the library and a program, and
+/// the arrows of "Update" also found a name and brought back.
+#[test]
+fn a_sign_says_what_it_is() {
+    let planted = "(Icon::X, way(\"Close\"));\nall.push((\n    Icon::Folder,\n    way(\"program\", \"Choose\"),\n));\n";
+    assert_eq!((signs_with(planted, "\"Close\""), signs_with(planted, "\"Choose\"")), (vec!["X"], vec!["Folder"]));
+    let all: Vec<_> = files("rs").into_iter().filter(|it| !it.0.contains("tests")).collect();
+    let mut wrong = vec![];
+    for (says, icon) in [
+        ("\"Sign out\"", "SignOut"),
+        ("\"Sign out of ", "SignOut"),
+        ("\"Another password\"", "Key"),
+        ("\"Find a better name\"", "Spark"),
+        ("\"Choose the program\"", "Terminal"),
+        ("\"Use {other}\"", "Terminal"),
+        ("\"The maker's own program\"", "Terminal"),
+        (", CHANGE, move", "Person"),
+        ("accounts::CHANGE, changes", "Person"),
+        ("SWITCH, move", "Person"),
+        ("keep::NAME, move", "Zap"),
+        ("\"Library\", icon", "Library"),
+        ("came::IMPORTANT, icon", "Flag"),
+        ("this one is important\"", "Flag"),
+        ("All from {who} is important\"", "Flag"),
+        ("\"Messages on this Mac\", adds", "Message"),
+        ("Kind::Message => Icon", "Message"),
+        ("{if settled {", "Undo"),
+    ] {
+        let found: Vec<_> = all.iter().flat_map(|(_, source)| signs_with(source, says)).collect();
+        if found.is_empty() || found.iter().any(|it| *it != icon) {
+            wrong.push(format!("{says}: {found:?}, not {icon}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Both say when.
+    let drawn = |name: &str| std::fs::read_to_string(format!("{}/svg/{name}.svg", env!("OUT_DIR"))).unwrap();
+    assert_eq!(drawn("clock"), drawn("time"));
 }
 
 #[test]
@@ -2430,7 +2599,7 @@ fn behind_other_windows_and_at_rest_nothing_wakes_it_and_what_comes_is_drawn() {
     // Its engine says so in real time. Pictures come there only with news and with a look: one after the other would be
     // something that moves.
     let end = Instant::now() + Duration::from_secs(20);
-    while !s.says(".talk-scroll").contains("You stopped it.") || s.window.nova.desk.due().is_some() {
+    while !s.says(".talk-scroll").contains("Stopped after") || s.window.nova.desk.due().is_some() {
         assert!(Instant::now() < end, "the end of it is not drawn: {}", s.text());
         std::thread::sleep(Duration::from_millis(20));
         s.pictures.invalidate();
@@ -2530,7 +2699,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the button stops", |s| s.window.nova.desk.paper(here).stops);
     s.press(".send");
     s.until("it stopped", |s| !s.window.nova.desk.paper(here).stops);
-    s.until("the note", |s| s.says(".talk-scroll").contains("You stopped it."));
+    s.until("the note", |s| s.says(".talk-scroll").contains("Stopped after"));
     let row = s.says(".session");
     assert!(!row.contains("Error") && s.all(".session.wrong").is_empty(), "nothing went wrong: {row}");
     s.types("next");
@@ -2539,7 +2708,7 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.until("the next message", |s| s.all(".row-mine .bubble").len() == 2);
     s.run(600.0);
     let foot = |[_, y, _, h]: [f32; 4]| y + h;
-    let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended")[0]));
+    let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended-how")[0]));
     assert!(air >= 30.0, "it stands {air} below what is over");
 }
 
@@ -3741,10 +3910,25 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
 fn what_the_glass_costs() {
     let long =
         "The till takes the order once now, and a second press while it is on its way does nothing.\\n\\n".repeat(60);
-    for (name, solid) in [("glass", ""), ("solid", ".box { backdrop-filter: none; }"), ("glass again", "")] {
+    // The strip that ends the talk above the row, and the mask that would do the same.
+    let bare = ".talk .box-above::before { display: none; }";
+    let mask =
+        format!("{bare} .talk .talk-scroll {{ mask-image: linear-gradient(to bottom, #000 80%, transparent 84%); }}");
+    let slab = ".talk .box-above::before { display: none; } .talk .talk-now { background: var(--page); }";
+    // The last two are what is drawn without a graphics card, now and in 0.0.10.
+    for (name, solid, sheet) in [
+        ("glass", false, ""),
+        ("glass without the strip", false, bare),
+        ("glass with a mask for the strip", false, &*mask),
+        ("solid", true, ""),
+        ("solid as in 0.0.10", true, slab),
+        ("solid again", true, ""),
+        ("solid as in 0.0.10 again", true, slab),
+    ] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        s.window.ui.add_sheet("solid", solid);
+        s.window.lost.software = solid;
+        s.window.ui.add_sheet("other", sheet);
         s.say(&format!("say {long}\nhold"));
         s.until("it holds", |s| s.says(".answer").len() > 4000 && s.all(".talk-now").len() == 1);
         s.run(600.0);
@@ -3906,7 +4090,7 @@ fn pictures_of_the_rest() {
     });
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.window.nova.act(|d| d.run(nova_desk::Command::Nova));
-    s.until("its field", |s| !s.all("#new-routine").is_empty());
+    s.until("its place", |s| !s.all(".nova-does").is_empty());
     shot(&mut s, "nova-empty", &|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);

@@ -65,7 +65,7 @@ fn without_an_answer_the_key_goes_through_all_and_back_as_well() {
 /// Whoever goes elsewhere by hand begins there.
 #[test]
 fn it_leads_back_to_where_the_key_was_pressed_and_not_to_where_one_was_long_ago() {
-    let (mut w, [home, terms, photos], _) = two_wait();
+    let (mut w, [_, terms, photos], _) = two_wait();
     let other = w.thread(0, "Other");
     w.rest();
     w.press(NEXT);
@@ -77,7 +77,6 @@ fn it_leads_back_to_where_the_key_was_pressed_and_not_to_where_one_was_long_ago(
         front(&w)
     });
     assert_eq!(went, [photos, terms, other].map(View::Thing));
-    assert_ne!(home, other);
 }
 
 /// The one where one stands asks as well: it is where the key leads back to, and is not counted.

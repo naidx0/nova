@@ -1,0 +1,13 @@
+/* How a helper ran, on its page: a line for each time, in the size of the list, and each thing in its column. */
+.helpers-how { flex: none; padding: 0 16px 8px 43px; font: var(--interface); color: var(--words3); }
+.helpers-how:empty { padding: 0; }
+.how-unknown { margin: 0; padding: 0 6px; }
+.helper-run { --took: 48px; display: grid; align-items: center; gap: 12px; height: 26px; padding: 0 6px; border-radius: 6px;
+  grid-template-columns: minmax(14px, calc(var(--models) * .49em + 35px)) auto minmax(14px, calc(var(--places) * .49em + 35px)) 16px calc(var(--begins) * .58em) var(--took); }
+.helper-run > :is(.run-with, .run-in) { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--words2); }
+.helper-run .ico { flex: none; }
+.helper-run > :is(.run-with, .run-in) > .ico { width: 14px; height: 14px; }
+.run-on { display: flex; gap: 10px; min-width: 16px; }
+.run-may > .ico { width: 16px; height: 16px; }
+.run-began, .run-took { text-align: right; white-space: nowrap; }
+@container pane (max-width: 520px) { .helpers-how { padding: 0 10px 8px; } .helper-run { --took: 42px; gap: 8px; padding: 0 4px; } }

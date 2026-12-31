@@ -1,7 +1,7 @@
 use crate::{
-    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, Ms, ThingId,
-    WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom, routines::DoRoutine,
-    servers::DoServer, waiting::DoWaiting,
+    ActId, Answer, AskId, DecisionId, DoControl, DoDraft, ItemId, JobId, Kind, Memory, MemoryId, MomentId, Ms,
+    SkillGoneId, ThingId, WorkspaceId, changes::DoChanges, plans::DoPlan, rooms::Chosen, rooms::DoRoom,
+    routines::DoRoutine, servers::DoServer, waiting::DoWaiting,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -146,6 +146,14 @@ pub enum Act {
     Stop {
         thing: ThingId,
     },
+    /// Another helper of the same session goes on with the work of this one, which ends here. What is finished stays.
+    GoOn {
+        thing: ThingId,
+        /// The window makes the id, as for `Make`.
+        new: ThingId,
+        /// The computer it goes on at. Nothing: the one that keeps its session.
+        on: Option<crate::HostId>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,
@@ -189,6 +197,14 @@ pub enum Act {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<Ms>,
     },
+    /// What was done to what is remembered is as it was before: all of that moment, or its line with this number.
+    /// Whatever changed since stays as it is, and its line says that it was not taken back. `again`: it is done once more.
+    TakeBackMoment {
+        moment: MomentId,
+        line: Option<i64>,
+        #[serde(default)]
+        again: bool,
+    },
     /// The person takes back that they forgot this one. It has a new id.
     Recall(Box<Memory>),
     /// What another computer of the person knows about them, or that it is forgotten there. Nobody pressed anything.
@@ -206,6 +222,17 @@ pub enum Act {
     AddSkill {
         workspace: WorkspaceId,
         source: crate::SkillSource,
+    },
+    /// Its folder is put aside whole, and comes back with `BringSkill` for so many days as the engine says.
+    RemoveSkill {
+        id: SkillGoneId,
+        workspace: WorkspaceId,
+        skill: crate::SkillId,
+    },
+    /// Back to where it was. What stands there by now is not overwritten.
+    BringSkill {
+        id: SkillGoneId,
+        workspace: WorkspaceId,
     },
     Plan(DoPlan),
     Draft(DoDraft),
@@ -244,6 +271,16 @@ pub enum Act {
     Face {
         id: ThingId,
         face: Option<crate::Face>,
+    },
+    /// After how long what nobody used goes by itself: sessions on the computer of this Nova, and tabs in each window.
+    Tidy {
+        id: ThingId,
+        tidy: crate::Tidy,
+    },
+    /// In which order the panels of what this Nova knows stand.
+    Panels {
+        id: ThingId,
+        panels: crate::Sorted,
     },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {

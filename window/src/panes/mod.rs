@@ -24,7 +24,7 @@ use crate::press::{hand, in_groups, item, press, soon};
 use crate::start::Icon;
 use crate::talk::keep;
 use crate::windows::{self, Lending};
-use crate::{float, glide, left, marks, moving, pages, reach, rooms, terminal, top};
+use crate::{float, gives, glide, left, marks, moving, pages, reach, rooms, terminal, top};
 
 mod holds;
 
@@ -213,7 +213,7 @@ impl Panes {
             // The list goes also by key: without that nobody sees where the page went. A window that is pulled, another tab and
             // what is in the hand are there at once.
             let list = was.0 != now.0;
-            let moves = !pulls && !doc.reduced_motion && was.1[1..] == now.1[1..] && was.2 == now.2;
+            let moves = !pulls && !crate::pace::at_once(doc) && was.1[1..] == now.1[1..] && was.2 == now.2;
             let moves = moves && !nova.narrow && (list || !doc.has_class(doc.root(), "by-key"));
             let all = panes.iter().filter_map(|it| Some((it, doc.get_element_by_id(&format!("pane-{}", it.id))?)));
             let all: Vec<_> = all.map(|(it, node)| stood(doc, node, words(nova, it.view))).collect();
@@ -765,13 +765,14 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         }),
         thing
             .filter(|it| keep::can(nova, *it))
-            .map(|it| item(Icon::FileText, keep::NAME, move |n| keep::open(n, it, format!("more-{id}")))),
+            .map(|it| item(Icon::Zap, keep::NAME, move |n| keep::open(n, it, format!("more-{id}")))),
         thing.and_then(|it| crate::talk::may::line(nova, it, format!("more-{id}"))),
         thing
             .filter(|it| nova.desk.thing(*it).is_some_and(|it| it.allowed))
             .map(|it| item(Icon::Undo, words::DISALLOW, move |n| n.act(|d| d.disallow(it)))),
     ];
     let place = [
+        gives::offers(nova, thing.and_then(|it| gives::held(nova, it)), under.clone()),
         // A press here has already brought this pane to the front, so what could not begin does not stand there.
         nova.desk.has_room_beside().then(|| {
             item(Icon::Split, BESIDE_IT, move |n| n.act_then_type(|d| d.begin_beside(Some(id)))).keys(&here("Ctrl+D"))

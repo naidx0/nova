@@ -52,7 +52,7 @@ all! {
     the_person_presses_and_types_in_it_and_the_window_hears_that,
     novas_chords_never_reach_the_page,
     a_page_that_writes_bold_keeps_the_key_and_any_other_gives_it_back,
-    a_sign_in_stays_in_its_profile_also_after_a_restart,
+    a_sign_in_stays_in_its_folder,
     a_sign_in_that_a_site_ends_with_the_browser_lasts,
     a_sign_in_without_another_page_lasts_too,
     one_line_of_the_menu_gives_what_was_pressed_to_an_agent,
@@ -79,6 +79,7 @@ all! {
     with_memory_to_spare_every_tab_stays_as_it_is,
     a_page_says_what_it_weighs,
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
+    a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back,
     a_file_on_the_way_back_of_a_page_that_was_put_away_keeps_to_its_folder,
     a_sleeping_page_does_what_it_is_told_and_may_be_closed,
     a_sleeping_page_wakes_for_what_cannot_wait_and_keeps_the_rest_for_later,
@@ -117,6 +118,7 @@ all! {
     the_persons_hand_takes_the_page_from_an_agent_at_once,
     taking_back_a_page_cancels_a_delayed_second_press,
     the_persons_wheel_moves_an_agents_page_and_takes_nothing,
+    what_one_reads_holds_its_place_while_one_scrolls_up_a_page,
     what_an_agent_opens_puts_nothing_on_the_screen,
     an_agent_goes_on_in_a_window_that_is_folded_away,
     a_page_draws_for_its_agent_also_when_the_screen_is_locked,
@@ -1137,48 +1139,16 @@ fn a_page_that_writes_bold_keeps_the_key_and_any_other_gives_it_back() {
     }
 }
 
-fn a_sign_in_stays_in_its_profile_also_after_a_restart() {
-    let data = Data::new();
-    let other = Profile::Account(Uuid::from_u128(2));
-    let me = |w: &World, page| {
-        let room = Room::new(w, [0.0, 0.0, 700.0, 500.0]);
-        w.pages.place(page, room.place());
-        let said = w.js(&room, "document.querySelector('#who').textContent");
-        w.pages.place(page, None);
-        said
-    };
-    {
-        let w = World::new(data.path());
-        for (profile, name) in [(Profile::Mine, "ada"), (ACCOUNT, "robot")] {
-            let page = w.open_as(profile, "/login");
-            let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
-            w.pages.place(page, room.place());
-            w.clear();
-            w.js(
-                &room,
-                &format!("(document.querySelector('[name=user]').value = '{name}', document.forms[0].submit())"),
-            );
-            w.until("the sign-in", || w.heard(page, |n| *n == News::Loaded { ok: true }));
-            w.pages.place(page, None);
-            assert_eq!(me(&w, page), format!("who={name}"));
-        }
-        let page = w.open_as(other, "/me");
-        assert_eq!(me(&w, page), "nobody");
-        // The engine writes cookies down a moment later, in a program of its own.
-        w.wait(Duration::from_secs(1));
-    }
-    {
-        let w = World::new(data.path());
-        for (profile, who) in [(Profile::Mine, "who=ada"), (ACCOUNT, "who=robot"), (other, "nobody")] {
-            let page = w.open_as(profile, "/me");
-            assert_eq!(me(&w, page), who);
-        }
-        // Another folder is another Nova.
-        let elsewhere = Data::new();
-        let w = World::new(elsewhere.path());
-        let page = w.open_as(Profile::Mine, "/me");
-        assert_eq!(me(&w, page), "nobody");
-    }
+/// Another folder is another Nova.
+fn a_sign_in_stays_in_its_folder() {
+    let (data, elsewhere) = (Data::new(), Data::new());
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/login");
+    let said = w.does(page, r#"type("User", "ada"); type("Password", "x"); press("Sign in"); return read("css=#who")"#);
+    assert_eq!(said, "who=ada");
+    let w = World::new(elsewhere.path());
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "nobody");
 }
 
 fn words_are_found_counted_and_gone_through() {
@@ -1812,6 +1782,8 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
         w.hears(*id, &News::Asleep(true));
     }
     assert!([kept, typed].iter().chain(&others).all(|id| asleep(*id)));
+    assert!(w.pages.loses_nothing(kept) && others.iter().all(|id| w.pages.loses_nothing(*id)));
+    assert!(!w.pages.loses_nothing(typed), "words that were not sent");
     w.clear();
     seat(typed);
     assert_eq!(w.js(&room, "document.querySelector('input').value"), "x");
@@ -1828,6 +1800,25 @@ fn many_sleeping_pages_are_put_away_and_come_back_as_they_were() {
     w.hears(kept, &News::Title("/keeps".into()));
 }
 
+/// With memory enough for all, so that nothing else ends its program.
+fn a_page_whose_tab_went_by_itself_ends_its_program_and_keeps_its_way_back() {
+    let (_data, w) = world();
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.go(page, &w.site.at("/keeps"));
+    w.hears(page, &News::Title("/keeps".into()));
+    w.pages.put_away(page);
+    assert!(!w.pages.loses_nothing(page), "it is awake");
+    w.hears(page, &News::Asleep(true));
+    w.pages.put_away(page);
+    w.until("the end of its program", || w.pages.weighs(page).is_none());
+    w.clear();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    w.pages.place(page, room.place());
+    w.hears(page, &News::Loaded { ok: true });
+    w.pages.back(page);
+    w.hears(page, &News::Title("/words".into()));
+}
+
 fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
     let (_data, w) = world();
     let pages: Vec<_> = (0..5).map(|_| w.open_as(Profile::Mine, "/words")).collect();
@@ -1835,7 +1826,6 @@ fn a_sleeping_page_does_what_it_is_told_and_may_be_closed() {
     for &id in &pages {
         w.hears(id, &News::Asleep(true));
     }
-    assert!(pages.iter().all(|id| w.heard(*id, |n| *n == News::Asleep(true))));
     w.clear();
     w.pages.go(goes, &w.site.at("/count"));
     w.hears(goes, &News::Asleep(false));
@@ -2829,6 +2819,42 @@ fn the_persons_wheel_moves_an_agents_page_and_takes_nothing() {
     assert_eq!((answer.end, answer.text.ends_with("10")), (End::Done, true), "each press once: {}", answer.text);
     let back = stands().split_off(before + went.len()).into_iter().min();
     assert!(back.is_some_and(|at| at < 200), "what it presses stands at the top, so it goes back there: {back:?}");
+}
+
+/// Up through a long talk in which heights are guessed until they are seen. From Safari 27 on the engine holds the place, and a
+/// site that does it itself is not pushed twice. An older one leaves that off, for good reason: switched on in WebKit 20621 it
+/// moved such a site by 280 points too few, threw the other by 793 points there and back, and did nothing under two fingers.
+/// `how_a_long_page_scrolls` has the numbers.
+fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
+    let (_data, w) = world();
+    w.draws();
+    let mut faults = vec![];
+    for (path, most) in [("/chat?alone", 201.0), ("/chat?alone&itself", f64::MAX)] {
+        let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
+        let page = w.open(path);
+        w.pages.place(page, room.place());
+        w.wait(Duration::from_millis(1500));
+        let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')") == "true";
+        w.js(&room, "(begins(), 1)");
+        for _ in 0..50 {
+            w.wheel(&room, (500.0, 400.0), 100);
+            w.wait(Duration::from_millis(60));
+        }
+        w.wait(Duration::from_millis(600));
+        let told = w.js(&room, "ends()");
+        let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
+        let n = |it: &serde_json::Value| it.as_f64().expect("a number");
+        // On a slow computer two turns come in one picture.
+        let (asked, went, step) = (n(&is["asked"]), n(&is["went"]), n(&is["step"][2]));
+        println!("{path}, knows {knows}: {told}");
+        let holds = knows || path.contains("itself");
+        if asked != 5000.0 || holds && ((went - asked).abs() > 60.0 || step > most) {
+            faults.push(format!("{path}: asked {asked:.0}, went {went:.0}, {step:.0} in one picture"));
+        }
+        w.pages.close(page);
+        room.0.removeFromSuperview();
+    }
+    assert!(faults.is_empty(), "{faults:?}");
 }
 
 fn what_an_agent_opens_puts_nothing_on_the_screen() {

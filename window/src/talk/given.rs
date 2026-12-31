@@ -10,13 +10,15 @@ use nova_model::files::{FileKind, file_url};
 use nova_model::{Along, How, ThingId, tools::NAMED};
 use nova_pages::others::{Holds, archive_holds, holds};
 use stencil_image::Bitmap;
-use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, ui};
+use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, PointerButton, ui};
 use stencil_window::read_clipboard;
 use stencil_window::system::OpenDialog;
 
 use super::projects;
 use super::rows::short;
 use crate::files;
+use crate::gives;
+use crate::moving;
 use crate::nova::{Nova, box_id};
 use crate::pages;
 use crate::press::{focus, hand, opens};
@@ -104,7 +106,7 @@ pub fn looks_into(nova: &mut Nova, thing: ThingId, many: usize) {
 }
 
 /// On their way: to the other computer, also while the line to it is being made, or while Nova reads them.
-fn coming(nova: &Nova, thing: ThingId) -> usize {
+pub fn coming(nova: &Nova, thing: ThingId) -> usize {
     nova.desk.gives(thing).count() + nova.see::<Looks>().0.get(&thing).copied().unwrap_or(0)
 }
 
@@ -125,14 +127,23 @@ fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     stands(nova, thing, all);
 }
 
-fn stands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
+/// At the box, and the keys are there when one sees it.
+pub fn stands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     let mut files = nova.desk.paper(thing).files.to_vec();
     for path in all.into_iter().map(|it| it.to_string_lossy().into_owned()) {
         if !files.contains(&path) {
             files.push(path);
         }
     }
-    nova.act_then_type(|d| d.attach(thing, files));
+    nova.act(|d| d.attach(thing, files));
+    types(nova, thing);
+}
+
+/// One can give to a session in the list and stay where one is.
+fn types(nova: &mut Nova, thing: ThingId) {
+    if nova.here() == Some(thing) {
+        nova.focus_box();
+    }
 }
 
 /// One that cannot go stands at the box again, so that nobody sends the words without it.
@@ -150,7 +161,8 @@ fn goes(nova: &mut Nova, thing: ThingId, path: PathBuf) {
                 n.tell(format!("{} {why}", short(&name)));
                 return stands(n, thing, vec![path]);
             };
-            n.act_then_type(|d| d.give(thing, name, data));
+            n.act(|d| d.give(thing, name, data));
+            types(n, thing);
         });
     });
 }
@@ -257,6 +269,7 @@ pub fn over(doc: &mut Document, ev: &mut Event, thing: ThingId) {
     if ev.kinds.files > 0 && has_plus(doc, thing) {
         doc.add_class(ev.current, "talk-takes");
         window_lets_go(doc, ev);
+        moving::brought_ends(doc, None);
         ev.set_drop_operation(Some(DropOp::Copy));
         ev.stop();
     }
@@ -288,17 +301,26 @@ pub fn listen(doc: &mut Document, window: NodeId) {
     for kind in [EventKind::DragEnter, EventKind::DragOver] {
         doc.on(window, kind, |doc, ev| {
             if ev.kinds.files > 0 && doc.closest(ev.target, ".term").is_none() {
-                doc.add_class(ev.current, "window-takes");
+                // Whoever stands in the list can have them, and the rest of the window begins a session with them.
+                let there = moving::brought(doc, ev.kinds.files, (ev.x, ev.y));
+                doc.toggle_class(ev.current, "window-takes", !there);
                 ev.set_drop_operation(Some(DropOp::Copy));
             }
         });
     }
-    doc.on(window, EventKind::DragLeave, |doc, ev| doc.remove_class(ev.current, "window-takes"));
+    doc.on(window, EventKind::DragLeave, |doc, ev| {
+        doc.remove_class(ev.current, "window-takes");
+        moving::brought_ends(doc, None);
+    });
     doc.on(window, EventKind::Drop, |doc, ev| {
         doc.remove_class(ev.current, "window-takes");
         let files =
             ev.data.take().map(|it| it.files).filter(|it| !it.is_empty() && doc.closest(ev.target, ".term").is_none());
-        if let Some(files) = files {
+        let Some(files) = files else {
+            moving::brought_ends(doc, None);
+            return;
+        };
+        if !moving::brought_lands(doc, files.clone(), (ev.x, ev.y)) {
             hand(doc, move |n| projects::tossed(n, files));
         }
     });
@@ -346,9 +368,10 @@ pub fn picture(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, id: 
     let mine =
         nova.desk.given(path).map(str::to_owned).or_else(|| if nova.desk.is_here(thing) { None } else { kept() });
     let url = file_url(mine.as_deref().unwrap_or(path));
-    let link = url.clone();
+    let (link, pulls) = (url.clone(), url.clone());
     let at = ui!(retain doc, at =>
         <button class="given-picture made-picture" title={short(path)} aria-label={format!("Look at {}", short(path))}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }}
             on:click={opens(move |n| super::follow(n, thing, &link))}><i:{Icon::Image}/><span ref={&mut room} id={&id} class="made-small"></span></button>
     );
     files::small_in(doc, room, nova, mine.is_some() || nova.desk.is_here(thing), id, &url);

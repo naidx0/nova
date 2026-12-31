@@ -55,6 +55,98 @@ fn what_waits_stands_at_the_box_and_goes_into_the_talk_once_it_is_read() {
     assert_eq!((says(&w, t), talk(&w, t)), (vec!["Two.".into()], 1));
 }
 
+/// The host claimed One in its original place. Only the end of the previous
+/// turn and Two fit in the first page when the window opens again.
+#[test]
+fn a_follow_up_stays_queued_when_the_start_is_on_an_older_page() {
+    let (mut w, t) = at_work(&["One."]);
+    let first = of(&w, t, "One.");
+    let items = &w.all[0].file.items[&t];
+    let previous = items[0].run;
+    let mut one = items.iter().find(|it| it.id == first).unwrap().clone();
+    let Body::Said(said) = &mut one.body else { unreachable!() };
+    said.sent = Sent::Starting;
+    one.run = Some(RunId(w.all[0].id()));
+    let end = w.all[0].item(t, previous, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end, one]);
+    w.all[0].change(t, |it| {
+        it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+    });
+    w.rest();
+    w.app.desk.typed(t, "Two.");
+    w.app.desk.send(t, None);
+    w.act();
+    w.rest();
+    let two = of(&w, t, "Two.");
+    assert_eq!(says(&w, t), ["Two."]);
+    w.all[0].page = 2;
+    w.app.die();
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().busy());
+    assert_eq!(says(&w, t), ["Two."], "after reopening");
+    assert_eq!(of(&w, t, "Two."), two);
+    assert_eq!(talk(&w, t), 0);
+    let active = w.app.desk.thing(t).unwrap().clone();
+    w.all[0].change(t, |it| {
+        it.mark = Mark::Idle;
+        it.at_it = None;
+    });
+    w.rest();
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "the session stopped working");
+    w.all[0].change(t, |it| {
+        it.mark = active.mark;
+        it.at_it = active.at_it;
+    });
+    w.rest();
+    assert_eq!(says(&w, t), ["Two."]);
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert_eq!(w.app.desk.paper(t).text, "Two.", "Stop returns the queued words");
+}
+
+#[test]
+fn a_first_message_on_an_older_page_is_not_queued_while_the_agent_starts() {
+    let (mut w, t) = at_work(&[]);
+    let run = w.all[0].file.items[&t][0].run;
+    let end = w.all[0].item(t, run, Body::Ended(Ended::default()));
+    // Include the preceding end so the window does not fetch the older page.
+    let next = Some(RunId(w.all[0].id()));
+    let word = w.all[0].item(t, next, Body::Words { text: "Done.".into(), done: true });
+    let done = w.all[0].item(t, next, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end, word, done]);
+    w.all[0].change(t, |it| it.mark = Mark::Idle);
+    w.all[0].page = 3;
+    w.app.die();
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    w.rest();
+    w.app.desk.typed(t, "Begin.");
+    w.app.desk.send(t, None);
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1));
+    w.act();
+    // The host marks the session busy before a program claims this message.
+    w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Think });
+    w.rest();
+    assert!(w.app.desk.thing(t).unwrap().busy());
+    assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "waiting for the program");
+    // After a plan limit the row can still name the old agent before a new claim.
+    for line in ["Starting", words::SHORTENS] {
+        w.all[0].change(t, |it| {
+            it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+            it.line = line.into();
+        });
+        w.rest();
+        assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "{line}");
+    }
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert!(w.app.desk.paper(t).text.is_empty());
+}
+
 /// The first message of a turn never was in the list.
 #[test]
 fn what_nothing_stands_before_is_in_the_talk_from_the_press_on() {

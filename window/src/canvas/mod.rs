@@ -2,6 +2,8 @@
 //! how one step is taken back. Here is where it stands, how it is kept, which keys are its own, and what one sees around it.
 
 mod agent;
+#[cfg(test)]
+pub use agent::file_of;
 pub mod aside;
 mod asks;
 mod bar;
@@ -79,6 +81,15 @@ pub const PLUG: Plug = Plug {
     kit: &[view::SHEET],
     pane: |doc, at, thing, nova| Box::new(Canvas::new(doc, at, thing, nova)),
     read,
+    small: |doc, it, then| {
+        let Some(picture) = it.downcast_ref::<Snapshot>().and_then(|it| agent::small_of(doc, it)) else { return };
+        let body = doc.body();
+        doc.picture_for(body, picture, move |doc, dots| {
+            if let Some(dots) = dots {
+                then(doc, dots);
+            }
+        });
+    },
     paste,
     closed: |nova, thing| {
         nova.see::<Away>().0.borrow_mut().retain(|it, (editor, keeps)| {

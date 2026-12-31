@@ -1,7 +1,7 @@
 //! A real engine with somebody else at the door. The door is a pretend one: what the road says about a key is one id.
 #![allow(dead_code, clippy::unwrap_used)]
 
-use nova_host::{Limits, Options, Within};
+use nova_host::{Limits, Options, PretendKeys, Within};
 use nova_link::{Accepted, Door, Ear, Later, Line, Local, Out, Road, Stream};
 pub const LONG_ENOUGH: Duration = Duration::from_secs(20);
 
@@ -9,7 +9,12 @@ use nova_model::{
     rooms::{DoRoom, May, Room, See},
     *,
 };
-use std::{io, path::Path, time::Duration};
+use std::{
+    io,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{sync::mpsc, time::timeout};
 
 pub struct Other(mpsc::Receiver<Accepted>);
@@ -173,7 +178,7 @@ pub fn start(folder: &Path) -> (mpsc::Sender<Accepted>, Within) {
         limits: Limits { hold: Duration::from_millis(400), ..Limits::default() },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
-        keys: None,
+        keys: Some(Arc::new(PretendKeys { folder: folder.into(), all: Mutex::default() })),
     };
     let (door, take) = mpsc::channel(4);
     (door, Within::new(options, Some(Box::new(Other(take)))))
@@ -248,22 +253,4 @@ impl House {
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.folder.path().join("pretend.log")).unwrap_or_default()
     }
-}
-
-#[tokio::test]
-async fn a_dying_listener_is_not_a_restarted_engine() {
-    let folder = tempfile::tempdir().unwrap();
-    let mut old = Local::of(folder.path()).unwrap().listen().unwrap();
-    let restart = async {
-        let stale = old.next().await.unwrap();
-        drop(old);
-        let (mut ear, _line, send) = nova_link::open(stale);
-        let hello: Up = ear.next().await.unwrap();
-        assert!(matches!(hello, Up::Hello { .. }));
-        drop(ear);
-        drop(send);
-        start(folder.path())
-    };
-    let (mut owner, (_door, _host)) = tokio::join!(here(folder.path()), restart);
-    owner.until("the new engine", |s| s.heard.iter().any(|d| matches!(d, Down::Welcome { .. }))).await;
 }

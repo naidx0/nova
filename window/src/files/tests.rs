@@ -95,6 +95,11 @@ fn lies(s: &Screen) -> String {
     nova_desk::words::short_path(&path.parent().unwrap().to_string_lossy())
 }
 
+/// The small picture of a room that begins so is kept.
+pub fn has_small(s: &Screen, room: &str) -> bool {
+    s.window.nova.see::<super::Files>().small.keys().any(|it| it.starts_with(room))
+}
+
 /// The file whose line stands there. The line itself says where that lies when a tab has its name.
 pub fn named(s: &Screen) -> String {
     let title = |it: &stencil_ui::NodeId| Some(s.window.ui.attr(*it, "title")?.text()?.into_owned());
@@ -426,8 +431,7 @@ fn a_site_that_an_agent_serves_here_opens_beside_the_talk_with_one_press() {
     let place = format!("localhost:{}", site.port);
     let mut s = Screen::new();
     s.say(&format!("ran npm start => Listening on {}\nsay The shop runs at `{place}`.", site.port));
-    // Its work goes into one line then, and the words go up for that.
-    s.until("the card", |s| !s.all(".made-one").is_empty() && !s.all(".took").is_empty());
+    s.until("the card", |s| !s.all(".made-one").is_empty() && !s.all(".told-end").is_empty());
     s.run(400.0);
     assert_eq!((s.says(".made-name"), s.says(".made-kind")), ("Training".into(), place));
     let pages = |s: &Screen| s.window.nova.desk.things().filter(|it| matches!(it.kind, Kind::Page { .. })).count();
@@ -2306,4 +2310,22 @@ fn with_cmd_or_the_middle_button_it_opens_in_a_tab_behind_and_with_shift_in_fron
     );
     with(&mut s, hours, first, shift);
     assert_eq!((stands(&s).0, stands(&s).1 == here), (tabs + 2, false), "with Shift one is there");
+}
+
+#[test]
+fn a_link_in_a_note_leads_to_a_settled_session() {
+    let (mut s, work) = talk("I made [note.md](note.md).", &[("note.md", b"# Later")]);
+    let from = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    let (till, _) = crate::float::tidied_tests::settled_one(&mut s);
+    let note = format!("# Later\n\nSee nova://{}\n", nova_model::tools::short(till.0));
+    std::fs::write(work.join("note.md"), note).unwrap();
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(from)));
+    s.run(300.0);
+    s.press(".row-answer a");
+    let link = ".file-column :is([href^='nova:'], [data-href^='nova:'], [data-go^='nova:'])";
+    s.until("the note", |s| !s.all(link).is_empty());
+    s.run(300.0);
+    let link = s.one(link);
+    crate::float::tidied_tests::leads(&mut s, link, till, "the note");
 }

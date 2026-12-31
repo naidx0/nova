@@ -9,6 +9,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::{Mine, OVER, leads, line_of};
 use crate::areas::Area;
 use crate::float::Under;
+use crate::gives;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::over::larges;
@@ -65,7 +66,7 @@ pub fn is_listed(nova: &Nova, id: ThingId) -> bool {
 
 /// Whether its name is written over its pane now. What stands beside another session is in no list and has no tab.
 pub fn in_head(nova: &Nova, id: ThingId) -> bool {
-    let settled = || nova.desk.thing(id).is_some_and(|t| t.settled);
+    let settled = || nova.desk.thing(id).is_some_and(|t| nova.desk.settled_on_its_own(t));
     is_named(nova, id) && !is_tool(nova, id) && !settled() && !is_listed(nova, id)
 }
 
@@ -85,7 +86,7 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
     let its = [
         named.then(|| item(Icon::Pencil, "Rename", move |n| name(n, Named::Session(id))).keys("F2")),
         (named && talks && it.name != nova_model::NEW && nova.desk.finds_a_name(id)).then(|| {
-            item(Icon::RefreshCw, "Find a better name", move |n| {
+            item(Icon::Spark, "Find a better name", move |n| {
                 n.act(|d| d.name_anew(id));
                 n.tell("It gets another name in a moment.");
             })
@@ -110,7 +111,9 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
             .map(|_| item(Icon::Plus, "Duplicate", move |n| pages::duplicates(n, id))),
     ];
     let mine = nova.desk.tabs().into_iter().find(|it| it.main == View::Thing(id)).map(|it| it.id);
+    let gives = gives::offers(nova, gives::held(nova, id), at.clone());
     let place = [
+        gives,
         mine.filter(|it| larges::can_part(nova, *it))
             .map(|it| item(Icon::ExternalLink, larges::PART, move |n| larges::part(n, it))),
         beside.map(|pane| {
@@ -219,10 +222,19 @@ pub fn name(nova: &mut Nova, what: Named) {
         }
         listed = !is_tool(nova, id);
         if nova.desk.thing(id).is_some_and(|t| t.settled) {
-            // As many as it takes to have it among them.
-            let at = nova.desk.put_by().iter().position(|it| *it == id).map_or(0, |at| at + 1);
-            let mine = nova.my::<Mine>();
-            mine.settled = mine.settled.max(at).max(super::FEW);
+            if let Some(at) = nova.desk.put_by().iter().position(|it| *it == id) {
+                let mine = nova.my::<Mine>();
+                mine.settled = mine.settled.max(at + 1).max(super::FEW);
+            } else if is_listed(nova, id) {
+                // A settled session that asks for input still has its own row.
+                nova.act(|d| d.unfold_to(id));
+            } else {
+                // Only the visible pane can show a field for a helper without a row.
+                listed = false;
+                if nova.here() != Some(id) {
+                    nova.act(|d| d.go(View::Thing(id)));
+                }
+            }
         } else if listed {
             nova.act(|d| d.unfold_to(id));
         }

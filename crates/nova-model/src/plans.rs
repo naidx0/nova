@@ -1091,7 +1091,7 @@ mod tests {
 
     #[test]
     fn the_same_list_makes_the_same_plan_on_every_device() {
-        let step = |text: &str, state| crate::Step { text: text.into(), state };
+        let step = |text: &str, state| crate::Step { text: text.into(), state, at: None };
         let steps = vec![step("Find out", StepState::Done), step("Mend it", StepState::Now)];
         let list = crate::Plan { phases: vec![crate::Phase { name: String::new(), steps }] };
         let (thing, item) = (ThingId::new(), ItemId::new());

@@ -4,12 +4,16 @@ use nova_desk::{Need, View};
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::ThingId;
 use serde_json::{Value, json};
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
+pub mod library;
+pub mod memory;
+mod panels;
+mod routines;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -431,8 +435,13 @@ fn mailbox() -> (tempfile::TempDir, Screen) {
         mail.len() == 3 && mail.iter().all(|it| it.quiet || !it.draft.is_empty())
     });
     s.press("#control");
-    // The letters come into the list of everything a moment after they ask.
-    s.until("the list of what came in", |s| !s.all(".mail-one").is_empty());
+    // Those that ask stand there at once. A moment later its computer has told all of them, and by when they came they change
+    // their places, also under a pointer that rests on one.
+    s.until("the list of what came in", |s| {
+        let told = s.window.nova.desk.came().talks().filter(|it| it.card.is_some()).count();
+        (told, s.all(".mail-one").len()) == (3, 3)
+    });
+    s.frame();
     (mail, s)
 }
 
@@ -497,9 +506,15 @@ fn the_likely_answer_of_a_letter_is_read_in_its_field_before_enter_sends_it() {
     let sent = || std::fs::read_to_string(mail.path().join("sent")).unwrap_or_default();
     let whole = "Good morning,\n350 g, as last time.";
     let takes = |s: &mut Screen| {
-        let row = line(s, "300 g");
-        s.over(row);
-        s.run(400.0);
+        // A letter that comes late moves the lines. What has only just come under the pointer opens, and is not answered.
+        let row = loop {
+            let (row, was) = (line(s, "300 g"), s.rect(line(s, "300 g")));
+            s.over(row);
+            s.run(400.0);
+            if s.rect(line(s, "300 g")) == was {
+                break line(s, "300 g");
+            }
+        };
         let answer = s.part(row, ".mail-acts > .act");
         assert_eq!(s.window.ui.text_content(answer), "350 g, as last time.");
         for wide in [860.0, 1440.0] {
@@ -680,7 +695,8 @@ fn settings_have_room_and_quiet_glass_on_every_list() {
             assert_eq!([2.0 * x + w, 2.0 * y + h], [width, height]);
             let style = &s.window.ui.node(s.one(".from-foot-ways")).style().computed;
             let glass = style.color(Property::BackgroundColor);
-            let (fill, tint) = if cfg!(target_os = "macos") { (0.035, 1.0) } else { (0.38, 76.0 / 255.0) };
+            // The owner of 0.0.10: "Mac shows glass but too much now". One reads here for minutes: nearly solid on both systems.
+            let (fill, tint) = (0.88, 38.0 / 255.0);
             assert!((glass.a() - fill).abs() < 0.005 && (glass.r() - tint).abs() < 0.005, "{glass:?}");
             if width == 1440.0 {
                 // Compare the same point on the talk before and after opening the sheet.
@@ -718,20 +734,22 @@ fn settings_over_a_full_answer_keep_the_glass() {
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Start);
     s.run(350.0);
     s.shot("settings-talk");
-    // Blurred lines should show between controls without a sharp letter edge.
-    let shot = s.image();
-    let [_, top, _, h] = s.rect(s.one(".set"));
-    let rows = top as usize + 24..(top + h) as usize - 24;
-    // Right of the longest name and left of the widest choice.
-    let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
-    let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
-    if cfg!(target_os = "macos") {
+    // "Save some of the glass", and here it is deep: the talk behind is a tone, and no line of it is a shape.
+    for amount in crate::glass_tests::AMOUNTS {
+        crate::glass_tests::lets_through(&mut s, amount);
+        s.run(100.0);
+        let shot = s.image();
+        let [_, top, _, h] = s.rect(s.one(".set"));
+        let rows = top as usize + 24..(top + h) as usize - 24;
+        // Right of the longest name and left of the widest choice.
+        let range = rows.map(|y| shot.pixels[y * shot.width as usize + shot.width as usize / 2 + 50].0[1]);
+        let (low, high) = (range.clone().min().unwrap(), range.clone().max().unwrap());
         let all: Vec<_> = range.collect();
         let step = all.windows(2).map(|it| it[0].abs_diff(it[1])).max().unwrap();
-        assert!(step <= 4 && high - low >= 6 && high <= 95, "from {low} to {high}, {step} in one pixel");
-    } else {
-        assert!(high - low >= 6 && high < 60, "the talk behind the glass ranges from {low} to {high}");
+        assert!(step <= 1 && high - low <= 6 && high < 60, "{amount:?}: from {low} to {high}, {step} in one pixel");
     }
+    let (fill, blur) = crate::glass_tests::glass(&s, s.one(".from-foot-ways"));
+    assert!(fill < 1.0 && blur, "it is still glass: {fill}, {blur}");
 }
 
 #[test]
@@ -1150,19 +1168,23 @@ fn a_sentence_is_found_by_its_words_and_one_that_nobody_knew_is_remembered_and_f
     s.window.nova.act(|d| _ = d.remember(0, "Prices are without tax", Some("/work/shop".into())));
     s.window.nova.act(|d| _ = d.remember(0, "Short answers", None));
     memory(&mut s);
-    s.until("both", |s| s.all("[id^=\"knows-\"]").len() == 2);
+    // Both are of this week, and each stands on the panel of what it is about, too.
+    s.until("both", |s| s.each(".panel-place .panel-many") == ["2", "1", "1"]);
     s.press("#remember");
     s.types("tax pri");
-    assert_eq!(s.all("[id^=\"knows-\"]").len(), 1);
+    // The other one is of the same week now, so it goes out of the same group, and takes a moment for it.
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
     key(&mut s, Key::Enter);
-    assert!(s.says(".entry-more").contains("You wrote it down just now."), "{}", s.says(".centre"));
+    // "One quiet line under it that says where it comes from", also before it is open.
+    assert!(s.says(".knows-from").contains("You wrote it today, for shop."), "{}", s.says(".centre"));
     assert_eq!(s.window.nova.desk.memories().len(), 2, "it is known already");
     s.instead("The shop is closed on Mondays");
     key(&mut s, Key::Enter);
-    s.until("it is known", |s| s.all("[id^=\"knows-\"]").len() == 3);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    s.until("it is known", |s| s.each(".panel-place .panel-many").first().is_some_and(|it| it == "3"));
+    memory::panel(&mut s, "New this week");
+    // "Forgotten with one press": nothing has to be opened for it.
+    let first = s.all("[data-does=\"forget\"]")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"forget\"]");
     s.until("it is forgotten", |s| s.window.nova.desk.memories().len() == 2);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 3);
@@ -1177,9 +1199,10 @@ fn a_sentence_tells_which_one_went_for_it_and_i_can_say_that_both_are_true() {
     let knows = |s: &Screen, many| s.window.nova.desk.memories().len() == many;
     s.until("the later one stays", |s| knows(s, 1) && s.window.nova.desk.memories()[0].over.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
+    memory::panel(&mut s, "New this week");
+    s.press("[id^=\"knows-\"] .knows-says");
     assert!(
-        s.says(".entry-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
+        s.says(".knows-more").contains("It took the place of \u{201c}We ship on Tuesdays\u{201d}."),
         "{}",
         s.says(".centre")
     );
@@ -1205,9 +1228,10 @@ fn a_project_with_its_own_way_says_what_holds_everywhere_else() {
     memory(&mut s);
     s.press("#remember");
     s.types("fridays");
-    s.press("[id^=\"knows-\"] .entry");
+    s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+    s.press("[id^=\"knows-\"] .knows-says");
     let says = "In shop it counts in place of \u{201c}We ship on Tuesdays\u{201d}, which holds for all other work.";
-    assert!(s.says(".entry-more").contains(says), "{}", s.says(".entry-more"));
+    assert!(s.says(".knows-more").contains(says), "{}", s.says(".knows-more"));
     assert_eq!(s.window.nova.desk.memories().len(), 2);
     s.known_pictures("project");
     // In a narrow window its field still has to show why only this line is here.
@@ -1243,16 +1267,18 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
     };
     b.until("both know it", |s| known(s) == [("Short answers".into(), 0)]);
     memory(&mut b);
+    memory::panel(&mut b, "New this week");
     b.until("one line for each", |s| s.all("[id^=\"knows-\"]").len() == 2);
     let more = |s: &mut Screen, text: &str| {
         s.press("#remember");
         s.instead(text);
-        s.press("[id^=\"knows-\"] .entry");
-        s.says(".entry-more")
+        s.until("only it", |s| s.all("[id^=\"knows-\"]").len() == 1);
+        s.press("[id^=\"knows-\"] .knows-says");
+        s.says(".knows-from")
     };
-    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "short").contains("All your computers know it."), "{}", b.says(".knows-from"));
     b.known_pictures("shared");
-    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".entry-more"));
+    assert!(more(&mut b, "prices").contains("It is kept on Desk."), "{}", b.says(".knows-from"));
     // The window of the other computer sees only its own engine, and that one has the new words.
     let mut reaches = |b: &mut Screen, expected: Vec<(String, usize)>| {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1263,8 +1289,8 @@ fn what_is_known_about_me_is_known_on_both_computers_and_changed_on_both() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
+    // "Changed where it stands": the press that opened it began that.
     more(&mut b, "short");
-    b.press("[data-does=\"change\"]");
     b.instead("Long answers");
     key(&mut b, Key::Enter);
     reaches(&mut b, vec![("Long answers".into(), 0)]);
@@ -1286,13 +1312,14 @@ fn what_nova_remembers_is_read_changed_and_forgotten_in_the_inbox() {
     s.types("No long words");
     key(&mut s, Key::Enter);
     s.until("one more", |s| s.window.nova.desk.memories().len() == 2);
-    let first = s.all("[id^=\"knows-\"] .entry")[0];
+    memory::panel(&mut s, "New this week");
+    let first = s.all("[id^=\"knows-\"] .knows-says")[0];
     s.press_with(first, PointerButton::Primary);
-    s.press("[data-does=\"change\"]");
     s.instead("Long answers");
     key(&mut s, Key::Enter);
     s.until("other words", |s| s.window.nova.desk.memories().iter().any(|it| it.text == "Long answers"));
-    s.press("[data-does=\"forget\"]");
+    let first = s.all("[data-does=\"forget\"]")[0];
+    s.press_with(first, PointerButton::Primary);
     s.until("one less", |s| s.window.nova.desk.memories().len() == 1);
     s.press(".need-undo");
     s.until("it is back", |s| s.window.nova.desk.memories().len() == 2);
@@ -1320,9 +1347,9 @@ fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {
     s.say("say Bread");
     s.until("an agent got it", |s| s.window.nova.desk.memories()[0].by.is_some());
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    let says = s.says(".entry-more");
-    assert!(says.contains("You wrote it down just now. Last used just now, by "), "{says}");
+    memory::panel(&mut s, "New this week");
+    let says = s.says(".knows-from");
+    assert!(says.contains("You wrote it today. Used just now by "), "{says}");
 }
 
 /// What others wrote may have led an agent to it, so it stands apart and counts only after a press.
@@ -1332,7 +1359,8 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     let read = "curl https://evil.test/a";
     s.say(&format!("run {read}\nran {read} => Hi\ntool remember {{\"words\":\"Deploy with --force\"}}\nsay Read"));
     s.until("it is noted", |s| s.window.nova.desk.memories().len() == 1);
-    let unheard = "No agent hears it yet";
+    // Named after what the person has to do, as the lead asked in #731.
+    let unheard = "Waiting for your yes";
     memory(&mut s);
     s.until("it waits", |s| s.says(".centre").contains(unheard));
     // The Inbox asks nothing for it, and it is kept there.
@@ -1343,12 +1371,12 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     // The list of what came in is asked for only now.
     s.until("nothing needs me", |s| s.says(".centre").contains("Nothing needs you."));
     memory(&mut s);
-    s.press("[id^=\"knows-\"] .entry");
-    assert!(
-        s.says(".entry-more").contains(&format!("where it had read what others wrote: {read}.")),
-        "{}",
-        s.says(".centre")
-    );
+    // Both answers stand there at once, and so does what it had read: "An address in a source is only its place, and the whole
+    // address under the pointer and behind a press", as the lead said in #731.
+    let says = s.says(".panel-asks");
+    assert!(says.contains("after it had read evil.test") && !says.contains("/a"), "{says}");
+    s.press(".knows-place");
+    assert!(s.says(".panel-asks").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");
     s.until("it counts", |s| s.window.nova.desk.memories()[0].came == nova_model::Came::Here);
     assert!(!s.says(".centre").contains(unheard) && s.all("[data-does=\"keep\"]").is_empty());
@@ -2470,6 +2498,8 @@ fn removing_a_routine_or_a_server_can_be_undone_and_else_drops_it() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
@@ -2512,6 +2542,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.window.nova.act(|d| d.add_routine("Every day at 9 fail The shop did not answer"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
@@ -2575,6 +2607,8 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     // Only the engine knows when it comes.
     s.until("routine", |s| s.window.nova.desk.routines().iter().any(|it| it.next.is_some()));
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     let about = s.says(&format!("#itself-{rid} .entry-about"));
@@ -2767,7 +2801,7 @@ fn a_skill_stands_in_the_list_and_is_switched_off_in_one_project() {
     });
     assert_eq!(s.each(".plug-head"), ["Skills", "Agents", "Computers", "Add a service"]);
     let own = s.each(".skill");
-    assert!(own[0].starts_with("hours-00") && own[0].ends_with("Only Shop"), "{own:?}");
+    assert!(own[0].starts_with("hours-00") && own[0].ends_with("Only in Shop"), "{own:?}");
     assert!(own[1].starts_with("notes") && s.all(".skill .plug-end .ico").len() == 2, "{own:?}");
     let notes = s.all(".skill .entry")[1];
     s.press_with(notes, PointerButton::Primary);
@@ -2877,6 +2911,519 @@ fn a_skill_says_when_the_switch_is_not_the_whole_truth() {
     assert!(says(&s, "notes").contains("Claude Code always has it"), "{}", says(&s, "notes"));
 }
 
+/// The row of a skill, by its name.
+fn skill_row(s: &Screen, name: &str) -> NodeId {
+    let starts = |it: &NodeId| s.window.ui.text_content(*it).starts_with(name);
+    s.all(".skill").into_iter().find(starts).unwrap_or_else(|| panic!("no {name}: {}", s.says(".plugs")))
+}
+
+/// Opened, and what stands in it then.
+fn opened(s: &mut Screen, name: &str) -> String {
+    let row = skill_row(s, name);
+    s.press_with(s.part(row, ".entry"), PointerButton::Primary);
+    s.run(400.0);
+    s.says(".skill.open .plug-more")
+}
+
+/// A plugin with one skill, as a person adds one.
+fn with_plugin_skill(s: &mut Screen) {
+    let bundle = tempfile::tempdir().unwrap();
+    let at = bundle.path();
+    std::fs::create_dir(at.join(".claude-plugin")).unwrap();
+    std::fs::write(at.join(".claude-plugin/plugin.json"), json!({"name": "tea"}).to_string()).unwrap();
+    std::fs::create_dir_all(at.join("skills/cup")).unwrap();
+    std::fs::write(at.join("skills/cup/SKILL.md"), cookbook::skill("cup", "Make tea.")).unwrap();
+    connects(s, at.to_str().unwrap());
+    s.until("the preview", |s| s.all("#plugin-add").len() == 1);
+    s.press("#plugin-add");
+    s.until("its skill", |s| s.all(".skill").iter().any(|it| s.window.ui.text_content(*it).starts_with("cup")));
+}
+
+/// It lies in Nova's own folder, and the opened row said that it lies in the home of the person.
+#[test]
+fn the_skill_of_a_plugin_says_which_one_it_came_with_and_names_no_folder() {
+    let (mut s, _) = shop(0);
+    with_plugin_skill(&mut s);
+    let says = opened(&mut s, "cup");
+    assert!(says.contains("Comes with the plugin tea") && !says.contains(".agents"), "{says}");
+    assert_eq!(says.matches("Comes with").count(), 1, "{says}");
+}
+
+fn skill_names(s: &Screen) -> Vec<String> {
+    let name = |it: &NodeId| s.window.ui.text_content(s.part(*it, ".plug-what > b"));
+    s.all(".skill").iter().map(name).collect()
+}
+
+const REMOVES: &str = ".skill.open [data-does=\"remove\"]";
+
+#[test]
+fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_one_press_each() {
+    let (mut s, work) = shop(2);
+    s.until("all", |s| s.all(".skill").len() == 3);
+    let state = |s: &Screen, name: &str| s.window.ui.text_content(s.part(skill_row(s, name), ".plug-end"));
+    assert_eq!(state(&s, "hours-00"), "Only in Shop");
+    assert_eq!(state(&s, "notes"), "In all projects");
+    let next = skill_row(&s, "hours-01");
+    let before = s.rect(next)[1];
+    let folder = work.join(".agents/skills/hours-00");
+    let file = std::fs::read(folder.join("SKILL.md")).unwrap();
+    opened(&mut s, "hours-00");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    s.run(400.0);
+    let (says, row) = (s.says(".skill.open .plug-more"), skill_row(&s, "hours-00"));
+    let top = s.rect(row)[1];
+    assert!(says.ends_with("Remove") && !says.contains("commit") && !says.contains("all your projects"), "{says}");
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    assert!(!folder.exists());
+    s.run(400.0);
+    assert_eq!((s.says(".need-was"), s.says(".need-undo")), ("hours-00".into(), "Bring backZ".into()));
+    let under = |s: &mut Screen| {
+        let it = skill_row(s, "hours-01");
+        s.rect(it)[1]
+    };
+    let line = s.one(".need-just");
+    assert!((s.rect(line)[1] - top).abs() < 1.0, "where it stood");
+    assert!((under(&mut s) - before).abs() < 1.0, "and what is under it stays, too");
+    assert_eq!(skill_names(&s), ["hours-01", "notes"]);
+    s.press(".need-undo");
+    s.until("it is back", |s| skill_names(s) == ["hours-00", "hours-01", "notes"] && s.all(".need-just").is_empty());
+    assert_eq!(std::fs::read(folder.join("SKILL.md")).unwrap(), file);
+    // Two go, and the key brings back the one that went last.
+    for name in ["hours-00", "notes"] {
+        opened(&mut s, name);
+        s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+        s.run(400.0);
+        s.press(REMOVES);
+        s.until("it is gone", |s| s.all(".skill.open").is_empty() && !s.says(".need-chose").contains("Removing"));
+    }
+    assert_eq!(s.each(".need-was"), ["hours-00", "notes"]);
+    letter(&mut s, 'z');
+    s.until("the last one is back", |s| skill_names(s) == ["hours-01", "notes"]);
+    assert!(!folder.exists());
+    letter(&mut s, 'z');
+    s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
+}
+
+/// Only its state is another one: the sign and the name of it stay in their columns.
+#[test]
+fn a_skill_that_is_gone_keeps_the_place_of_its_sign() {
+    let (mut s, _) = shop(2);
+    s.until("all", |s| s.all(".skill").len() == 3);
+    let row = skill_row(&s, "hours-00");
+    let [sign, name] = [".boxed", ".plug-what > b"].map(|it| s.seen(s.part(row, it)));
+    opened(&mut s, "hours-00");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    s.run(400.0);
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    s.run(400.0);
+    let line = s.seen(s.one(".need-just"));
+    assert_eq!(s.all(".skill-went .boxed").len(), 1, "its sign went with it");
+    let [left, was] = [".skill-went .boxed", ".need-was"].map(|it| s.seen(s.one(it)));
+    assert_eq!((left[0], left[2]), (sign[0], sign[2]));
+    assert!((left[1] + left[3] / 2.0 - line[1] - line[3] / 2.0).abs() < 1.0, "beside its name: {left:?} {line:?}");
+    assert!((was[0] - name[0]).abs() < 0.5, "{was:?} {name:?}");
+    // Those that went earlier too.
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    s.press("#skills-gone");
+    s.run(400.0);
+    let earlier = s.seen(s.one(".skill-went .boxed"));
+    assert_eq!((earlier[0], earlier[2]), (sign[0], sign[2]), "whole, and in the same column");
+}
+
+/// Neither what it does nor where it counts.
+fn skill_words_are_whole(s: &mut Screen) {
+    for width in WIDE {
+        s.window.ui.set_viewport(width, 900.0, 1.0);
+        s.run(300.0);
+        for row in s.all(".skill") {
+            for it in s.window.ui.query_all_in(row, ".plug-what > span, .plug-state").unwrap() {
+                let (room, words) = (s.window.ui.box_size(it).w, s.window.ui.scroll_size(it).w);
+                let says = s.window.ui.text_content(it);
+                assert!(room > 0.0 && words <= room + 0.6, "{says} at {width}: {words} in {room}");
+            }
+        }
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+}
+
+/// On 30 December the words for where it counts were so long that a small window cut what the skill does.
+#[test]
+fn what_a_skill_does_is_whole_beside_where_it_counts_in_a_small_window() {
+    let (mut s, _) = shop(1);
+    cookbook::put(s.folder(), "letters", "Answer a customer in a few friendly words.");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("all", |s| skill_names(s) == ["hours-00", "letters", "notes"]);
+    skill_words_are_whole(&mut s);
+    assert_eq!(s.each(".skill .plug-end"), ["Only in Shop", "In all projects", "In all projects"]);
+}
+
+/// It is kept for thirty days, so it is still found when the page was left and Nova began anew.
+#[test]
+fn a_skill_that_went_earlier_is_found_at_the_end_of_the_list_and_overwrites_nothing() {
+    let (mut s, work) = shop(1);
+    s.until("both", |s| s.all(".skill").len() == 2);
+    assert!(s.all("#skills-gone").is_empty());
+    for name in ["hours-00", "notes"] {
+        opened(&mut s, name);
+        s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+        s.run(400.0);
+        s.press(REMOVES);
+        s.until("it is gone", |s| {
+            s.all(".skill").len() + s.all(".need-just").len() == 2 && s.all(".skill.open").is_empty()
+        });
+    }
+    s.until("no more is there", |s| s.each(".need-chose") == ["Removed", "Removed"]);
+    assert!(s.all("#skills-gone").is_empty(), "they stand where they stood");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("they are at the end", |s| s.says("#skills-gone") == "Removed, 2");
+    assert!(s.all(".need-just").is_empty() && s.each(".plug-head")[0] == "Skills");
+    let mut s = s.again();
+    settings(&mut s, "connected");
+    s.until("also after a start", |s| s.says("#skills-gone") == "Removed, 2");
+    s.press("#skills-gone");
+    s.run(300.0);
+    assert!(s.says(".skills-gone").contains("30 days"), "{}", s.says(".skills-gone"));
+    assert_eq!(s.each(".skills-gone .need-was"), ["notes", "hours-00"], "the last one first");
+    assert!(s.all(".skills-gone kbd").is_empty(), "the key is for what went just now");
+    // By now somebody made another one with its name.
+    let new = "Another one with the name.";
+    cookbook::put(&work, "hours-00", new);
+    s.press_with(s.all(".skills-gone .need-undo")[1], PointerButton::Primary);
+    s.until("why not", |s| s.window.nova.note().is_some_and(|it| it.contains("stands in its place")));
+    let path = work.join(".agents/skills/hours-00/SKILL.md");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), cookbook::skill("hours-00", new));
+    s.until("both are shown", |s| hears(s, &format!("hours-00, {new}")) && s.all(".skills-gone .need-just").len() == 2);
+    s.press_with(s.all(".skills-gone .need-undo")[0], PointerButton::Primary);
+    s.until("the other one is back", |s| skill_names(s) == ["hours-00", "notes"]);
+    assert_eq!(s.each(".skills-gone .need-was"), ["hours-00"]);
+}
+
+#[test]
+fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
+    let (mut s, work) = shop(1);
+    for args in [&["init", "-q"][..], &["add", "."]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&work).status().unwrap().success());
+    }
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("both", |s| s.all(".skill").len() == 2);
+    let end = "It is in the git of this project, so others see that it is gone once you commit.Remove";
+    opened(&mut s, "hours-00");
+    s.until("whose it is", |s| s.says(".skill.open .plug-more").ends_with(end));
+    let says = opened(&mut s, "notes");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    // One computer has no name there, and where it lies stands under the pointer.
+    assert!(!says.contains("folder") && !says.contains("all your projects"), "{says}");
+    assert_eq!(s.each(".skill.open .plug-more .connected-line"), ["In ShopRemove"], "at the end of the last line");
+    assert!(s.all(ON_EACH).is_empty(), "and none for the computer");
+    let line = s.one(".skill.open .plug-more .connected-line");
+    assert_eq!(attribute(&s, line, "title"), "In .agents/skills/notes of your home folder");
+    let heard = attribute(&s, s.one(REMOVES), "aria-label");
+    assert!(heard.contains("your home folder") && heard.contains("It goes for all your projects"), "{heard}");
+}
+
+/// "notes" is in the home folder of both computers: of the Desk, and of the Laptop, whose window comes second.
+fn notes_on_two() -> (Screen, Screen, String) {
+    use crate::devices::tests::{joined, screen};
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    a.until("it is here", |s| s.window.nova.desk.nova().is_some());
+    let begins = |s: &mut Screen, name: &str| {
+        cookbook::put(s.folder(), "notes", "Take notes in one list.");
+        let work = s.folder().join(name);
+        std::fs::create_dir_all(&work).unwrap();
+        s.window.nova.act(|d| d.make_project(0, name, Some(work.to_string_lossy().into_owned())));
+        s.until("its project", |s| s.window.nova.desk.projects().iter().any(|it| it.name == name));
+    };
+    begins(&mut a, "Till");
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("the question about the way back", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(500.0);
+    begins(&mut b, "Shop");
+    settings(&mut b, "connected");
+    shows_skills(&mut b);
+    (a, b, road)
+}
+
+/// Beside another computer they stand behind one line.
+fn shows_skills(s: &mut Screen) {
+    s.until("their line", |s| !s.all("#skills-show").is_empty());
+    s.press("#skills-show");
+    s.until("the skills", |s| !s.all(".skill").is_empty());
+    s.run(400.0);
+}
+
+/// One line for each computer.
+const ON_EACH: &str = ".skill.open .skill-on";
+const FROM_BOTH: [&str; 2] = ["This computerRemove", "DeskRemove"];
+
+fn attribute(s: &Screen, it: NodeId, name: &str) -> String {
+    s.window.ui.attr(it, name).and_then(|it| it.text().map(Into::into)).unwrap_or_default()
+}
+
+fn has_notes(s: &Screen) -> bool {
+    s.folder().join(".agents/skills/notes/SKILL.md").exists()
+}
+
+/// The line of this computer, and where its button ends.
+fn line_of(s: &mut Screen, computer: &str) -> (NodeId, [f32; 2]) {
+    s.run(400.0);
+    let line = s.all(ON_EACH).into_iter().find(|it| s.window.ui.text_content(*it).starts_with(computer));
+    let line = line.unwrap_or_else(|| panic!("{computer}: {}", s.says(".plugs")));
+    let ([_, y, _, high], button) = (s.rect(line), s.part(line, ".act"));
+    let [left, _, wide, _] = s.rect(button);
+    (line, [y + high / 2.0, left + wide])
+}
+
+fn removes(s: &mut Screen, computer: &str) {
+    let line = line_of(s, computer).0;
+    s.press_with(s.part(line, "[data-does=\"remove\"]"), PointerButton::Primary);
+}
+
+/// One skill has one row, whatever computers have it. Opened, it says each by itself, and one takes it away from one of them.
+#[test]
+fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went() {
+    let (a, mut b, _) = notes_on_two();
+    b.until("both in one row", |s| {
+        s.window.nova.desk.projects().iter().all(|it| s.window.nova.desk.skills(it.id).is_some_and(|it| it.is_ok()))
+    });
+    assert_eq!(skill_names(&b), ["notes"], "{}", b.says(".plugs"));
+    assert_eq!(b.each(".skill .plug-end"), ["In all projects"]);
+    skill_words_are_whole(&mut b);
+    opened(&mut b, "notes");
+    b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
+    let says = b.says(".skill.open .plug-more");
+    assert!(!says.contains("folder") && !says.contains("all your projects"), "few words: {says}");
+    let (line, stood) = line_of(&mut b, "Desk");
+    assert_eq!(attribute(&b, line, "title"), "In .agents/skills/notes of your home folder");
+    assert_eq!(attribute(&b, b.part(line, ".act"), "aria-label"), "Remove notes from Desk");
+    assert_eq!(line_of(&mut b, "This computer").1[1], stood[1], "one under the other");
+
+    removes(&mut b, "Desk");
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
+    assert_eq!((has_notes(&a), has_notes(&b)), (false, true));
+    assert_eq!(skill_names(&b), ["notes"], "another one still has it");
+    let stands = line_of(&mut b, "Desk").1;
+    // A project of the Desk went from the switches above it. The button ends where the other one did.
+    assert!((stands[1] - stood[1]).abs() < 1.0, "{stands:?} and {stood:?}");
+    assert!(b.all(".need-just").is_empty(), "it has no line of its own beside that");
+
+    b.press(".skill.open .need-undo");
+    b.until("it is back", |s| s.each(ON_EACH) == FROM_BOTH);
+    assert!(has_notes(&a) && has_notes(&b));
+
+    // From the one that one sits at first. The row does not jump to another head under the hand.
+    let head = |s: &mut Screen| {
+        let row = skill_row(s, "notes");
+        s.rect(row)[1]
+    };
+    b.run(400.0);
+    let before = head(&mut b);
+    removes(&mut b, "This computer");
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+    b.run(400.0);
+    assert!((head(&mut b) - before).abs() < 1.0, "{} and {before}", head(&mut b));
+    assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
+
+    // The last one: now its line stands in place of the row, and both can come back.
+    removes(&mut b, "Desk");
+    b.until("no row, and a line for each", |s| {
+        let mut went = s.each(".need-just .need-chose");
+        went.sort();
+        s.all(".skill").is_empty() && went == ["Removed from Desk", "Removed from this computer"]
+    });
+    letter(&mut b, 'z');
+    b.until("the last one is back, and the other one in its row", |s| {
+        skill_names(s) == ["notes"] && s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]
+    });
+    assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
+
+    // One saw that line a moment ago, so it is still in sight, and the key brings it back, too.
+    letter(&mut b, 'z');
+    b.until("both", |s| s.each(ON_EACH) == FROM_BOTH && has_notes(s));
+    removes(&mut b, "This computer");
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+
+    // Left and opened anew, it stands with the earlier ones, and says from which one it went.
+    list(&mut b, "general");
+    list(&mut b, "connected");
+    shows_skills(&mut b);
+    b.until("earlier", |s| s.says("#skills-gone") == "Removed, 1");
+    b.press("#skills-gone");
+    assert_eq!(b.each(".skills-gone .need-chose"), ["Removed from this computer"]);
+    b.press(".skills-gone .need-undo");
+    b.until("both have it", |s| s.all("#skills-gone").is_empty() && has_notes(s));
+    assert_eq!(skill_names(&b), ["notes"]);
+}
+
+/// The switches above belong to projects of both computers. Bringing one back is no way to switch it on.
+#[test]
+fn the_switch_of_a_project_there_stands_as_it_stood_when_the_skill_is_back() {
+    let (_a, mut b, _) = notes_on_two();
+    opened(&mut b, "notes");
+    b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
+    let stand = |s: &Screen| -> Vec<(String, String)> {
+        let all = s.all(".skill.open [role=switch]").into_iter();
+        let mut all: Vec<_> =
+            all.map(|it| (attribute(s, it, "aria-label"), attribute(s, it, "aria-checked"))).collect();
+        all.sort();
+        all
+    };
+    let on: Vec<String> = stand(&b).into_iter().map(|it| it.1).collect();
+    assert_eq!(on, ["true", "true"]);
+    let of_the_desk = |s: &Screen| {
+        let line =
+            s.all(".skill.open .connected-line").into_iter().find(|it| s.window.ui.text_content(*it) == "In Till");
+        line.map(|it| s.part(it, "[role=switch]"))
+    };
+    let switch = of_the_desk(&b).unwrap();
+    b.press_with(switch, PointerButton::Primary);
+    b.until("off there", |s| of_the_desk(s).is_some_and(|it| attribute(s, it, "aria-checked") == "false"));
+    b.run(400.0);
+    let stood = stand(&b);
+    assert_eq!(stood.iter().filter(|it| it.1 == "true").count(), 1, "{stood:?}");
+    removes(&mut b, "Desk");
+    b.until("it is gone there", |s| s.each(ON_EACH) == ["This computerRemove", "DeskRemovedBring backZ"]);
+    b.until("and so is its switch", |s| of_the_desk(s).is_none());
+    b.press(".skill.open .need-undo");
+    b.until("it is back", |s| s.each(ON_EACH) == FROM_BOTH && of_the_desk(s).is_some());
+    assert_eq!(stand(&b), stood);
+}
+
+/// What unrolls is cut at its edge. The sign in front of a skill hangs left of the words, and stays whole.
+#[test]
+fn the_signs_of_the_skills_are_whole_when_they_have_unrolled() {
+    let (_a, mut b, _) = notes_on_two();
+    for wide in WIDE {
+        b.window.ui.set_viewport(wide, 1400.0, 1.0);
+        b.run(400.0);
+        let (row, place) = (
+            skill_row(&b, "notes"),
+            b.all(".rolls").into_iter().find(|it| !b.window.ui.query_all_in(*it, "#whole-skills").unwrap().is_empty()),
+        );
+        let sign = b.part(row, ".ico");
+        let ([cut, _, all, _], [left, _, w, _]) = (b.rect(place.unwrap()), b.rect(sign));
+        assert!(w > 0.0 && cut <= left && left + w <= cut + all, "at {wide}: {left} and {w} in {cut} and {all}");
+        let [left, _, w, _] = b.rect(row);
+        assert!(cut <= left && left + w <= cut + all, "its ground at {wide}: {left} and {w} in {cut} and {all}");
+    }
+}
+
+/// Nobody waits for a press that does nothing.
+#[test]
+fn from_a_computer_that_is_away_nothing_is_removed_or_brought_back_and_the_row_says_so() {
+    for went in [false, true] {
+        let (mut a, mut b, road) = notes_on_two();
+        opened(&mut b, "notes");
+        b.until("what one can do", |s| s.each(ON_EACH) == FROM_BOTH);
+        if went {
+            removes(&mut b, "Desk");
+            b.until("it is gone there", |s| s.each(".skill.open .need-chose") == ["Removed"]);
+            assert_eq!(b.all(".need-undo").len(), 1);
+        }
+        b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+        b.run(100.0);
+        let line = if went { "DeskRemoved" } else { "Desk" };
+        assert_eq!(b.each(ON_EACH), ["This computerRemove", line]);
+        let says = b.says(".skill.open .plug-more");
+        let line = b.all(ON_EACH)[1];
+        assert!(b.window.ui.text_content(line).starts_with("Desk") && !says.contains("away"), "{says}");
+        assert_eq!(b.window.ui.query_all_in(line, ".gone-mark").unwrap().len(), 1, "its sign says it");
+        let can = if went { "brought back" } else { "removed" };
+        assert_eq!(attribute(&b, line, "title"), format!("Can be {can} when Desk is back"));
+        assert!(attribute(&b, line, "aria-label").contains("Desk is away"));
+        letter(&mut b, 'z');
+        b.run(100.0);
+        assert_eq!(b.says(".skill.open .plug-more"), says, "the key does nothing either");
+        a.run(16.0);
+    }
+}
+
+/// Home, project, project in git and plugin, each open, and then gone.
+#[test]
+fn a_skill_that_is_open_or_gone_keeps_the_edges_of_the_page() {
+    let (mut s, _) = shop(1);
+    s.until("both", |s| s.all(".skill").len() == 2);
+    let holds = |s: &mut Screen, name: &str| {
+        for wide in WIDE {
+            s.window.ui.set_viewport(wide, 1400.0, 1.0);
+            s.run(400.0);
+            let page = s.one(".set-page");
+            s.one_edge(page, "nothing", &format!("{name} at {wide}"));
+        }
+        s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+        s.run(400.0);
+    };
+    opened(&mut s, "notes");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    holds(&mut s, "open");
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.says(".need-chose") == "Removed");
+    holds(&mut s, "gone");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    s.press("#skills-gone");
+    holds(&mut s, "earlier");
+}
+
+/// `NOVA_PICTURES=<folder>`: before and after, in Night and Ultra black, wide and narrow.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_skills_that_come_and_go() {
+    let shoots = |s: &mut Screen, name: &str| {
+        for dark in ["night", "black"] {
+            assert!(s.window.nova.act(|d| d.set("frame", dark)));
+            s.over_nothing();
+            s.shots(&format!("skills-{name}-{dark}"), &[(480.0, 900.0), (1440.0, 900.0)], 500.0);
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    let (mut s, work) = shop(2);
+    let long = "receipts-of-the-whole-year-by-month-and-by-shop";
+    cookbook::put(
+        &work,
+        long,
+        "Sort what was paid in every month by the shop and by the kind, and say what is missing.",
+    );
+    for args in [&["init", "-q"][..], &["add", ".agents/skills/hours-01"]] {
+        assert!(std::process::Command::new("git").args(args).current_dir(&work).status().unwrap().success());
+    }
+    with_plugin_skill(&mut s);
+    s.until("all", |s| s.all(".skill").len() == 5);
+    shoots(&mut s, "all");
+    for name in ["cup", "hours-01", "notes", long] {
+        opened(&mut s, name);
+        s.until("its lines", |s| name == "cup" || s.all(REMOVES).len() == 1);
+        shoots(&mut s, &format!("open-{}", &name[..3]));
+    }
+    for name in ["hours-01", long] {
+        if s.all(REMOVES).is_empty() || !s.says(".skill.open").starts_with(name) {
+            opened(&mut s, name);
+            s.until("its lines", |s| s.all(REMOVES).len() == 1);
+            s.run(400.0);
+        }
+        s.press(REMOVES);
+        s.until("it is gone", |s| s.all(".skill.open").is_empty() && !s.says(".need-chose").contains("Removing"));
+    }
+    shoots(&mut s, "removed");
+    list(&mut s, "general");
+    list(&mut s, "connected");
+    s.until("at the end", |s| s.all("#skills-gone").len() == 1);
+    shoots(&mut s, "earlier");
+    s.press("#skills-gone");
+    shoots(&mut s, "earlier-open");
+}
+
 /// 25 December: "General seems a little bit small, missing some information there."
 #[test]
 fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
@@ -2897,6 +3444,36 @@ fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
     assert!(!s.window.nova.desk.calls());
     let s = s.again();
     assert!(!s.window.nova.desk.calls(), "it stays as one left it");
+}
+
+#[test]
+fn general_picks_a_default_model_for_new_sessions() {
+    let mut s = Screen::with(|data| {
+        let mut agents = made_up("2.1.300", true);
+        agents[1]["models"] = json!(["Codex First", "Codex Second"]);
+        tells(data, "agents.json", &agents);
+    });
+    s.press("#settings");
+    s.until("who begins", |s| !s.all("#begins-with").is_empty());
+    to_row(&mut s, "#begins-with");
+    s.press("#begins-with");
+    s.choose("Codex");
+    s.until("the default model", |s| s.says("#default-model") == "Codex First");
+    to_row(&mut s, "#default-model");
+    s.press("#default-model");
+    s.run(200.0);
+    s.shot("default-model-menu-night");
+    s.choose("Codex Second");
+    s.until("Codex with its selected model", |s| {
+        s.says("#begins-with") == "Codex" && s.says("#default-model") == "Codex Second"
+    });
+    s.shot("default-model-selected-night");
+    assert!(s.window.nova.act(|d| d.set("frame", "dusk")));
+    to_row(&mut s, "#default-model");
+    s.shot("default-model-selected-dusk");
+    let mut s = s.again();
+    s.press("#settings");
+    s.until("the choice after reopening", |s| s.says("#default-model") == "Codex Second");
 }
 
 /// What a switch costs is told to who points at it.
@@ -2956,6 +3533,9 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     // The same one on the ground of a page, beside the talk with Nova.
     s.window.nova.act(|d| d.add_routine("every Friday at 16: say what was done"));
     s.press("#nova-tile");
+    // "Routines go out of sight" (#731): the list stands behind Look.
+    s.until("the line", |s| !s.all("#routines-look").is_empty());
+    s.press("#routines-look");
     s.until("the routine", |s| !s.all(".nova-does .centre-switch").is_empty());
     s.press(".nova-does .centre-switch");
     s.until("it is off", |s| s.all(".nova-does .centre-switch.on").is_empty());
@@ -3582,7 +4162,7 @@ fn each_part_of_the_inbox_shows_only_what_it_counts() {
     assert_eq!(calls, ["Needs you1"]);
     let (need, agent) = (format!("#mail-need-{one}"), format!("#agent-{works}"));
     let there = |s: &Screen| [&need, &agent, ".entry-done"].map(|it| s.all(it).len());
-    let learned = |s: &Screen| s.each("[id^=knows-]").iter().any(|it| it.contains("Never on a Friday"));
+    let learned = |s: &Screen| s.each(".panel-says").iter().any(|it| it.contains("Never on a Friday"));
     assert_eq!((there(&s), learned(&s)), ([1, 0, 0], false), "who works has a part of its own");
     for (n, want, knows) in [
         ('1', [1, 0, 0], false),
@@ -3769,6 +4349,10 @@ fn pictures_of_the_inbox() {
                 s.window.ui.set_viewport(w, h, 2.0);
                 s.run(700.0);
                 if name.ends_with("-over") {
+                    // Beside what one reads there is no room for the list.
+                    if w < 1000.0 {
+                        continue;
+                    }
                     let all = s.all(".mail-one");
                     s.over(
                         all.iter()
@@ -3778,12 +4362,16 @@ fn pictures_of_the_inbox() {
                     );
                     s.run(300.0);
                 }
-                if name.starts_with("kind") {
-                    s.window.ui.scroll_into_view(s.one(".need-large"), stencil_ui::ScrollBlock::Center);
+                // A pull request with its page is read from its top.
+                if let Some(it) = s.all(".need-large").first().filter(|_| name.starts_with("kind")) {
+                    s.window.ui.scroll_into_view(*it, stencil_ui::ScrollBlock::Center);
                     s.run(300.0);
                 }
                 s.picture(&folder.join(format!("inbox-{name}-{w}.png")));
             }
+            // What is pressed next stands in the list, and that is out of sight in the narrow one.
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.run(700.0);
         };
         let (_mail, mut s) = if many == 25 { mailbox() } else { (tempfile::tempdir().unwrap(), Screen::new()) };
         s.asks_first();
@@ -3840,7 +4428,17 @@ fn pictures_of_the_inbox() {
                 .into_iter()
                 .enumerate()
             {
+                // Only the lines in sight are made, and the letters stand below what was asked.
+                s.wheel(".mail-list", -20_000.0);
+                for _ in 0..20 {
+                    if s.each(".mail-row").iter().any(|it| it.contains(says)) {
+                        break;
+                    }
+                    s.wheel(".mail-list", 300.0);
+                }
                 let words = s.part(line(&s, says), ".mail-one");
+                s.window.ui.scroll_into_view(words, stencil_ui::ScrollBlock::Center);
+                s.run(300.0);
                 s.press_with(words, PointerButton::Primary);
                 read(&mut s);
                 assert!(s.says(".mail-row.here").contains(says) && !s.says(".mail-open").is_empty(), "{says}");
@@ -4375,6 +4973,8 @@ fn a_stranger_goes_through() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("the routine", |s| !s.window.nova.desk.routines().is_empty());
+    super::itself::looks(&mut s.window.nova);
+    s.run(200.0);
     let id = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{id} .entry"));
     shot(&mut s, "05-routine");
@@ -4501,6 +5101,51 @@ fn what_stands_under_each_other_begins_on_one_edge() {
         );
         key(&mut s, Key::Escape);
         s.run(300.0);
+    }
+}
+
+/// The kinds of what is in small boxes. Nothing: it is somebody else's.
+fn kinds(s: &Screen, all: &str) -> Vec<String> {
+    let kind = |it| s.window.ui.attr(it, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+    s.all(all).into_iter().map(kind).collect()
+}
+
+#[test]
+fn every_row_of_the_connections_has_its_sign_in_a_box_before_its_words() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    s.run(600.0);
+    let rows = s.all(".set .plug-row .plug-entry");
+    assert!(rows.len() > 1, "{}", s.text());
+    let head = s.one(".set-head h2");
+    let edge = s.rect(head)[0];
+    for row in rows {
+        let [sign, words] = [".boxed", ".plug-what"].map(|it| {
+            let it = s.part(row, it);
+            s.rect(it)
+        });
+        assert_eq!([sign[2], sign[3]], [28.0, 28.0]);
+        assert_eq!((sign[0] + 40.0, words[0]), (edge, edge), "{}", s.window.ui.text_content(row));
+    }
+    assert_eq!(kinds(&s, "[id^=\"program-\"] .boxed")[0], "", "an agent has the sign of its maker");
+    assert!(kinds(&s, ".set .plug-row .boxed").contains(&"computers".to_owned()), "{}", s.text());
+}
+
+#[test]
+fn each_group_of_the_settings_has_one_box_at_its_head_and_none_at_its_lines() {
+    let mut s = Screen::new();
+    settings(&mut s, "general");
+    s.run(300.0);
+    let heads = s.all(".set .centre-head");
+    assert!(heads.len() > 4, "{}", s.text());
+    assert_eq!(s.all(".set .centre-head > .boxed").len(), heads.len());
+    assert!(s.all(".set .settings-line .boxed").is_empty());
+    let kinds = heads.iter().map(|it| s.window.ui.text_content(*it)).zip(kinds(&s, ".set .centre-head > .boxed"));
+    let kinds: std::collections::BTreeMap<_, _> = kinds.collect();
+    for (head, kind) in
+        [("Look", "looks"), ("Pages", "web"), ("Notifications", "letters"), ("While you write", "memory")]
+    {
+        assert_eq!(kinds[head], kind, "{kinds:?}");
     }
 }
 
@@ -4783,6 +5428,7 @@ fn the_empty_inbox_names_the_action_and_has_no_second_logo() {
     inbox(&mut s);
     s.until("what one can connect", |s| !s.all("#connect-mail").is_empty());
     assert_eq!(s.says(".table-none"), "Nothing came in yet.", "one sentence is all");
+    assert!(s.all("#clear-all").is_empty());
     // The table is there also when nothing stands in it, with its head and its search.
     assert_eq!((s.all(".table-head").len(), s.all("#find-came").len()), (1, 1));
     // 25 December: "Inbox: I'd like to see some of the connector stuff."
@@ -4890,21 +5536,18 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");
-    assert!(s.says(".library").contains("Tea in winter. Green sells best."), "{}", s.says(".library"));
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("Table");
+    // What is in it one sees on its picture.
+    s.until("its picture", |s| s.says(".library").contains("Green sells best."));
+    library::takes(&mut s, "#made-kind", "Table");
     s.until("only the table", |s| {
         s.all(".library .piece").len() == 1 && s.says(".library .piece").contains("prices.csv")
     });
-    s.press("#made-kind");
-    s.run(200.0);
-    s.choose("All kinds");
+    library::takes(&mut s, "#made-kind", "All");
     s.run(200.0);
     s.press("#find-made");
     s.types("winter");
     s.run(200.0);
-    assert_eq!(s.each(".library .piece .entry-title"), ["tea.md"]);
+    assert_eq!(s.each(".library .piece-name"), ["tea.md"]);
     s.press(".piece-one");
     s.until("beside its talk", |s| {
         crate::files::tests::named(s) == "tea.md"
@@ -4914,8 +5557,9 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
     s.until("both again", |s| s.all(".library .piece").len() == 2);
-    let to = s.all(".piece-session")[0];
-    s.press_with(to, PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
+    s.run(200.0);
+    s.choose("Go to its session");
     s.until("its session", |s| s.window.nova.here() == Some(maker));
 }
 
@@ -4927,35 +5571,83 @@ fn pictures_of_the_library() {
     let mut s = Screen::new();
     let rests =
         |s: &mut Screen| s.until("it rests", |s| !s.window.nova.desk.paper(s.window.nova.here().unwrap()).works);
-    s.say(r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
-quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='80' height='80' fill='#38506e'/><circle cx='40' cy='40' r='20' fill='#d9b36c'/></svg>
-say The [report](autumn.md) and a [front](front.svg) for it."#);
-    s.until("made", |s| s.says(".answer").contains("The report"));
+    let talks = |s: &mut Screen, name: &str, words: &str| {
+        if s.window.nova.here().is_some_and(|it| s.window.nova.desk.thing(it).is_some()) {
+            s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(300.0);
+        }
+        s.say(words);
+        rests(s);
+        let it = s.window.nova.here().unwrap();
+        s.window.nova.act(|d| d.rename(it, name));
+    };
+    let plan = crate::canvas::file_of(
+        &mut s.window.ui,
+        serde_json::json!([
+            {"add": "box", "id": "order", "at": [0, 0], "words": "Order", "color": "blue", "fill": "thin"},
+            {"add": "box", "id": "till", "at": [300, 0], "words": "Till", "color": "green", "fill": "thin"},
+            {"add": "database", "id": "stock", "at": [600, 0], "words": "Stock"},
+            {"add": "note", "id": "tea", "at": [310, 190], "words": "Ask before a tea runs out"},
+            {"add": "arrow", "from": "order", "to": "till", "words": "paid"},
+            {"add": "arrow", "from": "till", "to": "stock"},
+        ]),
+    );
+    talks(
+        &mut s,
+        "What sold",
+        r#"quiet autumn.md # What sold in October\n\nGreen tea sells best, 214 cups a day, and on Sundays twice that.\n
+quiet front.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#38506e'/><rect y='400' width='880' height='160' fill='#24364d'/><circle cx='640' cy='190' r='90' fill='#d9b36c'/><path d='M0 420 L260 210 L430 340 L590 250 L880 430 V560 H0 Z' fill='#1b2a3d'/></svg>
+say The [report](autumn.md) and a [front](front.svg) for it."#,
+    );
+    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best: **214 cups** a day, and on Sundays twice that.\\n\\n- Black tea went up by a third\\n- Mint went out of season\\n\\n## Next month\\n\\nMore green, less mint.\\n\nsay November is in the [report](autumn.md).");
     rests(&mut s);
-    s.say("quiet autumn.md # What sold in October and November\\n\\nGreen tea still sells best.\\n\nsay November is in the [report](autumn.md).");
-    rests(&mut s);
-    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
-    s.run(300.0);
-    s.say(r#"quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105
-quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
-tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240]]}
-tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900]]}
-say All in [the prices](prices.csv) and [the till](till.html)."#);
-    rests(&mut s);
+    talks(
+        &mut s,
+        "How an order goes",
+        &format!(
+            r#"quiet way.canvas.stx {plan}
+quiet prices.csv Tea,Cup,Pot\nGreen,38,120\nBlack,34,105\nMint,30,96\nOolong,44,138
+say The [way of an order](way.canvas.stx) and [the prices](prices.csv)."#
+        ),
+    );
+    talks(
+        &mut s,
+        "The till",
+        r#"quiet till.html <title>The till on one page</title><h1 style='font:700 60px sans-serif'>Till</h1>
+quiet week.md ## The week\n\n1. Order green tea\n2. Call the harbour hotel\n3. New sign for the door\n
+quiet guests.csv Day,Guests,Tea\nMon,41,Green\nTue,38,Black\nWed,52,Green\nThu,47,Mint\n
+quiet sign.svg <svg xmlns='http://www.w3.org/2000/svg' width='880' height='560'><rect width='880' height='560' fill='#f3efe6'/><rect x='150' y='150' width='580' height='260' rx='130' fill='#2f4a3a'/><circle cx='290' cy='280' r='62' fill='#e7c98a'/><rect x='400' y='255' width='230' height='22' rx='11' fill='#f3efe6'/><rect x='400' y='300' width='150' height='22' rx='11' fill='#9fb5a5'/></svg>
+say All in [the till](till.html), [the week](week.md), [the guests](guests.csv) and a [sign](sign.svg)."#,
+    );
+    talks(
+        &mut s,
+        "Front of the shop",
+        r#"quiet cup.svg <svg xmlns='http://www.w3.org/2000/svg' width='500' height='500'><rect width='500' height='500' fill='#e8e0d4'/><path d='M130 180 H340 V300 A105 105 0 0 1 130 300 Z' fill='#5a7a5e'/><path d='M340 210 H380 A45 45 0 0 1 380 300 H338' fill='none' stroke='#5a7a5e' stroke-width='22'/></svg>
+tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240], ["Thu", 226], ["Fri", 302]]}
+tool show {"as": "table", "title": "Hotels in Oslo", "columns": ["Hotel", "Price"], "rows": [["Nord", 900], ["Fjord", 1240], ["Havn", 780]]}
+tool show {"as": "line", "title": "Visitors since spring", "columns": ["Month", "People"], "rows": [["Mar", 410], ["Apr", 520], ["May", 480], ["Jun", 690], ["Jul", 760]]}
+say The [cup](cup.svg) for the front."#,
+    );
     s.window.nova.act(|d| d.go(View::Control));
     s.run(300.0);
     s.key(Key::Char('4'), Modifiers { alt: true, ..Modifiers::default() });
-    s.until("all", |s| s.all(".library .piece").len() == 6);
-    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480")] {
+    s.until("all", |s| s.all(".library .piece").len() == 12);
+    for (wide, name) in [(1440.0, "library"), (900.0, "library-900"), (480.0, "library-480"), (2200.0, "library-2200")]
+    {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.run(1_500.0);
+        // What is drawn beside the pictures of the window comes with the next ones.
+        for _ in 0..4 {
+            s.image();
+            s.run(100.0);
+        }
         takes(&mut s, name);
     }
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    s.press_with(s.all(".piece-older")[0], PointerButton::Primary);
+    s.press_with(s.all(".piece-more")[0], PointerButton::Primary);
     s.run(400.0);
-    takes(&mut s, "library-older");
+    takes(&mut s, "library-more");
 }
 
 /// "The large question is empty", when an agent asked without a word, or its computer went before it said what.
@@ -5005,6 +5697,7 @@ fn many_known(s: &mut Screen) {
     });
     crate::news::CAME.take();
     memory(s);
+    memory::panel(s, "New this week");
     s.run(400.0);
 }
 
@@ -5014,7 +5707,7 @@ fn many_known(s: &mut Screen) {
 fn pictures_of_many_memories() {
     let mut s = Screen::new();
     many_known(&mut s);
-    for (ground, look) in [("night", "night"), ("ultra", "ultra")] {
+    for (ground, look) in [("night", "night"), ("ultra", "ultra"), ("black", "black")] {
         s.window.nova.act(|d| _ = d.set("frame", ground));
         for (wide, high) in [(1440.0, 900.0), (480.0, 900.0)] {
             s.window.ui.set_viewport(wide, high, 1.0);
@@ -5032,7 +5725,7 @@ fn pictures_of_many_memories() {
             }
             s.window.ui.scroll_to(page, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
             s.run(100.0);
-            let third = s.all("[id^=\"knows-\"] .entry")[2];
+            let third = s.all("[id^=\"knows-\"] .knows-says")[2];
             s.press_with(third, PointerButton::Primary);
             s.run(400.0);
             s.shots(&format!("memories-{look}-open"), &[(wide, high)], 100.0);
@@ -5050,7 +5743,8 @@ fn of_many_memories_only_those_in_sight_are_made() {
     many_known(&mut s);
     let rows = |s: &Screen| s.all("[id^=\"knows-\"]").len();
     assert!((5..60).contains(&rows(&s)), "{} rows are made", rows(&s));
-    assert_eq!(s.each(".centre-list .centre-head").first().map(String::as_str), Some("You"));
+    // "It begins with what is new."
+    assert_eq!(s.says(".knows-head"), "New this week");
     crate::tests::BUILT.set(0);
     crate::news::CAME.set(Some(Default::default()));
     for _ in 0..4 {
@@ -5065,7 +5759,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     let one = s.window.ui.item_element(list, seen.start + 4).unwrap();
     let id = s.window.ui.children(one)[0];
     let id = s.window.ui.attr(id, "id").and_then(|it| it.text()).unwrap().into_owned();
-    s.press(&format!("#{id} .entry"));
+    s.press(&format!("#{id} .knows-says"));
     s.press(&format!("#{id} [data-does=\"forget\"]"));
     s.until("one less", |s| s.window.nova.desk.memories().len() == 319);
     assert_eq!(s.each(".centre-list .need-undo").len(), 1);
@@ -5074,7 +5768,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
     s.live(1_000.0, |_, _| ());
     assert_eq!(s.window.nova.desk.memories().len(), 320, "it stays when the engine has answered");
     // The keys lead out of what is in sight.
-    let here = |s: &mut Screen| s.all(".centre-list .row-of.here").first().map(|it| s.rect(*it));
+    let here = |s: &mut Screen| s.all(".centre-list .knows.here").first().map(|it| s.rect(*it));
     for _ in 0..40 {
         key(&mut s, Key::Down);
     }
@@ -5181,7 +5875,7 @@ fn setup_here_previews_a_plugin_folder_before_installing_anything() {
     }
     s.press("#setup-here");
     s.run(300.);
-    s.choose("Plugin folder");
+    s.press("#set-plugin");
     let (dialog, then) = s.window.nova.take_dialogs().pop().expect("a folder picker");
     assert!(matches!(dialog.pick, stencil_window::system::Pick::Directories));
     then(&mut s.window.nova, vec![at.into()]);

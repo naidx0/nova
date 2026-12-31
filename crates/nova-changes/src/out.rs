@@ -4,6 +4,7 @@
 use crate::{
     Book, Inner, edit,
     git::{Program, Result, complaint, no},
+    here::Here,
     patch::{File, Side},
     pull,
     repo::Repo,
@@ -68,45 +69,41 @@ pub fn branch(repo: &Repo) -> Option<String> {
     repo.git.word(&["symbolic-ref", "--quiet", "--short", "HEAD"]).ok().filter(|b| !b.is_empty())
 }
 
-fn setting(repo: &Repo, name: &str) -> Option<String> {
-    repo.git.word(&["config", "--get", name]).ok().filter(|v| !v.is_empty())
-}
-
 /// Where the branch would be sent.
-fn remote(repo: &Repo, branch: &str) -> Option<String> {
-    let set = setting(repo, &format!("branch.{branch}.pushRemote"))
-        .or_else(|| setting(repo, "remote.pushDefault"))
-        .or_else(|| setting(repo, &format!("branch.{branch}.remote")).filter(|r| r != "."));
-    let all = repo.git.word(&["remote"]).ok()?;
-    let has = |name: &str| all.lines().any(|r| r == name);
-    set.filter(|r| has(r))
-        .or_else(|| has("origin").then(|| "origin".into()))
-        .or_else(|| all.lines().next().map(str::to_owned))
+fn remote(here: &Here, branch: &str) -> Option<String> {
+    let set = here
+        .setting(&format!("branch.{branch}.pushremote"))
+        .or_else(|| here.setting("remote.pushdefault"))
+        .or_else(|| here.setting(&format!("branch.{branch}.remote")).filter(|r| r != "."));
+    let all = here.remotes();
+    set.filter(|r| all.contains(&&**r))
+        .or_else(|| all.contains(&"origin").then(|| "origin".into()))
+        .or_else(|| all.first().map(|it| (*it).to_owned()))
 }
 
 /// The branch that others start from, as far as this computer knows.
-fn main_of(repo: &Repo, remote: &str) -> Option<String> {
-    let head = repo.git.word(&["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")]).ok();
-    let named = head.and_then(|h| Some(h.strip_prefix(remote)?.strip_prefix('/')?.to_owned()));
+fn main_of(repo: &Repo, here: &Here, remote: &str) -> Option<String> {
+    let named = repo.head_of(here, remote).and_then(|h| Some(h.strip_prefix(remote)?.strip_prefix('/')?.to_owned()));
     named.or_else(|| {
-        let known = |b: &&&str| commit(repo, &format!("refs/remotes/{remote}/{b}")).is_some();
+        let known = |b: &&&str| repo.commit_of(here, &format!("refs/remotes/{remote}/{b}")).is_some();
         ["main", "master"].iter().find(known).map(|b| (*b).to_owned())
     })
 }
 
-fn commit(repo: &Repo, name: &str) -> Option<String> {
+pub fn commit(repo: &Repo, name: &str) -> Option<String> {
     repo.git.word(&["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).ok().filter(|c| !c.is_empty())
 }
 
 /// The commit where this branch left the one it came from.
-pub fn left_from(repo: &Repo) -> Result<Option<String>> {
+pub fn left_from(repo: &mut Repo) -> Result<Option<String>> {
     let nowhere = || no(NoCode::Missing, "This branch did not leave another one that Nova knows of.");
-    let (Some(head), Some(here)) = (repo.head(), branch(repo)) else { return nowhere() };
-    let far = remote(repo, &here).and_then(|r| Some(format!("refs/remotes/{r}/{}", main_of(repo, &r)?)));
-    let near = ["main", "master"].iter().filter(|b| **b != here).map(|b| format!("refs/heads/{b}"));
-    let Some(from) = far.into_iter().chain(near).find(|b| commit(repo, b).is_some()) else { return nowhere() };
-    match repo.git.word(&["merge-base", &head, &from]) {
-        Ok(base) if !base.is_empty() => Ok(Some(base)),
+    let here = repo.here(false);
+    let (Some(head), Some(branch)) = (&here.head, &here.branch) else { return nowhere() };
+    let far = remote(&here, branch).and_then(|r| Some(format!("refs/remotes/{r}/{}", main_of(repo, &here, &r)?)));
+    let near = ["main", "master"].iter().filter(|b| **b != branch).map(|b| format!("refs/heads/{b}"));
+    let Some(from) = far.into_iter().chain(near).find_map(|b| repo.commit_of(&here, &b)) else { return nowhere() };
+    match repo.once(&["merge-base", head, &from], "") {
+        Ok(base) if !base.trim_end().is_empty() => Ok(Some(base.trim_end().to_owned())),
         _ => nowhere(),
     }
 }
@@ -118,45 +115,62 @@ fn slug(words: &str) -> String {
     if words.is_empty() { "change".into() } else { words.join("-") }
 }
 
-/// First lines of these commits, newest first.
-fn log(repo: &Repo, which: &[&str]) -> Vec<String> {
-    let log = repo.git.word(&[&["log", "--format=%s", "-n", "50"], which].concat()).unwrap_or_default();
-    log.lines().map(str::to_owned).collect()
+/// First lines of the commits that lead to this one and to none of the others, newest first, and the rest of the first.
+fn log(repo: &mut Repo, head: &str, mut not: Vec<String>) -> (Vec<String>, String) {
+    not.sort_unstable();
+    not.dedup();
+    if not.iter().any(|it| it == head) {
+        return Default::default();
+    }
+    let which: String = [format!("{head}\n")].into_iter().chain(not.iter().map(|it| format!("^{it}\n"))).collect();
+    // No message has a zero in it.
+    let ask = ["log", "--format=%s%x00%b%x00", "-n", "50", "--stdin"];
+    let Ok(said) = repo.once(&ask, &which) else { return Default::default() };
+    let mut words = said.split('\0');
+    let (mut firsts, mut rest) = (String::new(), None);
+    while let (Some(first), Some(body)) = (words.next(), words.next()) {
+        firsts += first.strip_prefix('\n').unwrap_or(first);
+        firsts.push('\n');
+        rest.get_or_insert(body);
+    }
+    let firsts = firsts.trim_end_matches(['\n', '\r']).lines().map(str::to_owned).collect();
+    (firsts, rest.unwrap_or_default().trim().to_owned())
 }
 
 /// First lines of the commits here that the branch of the same name does not have there, newest first. When there is none
 /// yet, those that no branch has there.
-fn unsent(repo: &Repo, remote: &str, here: &str) -> Vec<String> {
-    let there = format!("refs/remotes/{remote}/{here}");
-    let not = if commit(repo, &there).is_some() { there } else { format!("--remotes={remote}") };
-    log(repo, &["HEAD", "--not", &not])
+fn unsent(repo: &mut Repo, here: &Here, head: &str, remote: &str, branch: &str) -> Vec<String> {
+    let there = repo.commit_of(here, &format!("refs/remotes/{remote}/{branch}"));
+    log(repo, head, there.map_or_else(|| here.of(remote), |it| vec![it])).0
 }
 
 /// What a press would send. Only from what this computer knows: nobody is asked.
-pub fn goes_out(repo: &Repo, gh: bool, urls: &BTreeMap<String, String>) -> Option<GoesOut> {
-    let head = repo.head()?;
+pub fn goes_out(repo: &mut Repo, gh: bool, urls: &BTreeMap<String, String>) -> Option<GoesOut> {
+    let stands = repo.here(false);
+    let head = stands.head.clone()?;
     let mut it = GoesOut { head: head.clone(), ..GoesOut::default() };
     let not = |mut it: GoesOut, why: &str| {
         it.no = Some(why.into());
         Some(it)
     };
-    let Some(here) = branch(repo) else {
+    let Some(here) = stands.branch.clone() else {
         return not(it, NO_BRANCH);
     };
-    let Some(remote) = remote(repo, &here) else {
+    let Some(remote) = remote(&stands, &here) else {
         return not(it, NO_REMOTE);
     };
     it.remote.clone_from(&remote);
-    it.push = Some(unsent(repo, &remote, &here));
-    let Some(into) = main_of(repo, &remote) else {
+    it.push = Some(unsent(repo, &stands, &head, &remote, &here));
+    let Some(into) = main_of(repo, &stands, &remote) else {
         return not(
             it,
             "Nova does not know yet which branch a pull request would go into. Fetch once, then look again.",
         );
     };
     it.into.clone_from(&into);
-    let new = format!("refs/remotes/{remote}/{into}..{head}");
-    let all = log(repo, &[&new]);
+    // One that leads nowhere has no commits to compare with.
+    let from = repo.commit_of(&stands, &format!("refs/remotes/{remote}/{into}"));
+    let (all, rest) = from.clone().map(|from| log(repo, &head, vec![from])).unwrap_or_default();
     it.to = if here == into {
         format!("{}-{}", slug(all.first().map_or("change", String::as_str)), &head[..7])
     } else {
@@ -166,14 +180,14 @@ pub fn goes_out(repo: &Repo, gh: bool, urls: &BTreeMap<String, String>) -> Optio
     // One commit says it itself. More of them are named one by one.
     it.title = all.last().cloned().unwrap_or_default();
     it.text = match all.len() {
-        1 => repo.git.word(&["log", "-1", "--format=%b", &head]).unwrap_or_default().trim().to_owned(),
+        1 => rest,
         _ => all.iter().rev().map(|c| format!("- {c}\n")).collect(),
     };
     if all.is_empty() {
         return not(it, "Everything here is already there. Commit something first.");
     }
-    let sent = format!("refs/remotes/{remote}/{}", it.to);
-    it.commits = if commit(repo, &sent).is_some() { log(repo, &[&new, "--not", &sent]) } else { all };
+    let sent = repo.commit_of(&stands, &format!("refs/remotes/{remote}/{}", it.to));
+    it.commits = if let Some(sent) = sent { log(repo, &head, from.into_iter().chain([sent]).collect()).0 } else { all };
     if !gh {
         return not(
             it,
@@ -316,10 +330,10 @@ impl Book {
     /// Sends the branch to the one of the same name.
     pub fn push(&self, head: &str) -> Result<()> {
         let (git, now, here, remote) = {
-            let it = self.inner();
-            let here = branch(&it.repo);
-            let remote = here.as_ref().and_then(|here| remote(&it.repo, here));
-            (it.repo.git.clone(), it.repo.head(), here, remote)
+            let mut it = self.inner();
+            let here = it.repo.here(true);
+            let remote = here.branch.as_ref().and_then(|branch| remote(&here, branch));
+            (it.repo.git.clone(), here.head.clone(), here.branch.clone(), remote)
         };
         let Some(here) = here else { return no(NoCode::Invalid, NO_BRANCH) };
         let Some(remote) = remote else { return no(NoCode::Invalid, NO_REMOTE) };
@@ -334,12 +348,14 @@ impl Book {
     /// Sends the branch and opens a pull request.
     pub fn publish(&self, head: &str, to: &str, title: &str, text: &str) -> Result<()> {
         let (goes, git, gh, here) = {
-            let it = self.inner();
-            let Some(goes) = goes_out(&it.repo, it.gh.is_some(), &it.state.urls) else {
+            let mut it = self.inner();
+            let it = &mut *it;
+            let here = it.repo.here(true);
+            let Some(goes) = goes_out(&mut it.repo, it.gh.is_some(), &it.state.urls) else {
                 return no(NoCode::Invalid, "There is no commit yet to send.");
             };
             let Some(gh) = &it.gh else { return no(NoCode::Invalid, goes.no.unwrap_or_default()) };
-            (goes, it.repo.git.clone(), gh.clone(), branch(&it.repo))
+            (goes, it.repo.git.clone(), gh.clone(), here.branch.clone())
         };
         if let Some(why) = goes.no {
             return no(NoCode::Invalid, why);
@@ -549,7 +565,7 @@ impl Inner {
 
     fn sync(&self, old: Option<&str>, new: &str) -> Result<()> {
         let git = &self.repo.git;
-        let old = old.map_or_else(|| self.repo.empty(), |old| Ok(old.into()))?;
+        let old = old.map_or_else(|| Repo::empty(new), str::to_owned);
         let index = entries(&git.run(&["ls-files", "-s", "-z"], b"")?);
         let mut changes = BTreeMap::new();
         for (path, [was, is]) in turns(&self.repo, &old, new)? {

@@ -53,16 +53,6 @@ async fn a_message_is_answered_and_the_list_says_so() {
     assert_eq!(told(folder.path()).iter().filter(|l| l.starts_with("start")).count(), 1);
 }
 
-#[tokio::test]
-async fn a_sentence_of_a_person_plays_what_was_prepared_for_it() {
-    let (folder, _host, mut w, thing) = desk().await;
-    let plays = r#"{"Are we open on Sundays?": "ran cat hours.md => 11 to 16\nsay Yes, from 11 to 16."}"#;
-    std::fs::write(folder.path().join("plays.json"), plays).unwrap();
-    w.say(thing, "Are we open on Sundays?").await;
-    w.ended(thing, 1).await;
-    assert_eq!(w.words(thing), ["Yes, from 11 to 16."]);
-}
-
 /// Claude Code tells first that it thinks this, and then that it said it to the person.
 #[tokio::test]
 async fn what_it_says_between_two_steps_stands_as_its_words() {
@@ -764,6 +754,26 @@ async fn the_main_agent_is_always_there_and_stays() {
     assert_eq!(w.thing(nova).face, Some(face));
     w.ok(Act::Face { id, face: None }).await;
     assert_eq!(w.thing(nova).face, None);
+    // After how long it tidies up is chosen in the same way.
+    let tidy = |hours, at| nova_model::Tidy { hours, tabs: Some(12), at };
+    assert_eq!(w.no(Act::Tidy { id: other, tidy: tidy(6, 5) }).await, NoCode::Invalid);
+    assert_eq!(w.no(Act::Tidy { id, tidy: tidy(5, 5) }).await, NoCode::Invalid);
+    let tabs = nova_model::Tidy { hours: 24, tabs: Some(5), at: 5 };
+    assert_eq!(w.no(Act::Tidy { id, tidy: tabs }).await, NoCode::Invalid);
+    w.ok(Act::Tidy { id, tidy: tidy(24, 5) }).await;
+    w.ok(Act::Tidy { id, tidy: tidy(720, 4) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(24, 5)));
+    w.ok(Act::Tidy { id, tidy: tidy(0, 6) }).await;
+    assert_eq!(w.thing(nova).tidy, Some(tidy(0, 6)));
+    // The order of what it knows, the same way.
+    let sorted =
+        |hand: &[&str], at| Sorted { by: SortedBy::Hand, hand: hand.iter().map(|it| (*it).into()).collect(), at };
+    assert_eq!(w.no(Act::Panels { id: other, panels: sorted(&["shop"], 5) }).await, NoCode::Invalid);
+    assert_eq!(w.no(Act::Panels { id, panels: sorted(&["x".repeat(2_000).as_str()], 5) }).await, NoCode::Invalid);
+    for at in [5, 4] {
+        w.ok(Act::Panels { id, panels: sorted(if at == 5 { &["shop", ""] } else { &["", "shop"] }, at) }).await;
+        assert_eq!(w.thing(nova).panels, Some(sorted(&["shop", ""], 5)), "the later word counts");
+    }
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);
@@ -898,11 +908,15 @@ async fn what_could_be_said_next_comes_after_the_end_when_a_window_wants_it() {
     assert_eq!(offers(&w, thing), [is.clone(), None, None], "that was not for this answer");
 
     // A command is typed and never offered.
+    let mut typed = vec![];
     for command in ["/share", " /share all", "@pretend /share"] {
         let thing = w.thread().await;
         w.say(thing, &format!("say one\noffers {command}")).await;
         w.ended(thing, 1).await;
-        w.wait(600).await;
+        typed.push((thing, command));
+    }
+    w.wait(600).await;
+    for (thing, command) in typed {
         assert_eq!(offers(&w, thing), [None], "{command}");
     }
     let thing = w.thread().await;

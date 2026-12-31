@@ -4,8 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_desk::{Bundle, Command, Hold, Open, Over, Show, Sign, Strip, TabId, View, words};
+use nova_desk::{Bundle, Command, Hold, Onto, Open, Over, Show, Sign, Strip, TabId, View, words};
 use nova_model::ThingId;
+use stencil_kit::MenuItem;
 use stencil_kit::components::MenuChild;
 use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, PointerButton, Sheet, sheet, ui};
@@ -38,6 +39,8 @@ const NAMED: f32 = 72.0;
 pub const GAP: f32 = 4.0;
 /// What the list of those that do not fit takes, the line before the pages, and what stays free behind the plus.
 const MORE: f32 = 48.0;
+/// The menu of what was closed, behind the plus. Where a list of tabs stands it is in there.
+const PLACE: f32 = 24.0;
 pub const LINE: f32 = 13.0;
 const HOLD: f32 = 12.0;
 /// One that is narrower gives all of its room to its name, so it has no cross, and at last none for a name either.
@@ -106,6 +109,8 @@ pub struct Top {
     behind: f32,
     /// There is no room for names: each tab is only its sign, but for the one in front.
     signs: bool,
+    /// What was closed has a menu of its own. It keeps its room before there is any: the first one that closes moves nothing.
+    place: bool,
     /// The one that comes under the pointer.
     comes: Option<TabId>,
     /// The hand let one go here, at the left of the window and the top. It goes on from there into its place.
@@ -116,6 +121,11 @@ pub struct Top {
     /// list at the left got another width.
     stood: HashMap<NodeId, (f32, f32)>,
     goes: Option<Goes>,
+    /// The tabs of the row as it was drawn last, and that one came or went since it slid.
+    open: HashSet<TabId>,
+    opens: bool,
+    /// The places of the row in their order.
+    slots: Vec<Slot>,
     list: (bool, bool),
     /// How long the whole name of each tab is, and that the row was drawn since they were looked over.
     names: HashMap<String, f32>,
@@ -124,7 +134,31 @@ pub struct Top {
     shown: HashSet<ThingId>,
 }
 
-/// What comes, goes or takes another place in the row is there at once, slides when no key did it, or slides also by key.
+/// The place of a tab, or of the head right before it. `stays`: it is no place of one that goes and is still seen there.
+struct Slot {
+    of: (Head, TabId),
+    stays: bool,
+}
+
+type Head = bool;
+
+/// What stands in the row now. Those that go keep their places among the others, or one would change sides with the next when
+/// another goes too. Where something came in between or changed its place, all are counted anew.
+fn slots(last: &mut Vec<Slot>, now: Vec<(Head, TabId)>, goes: bool) {
+    let known: HashSet<_> = now.iter().copied().collect();
+    let goes = goes || last.iter().any(|it| it.stays && !known.contains(&it.of));
+    let stay = last.iter().filter(|it| known.contains(&it.of)).count();
+    let same = last.iter().map(|it| it.of).filter(|it| known.contains(it)).eq(now.iter().take(stay).copied());
+    let new = if goes && same { stay } else { 0 };
+    if new == 0 {
+        last.clear();
+    }
+    last.iter_mut().for_each(|it| it.stays = known.contains(&it.of));
+    last.extend(now.into_iter().skip(new).map(|of| Slot { of, stays: true }));
+}
+
+/// What takes another place in the row is there at once, slides when no key did it, or slides also by key. A tab that comes or
+/// goes slides also by key, for one looks where it went. Its page and the caret wait for nothing.
 #[derive(Clone, Copy, PartialEq)]
 enum Goes {
     AtOnce,
@@ -228,11 +262,15 @@ impl Top {
             wide: vec![],
             behind: NAMED,
             signs: false,
+            place: false,
             comes: None,
             lands: None,
             heads: 0.0,
             stood: HashMap::new(),
             goes: None,
+            open: HashSet::new(),
+            slots: vec![],
+            opens: false,
             list: (false, false),
             names: HashMap::new(),
             drawn: false,
@@ -280,8 +318,20 @@ impl Top {
             all.retain(|id| stays.contains(id));
             let front = all.iter().position(|id| front == Some(*id)).filter(|_| !self.signs);
             let front = front.map(|at| (at, first.map_or(FRONT, needs)));
-            let size = if self.signs { (LEAST, LEAST) } else { (NAMED, FULL) };
-            let room = room - if shown < count { MORE } else { 0.0 };
+            // Those behind give a little of their room for it, so that it is there however many stand here.
+            let least = ((room - PLACE - FRONT - GAP) / count.saturating_sub(1).max(1) as f32 - GAP).min(NAMED);
+            self.place =
+                shown == count && (!self.signs || stand(room - PLACE, count, LEAST + GAP, LEAST + GAP, MORE) == count);
+            let least = if self.place { least } else { NAMED };
+            let size = if self.signs { (LEAST, LEAST) } else { (least, FULL) };
+            let room = room
+                - if shown < count {
+                    MORE
+                } else if self.place {
+                    PLACE
+                } else {
+                    0.0
+                };
             self.behind = share(room, shown, Some((0, FULL)), size).last().copied().unwrap_or(NAMED);
             let row = share(room, shown, front, size);
             self.wide = all.into_iter().zip(row).collect();
@@ -316,7 +366,15 @@ impl Top {
         }
         let hidden = tabs.len() > self.wide.len();
         let least = if self.signs { LEAST } else { NAMED };
-        let mut left = room - self.wide.iter().map(|it| it.1 + GAP).sum::<f32>() - if hidden { MORE } else { 0.0 };
+        let mut left = room
+            - self.wide.iter().map(|it| it.1 + GAP).sum::<f32>()
+            - if hidden {
+                MORE
+            } else if self.place {
+                PLACE
+            } else {
+                0.0
+            };
         for (at, tab) in tabs.iter().enumerate() {
             let there = self.wide.iter().any(|it| it.0 == tab.id);
             if !there && front == Some(at) && left < least + GAP {
@@ -339,6 +397,7 @@ impl Area for Top {
             || news.about(&nova.desk, &self.shown)
             || news.own::<left::Mine>()
             || news.own::<Closing>()
+            || news.own::<Heard>()
             || news.own::<moving::Row>()
             || news.own::<pages::Web>()
             || float::changed(news))
@@ -359,7 +418,7 @@ impl Area for Top {
         let wide =
             |doc: &mut Document, id| doc.get_element_by_id(id).map_or(0.0, |it| doc.rect(it).raw().w / nova.larger());
         let more = if doc.get_element_by_id("more-tabs").is_some() { MORE } else { 0.0 };
-        let room = wide(doc, "tabs") + wide(doc, "hold") - HOLD + more;
+        let room = wide(doc, "tabs") + wide(doc, "hold") + wide(doc, "closed-place") - HOLD + more;
         // The list at the left got slim or whole, or went, also by key: the row goes with the panes. Else a hand pulls the
         // window or the list, and the tabs are where it is.
         let list = (nova.slim(), nova.large());
@@ -379,6 +438,11 @@ impl Area for Top {
             self.goes = None;
             self.stood = self.stands(doc);
             let by = from.0 - doc.offset_in(place, doc.root()).x;
+            // It began to fade when it was lifted.
+            glide::stays(doc, place);
+            if let Some(tab) = doc.query_all_in(place, ".tab").ok().and_then(|it| it.first().copied()) {
+                glide::rests(doc, tab);
+            }
             glide::forgets(doc, place);
             glide::goes(doc, place, Vec2::new(by, 0.0), SLIDES);
         }
@@ -430,7 +494,7 @@ impl Top {
         // Everything has its place before it is looked at.
         doc.rect(strip);
         let root = doc.root();
-        let behind = ["more-tabs", "new-tab"].iter().filter_map(|id| doc.get_element_by_id(id));
+        let behind = ["more-tabs", "new-tab", "closed-place"].iter().filter_map(|id| doc.get_element_by_id(id));
         let behind = behind.chain(drawn_in(doc, self.at, ".anyone")).map(|it| (it, (doc.offset_in(it, root).x, 0.0)));
         let mut stood: HashMap<_, _> = behind.collect();
         for place in doc.query_all_in(strip, ".tab-place, .bundle-place").unwrap_or_default() {
@@ -450,16 +514,24 @@ impl Top {
     /// had. Everything is laid out once, for its end.
     fn slides(&mut self, doc: &mut Document) {
         let Some(goes) = self.goes.take() else { return };
+        let opens = std::mem::take(&mut self.opens);
         let now = self.stands(doc);
         let was = std::mem::replace(&mut self.stood, now.clone());
         let by_key = doc.has_class(doc.root(), "by-key");
-        let slides =
-            !doc.reduced_motion && !was.is_empty() && (goes == Goes::Always || goes == Goes::ByHand && !by_key);
+        for place in now.keys().filter(|it| !doc.has_class(**it, "bye")).copied().collect::<Vec<_>>() {
+            glide::stays(doc, place);
+        }
+        // By key nothing sets out, but while the row is on its way all go on together, or some would jump over the others.
+        let on = now.keys().any(|it| glide::goes_there(doc, *it));
+        let slides = !crate::pace::at_once(doc)
+            && !was.is_empty()
+            && (goes == Goes::Always || goes == Goes::ByHand && (!by_key || opens || on));
         let inside = |doc: &Document, place: NodeId, what: &str| {
             doc.query_all_in(place, what).ok().and_then(|it| it.first().copied())
         };
         if !slides {
-            for it in now.keys() {
+            // Only drawn anew, as when one types or an agent goes on: what has the same end as before goes on to it.
+            for it in now.iter().filter(|it| goes == Goes::AtOnce || was.get(it.0) != Some(it.1)).map(|it| it.0) {
                 glide::rests(doc, *it);
                 inside(doc, *it, ".tab, .bundle").into_iter().for_each(|it| glide::rests(doc, it));
             }
@@ -494,8 +566,21 @@ impl Top {
             if its.is_some() {
                 end = Some(from + first + had + gap);
             }
-            glide::forgets(doc, place);
-            glide::goes(doc, place, Vec2::new(from - x, 0.0), SLIDES);
+            // Drawn anew while it is on its way to the same place: it goes on by its own clock, or it never arrived.
+            let stood = was.get(&place);
+            if stood == Some(&(x, wide)) {
+                continue;
+            }
+            if stood.is_none_or(|it| it.0 != x) {
+                glide::forgets(doc, place);
+                glide::goes(doc, place, Vec2::new(from - x, 0.0), SLIDES);
+            }
+            // One that goes already keeps its edge, which ends with its fading.
+            let its = its.filter(|_| !glide::fading(doc, place));
+            // In the hand it has the class all the while, and fades when it is lifted.
+            if had > wide + 0.5 && doc.has_class(place, "bye") {
+                glide::fades(doc, place, SLIDES);
+            }
             glide::waits(doc, place);
             if let Some(its) = its {
                 glide::ends(doc, its, [had, wide], SLIDES);
@@ -541,19 +626,22 @@ impl Top {
         #[cfg(test)]
         DRAWS.set(DRAWS.get() + 1);
         let tabs = nova.desk.tabs();
+        let ids = tabs.iter().map(|it| it.id).collect();
+        self.opens |= moves && self.open != ids;
+        self.open = ids;
+        // Which one of all each is, also of those that stand in the list.
+        let number: HashMap<_, _> = (1..).zip(&tabs).map(|(at, it)| (it.id, [at, tabs.len()])).collect();
+        let opens = self.opens;
         let all = tabs.iter().flat_map(|tab| tab.inside.iter().chain([&tab.main])).filter_map(|it| it.thing());
         self.shown = all.chain(nova.desk.nova()).collect();
         let heads = bundles::heads(nova, &tabs, &self.names, self.room);
         self.heads = bundles::room(&heads);
         // Each has its place in the row, a head right before the first of its group.
-        let mut stand: HashMap<TabId, usize> = HashMap::new();
-        let mut before: HashMap<TabId, usize> = HashMap::new();
-        for tab in &tabs {
-            if heads.iter().any(|it| it.first == tab.id) {
-                before.insert(tab.id, stand.len() + before.len());
-            }
-            stand.insert(tab.id, stand.len() + before.len());
-        }
+        let headed = |id| heads.iter().any(|it| it.first == id);
+        let now = tabs.iter().flat_map(|it| headed(it.id).then_some((true, it.id)).into_iter().chain([(false, it.id)]));
+        let goes = doc.query_all_in(self.at, ".tab-place.bye, .bundle-place.bye").is_ok_and(|it| !it.is_empty());
+        slots(&mut self.slots, now.collect(), goes);
+        let stand: HashMap<_, _> = self.slots.iter().enumerate().map(|(at, it)| (it.of, at)).collect();
         let first_page = tabs.iter().find(|it| it.strip == Strip::Browser).map(|it| it.id);
         let (away, tabs): (Vec<_>, Vec<_>) = tabs.into_iter().partition(|it| nova.desk.is_away(it.id));
         let closing = nova.see::<Closing>().0;
@@ -623,7 +711,7 @@ impl Top {
             if nova.desk.bundle_in(before).as_ref() == Some(&head.it) {
                 return hand.joins.is_none();
             }
-            stand.get(&before).is_some_and(|gap| stand[&head.first] >= *gap)
+            stand.get(&(false, before)).is_some_and(|gap| stand[&(false, head.first)] >= *gap)
         };
         let gives = |id| if gap.is_some_and(|at| self.wide[at..].iter().any(|it| it.0 == id)) { wide } else { 0.0 };
         ui!(retain doc, self.at =>
@@ -632,19 +720,19 @@ impl Top {
                 on:pointerleave={|doc: &mut Document, _: &mut Event| edge::at(doc, Edge::Tabs, false)}>
                 // In the slim list they stand on top of its column.
                 if nova.slim() { <div class="places"></div> } else { {|doc: &mut Document, at| places(doc, at, nova)} }
-                <div id="tabs" class="tabs" class:moves={moves} class:held={hand != moving::Row::default()} style:--gap={wide} role="tablist" aria-label="Tabs"
+                <div id="tabs" class="tabs" class:moves={moves} class:opens={opens} class:held={hand != moving::Row::default()} style:--gap={wide} role="tablist" aria-label="Tabs"
                     on:keydown={|doc: &mut Document, ev: &mut Event| _ = rove::along(doc, ev, ev.current, ".tab, .bundle", [&[Key::Left], &[Key::Right]])}
                     on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| if n.see::<Closing>().0 { n.my::<Closing>().0 = false })}>
-                    for (head, at) in heads.iter().map(|it| (it, before[&it.first])), key = head.first {
+                    for (head, at) in heads.iter().map(|it| (it, stand[&(true, it.first)])), key = head.first {
                         <div class="bundle-place" class:parts={headed(head)} style:--at={at * 2 + 1} style:--was={at * 2} style:--wide={head.wide}
                             style:--gives={if pushed(head) { wide } else { 0.0 }} style:--hue={&*bundles::hue(&head.it)} exit={ExitTransition::class("bye")}>
                             {|doc: &mut Document, at| bundles::draw(doc, at, nova, head)}
                         </div>
                     }
-                    for (at, tab, size, of) in shown().map(|(tab, size)| (stand[&tab.id], tab, size, nova.desk.bundle_in(tab.id))), key = tab.id {
+                    for (at, tab, size, of) in shown().map(|(tab, size)| (stand[&(false, tab.id)], tab, size, nova.desk.bundle_in(tab.id))), key = tab.id {
                         <div class="tab-place" class:front={tab.here} class:bye={hand.lifted == Some(tab.id)} class:parts={parts == Some(tab.id)} style:--at={at * 2 + 1} style:--was={at * 2} style:--wide={size}
                             style:--gives={gives(tab.id)} exit={ExitTransition::class("bye")}>
-                            {|doc: &mut Document, at| draw(doc, at, nova, tab, size, called(tab, size))}
+                            {|doc: &mut Document, at| draw(doc, at, nova, tab, size, called(tab, size), number[&tab.id])}
                             if let Some(it) = &of { <i class="bundle-hue" style:--hue={&*bundles::hue(it)}></i> }
                         </div>
                     }
@@ -660,8 +748,12 @@ impl Top {
                 <button id="new-tab" class="new" title="New tab" aria-label="New tab"
                     on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, pages::expects)}
                     on:click={press(|n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}><i:plus/></button>
+                if self.place && hidden.is_empty() { <span id="closed-place" class="closed-place">if nova.desk.has_closed_tabs() {
+                    <button id="closed-tabs" class="new closed-tabs" aria-haspopup="menu" title={CLOSED} aria-label={CLOSED} on:click={press(closed)}><i:{Icon::ChevronDown12} class="small"/></button>
+                }</span> }
                 <div id="hold" class="hold"></div>
                 <span class="ruler" aria-hidden="true"></span>
+                <p class="heard" role="status">{&*nova.see::<Heard>().0}</p>
                 if has_buttons() {
                     <div class="system">
                         for (id, name, drawn, does) in SYSTEM, key = id {
@@ -683,6 +775,33 @@ impl Top {
             }
         }
     }
+}
+
+/// Where a tab stands since it was moved, for whoever does not see it.
+#[derive(Default)]
+struct Heard(String);
+
+/// It was put to another place in the row, and that is said.
+pub fn moved(nova: &mut Nova, id: TabId) {
+    let tabs = nova.desk.tabs();
+    let Some(at) = tabs.iter().position(|it| it.id == id) else { return };
+    let says = format!("{} is tab {} of {} now", tabs[at].look.name, at + 1, tabs.len());
+    nova.my::<Heard>().0 = says;
+}
+
+/// By key: past the next one beside it, as far as sessions and pages keep their sides.
+fn moves(nova: &mut Nova, id: TabId, left: bool) {
+    let before = {
+        let tabs: Vec<_> = nova.desk.tabs().into_iter().filter(|it| !nova.desk.is_away(it.id)).collect();
+        let Some(at) = tabs.iter().position(|it| it.id == id) else { return };
+        let past = if left { at.checked_sub(1) } else { Some(at + 1) };
+        let Some(past) = past.filter(|past| tabs.get(*past).is_some_and(|it| it.strip == tabs[at].strip)) else {
+            return;
+        };
+        if left { Some(tabs[past].id) } else { tabs.get(past + 1).map(|it| it.id) }
+    };
+    nova.act(|d| d.put_down(Hold::Tab(id), Onto::Strip(before)));
+    moved(nova, id);
 }
 
 fn listen(doc: &mut Document, strip: NodeId) {
@@ -724,8 +843,32 @@ fn more(nova: &mut Nova, hidden: &[TabId]) {
         }
         it
     };
-    let all = tabs.iter().filter(|it| hidden.contains(&it.id)).map(line).collect();
+    let mut all: Vec<_> = tabs.iter().filter(|it| hidden.contains(&it.id)).map(line).collect();
+    all.extend(closed_lines(nova));
     nova.menu(Under::Below("more-tabs".into()), "More tabs", all);
+}
+
+const CLOSED: &str = "Closed tabs";
+
+/// What was closed here, the last one first. One press opens it where it stood.
+fn closed(nova: &mut Nova) {
+    let all = closed_lines(nova);
+    nova.menu(Under::Below("closed-tabs".into()), CLOSED, all);
+}
+
+fn closed_lines(nova: &Nova) -> Vec<MenuItem> {
+    let line = |tab: nova_desk::Closed| {
+        let (id, by_itself) = (tab.id, tab.by_itself);
+        let it = item(marks::view(nova, tab.main), tab.name, move |n| n.act_then_type(|d| d.open_closed(id)));
+        let Some(then) = tab.at else { return it };
+        it.sub(MenuChild::new(move |doc, at| {
+            clock::tells(doc, at, then, move |ms| {
+                if by_itself { format!("by itself, {}", words::ago(ms)) } else { words::ago(ms) }
+            });
+        }))
+    };
+    let all: Vec<_> = nova.desk.closed_tabs().into_iter().map(line).collect();
+    if all.is_empty() { all } else { std::iter::once(MenuItem::section("Closed")).chain(all).collect() }
 }
 
 /// Its picture: of a page the one of its site.
@@ -779,7 +922,15 @@ pub fn picture(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open) -> NodeI
     }
 }
 
-fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says: String) -> NodeId {
+fn draw(
+    doc: &mut Document,
+    at: NodeId,
+    nova: &Nova,
+    tab: &Open,
+    wide: f32,
+    says: String,
+    [at_place, of]: [usize; 2],
+) -> NodeId {
     let id = tab.id;
     let state = stands(nova, tab);
     // As in the list: what works and what one has not read is bright.
@@ -790,8 +941,8 @@ fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let (called, main) = (tab.look.name.to_string(), tab.main);
     ui!(retain doc, at =>
-        <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()}
-            title={told(nova, tab)} aria-label={marks::heard(tab.look.name, state)}
+        <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
+            title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| match ev.button {
                 // As in a browser it comes when the button goes down, and not when it comes up again.
                 PointerButton::Primary => {
@@ -818,6 +969,10 @@ fn draw(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, wide: f32, says
                     return;
                 }
                 match ev.key {
+                    Some(to @ (Key::Left | Key::Right)) if ev.mods.primary && ev.mods.shift && !ev.mods.alt => {
+                        taken(ev);
+                        hand(doc, move |n| moves(n, id, to == Key::Left));
+                    }
                     Some(Key::Enter | Key::Space) => {
                         ev.prevent();
                         hand(doc, move |n| n.act_then_type(|d| d.go_tab(id)));
@@ -856,12 +1011,15 @@ pub fn close(nova: &mut Nova, id: TabId) {
     nova.act_then_type(|d| d.close_tab(id));
 }
 
-/// What a pointer that rests on a tab is told: all of its name, where it works, and what happens there.
+/// What a pointer that rests on a tab is told: all of its name, how it stands, where it works, and what happens there. On the
+/// tab itself there is no room for a word.
 fn told(nova: &Nova, tab: &Open) -> String {
     let thing = tab.main.thing();
     let folder = thing.and_then(|t| nova.desk.project_at(t)).and_then(|p| p.folder.map(str::to_owned));
-    let line = thing.and_then(|t| nova.desk.entry(t)).map(|e| e.line).filter(|line| line != tab.look.name);
+    let entry = thing.and_then(|t| nova.desk.entry(t));
+    let state = entry.as_ref().map(|it| it.stands(stands(nova, tab)).to_owned());
+    let line = entry.map(|e| e.line).filter(|line| line != tab.look.name && state.as_ref() != Some(line));
     let whole = thing.and_then(|t| crate::terminal::began(nova, t)).filter(|it| *it != tab.look.name);
-    let all = [Some(tab.look.name.to_string()), whole.map(str::to_owned), folder, line];
+    let all = [Some(tab.look.name.to_string()), whole.map(str::to_owned), state, folder, line];
     all.into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join("\n")
 }

@@ -402,6 +402,7 @@ pub fn draw(
             <p class="chart-score" class:index={index}>{if index { INDEX } else { "Score" }}</p>
             <div ref={its} class="chart-field">
                 <p class="chart-best">"Best value"</p>
+                if dots.is_empty() && !c.all.is_empty() { <p class="chart-none">"No numbers for these models"</p> }
                 for (y, score) in field.scores(), key = score { <span class="chart-left digits" style={format!("top: {y:.1}px")}>{score.to_string()}</span> }
                 for (x, price) in field.dollars(), key = price.clone() { <span class="chart-under digits" style={format!("left: {x:.1}px")}>{price}</span> }
                 <div ref={&mut under} class="chart-line" aria-hidden="true"></div>
@@ -459,6 +460,23 @@ mod tests {
             .unwrap();
             before(data);
         })
+    }
+
+    /// Beside the chart it is narrow: the line with the press keeps its whole name, and the slider says the effort.
+    #[test]
+    fn the_line_with_the_press_for_new_chats_keeps_its_whole_name_beside_the_chart() {
+        let mut s = opens(30);
+        let astra = s.window.nova.desk.choosing().unwrap().all.iter().position(|it| it.name.contains("Astra")).unwrap();
+        s.window.nova.act(|d| d.take_model(astra));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        s.press(".model");
+        s.run(400.0);
+        let first = s.all(".both .model-row")[0];
+        assert!(s.window.ui.text_content(first).ends_with("Use for new chats"), "{}", s.window.ui.text_content(first));
+        let (name, effort) = (s.part(first, ".models-name"), s.part(first, ".models-effort"));
+        assert_eq!(s.rect(effort)[2], 0.0, "the effort takes the room of the name");
+        assert!(s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5, "its name is cut");
     }
 
     #[test]
@@ -667,6 +685,11 @@ mod tests {
         s.run(48.0);
         assert_eq!((s.says(".model-row.on .models-name"), s.says(".hard-name")), ("Haiku 5.5".into(), "Low".into()));
         assert_eq!(s.says(".model-row.on .models-new"), "Use for new chats", "new chats begin with Opus");
+        let name = s.one(".model-row.on .models-name");
+        assert!(
+            s.window.ui.scroll_size(name).w <= s.window.ui.box_size(name).w + 0.5,
+            "beside the press its name is cut"
+        );
         assert_eq!(dots(&s, ".chart-dot"), [opus, "Haiku 5.5, Low: 21.0 %, $0.13 a task", sol]);
         // The slider and the chart are one thing, also while the knob is held.
         s.over_nothing();
@@ -1177,15 +1200,14 @@ mod tests {
         let claude =
             s.window.nova.desk.choosing().unwrap().providers.iter().position(|it| it.agent == "claude").unwrap();
         s.window.nova.act(|d| d.open_provider(claude));
+        s.run(400.0);
+        s.press(".models-more");
         s.over_nothing();
         s.run(400.0);
         assert_eq!(who(&s), rest);
         let row = |s: &mut Screen, name: &str| {
             let it = s.all(".model-row").into_iter().find(|it| s.window.ui.text_content(*it) == name);
             let it = it.unwrap_or_else(|| panic!("no {name} in {:?}", s.says(".models")));
-            let its = s.window.ui.closest(it, ".models-its").unwrap();
-            s.window.ui.scroll_into_view_within(it, its, stencil_ui::ScrollBlock::Center);
-            // What a provider offers scrolls in the list, which scrolls itself.
             s.window.ui.scroll_into_view_within(it, s.one(".models-all"), stencil_ui::ScrollBlock::Center);
             s.run(48.0);
             it

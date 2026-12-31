@@ -2355,6 +2355,9 @@ fn a_long_branch_leaves_every_other_word_whole() {
     let (mut s, thing, _) = begin(|work| {
         git(work, &["switch", "-q", "-c", "feature/customers-who-press-twice-and-pay-only-once-even-offline"]);
     });
+    // Two that look the same, so the name of this one stands there, too.
+    let made = s.window.nova.desk.computer_at(nova_desk::HERE).unwrap().made;
+    s.other_computer("Attic", made);
     s.press(".changed");
     s.until("the last turn", |s| quiet(s, thing));
     presses(&mut s, "span", thing);
@@ -2372,6 +2375,7 @@ fn a_long_branch_leaves_every_other_word_whole() {
         let folder = s.one(".foot-under-box .says-folder .fades");
         assert!(s.window.ui.max_scroll(folder).x < 1.0, "the folder is cut at {wide}");
         let (sign, name) = (s.one(".foot-under-box .says-computers"), s.one(".foot-under-box .says-computers .fades"));
+        assert_ne!(s.says(".foot-under-box .says-computers").trim(), "", "two of a kind have their names");
         let ([x, y, w, h], [left, top, long, _]) = (s.rect(sign), s.rect(name));
         assert!(top >= y + h - 0.5 || left + long <= x + w + 8.5, "half of the computer's name is seen at {wide}");
         let [one, two] = [".says-computers", ".says-folder"].map(|it| {
@@ -2506,4 +2510,47 @@ mod alone {
         let does = it.does().map(|it| it.1);
         assert!(matches!(&does, Some(DoChanges::Push { head, .. }) if head == "abc"), "{does:?}");
     }
+}
+
+/// Its head takes it along: another session gets the file, and the change stays as it is.
+#[test]
+fn a_changed_file_is_given_to_another_session() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let (head, row) = (s.all(".ch-title")[0], crate::table::tests::row_of(&s, other));
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    let (from, to) = (s.middle(head), s.middle(row));
+    s.pulls(from, to);
+    s.run(200.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
+}
+
+/// Without a hand too, by the right button and by the keys.
+#[test]
+fn a_changed_file_is_given_by_its_menu() {
+    let (mut s, thing, folder) = begin(|_| ());
+    let other = crate::table::tests::begins(&mut s, "Till");
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
+    s.run(400.0);
+    s.press(".changed");
+    s.until("the changed file", |s| !s.all(".ch-title").is_empty());
+    s.run(300.0);
+    let head = s.all(".ch-title")[0];
+    let path = s.window.ui.attr(head, "title").unwrap().text().unwrap().into_owned();
+    s.window.ui.focus(head);
+    s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open as a tab", "Give to\u{2026}"]);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    s.choose("Till");
+    s.run(300.0);
+    let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
+    assert_eq!(given, [folder.join(path)]);
 }

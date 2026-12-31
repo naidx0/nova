@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use stencil_ui::color::{Rgb8, Rgba};
 use stencil_ui::gfx::{ImageData, ImageFormat, Insets, Radii, Sampling};
-use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted};
+use stencil_ui::{Document, ImageKey, NodeId, PaintCx, Painted, ui};
 
 use super::Pixels;
+use crate::signs::boxed::{Of, boxed, theirs};
+use crate::start::Icon;
 
 /// So wide is one everywhere.
 pub const SIDE: f32 = 16.0;
@@ -90,6 +92,16 @@ pub fn shows(doc: &mut Document, node: NodeId, Pixels(icon): &Pixels) {
     let (whole, shape) =
         (doc.add_mipmapped_image_for(node, (**icon).clone()), doc.add_mipmapped_image_for(node, shape));
     doc.set_painted(node, Shown { of: icon.clone(), whole, shape, help: None });
+}
+
+/// Its own picture in a small box, or the sign of a page where it has none.
+pub fn boxes(doc: &mut Document, at: NodeId, icon: Option<&Pixels>) -> NodeId {
+    let Some(icon) = icon else { return boxed(doc, at, Of::Web, Icon::Globe) };
+    theirs(doc, at, |doc, at| {
+        let node = ui!(retain doc, at => <i class="site-mark"></i>);
+        shows(doc, node, icon);
+        node
+    })
 }
 
 #[cfg(test)]

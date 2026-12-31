@@ -3,8 +3,10 @@
 //! Each paints itself from the clock of the picture and asks for the next one while it moves and can be seen. Nothing of
 //! the document changes for that, and at rest nothing is drawn.
 
-mod cells;
+pub mod boxed;
+pub mod cells;
 mod face;
+mod fills;
 mod gleam;
 pub mod lent;
 pub mod letters;
@@ -19,15 +21,18 @@ use nova_model::ThingId;
 use std::{collections::HashMap, sync::Arc};
 use stencil_ui::{Document, NodeId, color::Rgba, ui};
 
+use crate::clock;
+use crate::marks;
 use crate::nova::Nova;
 use crate::start::Icon;
 pub use cells::Cells;
 use cells::Ring;
 pub use face::{Face, Form, Mood};
+pub use fills::fills;
 #[cfg(test)]
 pub use gleam::Gleam;
 use gleam::Goes;
-use nova_desk::{Far, Shape, Sign, words};
+use nova_desk::{Absent, Far, Machine, RanAt, Shape, Sign, words};
 use small::Dots;
 
 /// While something moves. No screen is so slow that it would show fewer.
@@ -239,6 +244,72 @@ pub fn face(doc: &mut Document, at: NodeId, mood: Mood, (colour, form): (&str, F
         Some(false) => {}
     }
     node
+}
+
+/// A computer, the same wherever one stands: its own sign, and beside it a name only where two look the same. One that is away
+/// is `gone`. Its whole name is under the pointer, and that is what one hears. `tells`: not where the line around it does.
+pub fn computer(doc: &mut Document, at: NodeId, it: &Machine, tells: bool) -> NodeId {
+    if let Some(gone) = it.absent.as_ref().filter(|it| !it.engine) {
+        return self::gone(doc, at, gone, tells);
+    }
+    ui!(retain doc, at =>
+        <span class="machine" role={tells.then_some("img")} title={tells.then_some(&*it.name)} aria-label={tells.then_some(&*it.name)}>
+            <i:{marks::computer(it.made)}/>if !it.beside.is_empty() { <span class="fades">{&it.beside}</span> }
+        </span>
+    )
+}
+
+/// What a computer is, dimmed, and the mark that it is away.
+pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind) -> NodeId {
+    ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/><i:{Icon::Away} class="gone-mark"/></span>)
+}
+
+/// Where something runs, as one sign: the kind of its computer, with an arrow when it only watches that one, or a cloud. `gone`:
+/// it is away. What nobody knows has its room and no sign.
+pub fn place(doc: &mut Document, at: NodeId, is: &RanAt, gone: bool) -> NodeId {
+    let made = match is {
+        RanAt::Unknown => return ui!(retain doc, at => <span class="computer-sign"></span>),
+        RanAt::Cloud => return ui!(retain doc, at => <span class="computer-sign in-cloud"><i:cloud/></span>),
+        RanAt::Computer(made) | RanAt::Follows(made, _) => *made,
+    };
+    let follows = matches!(is, RanAt::Follows(..));
+    ui!(retain doc, at =>
+        <span class="computer-sign" class:follows={follows}>
+            if gone { {|doc: &mut Document, at| asleep(doc, at, made)} } else { <i:{marks::computer(made)}/> }
+            if follows { <i:follows class="follows-mark"/> }
+        </span>
+    )
+}
+
+/// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and beside it its name
+/// only where two look the same. Under the pointer stands who it is, since when and what it means, and that is what one hears.
+/// `tells`: not where the line around it says so already. The engine of the computer that one sits at has no sign, as that one
+/// is not away.
+pub fn gone(doc: &mut Document, at: NodeId, it: &Absent, tells: bool) -> NodeId {
+    if it.engine {
+        return ui!(retain doc, at => <span class="fades">{it.says()}</span>);
+    }
+    let mut heard = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <span class="gone"><span ref={&mut heard} class="gone-in" role={tells.then_some("img")}>{|doc: &mut Document, at| asleep(doc, at, it.made)}if !it.beside.is_empty() { <span class="fades">{&it.beside}</span> }</span></span>
+    );
+    if tells {
+        for (node, attribute) in [(node, "title"), (heard, "aria-label")] {
+            let it = it.clone();
+            clock::names(doc, node, attribute, it.seen, move |ms| it.tells(ms));
+        }
+    }
+    node
+}
+
+/// A line that is heard as these words says behind them who is away. Else the words stay as they are.
+pub fn hears_gone(doc: &mut Document, node: NodeId, before: String, it: Option<&Absent>) {
+    match it.cloned() {
+        None => clock::forgets(doc, node, "aria-label", &before),
+        Some(it) => {
+            clock::names(doc, node, "aria-label", it.seen, move |ms| marks::listed(&[&before, &it.tells(ms)]));
+        }
+    }
 }
 
 /// Beside its name, and the foot has the whole sentence.

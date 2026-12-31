@@ -8,7 +8,7 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, List, Mine, Page, What, change, connected, skills, write, written};
+use super::{At, Field, Gone, List, Mine, Page, What, change, connected, memory, skills, written};
 use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
@@ -115,6 +115,7 @@ pub fn id_of(at: At) -> String {
         At::Same(key) => format!("same-{key:x}"),
         At::Done(id) => format!("done-{id}"),
         At::Sentence(id) => format!("knows-{id}"),
+        At::Panel(key) => format!("panel-of-{key:x}"),
         At::Routine(id) => format!("itself-{id}"),
         At::Rule(id) => format!("rule-{id}"),
         At::Connected(row) => connected::id_of(row),
@@ -128,7 +129,6 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
     crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
     let (here, open) = (page.at == Some(row), page.open == Some(row));
     let picked = matches!(row, At::Agent(id) if page.picked.contains(&id));
-    let calls = it.calls;
     let heard = if it.about.is_empty() { it.title.clone() } else { format!("{}, {}", it.title, it.about) };
     let (mut all, mut button) = (NodeId::default(), None);
     let node = ui!(retain doc, at =>
@@ -140,9 +140,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
                 <div class="entry-head">
                     <button ref={&mut button} class="entry" aria-expanded={open.to_string()}
                         on:click={press(move |n| {
-                            let opens = change(n, |page, _| { page.toggle(row); page.open.is_some() });
-                            // A sentence is changed where it stands, and under it one reads where it comes from.
-                            if let (At::Sentence(id), true, false) = (row, opens, calls) { write(n, Field::Sentence(id)); }
+                            change(n, |page, _| page.toggle(row));
                         })}>
                         if !it.bare {
                             <span class="entry-sign">if let Some(sign) = &it.sign { <span>{|doc: &mut Document, at| sign(doc, at)}</span> }</span>
@@ -167,7 +165,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
 }
 
 /// When the day of this moment begins. Its name changes whole days before that.
-fn begins(then: Ms, ahead: Ms) -> Ms {
+pub fn begins(then: Ms, ahead: Ms) -> Ms {
     then - (then + ahead).rem_euclid(24 * nova_model::times::HOUR)
 }
 
@@ -206,6 +204,17 @@ enum Line {
 /// The lines of the long list as it was drawn last.
 struct Lines(Rc<[Line]>);
 
+fn heads(doc: &mut Document, at: NodeId, page: &Page, name: &str) -> NodeId {
+    if page.only == Some(super::Only::Memory) {
+        return memory::head(doc, at, name);
+    }
+    ui!(retain doc, at => <h3 class="head centre-head">{name}</h3>)
+}
+
+fn goes(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
+    if let What::Forgot(..) = it.what { memory::gone(doc, at, it) } else { undo_just(doc, at, it) }
+}
+
 /// The same as the groups of a short list, but only what is near the sight is made.
 fn long(
     doc: &mut Document,
@@ -231,10 +240,9 @@ fn long(
         (key.finish(), u64::from(open(line)))
     });
     doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| match &lines[i] {
-        Line::Head(_) => 34.0,
-        Line::Gone(_) => 36.0,
-        line if open(line) => 120.0,
-        Line::Row(_) => 40.0,
+        Line::Head(_) => 96.0,
+        line if open(line) => 140.0,
+        Line::Row(_) | Line::Gone(_) => 80.0,
     });
     few_spare(doc, list, lines.len());
     // The one that the keys are at is there, wherever one looks.
@@ -264,12 +272,12 @@ pub fn bind(
         match line {
             Line::Head(name) => {
                 doc.toggle_class(host, "first", i == 0);
-                ui!(retain doc, host => <h3 class="head centre-head">{name}</h3>);
+                heads(doc, host, page, name);
             }
             Line::Row(row) => _ = one(doc, host, *row),
             Line::Gone(id) => {
                 if let Some(it) = page.gone.iter().find(|it| it.id == *id) {
-                    undo_just(doc, host, it);
+                    goes(doc, host, it);
                 }
             }
         }
@@ -287,12 +295,11 @@ pub fn groups(
 ) -> NodeId {
     let mut all: Vec<(String, Vec<Result<At, &Gone>>)> =
         page.groups(&nova.desk).into_iter().map(|(name, rows)| (name, rows.into_iter().map(Ok).collect())).collect();
-    for it in
-        page.gone.iter().filter(|it| it.list == page.list && matches!(it.what, What::Settled(_) | What::Forgot(..)))
-    {
+    for it in page.gone.iter().filter(|it| it.shows(page) && matches!(it.what, What::Settled(_) | What::Forgot(..))) {
         match all.iter_mut().find(|(name, _)| *name == it.group) {
             Some((_, rows)) => rows.insert(it.above.min(rows.len()), Err(it)),
-            None => all.push((it.group.clone(), vec![Err(it)])),
+            // It was the last one there, and its place stays where it was.
+            None => all.insert(it.after.min(all.len()), (it.group.clone(), vec![Err(it)])),
         }
     }
     // Only what is remembered grows for years.
@@ -303,12 +310,12 @@ pub fn groups(
         <div class="centre-groups">
             for (name, rows) in all.iter(), key = name.clone() {
                 <section>
-                    if !name.is_empty() { <h3 class="head centre-head">{name}</h3> }
+                    if !name.is_empty() { {|doc: &mut Document, at| heads(doc, at, page, name)} }
                     for line in rows.iter(), key = line.map_or_else(|it| format!("gone-{}", it.id), id_of) {
                         <div class="need-place" exit={ExitTransition::class("need-goes")}>
                             {|doc: &mut Document, at| match line {
                                 Ok(row) => one(doc, at, *row),
-                                Err(it) => undo_just(doc, at, it),
+                                Err(it) => goes(doc, at, it),
                             }}
                         </div>
                     }
@@ -320,12 +327,26 @@ pub fn groups(
 
 /// It was just answered here, and says what was chosen. Then its place closes.
 pub fn just(doc: &mut Document, at: NodeId, title: &str, chose: &str, undo: Option<Press>) -> NodeId {
+    let back = undo.map(|does| Back { words: words::UNDO, key: true, does });
+    was(doc, at, title, (chose, true), back)
+}
+
+/// The way back at the end of such a line.
+pub struct Back {
+    pub words: &'static str,
+    /// Z does it, too.
+    pub key: bool,
+    pub does: Press,
+}
+
+/// `chose`: what was done with it, and whether that is over.
+pub fn was(doc: &mut Document, at: NodeId, title: &str, (chose, over): (&str, bool), back: Option<Back>) -> NodeId {
     ui!(retain doc, at =>
         <div class="need-just" role="group" aria-label={format!("{title}, {chose}")}>
             <span class="need-was fades">{title}</span>
-            <span class="need-chose"><i:check/><span class="fades">{chose}</span></span>
-            if let Some(undo) = undo {
-                <button class="act bare need-undo" aria-label={format!("{} {title}", words::UNDO)} on:click={Press::clone(&undo)}>{words::UNDO}<kbd>"Z"</kbd></button>
+            <span class="need-chose">if over { <i:check/> }<span class="fades">{chose}</span></span>
+            if let Some(Back { words, key, does }) = back {
+                <button class="act bare need-undo" aria-label={format!("{words} {title}")} on:click={Press::clone(&does)}>{words}if key { <kbd>"Z"</kbd> }</button>
             }
         </div>
     )
@@ -360,7 +381,7 @@ pub fn chosen(
 ) -> NodeId {
     let words = format!("{many} chosen");
     ui!(retain doc, at =>
-        <div class="glass floats centre-picked" role="group" aria-label={words.clone()}>
+        <div class="glass clear floats centre-picked" role="group" aria-label={words.clone()}>
             <p class="digits">{words}</p>
             <div>{|doc: &mut Document, at| acts(doc, at)}</div>
             <button class="act bare need-quiet" data-does="none" on:click={Press::clone(&none)}>"None"<kbd>"Esc"</kbd></button>
@@ -439,14 +460,27 @@ pub fn begun(
     let begins = page.begun.get(&about).map_or("", |it| it);
     let fresh = doc.get_element_by_id(id).is_none();
     let of = about.clone();
+    let some = |it: &str| !it.trim().is_empty();
     let types = move |n: &mut Nova, text: &str| {
-        n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+        let was = n.quiet::<Mine>().0.get_mut().begun.insert(of.clone(), text.into());
+        // From the first word on what they are about stays there.
+        if was.is_some_and(|it| some(&it)) != some(text) {
+            change(n, |_, _| ());
+        }
     };
+    let late = |n: &Nova| n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some();
     let enter = move |n: &mut Nova, text: &str| {
-        n.quiet::<Mine>().0.get_mut().begun.remove(&about);
-        says(n, text);
+        if !late(n) {
+            n.quiet::<Mine>().0.get_mut().begun.remove(&about);
+            says(n, text);
+        }
     };
-    let leave = |n: &mut Nova| n.later(|doc, _| super::inbox(doc));
+    let leave = |n: &mut Nova| {
+        if n.see::<Mine>().0.borrow().through.own_too_late(&n.desk).is_some() {
+            return super::inbox::leave(n);
+        }
+        n.later(|doc, _| super::inbox(doc));
+    };
     let (types, leave) = (Some(Rc::new(types) as Rc<dyn Fn(&mut Nova, &str)>), Some(leave as fn(&mut Nova)));
     let node = Entry { id, name, begins, secret: false, types, enter: Rc::new(enter), leave }.draw(doc, at);
     if fresh {

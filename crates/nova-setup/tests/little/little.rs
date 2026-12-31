@@ -61,8 +61,11 @@ fn main() -> ExitCode {
     // What the real one gets ready before it is offered.
     let ready = me.with_extension("ready");
     if args.first().is_some_and(|a| a == "shaders") {
-        let long = std::env::var("LITTLE_TAKES").ok().and_then(|ms| ms.parse().ok()).unwrap_or(0);
-        sleep(Duration::from_millis(long));
+        // For the test that looks at what goes on meanwhile. Not for ever, should that one be gone.
+        if let Some(at) = std::env::var_os("LITTLE_WAITS").map(std::path::PathBuf::from) {
+            fs::write(at.join("began"), "").expect("began");
+            (0..6_000).take_while(|_| !at.join("go").exists()).for_each(|_| sleep(Duration::from_millis(10)));
+        }
         fs::write(ready, args.get(1).map_or("all".into(), |it| it.to_string_lossy().into_owned())).expect("ready");
         return ExitCode::SUCCESS;
     }

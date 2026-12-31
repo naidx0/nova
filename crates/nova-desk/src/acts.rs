@@ -136,6 +136,8 @@ impl Sending {
                     | Act::Goal { .. }
                     | Act::Nick { .. }
                     | Act::Face { .. }
+                    | Act::Tidy { .. }
+                    | Act::Panels { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -223,6 +225,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::NameAnew { .. }
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
+            | Act::GoOn { .. }
     )
 }
 
@@ -283,6 +286,8 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Move { workspace, .. }, Row::Thing(thing)) => thing.workspace = *workspace,
         (Act::Group { group, .. }, Row::Thing(thing)) => thing.group.clone_from(group),
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
+        (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
+        (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -382,6 +387,8 @@ impl Desk {
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         self.begins_to_type(thing);
+        self.uses(thing);
+        self.hands_are_here();
         self.escape_over(Some(thing));
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
@@ -563,6 +570,9 @@ impl Desk {
         if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
             self.agents_in(h);
         }
+        if let Some(pick) = pick.as_ref().or(self.pick_of(thing).as_ref()) {
+            self.has_used(thing, pick);
+        }
         self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);
@@ -642,7 +652,9 @@ impl Desk {
     /// the workspace there before the new tab can inherit one from another computer.
     pub(crate) fn start_from(&mut self, from: ThingId, new: ThingId, kind: Kind, name: &str) {
         if kind.file().is_some() {
-            let Some((h, space)) = self.space_for(from) else { return };
+            let there = self.lies_on(from).filter(|h| self.host_of(from.0) != Some(*h));
+            let there = there.map(|h| self.usual_space(h).map(|space| (h, space)));
+            let Some((h, space)) = there.unwrap_or_else(|| self.space_for(from)) else { return };
             let slip = self.slip(new);
             (slip.h, slip.project) = (h, Some(space));
         } else if let Some(space) = self.project_of(from) {
@@ -1412,13 +1424,22 @@ impl Desk {
         }
     }
 
-    /// The person is done with it, or not after all. It leaves its tab, with the pages and terminals its agent opened.
+    /// The person is done with it, or not after all. It leaves its tab, with its terminals and the pages its agent opened.
     /// Nothing ends and nothing is deleted.
     pub fn settle(&mut self, id: ThingId, settled: bool) {
         if self.is_nova(id) {
             return;
         }
-        let its = |t: &Thing| self.parent(t) == Some(id);
+        // What the person opened and has in a tab is theirs, and not what this session needed.
+        let own = |t: &Thing| {
+            settled
+                && !t.settled
+                && t.from.is_none()
+                && matches!(&t.kind, Kind::Page { url, .. } if !url.is_empty())
+                && self.places.tab_of(View::Thing(t.id)).is_some()
+        };
+        let own: Vec<_> = self.rows.kin(id).filter(|t| self.parent(t) == Some(id) && own(t)).map(|t| t.id).collect();
+        let its = |t: &Thing| self.parent(t) == Some(id) && !own.contains(&t.id);
         let mut things: Vec<_> = self.rows.kin(id).filter(|t| settled && !t.settled && its(t)).map(|t| t.id).collect();
         // Also what was put away before and came back with a tab: alone it would stand beside nobody.
         let all: Vec<_> = self.rows.kin(id).filter(|t| its(t)).map(|t| t.id).chain([id]).collect();
@@ -1430,11 +1451,28 @@ impl Desk {
                 self.places.behind.remove(it);
                 self.places.watches.remove(it);
             });
+            self.stands_alone(&own);
             self.places.take_out(&all, false);
+            // Another session that stood beside it there keeps the person.
+            let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
+            stays.into_iter().for_each(|it| self.places.go(it));
             self.begin_anew(was);
             self.stale = true;
         }
+        own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// Out of the side of a session, each into a tab of its own. Whoever looks at something else goes on with that.
+    fn stands_alone(&mut self, tools: &[ThingId]) {
+        for id in tools {
+            let view = View::Thing(*id);
+            let tab = self.places.tab_of(view).filter(|it| it.pane_of(view).is_some_and(|pane| it.tooled(pane)));
+            let Some(tab) = tab.map(|it| it.id) else { continue };
+            let stood = Some(self.places.stands()).filter(|_| self.places.now != Some(tab));
+            self.places.put(crate::Hold::Thing(*id), crate::Onto::Strip(None), self.strip(view));
+            stood.into_iter().for_each(|it| self.places.stay(it));
+        }
     }
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
@@ -1777,6 +1815,11 @@ impl Desk {
         let left = no.is_none() && matches!(slip.acts[at].act, Act::Room(nova_model::rooms::DoRoom::Leave { .. }));
         let adding = matches!(slip.acts[at].act, Act::AddSkill { .. });
         let added = adding && no.is_none();
+        let moved = match slip.acts[at].act {
+            Act::RemoveSkill { id, .. } => Some((id, false, no.is_none())),
+            Act::BringSkill { id, .. } => Some((id, true, no.is_none())),
+            _ => None,
+        };
         let mut back = None;
         if let Some(why) = no.as_ref().filter(|_| strict) {
             // They were meant for an agent that may less or more than it would now.
@@ -1795,6 +1838,13 @@ impl Desk {
             (Some(_), Act::Know(_)) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
+            }
+            // It is asked again each time that it is reached. The setting says which one it is.
+            (Some(_), Act::Tidy { .. }) => {
+                slip.acts.remove(at);
+                self.acts.remove(&id);
+                self.hosts[h].no_tidy = true;
+                self.show(Show::Control);
             }
             (Some(why), act) => {
                 if let Act::Stop { thing } = act {
@@ -1898,7 +1948,11 @@ impl Desk {
             self.back_to(thing, &said, &files, &chosen);
             self.keep_slip(about, true);
         }
-        if added {
+        if let Some((id, back, done)) = moved {
+            self.skill_moved(id, back, done);
+        }
+        // Whoever refused it can know something newer.
+        if added || moved.is_some() {
             self.refresh_skills(WorkspaceId(about));
         } else if adding {
             self.show(Show::Control);
@@ -1992,6 +2046,8 @@ impl Desk {
             Some(Typed { item, state })
         });
         chat.typed(typed.collect());
+        // The answer to the act can come after the list, which has said then what its session does.
+        chat.list_heard(host.since);
         // An answer that is on its way says so where it was asked.
         let answers =
             slip.waits().filter_map(|s| if let Act::Answer { ask, .. } = &s.act { Some(ItemId(ask.0)) } else { None });

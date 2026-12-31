@@ -125,6 +125,8 @@ async fn one_in_a_copy_and_one_in_the_project_each_say_in_which_folder_they_ran(
     for (id, folder) in ids.into_iter().zip([shop.copy(ids[0]), shop.at("")]) {
         let ran = &shop.w.thing(id).ran;
         assert_eq!(ran.len(), 1, "{ran:?}");
+        let lies = if id == ids[0] { Lies::Copy } else { Lies::Project };
+        assert_eq!((ran[0].lies, ran[0].rights), (Some(lies), Some(Rights::All)));
         assert_eq!(
             PathBuf::from(&ran[0].folder).components().collect::<PathBuf>(),
             folder.components().collect::<PathBuf>()
@@ -179,6 +181,47 @@ impl Shop {
         self.host.kill_and_start();
         self.w.until("the engine again", |w| w.starts.len() > starts).await;
     }
+}
+
+/// Another agent can check how a session ran. It is what the engine wrote down, also after the person let agents do less.
+#[tokio::test]
+async fn an_agent_finds_out_how_one_ran() {
+    let mut shop = Shop::open().await;
+    shop.w.say(shop.home, &helper("Prices", "say ready")).await;
+    let id = shop.named("Prices").await;
+    shop.w.ended(id, 1).await;
+    // What came of it is told to who started it, in a turn of its own.
+    shop.w.ended(shop.home, 2).await;
+    shop.only(0).await;
+    let (copy, host) = (shop.copy(id), shop.w.thing(id).ran[0].host.name.clone());
+    shop.w.ok(Act::Rights(Rights::Reads)).await;
+    let mut asks = async |words: &str| {
+        let ends = shop.w.ends(shop.home).len();
+        shop.w.say(shop.home, &tool("find", json!({"words": words}))).await;
+        shop.w.ended(shop.home, ends + 1).await;
+        shop.w.words(shop.home).last().unwrap().to_string()
+    };
+    let said = asks("Prices").await;
+    let part = said.split("\n\n").find(|it| it.starts_with("How ")).unwrap_or_else(|| panic!("{said}"));
+    for is in [
+        &*host,
+        std::env::consts::OS,
+        "pretend fine",
+        "in its own copy",
+        &copy.display().to_string(),
+        "works without asking",
+    ] {
+        // Windows takes both strokes in a path, and the one of this test is put together with both.
+        assert!(part.replace('\\', "/").contains(&is.replace('\\', "/")), "{is}: {part}");
+    }
+    assert!(!asks("ready").await.contains("How "), "only when one is meant");
+
+    // Another one here, that only watches.
+    let start = json!({"name": "Watch", "words": "say seen", "follows": "DESKTOP"});
+    shop.w.say(shop.home, &tool("start", start)).await;
+    let id = shop.named("Watch").await;
+    shop.w.ended(id, 1).await;
+    assert_eq!(shop.w.thing(id).follows.as_deref(), Some("DESKTOP"));
 }
 
 fn one(name: &str) -> String {
@@ -387,7 +430,7 @@ fn walk(folder: &std::path::Path) -> Vec<PathBuf> {
 async fn a_clash_after_a_limit_is_no_limit() {
     let mut shop = Shop::open().await;
     let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
-    fs::write(shop.room.path().join("nova/settles"), "limit 95").unwrap();
+    fs::write(shop.room.path().join("nova/settles"), "say I look at it\nlimit 95").unwrap();
     shop.presses(first, true).await;
     shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
     shop.presses(second, true).await;

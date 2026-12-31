@@ -58,10 +58,10 @@ fn another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to
     assert!((2..=3).contains(&times), "{times} times in 5 seconds");
     let says = load_words(b.window.nova.see::<Busy>().of(&road).unwrap());
     assert_eq!(
-        [b.says("#says-processor"), b.says("#says-memory")].each_ref().map(|it| it.trim()),
-        [&*says[0], &*says[1]]
+        [b.heard("#says-processor"), b.heard("#says-memory")],
+        [format!("Processor {}", says[0]), format!("{} of memory in use", says[1])]
     );
-    assert_eq!(b.says(".says-computers").trim(), "Desk");
+    assert_eq!(b.heard(".says-computers"), "Runs on Desk");
     b.window.rate.covered = Some(|_| true);
     stops(&mut b, 10, "others lie over the window");
     b.window.rate.covered = Some(|_| false);
@@ -157,7 +157,7 @@ fn a_look_without_a_number_is_made_again_soon_and_not_for_ever() {
 fn the_line_says_how_busy_the_computer_is_and_a_press_says_more() {
     let mut s = Screen::new();
     s.until("the computer was looked at twice", |s| !s.all("#says-memory").is_empty());
-    assert!(s.says("#says-memory").trim().ends_with("GB"), "{}", s.says(".foot"));
+    assert_eq!((&*s.says("#says-memory"), &*s.heard("#says-memory")), ("", "8.0 GB of memory in use"));
     s.press("#says-memory");
     assert!(s.says(".foot-more").contains("8.0 GB of 16 GB"), "{}", s.says(".foot-more"));
     assert!(s.all("[id^=shows-]").is_empty(), "what the line shows is chosen in one place");
@@ -231,6 +231,7 @@ fn the_pointer_on_a_number_says_what_it_is_made_of_and_the_next_one_at_once() {
 #[test]
 fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first() {
     let mut s = Screen::new();
+    s.window.nova.desk.say_or_not(Fact::Network);
     s.say("used 300 34 108\nserve ping -n 60 127.0.0.1\nsay There");
     s.until("its numbers", |s| {
         !s.all("#says-disk").is_empty()
@@ -284,7 +285,7 @@ fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first
     // From one number at the foot to the next the glass goes there with its words, and does not jump.
     let left = |s: &Screen, what: &str| s.window.ui.rect_now(s.one(what)).raw().x;
     let from = left(&s, ".foot-glass");
-    s.press("#says-disk");
+    s.press("#says-network");
     s.run(32.0);
     let (glass, words) = (left(&s, ".foot-glass"), left(&s, ".foot-all"));
     s.run(200.0);
@@ -295,6 +296,7 @@ fn a_press_opens_the_activity_with_a_tab_for_each_number_and_what_is_novas_first
     s.press("#activity-processor");
     s.run(200.0);
     let tabs = s.rect(s.one("#activity-memory"));
+    s.window.nova.act(|d| d.say_or_not(Fact::Network));
     s.press("#activity-network");
     s.run(200.0);
     assert_eq!(s.rect(s.one("#activity-memory")), tabs);
@@ -1408,8 +1410,35 @@ fn the_foot_says_the_plans_and_how_busy_the_computer_is_and_nothing_of_a_session
     // What is seen of a number ends 8 inside it.
     let wide = s.window.ui.viewport.w;
     assert_eq!(disk[0] + disk[2] - 8.0, wide - 20.0);
-    assert_eq!(s.says("#says-disk").trim(), "212 GB free");
-    assert!(s.says("#says-plan-pretend").contains("5 h34%"), "{}", s.says("#says-plan-pretend"));
+    // Each is its sign and a ring, and is heard whole.
+    for (what, heard) in [
+        ("plan-pretend", "34% of 5 hours used"),
+        ("processor", "Processor 20%"),
+        ("memory", "8.0 GB of memory in use"),
+        ("disk", "212 GB free on the disk"),
+    ] {
+        let number = format!("#says-{what}");
+        let has = [".ico", ".full-ring"].map(|it| s.all(&format!("{number} {it}")).len());
+        assert_eq!((has, &*s.says(&number)), ([1, 1], ""), "{what}");
+        assert!(s.heard(&number).ends_with(heard), "{}", s.heard(&number));
+    }
+}
+
+/// What is nearly used up says its number by itself. The processor and the memory go up and down all day, so their number
+/// stays on the card and nothing beside them moves.
+#[test]
+fn in_the_foot_a_number_stands_only_where_something_is_nearly_used_up() {
+    let mut s = Screen::new();
+    s.say("used 300 93 108\nsay There");
+    s.until("its plan", |s| !s.all("#says-plan-pretend").is_empty() && s.window.nova.desk.running().is_empty());
+    let mut looks = |disk: f32| {
+        let load = Load { busy: 0.99, cores: 8, used: 63.0, all: 64.0, net: [0.0; 2], disk: Some([disk, 494.0]) };
+        s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
+        s.run(32.0);
+        ["plan-pretend", "processor", "memory", "disk"].map(|it| s.says(&format!("#says-{it}")).trim().to_owned())
+    };
+    assert_eq!(looks(212.0), ["5 h93%", "", "", ""]);
+    assert_eq!(looks(20.0), ["5 h93%", "", "", "20 GB free"]);
 }
 
 /// The detailed breakdown belongs to Usage. A press on a plan stays with its provider.
@@ -1483,12 +1512,15 @@ fn session(s: &mut Screen, name: &str, branch: &str) -> nova_model::ThingId {
     s.say("full 16\nused 300 34 108\nsay There");
     let line = format!("#under-{thing}");
     s.until("all of its line", |s| {
-        s.all(&line).len() == 1 && s.says(&line).contains(branch) && s.says(&line).contains("16%")
+        s.all(&line).len() == 1
+            && s.says(&line).contains(branch)
+            && s.context(&format!("#says-context-{thing}")) == "16%"
     });
     thing
 }
 
-/// "The computer first, at the left, then folder, branch, context. Side by side each pane has its own."
+/// "The folder first, at the left, then branch, context. Side by side each pane has its own." With one computer nothing says
+/// which one it is.
 #[test]
 fn each_session_says_under_its_own_box_where_it_is() {
     let mut s = Screen::new();
@@ -1503,12 +1535,11 @@ fn each_session_says_under_its_own_box_where_it_is() {
     for (thing, all) in [(one, ["shop", "fix/pay"]), (two, ["site", "main"])] {
         let line = s.one(&format!("#under-{thing}"));
         let mut parts = vec![];
-        for what in [".says-computers", ".says-folder", ".says-branch", ".says-context"] {
+        for what in [".says-folder", ".says-branch", ".says-context"] {
             let node = s.part(line, what);
             parts.push((s.rect(node), s.window.ui.text_content(node)));
         }
-        assert_eq!([&*parts[1].1, &*parts[2].1], all);
-        assert_eq!(parts[3].1, "Context16%");
+        assert_eq!([&*parts[0].1, &*parts[1].1, &*parts[2].1], [all[0], all[1], ""]);
         assert!(parts.windows(2).all(|it| it[0].0[0] + it[0].0[2] <= it[1].0[0]), "from left to right: {parts:?}");
         let paper = s.one(&format!("#paper-{thing}"));
         let (paper, line) = (s.rect(paper), s.rect(line));
@@ -1519,6 +1550,7 @@ fn each_session_says_under_its_own_box_where_it_is() {
         let pane = s.window.ui.viewport.h - 32.0;
         assert!(line[1] + line[3] <= pane, "{line:?} over the foot");
     }
+    assert!(s.all(".says-computers").is_empty(), "there is one computer");
     assert!(!s.says("#foot").contains("Context"), "{}", s.says("#foot"));
     // More of it opens over its own line, and with it the other one stays as it is.
     s.press(&format!("#says-context-{one}"));
@@ -1538,6 +1570,64 @@ fn each_session_says_under_its_own_box_where_it_is() {
     s.choose("Show branch");
     s.run(100.0);
     assert!(s.all(".says-branch").is_empty() && s.all(".says-folder").len() == 2);
+}
+
+/// "A small ring that fills, with its number under the pointer, and says it by itself from 70 % on."
+#[test]
+fn the_context_is_a_ring_that_says_its_number_from_seventy_percent_on() {
+    let mut s = Screen::new();
+    let thing = session(&mut s, "shop", "main");
+    let ring = format!("#says-context-{thing}");
+    let title = |s: &Screen| s.window.ui.attr(s.one(&ring), "title").and_then(|it| it.text().map(|it| it.to_string()));
+    assert_eq!((&*s.says(&ring), s.all(&format!("{ring} .full-ring")).len()), ("", 1), "one ring, and no words");
+    assert_eq!(s.all(&format!("{ring} .ico")).len(), 1, "what it counts has its sign before it");
+    let [sign, fills] = [".ico", ".full-ring"].map(|it| s.rect(s.one(&format!("{ring} {it}"))));
+    assert_eq!(fills[2..], [14.0, 14.0]);
+    let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
+    assert!((middle(sign) - middle(fills)).abs() < 0.6, "on one line: {sign:?} and {fills:?}");
+    assert!(title(&s).unwrap().starts_with("Context 16%, 32k of 200k"), "{:?}", title(&s));
+    // Nobody rests a pointer there who has none: with the keys its words come beside it.
+    let wide = |s: &mut Screen| s.rect(s.one(&ring))[2];
+    let rests = wide(&mut s);
+    let it = s.one(&ring);
+    s.window.ui.focus(it);
+    s.key(Key::Tab, Modifiers::default());
+    s.key(Key::Tab, Modifiers { shift: true, ..Modifiers::default() });
+    s.run(100.0);
+    let now = wide(&mut s);
+    assert!(now > rests + 50.0, "with the keys it says its words: {now} and {rests}");
+    s.press(".pane.on textarea");
+    s.say("full 74\nsay More");
+    s.until("fuller", |s| s.context(&ring) == "74%");
+    assert_eq!(s.says(&ring), "74%");
+    assert!(s.all(&format!("{ring}.nearly")).is_empty(), "it is said, and is no warning yet");
+}
+
+/// From the first session on a second computer on both have their sign, so that nobody has to know what nothing means.
+#[test]
+fn under_the_box_a_computer_is_its_sign_and_has_a_name_where_two_look_the_same() {
+    use nova_model::computer::Kind;
+    let mut s = Screen::new();
+    let thing = session(&mut s, "shop", "main");
+    assert!(s.all(".says-computers").is_empty(), "there is one computer");
+    let look = |s: &Screen, thing| {
+        let it = s.one(&format!("#says-computers-{thing}"));
+        let label = s.window.ui.attr(it, "aria-label").and_then(|it| it.text().map(|it| it.to_string())).unwrap();
+        let drawn = s.window.ui.query_all_in(it, ".ico").unwrap().len();
+        (s.window.ui.text_content(it).trim().to_owned(), label, drawn)
+    };
+    let own = s.window.nova.desk.computer_at(nova_desk::HERE).map(|it| (it.name.to_owned(), it.made)).unwrap();
+    let [other, third] = if own.1 == Kind::Mini { [Kind::Studio, Kind::Tower] } else { [Kind::Mini, Kind::Studio] };
+    let cellar = s.other_computer("Cellar", other);
+    assert_eq!(look(&s, thing), (String::new(), format!("Runs on {}", own.0), 1));
+    s.window.nova.act(|d| d.go(View::Thing(cellar)));
+    s.run(300.0);
+    assert_eq!(look(&s, cellar), (String::new(), "Runs on Cellar".into(), 1));
+    // One of another kind changes nothing, and one of the same kind does.
+    s.other_computer("Attic", third);
+    assert_eq!(look(&s, cellar).0, "");
+    s.other_computer("Garage", other);
+    assert_eq!(look(&s, cellar), ("Cellar".into(), "Runs on Cellar".into(), 1));
 }
 
 /// "It should be folder/branch." A press on either opens what one can choose there.
@@ -1686,15 +1776,8 @@ fn another_number_moves_nothing() {
         let load = Load { busy, cores: 8, used, all: 96.0, net: [net, 0.0], disk: None };
         s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
         s.run(16.0);
-        assert!(
-            s.says("#says-memory").contains(&if used < 10.0 {
-                format!("{used:.1} GB")
-            } else {
-                format!("{used:.0} GB")
-            }),
-            "{}",
-            s.says(".foot")
-        );
+        let says = if used < 10.0 { format!("{used:.1} GB") } else { format!("{used:.0} GB") };
+        assert!(s.heard("#says-memory").starts_with(&says), "{}", s.heard("#says-memory"));
         ["#says-processor", "#says-memory", "#says-network"].map(|it| s.rect(s.one(it))[0])
     };
     let first = stand(0.09, 9.1, 0.0);
@@ -1707,24 +1790,26 @@ fn another_number_moves_nothing() {
 #[test]
 fn a_number_rolls_for_somebody_and_changes_in_one_picture_when_nobody_touched_nova_for_long() {
     let mut s = Screen::new();
-    s.until("the computer was looked at twice", |s| !s.all("#says-memory").is_empty());
-    let rolls = |s: &mut Screen, busy: f32| {
-        let load = Load { busy, cores: 8, used: 8.0, all: 16.0, net: [0.0; 2], disk: None };
+    s.window.nova.desk.say_or_not(Fact::Network);
+    s.until("the computer was looked at twice", |s| !s.all("#says-network").is_empty());
+    let rolls = |s: &mut Screen, down: f32| {
+        let load = Load { busy: 0.2, cores: 8, used: 8.0, all: 16.0, net: [down * 1e3, 0.0], disk: None };
         // The window's own look may fall into the same picture, and then the next one has this number.
         let said = (0..2).any(|_| {
             s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
             s.run(16.0);
-            s.says("#says-processor").contains(&format!("{:.0}%", busy * 100.0))
+            s.says("#says-network").contains(&format!("{down:.0} KB/s"))
         });
         assert!(said, "{}", s.says(".foot"));
-        s.all("#says-processor .rolling-value").iter().any(|it| s.window.ui.glyph_effects_active(*it))
+        s.all("#says-network .rolling-value").iter().any(|it| s.window.ui.glyph_effects_active(*it))
     };
     s.does(InputEvent::PointerMove { x: 400.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
-    assert!(rolls(&mut s, 0.41), "somebody is there");
+    rolls(&mut s, 40.0);
+    assert!(rolls(&mut s, 80.0), "somebody is there");
     s.run(31_000.0);
-    assert!(!rolls(&mut s, 0.52), "nobody is there");
+    assert!(!rolls(&mut s, 50.0), "nobody is there");
     s.does(InputEvent::PointerMove { x: 420.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
-    assert!(rolls(&mut s, 0.63), "somebody is there again");
+    assert!(rolls(&mut s, 60.0), "somebody is there again");
 }
 
 /// Each look wakes the window and draws.
@@ -1803,12 +1888,15 @@ fn every_pill_has_the_same_air_at_both_ends_and_between_two() {
         s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
         s.run(700.0);
         for line in ["#foot-says".to_owned(), format!("#under-{thing}")] {
+            let drawn = s.all(".foot-number > :is(.ico, .full-ring, .machine, span)");
             let all: Vec<_> = s
                 .all(&format!("{line} .foot-number"))
                 .into_iter()
                 .map(|it| {
                     let [x, _, w, _] = s.rect(it);
-                    let inside = s.window.ui.children(it).to_vec();
+                    // What only holds the room to the next one is no part of what is seen.
+                    let mut inside = s.window.ui.children(it).to_vec();
+                    inside.retain(|it| drawn.contains(it));
                     let (first, last) = (s.rect(inside[0]), s.rect(*inside.last().unwrap()));
                     let fades =
                         if s.all(".foot-number > .fades").contains(inside.last().unwrap()) { 14.0 } else { 0.0 };
@@ -1845,9 +1933,9 @@ fn the_last_number_ends_where_the_panes_do_their_words() {
     let mut s = Screen::new();
     s.until("the computer was looked at", |s| !s.all("#says-disk").is_empty());
     s.run(100.0);
-    let it = s.one("#says-disk .fades");
+    let it = s.one("#says-disk .full-ring");
     let [x, _, w, _] = s.rect(it);
-    assert_eq!(x + w - 14.0, s.window.ui.viewport.w - 20.0);
+    assert_eq!(x + w, s.window.ui.viewport.w - 20.0);
     let sign = s.one("#says-disk .ico");
     let [sign, _, wide, _] = s.rect(sign);
     assert_eq!(x - sign - wide, 6.0, "its sign stands beside it");

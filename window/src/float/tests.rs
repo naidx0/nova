@@ -337,7 +337,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     }
 }
 
-fn seen(s: &Screen, it: NodeId) -> f32 {
+pub fn seen(s: &Screen, it: NodeId) -> f32 {
     s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0)
 }
 
@@ -494,6 +494,7 @@ fn a_menu_is_whole_as_soon_as_a_sheet() {
     let mut s = Screen::new();
     s.say("say Hello");
     s.until("there is a list", |s| !s.all("#list-more").is_empty());
+    s.over(s.one("#list-more"));
     s.run(400.0);
     s.tap("#list-more");
     s.frame();
@@ -563,6 +564,8 @@ fn from_one_that_is_open_to_another_there_is_no_flash() {
         s.run(300.0);
         let (x, y) = s.middle(s.one(then));
         s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        // What comes with the pointer is seen first.
+        s.run(300.0);
         s.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
         let most = |s: &mut Screen| {
             s.moment();

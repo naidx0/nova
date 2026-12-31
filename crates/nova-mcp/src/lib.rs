@@ -432,6 +432,8 @@ mod tests {
         assert_eq!(call("remember", json!({"instead": "9f3ab2"})), Want::Forget { what: "9f3ab2".into() });
         assert!(matches!(call("remember", json!({"instead": "9f3ab2", "words": "Now so"})), Want::Remember { .. }));
         assert!(matches!(call("use_tool", json!({"tool": "a/goal"})), Want::UseTool { .. }));
+        let watches = call("start", json!({"words": "Watch it", "follows": "DESKTOP"}));
+        assert!(matches!(watches, Want::Start { follows: Some(it), .. } if it == "DESKTOP"));
     }
 
     #[test]

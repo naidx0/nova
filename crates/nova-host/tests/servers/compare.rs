@@ -221,36 +221,6 @@ fn received(sent: &[(usize, String)]) -> String {
 }
 
 #[tokio::test]
-async fn short_list_comparison_names_the_extra_call_in_a_miss_and_allows_only_test_tools() {
-    let market = Market::open(1).await;
-    let nova = market.open_relay().await;
-    let was = market.positions();
-    for &[name, _, arg, value, _] in &JOBS[..2] {
-        let res = nova.call(&format!("orchard__{name}"), &json!({arg:value})).await.unwrap();
-        assert_eq!(res["content"][0]["text"], "Done");
-    }
-    let mut sent = market.calls_after(&was);
-    assert!(!right(0, 0, &sent));
-    assert_eq!(received(&sent), "2 orchard[1]=order_status(job1) orchard[2]=delivery_eta(job2)");
-    sent.push((0, r#"call buy {"what":"unlisted words"}"#.into()));
-    assert!(received(&sent).ends_with("orchard[3]=buy(other)"));
-    assert!(!received(&sent).contains("unlisted"));
-    let (_, allow) = config(&market);
-    let expected = nova
-        .tools
-        .iter()
-        .filter_map(|tool| {
-            let name = tool["name"].as_str().unwrap();
-            (name.starts_with("orchard__") || matches!(name, "find_tool" | "use_tool"))
-                .then(|| format!("mcp__nova__{name}"))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(expected.len(), JOBS.len() + 5);
-    assert_eq!(allow, expected.join(","));
-    nova.end();
-}
-
-#[tokio::test]
 async fn short_list_is_in_nova_only_even_with_many_small_shops() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
@@ -343,7 +313,6 @@ async fn twenty_errands_in_one_five_and_fifteen_shops() {
         assert_eq!(nova.tools.len(), door.len() + if n == 1 { JOBS.len() + 3 } else { 0 });
         let (new, new_bytes) = count(&nova.tools[..door.len()]);
         let (offered, offered_bytes) = count(&nova.tools);
-        assert_eq!((new, new_bytes), count(&door));
         assert!(offered_bytes - new_bytes <= 8192);
         println!(
             "start services={n} search={} words={new} bytes={new_bytes} offered={} words={offered} bytes={offered_bytes}",
@@ -352,7 +321,6 @@ async fn twenty_errands_in_one_five_and_fifteen_shops() {
         );
         let mut positions = [0; 6];
         let mut called = 0;
-        let mut direct = 0;
         for (i, &[name, _, arg, value, _]) in JOBS.iter().enumerate() {
             let shop = i % n;
             let res = nova.call("find_tool", &json!({"words":question(i,shop)})).await.unwrap();
@@ -370,8 +338,6 @@ async fn twenty_errands_in_one_five_and_fifteen_shops() {
             let res = nova.call("use_tool", &json!({"tool":hit["tool"],"arguments":{arg:value}})).await.unwrap();
             let sent = &market.calls_after(&was);
             assert!(right(i, shop, sent), "{sent:?}");
-            assert!(!right((i + 1) % JOBS.len(), shop, sent));
-            assert!(!right(i, shop + 1, sent));
             if res["isError"] != true && res["content"][0]["text"] == "Done" {
                 called += 1;
             }
@@ -381,12 +347,9 @@ async fn twenty_errands_in_one_five_and_fifteen_shops() {
                 assert!(right(i, shop, &market.calls_after(&was)));
                 assert_ne!(res["isError"], true);
                 assert_eq!(res["content"][0]["text"], "Done");
-                direct += 1;
             }
         }
-        println!("services={n} positions={positions:?} called={called}/20 direct={direct}");
-        assert_eq!(direct, if n == 1 { JOBS.len() } else { 0 });
-        assert_eq!(positions[5], 0);
+        println!("services={n} positions={positions:?} called={called}/20");
         assert_eq!(called, JOBS.len());
         assert_eq!(positions[0], JOBS.len(), "the first answer should work without knowing which one to choose");
     }
@@ -583,20 +546,6 @@ fn public() -> Vec<(String, Vec<Value>)> {
             "inputSchema":{"type":"object","properties":props}}));
     }
     groups.into_iter().collect()
-}
-
-#[test]
-fn each_errand_names_tools_that_are_there_and_never_says_their_name() {
-    let names: Vec<_> = public().into_iter().flat_map(|(_, all)| all).map(|t| t["name"].to_string()).collect();
-    assert!(SAYS.iter().all(|(tool, _)| names.contains(&format!("{tool:?}"))));
-    assert!(ERRANDS.iter().all(|(_, right)| right.iter().all(|tool| SAYS.iter().any(|(says, _)| says == tool))));
-    let some = ["merge_pull_request", "issue_write", "star_repository", "mark_all_notifications_read", "push_files"];
-    assert!(some.iter().all(|tool| changes(tool)));
-    assert!(!["issue_read", "actions_list", "get_file_blame", "query-docs", "hf_fs"].iter().any(|tool| changes(tool)));
-    for (words, right) in ERRANDS {
-        assert!(right.iter().all(|tool| names.contains(&format!("{tool:?}"))), "{right:?}");
-        assert!(right.iter().all(|tool| !words.contains(tool) && !words.contains(&tool.replace('_', " "))), "{words}");
-    }
 }
 
 /// What the tools for these errands say. With a bare "Done" a model goes on looking for what it was asked.

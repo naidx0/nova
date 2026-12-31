@@ -47,10 +47,54 @@ async fn both_computers_say_the_same_of_where_a_helper_ran_and_as_what() {
         let (near, far) = (window(&near), window(&far));
         let says = |desk: &Desk| (desk.where_it_ran(id), desk.ran_as(id));
         assert_eq!(says(&near), says(&far), "again: {again}");
-        assert_eq!(says(&near).0.unwrap().0, "Desk");
+        assert_eq!(says(&near).0.unwrap().says, "Desk");
         assert!(says(&near).1.unwrap().contains(", then "));
         assert_eq!(near.all_ran_on(it.boss), None, "its boss runs on the other one");
     }
+}
+
+/// It only watches work somewhere else, and whoever started it said where. Both computers say that, and an agent that looks
+/// for it reads it. A guest does not.
+#[tokio::test]
+async fn both_computers_say_what_a_helper_follows_and_a_guest_hears_nothing_of_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    let start = json!({"name": "Watch", "words": "say One", "computer": "desk", "follows": " The\nbuild "});
+    asks(&mut near, it.boss, &tool("start", start)).await;
+    let id = helper(&mut near, it.boss, "Watch").await.id;
+    let row = until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    let there = until_row(&mut far, id, "there too", |it| !it.busy() && !it.ran.is_empty()).await;
+    for row in [&row, &there] {
+        assert_eq!((row.follows.as_deref(), &*row.ran[0].host.name), (Some("The build"), "Desk"));
+    }
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "Watch"}))).await;
+    until(&mut near, "what it follows", |s| answers(s).contains("| follows The build")).await;
+    let mut ada = guest(&it, &mut near, id).await;
+    ada.until_said("One").await;
+    until_row(&mut ada, id, "its row", |it| !it.busy()).await;
+    assert!(!ada.all().contains("\"follows\""));
+}
+
+/// The person takes that computer away. The helper is found all the same, by the name that the computer had, and no word leads
+/// there any more.
+#[tokio::test]
+async fn an_agent_finds_one_that_ran_where_nobody_gets_any_more() {
+    let (it, mut near, _far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Count", "say One")).await;
+    let id = helper(&mut near, it.boss, "Count").await.id;
+    until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
+    it.wire.paired.store(false, SeqCst);
+    until_row(&mut near, id, "it is lost", |it| it.on.as_ref().unwrap().lost).await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "Count"}))).await;
+    until(&mut near, "both say it", |s| {
+        let said = answers(s);
+        let how = said.split("\n\n").find(|it| it.starts_with("How ")).unwrap_or_default();
+        said.contains("| on Desk, which is not paired any more")
+            && how.contains(" on Desk (")
+            && how.contains("), not paired any more")
+    })
+    .await;
 }
 
 /// Who is in that session as a guest hears of no computer, no folder and no model of before, on neither of them.

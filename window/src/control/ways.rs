@@ -3,12 +3,12 @@
 
 use nova_model::brain::{Feed, Kind, Which};
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, NodeId, ui};
 
-use super::{Mine, Only, Page, came, change, itself, table};
+use super::{Mine, Only, Page, came, change, itself, panels, table};
 use crate::count;
 use crate::nova::Nova;
-use crate::press::{drawn, press};
+use crate::press::press;
 use crate::start::Icon;
 
 /// So many places stand there by themselves.
@@ -34,14 +34,14 @@ struct Way {
 
 const FIRST: [Way; 5] = [
     Way { id: "way-needs-you", to: To::Waits, name: "Needs you", icon: Icon::Asks },
-    Way { id: "came-inbox", to: To::Important, name: came::IMPORTANT, icon: Icon::Star },
+    Way { id: "came-inbox", to: To::Important, name: came::IMPORTANT, icon: Icon::Flag },
     Way { id: "way-everything", to: To::Everything, name: came::EVERYTHING, icon: Icon::Inbox },
     Way { id: "way-sent", to: To::Sent, name: "Sent", icon: Icon::Sent },
     Way { id: "way-later", to: To::Later, name: "Later", icon: Icon::Clock },
 ];
 const KEPT: [Way; 2] = [
     Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Memories },
-    Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Folder },
+    Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Library },
 ];
 
 /// Which of them shows now. Nothing: a part that one comes to by the filters.
@@ -78,6 +78,7 @@ fn goes(nova: &mut Nova, to: To) {
     match to {
         // Pressed once more a source leads out again.
         To::From(_) if on => came::sees(nova, true),
+        To::Kept(Only::Memory) if on => panels::closes(nova, false),
         _ if on => {}
         To::Waits => came::part(nova, Only::Waits, Which::Open),
         To::Important => came::sees(nova, true),
@@ -91,12 +92,6 @@ fn goes(nova: &mut Nova, to: To) {
         }
         To::Kept(only) => itself::inbox(nova, only),
     }
-    // Where they stand beside each other the chosen one is in sight.
-    nova.later(|doc, _| {
-        if let Some(it) = drawn(doc, ".rail-one.on") {
-            doc.scroll_into_view(it, ScrollBlock::Nearest);
-        }
-    });
 }
 
 /// Its key.

@@ -323,3 +323,91 @@ fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
     d.check(0, part());
     assert_eq!(gets(d).len(), 1);
 }
+
+/// Each time that something of it was another one has a line, in order, with all that its engine wrote down. The name of an
+/// account is that of now, and where there is only one nobody says it.
+#[test]
+fn the_page_of_a_helper_says_how_it_ran_each_time() {
+    let mut w = World::new(info(vec![account("", "Home", true), account("2", "Work", true)], ""));
+    let space = w.all[0].space("shop");
+    let thing = w.all[0].thread(space, "Pay");
+    let at = w.app.desk.now();
+    let pick = |model: &str, effort: Option<&str>| Pick {
+        agent: "claude".into(),
+        model: Some(model.into()),
+        effort: effort.map(Into::into),
+    };
+    let first = Ran {
+        at,
+        host: w.all[0].me.clone(),
+        pick: pick("claude-opus-5-6", Some("high")),
+        model: None,
+        folder: "/work/shop".into(),
+        lies: Some(Lies::Project),
+        rights: Some(Rights::Asks),
+        account: Some("claude".into()),
+    };
+    let folder = format!("/nova/copies/{thing}");
+    let then = Ran {
+        at: at + 60_000,
+        pick: pick("claude-sonnet-5-6", None),
+        folder,
+        lies: Some(Lies::Copy),
+        rights: Some(Rights::Reads),
+        account: Some("claude@2".into()),
+        ..first.clone()
+    };
+    let mut says = |all: Vec<Ran>, mark: Mark| {
+        w.all[0].change(thing, |t| {
+            (t.ran, t.mark, t.branch) = (all, mark, Some("till".into()));
+            t.times.last = vec![times::Stretch { from: at, until: Some(at + 120_000), waits: false }];
+        });
+        w.rest();
+        w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
+    };
+    let time = |more: Ms| nova_desk::words::hour(at + more);
+    let one = format!(
+        "Claude Code, Opus 5.6, High | PC, Windows | Folder shop | Asks before commands | Account Home | Began {}",
+        time(0)
+    );
+    let two = format!(
+        "Claude Code, Sonnet 5.6 | PC, Windows | Its own copy, branch till | Only reads | Account Work | Began {}",
+        time(60_000)
+    );
+    assert_eq!(
+        says(vec![first.clone(), then.clone()], Mark::Working { work: Work::Think }),
+        [one.clone(), two.clone()]
+    );
+    assert_eq!(says(vec![first.clone(), then], Mark::Seen), [one, format!("{two} | Ended {}", time(120_000))]);
+    assert_eq!(says(vec![], Mark::Seen), ["How it ran: Not known"], "from before this version");
+    w.all[0].change(thing, |t| (t.ran, t.follows) = (vec![first.clone()], Some("DESKTOP".into())));
+    w.rest();
+    let how = w.app.desk.how_it_ran(thing);
+    assert_eq!((how.len(), &*how[0].0.join(" | "), &*how[1].1), (2, "Follows DESKTOP", "/work/shop"));
+    w.all[0].change(thing, |t| {
+        (t.ran, t.follows, t.cloud) = (vec![], None, true);
+        t.kind = Kind::Thread { pick: Some(pick("claude-sonnet-5-6", None)) };
+    });
+    w.rest();
+    assert_eq!(
+        w.app.desk.how_it_ran(thing)[0].0.join(" | "),
+        format!("Claude Code, Sonnet 5.6 | Cloud | Ended {}", time(120_000))
+    );
+    w.all[0].change(thing, |t| t.cloud = false);
+    let mut says = |all: Vec<Ran>, mark: Mark| {
+        w.all[0].change(thing, |t| (t.ran, t.mark) = (all, mark));
+        w.rest();
+        w.app.desk.how_it_ran(thing).into_iter().map(|it| it.0.join(" | ")).collect::<Vec<_>>()
+    };
+    assert_eq!(says(vec![], Mark::Working { work: Work::Think }), [""; 0], "it has not begun");
+    // The folder that Nova keeps for a session without a project has no name that means anything to a person.
+    let none = Ran { folder: format!("/nova/work/{}", WorkspaceId::new()), account: None, ..first.clone() };
+    let said = says(vec![none], Mark::Working { work: Work::Think });
+    assert!(said[0].contains(" | No project"), "{said:?}");
+    // What was not written down is left out.
+    let bare = Ran { lies: None, rights: None, account: None, folder: String::new(), ..first };
+    assert_eq!(
+        says(vec![bare], Mark::Working { work: Work::Think })[0],
+        format!("Claude Code, Opus 5.6, High | PC, Windows | Began {}", time(0))
+    );
+}

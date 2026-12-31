@@ -53,7 +53,7 @@ pub(super) struct Orchard {
 }
 
 impl Orchard {
-    async fn open() -> Arc<Self> {
+    pub(super) async fn open() -> Arc<Self> {
         Self::with(Discovery::Exact).await
     }
 
@@ -340,8 +340,13 @@ impl Orchard {
         id
     }
 
+    /// The code of this sign-in, and all that it gave.
+    pub(super) fn secrets(&self) -> impl Iterator<Item = &String> {
+        self.access.iter().chain(&self.refresh).chain([&self.code])
+    }
+
     fn private(&self, at: &Path) {
-        for word in self.access.iter().chain(&self.refresh).chain([&self.code]) {
+        for word in self.secrets() {
             assert!(holds(at, word).is_empty(), "a sign-in was written to the project");
         }
     }
@@ -374,23 +379,14 @@ async fn only_the_local_window_can_ask_for_a_missing_service() {
 }
 
 #[tokio::test]
-async fn sign_in_accepts_the_service_root_and_a_whole_parent_path() {
-    for how in [Discovery::Root, Discovery::Parent] {
+async fn sign_in_accepts_the_service_root_a_whole_parent_path_and_the_origin_of_an_older_service() {
+    for how in [Discovery::Root, Discovery::Parent, Discovery::Old] {
         let folder = tempfile::tempdir().unwrap();
         let at = folder.path();
         let _engine = Engine::start(at);
         let site = Orchard::with(how).await;
         site.signed_in(&mut Window::open(at), at).await;
     }
-}
-
-#[tokio::test]
-async fn sign_in_uses_the_older_service_origin_when_both_resource_pages_are_absent() {
-    let folder = tempfile::tempdir().unwrap();
-    let at = folder.path();
-    let _engine = Engine::start(at);
-    let site = Orchard::with(Discovery::Old).await;
-    site.signed_in(&mut Window::open(at), at).await;
 }
 
 /// Too slow or asked too often says nothing about whether there is a sign-in: nobody has to look for a key then.

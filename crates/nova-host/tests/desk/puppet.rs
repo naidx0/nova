@@ -120,6 +120,11 @@ impl Programs {
         timeout(LONG_ENOUGH, self.0.recv()).await.expect("no program was started").unwrap()
     }
 
+    /// One that was started and not looked at yet.
+    pub fn came(&mut self) -> Option<Program> {
+        self.0.try_recv().ok()
+    }
+
     /// No other one was started.
     pub fn none(&mut self) -> bool {
         self.0.try_recv().is_err()

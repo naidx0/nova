@@ -48,6 +48,8 @@ impl Works {
                 // What runs in a terminal can be a server that never ends.
                 Row::Thing(it)
                     if it.on.is_none()
+                        // It waits for its plan, which can take days.
+                        && !(it.waits && it.limit.is_some())
                         && matches!(it.mark, Mark::Working { .. })
                         && !matches!(it.kind, Kind::Terminal { .. }) =>
                 {

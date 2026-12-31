@@ -74,8 +74,6 @@ pub enum Wish {
     /// It says nothing without words behind it.
     Words,
     Shorten,
-    /// The plate in Nova's box, with these words behind it.
-    Routine(String),
 }
 
 enum Act {
@@ -91,11 +89,10 @@ enum Act {
     Shorten,
     /// It is a message, and the engine knows it by its first word.
     Goal,
-    Routine,
 }
 
 /// By the names that Nova's own tool has for them.
-const ACTS: [(&str, &str, Act); 19] = [
+const ACTS: [(&str, &str, Act); 18] = [
     ("new", "Open a new session", Act::New),
     ("plan", "Open the plan of this session", Act::Plan),
     ("goal", "Work on until a command says that it is reached", Act::Goal),
@@ -112,7 +109,6 @@ const ACTS: [(&str, &str, Act); 19] = [
     ("usage", "See what is used of your plans", Act::Place(Place::Usage)),
     ("settings", "Open Settings", Act::Place(Place::Settings)),
     ("connections", "Open what Nova is connected to", Act::Place(Place::Connections)),
-    ("routine", "Have something done again and again", Act::Routine),
     ("routines", "Open what happens by itself", Act::Place(Place::Routines)),
     ("memory", "Open what is remembered", Act::Place(Place::Memory)),
 ];
@@ -434,7 +430,7 @@ impl Desk {
             Act::Deed(Deed::Stop) => self.paper(thing).works,
             Act::Shorten => self.can_shorten(thing),
             Act::Goal => !self.is_nova(thing),
-            Act::Routine => self.is_nova(thing) && self.works_alone(),
+            Act::Place(Place::Routines) => !self.routines().is_empty(),
             Act::Model | Act::New | Act::Place(_) | Act::Deed(Deed::Beside) => true,
             Act::Deed(Deed::Pin) => row.is_some_and(|it| !it.pinned),
             _ => row.is_some(),
@@ -457,7 +453,6 @@ impl Desk {
             Act::With(deed) => here(*deed, None),
             Act::Model if to.is_some() => here(Deed::Model, None),
             Act::Model => Wish::Models,
-            Act::Routine => Wish::Routine(to.clone().unwrap_or_default()),
             _ if to.is_some() => return None,
             Act::Deed(deed) => here(*deed, None),
             Act::Place(place) => here(Deed::Show, Some(*place)),
@@ -494,6 +489,11 @@ impl Desk {
         }
         self.typed(thing, &text);
         self.show(Show::Box(thing));
+    }
+
+    /// Whether the agent of `thing` works where `it` lies.
+    pub fn on_one_computer(&self, it: ThingId, thing: ThingId) -> bool {
+        self.host_of(it.0) == Some(self.host_for(thing))
     }
 
     /// This session, page, terminal or file as a chip for this box, where the agent of it can read it.

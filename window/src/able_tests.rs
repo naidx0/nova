@@ -339,17 +339,17 @@ fn who_tells_what_is_only_the_persons_says_so_where_one_invites() {
     assert!(!s.text().contains("for rooms"), "and nothing lies over it: {}", s.text());
 }
 
-/// Routines were offered where none could run: each said so only when its time had come.
+/// "Routines out of sight" (#731): none is offered any more, whether one could run or not. Until then this test asked that
+/// they were offered only where one can.
 #[test]
-fn a_routine_is_offered_only_where_one_can_run() {
+fn a_routine_is_offered_nowhere() {
     for (but, can) in [(&[][..], true), (&["claude", "codex"], false)] {
         let mut s = screen(but);
         crate::control::itself::show(&mut s.window.nova, None);
         s.run(600.0);
-        let news = s.all("#new-routine").len();
-        assert_eq!((news, s.text().contains(nova_desk::words::NOBODY_ALONE)), (usize::from(can), !can), "{}", s.text());
-        assert_eq!(s.all(".to-start .pill").is_empty(), !can);
-        assert_eq!(s.says(".reach-first").contains("every morning"), can, "nor does Nova's own talk begin with one");
+        assert!(s.all("#routines, #new-routine, .to-start").is_empty(), "{}", s.text());
+        assert!(!s.text().contains(nova_desk::words::NOBODY_ALONE), "{}", s.text());
+        assert!(!s.says(".reach-first").contains("every morning"), "nor does Nova's own talk begin with one");
         s.still(&format!("able-routines-{can}"));
     }
 }

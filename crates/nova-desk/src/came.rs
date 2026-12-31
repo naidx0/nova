@@ -4,7 +4,7 @@
 
 use crate::models::models;
 use crate::table::{Line, SPANS};
-use crate::{Asked, Desk, HERE, Need, Reach, Show, words};
+use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
@@ -25,7 +25,7 @@ use uuid::Uuid;
 const AGAIN: Ms = 5_000;
 const LATER: Ms = 60_000;
 /// How long it says what was done, with the way back.
-const JUST: Ms = 6_000;
+pub(crate) const JUST: Ms = 6_000;
 /// So often it is looked whether what is kept of another computer is still what that one has.
 const COPIES: Ms = 60_000;
 /// What is done with talks while their computer is away, under this name on the disk.
@@ -143,6 +143,8 @@ enum Back {
 
 pub struct Just {
     back: Back,
+    /// When the person did it.
+    at: Ms,
     pub words: String,
     pub until: Ms,
 }
@@ -467,6 +469,16 @@ fn is_alike(a: &Look, b: &Look) -> bool {
 }
 
 impl Came {
+    /// How many letters and other talks of what came in are here, and how large they are with what belongs to them.
+    pub(crate) fn weighs(&self) -> (usize, usize) {
+        let all = || self.parts.iter().flat_map(|it| &it.talks);
+        let talks: usize = all().map(|it| weighs::room::<One>(1) + weighs::written(&it.talk)).sum();
+        let open = self.talk.as_ref().map_or(0, |(_, all, facts)| weighs::written(all) + weighs::written(facts));
+        let places =
+            weighs::room::<(Id, usize)>(self.places.capacity()) + weighs::room::<(u32, u32)>(self.order.capacity());
+        (all().count(), talks + open + places)
+    }
+
     /// All that is said beside the talks, of all computers together.
     pub fn stream(&self) -> Option<&Stream> {
         self.whole.as_ref()
@@ -899,10 +911,15 @@ impl Desk {
         self.came_at(id.on).filter(|h| self.away(*h)).map(|h| self.nick(h))
     }
 
+    /// The same for its sign.
+    pub fn absent_of(&self, id: Id) -> Option<crate::Absent> {
+        self.absent(self.came_at(id.on)?)
+    }
+
     /// Not all of its words are here, and that computer is away: this one.
-    pub fn is_rest_of(&self, id: Id) -> Option<String> {
+    pub fn is_rest_of(&self, id: Id) -> Option<crate::Absent> {
         let had = self.came.talk.as_ref().filter(|it| it.0 == id).map_or(0, |it| it.1.len());
-        self.is_of(id).filter(|_| self.came.of(id).is_some_and(|it| it.many as usize > had || had == 0))
+        self.absent_of(id).filter(|_| self.came.of(id).is_some_and(|it| it.many as usize > had || had == 0))
     }
 
     /// The main agent of the computer that has this talk: only that one finds it by its number.
@@ -1093,7 +1110,8 @@ impl Desk {
         let all: Vec<_> = talks.iter().copied().filter(worth).collect();
         if !all.is_empty() {
             self.say_worths(&all, false, false);
-            self.came.just = Some(Just { back: Back::Worth(all), words: says.into(), until: self.now + JUST });
+            self.came.just =
+                Some(Just { back: Back::Worth(all), at: self.now, words: says.into(), until: self.now + JUST });
         }
     }
 
@@ -1619,7 +1637,7 @@ impl Desk {
             // Nobody waits for one that is away to say that it is done.
             if away {
                 let back = Back::Batches(vec![]);
-                self.came.just = Some(Just { back, words: says.into(), until: self.now + JUST });
+                self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
             }
             self.came.doing = (!owe.is_empty()).then(|| Doing { owe, did: vec![], since: self.now });
         }
@@ -1673,7 +1691,13 @@ impl Desk {
     }
 
     pub fn may_undo_came(&self) -> bool {
-        self.came.just.is_some() || self.came.doing.is_some()
+        self.undoes_came().is_some()
+    }
+
+    /// When that was done which can be taken back.
+    pub fn undoes_came(&self) -> Option<Ms> {
+        let doing = self.came.doing.as_ref().map(|it| it.since);
+        doing.or_else(|| self.came.just.as_ref().map(|it| it.at))
     }
 
     pub fn undo_came(&mut self) {
@@ -1919,7 +1943,8 @@ impl Desk {
                     doing.owe.remove(&held.key);
                     doing.did.push(Id { on, n });
                     let (back, over) = (Back::Batches(doing.did.clone()), doing.owe.is_empty());
-                    let long = self.now - doing.since >= LATER;
+                    let at = doing.since;
+                    let long = self.now - at >= LATER;
                     if over {
                         self.came.doing = None;
                     }
@@ -1927,7 +1952,7 @@ impl Desk {
                     match &mut self.came.just {
                         Some(just) if words.is_empty() => just.back = back,
                         _ if long || words.is_empty() => {}
-                        just => *just = Some(Just { back, words, until: self.now + JUST }),
+                        just => *just = Some(Just { back, at, words, until: self.now + JUST }),
                     }
                     self.show(Show::Control);
                 }

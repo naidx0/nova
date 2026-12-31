@@ -107,6 +107,33 @@ fn skills_are_asked_of_one_project_and_only_its_switch_is_kept() {
     }
 }
 
+#[test]
+fn a_skill_is_taken_away_and_brought_back_by_an_id_of_the_window() {
+    use serde_json::json;
+    for act in [
+        json!({"remove_skill":{"id":ID,"workspace":ID,"skill":{"home":"writing/notes"}}}),
+        json!({"bring_skill":{"id":ID,"workspace":ID}}),
+    ] {
+        let it: Act = serde_json::from_value(act.clone()).unwrap();
+        assert!(!matches!(it, Act::Unknown(_)), "it has no receipt: {act}");
+        assert_eq!(serde_json::to_value(it).unwrap(), act);
+    }
+    let ask = json!({"skill_ways":ID});
+    let get: Get = serde_json::from_value(ask.clone()).unwrap();
+    assert!(!matches!(get, Get::Unknown(_)), "nobody says which can go");
+    assert_eq!(serde_json::to_value(get).unwrap(), ask);
+    let got = json!({"skill_ways":{
+        "goes":[
+            [{"home":"notes"},"alone"],
+            [{"project":"hours"},"shared"],
+            [{"home":"plugins/x/cup"},{"stays":"Comes with the plugin Figma"}]
+        ],
+        "gone":[{"id":ID,"skill":{"project":"old"},"name":"old","until":9}]
+    }});
+    let reply: Got = serde_json::from_value(got.clone()).unwrap();
+    assert_eq!(serde_json::to_value(reply).unwrap(), got);
+}
+
 /// Rows and items as they lie in files today. They must read and write the same in every later version: a new field
 /// needs a default, a name never changes.
 #[test]

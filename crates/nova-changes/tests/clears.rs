@@ -83,32 +83,38 @@ impl Kept {
         ages(&self.own());
     }
 
-    /// Everything that the books name and that is there, down to the last file of each tree.
+    /// Everything that the books name and that is there, down to the last file of each tree. It is asked of one git: each one
+    /// that starts takes a twentieth of a second on Windows, and here there are thousands of names.
     fn named(&self) -> BTreeSet<String> {
-        let mut all = BTreeSet::new();
+        let mut ids = String::new();
         for own in fs::read_dir(self.w.room.path().join("other/nova")).unwrap() {
             let Ok(text) = fs::read_to_string(own.unwrap().path().join("state.json")) else { continue };
-            let ids = text.split(|c: char| !c.is_ascii_hexdigit()).filter(|it| it.len() == 40);
-            for id in ids {
-                match self.git(&["cat-file", "-t", id]).trim() {
-                    "" => {}
-                    "tree" => {
-                        all.insert(id.to_owned());
-                        let below = self.git(&["ls-tree", "-r", "-t", id]);
-                        all.extend(below.lines().map(|it| it.split([' ', '\t']).nth(2).unwrap().to_owned()));
-                    }
-                    _ => _ = all.insert(id.to_owned()),
-                }
+            for id in text.split(|c: char| !c.is_ascii_hexdigit()).filter(|it| it.len() == 40) {
+                ids += id;
+                ids += "\n";
             }
         }
-        all.retain(|id| !self.git(&["cat-file", "-t", id]).is_empty());
-        all
+        let there = self.git_of(&["cat-file", "--batch-check"], &ids);
+        let there = there.lines().filter_map(|it| it.split_once(' ')).filter(|(_, kind)| *kind != "missing");
+        let (trees, others): (Vec<_>, Vec<_>) = there.partition(|(_, kind)| kind.starts_with("tree"));
+        let trees: String = trees.iter().flat_map(|(id, _)| [*id, "\n"]).collect();
+        let below = ["rev-list", "--objects", "--no-object-names", "--missing=allow-any", "--stdin"];
+        let below = self.git_of(&below, &trees);
+        others.iter().map(|(id, _)| *id).chain(below.lines()).map(str::to_owned).collect()
     }
 
     fn git(&self, args: &[&str]) -> String {
+        self.git_of(args, "")
+    }
+
+    /// What git says to these names, a line for each.
+    fn git_of(&self, args: &[&str], ids: &str) -> String {
+        let list = self.w.room.path().join("ids");
+        fs::write(&list, ids).unwrap();
         let mut git = Command::new(nova_changes::find("git").unwrap());
         git.args(args).current_dir(&self.w.root).env("GIT_OBJECT_DIRECTORY", self.own().join("objects"));
-        String::from_utf8(git.stderr(Stdio::null()).output().unwrap().stdout).unwrap()
+        let said = git.stdin(fs::File::open(&list).unwrap()).stderr(Stdio::null()).output().unwrap();
+        String::from_utf8(said.stdout).unwrap()
     }
 }
 

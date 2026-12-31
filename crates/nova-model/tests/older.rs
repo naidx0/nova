@@ -1,8 +1,9 @@
 //! A person updates one of two computers first, and sometimes goes back. So everything that travels or is kept has to read
-//! in both directions with the version that people have. `older.jsonl` holds the shape of all of it in that version, one
-//! type a line. It is made of its source, never by hand, and made anew only when nobody has that version any more:
+//! in both directions with the versions that people have. `older.jsonl` holds the shape of all of it in the first one, 0.0.1,
+//! and `older-0.0.10.jsonl` in the one that most have now, one type a line. They are made of its source, never by hand. The
+//! second is made anew when most people have a newer one:
 //!
-//!     OLDER=<folder with its source> cargo test -p nova-model --test older the_version
+//!     OLDER=<folder with its source> cargo test -p nova-model --test older the_versions
 //!
 //! What goes red here goes red for a person as an empty terminal or a session that is not there. Keep the old field, or
 //! give the new one a default. If only the name of a type in Rust changed, change it in the record too.
@@ -17,7 +18,10 @@ type Shape = BTreeMap<String, String>;
 /// By file and name: there are two called `Step`.
 type All = BTreeMap<String, Shape>;
 
-const RECORD: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older.jsonl");
+const RECORDS: [&str; 2] = [
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older.jsonl"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/older-0.0.10.jsonl"),
+];
 
 /// One line of source, without what only Rust sees.
 fn text(of: &impl Spanned) -> String {
@@ -176,7 +180,8 @@ fn within<'a>(all: &'a All, roots: &[&'a str]) -> Vec<&'a str> {
     for at in 0.. {
         let Some(key) = seen.get(at) else { break };
         let file = key.split(' ').next().unwrap();
-        for word in all[*key].values().flat_map(|it| it.split(|c: char| !c.is_alphanumeric())) {
+        let words = all[*key].values().flat_map(|it| it.split(|c: char| !c.is_alphanumeric()));
+        for word in words.filter(|it| !it.is_empty()) {
             let named = |it: &&String| it.split(' ').nth(1) == Some(word);
             let mine = all.get_key_value(&format!("{file} {word}")).map(|it| it.0);
             let more: Vec<_> = mine
@@ -252,41 +257,42 @@ fn today() -> All {
 }
 
 #[test]
-fn the_version_that_people_have_and_this_one_understand_each_other() {
+fn the_versions_that_people_have_and_this_one_understand_each_other() {
     if let Some(older) = std::env::var_os("OLDER") {
         let lines: Vec<_> =
             read(Path::new(&older)).iter().map(|it| serde_json::to_string(&it).unwrap() + "\n").collect();
-        fs::write(RECORD, lines.concat()).unwrap();
+        fs::write(RECORDS[1], lines.concat()).unwrap();
     }
-    let older: All = fs::read_to_string(RECORD)
-        .unwrap()
-        .lines()
-        .map(|it| serde_json::from_str::<(String, Shape)>(it).unwrap())
-        .collect();
-    let bad = wrong(&older, &today());
-    assert!(older.len() > 200 && bad.is_empty(), "{}", bad.join("\n"));
-}
-
-#[test]
-fn only_what_the_older_one_can_do_without_may_be_taken_out() {
-    let without = |ends: fn(&str) -> bool| {
-        let mut new = today();
-        let thing = new.iter_mut().find(|it| it.0.ends_with("thing.rs Thing")).unwrap().1;
-        let name = thing.iter().find(|it| ends(it.1)).unwrap().0.clone();
-        thing.remove(&name);
-        wrong(&today(), &new).len()
-    };
-    assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
+    let now = today();
+    let mut bad = vec![];
+    for record in RECORDS {
+        let older: All = fs::read_to_string(record)
+            .unwrap()
+            .lines()
+            .map(|it| serde_json::from_str::<(String, Shape)>(it).unwrap())
+            .collect();
+        assert!(older.len() > 200, "{record}");
+        bad.extend(wrong(&older, &now).into_iter().map(|it| format!("{}: {it}", record.rsplit('/').next().unwrap())));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// A new answer is only heard by whoever asked for it, and no older one does. A new kind within an answer comes to all.
 #[test]
-fn a_new_answer_is_no_harm_and_a_new_kind_within_one_is() {
-    let with = |ends: &str| {
-        let mut new = today();
-        let all = new.iter_mut().find(|it| it.0.ends_with(ends)).unwrap().1;
-        all.insert("quite_new".into(), String::new());
-        wrong(&today(), &new).len()
+fn only_what_the_older_one_can_do_without_or_never_hears_is_no_harm() {
+    let today = today();
+    let harm = |ends: &str, change: &dyn Fn(&mut Shape)| {
+        let mut new = today.clone();
+        change(new.iter_mut().find(|it| it.0.ends_with(ends)).unwrap().1);
+        wrong(&today, &new).len()
     };
+    let without = |ends: fn(&str) -> bool| {
+        harm("thing.rs Thing", &|thing| {
+            let name = thing.iter().find(|it| ends(it.1)).unwrap().0.clone();
+            thing.remove(&name);
+        })
+    };
+    assert_eq!((without(|is| is.contains('?')), without(|is| !is.contains('?'))), (0, 1));
+    let with = |ends: &str| harm(ends, &|all| _ = all.insert("quite_new".into(), String::new()));
     assert_eq!((with("brain.rs GotBrain"), with("brain.rs Stand")), (0, 1));
 }

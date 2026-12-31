@@ -31,7 +31,7 @@ fn a_card_that_came_is_pulled_into_a_chat_and_nothing_is_answered_by_it() {
     let (card, paper) = (s.one(".call .call-open"), s.one(".pane.on .box"));
     let (from, to) = (middle(&mut s, card), middle(&mut s, paper));
     s.carries(from, to);
-    assert!(s.says(".gives-to").starts_with("Add to \""), "{}", s.says(".carries"));
+    assert!(s.says(".gives-to").starts_with("Give to "), "{}", s.says(".carries"));
     s.run(30_000.0);
     assert_eq!((s.all(".carried.gives").len(), s.all(".call:not(.bye)").len()), (1, 1), "it is still in the hand");
     lets_go(&mut s, to);
@@ -98,7 +98,7 @@ fn all_that_were_chosen_are_dimmer_while_they_are_held() {
     let (row, line) = (s.all(".mail-taken .mail-one")[0], s.one(".session .what"));
     let (from, to) = (middle(&mut s, row), middle(&mut s, line));
     s.carries(from, to);
-    assert!(s.says(".carried.gives").contains("and 1 more"), "{}", s.says(".carries"));
+    assert_eq!(s.says(".carried.pile .fades:not(.gives-to)"), "2 letters");
     assert_eq!((s.all(".mail-one.lifted").len(), s.all(".mail-taken .lifted").len()), (2, 2));
     lets_go(&mut s, to);
     assert!(s.all(".lifted").is_empty());
@@ -123,6 +123,42 @@ fn half_a_page_does_not_light_up_when_the_hand_only_passes_its_edge() {
     assert_eq!((s.says(".gives-to"), bright(&mut s)), ("Open beside".into(), before), "it says so at once");
     s.run(500.0);
     assert!(bright(&mut s) > before + 8, "{before}, then {}", bright(&mut s));
+}
+
+/// A letter is written by a stranger, and its page elsewhere has the sign-ins of the person. To let it go opens it in Nova: in
+/// the whole Inbox over the row of tabs, and at the side of a session over that side.
+#[test]
+fn a_letter_that_is_let_go_opens_in_nova_and_not_its_page_elsewhere() {
+    let mut s = beside_a_session();
+    let tabs = s.window.nova.desk.tabs().len();
+    let row = row_of(&s, "The boat");
+    let from = middle(&mut s, row);
+    let line = s.one(".session .what");
+    let on = middle(&mut s, line);
+    let strip = s.one("#tabs");
+    let [x, y, w, h] = s.rect(strip);
+    let to = (x + w - 20.0, y + h / 2.0);
+    s.carries(from, to);
+    assert_eq!(s.says(".gives-to"), "Open in the Inbox");
+    lets_go(&mut s, to);
+    s.until("the letter", |s| {
+        s.says(".centre.inbox").contains("Nine metres") || s.says(".centre.inbox").contains("whole week")
+    });
+    assert_eq!((page_in_front(&s), s.window.nova.desk.tabs().len()), (None, tabs), "no page and no new tab");
+    // Held over the session that one opens, and at its right side the letter is read beside it.
+    let row = row_of(&s, "The boat");
+    let from = middle(&mut s, row);
+    s.carries(from, on);
+    s.run(900.0);
+    let pane = s.one(".pane.on");
+    let [x, y, w, h] = s.rect(pane);
+    let to = (x + w * 0.95, y + h * 0.4);
+    moves_to(&mut s, to);
+    assert_eq!(s.says(".gives-to"), "Open beside");
+    lets_go(&mut s, to);
+    s.until("the letter at its side", |s| s.says(".inbox.aside").contains("whole week"));
+    assert_eq!((page_in_front(&s), s.window.nova.desk.tabs().len()), (None, tabs));
+    assert!(s.all(".chip-letter").is_empty(), "it is read, and nobody got it");
 }
 
 /// A session here, and the Inbox in front with a letter that only the other computer has.
@@ -182,33 +218,47 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("away")));
 }
 
-const WIDE: f32 = 1120.0;
-
 /// 120 pictures a second, each with its case and the hand in it.
-struct Film {
+pub struct Film {
     folder: PathBuf,
+    /// What stands before the number of each picture.
+    name: String,
+    size: (f32, f32),
+    /// Of so many pictures one is kept.
+    each: usize,
     n: usize,
-    hand: (f32, f32),
+    pub hand: (f32, f32),
     down: bool,
 }
 
 impl Film {
-    fn begins(&mut self, s: &mut Screen, words: &str) {
-        s.window.ui.set_viewport(WIDE, 700.0, 2.0);
+    /// Nothing when nobody asked for pictures.
+    pub fn new(name: &str, size: (f32, f32), each: usize) -> Option<Self> {
+        let folder = std::env::var_os("NOVA_PICTURES").map(PathBuf::from)?;
+        std::fs::create_dir_all(&folder).unwrap();
+        Some(Self { folder, name: name.into(), size, each, n: 0, hand: (0.0, 0.0), down: false })
+    }
+
+    pub fn begins(&mut self, s: &mut Screen, words: &str) {
+        s.window.ui.set_viewport(self.size.0, self.size.1, 2.0);
         s.window.rate.screen = 120.0;
         s.run(900.0);
         let (label, body) = (s.window.ui.create(stencil_ui::Tag::Div), s.window.ui.body());
         s.window.ui.set_style(label, "position: fixed; z-index: 99; right: 16px; bottom: 12px; padding: 6px 12px; font: 600 15px sans-serif; color: #000; background: #ffd34d; border-radius: 8px");
         s.window.ui.append_text(label, words);
         s.window.ui.append(body, label);
-        (self.hand, self.down) = ((WIDE / 2.0, 640.0), false);
+        (self.hand, self.down) = ((self.size.0 / 2.0, self.size.1 - 60.0), false);
         self.runs(s, 12);
     }
 
-    fn runs(&mut self, s: &mut Screen, many: usize) {
+    pub fn runs(&mut self, s: &mut Screen, many: usize) {
         for _ in 0..many {
             s.pictures.invalidate();
             s.moment();
+            self.n += 1;
+            if !self.n.is_multiple_of(self.each) {
+                continue;
+            }
             let mut image = s.image();
             let (x, y) = (self.hand.0 * 2.0, self.hand.1 * 2.0);
             for a in -22..=22_i32 {
@@ -222,13 +272,12 @@ impl Film {
                     }
                 }
             }
-            let file = self.folder.join(format!("{:04}.png", self.n));
+            let file = self.folder.join(format!("{}{:04}.png", self.name, self.n / self.each));
             stencil_image::write_png(&file, image.width, image.height, &image.pixels).unwrap();
-            self.n += 1;
         }
     }
 
-    fn moves(&mut self, s: &mut Screen, to: (f32, f32), many: usize) {
+    pub fn moves(&mut self, s: &mut Screen, to: (f32, f32), many: usize) {
         let was = self.hand;
         for step in 1..=many {
             let part = step as f32 / many as f32;
@@ -240,7 +289,7 @@ impl Film {
         }
     }
 
-    fn takes(&mut self, s: &mut Screen, node: NodeId) {
+    pub fn takes(&mut self, s: &mut Screen, node: NodeId) {
         let at = middle(s, node);
         self.moves(s, at, 24);
         let ((x, y), button, pointer, mods) = (at, PointerButton::Primary, Pointer::default(), Modifiers::default());
@@ -249,7 +298,7 @@ impl Film {
         self.runs(s, 8);
     }
 
-    fn lets_go(&mut self, s: &mut Screen, many: usize) {
+    pub fn lets_go(&mut self, s: &mut Screen, many: usize) {
         let ((x, y), button, pointer, mods) =
             (self.hand, PointerButton::Primary, Pointer::default(), Modifiers::default());
         s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
@@ -263,10 +312,7 @@ impl Film {
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_pulling() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) else { return };
-    let folder = folder.join("film");
-    std::fs::create_dir_all(&folder).unwrap();
-    let mut film = Film { folder, n: 0, hand: (0.0, 0.0), down: false };
+    let Some(mut film) = Film::new("film-", (1120.0, 700.0), 1) else { return };
 
     let mut s = beside_a_session();
     film.begins(&mut s, "1  A letter into a chat");

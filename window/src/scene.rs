@@ -290,7 +290,7 @@ fn talk() -> Vec<Item> {
         took: None,
         ..Call::default()
     };
-    let step = |text: &str, state| Step { text: text.into(), state };
+    let step = |text: &str, state| Step { text: text.into(), state, at: None };
     let steps = vec![
         step("Press Pay twenty times", StepState::Done),
         step("See it on the page", StepState::Now),

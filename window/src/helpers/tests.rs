@@ -99,17 +99,15 @@ fn mini(away: Option<i64>) -> Option<Box<nova_model::afar::On>> {
 fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
-    let (_, who) = parts(&mut s, 3);
-    assert!(s.all(".helper-on").is_empty(), "beside this one nobody has a sign");
+    let (of, who) = parts(&mut s, 3);
+    assert!(s.all(".computer-sign").is_empty(), "while all are beside this one nobody has a sign");
     turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
     s.run(300.0);
-    let signs = s.all(".helpers-line .helper-on");
-    assert_eq!(signs.len(), 1);
-    let line = s.window.ui.closest(signs[0], ".helpers-line").unwrap();
+    let signs = s.all(".helpers-line .helpers-on");
+    assert_eq!(signs.len(), 3, "each says it as soon as one is elsewhere");
+    let line = s.window.ui.closest(signs[1], ".helpers-line").unwrap();
     assert!(s.window.ui.text_content(line).contains("Part 2"));
-    let title = |s: &Screen, it| s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert_eq!(title(&s, signs[0]).as_deref(), Some("Mac mini"));
-    let drawn = s.rect(s.one(".helpers-line .helper-on .ico"));
+    let drawn = s.rect(s.all(".helpers-line .computer-sign .ico")[1]);
     assert_eq!(drawn[2..], [16.0, 16.0], "the size that it is drawn for");
     let time = s.rect(s.all(".helpers-line .helper-time")[1]);
     assert!(drawn[0] + drawn[2] <= time[0], "{drawn:?} before {time:?}");
@@ -121,21 +119,42 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     assert_eq!((entry.on, entry.nick.as_str()), ("Mac mini", "Mini"));
     // Its computer has its name there too, and nothing over the list says that all of them are here.
     assert!(s.all(".helpers-where").is_empty());
-    assert_eq!(s.each(".helpers-on .wide-name")[1], "Mac mini");
+    assert_eq!(title(&s, s.all(".helpers-on")[1]), "Mac mini");
     s.shot("a-helper-elsewhere");
-    // In a narrow list the name alone says it, and the model keeps its room.
+    // In a narrow list the sign stays, with the short name behind it only where there is room.
     s.window.ui.set_viewport(480.0, 900.0, 1.0);
     s.run(400.0);
-    assert_eq!(s.each(".helpers-on .short-name")[1], "Mini");
-    assert_eq!(s.rect(s.one(".helpers-line .helper-on"))[2], 0.0);
+    assert_eq!(s.each(".helpers-on .computer-name")[1], "Mini");
+    assert_eq!(s.rect(s.all(".helpers-line .computer-sign .ico")[1])[2], 16.0);
     s.shot("a-helper-elsewhere-narrow");
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    let line = s.window.ui.closest(s.one(".helpers-line .helper-on"), ".helpers-line").unwrap();
+    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
+    let line = s.window.ui.closest(s.one(".helpers-on.gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
-    assert!(says.contains("Away"), "{says}");
+    assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
+    let heard = s.window.ui.attr(line, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is away")), "{heard:?}");
+    assert_eq!(s.all(".helpers-line .gone").len(), 1);
+    s.shot("a-helper-away");
+    // All of them there: each has the sign in that place, for their session is here.
+    turns(&mut s, &who, 702, |it| it.on = mini(Some(5)));
+    s.run(300.0);
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on.gone").len()), (0, 3));
+    s.shot("all-helpers-away");
+    // Their session went on there too: one line over the list names the computer, and the sign stands where the word is.
+    let there = ran("Mac mini", "fine");
+    let on = nova_model::afar::On { host: there.host.clone(), nick: None, away: Some(5), lost: false };
+    turns(&mut s, &who, 703, |it| (it.ran, it.on) = (vec![there.clone()], Some(Box::new(on.clone()))));
+    // The session is a real one: its engine wrote it later than any of these.
+    let later = s.window.nova.desk.thing(of).unwrap().rev + 100;
+    turns(&mut s, &[of], later, |it| it.ran = vec![there.clone()]);
+    s.run(300.0);
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-word .gone").len()), (1, 3));
+    assert!(s.each(".helpers-line").iter().all(|it| !it.contains("Away")), "{:?}", s.each(".helpers-line"));
+    s.shot("all-helpers-away-with-their-session");
 }
 
 /// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
@@ -148,7 +167,9 @@ fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
     s.window.nova.act(|d| d.go(View::Thing(who[1])));
     s.run(400.0);
     let button = format!("[id=\"says-computers-{}\"]", who[1]);
-    assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
+    // It is a sign, and its name is what one hears.
+    let heard = s.window.ui.attr(s.one(&button), "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert_eq!((heard.as_deref(), s.says(&button).trim()), (Some("Runs on Mac mini"), ""));
     s.press(&button);
     s.run(200.0);
     assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
@@ -169,7 +190,7 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     turns(&mut s, &who[3..4], 703, |it| it.mark = Mark::Asks);
     away(&mut s);
     assert_eq!(names(&s), ["Part 4", "Part 2", "Part 3", "Part 5", "Part 1"]);
-    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waiting", "Testing", "Done"]);
+    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waits", "Testing", "Done"]);
     assert!(s.all(".helpers-all .helpers-head").is_empty());
     assert_eq!(s.each(".helpers-line .helpers-model")[2], "GPT-6.3 Astra");
     assert!(s.each(".helpers-line .helpers-model").iter().all(|it| !it.is_empty()));
@@ -188,7 +209,16 @@ fn ran(name: &str, model: &str) -> nova_model::Ran {
     let (made, version) = (None, String::new());
     let host = nova_model::Host { id, name: name.into(), system: "windows".into(), laptop: false, made, version };
     let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
-    nova_model::Ran { at: 1, host, pick, model: None, folder: "/work/shop".into() }
+    nova_model::Ran {
+        at: 1,
+        host,
+        pick,
+        model: None,
+        folder: "/work/shop".into(),
+        lies: None,
+        rights: None,
+        account: None,
+    }
 }
 
 /// Where they ran is said once over the list while it is one place for all, and by each as soon as it is not.
@@ -213,7 +243,7 @@ fn the_list_says_where_they_ran_once_or_in_each_line() {
     turns(&mut s, &who[1..2], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
     turns(&mut s, &who[..1], 703, |it| it.ran = vec![]);
     away(&mut s);
-    let says = |s: &Screen| s.each(".helpers-on .wide-name");
+    let says = |s: &Screen| -> Vec<_> { s.all(".helpers-on").into_iter().map(|it| title(s, it)).collect() };
     assert_eq!(
         (s.all(".helpers-where").len(), says(&s)),
         (0, ["DESKTOP", "MacBook Pro", "Not known"].map(String::from).into())
@@ -224,18 +254,12 @@ fn the_list_says_where_they_ran_once_or_in_each_line() {
         s.still(&format!("where-each-{wide}"));
         for line in s.all(".helpers-line") {
             let mut part = |what: &str| {
-                let all = s.window.ui.query_all_in(line, what).unwrap();
-                let seen: Vec<_> = all.into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect();
-                assert_eq!(seen.len(), 1, "{wide}: {what}");
-                seen[0]
+                let it = s.window.ui.query_all_in(line, what).unwrap()[0];
+                s.rect(it)
             };
-            let (name, on, word) = (part(".helpers-name"), part(".helpers-on > span"), part(".helpers-word"));
+            let (name, on, word) = (part(".helpers-name"), part(".helpers-on"), part(".helpers-word"));
             assert!(name[2] >= 56.0, "{wide}: the name keeps its room: {name:?}");
-            assert!(on[0] >= name[0] + name[2] && on[0] + on[2] <= word[0], "{wide}: {on:?} before {word:?}");
-            let text = s.window.ui.query_all_in(line, ".helpers-on > span > span").unwrap();
-            let cut =
-                text.into_iter().map(|it| s.rect(it)).any(|it| it[2] > 0.0 && it[0] + it[2] > on[0] + on[2] + 0.6);
-            assert!(!cut, "{wide}: cut");
+            assert!(on[0] >= name[0] + name[2] - 8.6 && on[0] + on[2] <= word[0], "{wide}: {on:?} before {word:?}");
         }
     }
 }
@@ -258,10 +282,48 @@ fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
     }
     turns(&mut s, &who[..1], 702, |it| it.ran = vec![ran("DESKTOP", "claude-opus-5-6")]);
     away(&mut s);
-    assert_eq!((s.all(".helpers-where").len(), s.each(".helpers-on .wide-name").len()), (0, 3));
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on").len()), (0, 3));
 }
 
-/// Both stand on its page and in the hover over its line, in the order in which they ran.
+/// What stands under the pointer there.
+fn title(s: &Screen, it: stencil_ui::NodeId) -> String {
+    s.window.ui.attr(it, "title").and_then(|it| it.text().map(|it| it.into_owned())).unwrap_or_default()
+}
+
+/// Whether the words of this one go into the edge where they fade.
+fn cut(s: &mut Screen, it: stencil_ui::NodeId) -> bool {
+    let [x, _, w, _] = s.rect(it);
+    let ui = &s.window.ui;
+    let Some(text) = ui.children(it).first().copied() else { return false };
+    let [from, to] = [0, ui.text_content(text).len()].map(|at| stencil_ui::TextPos::new(ui, text, at));
+    ui.text_rects(from, to).iter().any(|it| it.x + it.w > x + w - 13.4)
+}
+
+/// One that only watches has the sign of the computer that it watches, with an arrow, and one at the maker of its agent a cloud.
+#[test]
+fn one_that_follows_and_one_in_the_cloud_say_so() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    turns(&mut s, &who[..1], 700, |it| it.follows = Some("DESKTOP".into()));
+    turns(&mut s, &who[1..2], 701, |it| (it.ran, it.cloud) = (vec![], true));
+    away(&mut s);
+    let on: Vec<_> = s.all(".helpers-on").into_iter().map(|it| title(&s, it)).collect();
+    assert!(on.contains(&"Follows DESKTOP".into()) && on.contains(&"Cloud".into()), "{on:?}");
+    let line = title(&s, s.all(".helpers-line")[0]);
+    assert!(line.contains("\nFollows DESKTOP\n") && line.contains("may do everything"), "{line}");
+    // Its page has where it ran and what it follows, each as a sign, in the one line of its run.
+    chooses(&mut s, "Part 1");
+    assert_eq!((s.all(".helper-run").len(), s.all(".run-on .computer-sign").len()), (1, 2));
+    assert_eq!(s.all(".run-on .follows").len(), 1);
+    assert!(title(&s, s.one(".helper-run")).contains("Follows DESKTOP"));
+    s.press(".helpers-back");
+    s.run(400.0);
+    chooses(&mut s, "Part 2");
+    assert_eq!(s.all(".helper-run .run-on .in-cloud").len(), 1);
+}
+
+/// Both stand on its page, each in a line, and in the hover over its line in the list, in the order in which they ran.
 #[test]
 fn after_a_switch_both_models_stand_there_in_order() {
     let mut s = Screen::new();
@@ -270,12 +332,259 @@ fn after_a_switch_both_models_stand_there_in_order() {
     let all = || ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
     turns(&mut s, &who[..1], 700, |it| it.ran = all());
     away(&mut s);
-    let both = "Opus 5.6, then Sonnet 5.6";
-    let title = s.window.ui.attr(s.all(".helpers-line")[0], "title").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert!(title.as_ref().is_some_and(|it| it.contains("Part 1") && it.contains(both)), "{title:?}");
+    let line = s.all(".helpers-line")[0];
+    let heard = s.window.ui.attr(line, "aria-label").unwrap().text().unwrap().into_owned();
+    assert!(heard.contains("Part 1") && heard.contains("Opus 5.6, then Sonnet 5.6"), "{heard}");
+    let over = title(&s, line);
+    assert!(
+        !over.contains(", then ") && over.find("Opus 5.6 on DESKTOP") < over.find("Sonnet 5.6 on DESKTOP"),
+        "{over}"
+    );
     chooses(&mut s, "Part 1");
-    assert_eq!(s.says(".helpers-talk:not(.bye) .helpers-head .helpers-model"), both);
-    s.still("ran-as-both");
+    assert_eq!(s.each(".helper-run .run-with"), ["Opus 5.6", "Sonnet 5.6"]);
+    let (head, first) = (s.rect(s.one(".helpers-head")), s.rect(s.all(".helper-run")[0]));
+    assert!(first[1] >= head[1] + head[3] - 0.6, "{first:?} under {head:?}");
+}
+
+/// The name comes first. Each is whole while anything beside it can still give way, and the name of a computer stands beside its
+/// sign only behind that. With the keys the line that one is at has it too.
+#[test]
+fn names_are_whole_and_where_it_runs_is_a_sign() {
+    const NAMES: [&str; 3] = ["Mends the rounding", "Watches the release", "Writes the letter"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 3);
+    let more = |it: &mut Thing, n: usize| {
+        done(it);
+        it.name = NAMES[n].into();
+        it.ran = vec![ran("Office PC", "claude-sonnet-5-6")];
+        it.answers = Some(Pick { agent: "claude".into(), model: Some("Claude Code".into()), effort: None });
+        (it.follows, it.cloud) = ((n == 1).then(|| "Office PC".into()), n == 2);
+    };
+    for (n, id) in who.iter().enumerate() {
+        turns(&mut s, &[*id], 700 + n as u64, |it| more(it, n));
+    }
+    away(&mut s);
+    for wide in [1600.0, 1440.0, 1200.0, 860.0, 480.0, 400.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("names-first-{wide}"));
+        // The line that the keyboard is at has the name anyway.
+        for line in s.all(".helpers-line:not(:focus-visible)") {
+            let part = |s: &Screen, what: &str| s.window.ui.query_all_in(line, what).unwrap()[0];
+            let name = part(&s, ".helpers-name");
+            let says = s.window.ui.text_content(name);
+            assert!(!cut(&mut s, name), "{wide}: {says} is whole in {:?}", s.rect(name));
+            let model = part(&s, ".helpers-model .model-words");
+            assert_eq!(s.window.ui.text_content(model), "Claude Code");
+            let ([x, y, w, h], words) = (s.rect(part(&s, ".helpers-model")), s.rect(model));
+            let (seen, whole) = (words[1] < y + h, words[0] + words[2] <= x + w + 0.6);
+            assert!(!seen || whole, "{wide}: the model is whole or not there: {words:?} in {:?}", [x, y, w, h]);
+            assert!(seen || ![1440.0, 480.0].contains(&wide), "{wide}: it has the room that is there");
+            let sign = part(&s, ".helpers-on .computer-sign");
+            let (sign, on) = (s.rect(sign), s.rect(part(&s, ".helpers-on")));
+            assert!(sign[2] >= 14.0 && sign[1] < on[1] + on[3], "{wide}: {says} has its sign: {sign:?} in {on:?}");
+            // Its name is there as a whole or not at all.
+            let called = s.rect(part(&s, ".helpers-on .computer-name"));
+            let seen = called[1] < on[1] + on[3];
+            assert!(!seen || called[0] + called[2] <= on[0] + on[2] + 8.6, "{wide}: {called:?} in {on:?}");
+            assert!(!seen || wide > 480.0, "{wide}: {says}: {called:?} in {on:?}");
+        }
+        let all = s.all(".helpers-on .computer-sign");
+        let all: Vec<_> = all.into_iter().map(|it| s.rect(it)[0]).collect();
+        assert!(all.len() == 3 && all.iter().all(|it| (it - all[0]).abs() < 0.1), "{wide}: one column: {all:?}");
+    }
+    let all = s.all(".helpers-on");
+    let says: Vec<_> = all.iter().map(|it| title(&s, *it)).collect();
+    assert_eq!(says, ["Office PC", "Follows Office PC", "Cloud"]);
+    assert_eq!((s.all(".helpers-on .follows").len(), s.all(".helpers-on .in-cloud").len()), (1, 1));
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    let first = s.all(".helpers-line")[0];
+    s.window.ui.focus(first);
+    goes(&mut s, Key::Down);
+    let line = s.all(".helpers-line")[1];
+    assert_eq!(s.window.ui.focused(), Some(line));
+    let on = s.rect(s.all(".helpers-on")[1]);
+    let called = s.rect(s.all(".helpers-on .computer-name")[1]);
+    assert!(called[1] < on[1] + on[3] && called[0] + called[2] <= on[0] + on[2] + 8.6, "{called:?} in {on:?}");
+    s.still("names-first-keys");
+    // Also where the name of the computer takes its room, the model is whole or only its sign is there.
+    for at in [1, 2] {
+        for wide in [1440.0, 860.0, 480.0, 400.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            assert_eq!(s.window.ui.focused(), Some(s.all(".helpers-line")[at]));
+            let (cell, words) = (s.all(".helpers-line .helpers-model")[at], s.all(".helpers-line .model-words")[at]);
+            let ([x, y, w, h], words) = (s.rect(cell), s.rect(words));
+            let seen = words[1] < y + h;
+            assert!(!seen || words[0] + words[2] <= x + w + 0.6, "{wide}: {words:?} in {:?}", [x, y, w, h]);
+            // "Cloud" is short, and only its own room is taken.
+            assert!(seen || at == 1 || wide != 1440.0, "{wide}: {words:?} in {:?}", [x, y, w, h]);
+            let sign = s.rect(s.all(".helpers-line .helpers-model .ico")[at]);
+            assert!(sign[1] >= y && sign[1] + sign[3] <= y + h, "{wide}: its sign stays: {sign:?}");
+        }
+        goes(&mut s, Key::Down);
+    }
+}
+
+/// One line for each time, in the size of the list: signs, the folder or the branch, when it began and how long it took. What is
+/// as it was the time before is not said again.
+#[test]
+fn the_page_of_a_helper_has_one_line_of_signs_for_each_run() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    turns(&mut s, &who[..1], 700, |it| {
+        done(it);
+        let all = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it));
+        it.ran = all.to_vec();
+        for (n, ran) in it.ran.iter_mut().enumerate() {
+            ran.at = now - (30 - 10 * n as i64) * 60_000;
+            (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
+        }
+        it.ran[2].folder = format!("/nova/copies/{}", it.id);
+        it.ran[2].lies = Some(nova_model::Lies::Copy);
+        (it.branch, it.touched) = (Some("fix/rounding".into()), now - 60_000);
+        it.times = Default::default();
+    });
+    away(&mut s);
+    s.run(600.0);
+    chooses(&mut s, "Part 1");
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("runs-{wide}"));
+        let lines = s.all(".helper-run");
+        assert_eq!(lines.len(), 3, "{:?}", s.window.nova.desk.thing(who[0]).unwrap().ran);
+        let has = |what: &str| -> Vec<bool> {
+            lines.iter().map(|it| !s.window.ui.query_all_in(*it, what).unwrap().is_empty()).collect()
+        };
+        assert_eq!(has(".run-with .ico"), [true, true, false], "the agent with its model");
+        assert_eq!(has(".run-on .computer-sign"), [true, false, false]);
+        assert_eq!(has(".run-in .ico"), [true, false, true]);
+        assert_eq!(has(".run-may .ico"), [true, false, false]);
+        let texts = |what: &str| s.each(what);
+        assert_eq!(texts(".run-with"), ["Opus 5.6", "Sonnet 5.6", ""]);
+        assert_eq!(texts(".run-in"), ["shop", "", "fix/rounding"]);
+        assert_eq!(texts(".run-took"), ["10 min", "10 min", "9 min"]);
+        assert!(texts(".run-began").iter().all(|it| it.contains(':')), "{:?}", texts(".run-began"));
+        for (n, line) in lines.iter().enumerate() {
+            let rect = s.rect(*line);
+            assert!(rect[3] < 30.0, "{wide}: one line: {rect:?}");
+            let took = s.rect(s.all(".run-took")[n]);
+            assert!(took[0] + took[2] <= rect[0] + rect[2] + 0.6, "{wide}: {took:?} in {rect:?}");
+        }
+        for what in [".run-on", ".run-in", ".run-may", ".run-began"] {
+            let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)[0]).collect();
+            assert!(all.iter().all(|it| *it == all[0]), "{wide}: {what} in one column: {all:?}");
+        }
+        for text in s.all(".run-with .fades, .run-in .fades") {
+            assert!(!cut(&mut s, text), "{wide}: {} is whole", s.window.ui.text_content(text));
+        }
+    }
+    // Under the pointer and for who hears it, each line says all of it.
+    for it in s.all(".helper-run") {
+        for says in ["title", "aria-label"] {
+            let says = s.window.ui.attr(it, says).unwrap().text().unwrap().into_owned();
+            assert!(
+                ["Claude Code", "DESKTOP, Windows", "Asks before commands"].iter().all(|it| says.contains(it)),
+                "{says}"
+            );
+        }
+    }
+}
+
+/// The name, and one short line for each run with what the signs do not say. Who hears it is told all of it.
+#[test]
+fn under_the_pointer_each_run_is_one_short_line() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    let runs = |s: &mut Screen, rev, many: usize| {
+        turns(s, &who[..1], rev, |it| {
+            done(it);
+            it.ran = (0..many).map(|n| ran("Office PC", ["claude-opus-5-6", "claude-sonnet-5-6"][n % 2])).collect();
+            for (n, ran) in it.ran.iter_mut().enumerate() {
+                ran.at = now - (many - n) as i64 * 10 * 60_000;
+                (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
+                ran.pick.effort = Some("high".into());
+            }
+            it.ran[many - 1].folder = format!("/nova/copies/{}", it.id);
+            it.ran[many - 1].lies = Some(nova_model::Lies::Copy);
+            it.ran[many - 1].rights = Some(nova_model::Rights::Reads);
+            (it.branch, it.touched, it.times) = (Some("fix/rounding".into()), now - 4 * 60_000, Default::default());
+        });
+        away(s);
+        s.run(600.0);
+        let at = names(s).iter().position(|it| it == "Part 1").unwrap();
+        let line = s.all(".helpers-line")[at];
+        (title(s, line), s.window.ui.attr(line, "aria-label").unwrap().text().unwrap().into_owned())
+    };
+    let (over, heard) = runs(&mut s, 700, 2);
+    let (_, lines) = over.split_once('\n').unwrap();
+    assert_eq!(
+        lines,
+        "Opus 5.6 on Office PC, in shop, 10 min\nSonnet 5.6 on Office PC, on fix/rounding, only reads, 6 min"
+    );
+    let all = [
+        "Claude Code, Opus 5.6, High",
+        "Office PC, Windows",
+        "Folder shop",
+        "Asks before commands",
+        "Its own copy",
+        "Began",
+    ];
+    for it in all {
+        assert!(heard.contains(it), "{it} is heard: {heard}");
+    }
+    let (over, heard) = runs(&mut s, 701, 6);
+    let lines: Vec<_> = over.lines().skip(1).collect();
+    assert_eq!(lines.len(), 4, "{over}");
+    assert!(lines[2].contains("on fix/rounding") && lines[3] == "and 3 before", "{over}");
+    assert_eq!(heard.matches("Began").count(), 6, "{heard}");
+}
+
+/// Also when it ran on another day, and when the names are in capitals: all of it is whole, and the day is said once.
+#[test]
+fn a_run_of_another_day_and_a_name_in_capitals_are_whole() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (_, who) = parts(&mut s, 2);
+    let now = s.window.nova.desk.now();
+    turns(&mut s, &who, 700, |it| {
+        done(it);
+        it.name = if it.id == who[0] { "MENDS THE ROUNDING" } else { "WATCHES WWW" }.into();
+        it.ran = ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
+        for (n, ran) in it.ran.iter_mut().enumerate() {
+            // Both on one day, whatever time it is now.
+            ran.at = now - now.rem_euclid(86_400_000) - (36 * 60 - 10 * n as i64) * 60_000;
+            ran.pick.effort = Some("high".into());
+        }
+        it.branch = Some("fix/rounding".into());
+    });
+    away(&mut s);
+    s.run(600.0);
+    for name in s.all(".helpers-name") {
+        assert!(!cut(&mut s, name), "{}", s.window.ui.text_content(name));
+    }
+    for (on, name) in s.all(".helpers-on").into_iter().zip(s.all(".helpers-on .computer-name")) {
+        let (on, name) = (s.rect(on), s.rect(name));
+        assert!(name[1] > on[1] + on[3] || name[0] + name[2] <= on[0] + on[2] + 0.6, "{name:?} in {on:?}");
+    }
+    chooses(&mut s, "MENDS THE ROUNDING");
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 1.0);
+        s.run(400.0);
+        s.still(&format!("runs-another-day-{wide}"));
+        for text in s.all(".run-with .fades, .run-in .fades") {
+            assert!(!cut(&mut s, text), "{wide}: {} is whole", s.window.ui.text_content(text));
+        }
+    }
+    let began = s.each(".run-began");
+    assert!(began[0].contains(' ') && !began[1].contains(' '), "{began:?}");
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.
@@ -338,7 +647,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
         for it in &words {
             let part = match it.as_str() {
                 "Needs you" => "needs you",
-                "Waiting" => "wait",
+                "Waits" => "wait",
                 "Done" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",
@@ -863,4 +1172,91 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
     s.until("its page has the way", |s| s.all(".helpers-talk [data-does=again]").len() == 1);
     s.press(".helpers-talk [data-does=again]");
     s.until("it was told", |s| s.window.nova.desk.thing(id).is_some_and(|it| !it.settled));
+}
+
+/// `NOVA_PICTURES=<folder>`: three helpers and the pages of each, with the same rows in every version. A Nova of before does not
+/// know what stands more in them, and leaves it out.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_who_helps() {
+    use serde_json::{Value, json};
+    for look in ["night", "ultra"] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        let (_, who) = parts(&mut s, 3);
+        let now = s.window.nova.desk.now();
+        let host = |name: &str, system: &str| json!({"id": uuid::Uuid::from_u128(name.len() as u128), "name": name, "system": system, "version": "0.0.10"});
+        let ran = |ago: i64, model: &str, folder: &str, lies: &str| {
+            json!({"at": now - ago * 60_000, "host": host("DESKTOP", "windows"), "folder": folder, "lies": lies, "rights": "asks",
+                "pick": {"agent": "claude", "model": model, "effort": "high"}})
+        };
+        let own = format!("C:\\nova\\copies\\{}", who[0].0);
+        let more = [
+            json!({"name": "Prices", "branch": "naid/prices", "ran": [ran(42, "claude-opus-5-6", "C:\\work\\shop", "project"), ran(17, "claude-sonnet-5-6", &own, "copy")]}),
+            json!({"name": "Release", "follows": "DESKTOP", "ran": [ran(9, "claude-sonnet-5-6", "C:\\work\\shop", "project")]}),
+            json!({"name": "Letter", "cloud": true, "ran": []}),
+        ];
+        for (n, more) in more.into_iter().enumerate() {
+            turns(&mut s, &who[n..=n], 700 + n as u64, |it| {
+                let mut row = serde_json::to_value(&*it).unwrap();
+                let Value::Object(more) = more.clone() else { unreachable!() };
+                row.as_object_mut().unwrap().extend(more);
+                *it = serde_json::from_value(row).unwrap();
+                it.answers =
+                    Some(Pick { agent: "claude".into(), model: Some("claude-sonnet-5-6".into()), effort: None });
+                done(it);
+            });
+        }
+        for wide in [1440.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(500.0);
+            away(&mut s);
+            s.still(&format!("helpers-{look}-{wide}-list"));
+            for name in ["Prices", "Release", "Letter"] {
+                chooses(&mut s, name);
+                away(&mut s);
+                s.run(400.0);
+                s.still(&format!("helpers-{look}-{wide}-{name}"));
+                s.press(".helpers-back");
+                s.run(500.0);
+            }
+        }
+    }
+}
+
+/// A helper is a session: its line is taken as a row of the list is, and a press still goes to it.
+#[test]
+fn a_helper_is_taken_from_its_line_and_stands_beside() {
+    let mut s = Screen::new();
+    let (_, who) = parts(&mut s, 2);
+    let line = s.all(".helpers-line")[0];
+    let from = s.middle(line);
+    let pane = s.one(".pane.on");
+    let [x, y, w, h] = s.rect(pane);
+    s.pulls(from, (x + w * 0.97, y + h * 0.5));
+    s.run(400.0);
+    assert_eq!(s.all(".pane").len(), 3, "the session, the list of its helpers, and this one");
+    let there = s.window.nova.desk.tab().unwrap().panes().iter().map(|it| it.view.thing()).collect::<Vec<_>>();
+    assert!(who.iter().any(|it| there.contains(&Some(*it))), "{there:?}");
+}
+
+/// Without a hand too, by the keys: it opens, or another session gets it.
+#[test]
+fn a_helper_is_given_by_the_keys_of_its_line() {
+    let mut s = Screen::new();
+    let (_, who) = parts(&mut s, 2);
+    let line = s.all(".helpers-line")[0];
+    s.window.ui.focus(line);
+    s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
+    s.run(300.0);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Give to\u{2026}"]);
+    s.choose("Give to\u{2026}");
+    s.run(300.0);
+    let first = s.each(".pop:not(.closing) .mi").remove(0);
+    s.choose(&first);
+    s.run(300.0);
+    let said = s.window.nova.note().unwrap_or_default().to_owned();
+    assert_eq!(said, format!("Given to {first}"));
+    assert!(who.iter().all(|it| s.window.nova.desk.paper(*it).files.is_empty()), "not to itself");
 }

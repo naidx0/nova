@@ -32,8 +32,13 @@
 /* They stand where they end from the first picture on and slide there (`slides` in mod.rs), so nothing is laid out on the way. */
 .moves, .moves :is(.tab-place, .bundle-place) { overflow: visible; }
 .moves :is(.tab-place, .bundle-place).bye { transition: opacity var(--row) var(--lands); }
+/* Also by key, where nothing else takes its time. */
+.opens :is(.tab-place, .bundle-place).bye { transition-duration: var(--slides); }
 .tab-place.bye { order: var(--was); width: 0; opacity: 0; }
 .tab-place.bye .tab { background: none; }
+/* It fades with the edge of the row (`fades` in glide.rs), however late a picture is, and stays until that says it is over. */
+.fades-out { animation: stays-out var(--lives); }
+@keyframes stays-out { from, to { outline-offset: 0; } }
 /* The one line of the window: before the first page of the browser. */
 .tab-place.parts { width: calc(var(--wide) * 1px + 17px); }
 .tab-place.parts.bye { width: 0; }
@@ -53,8 +58,8 @@
 .bundle .calls { right: 2px; top: 1px; }
 .bundle-hue { position: absolute; left: 10px; right: 14px; bottom: 0; height: 2px; border-radius: 1px; background: var(--hue); pointer-events: none; }
 .bundle-line { position: relative; }
-.bundle-forget { position: absolute; right: 6px; top: 6px; opacity: 0; }
-.bundle-line:hover .bundle-forget, .bundle-forget:focus-visible { opacity: 1; }
+.bundle-forget { position: absolute; right: 6px; top: 6px; pointer-events: none; opacity: 0; }
+.bundle-line:hover .bundle-forget, .bundle-forget:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .bundle-line:is(:hover, :has(.bundle-forget:focus-visible)) { --when-seen: 0; }
 .bundle-dot { display: block; width: 10px; height: 10px; border-radius: 5px; background: var(--hue); }
 /* The one that it has now. */
@@ -75,9 +80,9 @@
 .tab .mark .rests { color: inherit; }
 .tab .sign { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
 .tab .sign > .glyph { color: var(--step); }
-.tab .cross { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--words3); opacity: 0; }
+.tab .cross { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--words3); pointer-events: none; opacity: 0; }
 .tab .cross .ico { width: 14px; height: 14px; }
-.tab.on .cross, .tab:hover .cross, .tab .cross:focus-visible { opacity: 1; }
+.tab.on .cross, .tab:hover .cross, .tab .cross:focus-visible { opacity: 1; pointer-events: auto; }
 .tab .cross:hover { background: var(--pressed); }
 /* What is not to be seen takes no room from the name. Behind a sound it does: that stands still when the pointer comes. */
 .tab-place:not(.bye) > .tab:not(.on):not(:hover) .fades + .cross:not(:focus-visible) { width: 0; margin-left: -8px; }
@@ -110,7 +115,9 @@
 .new { flex: none; width: 32px; height: var(--tab-high); margin: 8px 0 0; display: grid; place-items: center; border-radius: var(--r-tab); color: var(--words2); app-region: no-drag; }
 .new:hover { background: var(--raised); }
 /* On their way they pass over the place of the new tab, which would take the press. */
-.tabs ~ :is(.new, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.closed-place { flex: none; width: 24px; }
+.closed-tabs { width: 24px; color: var(--words3); }
 .hold { flex: 1 0 12px; align-self: stretch; }
 
 .system { flex: none; display: flex; app-region: no-drag; }

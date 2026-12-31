@@ -192,6 +192,82 @@ fn another_computer_hears_of_each_change_once() {
     assert!(there.write(Keep::Soon, |w| w.same("")).unwrap().0.is_empty());
 }
 
+/// The person looks for it by what is in the file, by its name or by its talk, and by several of these together. An agent
+/// finds it by what is said of it.
+#[test]
+fn the_person_finds_a_file_by_the_words_in_it_and_by_its_talk() {
+    let (_folder, mut store) = place();
+    let talk = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Thread { pick: None }, "Hotels".into(), 1);
+    store.write(Keep::Soon, |w| w.put_thing(talk.clone())).unwrap();
+    makes(&mut store, "a", &Piece { thing: talk.id, ..new("oslo.md", "Three nights", DAY) });
+    makes(&mut store, "b", &new("tea.md", "What sold", 2 * DAY));
+    let after = |store: &Store, before, count| store.finder().unwrap().unread(before, count).unwrap();
+    let unread = |store: &Store| after(store, i64::MAX, 10).into_iter().map(|it| it.1).collect::<Vec<_>>();
+    assert_eq!(unread(&store), [at_shop("tea.md"), at_shop("oslo.md")]);
+    // One that cannot be read now is passed, and the next one is asked for.
+    let (first, _) = after(&store, i64::MAX, 1).remove(0);
+    let next = after(&store, first, 1).remove(0);
+    assert_eq!((&*next.1, after(&store, next.0, 1).len()), (&*at_shop("oslo.md"), 0));
+    store.write(Keep::Soon, |w| w.reads(&at_shop("oslo.md"), "Near the harbour, with breakfast")).unwrap();
+    store.write(Keep::Soon, |w| w.reads(&at_shop("tea.md"), "")).unwrap();
+    assert!(unread(&store).is_empty());
+    let looks = |store: &Store, words: &str| {
+        let all = store.finder().unwrap().searches_made(words, NOVA, 10, |_| true).unwrap();
+        all.into_iter().map(|it| it.name).collect::<Vec<_>>()
+    };
+    for words in ["harbour", "BREAK", "hotels", "hotels harb", "oslo breakfast", "nights hotel"] {
+        assert_eq!(looks(&store, words), ["oslo.md"], "{words}");
+    }
+    assert_eq!((looks(&store, "md").len(), looks(&store, "harbour sold").len(), looks(&store, "").len()), (2, 0, 0));
+    // A word of a script whose vowels are signs of their own.
+    makes(&mut store, "c", &new("हिन्दी चाय.md", "", 3 * DAY));
+    assert_eq!(
+        (looks(&store, "हिन्दी"), looks(&store, "harbour")),
+        (vec!["हिन्दी चाय.md".to_owned()], vec!["oslo.md".to_owned()])
+    );
+    assert!(finds(&store, "harbour").is_empty(), "an agent hears nothing of what is in it");
+}
+
+/// However many files of code hold the word, too.
+#[test]
+fn what_the_person_does_not_see_takes_no_place_among_what_is_found() {
+    let (_folder, mut store) = place();
+    makes(&mut store, "tea", &new("tea.md", "", DAY));
+    for n in 0..20 {
+        makes(&mut store, &n.to_string(), &new(&format!("tea {n}.py"), "", 2 * DAY + n));
+    }
+    let shows = |it: &Piece| matches!(&it.is, Made::File(url) if !files::is_code(url));
+    let all = store.finder().unwrap().searches_made("tea", NOVA, 10, shows).unwrap();
+    assert_eq!(all.into_iter().map(|it| it.name).collect::<Vec<_>>(), ["tea.md"]);
+}
+
+/// In parts, each once and in the order of the whole, also when many are of one moment and one of them is gone.
+#[test]
+fn what_is_more_than_a_window_gets_at_once_comes_in_parts() {
+    let (_folder, mut store) = place();
+    for n in 0..70 {
+        makes(&mut store, &n.to_string(), &new(&format!("sheet {n}.md"), "", n / 20));
+    }
+    let ids = |all: &[Piece]| all.iter().map(|it| (it.at, it.id)).collect::<Vec<_>>();
+    let whole = ids(&all(&store));
+    let mut parts = ids(&store.finder().unwrap().library(NOVA, 15).unwrap());
+    assert_eq!(parts.len(), 15);
+    loop {
+        let next = ids(&store.finder().unwrap().library_after(NOVA, *parts.last().unwrap(), 15).unwrap());
+        if next.is_empty() {
+            break;
+        }
+        parts.extend(next);
+    }
+    assert_eq!(parts, whole);
+    // One that is not in the list at all any more: all of that moment are given, and none is left out.
+    let after = ids(&store.finder().unwrap().library_after(NOVA, (1, PieceId::new()), 70).unwrap());
+    assert_eq!(after, whole.iter().copied().filter(|it| it.0 <= 1).collect::<Vec<_>>());
+    let gone = all(&store)[14].clone();
+    store.write(Keep::Soon, |w| w.lies(&at_shop(&gone.name), false)).unwrap();
+    assert_eq!(ids(&store.finder().unwrap().library_after(NOVA, (gone.at, gone.id), 15).unwrap()), whole[15..30]);
+}
+
 /// Every Nova so far wrote down what a turn made, and in any talk, not only one of Nova.
 #[test]
 fn what_was_made_before_is_known_from_the_talks() {
@@ -205,6 +281,7 @@ fn what_was_made_before_is_known_from_the_talks() {
         agent: String::new(),
         wrote: vec![],
         offers: None,
+        read: None,
         goes_on: None,
         steered: None,
         made: vec![at_shop("before.md"), "http://localhost:3000/".into()],
@@ -226,9 +303,11 @@ fn what_was_made_before_is_known_from_the_talks() {
 #[test]
 fn one_word_in_ten_thousand_is_found_at_once() {
     let (_folder, mut store) = place();
+    // Only the clock needs all of them, and a debug build does not ask it. Week 77 is older than the 200 a window has.
+    let many = if cfg!(debug_assertions) { 300 } else { 10_000 };
     store
         .write(Keep::Soon, |w| {
-            (0..10_000).try_for_each(|n| {
+            (0..many).try_for_each(|n| {
                 w.makes(
                     &n.to_string(),
                     new(&format!("sheet {n}.md"), &format!("Prices of week {n} for tea and cups"), n),
@@ -250,5 +329,70 @@ fn one_word_in_ten_thousand_is_found_at_once() {
     eprintln!("{took:?}");
     if !cfg!(debug_assertions) {
         assert!(took.iter().all(|it| it.as_millis() < 10), "{took:?}");
+    }
+}
+
+/// Every text of this repository, cut into 2,000 files of 20 KB, as words that differ as much as those of real work.
+/// `cargo test --release -p nova-store --test library -- --ignored --nocapture how_large`
+#[test]
+#[ignore = "a measure"]
+fn how_large_the_index_of_the_words_in_files_gets() {
+    let mut texts = String::new();
+    let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))];
+    while let Some(folder) = folders.pop() {
+        let mut all: Vec<_> = std::fs::read_dir(folder).unwrap().map(|it| it.unwrap()).collect();
+        all.sort_by_key(|it| it.file_name());
+        for it in all {
+            let (path, name) = (it.path(), it.file_name().to_string_lossy().into_owned());
+            if it.file_type().unwrap().is_dir() {
+                if !name.starts_with('.') && name != "target" && name != "node_modules" {
+                    folders.push(path);
+                }
+            } else if [".rs", ".md", ".css", ".py"].iter().any(|end| name.ends_with(end)) {
+                texts += &String::from_utf8_lossy(&std::fs::read(path).unwrap());
+            }
+        }
+    }
+    let letters: Vec<char> = texts.chars().collect();
+    let files: Vec<String> = letters.chunks_exact(20_000).cycle().take(2_000).map(|it| it.iter().collect()).collect();
+    eprintln!("{} different ones of 2000", files.len().min(letters.len() / 20_000));
+    for most in [20_000, 10_000, 8_000, 4_000] {
+        let (folder, mut store) = place();
+        let size = |store: Store| {
+            drop(store);
+            let db = rusqlite::Connection::open(folder.path().join("nova.db")).unwrap();
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+            let own = db.query_row("SELECT coalesce(sum(length(block)), 0) FROM made_in_data", [], |row| row.get(0));
+            (std::fs::metadata(folder.path().join("nova.db")).unwrap().len(), own.unwrap())
+        };
+        store
+            .write(Keep::Soon, |w| {
+                (0..2_000).try_for_each(|n| w.makes(&n.to_string(), new(&format!("{n}.md"), "A line", n)))
+            })
+            .unwrap();
+        let (was, _): (u64, i64) = size(store);
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let cut: Vec<String> = files.iter().map(|it| it.chars().take(most).collect()).collect();
+        let (began, mut longest) = (Instant::now(), std::time::Duration::ZERO);
+        // As many at a time as after an update.
+        for (n, all) in cut.chunks(200).enumerate() {
+            let one = Instant::now();
+            store
+                .write(Keep::Soon, |w| {
+                    let mut names = (n * 200..).map(|n| at_shop(&format!("{n}.md")));
+                    all.iter().try_for_each(|words| w.reads(&names.next().unwrap(), words))
+                })
+                .unwrap();
+            longest = longest.max(one.elapsed());
+        }
+        let took = began.elapsed();
+        let finds = Instant::now();
+        let found = store.finder().unwrap().searches_made("sentence memory", NOVA, 50, |_| true).unwrap().len();
+        let finds = finds.elapsed();
+        let (now, own) = size(store);
+        let (more, own) = ((now - was) as f64 / 1e6, own as f64 / 1e6);
+        eprintln!(
+            "{most} letters: {more:.1} MB, {own:.1} of it the words, filled in {took:.1?}, at most {longest:.0?} at once, {found} found in {finds:.1?}"
+        );
     }
 }

@@ -12,7 +12,7 @@
   --good: #1fb85c; --ask: #6ea4ff; --ask-words: #6ea4ff; --link: #9cbcf2; --stopped: #ff6b57; --idle: #999999; --at-rest: #7d7d7d; --idle-on-glass: #c9c9c9; --hand: #2563d9; --on-white: #0b0b0b;
 
   /* Not named on that page: what stands on these, and what lies over a surface that it does not know. */
-  --box: #3a3a3a; --box-rim: #4a4a4a; --box-small: #242424; --page-near: color-mix(in srgb, var(--page) 93%, transparent); --kind-on: #202020; --row-rests: #a3a3a3; --row-read: #c4c4c4; --row-works: #dcdcdc; --row-light: #ffffff; --row-shade: #747474;
+  --box: #3a3a3a; --box-rim: #4a4a4a; --page-near: color-mix(in srgb, var(--page) 93%, transparent); --kind-on: #202020; --row-rests: #a3a3a3; --row-read: #c4c4c4; --row-works: #dcdcdc; --row-light: #ffffff; --row-shade: #747474;
   --face-white: var(--words); --face-coral: #d0705a; --face-amber: #a9803a; --face-green: #5a9668; --face-blue: #6189bd; --face-violet: #8f7ec8; --face-pink: #bf7095; --edge: #1c1c1c; --hair: #333; --down: #2a2a2a; --output: #a2a2a2; --under-output: #101010; --on-surface: #9d9d9d;
   --picked: #363636; --hover: #1a1a1a; --now: #cfcfcf; --on-glass: #dcdcdc; --menu: #dedede; --line: #181818; --answer: #ededed; --send: #fafafa;
   /* Helpers, told apart. None is a pure green, blue or red: these say how something stands. */
@@ -26,6 +26,8 @@
   --under: rgb(255 255 255 / 7%); --soft: rgb(255 255 255 / 9%); --soft-on: rgb(255 255 255 / 16%);
   /* The signs of places that things come from, in the colours that they have everywhere. */
   --gmail-a: #4285f4; --gmail-b: #34a853; --gmail-c: #fbbc04; --gmail-d: #ea4335; --gmail-e: #c5221f; --messages: #34c759; --slack-a: #e01e5a; --slack-b: #36c5f0; --slack-c: #2eb67d; --slack-d: #ecb22e; --linear: #7d87e8; --sentry: #9a86c8; --learned: #211f28; --learned-over: #2a2733; --learned-sign: #c3b4ef;
+  /* What kind of thing something is, behind its sign: see `Of` in boxed.rs. Each means the same everywhere. */
+  --of-web: var(--face-blue); --of-files: #4d9490; --of-keys: var(--face-amber); --of-computers: #74808e; --of-agents: var(--face-coral); --of-memory: var(--face-violet); --of-looks: var(--face-pink); --of-letters: var(--face-green);
   --selection: rgb(250 250 250 / 22%);
   --claude: #d97757; --codex: #c4cede; --gemini: #5c8cff; --grok: #d6d6d6; --xai: #9a8ee6; --google: #57b368; --meta: #4f94f5; --amazon: #f2a33c;
 
@@ -37,6 +39,8 @@
   --output-type: 400 12.5px/19px 'Geist Mono';
   /* Over the box of a new tab, what one looks for, and digits that are read out across a room. */
   --hello: 500 25px/32px 'Geist'; --finds: 500 17.5px/24px 'Geist'; --aloud: 500 35px/42px 'Geist';
+  /* A sentence that is remembered: one comes to read it. */
+  --knows: 400 18px/27px 'Geist';
   /* In a wide room what one reads and types is half a step larger. */
   --talk-wide: 400 15px/24px 'Geist'; --asked-wide: 500 15px/24px 'Geist';
 
@@ -51,6 +55,8 @@
   /* What one of several shows goes the way of the plate under them, also by key, and a pane slides in the same time. `SLIDES`
      in rove.rs is the same. */
   --slides: 160ms;
+  /* The light of a row on glass goes out in this, and comes at once. */
+  --lets-go: 80ms;
   /* What is settled comes. */
   --unrolls: 160ms;
   /* The same for what goes out of a row, a tab or a line of the list: by key it is gone at once. */
@@ -72,13 +78,43 @@
   --rests: 200ms;
   /* A button that comes under the pointer takes no press before one could see it. */
   --seen: 250ms;
+  /* What fades with the edge of a row is drawn until that says it is over (`fades` in glide.rs): longer than any of it takes. */
+  --lives: 60s;
 }
+/* The next one of the same kind came under a pointer that stays where it pressed (`listen` in press.rs). */
+:root.goes-on { --seen: 0ms; }
 /* What a key does is there with the next picture (`listen` in press.rs). */
-:root.by-key { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; }
+:root:is(.by-key, .afar) { --comes: 0ms; --goes: 0ms; --unrolls: 0ms; --row: 0ms; --lets-go: 0ms; }
+/* Until the next press the window counts as led by keys. A list with the pointer on it is led by the hand. */
+:root.by-key :is(.glass, .pop):hover { --lets-go: 80ms; }
+/* Seen from another computer each picture on the way had to be sent (pace.rs). */
+:root.afar { --slides: 0ms; --turns: 0ms; --changes: 0ms; --glides: 0ms; }
 
+/* Glass, in three kinds and no fourth, the same on both systems. Small pills are clear: one sees what lies behind. The box and
+   what opens are frosted: a colour lies behind them and never a shape. What one reads for minutes is deep, nearly solid. Each has
+   the light of its row: under the pointer, and one step more for the one that the keyboard chose. */
+:root {
+  /* How much colour comes through what opens, and through what one reads for minutes: 0 is none, and as much as 0.0.10 let
+     through were 0.83 and 2.6. Every word is read and no line of a talk is a shape up to 0.45 and 1.35. More colour needs
+     more blur, and more blur takes longer, so Settings blur as much as their colour asks for. */
+  --frost-colour: 0.42; --deep-colour: 0.3;
+  --solid: rgb(38 38 38); --frosts: rgb(48 48 48); --clears: 3.5%;
+  --clear-fill: rgb(255 255 255 / var(--clears)); --clear-filter: blur(8px) nova-glass(); --clear-over: rgb(255 255 255 / 8%); --clear-held: rgb(255 255 255 / 12%);
+  --frost-fill: color-mix(in srgb, var(--frosts) 62%, transparent); --frost-filter: blur(24px) saturate(1.6) brightness(var(--frost-colour)); --frost-over: rgb(255 255 255 / 9%); --frost-held: rgb(255 255 255 / 16%);
+  --deep-fill: color-mix(in srgb, var(--solid) 88%, transparent); --deep-filter: blur(calc(49px + 50px * var(--deep-colour))) saturate(1.6) brightness(var(--deep-colour)); --deep-over: rgb(255 255 255 / 8%); --deep-held: rgb(255 255 255 / 14%);
+  /* The box has the ground that it had when it was solid, and a little of what is behind it: it has no rim and stands out
+     from the page by that ground alone. Its quiet words are read over a white picture and are no typed ones. */
+  --writes: rgb(56 56 56); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) saturate(1.6) brightness(0.35);
+  /* Around what is said over the box, without a rim: the page itself where nothing lies behind. */
+  --around-fill: color-mix(in srgb, var(--page) 70%, transparent); --around-filter: blur(12px);
+  /* Over a page of the browser, which is no part of the picture that the kit blurs. */
+  --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
+}
 /* WebKit draws below the window, so the system blurs that page and it needs its own tint. */
-:root.clear { --pop-fill: rgb(255 255 255 / 3.5%); --pop-filter: blur(8px) nova-glass(); --pop-over-web: rgb(38 38 38 / 70%); --call-fill: var(--pop-fill); --call-over-web: var(--pop-over-web); --call-filter: var(--pop-filter); }
-@media (prefers-reduced-transparency: reduce) { :root.clear { --pop-fill: rgb(38 38 38); --pop-over-web: var(--pop-fill); --pop-filter: none; } }
+:root.clear { --over-web: color-mix(in srgb, var(--solid) 70%, transparent); }
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root.clear { --clear-fill: var(--solid); --frost-fill: var(--solid); --deep-fill: var(--solid); --over-web: var(--solid); --clear-filter: none; --frost-filter: none; --deep-filter: none; --around-fill: var(--page); --around-filter: none; }
+}
 
 /* The names under which the kit asks for the same things. */
 :root {
@@ -86,8 +122,10 @@
   --l1: rgb(255 255 255 / 7%); --l2: rgb(255 255 255 / 10%); --l3: rgb(255 255 255 / 15%); --l4: rgb(255 255 255 / 24%);
   --bg-1: var(--window); --bg-2: var(--window); --bg-3: var(--page); --bg-4: var(--raised); --bg-5: var(--surface);
   --fill-1: rgb(255 255 255 / 3%); --fill-2: var(--under); --fill-3: rgb(255 255 255 / 10%); --fill-4: rgb(255 255 255 / 15%);
-  --call-fill: rgb(38 38 38); --call-over-web: var(--call-fill); --call-filter: none; --pop-over-web: rgb(38 38 38 / 90%); --pop-fill: rgb(76 76 76 / 38%); --pop-filter: blur(18px) saturate(1.5) brightness(0.51);
-  --rim: inset 0 0 0 1px rgb(255 255 255 / 9%); --pop-shadow: 0 8px 28px rgb(0 0 0 / 30%), var(--rim);
+  --pop-fill: var(--frost-fill); --pop-filter: var(--frost-filter);
+  --rim: inset 0 0 0 1px rgb(255 255 255 / 4.5%); --opens-shadow: 0 8px 28px rgb(0 0 0 / 30%), var(--rim); --pop-shadow: var(--opens-shadow);
+  /* What opens has half of the light on its edge. A pill has little else to be seen by, and Settings are read for minutes. */
+  --stays-shadow: 0 8px 28px rgb(0 0 0 / 30%), inset 0 0 0 1px rgb(255 255 255 / 9%);
   --pop-shadow-busy: var(--pop-shadow);
   --glass-t1: var(--words); --glass-t2: var(--on-glass); --glass-t3: var(--words3); --glass-t4: var(--idle);
   --glass-l1: rgb(255 255 255 / 10%); --glass-l2: rgb(255 255 255 / 16%);

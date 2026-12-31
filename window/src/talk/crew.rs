@@ -440,7 +440,7 @@ fn passes(doc: &mut Document, lines: NodeId, has: Vec<String>) {
     let has: Vec<_> = has.into_iter().zip(cards).collect();
     let now = |key: &String| has.iter().position(|it| it.0 == *key);
     let gone = had.iter().filter(|it| now(&it.0).is_none()).count();
-    if gone > 0 && !doc.reduced_motion {
+    if gone > 0 && !crate::pace::at_once(doc) {
         let line = LINE * doc.current_zoom(lines);
         for (n, (key, node)) in has.iter().enumerate() {
             let from = had.iter().position(|it| it.0 == *key);
@@ -665,15 +665,16 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let of = it.thing.zip(it.copy.as_ref()).filter(|_| copied);
     let next = it.next(thing);
     let acts = |doc: &mut Document, at| {
-        if let Some(id) = it.thing.filter(|_| !next.is_empty()) {
-            goes_on(doc, at, id, next, &it.does)
+        if let Some(id) = it.thing.filter(|_| !next.is_empty() || it.elsewhere.is_some()) {
+            goes_on(doc, at, id, next, it.elsewhere.as_ref(), &it.does)
         } else {
             of.map_or(at, |(of, copy)| {
                 take_over(doc, at, of, nova.desk.thing(of).map_or(&it.does, |it| &it.name), copy)
             })
         }
     };
-    card(
+    let heard = marks::listed(&[&it.does, &it.role, &it.by, on, &does]);
+    let node = card(
         doc,
         at,
         &Card {
@@ -688,12 +689,13 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             } else {
                 &it.role
             },
-            on: it.on.as_ref(),
+            // The sign of one that is away names it already.
+            on: it.on.as_ref().filter(|_| it.away.is_none()),
             step: &step,
             time: (!copied).then_some(&time as Part),
             end: stop.is_some().then_some(&end as Part),
-            acts: (of.is_some() || !next.is_empty()).then_some(&acts as Part),
-            heard: marks::listed(&[&it.does, &it.role, &it.by, on, &does]),
+            acts: (of.is_some() || !next.is_empty() || it.elsewhere.is_some()).then_some(&acts as Part),
+            heard: heard.clone(),
             title,
             class: match stands {
                 Fares::Needs if it.asks => "calls-you",
@@ -704,13 +706,18 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             },
             goes: to.map(|to| opens(move |n| helpers::shows(n, thing, to))),
         },
-    )
+    );
+    if let Some(button) = doc.query_all_in(node, ".helper").into_iter().flatten().next() {
+        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.role, &it.by]) } else { heard };
+        signs::hears_gone(doc, button, heard, it.away.as_ref());
+    }
+    node
 }
 
 /// What it does now or what came of it, in words.
 pub fn does(it: &Helper, copy: Option<&str>) -> String {
     match copy {
-        _ if let Some((says, _)) = &it.away => says.clone(),
+        _ if let Some(who) = &it.away => who.says(),
         _ if it.fares(0) == Fares::Aside => words::ASIDE.into(),
         _ if it.asks && it.took.is_none() && !it.question.is_empty() => it.question.clone(),
         _ if it.asks && it.took.is_none() => "Needs you".into(),
@@ -746,6 +753,8 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
         }
         _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
         _ if it.took.is_some() => Far::Done,
+        // It has nothing in hand itself, as a session that waits, and has the same sign.
+        Fares::Waits if it.away.is_none() => return ui!(retain doc, at => <i:waits class="sign-shape"/>),
         _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
         _ => return signs::works(doc, at, it.who),
     };
@@ -757,7 +766,7 @@ pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
         ui!(retain doc, at => <span class="digits clock">{words::took_them(clock::seconds(it.since, it.since + took)).unwrap_or_default()}</span>)
     } else {
         // Of a computer that is away one knows since when, and not what goes on there.
-        clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.1))
+        clock::short(doc, at, it.away.as_ref().map_or(it.since, |it| it.seen))
     }
 }
 
@@ -777,6 +786,9 @@ fn lit(doc: &mut Document, at: NodeId, works: bool, says: Part) -> NodeId {
 fn step(doc: &mut Document, at: NodeId, it: &Helper, does: &str, over: bool) -> NodeId {
     let (works, mut lit, mut passes) = (works(it), None, None);
     let quiet = it.heard.filter(|_| works);
+    if let Some(who) = &it.away {
+        return ui!(retain doc, at => <span class="helper-step">{|doc: &mut Document, at| signs::gone(doc, at, who, true)}</span>);
+    }
     let node = ui!(retain doc, at =>
         <span class="helper-step" class:busy-step={it.busy}>
             if let Some(heard) = quiet.filter(|_| !it.busy) { <span class="helper-quiet silences">{|doc: &mut Document, at| clock::quiet(doc, at, heard, false)}</span> }
@@ -895,13 +907,21 @@ fn again_at(nova: &mut Nova, id: ThingId, from: Option<ThingId>) {
     });
 }
 
-/// What now with one that failed, or that the person stopped.
-fn goes_on(doc: &mut Document, at: NodeId, id: ThingId, next: &[&'static str], name: &str) -> NodeId {
-    let (again, without) = (next[0], next.get(1).copied());
+/// What now with one that failed, that the person stopped, or whose computer is away.
+fn goes_on(
+    doc: &mut Document,
+    at: NodeId,
+    id: ThingId,
+    next: &[&'static str],
+    elsewhere: Option<&super::relay::Way>,
+    name: &str,
+) -> NodeId {
+    let (again, without) = (next.first().copied(), next.get(1).copied());
     ui!(retain doc, at =>
         <div class="helper-acts goes-on">
-            <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button>
+            if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
             if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+            if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, "card", name)} }
         </div>
     )
 }

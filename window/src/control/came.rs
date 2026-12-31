@@ -19,7 +19,7 @@ use nova_model::brain::{
     DoFeed, DoTalk, Entry as Said, Feed, Habit, Kind, Look, MailWay, Pull, Sorting, Stand, Talk, Which, counted,
     repeats_from,
 };
-use nova_model::tools::Lead;
+use nova_model::tools::{self, Lead};
 use nova_model::{Decided, DecisionId, HostId, Ms, Server, ServerId, servers::DoServer};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, PointerButton, ui};
@@ -28,12 +28,14 @@ use stencil_window::system::{OpenDialog, Pick};
 use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::row::{Entry, begun, can, just, switch_line};
 use super::table::{self, Is};
-use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, sifts, visit};
+use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, settings, sifts, visit};
 use crate::clock;
 use crate::float::Under;
 use crate::moving;
 use crate::nova::Nova;
 use crate::press::{self, choice, hand, item, press, wants_tab};
+use crate::setup;
+use crate::signs;
 use crate::start::Icon;
 use crate::unroll::rolls;
 
@@ -41,6 +43,7 @@ const FILES: usize = 12;
 const HOUR: Ms = 3_600_000;
 const DAY: Ms = 24 * HOUR;
 const FIND: &str = "find-came";
+pub const FIELD: &str = "#find-came";
 const ASK: &str = "ask-came";
 const READER: &str = "came-reader";
 const SORTS: &str = "Who sorts letters";
@@ -62,19 +65,26 @@ pub fn talks<'a>(d: &'a Desk, page: &Page) -> Vec<(usize, &'a One)> {
         };
         plain && open != Some(At::Talk(it.id)) && it.card.as_ref().is_some_and(shows)
     };
-    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1));
+    // Its computer names only cards that are open. One that is not was answered here just now, and the list does not know yet.
+    let over = move |it: &One| {
+        open != Some(At::Talk(it.id))
+            && matches!(it.stand, Stand::New | Stand::Seen)
+            && it.card.and_then(|id| d.decision(id)).is_some_and(|it| it.state != Decided::Open)
+    };
+    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1) && !over(it.1));
     all.filter(|it| page.only != Some(Only::Waits) || d.is_waiting(it.1)).collect()
 }
 
 /// The card of the letter that one reads.
 pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
-    if let Some(At::Talk(id)) = page.open { d.came().of(id)?.card } else { None }
+    if let Some(At::Talk(id)) = page.open { page.talk(d, id)?.card } else { None }
 }
 
 /// The cards that this list shows as talks. That of the letter one reads has its answers there, so it is none of them.
 pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
     let open = open_card(d, page);
-    d.letters_as_talks().into_iter().filter(|it| Some(*it) != open).collect()
+    let points = page.points.and_then(|id| page.talk(d, id)?.card);
+    d.letters_as_talks().into_iter().chain(points).filter(|it| Some(*it) != open).collect()
 }
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
@@ -102,10 +112,16 @@ pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
 
 /// All that shows and needs no answer is done with one press, and comes back with one.
 pub fn clears(nova: &mut Nova) {
+    let clock = nova.clock;
     change(nova, |page, d| {
-        let ids: Vec<_> = talks(d, page).into_iter().filter(|it| !d.is_waiting(it.1)).map(|it| it.1.id).collect();
+        let seen = table::seen(d, page, clock);
+        let ids: Vec<_> = talks(d, page)
+            .into_iter()
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_waiting(it.1))
+            .map(|it| it.1.id)
+            .collect();
         if page.asks_here() {
-            page.through.clear(d);
+            page.through.clear_in(d, &seen.asks);
         }
         if !ids.is_empty() {
             let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));
@@ -117,7 +133,7 @@ pub fn clears(nova: &mut Nova) {
 /// The pull request that is in front, if one is.
 pub fn pull_of(d: &Desk, page: &Page) -> Option<DecisionId> {
     let id = match page.open {
-        Some(At::Talk(id)) => d.came().of(id)?.card,
+        Some(At::Talk(id)) => page.talk(d, id)?.card,
         Some(_) => None,
         None => match page.through.open().filter(|_| page.reads)? {
             Asked::Need(Need::Decision(id)) => Some(id),
@@ -130,7 +146,7 @@ pub fn pull_of(d: &Desk, page: &Page) -> Option<DecisionId> {
 pub fn picture(kind: Kind) -> Icon {
     match kind {
         Kind::Mail => Icon::Inbox,
-        Kind::Message => Icon::MessageSquare,
+        Kind::Message => Icon::Message,
         Kind::Meeting => Icon::Mic,
         Kind::Agent => Icon::Cell,
         Kind::Service => Icon::Plug,
@@ -219,7 +235,7 @@ pub fn reader(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let may = came.is_some_and(|it| !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail));
     let says = name.as_deref().unwrap_or("Rules");
     ui!(retain doc, at => <div>if may || name.is_some() {
-        <h3 class="head centre-head">"Inbox"</h3>
+        {|doc: &mut Document, at| settings::head(doc, at, "Inbox")}
         <div class="settings-line"><span>{SORTS}</span>
             <button id={READER} class="act" aria-haspopup="menu" aria-label={format!("{SORTS} {says}")} on:click={press(readers)}>{says}<i:{Icon::ChevronDown12} class="caret"/></button>
         </div>
@@ -262,7 +278,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
             <div class="mail-finds">
-                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(Rc::new(finds)), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
+                {|doc: &mut Document, at| field(doc, at, nova, page)}
                 <button id="came-now" class="icon small" class:shows={busy || wrong} title="Look everywhere now" aria-label="Look everywhere now" aria-busy={busy.to_string()} disabled={busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
             </div>
             <div>{|doc: &mut Document, at| sifts::button(doc, at)}</div>
@@ -271,13 +287,29 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     </div>)
 }
 
+/// Where one says what one looks for.
+pub fn field(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let name = if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" };
+    Entry {
+        id: FIND,
+        name,
+        begins: &nova.desk.came().look.words,
+        secret: false,
+        types: Some(Rc::new(finds)),
+        enter: Rc::new(|n, _| to_lines(n)),
+        leave: Some(leaves),
+    }
+    .draw(doc, at)
+}
+
 /// The keys are for the lines again.
 fn to_lines(nova: &mut Nova) {
     nova.later(|doc, _| super::inbox(doc));
 }
 
 /// Out of the field, and nothing is looked for.
-fn leaves(nova: &mut Nova) {
+pub fn leaves(nova: &mut Nova) {
+    change(nova, |page, _| page.finds = false);
     finds(nova, "");
     empties(nova);
     to_lines(nova);
@@ -285,6 +317,10 @@ fn leaves(nova: &mut Nova) {
 
 /// The next words are what one looks for.
 pub fn searches(nova: &mut Nova) {
+    // Beside a session its field comes when one asks for it.
+    if beside::session(nova).is_some() {
+        change(nova, |page, _| page.finds = true);
+    }
     // In a narrow page what is read stands over it.
     nova.later(|doc, _| {
         let hidden = doc.get_element_by_id(FIND).is_some_and(|it| doc.rect(it).raw().w < 1.0);
@@ -370,10 +406,10 @@ pub fn judges(d: &Desk, id: Id) -> Vec<MenuItem> {
     all.push(if worth {
         item(Icon::X, "Only this one is not important", says(false, false))
     } else {
-        item(Icon::Star, "Only this one is important", says(true, false))
+        item(Icon::Flag, "Only this one is important", says(true, false))
     });
     if !who.is_empty() {
-        all.push(item(Icon::Star, format!("All from {who} is important"), says(true, true)));
+        all.push(item(Icon::Flag, format!("All from {who} is important"), says(true, true)));
         if worth {
             all.push(item(Icon::X, format!("Nothing from {who} is important"), says(false, true)));
         }
@@ -475,20 +511,20 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
 }
 
 fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    // Beside a session it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() {
+    // Over the box it leads to the lines in the same place, and a cross closes all of it.
+    if beside::session(nova).is_some() && !beside::is_aside(nova) {
         return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
     }
     ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let came = nova.desk.came();
-    let talk = if let Some(At::Talk(id)) = page.open { came.of(id) } else { None };
+    let talk = if let Some(At::Talk(id)) = page.open { page.talk(&nova.desk, id) } else { None };
     let asks = page.through.open().filter(|at| talk.is_none() && page.reads && page.asks(*at));
     let pull = pull_of(&nova.desk, page);
     // Another one is drawn anew, so that nothing written for one stands in the next.
     let key = format!("{:?} {asks:?}", page.open);
+    let late = page.through.too_late(&nova.desk).is_some() || page.through.own_too_late(&nova.desk).is_some();
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = talk {
@@ -497,7 +533,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
             } else if let Some(id) = pull {
                 <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div>
             } else if let Some(asks) = asks {
-                <div class="mail-bar"><span class="mail-from"></span><div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
                 <div class="need-place">{|doc: &mut Document, at| inbox::one(doc, at, nova, page, asks)}</div>
             }
         </div> }
@@ -511,7 +547,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
     let (short, address) = table::mailbox(nova, name);
     let there = nova.desk.place_outside(About::Talk(id)).map(|it| format!("Open in {}", it.site));
     ui!(retain doc, at => <div class="mail-bar">
-        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(on) = nova.desk.is_of(id) { <span class="mail-on" title={format!("{on} is away")}>{on}</span> }</span>
+        <span>{|doc: &mut Document, at| logo(doc, at, &it.feed, it.kind, name)}</span><span class="mail-from fades" title={address}>{short}if let Some(it) = nova.desk.absent_of(id) { <span class="mail-on">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}</span> }</span>
         if let Some(there) = there { <button class="icon" data-does="there" title={there.clone()} aria-label={there.clone()} on:click={press(move |n| _ = table::goes(n, Is::Talk(id)))}><i:{Icon::ExternalLink}/></button> }
         if let Some(thing) = it.thing.filter(|id| nova.desk.thing(*id).is_some()) { <button class="icon" data-does="session" title="Go to its session" aria-label="Go to its session" on:click={press::opens(move |n| visit(n, thing, None))}><i:{Icon::ArrowRight}/></button> }
         if it.stand == Stand::Done {
@@ -538,7 +574,7 @@ fn said(doc: &mut Document, at: NodeId, all: &[Said]) -> NodeId {
         for it in all.iter(), key = it.id {
             <div class="mail-word" class:mine={it.mine}>
                 <span class="mail-face" aria-hidden="true">{if it.mine { "Me".into() } else { letters(&it.who) }}</span>
-                <div class="mail-says"><p class="mail-by"><b>{if it.mine { "You" } else { &it.who }}</b><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></p><p class="need-read">{&it.text}</p></div>
+                <div class="mail-says"><p class="mail-by"><b>{if it.mine { "You" } else { &it.who }}</b><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></p><p class="need-read">{|doc: &mut Document, at| linked(doc, at, &it.text)}</p></div>
             </div>
         }
     </div>)
@@ -568,18 +604,31 @@ fn letters_of(page: &mut Page, id: Id) -> &mut (Option<Id>, BTreeSet<i64>, BTree
     &mut page.letters
 }
 
+/// Words that came from elsewhere. A link of Nova in them can only show something of the person's own, so one press goes
+/// there. No other one is pressed here.
+pub fn linked(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
+    let all: Vec<_> = tools::links_at(words).collect();
+    let from = |i: usize| i.checked_sub(1).map_or(0, |i| all[i].end);
+    ui!(retain doc, at => <span>
+        for (i, over) in all.iter().enumerate(), key = i {
+            <span>{&words[from(i)..over.start]}<button class="nova-link" on:click={press::opens({ let link = words[over.clone()].to_owned(); move |n| _ = setup::follows(n, &link) })}>{&words[over.clone()]}</button></span>
+        }
+        {&words[from(all.len())..]}
+    </span>)
+}
+
 /// What a letter says, and behind the dots what it repeats of those before.
 fn says(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> NodeId {
     let (own, rest) = it.text.split_at(repeats_from(&it.text));
     let (one, open) = (it.id, page.letters.0 == Some(id) && page.letters.2.contains(&it.id));
     ui!(retain doc, at => <div>
-        <p class="need-read">{own.trim_end()}</p>
+        <p class="need-read">{|doc: &mut Document, at| linked(doc, at, own.trim_end())}</p>
         if !rest.is_empty() {
             <button class="icon mail-dots" data-does="repeats" title="What it answers" aria-label="What it answers" aria-expanded={open.to_string()} on:click={press(move |n| change(n, |page, _| {
                 let open = &mut letters_of(page, id).2;
                 _ = open.remove(&one) || open.insert(one);
             }))}><i:more-horizontal/></button>
-            <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <p class="need-read mail-repeats">{rest.trim_end()}</p>))}</div>
+            <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <p class="need-read mail-repeats">{|doc: &mut Document, at| linked(doc, at, rest.trim_end())}</p>))}</div>
         }
     </div>)
 }
@@ -614,7 +663,7 @@ fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> No
 /// One message. Who points at it reads when it came.
 fn bubble(doc: &mut Document, at: NodeId, it: &Said, named: bool) -> NodeId {
     let node = ui!(retain doc, at =>
-        <div class="mail-bubble" class:mine={it.mine}>if named { <span class="mail-bubble-by">{&it.who}</span> }<p class="need-read">{&it.text}</p></div>
+        <div class="mail-bubble" class:mine={it.mine}>if named { <span class="mail-bubble-by">{&it.who}</span> }<p class="need-read">{|doc: &mut Document, at| linked(doc, at, &it.text)}</p></div>
     );
     clock::names(doc, node, "title", it.at, words::ago);
     node
@@ -631,7 +680,9 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     let id = it.id;
     // What only its computer can do does not stand here while that one is away. Done and Later wait for it.
     let away = nova.desk.is_of(id).is_some();
-    let open = |id: &DecisionId| nova.desk.decision(*id).is_some_and(|it| it.state == Decided::Open);
+    let late = page.through.too_late(&nova.desk);
+    let open =
+        |id: &DecisionId| late == Some(*id) || nova.desk.decision(*id).is_some_and(|it| it.state == Decided::Open);
     let card = it.card.filter(open).map(|id| Asked::Need(Need::Decision(id)));
     let card = card.and_then(|at| Some((at, page.through.card(&nova.desk, at)?)));
     // The letter stands here whole already, and what makes it done above it. Its answer is what is left.
@@ -655,7 +706,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
-            <p class="mail-rest" role="status">{format!("{on} is away. This is not all of {}", what(it.kind))}</p>
+            <p class="mail-rest" role="status">{|doc: &mut Document, at| signs::gone(doc, at, &on, true)}<span>{format!("This is not all of {}", what(it.kind))}</span></p>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
@@ -696,7 +747,8 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
     // What GitHub said nothing of has its card.
     let it = it.filter(|it| !it.title.is_empty());
     let asks = Asked::Need(Need::Decision(id));
-    let answers = page.through.card(&nova.desk, asks).filter(|_| card.state == Decided::Open);
+    let late = page.through.too_late(&nova.desk) == Some(id);
+    let answers = page.through.card(&nova.desk, asks).filter(|_| late || card.state == Decided::Open);
     // How much it changes stands above, file by file.
     let answers = answers.map(|card| if it.is_some() { Card { lines: None, ..card } } else { card });
     ui!(retain doc, at => <div>
@@ -800,7 +852,7 @@ pub fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Feed) -> NodeId {
 pub fn adds(nova: &mut Nova) {
     let mut all = vec![item(Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox))];
     if cfg!(target_os = "macos") && !has(nova, "messages") {
-        all.push(item(Icon::MessageSquare, "Messages on this Mac", adds_messages));
+        all.push(item(Icon::Message, "Messages on this Mac", adds_messages));
     }
     let words = if has(nova, "meetings") { "Another folder of meetings" } else { "A folder of meetings" };
     all.push(item(Icon::Mic, words, adds_meetings));
@@ -851,7 +903,7 @@ pub fn later(d: &Desk, is: Is) -> Vec<MenuItem> {
 /// Said over the foot of the page, with the way back.
 pub fn undo(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Some(it) = &nova.desk.came().just else { return ui!(retain doc, at => <div></div>) };
-    ui!(retain doc, at => <div class="glass floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.act(Desk::undo_came))))}</div>)
+    ui!(retain doc, at => <div class="glass clear floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.desk.undoes_came().into_iter().for_each(|at| super::undoes(n, at)))))}</div>)
 }
 
 /// The words go to Nova with the number of the talk, so that it reads there what it needs. Only the number: what others

@@ -161,7 +161,7 @@ fn a_window_is_shown_as_it_is_and_only_while_one_can_see_it() {
     run(5000);
     let rests = (worked() - from) / since.elapsed().as_secs_f64();
     assert_eq!(seed(&nova), before, "nothing new came");
-    let (mut new, mut last, from, since) = (0, seed(&nova), worked(), Instant::now());
+    let (mut new, mut last, since) = (0, seed(&nova), Instant::now());
     let mut n = 0u32;
     while since.elapsed() < Duration::from_secs(5) {
         n += 1;
@@ -171,12 +171,6 @@ fn a_window_is_shown_as_it_is_and_only_while_one_can_see_it() {
         new += u32::from(now != last);
         last = now;
     }
-    let moves = (worked() - from) / since.elapsed().as_secs_f64();
-    println!(
-        "rests {:.2}% of a core, moves {:.2}% with {new} pictures of {n} (it paints the other one itself)",
-        rests * 100.0,
-        moves * 100.0
-    );
     // A small one comes ten times in a second at most.
     assert!((5..=60).contains(&new) && rests < 0.01, "{new} pictures, {rests}");
 

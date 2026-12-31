@@ -33,6 +33,7 @@ pub fn begins() {
     register_embed(Embed { langs: &[FENCE, "xychart-beta", "pie"], render: chart::draw, height: chart::height });
     register_embed(Embed { langs: parts::LANGS, render: parts::draw, height: parts::height });
     crate::pages::tiny_begins();
+    stencil_markdown_view::alike(crate::talk::rows::alike);
 }
 
 /// A fence of Mermaid that is a chart becomes one of ours. What comes behind the beginning of a text changes nothing in it,

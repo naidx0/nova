@@ -1,7 +1,13 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
-use crate::{Desk, Fact, Ground, Help, Lines, SIZES, SignIns, connected::here, models::models, search::WAYS, words};
-use nova_model::{Browser, PageAnswer, Rights, ThingId, tools::Set};
+use crate::{
+    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns,
+    connected::here,
+    models::{models, start_models, starting_with},
+    search::WAYS,
+    words,
+};
+use nova_model::{Browser, PageAnswer, Rights, ThingId, Tidy, tools::Set};
 
 const LINES: [(Lines, &str, &str); 3] =
     [(Lines::One, "1", "One"), (Lines::Two, "2", "Two"), (Lines::Three, "3", "Three")];
@@ -43,6 +49,7 @@ pub const SEARCH: &str = "search-with";
 pub const CALLS: &str = "calls";
 const CALLS_ALL: &str = "calls-for-all";
 pub const BEGINS: &str = "begins-with";
+const DEFAULT_MODEL: &str = "default-model";
 const PAGES: &str = "agents-pages";
 const OPENS: &str = "agents-open";
 pub const MAY: &str = "agents-may";
@@ -61,6 +68,29 @@ const USES: [(SignIns, &str, &str); 3] = [
 const BROWSER: &str = "agents-use";
 const BROWSERS: [(&str, &str, Browser); 3] =
     [("nova", "Nova's browser", Browser::Nova), ("ask", "Ask me", Browser::Ask), ("any", "Any browser", Browser::Any)];
+/// After how many hours what nobody used goes.
+const TABS: &str = "tidy-tabs";
+const SESSIONS: &str = "tidy-sessions";
+const AFTER: [(u32, &str); 8] = [
+    (0, "Never"),
+    (6, "6 hours"),
+    (12, "12 hours"),
+    (24, "1 day"),
+    (72, "3 days"),
+    (168, "1 week"),
+    (336, "2 weeks"),
+    (720, "1 month"),
+];
+/// These to choose from, and the one that holds now though it is none of them.
+fn after(hours: &[u32], now: u32) -> Vec<(String, String)> {
+    let all = AFTER.iter().filter(|it| hours.contains(&it.0) || it.0 == now);
+    all.map(|it| (it.0.to_string(), it.1.to_owned())).collect()
+}
+/// In the words of the setting.
+pub(crate) fn tidy_name(hours: u32) -> String {
+    let known = AFTER.iter().find(|it| it.0 == hours);
+    known.map_or_else(|| crate::words::many(hours as usize, "hour", "hours"), |it| it.1.into())
+}
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
 const ON: &str = "on";
@@ -226,6 +256,17 @@ impl Desk {
                     self.names_sessions(),
                 ),
             );
+            let old = self.cannot_tidy();
+            let about = match old.len() {
+                0 => String::new(),
+                1 => format!("{} needs a newer Nova for it", old[0]),
+                _ => format!("{} need a newer Nova for it", old.join(" and ")),
+            };
+            let (tabs, sessions) = (self.closes_tabs_after(), self.settles_after());
+            let (from, now) = (after(&Tidy::TABS, tabs), tabs.to_string());
+            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", "", Way::Menu, from, now));
+            let (from, now) = (after(&Tidy::SESSIONS, sessions), sessions.to_string());
+            all.insert(6, one(SESSIONS, "Look", "Settle sessions I have not used for", &about, Way::Menu, from, now));
         }
         if let Some(at) = here(self) {
             let can = self
@@ -243,6 +284,7 @@ impl Desk {
                     can.map(|it| same(&it.label)).collect(),
                     now,
                 ));
+                all.extend(self.default_model_setting(at));
             }
         }
         if self.own_novas().next().is_some() {
@@ -295,6 +337,7 @@ impl Desk {
             SEARCH => return self.search_with(WAYS.iter().find(|it| it.0 == to).map_or(&*to, |it| it.1)),
             BEGINS => return at.is_some_and(|at| self.begin_as(at, &to)),
             _ if !known => return false,
+            DEFAULT_MODEL => return at.is_some_and(|at| self.set_default_model(at, &to)),
             "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
             "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),
             "frame" => {
@@ -315,6 +358,8 @@ impl Desk {
             "slim" => self.make_slim(!self.slim()),
             "number" => self.number_or_not(),
             "names" => self.name_or_not(),
+            TABS => to.parse().into_iter().for_each(|hours| self.close_tabs_after(hours)),
+            SESSIONS => to.parse().into_iter().for_each(|hours| self.settle_after(hours)),
             "renews" => self.renew_or_not(),
             BROWSER => BROWSERS.iter().filter(|it| it.0 == to).for_each(|it| self.browse_with(it.2)),
             CALLS => self.call_or_not(),
@@ -386,6 +431,62 @@ impl Desk {
             it.says(&it.now)
         );
         Ok(PageAnswer { set: set(now, false), ..says(text) })
+    }
+
+    fn default_model_setting(&self, at: usize) -> Option<Setting> {
+        let begins = self.begins_with(at)?;
+        let agent = self.agents_at(at)?.iter().find(|it| it.name == begins)?;
+        if agent.version.is_none() || agent.signed_in == Some(false) {
+            return None;
+        }
+        let key = |model: &str| format!("{begins}/{model}");
+        let mut models = start_models(agent, self.now).peekable();
+        let saved = self.last_pick(at);
+        let named = match saved {
+            Some(pick) => pick.model.as_deref(),
+            None => models.peek().map(|m| m.id.as_str()),
+        };
+        let now = match named {
+            Some(id) => nova_model::ModelInfo::listed(&agent.models, agent.can.own_first, id)
+                .filter(|model| models.clone().any(|it| it.id == model.id))
+                .map_or_else(|| format!("{} (unavailable)", crate::usage::model_name(id)), |model| key(&model.id)),
+            None => key(""),
+        };
+        let mut all: Vec<_> = models.map(|it| (key(&it.id), it.label.clone())).collect();
+        if named.is_none() || all.is_empty() {
+            all.insert(0, (key(""), "Agent default".into()));
+        }
+        if agent.models.is_empty() && named.is_none() {
+            return None;
+        }
+        Some(Setting {
+            key: DEFAULT_MODEL,
+            head: "Agents",
+            name: "Default model",
+            about: String::new(),
+            way: Way::Menu,
+            all,
+            now,
+        })
+    }
+
+    fn set_default_model(&mut self, at: usize, to: &str) -> bool {
+        let Some((agent, id)) = to.split_once('/') else { return false };
+        let Some(agent) = self.agents_at(at).and_then(|all| all.iter().find(|it| it.name == agent)) else {
+            return false;
+        };
+        let model = start_models(agent, self.now).find(|it| it.id == id);
+        if !id.is_empty() && model.is_none() {
+            return false;
+        }
+        let mut pick = starting_with(agent, model);
+        if let Some(usual) = model.and_then(|it| it.usual.as_ref().filter(|effort| it.efforts.contains(effort))) {
+            pick.effort = Some(usual.clone());
+        }
+        self.remember_startup(at, &pick);
+        [Show::Control, Show::Tabs, Show::Models].into_iter().for_each(|it| self.show(it));
+        self.show_boxes();
+        true
     }
 
     /// Who answers first: the program alone, or with the model that was chosen.

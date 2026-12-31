@@ -73,6 +73,8 @@ struct By {
     kin: HashMap<ThingId, BTreeSet<ThingId>>,
     /// Those that help and failed or ask.
     troubled: BTreeSet<ThingId>,
+    /// Those that their computer put away by itself, until the person has heard of it.
+    tidied: BTreeSet<ThingId>,
     pages: BTreeSet<ThingId>,
     /// How many are in a group of the person.
     groups: BTreeMap<String, usize>,
@@ -80,6 +82,10 @@ struct By {
     others: HashMap<Discriminant<Row>, BTreeSet<Uuid>>,
     /// How many rows of a computer nobody here can read.
     odd: HashMap<usize, usize>,
+    /// How many sessions a computer has.
+    sessions: HashMap<usize, usize>,
+    /// How many of all are a copy, and work somewhere else.
+    copies: usize,
 }
 
 /// What the place of others follows from: whose carrier is there, and whom a routine began.
@@ -89,7 +95,7 @@ fn kin(it: &Thing) -> Kin {
     (it.from, it.with, it.inside, it.is_thread(), it.routine.is_some(), it.made)
 }
 
-fn is_awake(it: &Thing) -> bool {
+pub(crate) fn is_awake(it: &Thing) -> bool {
     !it.settled || it.busy()
 }
 
@@ -97,6 +103,15 @@ fn less<K: std::hash::Hash + Eq, V: Ord>(all: &mut HashMap<K, BTreeSet<V>>, of: 
     if let Some(its) = all.get_mut(&of) {
         its.remove(it);
         if its.is_empty() {
+            all.remove(&of);
+        }
+    }
+}
+
+fn one_less(all: &mut HashMap<usize, usize>, of: usize) {
+    if let Some(many) = all.get_mut(&of) {
+        *many -= 1;
+        if *many == 0 {
             all.remove(&of);
         }
     }
@@ -119,6 +134,10 @@ impl By {
             return;
         };
         let id = ThingId(id);
+        if it.is_thread() {
+            *self.sessions.entry(held.h).or_default() += 1;
+            self.copies += usize::from(it.on.is_some());
+        }
         if is_awake(it) {
             self.awake.insert(id);
         }
@@ -131,6 +150,9 @@ impl By {
         if troubles(it) {
             self.troubled.insert(id);
         }
+        if it.tidied && it.settled {
+            self.tidied.insert(id);
+        }
         if matches!(it.kind, Kind::Page { .. }) {
             self.pages.insert(id);
         }
@@ -142,23 +164,23 @@ impl By {
     fn goes_out(&mut self, id: Uuid, held: &Held) {
         let Row::Thing(it) = &held.row else {
             less(&mut self.others, discriminant(&held.row), &id);
-            if matches!(held.row, Row::Unknown(_))
-                && let Some(odd) = self.odd.get_mut(&held.h)
-            {
-                *odd -= 1;
-                if *odd == 0 {
-                    self.odd.remove(&held.h);
-                }
+            if matches!(held.row, Row::Unknown(_)) {
+                one_less(&mut self.odd, held.h);
             }
             return;
         };
         let id = ThingId(id);
+        if it.is_thread() {
+            one_less(&mut self.sessions, held.h);
+            self.copies -= usize::from(it.on.is_some());
+        }
         self.awake.remove(&id);
         self.settled.remove(&put_away(it));
         for of in [it.from, it.with].into_iter().flatten() {
             less(&mut self.kin, of, &id);
         }
         self.troubled.remove(&id);
+        self.tidied.remove(&id);
         self.pages.remove(&id);
         if let Some(group) = grouped(it)
             && let Some(many) = self.groups.get_mut(group)
@@ -208,8 +230,10 @@ impl Rows {
         self.all.values_mut().filter(|it| it.h == from).for_each(|it| it.h = to);
         self.turns.works += 1;
         self.turns.moved += 1;
-        if let Some(odd) = self.by.odd.remove(&from) {
-            *self.by.odd.entry(to).or_default() += odd;
+        for by in [&mut self.by.odd, &mut self.by.sessions] {
+            if let Some(many) = by.remove(&from) {
+                *by.entry(to).or_default() += many;
+            }
         }
     }
 
@@ -282,6 +306,10 @@ impl Rows {
         self.of(self.by.troubled.iter())
     }
 
+    pub fn tidied(&self) -> impl Iterator<Item = &Thing> {
+        self.of(self.by.tidied.iter())
+    }
+
     pub fn pages(&self) -> impl Iterator<Item = &Thing> {
         self.of(self.by.pages.iter())
     }
@@ -312,6 +340,16 @@ impl Rows {
 
     pub fn is_odd(&self, h: usize) -> bool {
         self.by.odd.contains_key(&h)
+    }
+
+    /// The computers that have a session, each with how many.
+    pub fn sessions(&self) -> impl Iterator<Item = (usize, usize)> {
+        self.by.sessions.iter().map(|(h, many)| (*h, *many))
+    }
+
+    /// One of all works on another computer than the one that says it.
+    pub fn has_copies(&self) -> bool {
+        self.by.copies > 0
     }
 
     pub fn turns(&self) -> Turns {

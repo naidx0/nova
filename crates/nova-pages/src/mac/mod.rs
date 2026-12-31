@@ -7,7 +7,7 @@ mod beside;
 mod both;
 mod cookies;
 mod extensions;
-mod files;
+pub(crate) mod files;
 mod hello;
 mod icon;
 mod keys;
@@ -16,6 +16,7 @@ mod loading;
 mod log;
 mod page;
 mod pane;
+pub mod programs;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;
@@ -157,7 +158,7 @@ impl Pages {
             ours,
             pages: RefCell::default(),
             runs: Cell::new(1),
-            jobs: Arc::new(Jobs::new(work::bell(inner.clone(), main))),
+            jobs: Arc::new(Jobs::of_a_window(work::bell(inner.clone(), main))),
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
             spare: Cell::new(None),
