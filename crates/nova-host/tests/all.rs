@@ -18,6 +18,7 @@ mod back;
 mod big;
 mod brain;
 mod browser;
+mod builds;
 mod busy;
 mod changes;
 mod copies;

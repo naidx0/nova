@@ -11,6 +11,7 @@ mod limits;
 mod logs;
 pub mod makers;
 mod omp;
+pub mod pauses;
 pub mod process;
 mod reads;
 pub mod runs;
