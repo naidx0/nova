@@ -818,6 +818,7 @@ fn no_letters_stand_beside_what_comes_out_of_the_box() {
         });
         s.run(600.0);
         if open {
+            s.no_side();
             s.press(".step-now");
         }
         for wide in [1440.0, 900.0, 480.0, 400.0] {

@@ -429,9 +429,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
-    // Its page says it all, and only the person starts it.
+    // At the side it is all there, and only the person starts it.
     let doing =
-        doing.filter(|it| !it.page || offer.is_none() || !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
+        doing.filter(|it| !plans::beside(nova, thing) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
     let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
@@ -567,7 +567,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                     } else if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({
                             let line = line.clone();
-                            move |n| if page { plans::open(n, thing) } else { plans::list(n, thing, line.clone()) }
+                            move |n| plans::show(n, thing, line.clone())
                         })}>
                             if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
                                 marks::draw(doc, at, Sign::Limit, Icon::Limit)

@@ -7106,6 +7106,7 @@ fn helpers_and_plan_open_centered_over_their_own_box() {
         let panel = if plan { ".over-slot .plan-glass" } else { ".crew-glass" };
         if plan {
             s.until("the list", |s| !s.all(".step-now").is_empty());
+            s.no_side();
             s.press(".step-now");
         } else {
             s.watch();
@@ -8485,6 +8486,7 @@ fn pictures_of_what_runs_and_what_waits() {
 fn the_list_opens_over_its_line_and_names_its_parts() {
     let mut s = talk("plan Look: Read it, Find the cause / Mend: Give it an id\nrun npm test\nhold");
     s.until("the step", |s| !s.all(".step-now").is_empty());
+    s.no_side();
     s.press(".step-now");
     s.until("the list", |s| !s.all(".plan-glass").is_empty());
     s.run(300.0);
@@ -8888,6 +8890,7 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
     // The agent's own list.
     let mut s = talk("plan Look at the till, Check the prices, Run it\nrun npm test\nhold");
     s.until("its list", |s| !s.all(".step-now").is_empty());
+    s.no_side();
     s.press(".step-now");
     s.until("all of the list", |s| !s.all(".plan-list-all .plan-items").is_empty());
     folds_at_its_head(&mut s, "a list");
@@ -8910,6 +8913,9 @@ fn pictures_of_the_heads_that_fold() {
     ] {
         let mut s = talk(&says);
         s.until("its switch", |s| !s.all(press).is_empty());
+        if press == ".step-now" {
+            s.no_side();
+        }
         s.press(press);
         s.until("it is open", |s| !s.all(".over-view.open .over-fold").is_empty());
         for frame in ["night", "ultra"] {

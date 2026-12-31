@@ -794,6 +794,8 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
         shop.s.says(".plan-names"),
         "1say Open from 11 to 162say The page shows Sunday3say Everybody knows4say All is well"
     );
+    let sign = shop.s.one(".plan-comes .asked .plan-strokes");
+    assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [0, 0, 4], "nothing of it is done");
     let buttons: Vec<_> = shop.s.all(".plan-comes button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
@@ -1287,6 +1289,7 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
 #[test]
 fn the_agents_own_list_becomes_a_plan_with_one_press() {
     let mut shop = own_list();
+    shop.s.no_side();
     shop.press(&format!("#doing-{}", shop.home));
     assert!(shop.s.says(".plan-glass").contains("say Mopped"));
     let there = |what: &str| shop.s.all(&format!(".plan-of-list{what}")).len();
@@ -1814,10 +1817,17 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
 }
 
+/// As narrow as a side gets, with its half of the gap between the two.
+const NARROW: std::ops::Range<f32> = 324.0..330.0;
+
 /// How wide the plan stands beside its talk. None: it does not.
 fn side(shop: &mut Shop) -> Option<f32> {
     let there = shop.s.all(".pane .plan").into_iter().next()?;
     Some(shop.s.rect(there)[2])
+}
+
+fn is_narrow(shop: &mut Shop) -> bool {
+    side(shop).is_some_and(|it| NARROW.contains(&it))
 }
 
 fn at(shop: &mut Shop, wide: f32) {
@@ -1833,7 +1843,7 @@ fn a_press_puts_the_plan_at_the_right_side_of_its_talk() {
     at(&mut shop, 1440.0);
     shop.press(&format!("#doing-{}", shop.home));
     shop.s.run(500.0);
-    assert_eq!(side(&mut shop), Some(328.0));
+    assert!(is_narrow(&mut shop), "{:?}", side(&mut shop));
     assert!(shop.there(".plan .plan-of-list") && !shop.there(".plan-glass"), "{}", shop.page());
     assert!(!shop.there(".step-now"), "it is said once: {}", shop.s.says(".talk-now"));
     assert!(shop.there(".talk-does"), "what it does this moment stays");
@@ -1847,7 +1857,7 @@ fn a_press_puts_the_plan_at_the_right_side_of_its_talk() {
     shop.s.run(500.0);
     shop.press(&format!("#doing-{}", shop.home));
     shop.s.run(500.0);
-    assert_eq!((side(&mut shop), shop.there(".step-now")), (Some(328.0), false));
+    assert!(is_narrow(&mut shop) && !shop.there(".step-now"), "{:?}", side(&mut shop));
     assert!(shop.has("say Good"), "{}", shop.page());
 }
 
@@ -1863,6 +1873,11 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     shop.press(&format!("#doing-{home}"));
     let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-of-list{what}")).len();
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now .glyph")), (2, 1, 1));
+    // Before each step is one sign, and no number of the list beside it.
+    let [pane, _, ..] = shop.s.rect(shop.s.one(".plan"));
+    let tick = shop.s.all(".plan .plan-tick")[0];
+    let [x, ..] = shop.s.rect(tick);
+    assert!(x - pane < 28.0, "{x} in {pane}");
     std::fs::write(shop.s.folder().join("go"), "").unwrap();
     shop.s.until("it is done", |s| s.says(".answer").contains("Clean.") && s.window.nova.desk.running().is_empty());
     shop.s.run(400.0);
@@ -1871,7 +1886,7 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     shop.s.say("say Next.");
     shop.s.until("the next turn", |s| s.text().contains("Next.") && s.window.nova.desk.running().is_empty());
     shop.s.run(400.0);
-    assert_eq!((side(&mut shop), steps(&shop, ".past")), (Some(328.0), 2));
+    assert_eq!((is_narrow(&mut shop), steps(&shop, ".past")), (true, 2));
 }
 
 /// Nothing is asked and there is no setting: who has one there gets the next one there too, until one is closed.
@@ -1887,17 +1902,17 @@ fn the_next_plan_comes_to_the_side_by_itself_until_one_closes_it() {
         let home = shop.home;
         shop.s.until("its list", |s| s.window.nova.desk.doing(home).is_some());
         shop.s.run(600.0);
-        (side(shop), shop.there(".step-now"))
+        (is_narrow(shop), shop.there(".step-now"))
     };
-    assert_eq!(next(&mut shop), (None, true), "nobody put one there yet");
+    assert_eq!(next(&mut shop), (false, true), "nobody put one there yet");
     let home = shop.home;
     shop.press(&format!("#doing-{home}"));
-    assert_eq!(next(&mut shop), (Some(328.0), false));
+    assert_eq!(next(&mut shop), (true, false));
     let home = shop.home;
     shop.s.window.nova.act(|d| d.shut_tool(View::Plan(home)));
     shop.s.run(600.0);
     assert_eq!((side(&mut shop), shop.there(".step-now")), (None, true), "closed, and it does not come back");
-    assert_eq!(next(&mut shop), (None, true), "nor does the next one");
+    assert_eq!(next(&mut shop), (false, true), "nor does the next one");
 }
 
 /// It takes no place that is taken. Behind a page it waits in its tab, and the line over the box says how far it is.
@@ -1942,27 +1957,76 @@ fn a_plan_that_comes_by_itself_pushes_no_page_aside() {
 #[test]
 fn without_room_the_plan_goes_and_comes_back_and_the_talk_stays_where_it_is() {
     let mut s = Screen::new();
-    let line = "The till takes the order once now.\\n\\n".repeat(60);
+    // Long enough to break elsewhere at each width.
+    let line =
+        format!("The till {}\\n\\n", "takes the order once now and tells the kitchen of it, ".repeat(4)).repeat(16);
     s.say(&format!("plan say Swept, say Mopped\nsay {line}\nwait"));
     let home = s.window.nova.here().unwrap();
-    s.until("the answer", |s| s.says(".answer").matches("The till").count() == 60);
+    s.until("the answer", |s| s.says(".answer").matches("The till").count() == 16);
     let mut shop = Shop { s, home };
     at(&mut shop, 1440.0);
     shop.press(&format!("#doing-{home}"));
     shop.s.run(500.0);
     // One reads in the middle of it.
-    shop.s.wheel(".talk-scroll", -700.0);
+    shop.s.wheel(".talk-scroll", -500.0);
     shop.s.run(600.0);
     let first = |shop: &mut Shop| {
         let all: Vec<_> = shop.s.all(".answer p").into_iter().map(|it| shop.s.rect(it)[1]).collect();
         all.into_iter().enumerate().filter(|it| it.1 > 120.0).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap()
     };
     let was = first(&mut shop);
-    for (wide, there) in [(1400.0, true), (1000.0, false), (1040.0, false), (1440.0, true)] {
+    for (wide, there) in [(1100.0, true), (905.0, true), (890.0, false), (860.0, false), (1100.0, true), (1440.0, true)]
+    {
         at(&mut shop, wide);
         assert_eq!((side(&mut shop).is_some(), shop.there(".step-now")), (there, !there), "at {wide}");
+        // What stands half over the upper edge can break into a line more or less.
         let now = first(&mut shop);
-        assert!(was.0 == now.0 && (was.1 - now.1).abs() < 1.0, "at {wide} the talk jumped: {was:?}, now {now:?}");
+        assert!(was.0 == now.0 && (was.1 - now.1).abs() < 49.0, "at {wide} the talk jumped: {was:?}, now {now:?}");
     }
-    assert_eq!(side(&mut shop), Some(328.0));
+    let now = first(&mut shop);
+    assert!(was.0 == now.0 && (was.1 - now.1).abs() < 1.0, "it is where it was: {was:?}, now {now:?}");
+    assert!(is_narrow(&mut shop), "{:?}", side(&mut shop));
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_plan_over_the_box_and_at_the_side() {
+    let sizes = [(1440.0, 900.0), (860.0, 760.0)];
+    let capture = |s: &mut Screen, name: &str| {
+        for (wide, high) in sizes {
+            s.still_at(&format!("{name}-{wide}"), wide, high);
+        }
+    };
+    let steps = "Read how the till rounds, Round each line once, Tell the kitchen of it, Run the tests, Write it down";
+    let done: String = steps.split(", ").map(|it| format!("+{it}")).collect::<Vec<_>>().join(", ");
+    let words = "I look at how the till rounds first. Then I change it in one place, and the kitchen hears of it.";
+    let mut s = Screen::new();
+    s.say(&format!(
+        "say {words}\nplan +{}\nread src/till.ts, src/tax.ts\nran npm test => 46 passed\nedit src/till.ts one\\ntwo\nrun npm run build\nhold\nplan {done}\nsay Each line is rounded once now.\nhold",
+        steps.replacen(", ", ", +", 1)
+    ));
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty() && s.says(".talk-now").contains("uild"));
+    let mut shop = Shop { s, home };
+    capture(&mut shop.s, "over");
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{home}"));
+    shop.s.run(500.0);
+    capture(&mut shop.s, "side");
+    std::fs::write(shop.s.folder().join("go"), "").unwrap();
+    shop.s.until("the end", |s| s.says(".answer").contains("once now"));
+    shop.s.run(500.0);
+    capture(&mut shop.s, "done");
+    let steps: Vec<_> =
+        ["sleep 60000", "say The page shows Sunday", "say Everybody knows"].map(|it| json!({"words": it})).into();
+    let mut shop = Shop::unopened(json!({"title": "Open the shop on Sundays too", "steps": steps}));
+    capture(&mut shop.s, "comes");
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#start-{}", shop.home));
+    shop.until("it begins", Plan::begun);
+    capture(&mut shop.s, "novas");
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{}", shop.home));
+    shop.s.run(500.0);
+    capture(&mut shop.s, "novas-side");
 }

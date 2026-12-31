@@ -670,3 +670,36 @@ fn a_computer_that_is_too_old_leaves_it_to_the_window() {
     assert_eq!(w.app.desk.take_off_only_here(), [], "it was taken back before its computer answered");
     assert!(offers(&w.app, home) && w.app.notes.is_empty(), "{:?}", w.app.notes);
 }
+
+/// At the right side of its talk it is as narrow as the window lets it be, until something else comes there. The keyboard stays
+/// with the talk.
+#[test]
+fn a_plan_beside_its_talk_takes_little_room_and_the_next_one_follows() {
+    let mut world = World::new(&["Change the hours", "Change the page"]);
+    let home = world.home;
+    let share = |world: &World| world.app.desk.tab().unwrap().dividers()[0].share;
+    assert!(!world.app.desk.wants_plan(home), "nobody put one there");
+    world.app.desk.plan_beside(home);
+    assert_eq!((world.app.desk.front(), share(&world)), (View::Thing(home), 0.9));
+    let side = world.app.desk.tab().unwrap().pane_of(View::Plan(home)).unwrap();
+    world.app.desk.open_tool(side, Opens::Page);
+    assert_eq!(share(&world), 0.54, "a page has the room of one");
+
+    // One that waits for Start stands at the box. The next one that goes on comes by itself.
+    let space = world.all[0].spaces()[0];
+    let next = world.all[0].thread(space, "Tell the staff");
+    let mut plan = Plan::new(next, 1);
+    plan.steps = vec![plans::Step::new(StepId(world.all[0].id()), "Write it")];
+    world.says(plan.clone());
+    world.app.desk.go(View::Thing(next));
+    world.rest();
+    assert!(world.app.desk.plans_follow() && !world.app.desk.wants_plan(next));
+    plan.steps[0].due = true;
+    world.says(plan);
+    assert!(world.app.desk.wants_plan(next));
+    world.app.desk.plan_follows(next);
+    assert!(!world.app.desk.wants_plan(next), "it is there");
+    assert_eq!(world.app.desk.front(), View::Thing(next));
+    world.app.desk.shut_tool(View::Plan(next));
+    assert!(!world.app.desk.plans_follow() && !world.app.desk.wants_plan(next), "closed, and it stays so");
+}
