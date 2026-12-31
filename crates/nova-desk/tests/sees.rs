@@ -13690,6 +13690,29 @@ fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() 
     assert_eq!(lacks(&w), None);
 }
 
+/// Only the line broke. Nobody knows that its computer is away, so nobody says that it has to come back.
+#[test]
+fn a_step_whose_rest_waits_for_a_new_line_says_that_it_is_on_its_way() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let far = w.all[0].file.items[&t][1].id;
+    for part in [Part::Fold, Part::Rest, Part::Item] {
+        w.app.desk.unfold(t, RowId { item: far, part });
+        w.act();
+    }
+    let lacks = |w: &World| w.app.desk.lacks_lines(t, RowId { item: far, part: Part::Item });
+    assert_eq!(lacks(&w), Some(("199 more lines are on their way".into(), true)));
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert_eq!(lacks(&w), None);
+}
+
 /// Nobody could bring it again.
 #[test]
 fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {

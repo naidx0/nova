@@ -188,6 +188,23 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     assert_eq!(a.s.window.nova.desk.things().count(), things, "nothing was made here");
 }
 
+/// While only the line is made anew nobody knows that Studio is away, so a press waits for that line. Once it is away the press
+/// is over.
+#[test]
+fn a_press_waits_for_a_new_line_and_not_for_a_computer_that_is_away() {
+    let mut a = There::new();
+    a.s.window.nova.hear(ROAD, vec![Down::Bye { words: nova_model::COMING.into() }]);
+    a.s.run(48.0);
+    a.press("Order form");
+    assert_eq!(a.note(), "", "nobody knows that it is away");
+    let (id, get) = a.asks().expect("it waits for the line");
+    assert_eq!(get, Get::Show { thing: a.talk, what: InFront::Lent(a.lent) });
+    a.s.window.nova.hear(ROAD, vec![Down::Bye { words: nova_model::AWAY.into() }]);
+    a.s.run(48.0);
+    assert_eq!(a.note(), "Studio is away");
+    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Studio is away", "nobody waits for it any more");
+}
+
 /// The wrong one: only a copy of the session is here, and this window has no way to the computer on which it worked.
 #[test]
 fn where_there_is_no_way_to_its_computer_the_name_of_that_is_said() {

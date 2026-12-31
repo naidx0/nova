@@ -284,7 +284,7 @@ mod breaks {
 /// Another computer: that it is away has to be certain before anybody says so.
 mod unsure {
     use nova_link::{AWAY, COMING, Later, Missed, Road, Stream, connect, until_known};
-    use nova_model::{Down, Host, HostId, PROTOCOL, StartId, ThingId};
+    use nova_model::{Down, Get, Host, HostId, InFront, PROTOCOL, StartId, ThingId, Up};
     use std::{io, sync::Arc, time::Duration};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
@@ -334,23 +334,32 @@ mod unsure {
     }
 
     async fn welcomes(pipes: &mpsc::UnboundedSender<DuplexStream>) -> DuplexStream {
+        welcomes_as(pipes, HostId::new()).await
+    }
+
+    async fn welcomes_as(pipes: &mpsc::UnboundedSender<DuplexStream>, id: HostId) -> DuplexStream {
         let (mut pipe, stream) = duplex(4096);
         pipes.send(stream).expect("the window dials");
         let n = pipe.read_u32_le().await.expect("hello");
         pipe.read_exact(&mut vec![0; n as usize]).await.expect("hello");
-        let host = Host {
-            id: HostId::new(),
-            name: "far".into(),
-            system: "test".into(),
-            laptop: false,
-            made: None,
-            version: "0".into(),
-        };
+        let host =
+            Host { id, name: "far".into(), system: "test".into(), laptop: false, made: None, version: "0".into() };
         let words = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
         let words = serde_json::to_vec(&words).expect("message");
         pipe.write_u32_le(words.len() as u32).await.expect("size");
         pipe.write_all(&words).await.expect("message");
         pipe
+    }
+
+    /// The number of the next question that comes there.
+    async fn asked(pipe: &mut DuplexStream) -> u64 {
+        loop {
+            let mut words = vec![0; pipe.read_u32_le().await.expect("size") as usize];
+            pipe.read_exact(&mut words).await.expect("message");
+            if let Ok(Up::Get { id, .. }) = serde_json::from_slice(&words) {
+                return id;
+            }
+        }
     }
 
     fn says(words: &str) -> Option<Down> {
@@ -376,6 +385,35 @@ mod unsure {
         assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
         sleep(Duration::from_secs(60)).await;
         assert!(down.is_empty());
+    }
+
+    /// Somebody pressed there where a step leads to, and went on when that computer was away. Then its page does not come in
+    /// front hours later. After a break in which nobody was away it does, and what one wanted to know is asked for either way.
+    #[tokio::test(start_paused = true)]
+    async fn what_was_to_come_in_front_there_is_over_once_it_is_away() {
+        for away in [false, true] {
+            let ((road, pipes, _dials), host) = (there(), HostId::new());
+            let (up, mut down) = connect(road.clone(), "window");
+            let mut pipe = welcomes_as(&pipes, host).await;
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            let show = Get::Show { thing: ThingId::new(), what: InFront::Page(ThingId::new()) };
+            for (id, get) in [(1, show), (2, Get::Agents)] {
+                up.send(Up::Get { id, get }).expect("the link");
+                assert_eq!(asked(&mut pipe).await, id);
+            }
+            drop(pipe);
+            assert_eq!(down.recv().await, says(COMING));
+            if away {
+                road.gone.send_replace(true);
+                assert_eq!(down.recv().await, says(AWAY));
+                road.gone.send_replace(false);
+            }
+            let mut pipe = welcomes_as(&pipes, host).await;
+            if !away {
+                assert_eq!(asked(&mut pipe).await, 1, "nobody was away");
+            }
+            assert_eq!(asked(&mut pipe).await, 2, "away: {away}");
+        }
     }
 
     /// It said goodbye, so nobody has to wait for anything but the patience.
