@@ -266,6 +266,7 @@ impl Nova {
         let blocks = crate::talk::chosen_blocks(&kept);
         let mut desk = Desk::open(kept, now(), uuid::Uuid::new_v4().into_bytes());
         desk.knows_blocks(blocks);
+        desk.draws_cards();
         // Before anything is opened that asks for it: a limit says its hour in the first talk.
         desk.wall(crate::control::wall());
         if desk.tabs().is_empty() {
