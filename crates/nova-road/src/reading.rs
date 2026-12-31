@@ -57,7 +57,7 @@ impl Reading {
             Action::Read { thread, item, request } => {
                 (request, Asked::Copy(thread, item), Get::Shared { thing: thread, id: item })
             }
-            Action::Look { thread, file, request, shot: true } => {
+            Action::Look { thread, file, request, shot: Some(true) } => {
                 let name = words::file_link(&file).0;
                 let get = Get::Picture { thing: thread, name: name.clone(), dots: SCREEN };
                 (request, Asked::Shot(thread, name), get)

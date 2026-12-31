@@ -98,13 +98,7 @@ enum Action {
     OlderLetters { thread: ThingId },
     Read { thread: ThingId, item: ItemId, request: u32 },
     // `shot`: a picture that an answer names, and not a file to read.
-    Look {
-        thread: ThingId,
-        file: String,
-        request: u32,
-        #[serde(default)]
-        shot: bool,
-    },
+    Look { thread: ThingId, file: String, request: u32, shot: Option<bool> },
     Name { thread: ThingId, was: String, name: String },
     Leave { thread: ThingId, discard: bool },
     Routine { text: String },
