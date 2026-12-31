@@ -658,6 +658,27 @@ mod tests {
 
     use super::*;
 
+    /// Whatever its shape and however small its place, something of it stands there until it was read again.
+    #[test]
+    fn every_picture_has_a_tiny_one() {
+        for (width, height) in [(400, 800), (500, 500), (800, 400), (40, 90), (90, 90), (90, 40)] {
+            let bytes = vec![200; (width * height * 4) as usize];
+            let format = ImageFormat::Rgba8Premul;
+            let is = Drawn::Dots(Arc::new(ImageData { width, height, format, bytes }));
+            let it = Seen { is, ..Seen::nothing() };
+            for place in [[102.0, 64.0], [56.0, 40.0], [1_000.0; 2]] {
+                for (how, seen) in [("fits", it.clone().fitting(place)), ("fills", it.clone().filling(place))] {
+                    let tiny = seen.tiny();
+                    let sides = tiny.as_ref().and_then(|it| if let Drawn::Dots(it) = &it.is { Some([it.width, it.height]) } else { None });
+                    let what = format!("{width} by {height} {how} {place:?}: {sides:?}");
+                    assert!(sides.is_some_and(|it| it.iter().all(|side| (1..=TINY as u32).contains(side))), "{what}");
+                    assert_eq!((seen.weighs() > 0, tiny.map(|it| it.weighs())), (true, Some(0)), "{what}");
+                }
+                assert!(!Got::Picture(it.clone().fitting(place)).is_held(), "nobody else has it");
+            }
+        }
+    }
+
     #[test]
     fn a_table_is_read_as_programs_write_it() {
         let it = Table::new("name;price;note\r\n\"Tea; green\";4,50;\"she said \"\"yes\"\"\"\r\n\r\nMilk;1,20;\n");

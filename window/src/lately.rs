@@ -177,4 +177,24 @@ mod tests {
         assert_eq!(all.all.len(), TINY);
         assert_eq!((all.get(&199, 20_000.0), all.get(&120, 20_000.0)), (Some(&1), None));
     }
+
+    /// Whoever comes back to a tab wants something in its place, and a tiny one costs next to nothing.
+    #[test]
+    fn whole_ones_make_room_and_no_tiny_one() {
+        let mut heavy = Lately::<u32, u8, 100, 1_000>::default();
+        let mut many = Lately::<u32, u8, 2, 1_000>::default();
+        for n in [1, 2] {
+            heavy.put(n, 101, 400, 0.0);
+            many.put(n, 101, 1, 0.0);
+        }
+        assert_eq!((heavy.rests(241.0, |_| false).len(), many.rests(241.0, |_| false).len()), (2, 2));
+        for n in [3, 4] {
+            assert_eq!((heavy.put(n, 102, 500, 242.0), many.put(n, 102, 1, 242.0)), (vec![], vec![]));
+        }
+        assert_eq!((heavy.put(5, 103, 400, 243.0), many.put(5, 103, 1, 243.0)), (vec![3], vec![3]));
+        for all in [heavy.all, many.all] {
+            let tiny = all.iter().filter(|it| it.1.tiny).count();
+            assert_eq!((all.len(), tiny), (4, 2));
+        }
+    }
 }

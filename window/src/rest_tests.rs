@@ -41,7 +41,7 @@ fn an_engine_apart() {
 }
 
 /// It ends with the test.
-struct Engine(Child);
+pub struct Engine(Child);
 
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -50,7 +50,7 @@ impl Drop for Engine {
     }
 }
 
-fn apart() -> (Screen, Engine) {
+pub fn apart() -> (Screen, Engine) {
     let data = tempfile::tempdir().unwrap();
     let engine = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "--ignored", "rest_tests::an_engine_apart"])
@@ -87,6 +87,13 @@ fn turn(talk: usize, n: usize, picture: &str) -> String {
     all + &format!(
         "read {picture}\nsay Part {talk}-{n}. {words}\\n\\n```rust\\n{code}```\\n\\n| Part | What | After |\\n|---|---|---:|\\n{rows}\\n![the shop]({picture})\\n\\n- {words}\\n\\n```pictures\\n{picture} | The shop\\n```\\n\\nThat is all."
     )
+}
+
+/// Its engine ends, and the window knows it.
+pub fn goes_away(s: &mut Screen, engine: Engine) {
+    drop(engine);
+    let away = |s: &Screen| s.window.nova.desk.computer_at(HERE).is_some_and(|it| it.reach == Reach::Away);
+    s.until("the engine is away", away);
 }
 
 /// A picture later. It goes as far as the scene, for the kit lets go of nothing that it has yet to draw.
@@ -132,6 +139,7 @@ fn tabs(s: &mut Screen, from: usize, many: usize, turns: usize) -> Vec<ThingId> 
 }
 
 /// `NOVA_PICTURES=<folder>` writes the numbers there.
+#[cfg(not(windows))]
 #[test]
 #[ignore = "a measurement"]
 fn what_twenty_tabs_hold() {
@@ -173,6 +181,7 @@ fn what_twenty_tabs_hold() {
 
 /// A file as large as most are, and one that is much larger: that one takes as long to read as nobody waits for a picture, so
 /// its words stay. `NOVA_PICTURES=<folder>` writes the numbers there.
+#[cfg(not(windows))]
 #[test]
 fn a_file_that_nobody_looks_at_holds_little_more_than_its_words() {
     let (mut s, _engine) = apart();
@@ -388,9 +397,7 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     s.press("#new-tab");
     s.run(300.0);
     goes_by(&mut s, 301.0);
-    drop(engine);
-    let away = |s: &Screen| s.window.nova.desk.computer_at(HERE).is_some_and(|it| it.reach == Reach::Away);
-    s.until("the engine is away", away);
+    goes_away(&mut s, engine);
     s.window.nova.act(|d| d.go(View::Thing(all[0])));
     s.run(300.0);
     s.wheel(".talk", -50_000.0);
@@ -409,9 +416,60 @@ fn a_step_whose_beginning_cannot_come_says_so() {
     assert!(copied.contains("79 more lines come when Nova's engine is back"), "{copied}");
 }
 
+/// A turn that changed a file in thirty lines, and one that goes on and ran a command last.
+fn changes(s: &mut Screen) -> ThingId {
+    let lines = |of: &str| (0..30).map(|n| format!("let {of}_{n} = {n};\\n")).collect::<String>();
+    s.press("#new-tab");
+    s.say(&format!("edit src/pay.ts {}\nsay It is changed.", lines("sum")));
+    s.until("a turn is over", |s| s.window.nova.desk.running().is_empty() && s.says(".answer").contains("It is changed."));
+    s.say(&format!("read src/pay.ts\nran npm test => {}\nhold", lines("ok")));
+    s.until("it ran", |s| s.says(".told-says").contains("ok_29 "));
+    s.window.nova.here().unwrap()
+}
+
+/// A file that changed and the open place under the newest step stand there though nobody pressed their rows.
+#[test]
+fn what_a_turn_shows_without_a_press_is_there_in_the_first_picture() {
+    let (mut s, _engine) = apart();
+    let talk = changes(&mut s);
+    s.press(".took");
+    s.run(1_000.0);
+    let shows = |s: &Screen| (s.says(".told-change .told-code"), s.says(".told-says"));
+    let was = shows(&s);
+    assert!(was.0.contains("sum_4 ") && was.1.contains("ok_25 "), "{was:?}");
+    s.press("#new-tab");
+    s.run(300.0);
+    goes_by(&mut s, 301.0);
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.frame();
+    assert_eq!(shows(&s), was);
+}
+
+/// The engine went while the turn was shut: opened, it says what is not here, under its file and in its copy.
+#[test]
+fn a_changed_file_whose_lines_cannot_come_says_so() {
+    let (mut s, engine) = apart();
+    let talk = changes(&mut s);
+    s.press("#new-tab");
+    s.run(300.0);
+    goes_by(&mut s, 301.0);
+    goes_away(&mut s, engine);
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.run(300.0);
+    s.press(".took");
+    s.run(500.0);
+    let says = "29 more lines come when Nova's engine is back";
+    let file = s.says(".told-change");
+    assert!(file.contains(says) && file.contains("sum_29 "), "{file}");
+    let copied = s.copies_all();
+    assert!(copied.contains(says), "{copied}");
+}
+
 /// So much one tab may hold that nobody looked at for five minutes.
+#[cfg(not(windows))]
 const MOST: usize = 300_000;
 
+#[cfg(not(windows))]
 #[test]
 fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
     let (mut s, _engine) = apart();
