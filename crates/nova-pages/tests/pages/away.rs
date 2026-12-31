@@ -463,10 +463,14 @@ fn no_press_goes_through_the_picture_that_lies_over_a_page() {
         w.clear();
         let before = pressed();
         w.pages.place(page, place);
+        // Looked at right before each press: between two tries news comes in too.
         w.until("its first words", || {
-            press();
-            w.wait(Duration::from_millis(20));
-            w.heard(page, |n| *n == News::Drawn)
+            let drawn = w.heard(page, |n| *n == News::Drawn);
+            if !drawn {
+                press();
+                w.wait(Duration::from_millis(20));
+            }
+            drawn
         });
         w.wait(Duration::from_millis(500));
         assert_eq!(pressed() - before, 0, "through the picture of {path}; heard {:?}", w.news.borrow());
