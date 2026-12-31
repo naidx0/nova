@@ -318,17 +318,23 @@ async fn an_hour_in_a_project_starts_no_git() {
     let calls = tempfile::tempdir().unwrap();
     // Safety: each test has a program of its own, and nothing else in it asks for this name.
     unsafe { std::env::set_var("GIT_TRACE2_EVENT", calls.path()) };
-    // Ten sessions have worked here.
+    // Ten sessions have worked in a project. Not in the folder of the engine: there each turn notes what the one before it left.
+    let (shop, space) = (tempfile::tempdir().unwrap(), WorkspaceId::new());
+    let folder = Some(shop.path().display().to_string());
+    it.w.ok(Act::MakeWorkspace { id: space, name: "ten".into(), folder }).await;
     for n in 0..10 {
-        let session = if n == 0 { it.session } else { ThingId::new() };
-        if n > 0 {
-            let kind = Kind::Thread { pick: Some(pick("fine")) };
-            it.w.ok(Act::Make { id: session, workspace: it.space, kind, name: None }).await;
-            it.w.look_at(session).await;
-        }
+        let session = ThingId::new();
+        let kind = Kind::Thread { pick: Some(pick("fine")) };
+        it.w.ok(Act::Make { id: session, workspace: space, kind, name: None }).await;
+        it.w.look_at(session).await;
         it.w.say(session, &format!("edit {n}.txt one\nsay Done")).await;
         it.w.ended(session, 1).await;
+        assert!(shop.path().join(format!("{n}.txt")).exists());
     }
+    // A turn is over for the person before a slow git has noted it. This clock stands still until that is done.
+    pause();
+    sleep(Duration::from_secs(1)).await;
+    resume();
     // The names begin with the time, so they stand in their order.
     let all = || {
         let all = std::fs::read_dir(calls.path()).unwrap().map(|it| it.unwrap().path());
