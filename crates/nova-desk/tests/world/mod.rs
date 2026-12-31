@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use nova_desk::*;
-use nova_model::{Row as Fact, files::Files, *};
+use nova_model::{Row as Fact, carry, files::Files, *};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use uuid::Uuid;
@@ -134,6 +134,12 @@ pub struct Engine {
     /// An `old` one tells nobody else of them.
     pub plugins: Vec<servers::Plugin>,
     pub asked_plugins: usize,
+    /// What another computer of the person has, as this one says it. What was asked of it, and why some of it did not come.
+    pub carries: Result<Vec<carry::Coming>, No>,
+    pub carry_asked: Vec<carry::AskCarry>,
+    pub carry_fails: Vec<(String, String)>,
+    /// The other computer went away before these.
+    pub carry_waits: Vec<String>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -211,6 +217,10 @@ impl Engine {
             parts: HashMap::new(),
             plugins: vec![],
             asked_plugins: 0,
+            carries: Ok(vec![]),
+            carry_asked: vec![],
+            carry_fails: vec![],
+            carry_waits: vec![],
             given: HashMap::new(),
             full: false,
             paces: vec![],
@@ -603,6 +613,24 @@ impl Engine {
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
+                if let Get::Carry(ask) = &get {
+                    self.carry_asked.push(ask.clone());
+                    let came = |it: &carry::Ticked| {
+                        let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
+                        let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
+                        let waits = self.carry_waits.contains(&it.key);
+                        let why = why.or(waits.then(|| "The other computer is away.".into()));
+                        let id = (has_id && why.is_none()).then(Uuid::now_v7);
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
+                    };
+                    let got = match ask {
+                        carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),
+                        carry::AskCarry::From { .. } => self.carries.clone().map(carry::GotCarry::There),
+                        carry::AskCarry::Bring { all, .. } => Ok(carry::GotCarry::Came(all.iter().map(came).collect())),
+                    };
+                    line.down.push_back(Down::Got { id, got: got.map(Got::Carry) });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -850,6 +878,7 @@ impl Engine {
                     | Get::Renew(_)
                     | Get::Changes(_)
                     | Get::Check(_)
+                    | Get::Carry(_)
                     | Get::Server(_)
                     | Get::Shared { .. }
                     | Get::Showed { .. }

@@ -12,6 +12,8 @@ pub mod beside;
 #[cfg(test)]
 mod beside_tests;
 pub mod came;
+#[cfg(test)]
+mod carries_tests;
 pub mod connect;
 pub mod connected;
 pub mod goes;

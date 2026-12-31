@@ -437,6 +437,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = Get::Runs { thing: store.terminal, id: Uuid::now_v7(), command: "till".into() };
             return send(get(it), ended);
         }
+        // So does this one. What a computer has is asked by its own window alone.
+        GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),

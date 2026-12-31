@@ -28,6 +28,7 @@ use tokio::{
 };
 
 /// What of these computers meets the other pieces of Nova.
+mod carries;
 mod folders;
 mod goes_on;
 mod line_ends;
@@ -50,6 +51,8 @@ struct Wire {
     old: AtomicBool,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
+    /// After so many more things with their files the second one is away. Zero: it stays.
+    files_left: AtomicUsize,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -124,6 +127,10 @@ impl Road for Way2 {
                         }
                         if to_a.write_all(&head).await.is_err() || to_a.write_all(&body).await.is_err() {
                             break;
+                        }
+                        let files = body.starts_with(b"{\"Ok\":{\"files\"") && wire.files_left.load(SeqCst) > 0;
+                        if files && wire.files_left.fetch_sub(1, SeqCst) == 1 {
+                            wire.cut();
                         }
                     }
                 };
@@ -334,6 +341,7 @@ impl Two {
             dialed: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
+            files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),

@@ -1,12 +1,14 @@
 //! Extensions of Chrome in the person's own pages. Only the person adds one, switches it or removes it, here in Connections:
 //! no message that an agent can send has a word for it, and no page of an agent has one (`nova_pages::extension`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use nova_model::ThingId;
+use nova_desk::carry::Fits;
+use nova_model::carry::{Carried, Carries};
+use nova_model::{Ms, ThingId};
 use nova_pages::extension::{BY_SITE, Extension, OFFERS, Offer, covers, door, sign_in, unpack};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
@@ -42,9 +44,16 @@ pub(super) struct Extensions {
     comes: Option<&'static str>,
     /// It came from a file and waits for a yes.
     asks: Option<Extension>,
+    /// The person said yes to these on the page of another computer of theirs, and whether each is on there. The first one
+    /// is on its way while `carries`.
+    next: VecDeque<(&'static Offer, bool)>,
+    carries: bool,
     /// What comes from the web in a test.
     #[cfg(test)]
     pub web: Vec<u8>,
+    /// Folders that stand for what the makers have, by the name of each.
+    #[cfg(test)]
+    pub makers: HashMap<&'static str, PathBuf>,
 }
 
 impl Extensions {
@@ -104,6 +113,7 @@ pub(super) fn reads_signs(nova: &Nova) {
 
 fn changed(nova: &mut Nova) {
     nova.keep(PIECE, serde_json::to_vec(&seen(nova).extensions.all).ok());
+    tells_others(nova);
     tells(nova);
     reads_signs(nova);
 }
@@ -134,11 +144,13 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
         post.send(move |n: &mut Nova| {
             mine(n).comes = None;
             match it {
+                it if std::mem::take(&mut mine(n).carries) => came_over(n, it),
                 // Of these the person has read what they may do.
                 Ok(it) if !name.is_empty() => adds(n, it),
                 Ok(it) => mine(n).asks = Some(it),
                 Err(why) => n.tell(why),
             }
+            next(n);
         });
     });
 }
@@ -146,9 +158,21 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
 /// This very file from its maker, or nothing.
 fn fetches(nova: &mut Nova, offer: &'static Offer) {
     #[cfg(test)]
+    if let Some(from) = mine(nova).makers.get(offer.name).cloned() {
+        return reads(nova, offer.name, move |to| match from.is_dir() {
+            true => unpack(&from, to),
+            false => Err(format!("Its maker took {} back.", offer.name)),
+        });
+    }
+    #[cfg(test)]
     let web = std::io::Cursor::new(mine(nova).web.clone());
     reads(nova, offer.name, move |to| {
-        let away = |why: String| format!("{} did not come: {why}.", offer.name);
+        // What is no longer at its place there was taken back.
+        let gone = |why: &str| why.ends_with(" 404") || why.ends_with(" 410");
+        let away = |why: String| match offer.name {
+            name if gone(&why) => format!("Its maker took {name} back."),
+            name => format!("{name} did not come: {why}."),
+        };
         #[cfg(not(test))]
         let web = nova_setup::get(offer.from, None).map_err(away)?.body;
         let (mut bytes, file) = (vec![], to.with_extension("zip"));
@@ -172,15 +196,97 @@ fn chooses(nova: &mut Nova) {
 }
 
 fn adds(nova: &mut Nova, it: Extension) {
-    let all = folder(nova);
-    if let Err(why) = fs::rename(all.join("new"), all.join(&it.key)) {
-        return nova.tell(why.to_string());
+    let name = it.name.clone();
+    if let Err(why) = puts(nova, it) {
+        return nova.tell(why);
     }
-    nova.tell(format!("{} is on. Open pages have it when they load again.", it.name));
-    let mine = mine(nova);
-    mine.all.push(it);
-    (mine.adds, mine.asks) = (false, None);
+    nova.tell(format!("{name} is on. Open pages have it when they load again."));
+    (mine(nova).adds, mine(nova).asks) = (false, None);
+}
+
+fn puts(nova: &mut Nova, it: Extension) -> Result<(), String> {
+    let all = folder(nova);
+    fs::rename(all.join("new"), all.join(&it.key)).map_err(|why| why.to_string())?;
+    mine(nova).all.push(it);
     changed(nova);
+    Ok(())
+}
+
+// From one computer of the person to another. The files come from the maker each time, and what it kept stays there.
+
+/// Which of them can come to this computer.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn fits(nova: &Nova) -> Fits {
+    Fits { extends: seen(nova).extensions.there, offers: OFFERS.iter().map(|it| it.name.to_owned()).collect() }
+}
+
+/// The engine tells the other computers what there is here, and cannot read our file.
+pub fn tells_others(nova: &mut Nova) {
+    let one = |it: &Extension| {
+        let offer = OFFERS.iter().find(|offer| offer.name == it.name);
+        let from = offer.and_then(|it| it.from.strip_prefix("https://")).map(|it| it.splitn(4, '/').take(3));
+        // Its key says when it was added.
+        let at = it.key.parse::<uuid::Uuid>().ok().and_then(|it| it.get_timestamp()).map(|at| at.to_unix());
+        Carried {
+            kind: Carries::Extension,
+            key: it.name.clone(),
+            name: it.name.clone(),
+            about: offer.map(|it| it.what.to_owned()).unwrap_or_default(),
+            from: from.map(|it| it.collect::<Vec<_>>().join("/")).unwrap_or_default(),
+            does: vec![it.may.clone()],
+            wants: vec![],
+            signs_in: false,
+            starts: vec![],
+            files: 0,
+            off: !it.on,
+            value: None,
+            at: at.and_then(|(s, ns)| Ms::try_from(s * 1_000 + u64::from(ns / 1_000_000)).ok()),
+            stamp: uuid::Uuid::nil(),
+            stays: offer.is_none().then(|| "It came from a file. Add it here from that file".into()),
+        }
+    };
+    let all = seen(nova).extensions.all.iter().map(one).collect();
+    nova.desk.carry_extensions(all);
+}
+
+/// The one press of the person: all that is ticked on the page of that computer. The extensions among it come one after the
+/// other. The page that calls this is drawn anew (#668, 86), until then only the tests do.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn brings_over(nova: &mut Nova) {
+    let offer = |name: &str| OFFERS.iter().find(|it| it.name == name);
+    let all = nova.desk.carry_bring();
+    mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((offer(&name)?, on))));
+    next(nova);
+}
+
+/// Away again with one press, what came with the last one from that computer, and what the extensions kept here.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn takes_back(nova: &mut Nova, road: &str) {
+    let names = nova.desk.carry_back(road);
+    let all = seen(nova).extensions.all.iter().filter(|it| names.contains(&it.name)).map(|it| it.key.clone());
+    for key in all.collect::<Vec<_>>() {
+        removes(nova, &key);
+    }
+}
+
+fn next(nova: &mut Nova) {
+    let it = mine(nova);
+    if let (Some((offer, _)), None) = (it.next.front().copied(), it.comes) {
+        // One from a file that waits for its yes lies where this one goes. That yes was for the other.
+        (it.carries, it.asks) = (true, None);
+        fetches(nova, offer);
+    }
+}
+
+fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
+    let Some((offer, on)) = mine(nova).next.pop_front() else { return };
+    let there = seen(nova).extensions.all.iter().any(|it| it.name == offer.name);
+    let went = match it {
+        Ok(_) if there => Err("It is here already".into()),
+        Ok(it) => puts(nova, Extension { on, ..it }),
+        Err(why) => Err(why),
+    };
+    nova.desk.carry_came(Carries::Extension, offer.name, None, went.err());
 }
 
 // On the line of a page.
@@ -286,6 +392,17 @@ fn about(nova: &mut Nova, thing: ThingId, key: &str, at: Under) {
         })),
     ];
     nova.menu(at, "What to do with the extension", all.into_iter().flatten().collect());
+}
+
+/// This computer can run them, and they come from these folders instead of from their makers.
+#[cfg(test)]
+pub fn pretends(nova: &mut Nova, makers: HashMap<&'static str, PathBuf>) {
+    (mine(nova).there, mine(nova).makers) = (true, makers);
+}
+
+#[cfg(test)]
+pub fn names(nova: &Nova) -> Vec<(String, bool)> {
+    seen(nova).extensions.all.iter().map(|it| (it.name.clone(), it.on)).collect()
 }
 
 /// Those that are on. A press on one opens its own small window over the page.

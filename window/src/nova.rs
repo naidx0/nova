@@ -337,6 +337,7 @@ impl Nova {
         };
         plugs::starts(&nova);
         pages::cuts_passwords(&mut nova);
+        pages::extensions::tells_others(&mut nova);
         Ok(nova)
     }
 
