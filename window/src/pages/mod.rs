@@ -1267,7 +1267,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             }
         }
         Says::Loading => {
-            (page.loading, page.trouble, page.load, page.refused) = (true, None, None, None);
+            // Files that came are told of until one is done with them. Of a page that was nothing but its file it is over.
+            page.load = page.load.take().filter(|_| page.came).and_then(loads::Load::stays);
+            (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
             page.took = None;
         }
