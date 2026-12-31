@@ -973,7 +973,7 @@ fn what_is_begun_before_the_engine_is_there_is_there_when_it_comes() {
 /// The engine has all of its rows. A pane that nobody sees keeps those that one comes back to.
 #[test]
 fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
-    use crate::lately::RESTS;
+    use crate::lately::STAYS;
     let mut s = Screen::new();
     let id = shell(&mut s);
     awake(&mut s, id);
@@ -996,7 +996,7 @@ fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
         assert!(up == 0.0 || all > 100, "{all}");
         s.press("#new-tab");
         s.run(100.0);
-        s.jump(RESTS - 5.0);
+        s.jump(STAYS - 5.0);
         assert_eq!(has(&s), all, "one was there a moment ago");
         s.jump(10.0);
         let rows = usize::from(size(&s, id).0);

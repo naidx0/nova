@@ -11,7 +11,7 @@ use stencil_ui::color::Rgba8;
 use stencil_ui::{Key, Modifiers, PointerButton};
 
 use super::read::{Drawn, Got, Seen};
-use super::{Files, RESTS, STAYS};
+use super::{Files, STAYS};
 use crate::tests::Screen;
 
 const REPORT: &str = "# The shop in winter\n\nWhat sold, and what did not.\n\n![How it went](chart.svg)\n\n## Numbers\n\n\
@@ -1775,7 +1775,7 @@ fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
     let tab = s.window.nova.desk.tab().unwrap().id;
     s.press("#new-tab");
     s.run(400.0);
-    s.jump(RESTS - 1.0);
+    s.jump(STAYS - 1.0);
     assert!(all(&s), "somebody may come back");
     s.jump(2.0);
     assert!(!all(&s));

@@ -25,7 +25,7 @@ use nova_terminal::Copy;
 use stencil_ui::Key;
 use stencil_window::Clipboard;
 
-use crate::lately::RESTS;
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use draw::Cell;
 use keys::{Button, Move, Press};
@@ -478,7 +478,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let looks = was.find.as_ref().is_some_and(|find| find.words != find.asked);
         let shuts = !shown.contains(&thing);
         if let Some(left) = was.left.filter(|_| shuts) {
-            if clock > left + RESTS
+            if clock > left + STAYS
                 && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
             {
                 pane.left = None;

@@ -1,6 +1,7 @@
 //! Pictures of the project in an answer: two of the same thing with a line to pull between how it was and how it is, or
 //! several in one row, of which a press opens one large. They are read once and kept small.
 
+use nova_desk::Weight;
 use std::path::PathBuf;
 
 use nova_model::ThingId;
@@ -192,6 +193,11 @@ pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
         _ => None,
     };
     nova.see::<Shots>().0.values().filter_map(dots).collect()
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Shots>().0.weighs();
+    Weight { what: "pictures in answers", many, bytes }
 }
 
 /// Before each picture.

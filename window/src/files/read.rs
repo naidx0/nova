@@ -101,6 +101,15 @@ impl Got {
         matches!(self, Got::Picture(Seen { tiny: Tiny::Is, .. }))
     }
 
+    /// All that it takes, the words of a text too. What a table or a model takes nobody counted.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Got::Words(it) => it.len(),
+            Got::Lines(it) => it.all.capacity() + it.begins.capacity() * size_of::<usize>(),
+            _ => self.weighs(),
+        }
+    }
+
     /// To let go of it gives nothing back: somebody else has it too, or it is small.
     pub fn is_held(&self) -> bool {
         match self {

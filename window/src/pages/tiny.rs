@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nova_desk::View;
+use nova_desk::{View, Weight};
 use nova_model::ThingId;
 use nova_pages::{News as Says, PageId, Pages, SMALL_OUT_OF_SIGHT, Shut, Small, Told, shut_in};
 use stencil_image::PremulBitmap;
@@ -253,6 +253,11 @@ impl Tiny {
     pub fn lives(&self) -> bool {
         !self.lives.is_empty()
     }
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Tiny>().dots.weighs();
+    Weight { what: "pictures of small pages", many, bytes }
 }
 
 pub fn begins() {

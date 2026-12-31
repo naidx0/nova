@@ -41,6 +41,14 @@ pub struct Far {
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
 }
 
+impl Far {
+    /// How many files of other computers are here, and how large they are together.
+    pub fn weighs(&self) -> (usize, usize) {
+        let ((many, bytes), open) = (self.seen.weighs(), self.all.values().filter(|it| !it.bytes.is_empty()));
+        (many + open.clone().count(), bytes + open.map(|it| it.bytes.len()).sum::<usize>())
+    }
+}
+
 /// When it was written and how large it is, and what is in it.
 type Whole = ((Ms, u64), Arc<Vec<u8>>);
 

@@ -1,8 +1,8 @@
 //! What was read for the window and can be read again, pictures above all. What stands in the window is with the graphics, and
-//! this is a second copy for who goes to and fro. Ten minutes after somebody asked for one last it goes. Each kind has the
+//! this is a second copy for who goes to and fro. Four minutes after somebody asked for one last it goes. Each kind has the
 //! room that one tab needs, so that going there and back reads nothing again: older ones are read anew, which takes 20 ms.
 //!
-//! Of a picture a tiny one stays, already after five minutes. Who comes back finds it in its place until the whole was read.
+//! Of a picture a tiny one stays. Who comes back finds it in its place until the whole was read.
 
 use std::borrow::Borrow;
 use std::cell::Cell;
@@ -10,9 +10,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 /// In seconds.
-pub const STAYS: f64 = 600.0;
-/// What has a tiny one goes sooner, for nobody finds its place empty.
-pub const RESTS: f64 = 300.0;
+pub const STAYS: f64 = 240.0;
 /// So many tiny ones stay of each kind, the last ones.
 const TINY: usize = 64;
 
@@ -89,21 +87,15 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         for one in self.all.values().filter(|one| held(&one.it)) {
             one.asked.set((one.asked.get().0, now));
         }
-        let old = |one: &One<V>, stays: f64| now - one.asked.get().1 > stays;
         let mut gone = vec![];
         self.all.retain(|key, one| {
-            if one.tiny || !old(one, RESTS) {
+            if one.tiny || now - one.asked.get().1 <= STAYS {
                 return true;
             }
-            let tiny = one.it.tiny();
-            let stays = tiny.is_some() || !old(one, STAYS);
-            if tiny.is_some() || !stays {
-                gone.push(key.clone());
-            }
-            if let Some(it) = tiny {
-                (one.it, one.weighs, one.tiny) = (it, 0, true);
-            }
-            stays
+            gone.push(key.clone());
+            let Some(it) = one.it.tiny() else { return false };
+            (one.it, one.weighs, one.tiny) = (it, 0, true);
+            true
         });
         if !gone.is_empty() {
             let mut tiny: Vec<_> =
@@ -113,6 +105,11 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
             over.iter().for_each(|key| _ = self.all.remove(key));
         }
         gone
+    }
+
+    /// How many there are, the tiny ones too, and how large they are together.
+    pub fn weighs(&self) -> (usize, usize) {
+        (self.all.len(), self.all.values().map(|one| one.weighs).sum())
     }
 
     /// Those that are whole.
@@ -138,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn what_was_read_goes_ten_minutes_after_somebody_asked_for_it() {
+    fn what_was_read_goes_four_minutes_after_somebody_asked_for_it() {
         let mut all = Lately::<&str, u8, 3, 100>::default();
         assert_eq!(all.put("a", 1, 40, 0.0), [""; 0]);
         assert_eq!(all.put("b", 2, 40, 1.0), [""; 0]);
@@ -152,22 +149,22 @@ mod tests {
         assert_eq!(all.put("d", 5, 0, 32.0), [""; 0]);
         assert_eq!(all.put("e", 6, 0, 33.0), ["a"], "there are too many");
         assert_eq!(all.put("large", 7, 1_000, 34.0), ["c", "d", "e"], "the last one stays, however large");
-        assert_eq!(all.rests(634.0, |_| false), [""; 0]);
-        assert_eq!(all.rests(634.1, |it| *it == 7), [""; 0], "it stands in the window");
-        assert_eq!(all.rests(1_234.1, |_| false), [""; 0], "it stood there until then");
-        assert_eq!(all.rests(1_234.2, |_| false), ["large"]);
-        assert_eq!((all.get("large", 1_235.0), all.contains_key("large"), all.len()), (None, false, 0));
+        assert_eq!(all.rests(274.0, |_| false), [""; 0]);
+        assert_eq!(all.rests(274.5, |it| *it == 7), [""; 0], "it stands in the window");
+        assert_eq!(all.rests(514.5, |_| false), [""; 0], "it stood there until then");
+        assert_eq!(all.rests(515.0, |_| false), ["large"]);
+        assert_eq!((all.get("large", 516.0), all.contains_key("large"), all.len()), (None, false, 0));
     }
 
     #[test]
-    fn of_a_picture_a_tiny_one_stays_after_five_minutes_until_the_whole_was_read_again() {
+    fn of_a_picture_a_tiny_one_stays_until_the_whole_was_read_again() {
         let mut all = Lately::<u32, u8, 100, 1_000>::default();
         all.put(1, 101, 900, 0.0);
-        all.put(2, 7, 40, 0.0);
-        assert_eq!(all.rests(300.0, |_| false), [0; 0]);
-        assert_eq!(all.rests(300.1, |_| false), [1], "it has to be read again, and what has no tiny one stays");
-        assert_eq!((all.get(&1, 301.0), all.contains_key(&1), all.contains_key(&2)), (Some(&1), false, true));
-        assert_eq!(all.put(3, 8, 990, 301.0), [2], "the tiny one weighs nothing");
+        all.put(2, 7, 40, 1.0);
+        assert_eq!(all.rests(240.0, |_| false), [0; 0]);
+        assert_eq!(all.rests(240.1, |_| false), [1], "it has to be read again");
+        assert_eq!((all.get(&1, 241.0), all.contains_key(&1), all.contains_key(&2)), (Some(&1), false, true));
+        assert_eq!(all.put(3, 8, 990, 241.0), [2], "the tiny one weighs nothing");
         assert_eq!(all.rests(9_000.0, |_| false), [3]);
         assert_eq!(all.get(&1, 9_000.0), Some(&1), "it stays");
         all.put(1, 101, 900, 9_001.0);

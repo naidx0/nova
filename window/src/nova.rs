@@ -1002,7 +1002,7 @@ impl Nova {
                             self.wants(road);
                         }
                         changes::lets_go(self);
-                        self.lets_go = Some(self.clock + crate::lately::RESTS + 1.0);
+                        self.lets_go = Some(self.clock + crate::lately::STAYS + 1.0);
                         crate::over::holds(self);
                     }
                     self.news.add(show);

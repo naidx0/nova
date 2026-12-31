@@ -25,14 +25,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nova_desk::{Over, Show, View, words as says};
+use nova_desk::{Over, Show, View, Weight, words as says};
 use nova_model::files::{self, FileKind};
 use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::all;
 use crate::areas::Area;
-use crate::lately::{Kept, Lately, RESTS, STAYS};
+use crate::lately::{Kept, Lately, STAYS};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::plugs;
@@ -244,6 +244,18 @@ pub fn comes(nova: &mut Nova) {
     }
 }
 
+/// What is kept of files: those that are open, small pictures, and what came from other computers.
+pub fn weighs(nova: &Nova) -> [Weight; 3] {
+    let files = nova.see::<Files>();
+    let open = || files.open.values().chain(files.left.values()).filter_map(|it| it.got.as_ref());
+    let ((small, bytes), (far, theirs)) = (files.small.weighs(), files.far.weighs());
+    [
+        Weight { what: "open files and pictures", many: open().count(), bytes: open().map(Got::bytes).sum() },
+        Weight { what: "small pictures on cards", many: small, bytes },
+        Weight { what: "files of other computers", many: far, bytes: theirs },
+    ]
+}
+
 /// Of a closed file only stays how one left it. Of the pictures in tabs that nobody sees those stay whole that were seen last,
 /// as many as weigh `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read
 /// again when somebody looks.
@@ -258,10 +270,7 @@ fn rests(nova: &mut Nova) {
     let over: Vec<_> = files.left.keys().filter(|it| gone(it)).copied().collect();
     let weighs = |it: &Open| it.got.as_ref().map_or(0, Got::weighs);
     let old = |it: &Open| match &it.got {
-        Some(Got::Picture(seen)) => {
-            now - it.seen > if matches!(seen.tiny, Tiny::Has(_)) { RESTS } else { STAYS }
-                && !matches!(seen.tiny, Tiny::Is)
-        }
+        Some(Got::Picture(seen)) => now - it.seen > STAYS && !matches!(seen.tiny, Tiny::Is),
         Some(Got::Solid(_)) => now - it.seen > STAYS,
         _ => false,
     };

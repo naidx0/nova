@@ -1687,7 +1687,7 @@ fn a_long_change_is_scrolled_in_time() {
 /// Of a long one only what one comes back to stays with the window. The engine has the rest.
 #[test]
 fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
-    use crate::lately::RESTS;
+    use crate::lately::STAYS;
     let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
     let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
     s.press(".changed");
@@ -1717,7 +1717,7 @@ fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
     assert!(was.1.len() > 10 && was.1.iter().all(|it| !it.is_empty()), "{was:?}");
     s.press("#new-tab");
     s.run(300.0);
-    s.jump(RESTS - 5.0);
+    s.jump(STAYS - 5.0);
     assert_eq!(has(&s), all, "one was there a moment ago");
     s.jump(10.0);
     assert!(has(&s) <= 100, "{} of {all}", has(&s));
