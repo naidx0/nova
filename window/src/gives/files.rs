@@ -159,8 +159,14 @@ impl Taken for Files {
     }
 
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
-        let all = self.all.borrow().clone();
+        let mut all = self.all.borrow().clone();
         if all.is_empty() {
+            return false;
+        }
+        // Somebody can have deleted it meanwhile. What lies on another computer says that one.
+        all.retain(|it| self.far.is_some() || it.exists());
+        if all.is_empty() {
+            nova.tell(format!("{} {} not there any more.", self.what(), if self.many == 1 { "is" } else { "are" }));
             return false;
         }
         match to {
