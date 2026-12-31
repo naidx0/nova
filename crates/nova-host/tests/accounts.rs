@@ -169,6 +169,7 @@ async fn a_turn_at_work_ends_with_the_account_it_began_with() {
         pick: None,
         how: How::Now,
         chosen: vec![],
+        by_hand: vec![],
     })
     .await;
     w.wait(300).await;
@@ -529,6 +530,7 @@ async fn remote_model_a_failed_change_of_account_and_model_keeps_both_choices() 
         pick: Some(chosen.clone()),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     })
     .await;
     w.ended(thing, 2).await;

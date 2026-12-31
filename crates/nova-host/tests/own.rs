@@ -27,6 +27,7 @@ async fn tell(w: &mut Window, thing: ThingId, text: &str) {
         pick: Some(pick("fine")),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     })
     .await;
     let over = |w: &Window| {
@@ -163,6 +164,7 @@ async fn what_changes_while_its_agent_is_away_comes_with_the_next_message() {
             pick: Some(pick_of(agent)),
             how: How::Next,
             chosen: vec![],
+            by_hand: vec![],
         })
         .await;
     }

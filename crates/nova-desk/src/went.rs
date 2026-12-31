@@ -383,7 +383,16 @@ impl Desk {
         self.act_on(
             h,
             thing.0,
-            Act::Say { thing, item, text, files: vec![], pick: Some(pick), how: How::Now, chosen: vec![] },
+            Act::Say {
+                thing,
+                item,
+                text,
+                files: vec![],
+                pick: Some(pick),
+                how: How::Now,
+                chosen: vec![],
+                by_hand: vec![],
+            },
         );
     }
 

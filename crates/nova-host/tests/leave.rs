@@ -468,7 +468,8 @@ async fn said_now_a_turn_is_cut_off_and_one_that_waits_still_waits() {
     w.until("its words", |w| w.words(thing) == ["so far"]).await;
     let (item, act) = say(other, "say hello");
     let Act::Say { thing: to, item: id, text, files, how, .. } = act else { unreachable!() };
-    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")), chosen: vec![] }).await;
+    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")), chosen: vec![], by_hand: vec![] })
+        .await;
     let mut asks = Asks::other(folder.path()).await;
     asks.until(Stays::Until { threads: 2, terminals: 0 }).await;
     asks.say(&std::env::current_exe().unwrap(), true);

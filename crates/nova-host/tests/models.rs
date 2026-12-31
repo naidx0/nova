@@ -367,7 +367,16 @@ async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_th
                     let script = format!("{text}\nrun make {n}\nsleep 40\nran make {n} => made {n}\nsay over");
                     let how = if dice(2) == 0 { How::Now } else { How::Next };
                     all.push((item, text));
-                    Act::Say { thing, item, text: script, files: vec![], pick: Some(last.clone()), how, chosen: vec![] }
+                    Act::Say {
+                        thing,
+                        item,
+                        text: script,
+                        files: vec![],
+                        pick: Some(last.clone()),
+                        how,
+                        chosen: vec![],
+                        by_hand: vec![],
+                    }
                 }
                 5 => Act::Stop { thing },
                 it => {

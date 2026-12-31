@@ -261,6 +261,7 @@ async fn one(agent: &str, model: &str, asks: &str) {
         pick: Some(pick),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     w.ok(said).await;
     // One that thinks for long is not lost, and none goes on for ever.

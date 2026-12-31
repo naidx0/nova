@@ -152,7 +152,16 @@ impl Seat {
 }
 
 pub fn say(thing: ThingId, text: &str, how: How) -> Act {
-    Act::Say { thing, item: ItemId::new(), text: text.into(), files: vec![], pick: None, how, chosen: vec![] }
+    Act::Say {
+        thing,
+        item: ItemId::new(),
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        how,
+        chosen: vec![],
+        by_hand: vec![],
+    }
 }
 
 pub struct House {

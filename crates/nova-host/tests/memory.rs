@@ -293,7 +293,17 @@ async fn nova() -> (tempfile::TempDir, Engine, Window, ThingId) {
 
 async fn tell(w: &mut Window, thing: ThingId, text: &str) {
     let (item, pick) = (ItemId::new(), Some(pick("fine")));
-    w.ok(Act::Say { thing, item, text: text.into(), files: vec![], pick, how: How::Now, chosen: vec![] }).await;
+    w.ok(Act::Say {
+        thing,
+        item,
+        text: text.into(),
+        files: vec![],
+        pick,
+        how: How::Now,
+        chosen: vec![],
+        by_hand: vec![],
+    })
+    .await;
 }
 
 #[tokio::test]
