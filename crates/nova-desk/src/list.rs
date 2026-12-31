@@ -495,8 +495,11 @@ impl Desk {
             // Nova beside a talk says so itself: the talk needs nobody because of it.
             let looks = |v: &View| v.thing() != self.nova() && self.look(*v).sign == Sign::NeedsYou;
             let look = self.look(main);
-            let session = matches!(look.kind, Some(Kind::Thread { .. }));
-            let short = if session { short::name(look.name).into() } else { look.name.into() };
+            let short = match look.kind {
+                Some(Kind::Thread { .. }) => short::name(look.name).into(),
+                Some(Kind::Page { url, .. }) => short::page(look.name, url).into(),
+                _ => look.name.into(),
+            };
             Open {
                 id: tab.id,
                 strip: tab.strip,

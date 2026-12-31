@@ -221,22 +221,27 @@ impl<'a> Said<'a> {
     fn new(name: &'a str, short: &'a str) -> Self {
         #[cfg(test)]
         TOLD.set(TOLD.get() + 1);
-        Self { name, short, first: first_word(short), word: nova_desk::one_word(name, short) }
+        let own = if has_site(name, short) { short } else { name };
+        Self { name, short, first: first_word(short), word: nova_desk::one_word(own, short) }
     }
 
     /// What a tab can say, the longest first: the whole name, where the short one is its beginning all between them that ends
     /// with a word, the short one, and of that the first word.
     fn ways(&self) -> impl Iterator<Item = &'a str> + use<'a> {
         let Self { name, short, word, .. } = *self;
-        let from = match name.strip_prefix(short) {
+        // Half of the name of a site says nothing, so what is about the page alone gets shorter.
+        let own = if has_site(name, short) { short } else { name };
+        let from = match own.strip_prefix(short) {
             // The short one of a page is all of its name. That gets shorter down to its first telling word.
-            Some("") => name.find(word).map_or(name.len(), |at| at + word.len()),
+            Some("") => own.find(word).map_or(own.len(), |at| at + word.len()),
             Some(_) => short.len(),
-            None => name.len(),
+            None => own.len(),
         };
-        let ends = name[from..].char_indices().rev().filter(|(_, c)| *c == ' ').map(move |(at, _)| &name[..from + at]);
-        let told = |it: &&str| it.rsplit(' ').next().is_some_and(|last| !nova_model::is_small(last));
-        std::iter::once(name).chain(ends.filter(told)).chain([short]).chain([word])
+        let ends = own[from..].char_indices().rev().filter(|(_, c)| *c == ' ').map(move |(at, _)| &own[..from + at]);
+        // Nor does a name end with a dash.
+        let tells = |last: &str| last.contains(char::is_alphanumeric) && !nova_model::is_small(last);
+        let told = move |it: &&str| it.rsplit(' ').next().is_some_and(tells);
+        std::iter::once(name).chain((own != name).then_some(own)).chain(ends.filter(told)).chain([short]).chain([word])
     }
 
     /// The name from the word on in which it differs from all that begin to be read like it. None when no other does, or when
@@ -253,6 +258,15 @@ impl<'a> Said<'a> {
         }
         (!rest.is_empty()).then(|| Said::new(rest, first_word(rest)))
     }
+}
+
+/// Beside the short name of a page stands that of its site, and a dash between them.
+fn has_site(name: &str, short: &str) -> bool {
+    let is_dash = |it: Option<&str>| it.is_some_and(|it| !it.contains(char::is_alphanumeric));
+    let behind = name.strip_prefix(short).filter(|it| it.starts_with(' '));
+    let before = name.strip_suffix(short).filter(|it| it.ends_with(' '));
+    is_dash(behind.and_then(|it| it.split_whitespace().next()))
+        || is_dash(before.and_then(|it| it.split_whitespace().next_back()))
 }
 
 fn first_word(name: &str) -> &str {
