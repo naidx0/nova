@@ -165,7 +165,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -1148,6 +1148,7 @@ impl Desk {
             | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
+            | Down::Passwords(_)
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
             Down::Here(it) => {

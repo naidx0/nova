@@ -33,6 +33,7 @@ mod folders;
 mod goes_on;
 mod line_ends;
 mod models;
+mod passwords;
 mod people;
 mod programs;
 mod ran;
@@ -48,6 +49,8 @@ struct Wire {
     paired: AtomicBool,
     cuts: watch::Sender<u32>,
     dialed: AtomicUsize,
+    /// So many milliseconds until the second one hears that it is called.
+    slow: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
     /// That the second one did an order is lost on the way.
@@ -91,6 +94,7 @@ impl Road for Way2 {
                 return Err(away());
             }
             self.0.dialed.fetch_add(1, SeqCst);
+            tokio::time::sleep(Duration::from_millis(self.0.slow.load(SeqCst) as u64)).await;
             let door = self.0.door.lock().unwrap().clone().ok_or_else(away)?;
             let (near, near_end) = tokio::io::duplex(1 << 16);
             if self.0.old.load(SeqCst) {
@@ -289,6 +293,8 @@ fn engine(
         limits: Limits {
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
+            gives: Duration::from_secs(4),
+            counts: Duration::from_secs(3),
             // A copy is made also where the disk is nearly full.
             room: 0,
             // Both computers are this one, and what else it works on says nothing about them: with all of its processors
@@ -341,6 +347,7 @@ impl Two {
             paired: AtomicBool::new(true),
             cuts: watch::Sender::new(0),
             dialed: AtomicUsize::new(0),
+            slow: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),

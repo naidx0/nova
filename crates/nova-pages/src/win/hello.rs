@@ -21,23 +21,23 @@ const NAME: &HSTRING = h!("Nova: kept passwords");
 /// Always the same, for what it signs is the key.
 const WORDS: &[u8] = b"nova.sites.v1: what is kept of this person";
 
-fn there() -> bool {
-    KeyCredentialManager::IsSupportedAsync().and_then(|it| it.join()).unwrap_or(false)
+/// None: it did not say.
+fn there() -> Option<bool> {
+    KeyCredentialManager::IsSupportedAsync().and_then(|it| it.join()).ok()
 }
 
-/// Whether this computer has one that the person set up. Asks nobody. `then` is called on another thread.
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
+/// Whether this computer has one that the person set up. None: it did not say. Asks nobody. `then` is called on another thread.
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
     std::thread::spawn(move || then(there()));
 }
 
 /// Asks the person. The first time it makes the key as well, and Windows asks twice. `then` is called on another thread.
 pub fn hello_signs(then: impl FnOnce(Hello) + Send + 'static) {
     std::thread::spawn(move || {
-        if !there() {
-            return then(Hello::NotThere);
-        }
-        std::thread::spawn(comes_in_front);
-        then(signs().unwrap_or(Hello::Closed));
+        then(Hello::of(there(), || {
+            std::thread::spawn(comes_in_front);
+            signs().ok()
+        }));
     });
 }
 
@@ -50,7 +50,7 @@ fn is_always_the_same(public: &IBuffer, words: &IBuffer, signed: &IBuffer) -> Re
 
 /// The key goes, and asks nobody. What it sealed cannot be opened any more.
 pub fn hello_goes() {
-    if there() {
+    if there() == Some(true) {
         _ = KeyCredentialManager::DeleteAsync(NAME).and_then(|it| it.join());
     }
 }

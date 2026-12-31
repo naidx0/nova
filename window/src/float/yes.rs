@@ -8,6 +8,7 @@ use std::rc::Rc;
 use nova_desk::Over;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
+use super::picks::{self, Picks};
 use super::{Open, Top, Under};
 use crate::areas::Area;
 use crate::news::News;
@@ -35,6 +36,8 @@ pub struct Ask {
     pub aside: Option<(String, Rc<dyn Fn(&mut Nova)>)>,
     /// What goes along with the yes. It is ticked, and one can take the tick away.
     pub along: Option<&'static str>,
+    /// Several things, of which one can leave some out. Yes says how many go, and none is no yes.
+    pub picks: Option<Picks>,
     pub yes: &'static str,
     /// A no that means something of its own, and what is done then. Closed without an answer is none.
     pub no: Option<(&'static str, Rc<dyn Fn(&mut Nova)>)>,
@@ -55,6 +58,7 @@ impl Default for Ask {
             writes: None,
             aside: None,
             along: None,
+            picks: None,
             yes: "",
             no: None,
             by_itself: false,
@@ -75,6 +79,8 @@ pub struct Yes {
     pub along: bool,
     /// What was written there, if something was to be.
     pub words: String,
+    /// What there was to leave out, as it stood when they said it.
+    pub picks: Picks,
 }
 
 impl Yes {
@@ -145,6 +151,12 @@ pub(super) struct Asked {
     last: u64,
     /// Where the keyboard was.
     from: Rc<Cell<Option<NodeId>>>,
+}
+
+impl Asked {
+    pub(super) fn picks(&mut self) -> Option<&mut Picks> {
+        self.all.front_mut()?.ask.picks.as_mut()
+    }
 }
 
 impl Nova {
@@ -232,11 +244,12 @@ fn says(doc: &mut Document, at: NodeId) {
 
 fn yes(nova: &mut Nova, words: String) {
     let Some(it) = nova.my::<Asked>().all.front_mut().filter(|it| matches!(it.stands, Stands::Asks)) else { return };
-    if it.ask.writes.is_some() && words.is_empty() {
+    let picks = it.ask.picks.clone();
+    if it.ask.writes.is_some() && words.is_empty() || picks.as_ref().is_some_and(|it| it.on().is_empty()) {
         return;
     }
     it.stands = Stands::Works;
-    let word = Yes { id: it.id, along: it.along, words };
+    let word = Yes { id: it.id, along: it.along, words, picks: picks.unwrap_or_default() };
     let does = std::mem::replace(&mut it.ask.does, Box::new(|_, _| {}));
     does(nova, word);
 }
@@ -271,7 +284,9 @@ impl Area for Glass {
         let at = self.at;
         let (ask, works) = (&it.ask, matches!(it.stands, Stands::Works | Stands::Goes));
         let still = matches!(it.stands, Stands::Works | Stands::Done(_));
-        let (empty, turn) = (ask.writes.is_some() && !it.typed, it.turn);
+        let many = ask.picks.as_ref().map(|it| it.on().len());
+        let (empty, turn) = (ask.writes.is_some() && !it.typed || many == Some(0), it.turn);
+        let goes = many.filter(|it| *it > 0).map_or_else(|| ask.yes.into(), |many| format!("{} {many}", ask.yes));
         let (done, wrong) = match &it.stands {
             Stands::Done(_) => (true, None),
             Stands::Wrong(why) => (false, Some(why)),
@@ -315,8 +330,9 @@ impl Area for Glass {
                                 if let Some(it) = n.my::<Asked>().all.front_mut() { it.along = !it.along; }
                             })}><i class="yes-box">if it.along { <i:check/> }</i><span>{words}</span></button>
                         }
+                        if let Some(picks) = &ask.picks { {|doc: &mut Document, at| picks::draw(doc, at, picks, works || done)} }
                         <div class="yes-ways">
-                            <button id="yes" class="act large main" aria-busy={works.to_string()} disabled={works || done || empty} on:click={move |doc: &mut Document, _: &mut Event| says(doc, at)}>{ask.yes}</button>
+                            <button id="yes" class="act large main" aria-busy={works.to_string()} disabled={works || done || empty} on:click={move |doc: &mut Document, _: &mut Event| says(doc, at)}>{&goes}</button>
                             <button id="yes-no" class="act large" disabled={done} on:click={press({
                                 let does = ask.no.as_ref().map(|it| Rc::clone(&it.1));
                                 move |n| {

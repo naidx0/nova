@@ -413,7 +413,12 @@ impl Window {
             Down::Terminal { .. } => self.screens += 1,
             Down::Rights(it) => self.rights = Some(it),
             Down::Plans(it) => self.used = it,
-            Down::ComesNewest | Down::Devices(_) | Down::Door(_) | Down::Busy(_) | Down::Does { .. } => {}
+            Down::ComesNewest
+            | Down::Devices(_)
+            | Down::Door(_)
+            | Down::Busy(_)
+            | Down::Passwords(_)
+            | Down::Does { .. } => {}
             Down::Jobs(it) => self.jobs = it,
             Down::Renewal(it) => self.renewals.push(it),
             Down::Waits(it) => (self.waits, self.waits_said) = (it, self.waits_said + 1),

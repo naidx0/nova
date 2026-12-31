@@ -3,7 +3,8 @@
 //! most, and where it can be had in two ways the better one counts.
 //!
 //! It is worked out here from what every computer says of itself anyway. No password, key, cookie or sign-in is asked for or
-//! sent, and a room of somebody else is no computer of the person.
+//! sent here, and a room of somebody else is no computer of the person. Saved passwords have a way of their own, see
+//! `nova_model::passwords`.
 
 use crate::connected::{Connected, Does, Pill, Row, Stands, agent, here};
 use crate::{Desk, Reach, connected, known, services};

@@ -1,10 +1,12 @@
-//! What goes over the line between two computers of the person: names and results, and never what signs in to something.
+//! What goes over the line between two computers of the person: names and results, and never what signs in to something. The
+//! one exception is a saved password of a site, sealed for the window that asked, after the person gave it away themselves.
 use super::*;
 use crate::house::{House, LONG_ENOUGH, Seat};
 use nova_link::Out;
 use nova_model::{
     carry::{AskCarry, Carried, Carries, Carry, FromCarry, GotCarry, Ticked},
     health::{Health, Part},
+    passwords::{AskPasswords, Gives, GotPasswords, Passwords, PasswordsAsk, Sealed, Wish},
     servers::{Across, FromService, Plugin, ServiceCall},
 };
 use std::sync::{Arc, Mutex};
@@ -14,6 +16,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 const KEY: &str = "KEY-of-the-shop-s3cret-0123456789";
 const PASSWORD: &str = "PASSWORD-of-the-mailbox-7741";
 const HOOK: &str = "fetch-the-water-from-the-well";
+/// Kept in the window's own browser, with the site that it is for.
+const SAVED: [&str; 2] = ["saved.example", "SAVED-at-a-site-5520"];
 
 /// All that went over a line, in both directions.
 type Heard = Arc<Mutex<Vec<u8>>>;
@@ -189,9 +193,33 @@ fn files_of(at: &Path) -> usize {
     fs::read_dir(at).unwrap().flatten().map(one).sum()
 }
 
+/// The person gives a saved password to their other computer. Gives the piece that went.
+async fn gives_a_password(house: &House, owner: &mut Seat, heard: &Heard) -> String {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let (key, id) = (nova_keys::Key::of(uuid::Uuid::new_v4().as_bytes()), uuid::Uuid::now_v7());
+    let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()) };
+    let (mut ear, line, send) = nova_link::open(Box::new(tapped(reads::from_there(house).await, heard)));
+    tokio::spawn(send);
+    line.send(Out::words(&Passwords::PasswordsWish { wish, name: "Laptop".into() }).unwrap());
+    let asked = |s: &Seat| -> Option<PasswordsAsk> {
+        s.heard.iter().find_map(|it| if let Down::Passwords(it) = it { Some(it.clone()) } else { None })
+    };
+    owner.until("the question", |s| asked(s).is_some()).await;
+    let early = tokio::time::timeout(Duration::from_millis(300), ear.next::<serde_json::Value>()).await;
+    assert!(early.is_err(), "nothing goes before the yes: {early:?}");
+    let words = json!([[format!("https://{}", SAVED[0]), "ada", SAVED[1]]]).to_string();
+    let sealed = STANDARD.encode(key.lock().seal(words.as_bytes(), &id.to_string()).unwrap());
+    let gives = Some(Gives::Sealed(Sealed(sealed.clone())));
+    let says = AskPasswords::Says { id: asked(owner).unwrap().id, gives };
+    assert_eq!(gets(owner, Get::Passwords(says)).await, Ok(Got::Passwords(GotPasswords::Heard)));
+    let came: Result<Gives, No> = tokio::time::timeout(LONG_ENOUGH, ear.next()).await.unwrap().unwrap();
+    assert_eq!(came, Ok(Gives::Sealed(Sealed(sealed.clone()))));
+    sealed
+}
+
 /// Somebody works a whole day at one computer with what is signed in at another, and all of that line is read along.
 #[tokio::test]
-async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
+async fn nothing_that_signs_in_goes_over_the_line_and_a_saved_password_only_sealed_after_the_yes() {
     let (house, mut owner) = House::new().await;
     let home = house.folder.path();
     let (shop, bundle) = (Shop::new(), tempfile::tempdir().unwrap());
@@ -288,11 +316,14 @@ async fn no_password_key_or_sign_in_goes_over_the_line_between_computers() {
     let has = |s: &Seat| s.heard.iter().any(|it| matches!(it, Down::Rows { rows, .. } if rows.iter().any(signed_out)));
     far.until("it is signed out", has).await;
 
+    let sealed = gives_a_password(&house, &mut owner, &heard).await;
+
     // A copy: whoever reads along wants the lock with the next word, and the last line here waits for one.
     let heard = heard.lock().unwrap().clone();
     let holds = |words: &str| heard.windows(words.len()).any(|it| it == words.as_bytes());
     assert!(holds("Secret project") && holds("The key is right"), "this reads what goes over the line");
-    let secrets = [KEY, PASSWORD, HOOK].into_iter().chain(site.secrets().map(String::as_str));
+    assert!(holds(&sealed), "the one piece went");
+    let secrets = [KEY, PASSWORD, HOOK].into_iter().chain(SAVED).chain(site.secrets().map(String::as_str));
     for secret in secrets {
         assert!(!holds(secret), "{secret} went over the line");
         // Of a plugin its own folder has the command, since it is started from there.

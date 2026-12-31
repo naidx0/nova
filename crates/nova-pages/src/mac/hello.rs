@@ -32,24 +32,25 @@ fn person(asks: bool) -> Retained<AnyObject> {
     }
 }
 
-/// Whether this Mac can ask its person. Asks nobody. `then` is called on another thread.
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
+fn there() -> bool {
     /// By a finger, a watch or the password.
     const ANY: isize = 2;
-    std::thread::spawn(move || {
-        // SAFETY: a live object; nobody wants to know why not.
-        then(unsafe { msg_send![&*person(false), canEvaluatePolicy: ANY, error: null_mut::<*mut NSError>()] });
-    });
+    // SAFETY: a live object; nobody wants to know why not.
+    unsafe { msg_send![&*person(false), canEvaluatePolicy: ANY, error: null_mut::<*mut NSError>()] }
+}
+
+/// Whether this Mac can ask its person. Asks nobody. `then` is called on another thread.
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || then(Some(there())));
 }
 
 /// Asks the person. `then` is called on another thread.
 pub fn hello_signs(keys: &dyn Keys, then: impl FnOnce(Hello) + Send + 'static) {
     let kept = ours(keys);
     std::thread::spawn(move || {
-        then(match kept {
-            Some(kept) => load(&kept, true).and_then(|key| key.says()).map_or(Hello::Closed, Hello::Signed),
-            None => Hello::NotThere,
-        });
+        // One that can ask and has no key for it: something is wrong with the key, and the person said nothing.
+        let there = if kept.is_none() && there() { None } else { Some(kept.is_some()) };
+        then(Hello::of(there, || load(&kept?, true)?.says().map(Hello::Signed)));
     });
 }
 

@@ -7,6 +7,9 @@ pub mod allow;
 mod allow_tests;
 mod behind;
 mod brings;
+pub mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod does;
 pub mod extensions;
 mod fills;
@@ -632,6 +635,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     arrives(nova);
     tiny::rests(nova);
     brings::tells(nova);
+    crossing::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {
