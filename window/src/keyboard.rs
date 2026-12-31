@@ -46,6 +46,8 @@ fn escape_closes_a_menu_and_not_what_it_lies_over_and_one_is_where_one_was() {
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
     // While something is not set up they open there.
+    s.press("#list-general");
+    s.run(300.0);
     s.press("#list-browser");
     s.run(300.0);
     tab_to(&mut s, "#search-with");
@@ -229,7 +231,7 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     s.key(Key::Char(','), CTRL);
     s.run(300.0);
     // While something is not set up they open there.
-    s.press("#list-appearance");
+    s.press("#list-general");
     s.run(300.0);
     tab_to(&mut s, "#size-100");
     s.key(Key::Right, NONE);
@@ -237,9 +239,11 @@ fn a_choice_in_the_settings_is_one_stop_and_the_arrows_go_through_it() {
     assert!(on(&s, "#size-110"), "{}", at(&mut s));
     assert!(!s.all("#list-appearance").is_empty() && !s.all("#size-100.on").is_empty(), "nothing is chosen yet");
     s.key(Key::Left, NONE);
-    // The frame of the window is a choice of its own since it can be black.
-    for next in ["[id^=frame-]", "[id^=lines-]"] {
-        s.key(Key::Tab, NONE);
+    // What follows is a choice of its own, and so is what stands before it: the theme is the first of them.
+    s.key(Key::Tab, NONE);
+    assert!(on(&s, "[id^=lines-]"), "{}", at(&mut s));
+    for next in ["[id^=size-]", "[id^=frame-]"] {
+        s.key(Key::Tab, Modifiers { shift: true, ..NONE });
         assert!(on(&s, next), "{next}: {}", at(&mut s));
     }
 }

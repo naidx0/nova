@@ -75,7 +75,7 @@ fn a_program_comes_in_is_seen_and_loses_it_all_with_one_press() {
     s.run(300.0);
     super::open(&mut s.window.nova, super::List::Agents);
     s.run(600.0);
-    assert!(s.all("#settings-more").is_empty(), "{}", s.says(".settings-page"));
+    assert!(!s.says("#settings-more").contains("other programs"), "{}", s.says(".settings-page"));
     let says = s.says(".program-asks");
     assert!(says.contains("My editor") && says.contains(&code), "{says}");
     assert!(

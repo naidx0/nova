@@ -2287,6 +2287,8 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
 fn the_same_words_have_the_same_dots_whatever_was_drawn_between() {
     let words = |s: &mut Screen| {
         s.window.ui.set_viewport(1200.0, 800.0, 2.0);
+        // The words under the pointer have another light, and it lies where it pressed last.
+        s.over_nothing();
         s.run(600.0);
         let (image, at) = (s.image(), s.one(".answer"));
         dots(&image, s.rect(at))
@@ -3998,6 +4000,8 @@ fn everything_larger_is_the_same_window_only_larger() {
         places(s, 100, None);
     }
     let mut s = Screen::new();
+    // The ribbon of the set up comes when all was looked at.
+    s.run(2_500.0);
     let mut wrong = vec![];
     same(&mut s, "a new tab", None, &mut wrong);
     s.types("what is the differ");

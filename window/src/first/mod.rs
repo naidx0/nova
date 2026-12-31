@@ -116,7 +116,7 @@ struct Brings {
 }
 
 pub fn changed(news: &News) -> bool {
-    news.own::<Minute>() || news.own::<round::Round>() || news.own::<control::cards::Cards>()
+    news.own::<Minute>() || news.own::<round::Round>()
 }
 
 /// From now on it is looked again and again whether what was begun has come about.

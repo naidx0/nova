@@ -138,7 +138,7 @@ impl Other {
 fn settings(s: &mut Screen) {
     super::both::shown(&s.window.nova);
     s.window.ui.set_viewport(1100.0, 900.0, 2.0);
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#nova-news").is_empty());
 }
 

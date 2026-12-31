@@ -417,7 +417,7 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
             matches!(it.step, Step::Offer { made: Some(_), .. })
         });
     }
-    s.press("#list-appearance");
+    s.press("#list-general");
     s.run(64.0);
     assert!(gone(&s), "another list leaves the digits");
     s.press("#list-connected");

@@ -849,6 +849,7 @@ impl Area for Talk {
             || lent
             || named
             || crate::first::changed(news)
+            || crate::control::cards::changed(nova, news)
             || crate::control::changed(news)
             || crate::reach::changed(news)
             || crate::float::changed(news)

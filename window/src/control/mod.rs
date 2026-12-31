@@ -1205,6 +1205,11 @@ pub fn open(nova: &mut Nova, list: List) {
     opens(nova, list);
 }
 
+/// What was just let in stays in sight, though nothing waits for the person there any more.
+fn shows_more(nova: &mut Nova) {
+    change(nova, |page, _| page.more = true);
+}
+
 /// Its first part shows. Folded again the page stays.
 fn general(nova: &mut Nova) {
     if nova.desk.general_is_open() { nova.act(|d| d.opens_general(false)) } else { open(nova, List::Appearance) }

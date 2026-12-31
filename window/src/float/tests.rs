@@ -674,7 +674,7 @@ fn escape_and_cancel_are_no_also_over_the_settings_and_the_next_one_comes_after_
     let mut s = Screen::new();
     s.press("#connections");
     s.run(300.0);
-    s.window.ui.focus(s.one("#list-appearance"));
+    s.window.ui.focus(s.one("#list-general"));
     ask(&mut s, "Shop", false);
     ask(&mut s, "Mail", false);
     assert_eq!(s.says(".sheet:not(.bye) .yes-title"), "Shop");
@@ -684,8 +684,8 @@ fn escape_and_cancel_are_no_also_over_the_settings_and_the_next_one_comes_after_
     s.press("#yes-no");
     s.run(400.0);
     assert!(s.all(YES).is_empty() && s.window.nova.note().is_none());
-    assert_eq!(s.all("#list-appearance").len(), 1, "the settings stay");
-    assert!(has_keys(&s, "#list-appearance"), "and the keyboard is where it was, also after two");
+    assert_eq!(s.all("#list-general").len(), 1, "the settings stay");
+    assert!(has_keys(&s, "#list-general"), "and the keyboard is where it was, also after two");
 }
 
 #[test]

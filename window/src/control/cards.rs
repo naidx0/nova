@@ -3,11 +3,12 @@
 
 use nova_desk::first::Could;
 use nova_desk::steps::{ALL, How, Mark, Step, Steps};
-use nova_desk::{Over, connected, known, services, works};
+use nova_desk::{Over, View, connected, known, services, works};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::{List, Mine, connect, open};
+use crate::news::News;
 use crate::nova::Nova;
 use crate::pages::{self, set_up};
 use crate::press::press;
@@ -44,6 +45,12 @@ pub fn ribbon(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="ribbon" aria-hidden="true">if let Some(far) = far { {|doc: &mut Document, at| crate::ribbon::grows(doc, at, "start", far)} }</div>
     )
+}
+
+/// Something of it that a new tab shows. For a session nothing is drawn.
+pub fn changed(nova: &Nova, news: &News) -> bool {
+    let new = |it: &nova_desk::Pane| matches!(it.view, View::New(_));
+    news.own::<Cards>() && nova.desk.tab().is_some_and(|it| it.panes().iter().any(new))
 }
 
 /// The settings open here for who has begun nothing yet, and when something needs the person. Whoever works with Nova every

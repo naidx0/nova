@@ -1169,7 +1169,7 @@ fn what_the_box_offers_is_switched_off_in_the_settings() {
     let mut s = Screen::new();
     s.types("what is the differ");
     assert_eq!(s.says(".quiet .fades"), "ence");
-    s.sheet("appearance");
+    s.sheet("agents");
     let on = |s: &Screen, id: &str| {
         s.window.ui.attr(s.one(id), "aria-checked").and_then(|it| it.text()).as_deref() == Some("true")
     };
@@ -3533,7 +3533,7 @@ fn no_switch_of_the_settings_has_a_line_under_it() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good"));
-    s.sheet("appearance");
+    s.sheet("agents");
     s.until("the switches", |s| !s.all("#names").is_empty() && !s.all("#help-next").is_empty());
     let under: Vec<_> = s
         .all(".settings-line:has([role=switch]) .settings-about")
@@ -5846,7 +5846,7 @@ fn pictures_of_no_telemetry() {
 #[test]
 fn what_the_box_learned_is_forgotten_with_one_press() {
     let mut s = Screen::new();
-    s.sheet("appearance");
+    s.sheet("agents");
     s.until("the switches", |s| !s.all("#help-learns").is_empty());
     assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
     s.key(Key::Escape, Modifiers::default());
@@ -5854,7 +5854,7 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     s.types("say It works.");
     s.key(Key::Enter, Modifiers::default());
     s.until("an answer", |s| s.says(".row-answer").contains("It works"));
-    s.sheet("appearance");
+    s.sheet("agents");
     s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
     let line = s.one("#forget-habits");
     for ground in ["gray", "black"] {
@@ -6064,7 +6064,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
 fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    s.press("#settings");
+    s.sheet("agents");
     s.run(600.0);
     let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
     let turns = |s: &mut Screen, dy: f32, precise: bool| {

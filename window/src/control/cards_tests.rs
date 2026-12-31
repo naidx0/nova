@@ -805,7 +805,7 @@ fn pictures_of_the_set_up_that_stays() {
         };
         let mut s = with(&json!([]));
         shows(&mut s, "1-first");
-        let mut s = knows(Screen::new());
+        let mut s = knows(crate::six::with("claude"));
         shows(&mut s, "2-tab");
         s.press(".start-later");
         shows(&mut s, "3-later");
@@ -816,7 +816,7 @@ fn pictures_of_the_set_up_that_stays() {
         s.press("#list-general");
         s.press("#list-set-up");
         s.run(400.0);
-        for _ in 0..3 {
+        while !s.all("#card-later").is_empty() {
             s.press("#card-later");
             s.run(400.0);
         }
