@@ -221,6 +221,60 @@ async fn how_many_there_are_says_the_window_that_knows_of_most() {
     assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(3)));
 }
 
+/// One hangs and stays open. The engine there gives up on it first, so that what the others said still comes.
+#[tokio::test]
+async fn how_many_there_are_comes_also_when_one_window_stays_silent() {
+    let (it, mut near, mut far) = Two::new().await;
+    let mut silent = it.seat(1).await;
+    let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
+    let ask = question(&mut far, 0).await;
+    question(&mut silent, 0).await;
+    assert_eq!(gets(&mut far, knows(&ask, 187)).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(187)));
+    drop(silent);
+}
+
+/// `nova status` and `nova door` are on a line like a window, and nobody can say yes in them.
+#[tokio::test]
+async fn a_command_in_a_terminal_is_not_asked_and_not_waited_for() {
+    let (it, mut near, mut far) = Two::new().await;
+    let mut commands = vec![];
+    for name in nova_model::COMMANDS {
+        use nova_link::{Local, Road};
+        let mut seat = Seat::at_as(Local::of(it.folders[1].path()).unwrap().dial().await.unwrap(), name);
+        until(&mut seat, "it is there", |s| s.heard.iter().any(|it| matches!(it, Down::Rows { .. }))).await;
+        commands.push(seat);
+    }
+    let (_, _, id) = brings(&near);
+    question(&mut far, 0).await;
+    // The only window goes, and with it whoever could say yes.
+    closes(far);
+    assert_eq!(said(&mut near, id).await.unwrap_err().words, "Open Nova on Desk, and try again.");
+    for seat in &mut commands {
+        _ = timeout(Duration::from_millis(200), async { while seat.hear().await.is_ok() {} }).await;
+        assert!(questions(seat).is_empty(), "it does not even hear of it");
+    }
+}
+
+/// The press and the one that takes it back can come right behind each other. In that order nothing may stand there, and one
+/// that takes back what is over takes nothing from the next press.
+#[tokio::test]
+async fn what_is_taken_back_at_once_leaves_no_question_there() {
+    let (_it, mut near, mut far) = Two::new().await;
+    asks(&near, AskPasswords::Leave(Uuid::new_v4()));
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut far, 0).await;
+    assert_eq!(gets(&mut far, yes(&ask)).await, Ok(GotPasswords::Heard));
+    assert!(matches!(said(&mut near, id).await, Ok(GotPasswords::Sealed(_))));
+
+    for round in 0..40 {
+        let (_, wish, id) = brings(&near);
+        assert_eq!(gets(&mut near, AskPasswords::Leave(wish.id)).await, Ok(GotPasswords::Heard));
+        let no = said(&mut near, id).await.unwrap_err();
+        assert!(!no.words.starts_with("Nobody said yes"), "the question stood there to its end, round {round}");
+    }
+}
+
 /// Who controls the other computer, sits in a room or is a program here says no yes in place of the person.
 #[tokio::test]
 async fn only_a_window_of_that_computer_itself_says_yes() {

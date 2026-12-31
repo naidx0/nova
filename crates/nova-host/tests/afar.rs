@@ -283,6 +283,7 @@ fn engine(
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
             gives: Duration::from_secs(4),
+            counts: Duration::from_secs(3),
             // A copy is made also where the disk is nearly full.
             room: 0,
             // Both computers are this one, and what else it works on says nothing about them: with all of its processors

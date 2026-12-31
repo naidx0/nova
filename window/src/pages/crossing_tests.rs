@@ -62,15 +62,22 @@ fn both(a: &mut Screen, b: &mut Screen, what: &str, so: impl Fn(&Screen, &Screen
 
 /// The Desk, where all are saved, and the Laptop that was paired with it just now, with its sheet open.
 fn two() -> (Screen, Screen) {
+    let (mut a, mut b) = two_of(|a| saves(a, &ALL));
+    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
+    b.run(300.0);
+    (a, b)
+}
+
+/// The same, with what this puts into the Desk.
+fn two_of(has: impl FnOnce(&mut Screen)) -> (Screen, Screen) {
     let book = MemoryLookup::new();
     let mut a = screen("Desk", &book);
-    saves(&mut a, &ALL);
+    has(&mut a);
     let (mut b, _) = joined(&mut a, &book);
     b.until("whether the Desk may, too", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(500.0);
     b.press("#setup-here");
-    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
     b.run(300.0);
     (a, b)
 }
@@ -472,6 +479,136 @@ fn a_site_that_the_key_store_does_not_take_keeps_no_other_from_coming() {
     assert_eq!(there(&mut b), [false, false, true, true]);
     let sites: Vec<_> = signed::sites(&b.window.nova).into_iter().map(|it| it.site).collect();
     assert_eq!(sites, ["bank.example", "mail.example"]);
+}
+
+/// A key store that gives an error: for all, or for these places.
+#[derive(Default)]
+struct Shut(signed::Memory, std::cell::RefCell<Option<Vec<&'static str>>>);
+impl Keys for Shut {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        let shut = self.1.borrow().as_ref().is_some_and(|it| it.is_empty() || it.contains(&of));
+        if shut { Err("It gave no answer.".into()) } else { self.0.read(of) }
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.write(of, bytes)
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+fn shuts(s: &mut Screen, all: &[(&str, &str, &str)], places: &[&'static str]) -> Rc<Shut> {
+    let keys = Rc::new(Shut::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    saves(s, all);
+    *keys.1.borrow_mut() = Some(places.to_vec());
+    keys
+}
+
+/// An error is not "none". Whoever asks hears it, and can try again.
+#[test]
+fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
+    let mut keys = None;
+    let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
+    let keys = keys.unwrap();
+    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("passwords"));
+    let wrong = |b: &Screen| {
+        let says = b.says(LINE);
+        assert!(says.contains("The passwords on Desk could not be read") && says.contains("Try again"), "{says}");
+    };
+    wrong(&b);
+    let opens = keys.1.take();
+    b.press(LINE);
+    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
+    // It was well when they were counted, and is not when they are to go.
+    *keys.1.borrow_mut() = opens;
+    b.press(LINE);
+    both(&mut a, &mut b, "how it ended", |_, b| b.says(LINE).contains("Try again"));
+    wrong(&b);
+    assert!(a.all("#yes-picks").is_empty() && nothing(&mut b));
+    keys.1.take();
+    asks(&mut a, &mut b);
+    assert_eq!(a.says("#yes"), "Give 4");
+}
+
+/// One place that cannot be read keeps no other from going, and who says yes sees that it is missing, each time.
+#[test]
+fn the_question_says_how_many_sites_could_not_be_read_and_the_others_go() {
+    let (mut a, mut b) = two_of(|a| _ = shuts(a, &ALL, &["https://bank.example"]));
+    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("3 passwords"));
+    asks(&mut a, &mut b);
+    assert_eq!(a.says("#yes"), "Give 3");
+    assert!(a.says(".yes-line").contains("1 site could not be read"), "{}", a.says(".yes-line"));
+    hello(&mut a, [Hello::Closed, opens()]);
+    a.press("#yes");
+    a.run(300.0);
+    let says = a.says(".yes-line.wrong");
+    assert!(says.contains("did not open") && says.contains("1 site could not be read"), "{says}");
+    a.press("#yes");
+    both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
+    assert!(b.says(LINE).contains("3 passwords"), "{}", b.says(LINE));
+    assert_eq!(ALL.map(|it| has(&mut b, it.0, it.1).is_some()), [true, true, false, true]);
+}
+
+/// The person says yes in whichever window is in front, so each knows what any of them kept, also one that is closed now.
+#[test]
+fn every_window_asks_for_all_that_any_window_kept() {
+    let mut one = alone(Screen::new());
+    // One from before this was so: only it knows of that place.
+    let own = one.window.nova.data.join("window-2");
+    std::fs::create_dir_all(&own).unwrap();
+    let site = r#"[{"site":"mail.example","address":"https://mail.example","marks":[],"signed":false,"doors":["https://mail.example"]}]"#;
+    std::fs::write(own.join(signed::PIECE), site).unwrap();
+    let mut other = alone(one.second());
+    crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
+    let keys = signed::logins(&mut one.window.nova);
+    web(&mut other.window.nova).signed.logins = Some(keys.clone());
+    let new =
+        |it: &(&str, &str, &str)| Login { origin: it.0.into(), name: it.1.into(), secret: Secret::new(it.2.into()) };
+    keys.keep_all(ALL[3..].iter().map(new).collect()).unwrap();
+    saves(&mut one, &ALL[..2]);
+    saves(&mut other, &ALL[2..3]);
+    for _ in 0..4 {
+        one.run(64.0);
+        other.run(64.0);
+    }
+    for s in [&mut one, &mut other] {
+        asked(s, &wants("Office PC").1);
+        assert_eq!(s.says("#yes"), "Give 4");
+    }
+    drop(other);
+    let mut one = alone(one.again());
+    web(&mut one.window.nova).signed.logins = Some(keys);
+    asked(&mut one, &wants("Office PC").1);
+    assert_eq!(one.says("#yes"), "Give 4", "also after Nova was closed");
+}
+
+/// Where the passwords come to: whether they can be sealed here is a question to the system. No answer to it is no "there is
+/// none", or they would lie open on a computer that has one. It does not matter who asked before and heard nothing.
+#[test]
+fn nothing_is_kept_while_the_system_does_not_say_whether_it_can_seal() {
+    for before in 0..3 {
+        let (mut a, mut b) = two();
+        match before {
+            0 => {}
+            1 => web(&mut b.window.nova).signed.has(None),
+            _ => {
+                hello(&mut b, [Hello::NoAnswer]);
+                signed::sealing(&mut b.window.nova, |_| ());
+            }
+        }
+        hello(&mut b, [Hello::NoAnswer]);
+        b.press(LINE);
+        b.run(300.0);
+        let says = b.says(LINE);
+        assert!(says.contains("nothing was kept") && says.contains("Try again"), "{before}: {says}");
+        assert_eq!(brings(&b), 0, "nobody is asked for what could not be kept");
+        hello(&mut b, [opens()]);
+        asks(&mut a, &mut b);
+        a.press("#yes");
+        both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
+        assert!(signed::logins(&mut b.window.nova).can_seal());
+    }
 }
 
 /// Another window may know of some, and that is where the person may sit. So it is no no, and nobody sees a question here.
