@@ -13,7 +13,7 @@ use stencil_ui::gfx::{Rect, Vec2};
 use stencil_ui::placement::Side;
 use stencil_ui::top_layer::{Anchor, AnchorPlacement, AnchorSizing, DismissReason, InputTrap, LayerTier};
 use stencil_ui::{
-    Document, Event, EventKind, ExitTransition, NodeId, PointerButton, PxRect, Sheet, Tag, WindowPx, sheet, ui,
+    Document, Event, EventKind, ExitTransition, Key, NodeId, PointerButton, PxRect, Sheet, Tag, WindowPx, sheet, ui,
 };
 use stencil_window::Host;
 
@@ -22,7 +22,7 @@ use crate::control::{self, List};
 use crate::find;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{hand, press, rests, soon};
+use crate::press::{hand, press, rests, soon, taken};
 use crate::start::Icon;
 
 #[cfg(test)]
@@ -40,6 +40,16 @@ const NAMED: usize = 48;
 pub fn asks(doc: &mut Document, ev: &Event, does: impl FnOnce(&mut Nova, Under) + 'static) {
     if ev.button == PointerButton::Secondary {
         let at = Under::Point(ev.x, ev.y);
+        hand(doc, move |n| does(n, at));
+    }
+}
+
+/// In `on:keydown`: the same by the keys, and the menu comes below what has them.
+pub fn asks_by_keys(doc: &mut Document, ev: &mut Event, on: NodeId, does: impl FnOnce(&mut Nova, Under) + 'static) {
+    if ev.key == Some(Key::F(10)) && ev.mods.shift {
+        taken(ev);
+        let r = doc.rect(on).raw();
+        let at = Under::Point(r.x, r.y + r.h);
         hand(doc, move |n| does(n, at));
     }
 }

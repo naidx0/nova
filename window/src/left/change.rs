@@ -9,6 +9,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::{Mine, OVER, leads, line_of};
 use crate::areas::Area;
 use crate::float::Under;
+use crate::gives;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::over::larges;
@@ -110,7 +111,9 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
             .map(|_| item(Icon::Plus, "Duplicate", move |n| pages::duplicates(n, id))),
     ];
     let mine = nova.desk.tabs().into_iter().find(|it| it.main == View::Thing(id)).map(|it| it.id);
+    let gives = gives::offers(nova, gives::held(nova, id), at.clone());
     let place = [
+        gives,
         mine.filter(|it| larges::can_part(nova, *it))
             .map(|it| item(Icon::ExternalLink, larges::PART, move |n| larges::part(n, it))),
         beside.map(|pane| {

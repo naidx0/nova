@@ -9,9 +9,11 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::{Document, Event, EventKind, ExitTransition, Key, NodeId, PointerButton, Sheet, sheet, ui};
 
 use crate::areas::Area;
+use crate::float::{self, Under};
+use crate::gives;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{hand, opens, press, soon, taken};
+use crate::press::{hand, item, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Talk, crew};
 use crate::{glide, marks, moving, rove};
@@ -298,7 +300,11 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     ui!(retain doc, at =>
         <button id={line_id(to)} class={format!("helpers-line {class}")} title={title}
             aria-label={marks::listed(&[&it.does, ran, on, one.word])}
-            on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::grip(doc, ev, Hold::Thing(to), &does) }}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+                if ev.button == PointerButton::Primary { moving::grip(doc, ev, Hold::Thing(to), &does) }
+                float::asks(doc, ev, move |n, at| asked(n, of, to, at));
+            }}
+            on:keydown={move |doc: &mut Document, ev: &mut Event| float::asks_by_keys(doc, ev, ev.current, move |n, at| asked(n, of, to, at))}
             on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
@@ -308,6 +314,12 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
         </button>
     )
+}
+
+/// What the right button offers on the line of a helper.
+fn asked(nova: &mut Nova, of: ThingId, to: ThingId, at: Under) {
+    let given = gives::held(nova, to);
+    gives::only(nova, given, item(Icon::ExternalLink, "Open", move |n| shows(n, of, to)), at);
 }
 
 impl Area for Page {

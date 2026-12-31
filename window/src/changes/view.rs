@@ -18,12 +18,14 @@ use super::{
 };
 use crate::all;
 use crate::areas::{Area, few_spare};
-use crate::float::Under;
+use crate::float::{self, Under};
+use crate::gives;
 use crate::news::News;
 use crate::nova::{Nova, box_id};
 use crate::once::once;
 use crate::press::{choice, ends, focus, hand, holds, item, opens, press, soon, taken, typing};
 use crate::start::Icon;
+use crate::table::Taken;
 
 pub const SHEET: Sheet = sheet!("changes.css");
 
@@ -936,10 +938,20 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
         && it.parts.len() > 1
         && !it.parts.iter().any(|p| p.kept == Kept::Committed)
         && !pane.goes(&it.id);
-    let (path, pulls, id) = (it.path.clone(), it.path.clone(), it.id.clone());
+    let (path, pulls, keyed, id) = (it.path.clone(), it.path.clone(), it.path.clone(), it.id.clone());
     ui!(retain doc, at =>
         <div class="ch-head" role="heading">
-            <button class="ch-title" class:shut={shut} aria-expanded={(!shut).to_string()} title={it.path.clone()} on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { crate::gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }} on:click={opens(move |n| {
+            <button class="ch-title" class:shut={shut} aria-expanded={(!shut).to_string()} title={it.path.clone()}
+                on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
+                    if ev.button == PointerButton::Primary { crate::gives::files::takes(doc, ev, ev.current, thing, pulls.clone()) }
+                    let asked = pulls.clone();
+                    float::asks(doc, ev, move |n, at| about_file(n, thing, asked, at));
+                }}
+                on:keydown={move |doc: &mut Document, ev: &mut Event| {
+                    let asked = keyed.clone();
+                    float::asks_by_keys(doc, ev, ev.current, move |n, at| about_file(n, thing, asked, at));
+                }}
+                on:click={opens(move |n| {
                 if n.desk.in_a_tab().is_some() { return crate::talk::links::open_file(n, thing, &path, false); }
                 lay_out(n, thing, |pane| turn_fold(pane, &path));
                 n.focus_box();
@@ -956,6 +968,13 @@ fn head(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
             if it.added + it.removed + it.moved > 0 { {|doc: &mut Document, at| counts(doc, at, it.added, it.removed, it.moved)} }
         </div>
     )
+}
+
+/// What the right button offers on a file that was changed.
+fn about_file(nova: &mut Nova, thing: ThingId, path: String, at: Under) {
+    let given = gives::files::Files::of(nova, thing, &path).map(|it| Rc::new(it) as Rc<dyn Taken>);
+    let opens = item(Icon::Plus, "Open as a tab", move |n| crate::talk::links::open_file(n, thing, &path, true));
+    gives::only(nova, given, opens, at);
 }
 
 /// A part that was picked for the commit. A press opens it.

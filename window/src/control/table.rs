@@ -22,7 +22,7 @@ use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, Pointer
 use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, inbox, row, sifts};
 use crate::clock;
 use crate::float::{self, Under};
-use crate::gives;
+use crate::gives::{self, Given};
 use crate::grip::grip;
 use crate::marks;
 use crate::moving;
@@ -1346,8 +1346,9 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
     });
     let box_under = under.clone();
     let adds = item(Icon::MessageSquare, format!("{}\u{2026}", gives::GIVE), move |n: &mut Nova| {
-        let of = pulled(n, is);
-        gives::chooses(n, of, box_under.clone());
+        if let Some(given) = Given::new(n, pulled(n, is)) {
+            gives::chooses(n, Rc::new(given), box_under.clone());
+        }
     });
     let agent = agent.then(|| item(Icon::Cell, SEND, move |n: &mut Nova| sends(n, is, None)).keys("S"));
     let mut all: Vec<_> = there.into_iter().chain(agent).chain([own.keys("Shift+S"), adds]).collect();
