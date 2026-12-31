@@ -7670,9 +7670,10 @@ fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
         s.say(&format!("{long}hold\nran npm test => 12 passed\nran npm run lint => 0 errors\nhold over"));
         s.until("the last words", |s| s.says(".talk-rows").contains("Five."));
         s.run(1500.0);
-        let row = s.all(".told-does")[3];
+        let is = |it: &NodeId| s.window.ui.text_content(*it).contains("Four.");
+        let row = s.all(".row-heads").into_iter().find(is).unwrap();
         s.goes_on("go");
-        s.comes("the last steps", |s| s.all(".told-now").len() == 6);
+        s.comes("the last steps", |s| s.says(".talk-rows").contains("0 errors"));
         for _ in 0..many {
             s.frame_at(s.now + step);
         }
