@@ -268,7 +268,7 @@ async fn answers(p: &mut Program) -> String {
 async fn what_waits_at_a_limit_stays_when_its_program_goes_out_of_sight() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let limits = Limits { unseen: ms(300), spare: || true, ..Limits::default() };
+    let limits = Limits { unseen: ms(300), spare: || true, tick: ms(1_000), ..Limits::default() };
     let _host = Here::with(folder.path(), &[&a], limits);
     let mut w = Window::open(folder.path());
     let (thing, mut p) = talked(&mut w, &mut programs, "a").await;

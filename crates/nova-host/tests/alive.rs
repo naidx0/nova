@@ -775,7 +775,7 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
 /// Ten sessions answer one after the other, the person looks at none of them any more, and nothing runs on. A minute is 200 ms.
 /// "Before" is ten minutes out of sight and five that stay ready.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(ten_agents_at_rest)' --no-capture` prints how many programs
-/// are there so long after the last answer.
+/// are there so long after the last answer: 5 for ten minutes before, and 4 for two minutes now.
 #[tokio::test]
 #[ignore = "a measurement, of ten seconds"]
 async fn ten_agents_at_rest() {
