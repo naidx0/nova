@@ -2,6 +2,10 @@
 //! newer one. All of it is `nova-setup`; here is what needs the window. Only a program that was packed settles down on a
 //! computer: one that was just built runs where it lies.
 
+mod behind;
+mod both;
+#[cfg(test)]
+mod both_tests;
 mod engine;
 pub mod known;
 #[cfg(target_os = "macos")]
@@ -20,7 +24,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, OnceLock, mpsc};
 
 use nova_desk::View;
-use nova_model::{Kind, ThingId};
+use nova_model::{HowNew, Kind, ThingId, Up};
 use nova_setup::Version;
 use stencil_ui::{Document, NodeId, ui};
 use tokio::sync::Notify;
@@ -32,6 +36,8 @@ use crate::nova::{HERE, Nova, Post};
 use crate::over;
 use crate::press::press;
 use crate::signs;
+pub use behind::{BEHIND, brings, run as behind};
+pub use both::{knows, turn};
 use engine::Runs;
 pub use off::trouble;
 use one::One;
@@ -73,12 +79,16 @@ pub struct Said {
     back: Option<(Version, bool)>,
     link: Option<String>,
     goes: Option<Goes>,
+    /// The engine that runs here is the one of this version.
+    fits: bool,
+    /// The person wants the newest here from another computer, and this window has it. What that one heard last.
+    far: Option<HowNew>,
 }
 
 /// Before everything: the words that this program goes on with, or how it ends when it only answers.
 pub fn words(args: Vec<String>) -> Result<Vec<String>, ExitCode> {
     let inner = |word: &str| {
-        ["host", "mcp", nova_windows::MAY_SEE, nova_setup::SHADERS].contains(&word)
+        ["host", "mcp", BEHIND, nova_windows::MAY_SEE, nova_setup::SHADERS].contains(&word)
             || nova_chrome::is_call(word)
             || stencil_window::cli::child_flag(word)
     };
@@ -139,6 +149,10 @@ pub fn change_engine(nova: &Nova, program: PathBuf) {
     let (post, now, folder) = (nova.post(), nova.see::<Said>().now.clone(), nova.data.clone());
     std::thread::spawn(move || {
         engine::change(&folder, &program, &now, |runs| post.send(move |nova| waits(nova, runs)));
+        post.send(|nova| {
+            nova.my::<Said>().fits = true;
+            tells_far(nova);
+        });
     });
 }
 
@@ -155,6 +169,7 @@ fn waits(nova: &mut Nova, runs: Option<Runs>) {
         });
     }
     nova.my::<Said>().engine = runs;
+    tells_far(nova);
 }
 
 /// How Nova stands, for the line at the bottom and for the settings.
@@ -217,6 +232,7 @@ pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 if rests { <span class="act update-rests" aria-hidden="true">{Does::Check.word()}</span> }
             </div>
             if let Some(looks) = looks { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
+            {|doc: &mut Document, at| both::draw(doc, at, nova)}
         </div>
     )
 }
@@ -236,7 +252,6 @@ pub fn bar(ready: Option<Version>) -> stencil_platform::Menu {
 }
 
 /// The version that a press on Update opens.
-#[cfg(any(target_os = "macos", test))]
 pub fn ready(nova: &Nova) -> Option<Version> {
     if let Line::Ready(version) = nova.see::<Said>().line { Some(version) } else { None }
 }
@@ -335,6 +350,7 @@ pub fn shown(nova: &mut Nova) {
         return;
     }
     nova.my::<Said>().shown = true;
+    both::shown(nova);
     over::larges::rest(nova);
     #[cfg(target_os = "macos")]
     {
@@ -377,12 +393,15 @@ pub fn shown(nova: &mut Nova) {
                     let said = nova.my::<Said>();
                     if place::looks() != Some(true) {
                         (said.line, said.look) = (Line::Nothing, Look::Not);
-                        return;
+                        tells_far(nova);
+                        return both::news(nova);
                     }
                     said.look = how;
                     if let Some(line) = line {
                         said.line.takes(line);
                     }
+                    tells_far(nova);
+                    both::news(nova);
                 })
             });
         });
@@ -516,13 +535,64 @@ pub fn lines(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 
 /// The one press. The window closes with everything kept, and the new one opens where it was.
 fn change(nova: &mut Nova) {
-    let Some(here) = here() else { return };
-    match here.take() {
-        Ok(()) => {
-            nova.my::<Said>().line = Line::Nothing;
-            over::larges::all_close(nova);
+    if let Err(why) = changes(nova) {
+        nova.tell(why);
+    }
+}
+
+fn changes(nova: &mut Nova) -> Result<(), String> {
+    let Some(here) = here() else { return Ok(()) };
+    here.take().map_err(|why| format!("Nova could not change over: {why}."))?;
+    nova.my::<Said>().line = Line::Nothing;
+    over::larges::all_close(nova);
+    Ok(())
+}
+
+/// The person pressed it at another computer, and this window is open here. So it does what a press here does, and says each
+/// step to the engine, which hands it on.
+pub fn comes_newest(nova: &mut Nova) {
+    nova.my::<Said>().far = Some(HowNew::Looks);
+    if place::looks() == Some(true) && ready(nova).is_none() {
+        checks(nova);
+    }
+    tells_far(nova);
+}
+
+fn tells_far(nova: &mut Nova) {
+    let said = nova.see::<Said>();
+    let Some(had) = said.far.clone() else { return };
+    let far = far(stands(nova).set(), said.fits);
+    if far != had {
+        nova.my::<Said>().far = (!far.is_over()).then(|| far.clone());
+        nova.ask_road(HERE, Up::Newest(far.clone()));
+    }
+    if matches!(far, HowNew::Opens { .. })
+        && let Err(why) = changes(nova)
+    {
+        nova.my::<Said>().far = None;
+        nova.ask_road(HERE, Up::Newest(HowNew::Refused { why }));
+    }
+}
+
+/// What another computer hears of it. `fits`: the engine here is as new as this window.
+fn far(it: &State, fits: bool) -> HowNew {
+    match it {
+        State::Copy => HowNew::Cannot,
+        State::Off => HowNew::Off,
+        State::Looks | State::Newest(None) => HowNew::Looks,
+        State::Comes(version, percent) => HowNew::Getting { version: version.whole(), percent: *percent },
+        State::Ready(version) => HowNew::Opens { version: version.whole() },
+        // The engine knows by name what works in it.
+        State::Waits { version, .. } => HowNew::Waits { version: version.whole(), sessions: vec![], terminals: 0 },
+        State::Newest(Some(_)) | State::New(_) if !fits => {
+            HowNew::Waits { version: place::mine().whole(), sessions: vec![], terminals: 0 }
         }
-        Err(why) => nova.tell(format!("Nova could not change over: {why}.")),
+        State::Newest(Some(_)) | State::New(_) => HowNew::Newest,
+        State::Away => HowNew::Away,
+        State::Refused { why, .. } => HowNew::Refused { why: why.clone() },
+        State::Full(_) => HowNew::NoRoom,
+        State::Back { bad, .. } => HowNew::Bad { version: bad.whole() },
+        State::Over(_, under) => far(under, fits),
     }
 }
 

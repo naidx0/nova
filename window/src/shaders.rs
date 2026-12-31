@@ -44,13 +44,18 @@ pub fn give(dir: &Path) -> bool {
     let Some(all) = crate::brought::unpacked(include_bytes!("shaders.bin")) else { return false };
     let mut whole = true;
     for it in all {
-        let made_from = (&*it.source, &*it.entry, &*it.profile, it.flags, &*compiler);
-        let key = cache::Key::new("dxbc", &made_from);
+        let key = key(&it, &compiler);
         key.store(dir, &it.code);
         // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
         whole &= key.path(dir).is_file();
     }
     whole && std::fs::write(mark, expected).is_ok()
+}
+
+/// The name of a finished one on this computer.
+#[cfg(windows)]
+fn key(it: &crate::brought::One, compiler: &str) -> cache::Key {
+    cache::Key::new("dxbc", &(&*it.source, &*it.entry, &*it.profile, it.flags, compiler))
 }
 
 /// What tells this compiler from another, word for word as the kit has it (`identity` in its `fxc.rs`): a test says when that
@@ -89,11 +94,17 @@ pub fn make(options: GpuOptions, all: bool) -> Result<(), String> {
     let marked = cache::dir().and_then(Path::parent).is_none_or(|root| holds(root, "mark"));
     // As the window does: what rolls the numbers has some of its own.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    crate::ribbon::knows();
     let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
     gpu.warm();
     // A Mac writes everything at once at the end, and it is done in two seconds.
     if all || !cfg!(windows) {
         gpu.warm_background();
+        // That of the ribbon has a thread of its own there.
+        let until = Instant::now() + Duration::from_secs(20);
+        while !crate::ribbon::ready() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     gpu.device.keep_pipelines();
     drop(gpu);
@@ -208,6 +219,56 @@ mod tests {
         let after = names(dir.path());
         assert_eq!(after.difference(&given).count(), 0, "the kit compiled another one: they are to be written anew");
         assert!(after.len() > given.len() - 3, "the kit does not look here");
+    }
+
+    /// Not finished, the program of a ribbon takes the compiler of Windows more than ten seconds, and the window waits for it.
+    /// The control: with its own one gone the kit makes it, and this test sees that.
+    #[cfg(windows)]
+    #[test]
+    fn the_first_ribbon_on_windows_compiles_nothing() {
+        const DIR: &str = "NOVA_TEST_RIBBON";
+        if let Some(dir) = std::env::var_os(DIR) {
+            super::gfx::set_shader_cache(dir.into());
+            return crate::ribbon::tests::has_its_colours();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::give(dir.path()));
+        let compiler = super::compiler().unwrap();
+        let mut its = crate::brought::unpacked(include_bytes!("shaders.bin")).unwrap();
+        its.retain(|it| it.source.contains("rb_sheet"));
+        let its: Vec<_> = its.iter().map(|it| super::key(it, &compiler).path(dir.path())).collect();
+        assert!(!its.is_empty() && its.iter().all(|it| it.is_file()), "the ribbon's own was not brought: {its:?}");
+        let all = || {
+            dir.path().read_dir().unwrap().map(|it| it.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>()
+        };
+        let draws = || {
+            let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+            me.args(["--exact", "shaders::tests::the_first_ribbon_on_windows_compiles_nothing"]);
+            let me = me.env(DIR, dir.path()).output().unwrap();
+            assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
+        };
+        let given = all();
+        draws();
+        assert_eq!(all(), given, "something was compiled for it");
+        its.iter().for_each(|it| std::fs::remove_file(it).unwrap());
+        draws();
+        assert!(its.iter().any(|it| it.is_file()), "nobody asked for it, so this test sees nothing");
+    }
+
+    /// Not a test: `Look: windows:window:test(the_finished_shaders_written_anew)` keeps `shaders.bin` and `shaders.from` with the
+    /// run, for who has no Windows.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "it writes them, by hand"]
+    fn the_finished_shaders_written_anew() {
+        let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+        std::fs::create_dir_all(&to).unwrap();
+        // This program lies somewhere below the folder in which cargo puts the examples.
+        let me = std::env::current_exe().unwrap();
+        let writes = me.ancestors().map(|it| it.join("examples/shaders.exe")).find(|it| it.is_file()).unwrap();
+        let said = std::process::Command::new(writes).arg(to.join("shaders.bin")).output().unwrap();
+        println!("{}{}", String::from_utf8_lossy(&said.stdout), String::from_utf8_lossy(&said.stderr));
+        assert!(said.status.success());
     }
 
     #[cfg(windows)]
