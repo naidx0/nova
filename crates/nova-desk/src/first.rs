@@ -2,12 +2,12 @@
 //! command takes it out of the way.
 
 use nova_model::health::{Is, Span};
-use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
+use nova_model::{AgentInfo, DEFAULT, Kind, Listed, Ms, Pick, ThingId, of_account};
 
-use crate::known::{Known, Use, first_seven, known, needs_its_driver, signs_in, signs_in_itself, takes_others, under};
+use crate::known::{KNOWN, Known, Use, first_seven, known, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
 use crate::usage::model_name;
-use crate::{Desk, Reach, models, words};
+use crate::{Desk, Reach, command_name, models, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,7 +82,8 @@ fn lacks(agent: &AgentInfo) -> bool {
 /// The seven, each with its next step.
 fn ours(all: &[AgentInfo]) -> impl Iterator<Item = Could> {
     let out = |name: &str| all.iter().find(|it| it.name == name && lacks(it));
-    let ours = first_seven().filter(|it| !needs_its_driver(it.agent) || all.iter().any(|one| one.name == it.agent));
+    // An older engine without a driver for it could bring it and never start it.
+    let ours = first_seven().filter(|it| !it.is_new() || all.iter().any(|one| one.name == it.agent));
     ours.map(move |it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)))
 }
 
@@ -510,9 +511,45 @@ impl Desk {
         Some(ours(all).chain(others).collect())
     }
 
-    /// Nobody has worked here yet.
+    /// One for each plan that people have, for the computer they sit at. Nothing before it said who is there.
+    pub fn plans_for_here(&self) -> Vec<Could> {
+        self.agents_here().map(|all| ours(all).collect()).unwrap_or_default()
+    }
+
+    /// The next step of this one there.
+    pub fn plan_of(&self, agent: &str) -> Option<Could> {
+        let it = self.agents_here()?.iter().find(|it| it.name == agent)?;
+        // Of some nobody knows it before a talk. Whoever wants to sign in to one of them can.
+        could(&AgentInfo { signed_in: Some(false), ..it.clone() }).filter(|_| it.version.is_some())
+    }
+
+    fn agents_here(&self) -> Option<&[AgentInfo]> {
+        self.agents_at(crate::connected::here(self)?)
+    }
+
+    /// Nobody has worked here yet: no session, no page and no terminal but those in which Nova brought an agent or signed in.
     pub fn is_new(&self) -> bool {
-        !self.things().any(|it| it.is_thread() && self.nova() != Some(it.id))
+        !self.things().any(|it| match &it.kind {
+            Kind::Thread { .. } => self.nova() != Some(it.id),
+            Kind::Page { .. } => true,
+            Kind::Terminal { .. } => !self.is_for_an_agent(&it.name),
+            _ => false,
+        })
+    }
+
+    /// So Nova calls the terminal of an installer or of a sign-in: as its agent, or as its command.
+    fn is_for_an_agent(&self, name: &str) -> bool {
+        let is = |command: &str| !command.is_empty() && command_name(command) == name;
+        let agents = self.hosts.iter().flat_map(|it| &it.agents);
+        let ours = |it: &AgentInfo| {
+            it.label == name
+                || is(&it.renew)
+                || is(&signs_in(it))
+                || it.accounts.iter().flat_map(|it| &it.all).any(|it| is(&it.sign_in) || is(&it.sign_out))
+        };
+        KNOWN.iter().any(|it| it.label == name || is(&it.installs()))
+            || agents.into_iter().any(ours)
+            || name == "GitHub"
     }
 
     /// Before the first thread: a newer program of the agent that would answer is there. What it says, as in Connections, and

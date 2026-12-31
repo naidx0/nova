@@ -38,7 +38,8 @@ pub struct Ask {
     pub yes: &'static str,
     /// A no that means something of its own, and what is done then. Closed without an answer is none.
     pub no: Option<(&'static str, Rc<dyn Fn(&mut Nova)>)>,
-    /// It comes without a press, so the keyboard stands on Cancel: an Enter that was meant for something else is no yes.
+    /// It comes without a press, so the keyboard stands on none of its answers: an Enter that was meant for something else is no
+    /// yes and no no.
     pub by_itself: bool,
     pub does: Box<dyn FnOnce(&mut Nova, Yes)>,
 }
@@ -330,9 +331,8 @@ impl Area for Glass {
             </div>
         );
         let keyed = match &it.stands {
-            // Neither answer is to be given by an Enter that was meant for something else.
-            Stands::Asks if ask.by_itself && ask.no.is_some() => ".yes-all",
-            Stands::Asks if ask.by_itself => "#yes-no",
+            // None of its answers is to be given by an Enter that was meant for something else.
+            Stands::Asks if ask.by_itself => ".yes-all",
             Stands::Asks if ask.writes.is_some() => "#yes-field",
             Stands::Asks => "#yes",
             Stands::Wrong(_) => "#yes-close",

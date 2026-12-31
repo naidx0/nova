@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nova_model::{Down, health::Load};
+use nova_model::{Down, Lacks, health::Load};
 use tokio::time::sleep;
 
 use crate::Host;
@@ -101,6 +101,18 @@ impl Room {
         self.seen.as_ref().map(|load| more(load, beside, self.new.len()))
     }
 
+    /// The same on a computer that is this full.
+    pub fn fits_in(&mut self, load: Load, beside: usize) -> usize {
+        self.seen = Some(load);
+        self.new.retain(|at| at.elapsed() < NEW);
+        more(&load, beside, self.new.len())
+    }
+
+    /// What there is too little of for one more beside so many.
+    pub fn lacks(&self, beside: usize) -> Lacks {
+        self.seen.as_ref().map_or(Lacks::Room, |load| lacks(load, beside, self.new.len()))
+    }
+
     /// Another one begins.
     pub fn takes(&mut self) {
         self.new.push(Instant::now());
@@ -111,13 +123,25 @@ impl Room {
 /// computer has cores work also when others keep all of it busy: most of the time they wait for their model, and the system
 /// shares out the rest. Without memory nobody begins.
 fn more(load: &Load, beside: usize, new: usize) -> usize {
+    let [memory, processor] = each(load, beside, new);
+    memory.min(processor)
+}
+
+/// Of the two the one that lets fewer begin.
+fn lacks(load: &Load, beside: usize, new: usize) -> Lacks {
+    let [memory, processor] = each(load, beside, new);
+    if memory <= processor { Lacks::Memory } else { Lacks::Processor }
+}
+
+/// For how many more there is memory, and for how many the processor is free enough.
+fn each(load: &Load, beside: usize, new: usize) -> [usize; 2] {
     let steps = |free: f32, least: f32, each: f32| {
         let left = free - new as f32 * each - least;
         if left < 0.0 { 0 } else { (left / each) as usize + 1 }
     };
     let least = (load.cores as usize / 2).saturating_sub(beside);
     let free = steps(1.0 - load.busy, FREE.1, TAKES.1 / load.cores.max(1) as f32);
-    steps(load.all - load.used, FREE.0, TAKES.0).min(free.max(least))
+    [steps(load.all - load.used, FREE.0, TAKES.0), free.max(least)]
 }
 
 /// How full the battery is that a Mac runs on, in its own words.
@@ -369,6 +393,20 @@ mod short_tests {
         assert!(
             runs_short(true, (3 << 30, 16 << 30, Some(false))) && !runs_short(true, (4 << 30, 16 << 30, Some(false)))
         );
+    }
+
+    #[test]
+    fn what_is_missing_is_what_lets_fewer_begin() {
+        let load = |used, busy| Load { busy, cores: 10, used, all: 16.0, net: [0.0; 2], disk: None };
+        assert_eq!(lacks(&load(14.6, 0.2), 9, 0), Lacks::Memory);
+        assert_eq!(lacks(&load(4.0, 1.0), 9, 0), Lacks::Processor);
+        assert_eq!(
+            lacks(&load(14.6, 1.0), 9, 0),
+            Lacks::Memory,
+            "without memory nobody begins, whatever else there is"
+        );
+        assert_eq!(lacks(&load(14.4, 0.2), 9, 1), Lacks::Memory, "the one that has just begun took the last of it");
+        assert_eq!(Room::default().lacks(9), Lacks::Room, "nobody looked");
     }
 
     #[test]

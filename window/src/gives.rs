@@ -48,7 +48,7 @@ const LATELY: usize = 8;
 const ASKS: &str = "Who will see it";
 const HOLD_STILL: &str = "Hold still for the sessions";
 const ELSEWHERE: &str = "On another computer";
-const GONE: &str = "That session is not there any more.";
+pub const GONE: &str = "That session is not there any more.";
 /// The box of a talk says itself what happens there.
 const IN_ROOM: &str = "lands in-room";
 
@@ -104,6 +104,8 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
         "letter"
     } else if all(Came::Message) {
         "message"
+    } else if all(Came::Meeting) {
+        "meeting"
     } else {
         ""
     }
@@ -749,7 +751,8 @@ pub fn holds(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
     true
 }
 
-fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nova) + 'static) {
+/// Who sees this, read before it is so. `yes` comes only with the answer.
+pub fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nova) + 'static) {
     let yes: Rc<dyn Fn(&mut Nova)> = Rc::new(yes);
     nova.sheet(Under::Window, ASKS, move |_, at, nova| {
         let of = others(nova, thing);

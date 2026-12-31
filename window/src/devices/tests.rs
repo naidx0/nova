@@ -284,8 +284,10 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
         (b.says(".yes-title"), b.says(".yes-line")),
         ("Let Desk use this computer?".into(), "It can do everything here".into())
     );
-    // It comes by itself, so an Enter that was meant for something else is no yes.
-    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
+    // It comes by itself, so an Enter that was meant for something else is no yes and no no.
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
     b.shots("asks-computer", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     assert_eq!(a.window.nova.desk.own_computers().len(), 1, "nothing before that press");
     b.press("#yes");

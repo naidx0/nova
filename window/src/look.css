@@ -105,8 +105,8 @@ button.head:hover, button.head.here { background: var(--raised); }
 .glass .row:hover, .glass .row.on { transition: none; }
 .glass .row:hover { background: var(--row-over); }
 .glass .row.on { background: var(--row-held); }
-/* On the clear kind over white a lit row leaves no room for quiet words. */
-.glass.clear .row:hover, .glass.clear .row.on { --idle: var(--row-light); --words3: var(--row-light); }
+/* On the clear kind over white a lit row leaves room for white words only. */
+.glass:not(.deep) .row:hover, .glass:not(.deep) .row.on { color: var(--row-light); --words: var(--row-light); --on-glass: var(--row-light); --idle: var(--row-light); --words3: var(--row-light); }
 /* Dusk is the lightest look: with more colour behind them they had too little on the chosen row of the other kinds. */
 :root.dusk .glass .row.on, :root.dusk .pop .mi.sel:not(:hover) { --idle: var(--row-light); --words3: var(--row-light); --row-rests: var(--row-light); --glass-t3: var(--row-light); --glass-t4: var(--row-light); }
 /* Grey words are read over a white picture too. */
@@ -115,8 +115,8 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* Its place before the words is there without a tick, too. */
 .ticks { flex: none; display: grid; place-items: center; width: 16px; height: 16px; }
 .ticks .ico { width: 13px; height: 13px; }
-/* What lies over something. One sees through it, so grey words are lighter there. It is frosted, unless it says another kind. */
-.glass, .tooltip { --pop-fill: var(--frost-fill); --pop-filter: var(--frost-filter); --row-over: var(--frost-over); --row-held: var(--frost-held); }
+/* What lies over something. One sees through it, so grey words are lighter there. */
+.glass, .tooltip { --pop-fill: var(--opens-fill); --pop-filter: var(--opens-filter); --row-over: var(--opens-over); --row-held: var(--opens-held); }
 .glass.clear { --pop-shadow: var(--stays-shadow); --pop-fill: var(--clear-fill); --pop-filter: var(--clear-filter); --row-over: var(--clear-over); --row-held: var(--clear-held); }
 .glass.deep { --pop-shadow: var(--stays-shadow); --pop-fill: var(--deep-fill); --pop-filter: var(--deep-filter); --row-over: var(--deep-over); --row-held: var(--deep-held); }
 .glass, .tooltip { --words3: var(--on-glass); --row-rests: var(--on-glass); --idle: var(--idle-on-glass); --glass-t3: var(--on-glass); --glass-t4: var(--idle); }
