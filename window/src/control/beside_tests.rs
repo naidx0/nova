@@ -1053,6 +1053,25 @@ fn an_answer_that_opens_beside_another_one_has_its_own_words() {
     }
 }
 
+/// An agent asked two things at once. One began own words to the first, and then pressed one of its answers: the other
+/// question is there to be read. The pane said that it was answered elsewhere, and had the other one only behind "Close".
+#[test]
+fn after_an_answer_the_next_question_stands_there_also_when_one_had_begun_own_words() {
+    for side in [false, true] {
+        let (mut s, one, _) = asked("also How many? Three, Four\nfree From when on? May, June");
+        s.until("both", |s| s.window.nova.desk.questions(one).len() == 2);
+        stands(&mut s, side);
+        asks(&mut s);
+        begins(&mut s, one);
+        s.press(".small .need-answers [data-does=\"choice-0\"]");
+        s.run(1000.0);
+        assert!(s.all(".small .need-over").is_empty(), "side {side}, it was answered here: {}", s.says(".small"));
+        assert_eq!(s.typed(".small #own-words"), "", "side {side}");
+        assert!(s.says(".small .mail-whole").contains("From when on?"), "side {side}: {}", s.says(".small"));
+        s.shot(&format!("next-question-{side}"));
+    }
+}
+
 /// The caret and what is marked are counted in letters. In most languages some of them are more than one byte.
 #[test]
 fn what_is_marked_in_an_answer_is_marked_there_too_in_any_language() {

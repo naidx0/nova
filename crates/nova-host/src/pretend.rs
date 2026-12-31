@@ -10,7 +10,8 @@
 //! `edit <path> <words>` (writes that file, `\n` is a new line; `edit <path> <old> => <new>` changes words in it, and
 //! `edit <path> <= <file>` makes it what that one is),
 //! `quiet <path> <words>` (the same, and does not say so),
-//! `choose <a, b: with a note, c>`, `free <a, b>` (own words are fine too), `flood <count>` (that many thousand letters at
+//! `choose <a, b: with a note, c>`, `free <a, b>` (own words are fine too), `also <a, b>` (the
+//! same, and it goes on without waiting for the answer, so that two stand there at once), `flood <count>` (that many thousand letters at
 //! once), `later <hours>` (the engine's clock jumps ahead), `sleep <ms>`, `hold` (until there is a file `go` beside the log), `wait` (until told to
 //! stop),
 //! `deaf` (does not hear stop), `misses` (words into its turn come too late, and it says so a moment after the end), `between` (words into its turn are read only before its next step), `hush` (first: never says that it began), `twice` (says that it began, what it ran and that it ended twice),
@@ -1319,7 +1320,7 @@ impl Talk {
                     .await?
                 }
                 "reaches" => self.reaches(rest).await?,
-                "choose" | "free" => {
+                "choose" | "free" | "also" => {
                     let choice = |option: &str| {
                         let (label, note) = option.split_once(": ").unwrap_or((option, ""));
                         Choice { label: label.into(), note: note.into() }
@@ -1330,7 +1331,12 @@ impl Talk {
                         None => ("Which one?".into(), rest),
                     };
                     let options = rest.split(", ").map(choice).collect();
-                    self.ask(AskKind::Choice { options, many: false, free: step == "free" }, &asks).await?;
+                    let kind = AskKind::Choice { options, many: false, free: step != "choose" };
+                    if step == "also" {
+                        self.asks(kind, &asks).await?;
+                    } else {
+                        self.ask(kind, &asks).await?;
+                    }
                 }
                 "used" => {
                     let numbers: Vec<u32> = rest.split(' ').filter_map(|n| n.parse().ok()).collect();
@@ -1804,6 +1810,18 @@ impl Talk {
     }
 
     async fn ask(&mut self, kind: AskKind, text: &str) -> Result<(), End> {
+        let key = self.asks(kind, text).await?;
+        loop {
+            if let Some((to, answer)) = self.hear(None).await?
+                && to == key
+            {
+                return self.words(&format!("Heard {answer:?}")).await;
+            }
+        }
+    }
+
+    /// Says what it wants to know, and by which name the answer comes.
+    async fn asks(&mut self, kind: AskKind, text: &str) -> Result<String, End> {
         self.parts += 1;
         let key = format!("ask-{}", self.parts);
         self.tell(Event::Ask {
@@ -1816,13 +1834,7 @@ impl Talk {
             site: None,
         })
         .await?;
-        loop {
-            if let Some((to, answer)) = self.hear(None).await?
-                && to == key
-            {
-                return self.words(&format!("Heard {answer:?}")).await;
-            }
-        }
+        Ok(key)
     }
 
     /// Wants to open this address in the person's own browser, as a program does that has a tool for it.
