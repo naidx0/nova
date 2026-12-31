@@ -380,6 +380,37 @@ fn the_button_for_more_is_as_wide_as_its_words() {
     });
 }
 
+/// "Cu" says nothing. With less room than for six letters whose it is goes away whole, and the name has all of it.
+#[test]
+fn whose_it_is_can_be_read_or_is_not_there() {
+    let (mut away, mut cut) = (0, 0);
+    each_time(|s, many| {
+        for (wide, size) in [(1440.0, 100), (900.0, 100), (480.0, 100), (1440.0, 150), (1440.0, 100)] {
+            s.window.nova.act(|d| d.show_size(size));
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(400.0);
+            for row in s.all(".now-on .goes") {
+                let part = |s: &Screen, what| s.window.ui.query_all_in(row, what).unwrap()[0];
+                let (first, second) = (part(s, ".goes-first"), part(s, ".goes-second"));
+                let says = s.window.ui.text_content(second);
+                if says.is_empty() {
+                    continue;
+                }
+                let is_cut = |s: &Screen, it| s.window.ui.max_scroll(it).x > 1.0;
+                let has = if s.window.ui.visible(second) { s.rect(second)[2] } else { 0.0 };
+                if has == 0.0 {
+                    away += 1;
+                    assert!(is_cut(s, first) || many > 0, "{says:?} has gone at {wide}");
+                } else if is_cut(s, second) {
+                    cut += 1;
+                    assert!(has >= 54.0 * f32::from(size) / 100.0, "{many} at {wide}, {size} %: {says:?} has {has}");
+                }
+            }
+        }
+    });
+    assert!(away > 0 && cut > 0, "both were seen: {away} gone, {cut} cut");
+}
+
 /// Every five seconds while a new tab is in sight, and never else.
 #[test]
 fn a_computer_is_looked_at_only_while_a_new_tab_is_in_sight() {
