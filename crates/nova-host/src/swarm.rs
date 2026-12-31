@@ -157,8 +157,9 @@ impl Swarm {
     /// place and goes on.
     pub fn lines_up(&self, w: &Write, busy: &[ThingId]) -> Result<()> {
         for thing in busy {
-            let Some((item, pick)) = begins_with(w, *thing)? else { continue };
             let Some(it) = w.thing(*thing)?.filter(|it| it.from.is_some()) else { continue };
+            // One that cannot be read says so when its turn comes. Here it would keep everybody from going on.
+            let Ok(Some((item, pick))) = begins_with(w, *thing) else { continue };
             if it.waits {
                 self.all().line.insert(item, (*thing, pick));
             } else if tools::is_tried_again(w, item)? {
