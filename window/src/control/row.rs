@@ -115,6 +115,7 @@ pub fn id_of(at: At) -> String {
         At::Same(key) => format!("same-{key:x}"),
         At::Done(id) => format!("done-{id}"),
         At::Sentence(id) => format!("knows-{id}"),
+        At::Panel(key) => format!("panel-of-{key:x}"),
         At::Routine(id) => format!("itself-{id}"),
         At::Rule(id) => format!("rule-{id}"),
         At::Connected(row) => connected::id_of(row),

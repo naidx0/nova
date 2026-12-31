@@ -9,7 +9,10 @@ use nova_model::{
 use stencil_ui::css::Property;
 
 use super::*;
+use crate::pages::look_tests::{KNOWN, counted as counts, remembers};
 
+/// Those of the person and of two projects.
+const MADE_UP: &[(&str, usize)] = KNOWN.split_at(40).0;
 const DAY: Ms = 24 * 3_600_000;
 
 /// Another computer of the person with sessions of its own, which knows all of these.
@@ -372,50 +375,6 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
     assert!((2..=3).contains(&sizes.len()), "{sizes:?}");
 }
 
-/// What a person who works in three projects can have said or an agent noted, all of it made up.
-const MADE_UP: [(&str, u8); 40] = [
-    ("Answers short, and in the order of what matters most to me", 0),
-    ("When the till and the bank do not agree, look at the slips of that day first, and only then at the code", 1),
-    ("Never deploy on a Friday after three", 0),
-    ("Prices are whole cents everywhere, and rounding happens once, at the end of the receipt", 1),
-    ("The word is \u{201c}guest\u{201d}, not \u{201c}customer\u{201d}", 0),
-    ("Tests of the harbour map need the tide table from the folder data, else they are red for no fault", 2),
-    ("Ask before you add a dependency", 0),
-    ("The printer in the shop takes 42 letters in a line", 1),
-    ("Dates in letters to guests are written out, like 3 May", 0),
-    ("The map is drawn north up, also on the phone", 2),
-    ("Commit messages in English, comments too", 0),
-    ("Tea comes in tins of 100 grams, and a tin is one piece in the stock", 1),
-    ("I read on a phone in the evening, so begin with one sentence that says it all", 0),
-    ("The ferry times change on the first Sunday of April and the last one of October", 2),
-    ("Show me two versions when it is about how something looks", 0),
-    ("Refunds go back the way the money came, cash to cash and card to card", 1),
-    ("No exclamation marks in anything a guest reads", 0),
-    ("Depths are in metres below the lowest tide", 2),
-    ("The old receipts stay as they were printed, even where they were wrong", 1),
-    ("When you are not sure, say how sure you are", 0),
-    ("The shop opens at nine, so nothing restarts between nine and six", 1),
-    ("Write the test before the fix", 0),
-    ("Boats longer than 14 metres lie at the outer pier", 2),
-    ("My calendar is in Oslo time", 0),
-    ("Cards are charged when the tea is packed, not when it is ordered", 1),
-    ("Numbers with a space for the thousands", 0),
-    ("The lamp at the harbour entrance is red on the left when you come in", 2),
-    ("The stock is counted on the last evening of the month", 1),
-    ("I would rather have less that works than more that nearly does", 0),
-    ("Names of berths begin with the letter of the pier", 2),
-    ("The first page loads without a picture above the text", 1),
-    ("Pull requests stay under 300 lines", 0),
-    ("Wind is shown in metres a second, with gusts behind it in brackets", 2),
-    ("The key for the test shop is in the safe, never in the code", 1),
-    ("Call me when something costs money", 0),
-    ("Guests from last year get their old berth first", 2),
-    ("Gift cards never run out", 1),
-    ("In a table the numbers stand right", 0),
-    ("The queue at the till may never wait for the network", 1),
-    ("Say what you left out", 0),
-];
-
 /// So many of them, from the last hour back to a year ago, in every way in which one comes.
 fn made_up(s: &mut Screen, many: usize) {
     let mut studio = Studio::new(s);
@@ -429,7 +388,7 @@ fn made_up(s: &mut Screen, many: usize) {
         // Closer together the newer they are.
         let ago = 1_800_000 + (n * n) as Ms * 300 * DAY / (many * many).max(1_000) as Ms;
         studio.knows(&text, ago, |it| {
-            it.folder = [None, Some("/work/shop"), Some("/work/harbour")][of as usize].map(Into::into);
+            it.folder = [None, Some("/work/shop"), Some("/work/harbour")][of].map(Into::into);
             (it.from, it.learned) = match n % 4 {
                 3 => (None, false),
                 it => (Some(all[n % 3]), it != 1),
@@ -495,69 +454,53 @@ pub fn counted(s: &mut Screen, given: &Given) {
     panic!("nobody asked for it");
 }
 
-/// What a person has after some months: sentences of six projects, and how much sessions were given of them. All made up.
+/// What a person has after some months, as in the photos.
 fn months(s: &mut Screen) {
-    let folders = [
-        None,
-        Some("/work/shop"),
-        Some("/work/Harbour map"),
-        Some("/work/New website"),
-        Some("/work/Trip to Oslo"),
-        Some("/work/Tea of the month"),
-        Some("/work/Bookkeeping"),
-    ];
-    let more: [(&str, u8); 15] = [
-        ("One colour for all that can be pressed, and no other thing has it", 3),
-        ("The page has to be readable in the train, with one bar", 3),
-        ("Every picture says in words what is on it", 3),
-        ("No window that asks for an address", 3),
-        ("Train rather than plane, and a seat at the window", 4),
-        ("Dinner at seven, and one evening without a plan", 4),
-        ("The hotel near the harbour, not the one at the station", 4),
-        ("Three sentences, and the last one says how long it steeps", 5),
-        ("Never the same region twice in a row", 5),
-        ("The picture is taken by daylight, with the tin in it", 5),
-        ("The year begins in July", 6),
-        ("Net first, tax behind it, both with two places", 6),
-        ("What has no receipt gets a note with the date", 6),
-        ("Rent is of the shop, power of both", 6),
-        ("The adviser gets it as a table, never as a picture", 6),
-    ];
-    let mut studio = Studio::new(s);
-    let names = ["The till", "Receipt one cent off", "Tide table for April", "A page for the tea of the month"];
-    let all = names.map(|it| studio.session(it));
-    let now = studio.now;
-    let (mut given, sentences) = (Given::default(), MADE_UP.into_iter().chain(more).collect::<Vec<_>>());
-    for (n, (text, of)) in sentences.iter().enumerate() {
-        let ago = if n % 11 == 1 { (n as Ms + 1) * 9 * 3_600_000 / 2 } else { (9 + 3 * n as Ms) * DAY };
-        let id = studio.knows(text, ago.max(1_800_000), |it| {
-            it.folder = folders[*of as usize].map(Into::into);
-            (it.from, it.learned) = if n % 4 == 3 { (None, false) } else { (Some(all[n % 3]), n % 4 != 1) };
-            (it.used, it.by) = (now - ago / 9, Some(all[(n + 1) % 4]));
-        });
-        given.of.push((id, (97 * (n as u64 + 3) % 41) * 3 / (u64::from(*of) + 2)));
+    let given = remembers(s);
+    counts(s, &given);
+}
+
+/// Two that wait, one with a long way behind it, the hand with a panel in it, and one that was just forgotten.
+#[test]
+#[ignore = "takes pictures into NOVA_PICTURES"]
+fn pictures_of_what_waits_and_of_a_hand() {
+    let mut s = Screen::new();
+    months(&mut s);
+    let mut studio = Studio::new(&s);
+    let orders = studio.session("Orders of the harbour");
+    studio.knows(
+        "Every order over 500 goes to the harbour first, also when the guest asks for the shop",
+        9 * DAY,
+        |it| {
+            it.from = Some(orders);
+            it.came = Came::Outside { what: "https://harbour.example/orders/how-we-do-it".into(), instead: None };
+        },
+    );
+    for row in studio.rows {
+        s.window.nova.act(|d| d.hear("studio", Down::Rows { rev: 2, rows: vec![row], anew: false }));
     }
-    studio.knows("Guests who write in German get their answer in German", 26 * 3_600_000, |it| {
-        it.folder = folders[1].map(Into::into);
-        (it.from, it.came) = (Some(all[1]), Came::Outside { what: "a letter of a guest".into(), instead: None });
-    });
-    let today = nova_desk::table::day_of(now, super::super::wall());
-    for (of, folder) in folders.iter().enumerate() {
-        for day in 0..28_i64 {
-            // Less at the end of a week, and each in its own weeks.
-            let work = [5, 6, 4, 7, 5, 1, 0][(day % 7) as usize];
-            let wave = ((day as f64 / (3.0 + of as f64) + of as f64).sin() + 1.1) * 3.0;
-            let times = (work as f64 * wave) as u64 / (of as u64 / 2 + 1);
-            given.days.extend((times > 0).then(|| GivenDay {
-                folder: folder.map(Into::into),
-                day: today - 27 + day,
-                times,
-            }));
+    s.until("both", |s| s.all(".panel-asks").len() == 2);
+    for look in ["black", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for wide in [1440.0, 400.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            s.shots(&format!("waits-{look}"), &[(wide, 900.0)], 300.0);
         }
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.run(400.0);
+        let all = s.all(".panel-place");
+        let [from, to] = [all[3], all[5]].map(|it| {
+            let [x, y, w, _] = s.rect(it);
+            (x + w / 2.0, y + 40.0)
+        });
+        s.carries(from, to);
+        s.shots(&format!("hand-{look}"), &[(1440.0, 900.0)], 300.0);
+        key(&mut s, Key::Escape);
+        s.run(400.0);
     }
-    studio.comes(s);
-    memory(s);
-    counted(s, &given);
+    s.press_with(s.all(".panel-asks [data-does=forget]")[0], PointerButton::Primary);
+    s.shots("forgot-night", &[(1440.0, 900.0)], 300.0);
 }
 
 /// The panels, one of them open, and what is found, in both looks, wide and at 400. `NOVA_PICTURES=<folder>`.

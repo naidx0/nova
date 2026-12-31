@@ -106,6 +106,26 @@ fn the_days_of_all_computers_count_together_and_are_asked_for_anew_when_somethin
     assert!(w.app.desk.given_due(), "another day, and the strip goes on by one");
 }
 
+/// Today is a Wednesday. The words name one day only when it has more than each other.
+#[test]
+fn what_the_bars_are_is_said_in_words() {
+    let day = |back, times| GivenDay { folder: None, day: TODAY - back, times };
+    let all: [(Vec<GivenDay>, &str); 5] = [
+        (vec![day(0, 1), day(5, 20), day(12, 11), day(6, 9)], "Used 41 times in four weeks, most on Friday"),
+        (vec![day(27, 2)], "Used 2 times in four weeks, most on Thursday"),
+        (vec![day(0, 1)], "Used once in four weeks, on Wednesday"),
+        (vec![day(0, 2), day(1, 2)], "Used 4 times in four weeks"),
+        (vec![], ""),
+    ];
+    for (days, says) in all {
+        let mut w = world(1);
+        let id = knows(&mut w, 0, "Short answers", 30 * DAY, |_| ());
+        w.all[0].times = Some(Given { of: vec![(id, 1)], days });
+        asks(&mut w);
+        assert_eq!(w.app.desk.says_days(&w.app.desk.panels()[0]), says);
+    }
+}
+
 /// It says nothing about days that it does not know, and is not asked again and again.
 #[test]
 fn an_older_engine_has_its_panels_without_days() {

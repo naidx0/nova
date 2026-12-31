@@ -3,7 +3,7 @@
 
 use nova_desk::whence::Known;
 use nova_model::{Came, Given, GivenDay, MemoryId, Ms, SortedBy};
-use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton};
+use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase};
 
 use super::memory::{Studio, counted, shop};
 use super::*;
@@ -125,7 +125,7 @@ fn a_panel_is_taken_and_put_somewhere_else() {
     s.run(100.0);
     assert_eq!(s.each(NAMES), order);
     // And a press is a press.
-    s.press(".panel-place .knows-panel");
+    s.press("#panel-0");
     s.until("open", |s| s.says(".knows-head") == last);
 }
 
@@ -171,8 +171,10 @@ fn what_waits_and_what_is_new_cannot_be_put_elsewhere_and_nothing_goes_over_them
     assert_eq!(s.each(NAMES), order);
     s.press("#panel-back, .rail-one.on");
     s.run(100.0);
-    s.carries(last, new);
-    lets_go(&mut s, new);
+    // Over the first of those on top the nearest place is the first under it.
+    let top = middle(&mut s, &order[0]);
+    s.carries(last, top);
+    lets_go(&mut s, top);
     assert_eq!(s.each(NAMES)[..3], [order[0].clone(), order[1].clone(), order[4].clone()]);
 }
 
@@ -234,7 +236,8 @@ fn in_a_narrow_window_the_chosen_place_is_whole_in_sight() {
     four(&mut s);
     let sees = |s: &mut Screen| {
         let ([x, _, w, _], [from, _, wide, _]) = (s.rect(s.one(".rail-one.on")), s.rect(s.one(".rail")));
-        assert!(x >= from - 0.5 && x + w <= from + wide + 0.5, "{x} and {w} wide, in {from} and {wide}");
+        // Its ends fade, and what lies under that is not whole.
+        assert!(x >= from && x + w <= from + wide - 24.0, "{x} and {w} wide, in {from} and {wide}");
     };
     sees(&mut s);
     // Also when it was wide until now.
@@ -297,4 +300,55 @@ fn a_panel_opens_at_its_beginning_and_back_one_is_where_one_was() {
     s.press("#panel-back");
     s.run(300.0);
     assert!((s.rect(place(&s, &last))[1] - was).abs() < 1.0);
+}
+
+/// So long takes a picture while one scrolls through so many: the half of them and the 95th of a hundred.
+fn scrolls(panels: usize, sentences: usize) -> [f64; 2] {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    for n in 0..sentences {
+        let (project, long) =
+            (format!("Project {:02}", n % panels), "The page has to be read in the train, ".repeat(2));
+        of(&mut studio, &project, &format!("{long}as in part {n}"));
+    }
+    let today = nova_desk::table::day_of(studio.now, super::super::wall());
+    let day = |n: usize| {
+        let folder = Some(format!("/work/Project {:02}", n % panels));
+        GivenDay { folder, day: today - (n / panels) as i64, times: 1 + (n * 7 % 11) as u64 }
+    };
+    let given = Given { of: vec![], days: (0..panels * 28).map(day).collect() };
+    studio.comes(&mut s);
+    memory(&mut s);
+    counted(&mut s, &given);
+    // So low that three can be scrolled as well.
+    s.window.ui.set_viewport(1440.0, 420.0, 2.0);
+    s.run(1_000.0);
+    let page = s.one(".inbox-all.centre-scroll");
+    let (x, y) = s.middle(page);
+    crate::news::CAME.set(Some(Default::default()));
+    let mut took = vec![];
+    for n in 0..240 {
+        let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+        let dy = if n % 20 < 10 { 1.0 } else { -1.0 } * if n < 120 { 24.0 } else { 400.0 };
+        let it = s.moment_of(|s| {
+            s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods })
+        });
+        took.push(it.works);
+    }
+    let came = crate::news::CAME.take();
+    assert!(came.as_ref().is_none_or(|it| it.is_empty()), "nothing is drawn again for it: {came:?}");
+    took.sort_by(f64::total_cmp);
+    [took[120], took[227]]
+}
+
+/// "40 panels and 300 sentences scroll as smoothly as three."
+#[test]
+fn forty_panels_scroll_like_three() {
+    let ([half, few], [middle, many]) = (scrolls(3, 24), scrolls(40, 300));
+    let says = format!(
+        "3 panels with 24 sentences: p50 {half:.2} ms, p95 {few:.2} ms; 40 with 300: p50 {middle:.2} ms, p95 {many:.2} ms"
+    );
+    println!("{says}");
+    crate::tests::notes("panels-forty", &says);
+    assert!(many < (few * 2.0).max(8.0), "{says}");
 }

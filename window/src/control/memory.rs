@@ -23,7 +23,8 @@ use crate::press::{self, ends, hand, press, typing};
 /// Everything here in its groups, from top to bottom, as far as every typed word is in it.
 pub fn groups(d: &Desk, find: &str, panel: Option<&Known>) -> Vec<(String, Vec<At>)> {
     if find.trim().is_empty() {
-        let its = |of: &Known| (of.name().to_owned(), d.on_panel(of).iter().map(|it| At::Sentence(it.id)).collect());
+        // The panel says already what it is about.
+        let its = |of: &Known| (String::new(), d.on_panel(of).iter().map(|it| At::Sentence(it.id)).collect());
         return panel.map(its).into_iter().collect();
     }
     let all = d.remembers(find).into_iter();
@@ -68,11 +69,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let types = |n: &mut Nova, text: &str| change(n, |page, _| page.find = text.into());
     ui!(retain doc, at =>
         <div>
-            <div class="centre-new">{|doc: &mut Document, at|
+            <div class="knows-finds"><div class="centre-new">{|doc: &mut Document, at|
                 Entry { id: "remember", name: "Find, or say what to remember", begins: &page.find, secret: false, types: Some(Rc::new(types)), enter: Rc::new(remember), leave: None }.draw(doc, at)
-            }</div>
+            }</div>if panels::can_sort(nova, page) { <div>{|doc: &mut Document, at| panels::by(doc, at, nova)}</div> }</div>
             if !words.is_empty() { <p class="centre-none">{words}</p> }
-            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova)} }
+            if typed { <div class="knows-page">{|doc: &mut Document, at| rows(doc, at, nova, page)}</div> } else if let Some(of) = &page.panel { {|doc: &mut Document, at| panels::opened(doc, at, nova, page, of)} } else { {|doc: &mut Document, at| panels::draw(doc, at, nova, page)} }
         </div>
     )
 }

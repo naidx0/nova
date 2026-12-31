@@ -125,6 +125,8 @@ pub(super) fn inbox(nova: &mut Nova, only: Only) {
         change(n, |page, d| {
             page.only = Some(only);
             page.shuts();
+            // It begins with all that is known.
+            (page.panel, page.stood) = (None, 0.0);
             if only == Only::Memory {
                 d.look_at_facts();
             }

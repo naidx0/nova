@@ -123,6 +123,26 @@ impl Desk {
         all
     }
 
+    /// What its bars are, in words, for the pointer and for who cannot see them. Without bars it is nothing.
+    pub fn says_days(&self, it: &Panel) -> String {
+        let today = day_of(self.now, self.ahead);
+        let mut week = [0; 7];
+        // Four weeks have each day of the week four times.
+        for (n, times) in it.days.iter().enumerate() {
+            week[(today + 1 - DAYS as i64 + n as i64).rem_euclid(7) as usize] += times;
+        }
+        let (all, most) = (week.iter().sum::<u64>(), week.iter().copied().max().unwrap_or_default());
+        let mut at = (0..7_i64).filter(|day| week[*day as usize] == most);
+        let day = at.next().filter(|_| at.next().is_none()).map(crate::words::weekday);
+        match (all, day) {
+            (0, _) => String::new(),
+            (1, Some(day)) => format!("Used once in four weeks, on {day}"),
+            (_, Some(day)) => format!("Used {all} times in four weeks, most on {day}"),
+            // Two days have as much, so none has most.
+            (_, None) => format!("Used {all} times in four weeks"),
+        }
+    }
+
     /// The last word of the person about their order, on whichever computer they said it.
     pub fn sorted(&self) -> Option<&Sorted> {
         self.own_novas().filter_map(|(_, it)| it.panels.as_ref()).max_by_key(|it| it.at)

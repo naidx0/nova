@@ -25,6 +25,8 @@ use crate::rooms;
 use crate::start::Icon;
 use crate::top::{self, GAP, HAND, LINE, Slots};
 
+mod sorts;
+
 pub const SHEET: Sheet = sheet!("moving.css");
 
 /// So far the pointer goes before a press is no press any more.
@@ -57,6 +59,8 @@ enum Holds {
     Place(Hold),
     /// It stays where it is, and is given to whoever is under the hand.
     Gives(Gets),
+    /// It changes its place among those beside it.
+    Sorts(sorts::Sorts),
 }
 
 /// What was pressed and may be pulled now.
@@ -190,6 +194,14 @@ pub fn gives(doc: &mut Document, ev: &Event, of: impl Fn(&Nova) -> Vec<About> + 
     takes(doc, ev, Holds::Gives(Rc::new(of)), "");
 }
 
+/// The same on one of several that a person puts in the order they like. Its name stands at it as `data-place`, and `puts`
+/// hears it with the name of the one that comes after it now.
+pub fn sorts(doc: &mut Document, ev: &Event, puts: fn(&mut Nova, &str, Option<&str>)) {
+    if let Some(it) = sorts::Sorts::new(doc, ev.current, puts) {
+        takes(doc, ev, Holds::Sorts(it), "");
+    }
+}
+
 /// Whether anything is.
 pub fn is_held(nova: &Nova) -> bool {
     nova.see::<Offered>().0.is_some() || nova.see::<Mine>().0.is_some()
@@ -231,7 +243,12 @@ pub fn listen(doc: &mut Document) {
                 all.unwrap_or_default().into_iter().chain([line]).for_each(|it| doc.add_class(it, "lifted"));
                 doc.set_pointer_capture(root);
             }
+            if matches!(hold, Holds::Sorts(_)) {
+                doc.set_pointer_capture(root);
+                return over(doc, false);
+            }
             soon(doc, move |n| match hold {
+                Holds::Sorts(_) => {}
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
                     let given = Given::new(n, of(n)).map(Rc::new);
@@ -263,6 +280,9 @@ pub fn breaks(doc: &mut Document) {
 fn ends(doc: &mut Document, lands: bool) {
     let root = doc.root();
     let Some(grip) = doc.state_mut::<Option<Grip>>(root).and_then(Option::take) else { return };
+    if let Holds::Sorts(it) = &grip.hold {
+        return it.clone().ends(doc, lands && grip.arm.active());
+    }
     if grip.arm.active() && matches!(grip.hold, Holds::Gives(_)) {
         let line = grip.from.now(doc).filter(|_| !doc.reduced_motion);
         let all = doc.query_all_in(root, ".lifted").unwrap_or_default();
@@ -386,6 +406,14 @@ fn over(doc: &mut Document, drawn: bool) {
     else {
         return;
     };
+    let grip = doc.state::<Option<Grip>>(root).and_then(Option::as_ref);
+    if let Some(Grip { hold: Holds::Sorts(it), from, .. }) = grip {
+        let (it, inside) = (it.clone(), from.inside);
+        if !it.over(doc, Vec2::new(at.0, at.1), inside, |doc| over(doc, false)) {
+            ends(doc, false);
+        }
+        return;
+    }
     if doc
         .state::<Option<Grip>>(root)
         .is_some_and(|it| it.as_ref().is_some_and(|it| matches!(it.hold, Holds::Gives(_))))

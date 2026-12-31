@@ -494,10 +494,28 @@
 .panel-place { min-width: 0; }
 .panel-place.of-new { grid-column: span 2; }
 .knows-panel { display: flex; flex-direction: column; width: 100%; height: 252px; padding: 16px 18px 16px; border-radius: var(--r-pane); background: color-mix(in srgb, var(--of) 11%, var(--page)); text-align: left; overflow: hidden; }
-.knows-panel:hover { background: color-mix(in srgb, var(--of) 16%, var(--page)); }
+.knows-panel.panel-opens:hover { background: color-mix(in srgb, var(--of) 16%, var(--page)); }
 .panel-top { flex: none; display: flex; align-items: center; gap: 10px; }
 .panel-sign { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: color-mix(in srgb, var(--of) 24%, transparent); color: var(--of); }
 .panel-sign b { font: var(--name); }
+/* A project has Nova's own shape: as large as the others look, with its letter in the middle of it. */
+.panel-sign.cell { position: relative; background: none; border-radius: 0; }
+.panel-sign.cell b { position: relative; }
+.panel-sign.cell .ico { position: absolute; left: -1.5px; top: -1.5px; width: 27px; height: 27px; color: color-mix(in srgb, var(--of) 26%, transparent); }
+.panel-place.here .knows-panel { background: color-mix(in srgb, var(--of) 24%, var(--page)); }
+/* With one or two that wait the answers are in it. All of each sentence is read before the press, so it grows for them. */
+.panel-decides { height: auto; min-height: 252px; gap: 10px; }
+.panel-decides > .panel-opens { flex: none; width: 100%; text-align: left; border-radius: var(--r-strip); }
+.panel-decides > .panel-opens:hover .panel-name { color: var(--words); }
+.panel-asks, .panel-gone { display: flex; flex-direction: column; gap: 4px; }
+.panel-decides p { font: var(--talk); color: var(--words); overflow-wrap: anywhere; }
+.panel-gone p { color: var(--words3); }
+.panel-decides em { font: var(--interface); font-style: normal; color: var(--words3); }
+.panel-ways { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+/* What is beside it is as high as it became. */
+.panel-place.of-new .knows-panel { height: 100%; min-height: 252px; }
+.panel-place.of-new .panel-says { flex: 1 1 0; height: 0; }
+.panel-ways .act { flex: none; }
 .panel-name { flex: 0 1 auto; min-width: 0; font: var(--row-name); color: var(--of); }
 .panel-many { margin-left: auto; font: var(--second); color: color-mix(in srgb, var(--of) 45%, var(--words3)); }
 .panel-says { flex: 1; min-height: 0; margin-top: 12px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 44px), transparent); }
@@ -515,8 +533,8 @@
 .panel-open > .knows-page { width: 100%; }
 .knows-page > .panel-top { gap: 12px; padding: 18px 0 8px; }
 .knows-page > .panel-top .panel-sign { width: 32px; height: 32px; border-radius: var(--r-row); }
+.knows-page > .panel-top .panel-sign.cell .ico { left: -2px; top: -2px; width: 36px; height: 36px; }
 .knows-page .knows-why { margin: 0 0 10px; }
-.panel-open .knows-top { display: none; }
 .panel-open .knows-lead { color: color-mix(in srgb, var(--of) 60%, var(--words)); }
 .panel-open .knows.here { background: color-mix(in srgb, var(--of) 14%, var(--page)); }
 .knows-page { max-width: 612px; margin: 0 auto; }
@@ -527,6 +545,8 @@
   .knows-panels { grid-template-columns: minmax(0, 1fr); }
   .panel-place.of-new { grid-column: auto; }
   .knows-panel { height: 216px; }
+  .panel-place.of-new .knows-panel { height: 216px; min-height: 0; }
+  .panel-decides { height: auto; min-height: 0; }
   .panel-open { padding-left: 14px; padding-right: 14px; }
   #panel-back { margin-left: -10px; }
 }
@@ -535,6 +555,8 @@
 .nova-about { max-width: 1040px; margin: 0 auto; padding: 0 30px; }
 .nova-about :is(.head, .centre-none, .may, .row-of) { --side: 12px; margin-left: -12px; margin-right: -12px; }
 .nova-about .centre-new { margin: 0 -12px; }
+.knows-finds { display: flex; align-items: center; gap: 8px; margin: 0 -12px; }
+.knows-finds > .centre-new { flex: 1; min-width: 0; margin: 0; }
 .nova-about :is(button.row-of, .head) { width: calc(100% + 24px); }
 /* Those are ways and no memory: far from it, and quieter than a sentence. */
 .nova-ways { margin-top: 82px; }
@@ -863,7 +885,7 @@
 @container pane (max-width: 700px) {
   .centre.inbox { flex-direction: column; }
   .rail-side { width: 100%; }
-  .rail { height: auto; flex-direction: row; gap: 10px; padding: 8px 8px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-timeline-name: --rail; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --rail; }
+  .rail { height: auto; flex-direction: row; gap: 10px; padding: 8px 8px 0; overflow-x: auto; overflow-y: hidden; scroll-padding: 0 28px; scrollbar-width: none; scroll-timeline-name: --rail; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --rail; }
   .rail-part, .rail-part > div { flex: none; flex-direction: row; gap: 2px; }
   .rail-one { width: auto; gap: 7px; }
   .inbox-page { height: auto; min-height: 0; }

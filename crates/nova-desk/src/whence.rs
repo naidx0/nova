@@ -32,7 +32,7 @@ pub enum Whence {
 
 impl Known {
     /// Under this name it has its place among the panels. Those that always stand on top have none.
-    pub(crate) fn place(&self) -> Option<&str> {
+    pub fn place(&self) -> Option<&str> {
         match self {
             Self::Waits | Self::New => None,
             Self::You => Some(""),
