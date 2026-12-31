@@ -203,34 +203,35 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
 }
 
 /// Steps that come faster than one can look would only flicker: only the last of them opens, and one place at the most is open.
+/// The clock at the wall goes with the pictures here. By its own a machine with too much to do was slow where these are quick.
 #[test]
 fn of_quick_steps_only_the_last_one_shows_what_it_said() {
-    let mut t = Told::new();
-    let mut seen = std::collections::BTreeSet::new();
-    // On a machine with too much to do a step is not quick, whatever is asked here: such a one may show what it said.
-    let mut slow = vec![];
-    for step in 0..8 {
-        t.n += 1;
-        let began = std::time::Instant::now();
-        let out = format!("out of {step}\n");
-        t.hears(ItemId::new(), t.n, Body::Call(Call { out, ..ran(&format!("make {step}"), "") }), 0);
-        // As much time goes by here as in there, for a step says when it began.
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        for _ in 0..10 {
-            t.s.run(10.0);
-            // One that closes is still there while the next one opens.
-            assert!(t.s.all(".told-place > .rolls.opens").len() < 2, "{}", t.s.text());
-            seen.extend(t.s.each(".told-says pre"));
+    // With more than `nova_desk::OPENS` a step has the time to show it, and then each of them does.
+    for (long, shown) in [(200.0, vec![7]), (600.0, (0..8).collect())] {
+        let (mut t, mut seen) = (Told::new(), std::collections::BTreeSet::new());
+        let (wall, begun) = (crate::nova::now(), t.s.now);
+        let goes = |t: &mut Told| {
+            t.s.frame();
+            crate::nova::WALL.set(Some(wall + (t.s.now - begun) as i64));
+        };
+        for step in 0..8 {
+            t.n += 1;
+            let out = format!("out of {step}\n");
+            t.hears(ItemId::new(), t.n, Body::Call(Call { out, ..ran(&format!("make {step}"), "") }), 0);
+            let next = t.s.now + long;
+            while t.s.now < next {
+                goes(&mut t);
+                // One that closes is still there while the next one opens.
+                assert!(t.s.all(".told-place > .rolls.opens").len() < 2, "{}", t.s.text());
+                seen.extend(t.s.each(".told-says pre"));
+            }
         }
-        // From 250 ms on it has the time to show it.
-        if step < 7 && began.elapsed().as_millis() >= 240 {
-            slow.push(format!("out of {step}"));
-        }
+        (0..40).for_each(|_| goes(&mut t));
+        seen.extend(t.s.each(".told-says pre"));
+        let shown: Vec<_> = shown.into_iter().map(|step| format!("out of {step}")).collect();
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), shown, "each for {long} ms");
+        crate::nova::WALL.set(None);
     }
-    t.s.run(600.0);
-    seen.extend(t.s.each(".told-says pre"));
-    seen.retain(|it| !slow.contains(it));
-    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["out of 7"]);
 }
 
 /// "The open place goes on to the next step: it closes under the one before in the same 250 ms in which it opens under the next.

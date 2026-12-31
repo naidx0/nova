@@ -146,6 +146,7 @@ fn commits(s: &Screen, thing: ThingId) -> String {
 
 fn menu(s: &mut Screen, thing: ThingId, which: &str) -> Vec<String> {
     presses(s, which, thing);
+    s.until("its menu", |s| !s.all(".pop:not(.closing) .mi").is_empty());
     s.all(".pop:not(.closing) .mi").into_iter().map(|it| s.window.ui.text_content(it)).collect()
 }
 
