@@ -46,6 +46,38 @@ pub fn pause() -> u64 {
     std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
 }
 
+/// Seconds that the processors worked for this program so far, on all its threads. Where many tests run beside each other the
+/// clock on the wall also counts what the others do.
+#[cfg(target_os = "linux")]
+pub fn worked() -> f64 {
+    let all = std::fs::read_to_string("/proc/self/stat").unwrap();
+    // Its name comes before and can have spaces. A hundred of these are a second.
+    let all: Vec<_> = all.rsplit_once(')').unwrap().1.split_whitespace().collect();
+    all[11..13].iter().map(|it| it.parse::<f64>().unwrap() / 100.0).sum()
+}
+
+#[cfg(target_os = "macos")]
+pub fn worked() -> f64 {
+    let mut all = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: only these numbers are written, and zeros are numbers too.
+    let all = unsafe {
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, all.as_mut_ptr()), 0);
+        all.assume_init()
+    };
+    [all.ru_utime, all.ru_stime].iter().map(|it| it.tv_sec as f64 + f64::from(it.tv_usec) / 1e6).sum()
+}
+
+#[cfg(windows)]
+pub fn worked() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let [mut began, mut ended, mut inside, mut ours] = [FILETIME::default(); 4];
+    // SAFETY: only these numbers are written.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut began, &mut ended, &mut inside, &mut ours) }.unwrap();
+    let seconds = |it: FILETIME| ((u64::from(it.dwHighDateTime) << 32) + u64::from(it.dwLowDateTime)) as f64 / 1e7;
+    seconds(inside) + seconds(ours)
+}
+
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
 #[test]
 #[ignore = "the engine of a test starts it"]
