@@ -7554,6 +7554,33 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6), "it came down: {way:?}");
 }
 
+/// The same while its place closes and the end is still on its way: the talk was held at a part of a pixel then, its end lies on
+/// whole ones, and all lines went up and down by one in turns. Which part it is goes by the time between two pictures.
+#[test]
+fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
+    let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
+    let mut wrong = vec![];
+    for step in [7.0, 9.0, 10.0, 11.0, 13.0, 16.0] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1000.0, 900.0, 1.0);
+        s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
+        s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
+        s.run(1500.0);
+        let red = s.all(".told-does")[5];
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("it is green", |s| s.text().contains("all of it stands where"));
+        let mut way = vec![s.rect(red)[1]];
+        for _ in 0..90 {
+            s.frame_at(s.now + step);
+            way.push(s.rect(red)[1]);
+        }
+        if way.windows(2).any(|it| it[1] > it[0] + 0.6) {
+            wrong.push(format!("{step} ms: {way:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "it came down: {wrong:#?}");
+}
+
 /// A long turn that thinks, reads, runs, asks helpers and writes. In every picture of it one line at the most says what goes
 /// on, and nothing that this line says stands in the talk as well. Pictures of five moments with `NOVA_PICTURES`.
 #[test]
