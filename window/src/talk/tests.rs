@@ -8944,6 +8944,26 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
     assert!(last > 0, "there was room for all of it at every size, so this says nothing");
 }
 
+/// "2 helpers go on" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
+/// ends them.
+#[test]
+fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
+    let mut s = talk(&format!("{}hold", many(2).1));
+    s.until("both help", |s| s.window.nova.desk.helping(thing(s)).iter().filter(|it| it.took.is_none()).count() == 2);
+    let id = thing(&s);
+    s.window.nova.act(|d| d.stop(id));
+    s.until("its own turn is over", |s| s.says(".told-end").starts_with("Stopped"));
+    s.run(400.0);
+    assert_eq!(
+        (s.says(".talk-says").as_str(), s.each(".talk-now .helpers-end")),
+        ("2 helpers go on", vec!["Stop them".into()])
+    );
+    s.press(".talk-now .helpers-end");
+    s.until("nobody works any more", |s| s.window.nova.desk.waits_for_help(id).is_empty());
+    s.run(400.0);
+    assert!(s.all(".talk-now .helpers-end").is_empty(), "{}", s.says(".talk-now"));
+}
+
 /// "See all" opens the page with all of them beside the talk. The card that has the same ones over the box goes (#747).
 #[test]
 fn to_see_all_who_help_takes_their_card_along() {
