@@ -15040,7 +15040,7 @@ fn what_was_left_behind_is_named_in_its_session_with_the_largest_first() {
     desk.keep_job(helper, all[1].id);
     let said = desk.take().into_iter().any(|out| matches!(out, Out::Say { up: Up::Do(it), .. } if matches!(&it.act, Act::KeepJob { thing, job } if (*thing, *job) == (helper, all[1].id))));
     assert!(said);
-    assert_eq!(desk.left_behind(a).map(|it| it.name), Some("Vllm serve".into()), "at once, and the next one comes");
+    assert_eq!(desk.left_behind(a).map(|it| it.name), Some("vllm serve".into()), "at once, and the next one comes");
     // Stopped from there it can be had back from there.
     desk.turn_job(a, all[0].id, false);
     let gone = vec![Job { state: JobState::Stopped, ..all[0].clone() }];

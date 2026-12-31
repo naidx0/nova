@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use nova_model::{Act, Get, Job, JobId, JobState, Kind, Ms, ThingId, Weight, begins_large};
+use nova_model::{Act, Get, Job, JobId, JobState, Kind, Ms, ThingId, Weight};
 
 use crate::places::View;
 use crate::{Asked, Desk, PaneId, Reach, Show, command_name};
@@ -38,10 +38,10 @@ pub fn holds(mega: u32) -> Option<String> {
     (mega >= MUCH).then(|| crate::memory(mega as f32 / 1024.0))
 }
 
-/// What a person calls it: the title of its page, else its program.
+/// What it is called: the title of its page, else the command itself. Nothing is guessed.
 pub fn job_name(it: &Job) -> String {
     let page = it.ports.iter().find_map(|port| port.page.clone().filter(|name| !name.is_empty()));
-    page.unwrap_or_else(|| begins_large(&command_name(&it.words)))
+    page.unwrap_or_else(|| command_name(&it.words))
 }
 
 impl Desk {
