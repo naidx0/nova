@@ -132,6 +132,7 @@ impl Book {
         // All lines of a new file are the file, and so with one that is gone.
         let whole = found.whole || rows.len() == every && matches!(file.became, Became::New | Became::Gone);
         let mut it = self.inner();
+        it.still_here(&shown, file)?;
         let files = if whole { it.whole(&shown, file)? } else { vec![it.some(&shown, file, &rows)?] };
         let words = format!("Drop {}", what_of(what, &found));
         let dropped = found.parts.len().max(1) as u32;
@@ -301,6 +302,18 @@ impl Inner {
             }
         }
         Ok(out)
+    }
+
+    /// What the turn found may be a file of another branch. It is brought back only where the one that is here has the same.
+    fn still_here(&self, shown: &Shown, file: &File) -> Result<()> {
+        let head = self.repo.head();
+        let has = |path: &str| self.repo.in_tree(head.as_deref()?, path);
+        let old = |path: &str| file.old.as_ref().filter(|_| path == file.from()).map(|it| it.id.clone());
+        let mut paths = [file.from(), &*file.path].into_iter().filter(|it| shown.apart.contains(*it));
+        if paths.all(|path| has(path) == old(path)) {
+            return Ok(());
+        }
+        no(NoCode::Late, format!("{} is another one on this branch, so nothing was changed.", file.path))
     }
 
     /// The whole file as it was.

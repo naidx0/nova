@@ -7,7 +7,12 @@
 
 mod act;
 mod both;
+<<<<<<< the-base
 mod clear;
+||||||| 0ab364b94b
+=======
+mod came;
+>>>>>>> as-it-was
 mod copy;
 mod edit;
 mod git;
@@ -17,6 +22,7 @@ mod index;
 mod lines;
 mod noted;
 mod out;
+mod pairs;
 mod patch;
 pub mod pull;
 mod repo;
@@ -383,7 +389,8 @@ impl Book {
     pub fn step(&self, run: RunId, item: Option<ItemId>, path: Option<&Path>, why: &str) -> Result<()> {
         let mut it = self.inner();
         let Some(job) = it.state.jobs.iter().rposition(|j| j.run == run) else { return Ok(()) };
-        let before = it.state.jobs[job].before.tree.clone();
+        let began = it.state.jobs[job].before.clone();
+        let before = began.tree.clone();
         let paths = match path.map(|p| it.below(p)) {
             Some(Some(path)) => vec![path],
             // Outside of this repository.
@@ -394,7 +401,9 @@ impl Book {
                     let last = it.state.jobs.iter().flat_map(|j| &j.steps).rfind(|s| s.path == path);
                     last.is_some_and(|s| s.is.as_deref() == Some(id))
                 };
-                let changed = see::names(&it.repo, &before, &now.tree)?;
+                let own = came::work(&it.repo, &began, &now)?
+                    .map_or([before.clone(), now.tree], |own| [own.before.tree, own.now.tree]);
+                let changed = see::names(&it.repo, &own[0], &own[1])?;
                 changed.into_iter().filter(|(path, id)| !known(path, id)).map(|(path, _)| path).collect()
             }
         };
@@ -452,12 +461,22 @@ impl Inner {
         if self.state.jobs.iter().any(meanwhile) {
             return Ok(vec![]);
         }
+<<<<<<< the-base
         let told = |path: &str| job.steps.iter().any(|step| step.path == path);
         if self.repo.changed_since(&job.before.tree).is_some_and(|mut all| all.all(told)) {
             return Ok(vec![]);
         }
         let mut all = see::counts(&self.repo, &job.before.tree, &after.tree)?;
         all.retain(|file| !told(&file.path));
+||||||| 0ab364b94b
+        let mut all = see::counts(&self.repo, &job.before.tree, &after.tree)?;
+        all.retain(|file| !job.steps.iter().any(|step| step.path == file.path));
+=======
+        let own = came::work(&self.repo, &job.before, after)?;
+        let (before, after) = own.as_ref().map_or((&job.before, after), |own| (&own.before, &own.now));
+        let mut all = see::counts(&self.repo, &before.tree, &after.tree)?;
+        all.retain(|file| !job.steps.iter().any(|step| step.path == file.path));
+>>>>>>> as-it-was
         all.sort_by_key(|file| see::rank(&file.path));
         all.truncate(WROTE);
         Ok(all)

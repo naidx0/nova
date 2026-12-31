@@ -4,6 +4,7 @@
 .ch-top { display: flex; padding: 0 8px 6px 20px; }
 .ch-line-top { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; }
 .ch-line-top .ch-called { flex: none; font: var(--name); color: var(--words); }
+.ch-came { padding: 0 20px 6px; font: var(--interface); color: var(--words3); }
 .ch-size { flex: none; display: flex; gap: 8px; font: var(--interface); }
 .ch-line-top { --count-room: 0; }
 .ch-line-top .ch-count { margin-left: 4px; }

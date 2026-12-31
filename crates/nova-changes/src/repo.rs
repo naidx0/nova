@@ -4,9 +4,16 @@
 //! branches and objects are only read. So a moment costs what changed since the last one, not what is in the folder.
 
 use crate::{
+<<<<<<< the-base
     git::{Program, Result, Talk, complaint, no},
     here::{Here, Said},
     index,
+||||||| 0ab364b94b
+    git::{Program, Result, complaint, no},
+=======
+    git::{Program, Result, complaint, no},
+    out::{Edits, info},
+>>>>>>> as-it-was
     patch::{KINDS, OF_FILES},
     settings,
 };
@@ -677,6 +684,18 @@ impl Repo {
         folder |= noted.keys().any(|it| it.starts_with(&below));
         // What a folder is called stands in no index.
         if read.is_none() || folder { self.in_tree(tree, path) } else { found.filter(|_| !noted.contains_key(path)) }
+    }
+
+    /// This tree with other files at these paths. `name`: of the index that is made for it.
+    pub fn with(&self, tree: &str, changes: &Edits, name: &str) -> Result<String> {
+        let index = self.own.join(name);
+        let git = self.mine.clone().with("GIT_INDEX_FILE", &index);
+        let made = git
+            .run(&["read-tree", tree], b"")
+            .and_then(|_| git.run(&["update-index", "--add", "--replace", "-z", "--index-info"], &info(changes)))
+            .and_then(|_| git.word(&["write-tree", "--missing-ok"]));
+        let _ = fs::remove_file(&index);
+        made
     }
 
     /// The object at a path of a tree.
