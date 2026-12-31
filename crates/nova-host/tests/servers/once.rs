@@ -40,6 +40,14 @@ impl House {
         works(&mut self.w, self.id).await;
     }
 
+    /// The keys of a test end with its engine.
+    async fn without_a_key(&mut self) {
+        let mut plain: Value = serde_json::from_str(&self.shop.config("shop")).unwrap();
+        plain["mcpServers"]["shop"].as_object_mut().unwrap().remove("env");
+        self.anew(&plain.to_string()).await;
+        self.shop.none_runs(Duration::from_secs(5)).await;
+    }
+
     async fn asks(&mut self, who: usize, text: &str) -> String {
         answer(&mut self.w, self.all[who], text).await
     }
@@ -118,16 +126,22 @@ async fn one_that_was_old_and_is_new_works_with_the_next_press() {
 /// Each needs its own, so nobody waits until that of another one has said so.
 #[tokio::test]
 async fn five_that_need_one_each_start_them_at_the_same_moment() {
-    let mut h = House::new("", 5, Engine::start).await;
-    h.shop.behave("hang-start");
-    for who in 0..5 {
-        h.begins(who, &find("tea")).await;
-    }
-    let shop = &h.shop;
-    h.w.until("five that begin", |_| shop.running() == 5).await;
-    h.shop.behave("");
-    for who in 0..5 {
-        assert_eq!(h.heard(who).await, "find: tea");
+    let mut h = House::new("", 10, Engine::start).await;
+    h.without_a_key().await;
+    // Also as the first thing that a new engine does.
+    for five in [0..5, 5..10] {
+        h.shop.behave("hang-start");
+        for who in five.clone() {
+            h.begins(who, &find("tea")).await;
+        }
+        let shop = &h.shop;
+        h.w.until("five that begin", |_| shop.running() == 5).await;
+        h.shop.behave("");
+        for who in five {
+            assert_eq!(h.heard(who).await, "find: tea");
+        }
+        h.host.kill_and_start();
+        h.shop.none_runs(Duration::from_secs(5)).await;
     }
 }
 
@@ -283,10 +297,7 @@ async fn it_ends_with_the_last_session_that_used_it() {
 #[tokio::test]
 async fn an_engine_that_is_killed_leaves_none_and_the_next_one_starts_its_own() {
     let mut h = House::new("modern", 2, Engine::start).await;
-    // The keys of a test end with its engine, so this one has none.
-    let mut plain: Value = serde_json::from_str(&h.shop.config("shop")).unwrap();
-    plain["mcpServers"]["shop"].as_object_mut().unwrap().remove("env");
-    h.anew(&plain.to_string()).await;
+    h.without_a_key().await;
     assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
     h.host.kill();
     h.shop.none_runs(Duration::from_secs(5)).await;
