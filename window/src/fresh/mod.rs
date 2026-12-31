@@ -311,7 +311,6 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, false)}
             }
             if ways.is_empty() && side.is_none() && !web {
-                if blank { {|doc: &mut Document, at| control::cards::on_tab(doc, at, nova, thing)} }
                 if ideas::there(nova, thing) { {|doc: &mut Document, at| ideas::draw(doc, at)} }
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {

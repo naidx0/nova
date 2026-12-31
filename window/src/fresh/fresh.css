@@ -9,22 +9,27 @@
 .kind { height: 32px; color: var(--words3); }
 .kind:hover { color: var(--words); }
 .lasts { padding-top: 12px; }
-/* The set up, until nothing is left of it. Its ribbon is dark in every look, and so are its words light. */
-.start-place { display: flex; justify-content: center; }
-.start-place:empty { display: none; }
-.start-card { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 132px; margin-top: 20px; padding: 16px 16px 14px 20px; color: #f5f5f5; animation: appears var(--slides) var(--lands); }
+/* The set up, until nothing is left of it. It has the free half over the box and takes no room of the page, so the box moves for
+   nothing. Its ribbon is dark in every look, and so are its words light. In a lower window it is lower, then only its line. */
+.start-place { position: absolute; left: 0; right: 0; bottom: 100%; display: flex; justify-content: center; }
+.start-card { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 132px; margin-bottom: 24px; padding: 16px 16px 14px 20px; color: #f5f5f5; animation: appears var(--slides) var(--lands); }
 .start-card > :not(.ribbon) { position: relative; }
 .start-words { display: grid; gap: 2px; min-width: 0; }
 .start-far { font: var(--second); opacity: 0.8; }
 .start-asks { font: var(--finds); }
 .start-ways { display: flex; align-items: center; gap: 4px; margin-left: -4px; }
 .start-later { color: #f5f5f5; }
-.start-line { margin-top: 12px; gap: 6px; color: var(--words3); }
+.start-line { margin-bottom: 12px; gap: 6px; color: var(--words3); }
 .start-line:hover { color: var(--words); }
-@container pane (max-width: 560px) {
-  .start-card { flex-direction: row; align-items: flex-end; min-height: 148px; padding: 12px 10px 12px 16px; }
+.start-card + .start-line { display: none; }
+@container pane (max-height: 800px) {
+  .start-card { flex-direction: row; align-items: center; min-height: 72px; margin-bottom: 16px; padding: 10px 14px 10px 20px; }
   .start-ways { flex: none; }
 }
+@container pane (max-height: 680px) { .start-card { display: none; } .start-card + .start-line { display: flex; } }
+/* In a narrow one who can answer may take a second line, which grows up. */
+@container pane (max-width: 640px) { .start-card { margin-bottom: 38px; } .start-line { margin-bottom: 34px; } }
+@container pane (max-height: 540px) { .start-line, .start-card + .start-line { display: none; } }
 /* As the lines of sessions, and a little higher: there are only four, and each is a whole sentence. */
 .ideas { display: grid; gap: 2px; padding-top: 14px; --goes-rests: var(--words2); }
 .idea { height: auto; min-height: 44px; padding: 8px 12px; font: var(--name); }

@@ -12,6 +12,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::pages::{self, set_up};
 use crate::press::press;
+use crate::ribbon::Words;
 use crate::start::Icon;
 use crate::{devices, first, fresh, marks, over};
 
@@ -39,11 +40,16 @@ pub fn steps(nova: &Nova) -> &Steps {
     &nova.see::<Cards>().steps
 }
 
-/// The ribbon of the set up, as whole as it is. No start asks for it: it comes over its dark ground when all was looked at.
+/// The ribbon of the set up, as whole as it is: with each thing a strand comes to it.
+pub(super) fn grows(doc: &mut Document, at: NodeId, words: Words, (some, all): (usize, usize)) -> NodeId {
+    crate::ribbon::grows(doc, at, "start", words, some as f64 / all.max(1) as f64)
+}
+
+/// No start asks for it: it comes over its dark ground when all was looked at.
 pub fn ribbon(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let far = nova.see::<Cards>().looked.map(|_| steps(nova).far());
     ui!(retain doc, at =>
-        <div class="ribbon" aria-hidden="true">if let Some(far) = far { {|doc: &mut Document, at| crate::ribbon::grows(doc, at, "start", far)} }</div>
+        <div class="ribbon" aria-hidden="true">if let Some(far) = far { {|doc: &mut Document, at| grows(doc, at, Words::Beside, far)} }</div>
     )
 }
 
@@ -331,8 +337,8 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
     )
 }
 
-/// On each new tab under the box, as long as something is left: how far it is, and the next thing with its one button. After
-/// "Later" a line says how much is left, and leads to all of it.
+/// On each new tab over the box, as long as something is left: how far it is, and the next thing with its one button. After
+/// "Later", and where a window is low, a line says how much is left, and leads to all of it.
 pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let steps = steps(nova);
     let (some, all) = steps.far();
@@ -352,7 +358,7 @@ pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> No
                     </div>
                 </section>
             }
-            if next.is_some() && folded {
+            if next.is_some() {
                 <button class="act bare start-line" on:click={press(|n| open(n, List::SetUp))}>{format!("Set up, {} left", all - some)}<i:{Icon::ChevronRight12} class="caret"/></button>
             }
         </div>

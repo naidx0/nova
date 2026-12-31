@@ -84,6 +84,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn, drawn_in, hand, press, soon};
 use crate::reach;
+use crate::ribbon::Words;
 use crate::start::Icon;
 
 pub const SHEET: Sheet = sheet!("control.css");
