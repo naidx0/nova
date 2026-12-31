@@ -800,9 +800,7 @@ fn line_of(nova: &Nova, id: ThingId) -> String {
 /// Nova settled it, and on which day.
 fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     let ahead = nova.desk.wall_ahead();
-    // With two lines the word stands under it, so that the name keeps its room.
-    let says = if nova.desk.lines() == Lines::Two { words::day_alone } else { words::by_itself };
-    clock::tells(doc, at, then, move |ms| says(then, then + ms, ahead))
+    clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
 }
 
 /// Those who help, one over the edge of the other. They stand still: the one light is that in the name of the session.
@@ -1018,7 +1016,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     }
                 </span>
                 if let Some(asks) = whole_asks {
-                    <span class="wants asks-whole" class:cut={tall.is_some_and(|it| it <= TWO)}>{asks}</span>
+                    <span class="wants asks-whole" class:asks-short={tall.is_some_and(|it| it <= TWO)}>{asks}</span>
                 } else if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">

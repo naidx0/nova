@@ -10873,7 +10873,8 @@ fn a_plan_at_its_limit_is_no_error_and_has_a_place_only_with_a_way_out() {
 }
 
 /// Its message waits for the plan and goes by itself, so there is nothing to do about it. While another one that stopped there had
-/// its card open, it jumped over the results and all that work, and fell down again when that card was answered.
+/// its card open, it jumped over the results and all that work, and fell down again when that card was answered. Now neither of
+/// them moves.
 #[test]
 fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped_there() {
     let mut w = World::new(1);
@@ -10887,15 +10888,20 @@ fn one_that_waits_for_its_plan_by_itself_keeps_its_place_beside_one_that_stopped
     w.all[0].change(waits, |t| (t.mark, t.waits, t.limit) = (WORKS, true, limit));
     w.all[0].change(stopped, |t| (t.mark, t.limit) = (Mark::Stopped, limit));
     w.rest();
-    let place = |w: &World, name: &str| left(w).iter().position(|it| it.trim_start().starts_with(name)).unwrap();
-    assert!(place(&w, "Works") < place(&w, "Goes"), "{:?}", left(&w));
+    // Each stands where it was begun, the newest on top (decided 88).
+    let stand = |w: &World| {
+        let place = |name: &&str| left(w).iter().position(|it| it.trim_start().starts_with(name));
+        let mut all = ["Stopped", "Goes", "Works"];
+        all.sort_by_key(place);
+        all
+    };
+    let stood = stand(&w);
     let id = DecisionId(w.all[0].id());
     let mut it = Decision::new(id, "trouble", "The plan's limit is reached", "", now);
     (it.about, it.holds) = (Some((stopped, None)), true);
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.rest();
-    assert!(place(&w, "Stopped") < place(&w, "Works"), "a second agent is a way out for it: {:?}", left(&w));
-    assert!(place(&w, "Works") < place(&w, "Goes"), "nothing can be done there: {:?}", left(&w));
+    assert_eq!(stand(&w), stood, "{:?}", left(&w));
 }
 
 /// Nothing else has to happen in the list for that.

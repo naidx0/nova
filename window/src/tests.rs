@@ -3186,7 +3186,8 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     let pin = s.all(".session .pin")[0];
     s.press_with(pin, PointerButton::Primary);
     s.until("the pin is out", |s| s.all(".pins").is_empty());
-    assert!(names(&s)[0].contains("first"), "nothing moves under the pointer");
+    // Where it was begun, at once: what the person does themselves waits for no pointer (decided 88).
+    assert!(names(&s)[0].contains("second"), "{:?}", names(&s));
     // The keyboard is on the pin now. What can be done goes with the pointer all the same.
     let shows = |s: &Screen, what: &str| {
         let node = s.one(&format!(".session:has(:focus) {what}"));
@@ -3196,8 +3197,6 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: Modifiers::default() });
     s.run(300.0);
     assert_eq!((shows(&s, ".can"), shows(&s, ".end")), (0.0, 1.0), "one lies over the other");
-    s.press(".pane.on textarea");
-    s.until("it is one of all again", |s| names(s)[0].contains("second"));
 }
 
 #[test]

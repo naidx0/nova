@@ -6103,7 +6103,9 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
     assert_eq!(s.each(".crew-glass .helper-name"), ["Check the shops", "Write the letters"]);
     assert!(s.says(".crew-glass").contains("0 of 2 done"));
     s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Two));
-    s.until("the list says how many", |s| s.says(".works-in").contains("5 helpers"));
+    s.until("the list says how many", |s| {
+        s.all(".works-in .crew .who").len() == 3 && s.says(".works-in .crew") == "+2"
+    });
     s.press_with(s.all(".crew-glass .helper")[1], PointerButton::Primary);
     s.until("who writes", |s| s.all(".crew-glass .helps").len() == 4);
     assert_eq!(s.each(".crew-glass .helper-name .fades"), ["Check the shops", "Write the letters", "Four", "Five"]);
