@@ -2920,7 +2920,9 @@ impl Chat {
 
     /// It did something in the turn that ends here, and did not only think and speak.
     pub(crate) fn worked(&self, end: &Item) -> bool {
-        self.before(end.n).any(|i| !crate::story::is_thought(i) && (self.is_step(i) || has_picture(i)))
+        // Several that help are a block of their own and no steps.
+        let helps = |i: &Item| !self.nova && starts(i);
+        self.before(end.n).any(|i| !crate::story::is_thought(i) && (self.is_step(i) || has_picture(i) || helps(i)))
     }
 
     /// How the turn ended that ends here, with what the last run of its tests said.

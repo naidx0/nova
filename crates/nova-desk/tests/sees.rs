@@ -4169,6 +4169,26 @@ fn only_work_has_a_sign_at_its_end() {
     assert_eq!(ends(vec![looks(), words()], Why::Done), (Some("Done in 9 s".into()), None));
     assert_eq!(ends(vec![words()], Why::Stopped), (None, Some((false, "Stopped after 9 s".into()))));
     assert_eq!(ends(vec![looks(), words()], Why::Stopped), (None, Some((true, "Stopped after 9 s".into()))));
+    // Whoever puts others to work did something, also when they are several and stand there as one block.
+    let helper = |n: u128| {
+        let said = nova_model::Sending { id: ItemId(uuid::Uuid::from_u128(n)), line: "Do it".into(), waits: true };
+        Body::Did(tools::Did {
+            sign_in: None,
+            what: tools::What::Helper,
+            thing: Some(ThingId(uuid::Uuid::from_u128(n + 900))),
+            name: format!("Helper {n}"),
+            no: None,
+            picture: None,
+            set: None,
+            drew: None,
+            said: Some(said),
+            sorted: None,
+            leads: None,
+            shown: false,
+        })
+    };
+    assert_eq!(ends(vec![helper(1), words()], Why::Done), (Some("Done in 9 s".into()), None), "one helper");
+    assert_eq!(ends(vec![helper(1), helper(2), words()], Why::Done), (Some("Done in 9 s".into()), None), "two");
     // What went wrong is never quiet.
     assert_eq!(ends(vec![words()], Why::Failed("No room.".into())).1, Some((true, "Failed after 9 s".into())));
 }
