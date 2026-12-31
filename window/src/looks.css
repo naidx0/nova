@@ -30,9 +30,9 @@
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
 .black .talk-on-glass { --box-ground: #252525; }
 /* Flat glass needs a little less white in Ultra black, and more in Dusk, or it is not told from the page. */
-/* In Dusk over white the chosen row cannot be lighter than 118 of 255 and leave its words readable. So the row under the pointer
-   has a little less than elsewhere, and the step between them is whole also where one of the two comes out one of 255 darker. */
-:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 7%; --clear-over: rgb(255 255 255 / 7%); --writes: rgb(67 67 67); }
+/* In Dusk over white only one grey, 118 of 255, is a whole step from the row under the pointer and leaves the words of the chosen
+   one readable. 12 of 100 white is 117.96, which a Mac cuts to 117 and the others round to 118. This one is 118.2. */
+:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 7%; --clear-held: rgb(252 252 252 / 12.5%); --writes: rgb(67 67 67); }
 :root.black { --solid: rgb(22 22 22); --frosts: rgb(38 38 38); --clears: 2%; --writes: rgb(42 42 42); }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }
