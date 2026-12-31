@@ -6,6 +6,7 @@ use stencil_ui::{Document, NodeId, ui};
 use super::yes::Asked;
 use crate::nova::Nova;
 use crate::press::press;
+use crate::start::Icon;
 
 #[derive(Clone, Default)]
 pub struct Picks(pub Vec<Group>);
