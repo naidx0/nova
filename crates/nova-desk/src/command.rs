@@ -1167,6 +1167,9 @@ pub(crate) struct Read {
     pub elsewhere: bool,
     /// It reads, searches, or lets git show or keep what is there. Nothing that tests see is another one after it.
     pub looks: bool,
+    /// The same, with checks among them that write nothing into the sources: `cargo clippy`, `tsc`. The settings of a project can
+    /// let them do so all the same.
+    pub checks: bool,
 }
 
 /// How each of these does it, and whether it needs what came before.
@@ -1265,8 +1268,40 @@ fn only_looks(words: &[String]) -> bool {
     }
 }
 
-fn all_look(parts: &[(After, Pipe)]) -> bool {
-    parts.iter().all(|it| only_looks(&it.1[0]) && it.1[1..].iter().all(|it| shows(it)))
+/// Programs that check the sources: what they are called with, what has to stand there too, and with which beginnings of a word
+/// they write, take other settings or run something else.
+const CHECKS: [(&str, &str, &[&str], &[&str]); 13] = [
+    ("cargo", "check", &[], &["--fix", "--config"]),
+    ("cargo", "build", &[], &["--fix", "--config"]),
+    ("cargo", "clippy", &[], &["--fix", "--config"]),
+    ("cargo", "fmt", &["--check"], &["--emit", "--config"]),
+    ("tsc", "", &[], &["--init", "--build", "-b", "--out", "--declarationdir", "--generate"]),
+    ("eslint", "", &[], &["--fix", "--init", "-o", "--output"]),
+    ("biome", "check", &[], &["--fix", "--write", "--apply"]),
+    ("ruff", "check", &[], &["--fix", "--config", "--add-noqa", "-o", "--output-file"]),
+    ("prettier", "", &["--check", "-c"], &["--write", "-w", "-cw"]),
+    ("mypy", "", &[], &["--install", "--junit"]),
+    ("pyright", "", &[], &["--createstub", "--writebaseline"]),
+    ("go", "build", &[], &["-mod", "--mod", "-toolexec", "--toolexec", "-o", "--o"]),
+    ("go", "vet", &[], &["-mod", "--mod", "-fix", "--fix", "-vettool", "--vettool", "-toolexec", "--toolexec"]),
+];
+
+/// Only when the program itself stands there: what `npm run lint` begins nobody knows.
+fn only_checks(words: &[String]) -> bool {
+    let Some((name, rest)) = program(words) else { return false };
+    let rest = if name == "cargo" && rest.first().is_some_and(|it| it.starts_with('+')) { &rest[1..] } else { rest };
+    CHECKS.iter().any(|(its, sub, needs, writes)| {
+        // Some of them read their flags however they are written.
+        let writes = |it: &String| writes.iter().any(|flag| it.to_lowercase().starts_with(flag));
+        *its == name
+            && (sub.is_empty() || rest.first().is_some_and(|it| it == sub))
+            && (needs.is_empty() || rest.iter().any(|it| needs.contains(&&**it)))
+            && !rest.iter().any(writes)
+    })
+}
+
+fn all_look(parts: &[(After, Pipe)], or: fn(&[String]) -> bool) -> bool {
+    parts.iter().all(|it| (only_looks(&it.1[0]) || or(&it.1[0])) && it.1[1..].iter().all(|it| shows(it)))
 }
 
 /// One of its words says another place than that where it stands.
@@ -1333,6 +1368,7 @@ pub(crate) fn read(command: &str) -> Read {
             tries: command.into(),
             elsewhere: false,
             looks: false,
+            checks: false,
         };
     };
     let what = named(command, &parts);
@@ -1352,11 +1388,12 @@ pub(crate) fn read(command: &str) -> Read {
     };
     let tries: Vec<_> = parts.iter().enumerate().filter(tried).map(|it| it.1).collect();
     // A "\\" ends no word in every shell. It only looks where all of them read it so.
-    let looks =
-        all_look(&parts) && (!command.contains('\\') || parts_of(command, true).is_some_and(|it| all_look(&it)));
+    let other = command.contains('\\').then(|| parts_of(command, true));
+    let looks = |or| all_look(&parts, or) && other.iter().all(|it| it.as_ref().is_some_and(|it| all_look(it, or)));
     Read {
         what,
-        looks,
+        looks: looks(|_| false),
+        checks: looks(only_checks),
         elsewhere: first.is_some() || parts.iter().any(|it| moves(it) || says_a_place(&it.1[0])),
         does: says_what(&parts.iter().collect::<Vec<_>>()),
         hides,

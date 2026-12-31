@@ -57,6 +57,8 @@ pub(crate) struct Known {
     pub elsewhere: bool,
     /// Nothing that tests see can be another one because of it: it looked, it ran tests, or it wrote what only people read.
     pub leaves: bool,
+    /// The same when the engine saw no change after it: a check that writes nothing into the sources.
+    pub checks: bool,
     /// The place in which it only looked.
     pub looks: Option<String>,
     /// Two with the same say the same, as `chat::says` has it.
@@ -158,6 +160,7 @@ impl Known {
             proves,
             elsewhere: read.elsewhere,
             leaves: leaves(item, &read),
+            checks: read.checks && matches!(&item.body, Body::Call(call) if call.tool == Tool::Run),
             looks: deeds::looked(item),
             says: chat::says(item).map(hash),
             aim,

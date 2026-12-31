@@ -570,6 +570,7 @@ fn checks_after_the_tests_leave_them_green_and_what_mends_does_not() {
         ("biome check .", "biome check --apply ."),
         ("ruff check .", "ruff check --fix ."),
         ("ruff check src", "ruff check --add-noqa src"),
+        ("uv run ruff check", "uv run ruff check --config fix=true"),
         ("npx prettier --check .", "npx prettier --write ."),
         ("prettier --check src", "prettier --check --write src"),
         ("prettier -c src", "prettier src"),

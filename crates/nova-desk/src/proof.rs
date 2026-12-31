@@ -340,8 +340,12 @@ impl Chat {
             let sent = matches!(i.body, Body::Did(_)) && ended.seen == Some(true);
             i.n > run.n || i.n < run.n && !sent && self.kept.still_works(i, run.at)
         };
+        let leaves = |i: &Item| {
+            let known = self.kept.get(i);
+            known.leaves || known.checks && ended.seen == Some(true)
+        };
         let since = ended.changed_at.is_some_and(|at| at > run.at + proof::CLOCKS);
-        if since || self.steps_of(end).any(|i| can_change(i) && !self.kept.get(i).leaves) {
+        if since || self.steps_of(end).any(|i| can_change(i) && !leaves(i)) {
             return Err("Something else ran or changed after they began");
         }
         Ok(n)
