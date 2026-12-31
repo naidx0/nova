@@ -781,6 +781,7 @@
 .talk-does { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .talk-does .talk-runs { min-width: 0; }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
+.past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
 @container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
 /* "Plan opens tomorrow at 10:28 PM" beside "Go on with another agent" needs all of it. */
 @container pane (max-width: 500px) {

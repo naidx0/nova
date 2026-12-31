@@ -560,7 +560,6 @@
 .agent-one { width: 100%; height: 36px; padding: 0 10px; gap: 8px; text-align: left; }
 .each-time { width: 100%; height: 36px; margin-top: 4px; padding: 0 10px 0 9px; gap: 7px; font: var(--interface); color: var(--words2); text-align: left; }
 .each-time[aria-checked="true"] { color: var(--words); }
-.past-limit { flex: none; display: flex; align-items: center; gap: 2px; }
 .account-new { width: 100%; height: 36px; margin-top: 4px; padding: 0 10px; gap: 8px; font: var(--interface); color: var(--words); }
 
 /* The Inbox: its ways at the left, each thing one line, and what is open beside them. */
