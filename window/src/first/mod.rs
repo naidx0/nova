@@ -511,6 +511,11 @@ fn signed(nova: &mut Nova) {
 /// The one press: the agent comes to this computer, then its sign-in begins by itself, and when it can answer the terminal
 /// goes and the box has the keyboard.
 fn bring(nova: &mut Nova, page: ThingId, it: Could) {
+    if it.retry {
+        let at = nova.desk.host_for(page);
+        nova.act(|d| d.check(at, Part::Agent(it.agent)));
+        return;
+    }
     if it.here && it.asks_what() {
         nova.my::<Minute>().chooses = true;
         return;
@@ -696,6 +701,15 @@ fn goes_on(nova: &mut Nova) {
     }
     let over =
         if it.failed.is_some() { it.over } else { terminal::rests(nova, terminal).then(|| it.over.unwrap_or(clock)) };
+    if next.retry {
+        // Keep any waiting words and the installer until the retry succeeds.
+        if it.over != over
+            && let Some(it) = &mut nova.my::<Minute>().brings
+        {
+            it.over = over;
+        }
+        return;
+    }
     // What is typed before that would answer the questions of its installer.
     if next.here && !it.signs && over.is_some() {
         let brings = nova.my::<Minute>().brings.as_mut();
@@ -914,8 +928,12 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
     let steps = |next: &Could, details, why| Stands::Press {
         details,
         why,
-        says: format!("Sign in to {}", next.to()),
-        press: "Sign in",
+        says: if next.retry {
+            format!("{} could not load its models", next.name)
+        } else {
+            format!("Sign in to {}", next.to())
+        },
+        press: if next.retry { "Try again" } else { "Sign in" },
         next: next.clone(),
     };
     Some(match brings {
@@ -923,6 +941,7 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
         Some((it, next)) if next.asks_what() && (next.here || !it.details && it.failed.is_none()) => {
             Stands::Uses { since: (!next.here).then_some(it.since), next }
         }
+        Some((it, next)) if next.retry && it.over.is_some() => steps(&next, Some(it.details), None),
         Some((it, next)) if it.failed.is_some() && next.here => steps(&next, Some(it.details), it.failed.clone()),
         Some((it, next)) if it.failed.is_some() => Stands::Press {
             details: Some(it.details),

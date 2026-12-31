@@ -544,18 +544,24 @@ fn row_of(
             } else {
                 String::new()
             };
+            // One without a model has nothing to open, only its press.
+            let (thing, none) = (c.thing, (many == 0).then(|| it.clone()));
+            let opens = move |nova: &mut Nova| match &none {
+                Some(it) => goes_on(nova, thing, it),
+                None => nova.act(|d| d.open_provider(n)),
+            };
             ui!(retain doc, at =>
                 <div class="row models-provider" class:on={on} class:open={open}>
-                    <button class="models-opens" tabindex="-1" aria-expanded={open.to_string()} on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
+                    <button class="models-opens" tabindex="-1" aria-expanded={(many > 0).then(|| open.to_string())} on:click={press(opens)}>
                         <i:{marks::agent(&it.agent)} class="models-mark"/>
                         <b>{&it.label}</b>
                         <span class="fades models-whose">{if says.is_empty() { &it.whose } else { &says }}</span>
                     </button>
                     {|doc: &mut Document, at| does(doc, at, c.thing, it)}
                     // Behind the press for more plans, so that all numbers and arrows stand in their columns. It opens as well.
-                    <button class="models-ends" tabindex="-1" aria-hidden="true" on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
+                    if many > 0 { <button class="models-ends" tabindex="-1" aria-hidden="true" on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
                         <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
-                    </button>
+                    </button> }
                 </div>
             )
         }
@@ -649,8 +655,11 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         if held && n.desk.choosing().is_some_and(|c| c.ends(does)) {
             return;
         }
-        let other = |c: &Choosing| {
-            if let Some(InList::Other(i)) = c.at() { Some((c.thing, c.others[i].clone())) } else { None }
+        let other = |c: &Choosing| match c.at()? {
+            InList::Other(i) => Some((c.thing, c.others[i].clone())),
+            // It has nothing to open.
+            InList::Provider(i) if c.offers(i) == 0 => Some((c.thing, c.providers[i].clone())),
+            _ => None,
         };
         if let Some((thing, it)) = n.desk.choosing().and_then(other).filter(|_| does == Move::Enter) {
             return goes_on(n, thing, &it);
