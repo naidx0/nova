@@ -7,6 +7,7 @@ use stencil_ui::{Modifiers, PointerButton};
 
 mod feel;
 mod met;
+mod writes;
 pub mod pulled;
 mod put;
 
