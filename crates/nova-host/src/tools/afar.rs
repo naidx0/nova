@@ -1221,7 +1221,7 @@ impl Host {
     }
 
     /// Every session that works there says so from now on.
-    fn is_away(&self, to: HostId, since: Ms) {
+    fn is_away(self: &Arc<Self>, to: HostId, since: Ms) {
         let _ = self.write(Keep::Soon, |w| each(w, to, |it| it.on.away.is_none().then(|| it.on.away = Some(since))));
     }
 
