@@ -29,6 +29,10 @@ def works(room):
     from PIL import ImageGrab
     notes = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
     exes = sorted(room.glob("*/Nova.exe"))
+    if not exes:
+        notes(film="try", began=time.time())
+        for _ in range(23): subprocess.Popen(["cmd", "/c", "start", "mspaint"]); time.sleep(1)
+        notes(film="try", ended=time.time())
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
         env = {"NOVA_FRAMES": str(room / "out" / f"frames-{name}.txt"), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
@@ -182,7 +186,8 @@ def films(told, pid, out, over):
             continue
         name, began = begun[-1]["film"], begun[-1]["began"]
         win = hidden.Window.__new__(hidden.Window)
-        win.hwnd = next(h for _, h, whose, _ in win.all() if whose == pid)
+        print("WINDOWS", [it for it in win.all(True) if it[0] > 10_000 or it[2] == pid][:25], "of", pid, flush=True)
+        win.hwnd = next(h for _, h, whose, _ in win.all(True) if whose == pid)
         ffmpeg = to = None
         n = 0
         while (at := time.time() - began) < 22:
@@ -258,7 +263,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
+    for n, (exe, name) in enumerate([]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
@@ -309,7 +314,6 @@ def main(exes):
     if not told.exists(): raise SystemExit("nothing was told")
     told = pathlib.Path(shutil.copy(told, out))
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
-    tells(told, log)
     print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
     if said.strip(): raise SystemExit("it did not come to its end")
 

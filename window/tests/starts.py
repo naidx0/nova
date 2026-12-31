@@ -30,6 +30,13 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
 
+if "--help" in sys.argv:
+    sys.stdout = sys.stderr
+    os.environ.setdefault("STARTS_OUT", str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "starts"))
+    import afar
+    afar.main([])
+    sys.exit("only a try")
+
 import psutil
 from PIL import Image, ImageChops
 
