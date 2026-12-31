@@ -1998,7 +1998,9 @@ async fn a_server_that_lost_a_tool_or_does_not_start_is_left() {
     assert_eq!(there.asked(), ["-y shop-mcp", "-y shop-mcp@1.1.0", "-y shop-mcp"]);
     assert_eq!(it.tools.len(), 2);
     let (there, _) = a_day_with("npx -y shop-mcp", "dead", 3).await;
-    assert_eq!(there.asked(), ["-y shop-mcp", "-y shop-mcp@1.1.0", "-y shop-mcp", "-y shop-mcp"]);
+    // One that ends without a word may only be too old for how it was asked. So it is asked once more in the old way.
+    let dead = "-y shop-mcp@1.1.0";
+    assert_eq!(there.asked(), ["-y shop-mcp", dead, dead, "-y shop-mcp", "-y shop-mcp"]);
 }
 
 #[tokio::test]
