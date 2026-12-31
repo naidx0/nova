@@ -22,6 +22,8 @@ use crate::press::{hand, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
+#[cfg(test)]
+mod calm_tests;
 mod card;
 pub mod change;
 pub mod edge;

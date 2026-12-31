@@ -152,7 +152,7 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
 }
 
 /// In the list the computer below a session is that sign, so its end says when something came last. With one line there is no
-/// computer below, and the sign of one that was at work stands at the end, where "Away" was.
+/// computer below, and the sign stands at the end, also of one that rests: since 31 December nothing pushes it out.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
@@ -172,7 +172,7 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
     lacks.signs(&s, &part(works, ".end"), 1, false);
-    lacks.signs(&s, &part(rests, ".end"), 0, false);
+    lacks.signs(&s, &part(rests, ".end"), 1, false);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
