@@ -69,7 +69,11 @@ fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back(
 fn what_one_saw_of_it_last_is_what_was_there() {
     let (_data, w) = crate::world();
     begins(&w);
-    let page = left(&w, "/loud", "");
+    let page = w.open_as(Profile::Mine, "/loud");
+    let room = crate::world::Room::new(w.window);
+    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
+    w.wait(Duration::from_secs(1));
+    w.pages.place(page, None);
     three(&w);
     goes(&w, page, "a page of one colour");
     let last = w.pages.last(page).expect("what one saw of it");

@@ -47,8 +47,9 @@ const SENDS: Duration = Duration::from_secs(3_600);
 const DRAWS: Duration = Duration::from_secs(2);
 /// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
 const ANSWERS: Duration = Duration::from_secs(1);
-/// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), that of Windows after a second.
-const SILENT: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 45 } else { 800 });
+/// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), Chromium after 500
+/// (`kUnloadTimeout`).
+const SILENT: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 45 } else { 450 });
 /// One that hangs never wakes, and stays.
 const WAKES: Duration = Duration::from_secs(10);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
@@ -1421,9 +1422,12 @@ impl Page {
         }
         let page = self.same_profile();
         self.last_look(Box::new(move |picture| {
-            if let Some(page) = page().filter(|page| !page.awake() && page.asleep.get().is_none()) {
+            // An engine that draws late may be done when the page sleeps already. The picture is as good then.
+            if let Some(page) = page().filter(|page| !page.awake()) {
                 *page.last.borrow_mut() = picture;
-                page.sleep();
+                if page.asleep.get().is_none() {
+                    page.sleep();
+                }
             }
         }));
         self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Rest, DRAWS));
@@ -1466,8 +1470,8 @@ impl Page {
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
+            self.last.take();
         }
-        self.last.take();
         if away {
             self.draws_again.set(true);
             return inner.start(self);
@@ -1609,6 +1613,7 @@ impl Page {
 
     fn is_used(&self) {
         self.looked.set(false);
+        self.last.take();
         self.used_by_hand.set((Instant::now(), true));
     }
 
