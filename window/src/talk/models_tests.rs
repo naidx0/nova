@@ -1137,7 +1137,7 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
 
 /// Its line stays between the others and has the press that asks again. Then its free models are there without a sign-in.
 #[test]
-fn opencode_says_that_its_models_did_not_load_and_tries_again_from_the_list() {
+fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
     let mut all = ways();
     let had = all[4]["models"].take();
     (all[4]["signed_in"], all[4]["catalog_failed"]) = (Value::Null, json!(true));
@@ -1156,10 +1156,10 @@ fn opencode_says_that_its_models_did_not_load_and_tries_again_from_the_list() {
         s.run(500.0);
         let it = s.all(".models-provider").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("OpenCode"));
         let it = it.unwrap_or_else(|| panic!("its line: {:?}", s.each(".models .row")));
-        assert_eq!(s.window.ui.text_content(it), "OpenCodecould not load modelsTry again", "{wide}");
+        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no model yetTry againSign in", "{wide}");
         s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
         s.run(200.0);
-        s.shot(&format!("models-opencode-not-loaded-{n}"));
+        s.shot(&format!("models-opencode-no-model-{n}"));
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
@@ -1168,7 +1168,9 @@ fn opencode_says_that_its_models_did_not_load_and_tries_again_from_the_list() {
     std::fs::write(s.folder().join("agents.json"), all.to_string()).unwrap();
     s.press(".model");
     s.run(500.0);
-    let again = s.one(".models-provider .models-does");
+    let presses = s.all(".models-provider .models-does");
+    assert_eq!(presses.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["Try again", "Sign in"]);
+    let again = presses[0];
     s.window.ui.scroll_into_view(again, stencil_ui::ScrollBlock::Center);
     s.run(200.0);
     s.press_with(again, PointerButton::Primary);

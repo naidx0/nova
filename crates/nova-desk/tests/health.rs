@@ -249,7 +249,7 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         (None, None, None, Some("Install"), "not on this computer, with free models"),
         (Some("2.7.0"), None, Some("opencode/free"), Some("Sign in"), "works without a sign-in"),
         (Some("2.7.0"), None, Some("local/own"), Some("Sign in"), "works without a sign-in"),
-        (Some("2.7.0"), None, None, Some("Try again"), "could not load models"),
+        (Some("2.7.0"), None, None, Some("Sign in"), "has no model yet"),
         (Some("2.7.0"), Some(true), Some("partner/one"), None, "signed in"),
         (Some("2.7.0"), Some(true), None, Some("Try again"), "could not load models"),
         (Some("2.7.0"), Some(false), None, Some("Sign in"), "not signed in"),
@@ -280,6 +280,8 @@ fn opencode_offers_free_models_and_a_way_to_sign_in_from_connections() {
         let row = Connected::default().stands(&d, Row::Agent(0));
         assert_eq!(row.about, about);
         assert_eq!(row.does.as_ref().map(|it| it.0), button);
+        let also = (about == "has no model yet").then_some(("Try again", Does::Look));
+        assert_eq!(row.also, also, "{about}");
         if button == Some("Sign in") {
             assert_eq!(row.does.unwrap().1, Does::Run("opencode auth login".into()));
         }
@@ -1869,6 +1871,32 @@ fn a_no_to_updates_by_themselves_is_a_no_after_a_restart_too() {
 #[test]
 fn the_first_screen_retries_an_installed_opencode_without_installing_it_again() {
     let mut w = World::new();
+    // Somebody is signed in to a provider, so all that is left is to ask once more.
+    w.all[0].agents = vec![AgentInfo {
+        name: "opencode".into(),
+        label: "OpenCode".into(),
+        version: Some("2.7.0".into()),
+        says_who: true,
+        signed_in: Some(true),
+        catalog_failed: true,
+        can: Can { holds_auto: true, ..Default::default() },
+        ..Default::default()
+    }];
+    w.app = App::here(1, 1);
+    w.rest();
+    let d = &mut w.app.desk;
+    d.hear(nova_desk::HERE, Down::Rights(Rights::Auto));
+    let tab = d.new_tab(Strip::Agent);
+    let first = d.could(tab).unwrap().into_iter().find(|it| it.agent == "opencode").unwrap();
+    assert!(first.here && first.command.is_empty(), "unexpected installer or sign-in: {first:?}");
+    assert!(first.retry);
+    assert_eq!(d.brings(tab, "opencode"), Some(first));
+}
+
+/// Where nobody is signed in, a sign-in is what brings models.
+#[test]
+fn the_first_screen_offers_a_sign_in_where_opencode_has_no_model_yet() {
+    let mut w = World::new();
     w.all[0].agents = vec![AgentInfo {
         name: "opencode".into(),
         label: "OpenCode".into(),
@@ -1884,9 +1912,10 @@ fn the_first_screen_retries_an_installed_opencode_without_installing_it_again() 
     d.hear(nova_desk::HERE, Down::Rights(Rights::Auto));
     let tab = d.new_tab(Strip::Agent);
     let first = d.could(tab).unwrap().into_iter().find(|it| it.agent == "opencode").unwrap();
-    assert!(first.here && first.command.is_empty(), "unexpected installer or sign-in: {first:?}");
-    assert!(first.retry);
-    assert_eq!(d.brings(tab, "opencode"), Some(first));
+    assert!(first.here && first.retry && first.command == "opencode auth login", "{first:?}");
+    d.pick(tab, Pick { agent: "opencode".into(), model: None, effort: None });
+    let wrong = d.wrong(tab).unwrap();
+    assert_eq!((&*wrong.says, wrong.press), ("OpenCode has no model yet", "Sign in"));
 }
 
 #[test]

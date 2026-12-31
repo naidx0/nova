@@ -1417,8 +1417,8 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
         );
     });
     s.until("the first question", |s| !minute(s).is_empty());
-    assert_eq!(minute(&s), ["OpenCode could not load its models", "Try again", "Another plan"]);
-    s.shot("opencode-first-not-loaded");
+    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Another plan"]);
+    s.shot("opencode-first-no-model");
     let no_terminal =
         |s: &Screen| !s.window.nova.desk.things().any(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
     agents(
@@ -1426,7 +1426,7 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
         &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0",
         "says_who":false, "models":["opencode/free"]}]),
     );
-    s.press("#could-opencode");
+    s.press(".minute-press.minute-again");
     assert!(no_terminal(&s));
     s.until("the available model", |s| {
         s.window
@@ -1441,13 +1441,33 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
     assert!(no_terminal(&s));
 }
 
+/// "Sign in" leads to its own sign-in, and one that came to nothing leaves both presses there.
+#[test]
+fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        agents(
+            data,
+            &json!([{"name":"opencode", "label":"OpenCode", "version":"2.7.0", "sign_in":"echo opencode auth login",
+            "catalog_failed":true, "models":[]}]),
+        );
+    });
+    s.until("the first question", |s| !minute(s).is_empty());
+    s.press("#could-opencode");
+    s.until("its sign-in", |s| typed(s).contains("opencode auth login"));
+    assert!(minute(&s)[0].starts_with("Sign in to OpenCode"), "{:?}", minute(&s));
+    s.jump(60.0);
+    s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
+    assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Another plan"]);
+}
+
 #[test]
 fn an_unchanged_retry_does_not_draw_the_panes_again() {
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
         agents(
             data,
-            &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","catalog_failed":true,"models":[]}]),
+            &json!([{"name":"opencode","label":"OpenCode","version":"2.7.0","signed_in":true,"catalog_failed":true,"models":[]}]),
         );
     });
     s.until("the retry", |s| minute(s).iter().any(|text| text == "Try again"));

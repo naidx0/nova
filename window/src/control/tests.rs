@@ -1849,9 +1849,16 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     works[0]["catalog_failed"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.window.nova.act(|d| d.look_again());
-    s.until("it says so", |s| hears(s, "OpenCode, could not load models, needs you"));
-    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Try again");
+    s.until("it says so", |s| hears(s, "OpenCode, has no model yet, needs you"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Sign in");
+    assert_eq!(s.says("#program-1 [data-does=\"also\"]"), "Try again");
     s.shot("opencode-without-models");
+    works[0]["signed_in"] = json!(true);
+    tells(s.folder(), "agents.json", &works);
+    s.press("#program-1 [data-does=\"also\"]");
+    s.until("it was asked again", |s| hears(s, "OpenCode, could not load models, needs you"));
+    assert_eq!(s.says("#program-1 [data-does=\"does\"]"), "Try again");
+    assert!(s.all("#program-1 [data-does=\"also\"]").is_empty());
 }
 
 /// Words, ticks and the tile of "Add an agent" ended at three edges, and what a new person has to press looked like what is
