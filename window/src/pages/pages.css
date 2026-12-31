@@ -186,3 +186,5 @@ p.allow-site:hover { background: none; }
 .set-found b { font: var(--name); color: var(--words); }
 .set-ways { display: flex; justify-content: flex-end; gap: 6px; }
 .set-from { --picked: var(--soft-on); align-self: flex-start; }
+/* A name that somebody gave to themselves can be of any length. */
+.set-from.set-who > button { display: block; max-width: 100%; overflow: hidden; line-height: 28px; text-overflow: ellipsis; }
