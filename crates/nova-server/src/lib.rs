@@ -146,6 +146,8 @@ pub fn program() -> ExitCode {
             ["log"] => log::show(&nova),
             ["update"] => update::update(&nova, false),
             ["update", "--now"] => update::update(&nova, true),
+            [update::BRINGS] => Ok(update::steps(&nova, false)),
+            [update::BRINGS, update::PRESSED] => Ok(update::steps(&nova, true)),
             ["updates", "on"] => update::by_itself(&nova, true),
             ["updates", "off"] => update::by_itself(&nova, false),
             ["off", how @ ..] if how.iter().all(|it| ["--work", "--quiet"].contains(it)) => {

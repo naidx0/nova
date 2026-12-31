@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
+use nova_model::far_page;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
@@ -88,6 +89,7 @@ pub struct Own {
     pub halves: RefCell<HashMap<PathBuf, Half>>,
     /// The window it lies in while an agent has it and the person does not look.
     pub away_in: RefCell<Option<Retained<Away>>>,
+    pub far: super::brings::Waits,
 }
 
 /// After a load that was given up another one begins within this time, or none.
@@ -221,7 +223,7 @@ impl Page {
         self.shared.note(|board| board.open = true);
         self.tell(News::Ready);
         let (state, address) = (self.state.take(), self.address.borrow().clone());
-        let file = address.as_deref().is_some_and(|at| at.starts_with("file:"));
+        let file = address.as_deref().is_some_and(|at| at.starts_with("file:") || far_page::is(at));
         if let Some(state) = state.filter(|_| !file) {
             // An agent that wants it waits for what comes.
             self.shared.note(|board| board.loading = true);
@@ -244,6 +246,7 @@ impl Page {
     pub fn closes(&self, loading: bool) {
         self.answer(false, None);
         self.no_places();
+        self.far.clear();
         let view = self.resumed();
         self.empties(loading);
         self.hand.docs.borrow_mut().clear();
@@ -1020,7 +1023,9 @@ impl Page {
         let url = unsafe { to.request().URL() };
         let Some(url) = url else { return WKNavigationActionPolicy::Cancel };
         let scheme = url.scheme().map(|s| s.to_string().to_ascii_lowercase()).unwrap_or_default();
-        if ["http", "https", "about", "blob", "data", SCHEME].contains(&scheme.as_str()) || self.beside(&url) {
+        let far = scheme == far_page::SCHEME
+            && self.far_goes(to, &url.absoluteString().map(|it| it.to_string()).unwrap_or_default());
+        if ["http", "https", "about", "blob", "data", SCHEME].contains(&scheme.as_str()) || self.beside(&url) || far {
             // SAFETY: as above. Without a frame it is for a new window.
             let whole = unsafe { to.targetFrame().map(|frame| frame.isMainFrame()) };
             let address = url.absoluteString().map(|address| address.to_string()).unwrap_or_default();
@@ -1035,6 +1040,12 @@ impl Page {
             if !may || Self::tab_front(to).is_some_and(|front| self.link(&address, front)) {
                 return WKNavigationActionPolicy::Cancel;
             }
+            // Its files come only to a page that Nova sent there.
+            if far && whole.is_none() {
+                self.link(&address, true);
+                return WKNavigationActionPolicy::Cancel;
+            }
+            self.far.goes_to(whole == Some(true), (far && Self::far_loads(to, &address)).then(|| address.clone()));
             if whole == Some(true) {
                 // From a page of an extension to a site, for that is another kind of page.
                 if let Some(inner) = self.up.upgrade().filter(|_| self.own.get() && scheme.starts_with("http")) {
@@ -1068,7 +1079,7 @@ impl Page {
         let address = address.map(|a| a.to_string()).unwrap_or_default();
         let tab = Self::tab_front(to);
         let tab = if self.behind.take() { Some(false) } else { tab };
-        if tab.is_some_and(|front| self.link(&address, front)) {
+        if far_page::is(&address) || tab.is_some_and(|front| self.link(&address, front)) {
             return None;
         }
         if self.own.get() {
