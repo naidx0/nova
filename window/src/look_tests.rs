@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use nova_brain::{Brain, Came};
-use nova_desk::{HERE, Lines, Strip, View};
+use nova_desk::{Added, HERE, Lines, Strip, View};
+use nova_model::servers::AskServer;
 use nova_model::{
     Body, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, Ms, PROTOCOL, Row, Said, Sent, StartId, Thing, ThingId,
     Who, Work, Workspace, WorkspaceId,
@@ -519,17 +520,164 @@ fn a_computer_that_is_away() {
     });
 }
 
+/// A made-up plugin that says what it is, and starts one program when a session begins.
+fn plugin(folder: &Path, name: &str, about: &str) {
+    let puts = |file: &str, it: Value| {
+        let file = folder.join(name).join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, it.to_string()).unwrap();
+    };
+    puts(".claude-plugin/plugin.json", json!({"name": name, "description": about, "version": "1.2.0"}));
+    let hook = json!({"type": "command", "command": format!("echo {name} is ready")});
+    puts("hooks/hooks.json", json!({"hooks": {"SessionStart": [{"hooks": [hook]}]}}));
+}
+
+fn skill(home: &Path, name: &str, about: &str, days: u64) {
+    let folder = home.join(".agents/skills").join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("SKILL.md");
+    std::fs::write(&file, format!("---\nname: {name}\ndescription: {about}\n---\n\n{about}\n")).unwrap();
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+    std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+}
+
+const EVERY_PAGE: &str = "It reads and changes every page you open.";
+
+/// The Studio of somebody who has worked there for a while, and a new Laptop beside it. The Laptop shows the Studio.
+pub fn studio_and_laptop() -> (Screen, Screen) {
+    let book = iroh::address_lookup::memory::MemoryLookup::new();
+    let mut a = crate::devices::tests::screen_with("Studio", &book, |data| {
+        for (n, (name, about)) in [
+            ("invoice-check", "Compare an invoice with its order."),
+            ("letter-tone", "Write to customers as we do."),
+            ("meeting-notes", "Turn notes of a meeting into tasks."),
+            ("photo-names", "Name the photos of a product."),
+            ("price-list", "Put new prices into the list."),
+            ("receipts", "Sort receipts by month."),
+            ("sales-summary", "Sum up the sales of a week."),
+            ("shop-opening", "What to do before the shop opens."),
+            ("translate-menu", "Translate the menu and keep its names."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            skill(data, name, about, n as u64 + 2);
+        }
+        let run = "curl -H 'x-key: sk-ant-api03-Zm9yLWEtdGVzdC1hbmQtbm90aGluZy1lbHNlLTAxMjM0NTY3ODk' till.example\n";
+        std::fs::write(data.join(".agents/skills/sales-summary/run.sh"), run).unwrap();
+        let one =
+            |name: &str| json!({"key": uuid::Uuid::now_v7(), "name": name, "may": EVERY_PAGE, "not": "", "on": true});
+        let all = ["uBlock Origin Lite", "Dark Reader", "Vimium", "Bitwarden Password Manager"].map(one);
+        std::fs::create_dir_all(data.join("window")).unwrap();
+        std::fs::write(data.join("window/extensions"), json!(all).to_string()).unwrap();
+    });
+    a.until("its engine", |s| s.window.nova.desk.own_computers().iter().any(|it| it.1.reach == nova_desk::Reach::Here));
+    let bundles = tempfile::tempdir().unwrap();
+    for (n, (name, about)) in [
+        ("code-review", "Reads a change before you do."),
+        ("commit-notes", "Writes what a change is for."),
+        ("house-style", "Keeps texts in one voice."),
+        ("release-notes", "Collects what is new."),
+        ("test-runner", "Runs the tests that fit a change."),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        plugin(bundles.path(), name, about);
+        let folder = bundles.path().join(name).to_string_lossy().into_owned();
+        let to = folder.clone();
+        a.window.nova.act(|d| d.ask_server(AskServer::Preview { folder }));
+        a.until("what is in it", |s| !matches!(&s.window.nova.desk.added, None | Some(Added::Asked)));
+        let Some(Added::Plugins(all)) = &a.window.nova.desk.added else { panic!("{:?}", a.window.nova.desk.added) };
+        let (id, selected) = (all[0].id, (0..all[0].parts.len()).collect());
+        a.window.nova.act(|d| {
+            d.added = None;
+            d.ask_server(AskServer::Install { folder: to, id, selected });
+        });
+        a.until("it is there", |s| s.window.nova.desk.plugins.len() == n + 1);
+    }
+    // The sixth one is a program that wants a key.
+    let env = json!({"REPORT_KEY": "a made-up one"});
+    let it = json!({"mcpServers": {"weekly-report": {"command": "sleep", "args": ["600"], "env": env}}});
+    a.window.nova.act(|d| d.add_server(&it.to_string(), false));
+    a.until("the sixth", |s| s.window.nova.desk.servers().len() == 1);
+    a.window.nova.act(|d| {
+        let all = [("lines", "3"), ("bookmarks-bar", "on"), ("search-with", "DuckDuckGo"), ("calls-for-all", "on")];
+        assert!(all.into_iter().all(|(key, to)| d.set(key, to)));
+    });
+    a.run(400.0);
+    let (mut b, _) = crate::devices::tests::joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(500.0);
+    skill(&b.window.nova.data, "letter-tone", "Write to customers in short words.", 1);
+    b.window.nova.act(|d| _ = d.make_project(0, "Shop", None));
+    super::web(&mut b.window.nova).extensions.there = true;
+    (a, b)
+}
+
+/// 40: what was added at one computer comes to the other. The version before has no such thing on the page of a computer.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_another_computer_has() {
+    for look in LOOKS {
+        for (wide, high) in SIZES {
+            let (mut a, mut s) = studio_and_laptop();
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let mut it = Look { s, entry: "40-bring-over", look, wide };
+            it.opens(List::Connected);
+            it.s.until("the Studio", |s| s.window.nova.desk.own_computers().len() == 2);
+            it.s.run(800.0);
+            let at = it.s.window.nova.desk.own_computers()[1].0;
+            let row = seen(&mut it.s, &format!("#computer-{at} .entry")).unwrap();
+            it.s.window.ui.scroll_into_view(row, ScrollBlock::Center);
+            it.s.run(300.0);
+            it.s.press_with(row, PointerButton::Primary);
+            it.s.run(500.0);
+            it.s.window.ui.scroll_into_view(row, ScrollBlock::Center);
+            it.s.over_nothing();
+            it.shot("1-its-page");
+            if let Some(brings) = seen(&mut it.s, "[data-does=carry]") {
+                it.s.window.ui.scroll_into_view(brings, ScrollBlock::Center);
+                it.s.run(300.0);
+                it.s.press_with(brings, PointerButton::Primary);
+                it.s.over_nothing();
+                it.s.until("the list", |s| !s.all(".carry-kind").is_empty());
+                it.shot("2-list");
+                for what in ["#carry-Plugins", "#carry-Skills"] {
+                    let head = it.s.one(what);
+                    it.s.window.ui.scroll_into_view(head, ScrollBlock::Center);
+                    it.s.run(300.0);
+                    it.s.press_with(head, PointerButton::Primary);
+                    it.s.run(500.0);
+                }
+                // The one that wants a key.
+                let open = it.s.all(".carry-lines .carry-name")[5];
+                it.s.window.ui.scroll_into_view(open, ScrollBlock::Center);
+                it.s.run(300.0);
+                it.s.press_with(open, PointerButton::Primary);
+                it.s.over_nothing();
+                it.s.run(500.0);
+                it.s.window.ui.scroll_into_view(open, ScrollBlock::Center);
+                it.shot("3-what-each-is");
+            }
+            a.run(16.0);
+        }
+    }
+}
+
 /// Sixty pictures a second by a clock of its own, so a busy computer changes nothing. With `ffmpeg` it is a film, else the
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
-struct Film {
-    s: Screen,
+pub struct Film {
+    pub s: Screen,
     name: &'static str,
     n: usize,
     to: Option<std::process::Child>,
 }
 
 impl Film {
-    fn new(name: &'static str, mut s: Screen) -> Self {
+    pub fn new(name: &'static str, mut s: Screen) -> Self {
         s.window.nova.act(|d| _ = d.set("frame", "night"));
         s.window.ui.set_viewport(1200.0, 760.0, 2.0);
         s.over_nothing();
@@ -559,7 +707,7 @@ impl Film {
         Self { s, name, n: 0, to }
     }
 
-    fn rolls(&mut self, ms: f64) {
+    pub fn rolls(&mut self, ms: f64) {
         for _ in 0..(ms * 0.06).round() as usize {
             self.s.pictures.invalidate();
             self.s.frame_at(self.s.now + 1000.0 / 60.0);
@@ -576,7 +724,7 @@ impl Film {
     }
 
     /// Of a press no picture is lost, as `Screen::press` would.
-    fn taps(&mut self, node: NodeId) {
+    pub fn taps(&mut self, node: NodeId) {
         let ((x, y), button, pointer, mods) = (self.s.middle(node), PointerButton::Primary, Pointer::default(), PLAIN);
         self.s.does(InputEvent::PointerMove { x, y, pointer, mods });
         self.rolls(150.0);
@@ -590,7 +738,7 @@ impl Film {
         self.s.does(InputEvent::KeyUp { key, mods, physical });
     }
 
-    fn ends(self) {
+    pub fn ends(self) {
         assert!((180..=360).contains(&self.n), "3 to 6 seconds, and not {} pictures", self.n);
         if let Some(mut to) = self.to {
             drop(to.stdin.take());
