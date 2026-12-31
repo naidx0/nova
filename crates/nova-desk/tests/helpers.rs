@@ -390,6 +390,8 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     assert!(can(&app));
     assert_eq!(line(&app).unwrap().2, Next::Elsewhere);
     assert!(app.desk.places_for(id).iter().all(|it| it.why.is_none()), "{:?}", app.desk.places_for(id));
+    // The new line is there. Nothing comes over the old one any more.
+    app.link_anew(&mut hosts, 0);
     app.settle(&mut hosts, &mut rng);
 
     copy.relay.to = Some(next);
