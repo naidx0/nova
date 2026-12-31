@@ -48,6 +48,8 @@ impl Around {
 /// What a drawn row shows, so that one that looks the same is not drawn again.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
+    /// The runs of a helper that began here.
+    runs: u64,
     /// Which tools that a message names lead somewhere.
     leads: u64,
     id: RowId,
@@ -697,7 +699,15 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
+    let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
+        runs: if runs.is_empty() {
+            0
+        } else {
+            let mut hash = DefaultHasher::new();
+            runs.iter().for_each(|it| (&it.brief, &it.says, &it.folder).hash(&mut hash));
+            hash.finish() | 1
+        },
         id: row.id,
         heard: cards.as_ref().map(|cards| {
             let mut hash = DefaultHasher::new();
@@ -792,6 +802,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-whole", whole);
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
+    swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
