@@ -336,7 +336,8 @@ fn a_file_that_lies_there_already_is_not_taken_for_the_one_with_its_name_here() 
     two.desk.until("its end", |s| s.window.nova.desk.running().is_empty());
     let from = two.desk.window.nova.here().unwrap();
     two.go("both know it", |two| two.laptop.window.nova.desk.thing(from).is_some());
-    let path = with_a_file(&mut two, "prices.txt", 9);
+    // As Nova writes a file of another computer, also of a PC.
+    let path = with_a_file(&mut two, "prices.txt", 9).replace('\\', "/");
     let nova = &mut two.laptop.window.nova;
     let given = std::rc::Rc::new(Files::of(nova, from, &path).unwrap());
     assert!(given.lands(nova, To::Line(thing), stencil_math::Vec2::ZERO));
