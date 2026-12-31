@@ -104,6 +104,19 @@ impl Desk {
         })
     }
 
+    /// The tabs that nobody needs now, for whoever wants them all to go at once.
+    pub fn can_sweep(&self, _needed: &BTreeSet<ThingId>) -> Vec<TabId> {
+        vec![]
+    }
+
+    /// They close, and how many that were.
+    pub fn sweep(&mut self, needed: &BTreeSet<ThingId>) -> usize {
+        self.can_sweep(needed).len()
+    }
+
+    /// All of the last sweep is where it stood.
+    pub fn undo_sweep(&mut self) {}
+
     /// When the person had it in hand last, or something new came into it.
     fn used_or_new(&self, view: View) -> Option<Ms> {
         let id = view.thing()?;

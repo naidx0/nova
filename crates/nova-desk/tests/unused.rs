@@ -1037,3 +1037,73 @@ fn a_link_leads_there_when_its_tab_is_closed_or_its_session_settled() {
     w.rest();
     assert!(!w.app.desk.thing(till).unwrap().settled);
 }
+
+/// Whoever closes a tab is done with the tab. Only a session is ever settled.
+#[test]
+fn no_tab_that_is_closed_stands_among_what_is_settled() {
+    let (mut w, all, stock) = bar(&["news"]);
+    w.app.desk.go(View::Thing(stock));
+    let shell = w.app.desk.start(ThingId::new(), Kind::Terminal { shell: None }, "Terminal");
+    w.rest();
+    let _ = shell;
+    let tabs: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
+    for tab in tabs {
+        w.app.desk.close_tab(tab);
+        w.rest();
+    }
+    // Also one that was put away, as "Close" beside a session does it.
+    w.app.desk.settle(all[0], true);
+    w.rest();
+    assert_eq!((w.app.desk.put_by(), w.app.desk.many_put_by()), (vec![], 0));
+    assert!(w.app.desk.closed_tabs().iter().any(|it| it.main == View::Thing(all[0])), "the arrow has it");
+    w.app.desk.settle(stock, true);
+    w.rest();
+    assert_eq!(w.app.desk.put_by(), [stock]);
+}
+
+#[test]
+fn a_sweep_closes_what_nobody_needs_and_one_press_has_all_of_it_back() {
+    let (mut w, all, stock) = bar(&["old", "awake", "pinned", "typed"]);
+    let [old, awake, pinned, typed] = all[..] else { panic!() };
+    for it in ["Till", "Shop"] {
+        let id = w.all[0].things().into_iter().find(|one| one.name == it).unwrap().id;
+        w.app.desk.go(View::Thing(id));
+    }
+    let id = |w: &World, name: &str| w.all[0].things().into_iter().find(|it| it.name == name).unwrap().id;
+    let (till, shop) = (id(&w, "Till"), id(&w, "Shop"));
+    w.all[0].change(shop, |it| it.mark = Mark::Working { work: Work::Think });
+    w.all[0].change(pinned, |it| it.pinned = true);
+    w.app.desk.typed(typed, "Not sent yet");
+    w.app.desk.go(View::Thing(stock));
+    w.rest();
+    let needed = [awake].into();
+    let order: Vec<_> = w.app.desk.tabs().iter().map(|it| it.id).collect();
+    assert_eq!(w.app.desk.can_sweep(&needed).len(), 2);
+    assert_eq!(w.app.desk.sweep(&needed), 2);
+    w.rest();
+    assert_eq!(open(&w, &[old, till]), [false, false]);
+    assert_eq!(open(&w, &[awake, pinned, typed, shop, stock]), [true; 5]);
+    assert_eq!((w.app.desk.front(), line(&w)), (View::Thing(stock), None), "it is no news: the person did it");
+    assert!(w.app.desk.put_by().is_empty() && w.app.desk.closed_tabs().iter().all(|it| !it.by_itself));
+    w.app.desk.undo_sweep();
+    w.rest();
+    assert_eq!(w.app.desk.tabs().iter().map(|it| it.id).collect::<Vec<_>>(), order);
+    assert_eq!(w.app.desk.front(), View::Thing(stock));
+    // A second press on it does nothing.
+    w.app.desk.undo_sweep();
+    w.rest();
+    assert_eq!(w.app.desk.tabs().len(), order.len());
+}
+
+/// More than the fifty that are kept of those that a person closed.
+#[test]
+fn a_sweep_of_many_comes_back_as_a_whole() {
+    let names: Vec<_> = (0..70).map(|n| format!("page{n}")).collect();
+    let (mut w, all, _) = bar(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(w.app.desk.sweep(&Default::default()), 70);
+    w.rest();
+    assert_eq!(open(&w, &all).iter().filter(|it| **it).count(), 0);
+    w.app.desk.undo_sweep();
+    w.rest();
+    assert_eq!(open(&w, &all), [true; 70]);
+}
