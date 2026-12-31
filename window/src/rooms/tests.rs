@@ -255,6 +255,27 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
     assert!(!lent::ended(&said) && two.a.says(".tab-line").contains("May use Till"));
 }
 
+/// The sixth digit is enough, and many press Enter after it all the same. When they were in by then that Enter was an empty
+/// name: the sheet went before anybody had read it, and nobody was asked again.
+#[test]
+fn the_enter_behind_the_digits_is_no_name() {
+    let mut two = Two::new();
+    let (link, digits) = two.offer(&[]);
+    joins_with(&mut two.b, &link, &digits);
+    two.there("it asks for a name", |s| !s.all("#room-named").is_empty());
+    let b = &mut two.b;
+    b.key(Key::Enter, Modifiers::default());
+    b.run(400.0);
+    assert!(!b.all("#room-named").is_empty(), "it still asks");
+    b.press("#room-named");
+    b.run(400.0);
+    b.types("Ada");
+    assert_eq!(b.typed("#room-name"), "Ada", "also with its button, and the keyboard is where the name goes");
+    b.key(Key::Enter, Modifiers::default());
+    two.here("the sheet says who came", |s| s.says(".room-person").contains("Ada"));
+    assert!(two.b.all("#room-named").is_empty());
+}
+
 /// The letter of the boat over the first session of the list, and let go.
 fn pulls_the_boat(s: &mut Screen) {
     pulls_the(s, "The boat");
