@@ -2149,6 +2149,38 @@ fn a_sign_in_is_offered_once_and_no_is_no() {
     assert!(s.all(".page-sign").is_empty() && it(&s, thing).offer.is_none(), "it does not ask here again");
 }
 
+/// It opens a list in which every password of the person is, so nothing but their press on their own page does that.
+#[test]
+fn the_passwords_of_the_mac_come_to_my_own_page_and_only_when_i_press() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    let lists = |s: &Screen| did(s, "list").len();
+    let key = "[id^=list-]";
+    forms(&mut s, &[]);
+    assert!(s.all(".page-sign").is_empty(), "a system without such a list");
+    web(&mut s.window.nova).signed.list = true;
+    s.run(64.0);
+    assert_eq!((s.each(".page-sign .act"), lists(&s)), (vec!["Passwords".into()], 0));
+    s.press(key);
+    assert_eq!(lists(&s), 1);
+    // What Nova keeps itself stands first, and the key for it fills that in.
+    forms(&mut s, &["ada"]);
+    s.run(64.0);
+    assert_eq!(s.each(".page-sign .act"), ["ada", "Passwords"]);
+    // Neither while an agent has my page, nor on a page of its own that I look at.
+    says(&mut s, News::Held(Holder::Agent(uuid::Uuid::from_u128(1))));
+    assert!(s.all(key).is_empty());
+    super::signed::key(&mut s.window.nova, thing);
+    says(&mut s, News::Held(Holder::Person));
+    assert_eq!(s.all(key).len(), 1);
+    web(&mut s.window.nova).open.get_mut(&thing).unwrap().mine = false;
+    forms(&mut s, &[]);
+    s.run(64.0);
+    super::signed::key(&mut s.window.nova, thing);
+    assert!(s.all(key).is_empty());
+    assert_eq!(lists(&s), 1);
+}
+
 #[test]
 fn a_key_fills_in_and_with_two_it_goes_to_them() {
     let mut s = Screen::new();
@@ -5331,6 +5363,7 @@ fn pictures_over_the_box() {
     s.run(300.0);
     s.shot("7-old-open");
 }
+<<<<<<< the-base
 
 /// A site that asks for a sign-in first shows its start after it. Once one goes on from there to what one wanted.
 #[test]
@@ -5472,3 +5505,139 @@ fn setup_here_explains_what_stays_in_chrome_before_reading_any_profile() {
     says_yes(&mut s);
     assert!(seen(&s.window.nova).known.is_marked("https://orchard.example/"));
 }
+||||||| a1b24a9ff9
+=======
+
+/// The panel of the system is closed again, shows a folder that is not Safari's, and then the right one.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_safari_has_comes_over_when_i_point_at_its_folder() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let folder = s.window.nova.data.join("Safari");
+    std::fs::create_dir_all(&folder).unwrap();
+    s.press("#connections");
+    let asks = |s: &mut Screen, chosen: Vec<std::path::PathBuf>| {
+        s.press("#bring-over");
+        s.run(300.0);
+        s.choose("Safari");
+        s.run(300.0);
+        assert_eq!(
+            (s.says(".yes-title"), s.says(".yes-line")),
+            ("Bring over from Safari?".into(), "Bookmarks and history".into())
+        );
+        assert!(s.window.nova.take_dialogs().is_empty(), "nothing opens before I say so");
+        s.press("#yes");
+        let (panel, then) = s.window.nova.take_dialogs().pop().expect("the panel of the system");
+        assert_eq!(panel.pick, stencil_window::system::Pick::Directories);
+        then(&mut s.window.nova, chosen);
+    };
+    asks(&mut s, vec![]);
+    s.run(400.0);
+    assert!(s.all(ASKS).is_empty() && s.window.nova.note().is_none(), "no is no");
+    asks(&mut s, vec![folder.clone()]);
+    s.until("it says why", |s| !s.all("#yes-close").is_empty());
+    assert!(s.says(".yes-title").contains("Export Browsing Data to File"));
+    s.press("#yes-close");
+    s.run(400.0);
+    let marks = r#"<plist version="1.0"><dict><key>Children</key><array><dict><key>URLString</key>
+        <string>https://bread.example/</string></dict></array></dict></plist>"#;
+    std::fs::write(folder.join("Bookmarks.plist"), marks).unwrap();
+    asks(&mut s, vec![folder]);
+    s.until("the tick", |s| s.says(".yes-done") == "Done");
+    s.run(1_500.0);
+    assert!(s.all(ASKS).is_empty() && seen(&s.window.nova).known.is_marked("https://bread.example/"));
+}
+
+/// A folder that nobody may read, as the system keeps that of Safari.
+#[cfg(target_os = "macos")]
+fn shut(s: &Screen, shut: bool) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = s.window.nova.data.join("Safari");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let marks = r#"<plist version="1.0"><dict><key>Children</key><array><dict><key>URLString</key>
+        <string>https://bread.example/</string></dict></array></dict></plist>"#;
+    std::fs::write(folder.join("Bookmarks.plist"), marks).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(if shut { 0 } else { 0o700 })).unwrap();
+    folder
+}
+
+#[cfg(target_os = "macos")]
+fn asks_to_be_let_in(s: &mut Screen) {
+    let folder = shut(s, true);
+    s.press("#bring-over");
+    s.run(300.0);
+    s.choose("Safari");
+    s.run(300.0);
+    s.press("#yes");
+    let (_, then) = s.window.nova.take_dialogs().pop().expect("the panel of the system");
+    assert_eq!(seen(&s.window.nova).brings.opened, 0, "never the first way");
+    then(&mut s.window.nova, vec![folder]);
+    s.until("it says that it is closed", |s| s.says(".yes-title") == "Safari is closed to other apps");
+    assert_eq!(s.says(".yes-line"), "Agents could read those files too. You can switch it off after.");
+    assert_eq!((s.says("#yes"), seen(&s.window.nova).brings.opened), ("Open Settings".into(), 0));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn where_safari_is_closed_i_let_nova_in_and_it_goes_on_by_itself() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let waits = s.window.nova.data.join("window/safari-waits");
+    s.press("#connections");
+    // No is no: it does not wait for a yes that is given for something else.
+    asks_to_be_let_in(&mut s);
+    s.press("#yes");
+    s.until("it is written down", |_| waits.exists());
+    s.press("#yes-no");
+    s.until("nothing waits", |_| !waits.exists());
+    shut(&s, false);
+    s.run(400.0);
+    assert!(s.all(ASKS).is_empty() && !seen(&s.window.nova).known.is_marked("https://bread.example/"));
+    asks_to_be_let_in(&mut s);
+    s.press("#yes");
+    s.run(400.0);
+    assert_eq!((seen(&s.window.nova).brings.opened, s.all(ASKS).len()), (2, 1), "it waits");
+    shut(&s, false);
+    s.until("the tick", |s| s.says(".yes-done") == "Done");
+    s.run(1_500.0);
+    assert!(s.all(ASKS).is_empty() && seen(&s.window.nova).known.is_marked("https://bread.example/"));
+    assert!(!waits.exists());
+}
+
+/// The system may let it in only when it begins anew.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_nova_that_began_anew_goes_on_with_safari_once() {
+    let mut s = Screen::new();
+    page(&mut s);
+    let folder = shut(&s, false);
+    let words = folder.to_string_lossy().as_bytes().to_vec();
+    let kept = [("safari-waits".to_owned(), words)];
+    web(&mut s.window.nova).brings = super::brings::Brings::read(&kept);
+    s.until("it is there", |s| seen(&s.window.nova).known.is_marked("https://bread.example/"));
+    assert_eq!(s.window.nova.note(), Some("1 page came over from Safari."));
+    assert!(s.all(ASKS).is_empty() && !s.window.nova.data.join("window/safari-waits").exists());
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_the_passwords_of_the_mac() {
+    for frame in ["gray", "black"] {
+        let mut s = Screen::new();
+        s.window.nova.act(|d| _ = d.set("frame", frame));
+        page(&mut s);
+        web(&mut s.window.nova).signed.list = true;
+        for (names, what) in [(&[][..], "alone"), (&["ada@shop.example"][..], "with-kept")] {
+            forms(&mut s, names);
+            for (wide, high) in [(480.0, 800.0), (1440.0, 900.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.run(600.0);
+                s.shot(&format!("list-{what}-{wide}-{frame}"));
+            }
+        }
+    }
+}
+>>>>>>> as-it-was

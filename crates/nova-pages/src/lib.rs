@@ -41,7 +41,7 @@ use std::time::Duration;
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
 #[cfg(target_os = "macos")]
-pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
+pub use mac::{Pages, Was, extends, hello_there, passwords_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
 pub use nova_model::{origin_of, site_of};
 pub use rests::{Free, Memory};

@@ -34,8 +34,8 @@ pub use ear::{holds, listen};
 pub use live::{Live, Stage};
 pub use plays::Plays;
 pub use rights::{
-    allowed, allowed_anew, asks_again, asks_for, asks_for_messages, cannot_ask, messages, opens_page, page_of_messages,
-    shut,
+    PAGE_OF_FILES, allowed, allowed_anew, asks_again, asks_for, asks_for_messages, cannot_ask, messages, opens_page,
+    page_of_messages, shut,
 };
 pub use see::open;
 pub use show::moves;

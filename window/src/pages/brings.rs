@@ -4,9 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use nova_model::ThingId;
+#[cfg(target_os = "macos")]
+use nova_pages::others::Closed;
 use nova_pages::others::{Brought, Other, Page, from_file, others};
 use stencil_ui::{Document, NodeId, ui};
 use stencil_window::system::OpenDialog;
+#[cfg(target_os = "macos")]
+use stencil_window::system::Pick;
 
 use super::{page, seen, signed, web};
 use crate::control::connect;
@@ -32,7 +36,16 @@ const BUTTON: &str = "bring-over";
 /// The same on a new tab, over which the settings can lie with theirs.
 const FIRST: &str = "bring-first";
 /// Something came over, or the person closed the line that offers it.
+<<<<<<< the-base
 pub(super) const DONE: &str = "brought-over";
+||||||| a1b24a9ff9
+const DONE: &str = "brought-over";
+=======
+const DONE: &str = "brought-over";
+/// Nova was to read this folder of Safari, and the person went to let it in.
+#[cfg(target_os = "macos")]
+const WAITS: &str = "safari-waits";
+>>>>>>> as-it-was
 
 #[derive(Default)]
 pub(super) struct Brings {
@@ -41,6 +54,12 @@ pub(super) struct Brings {
     /// It lies there that agents may look up where the person was.
     shown: bool,
     done: bool,
+    /// The folder that is read as soon as the system lets Nova in: it may want Nova to begin anew for that.
+    #[cfg(target_os = "macos")]
+    waits: Option<PathBuf>,
+    /// How often the settings of the system were opened, in a test.
+    #[cfg(all(test, target_os = "macos"))]
+    pub opened: u32,
     /// Whose browsers these are, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
@@ -56,12 +75,22 @@ fn mine(nova: &mut Nova) -> &mut Brings {
 impl Brings {
     pub fn read(kept: &[(String, Vec<u8>)]) -> Self {
         let has = |what: &str| kept.iter().any(|(name, _)| name == what);
-        Self { shown: has(MAY), done: has(DONE), ..Self::default() }
+        Self {
+            shown: has(MAY),
+            done: has(DONE),
+            #[cfg(target_os = "macos")]
+            waits: kept.iter().find(|it| it.0 == WAITS).map(|it| String::from_utf8_lossy(&it.1).as_ref().into()),
+            ..Self::default()
+        }
     }
 }
 
 /// The engine hears of the setting by a file.
 pub(super) fn tells(nova: &mut Nova) {
+    #[cfg(target_os = "macos")]
+    if seen(nova).brings.waits.is_some() {
+        goes_on(nova);
+    }
     let on = nova.desk.shows_visits();
     if seen(nova).brings.shown != on {
         mine(nova).shown = on;
@@ -105,6 +134,7 @@ fn menu(nova: &mut Nova, under: &str) {
     if busy && under == BUTTON {
         return;
     }
+<<<<<<< the-base
     let mut items = Vec::new();
     if under != BUTTON {
         items.extend(devices::sessions(nova));
@@ -128,6 +158,21 @@ fn menu(nova: &mut Nova, under: &str) {
     }
     let label = if under == BUTTON { "Bring over from" } else { "Set up this computer" };
     nova.menu(Under::Node(under.into()), label, items);
+||||||| a1b24a9ff9
+    let all = home(nova).map(|it| others(&it)).unwrap_or_default();
+    let from = |it: Other| item(Icon::Globe, it.name, move |n| browser(n, it.clone()));
+    let mut all: Vec<_> = all.into_iter().map(from).collect();
+    all.push(item(Icon::FileText, "A file", chooses));
+    nova.menu(Under::Node(under.into()), "Bring over from", all);
+=======
+    let all = home(nova).map(|it| others(&it)).unwrap_or_default();
+    let from = |it: Other| item(Icon::Globe, it.name, move |n| browser(n, it.clone()));
+    let mut all: Vec<_> = all.into_iter().map(from).collect();
+    #[cfg(target_os = "macos")]
+    all.insert(0, item(Icon::Globe, "Safari", safari));
+    all.push(item(Icon::FileText, "A file", chooses));
+    nova.menu(Under::Node(under.into()), "Bring over from", all);
+>>>>>>> as-it-was
 }
 
 /// Beside the window, for a browser of many years takes a while.
@@ -169,6 +214,110 @@ fn browser(nova: &mut Nova, from: Other) {
     let name = from.name;
     let get = move || from.brings().map(|pages| Brought { pages, ..Brought::default() });
     reads(nova, Icon::Globe, get, move |n, it| asks(n, format!("Bring over from {name}?"), name.into(), None, it));
+}
+
+/// Its folder is closed to every other program, until the person points at it in the panel of the system.
+#[cfg(target_os = "macos")]
+fn safari(nova: &mut Nova) {
+    nova.yes_or_no(Ask {
+        sign: Icon::Globe,
+        title: "Bring over from Safari?".into(),
+        line: "Bookmarks and history".into(),
+        along: None,
+        yes: "Bring over",
+        does: Box::new(|n, yes| {
+            let panel = OpenDialog {
+                message: Some("Choose Safari's folder, so that Nova may read it.".into()),
+                button: Some("Bring over".into()),
+                directory: home(n).map(|it| it.join("Library/Safari")),
+                pick: Pick::Directories,
+                ..OpenDialog::default()
+            };
+            n.choose(panel, |n, all| {
+                let Some(folder) = all.into_iter().next() else { return yes.is_no(n) };
+                let post = n.post();
+                std::thread::spawn(move || {
+                    let all = nova_pages::others::safari(&folder);
+                    post.send(move |n: &mut Nova| match all {
+                        Err(Closed::Shut) => lets_in(n, folder, yes),
+                        Err(Closed::Nothing(why)) => yes.ends(n, Err(why.into())),
+                        Ok(all) => {
+                            pages(n, all);
+                            yes.ends(n, Ok(()));
+                        }
+                    });
+                });
+            });
+        }),
+    });
+}
+
+/// Also the folder that was chosen is closed. Then there is one other way, and only the person can open it.
+#[cfg(target_os = "macos")]
+fn lets_in(nova: &mut Nova, folder: PathBuf, yes: Yes) {
+    let ask = Ask {
+        sign: Icon::Globe,
+        title: "Safari is closed to other apps".into(),
+        line: "Agents could read those files too. You can switch it off after.".into(),
+        along: None,
+        yes: "Open Settings",
+        does: Box::new(move |n, yes| {
+            opens_settings(n);
+            n.keep(WAITS, Some(folder.to_string_lossy().as_bytes().to_vec()));
+            let (open, post) = (yes.while_open(n), n.post());
+            std::thread::spawn(move || {
+                while open.strong_count() > 0 && nova_pages::others::is_shut(&folder) {
+                    std::thread::sleep(LOOKS);
+                }
+                let all = (open.strong_count() > 0).then(|| nova_pages::others::safari(&folder));
+                post.send(move |n: &mut Nova| {
+                    n.keep(WAITS, None);
+                    match all {
+                        Some(Ok(all)) => {
+                            pages(n, all);
+                            yes.ends(n, Ok(()));
+                        }
+                        Some(Err(_)) => yes.ends(n, Err("Nova could not read Safari's folder.".into())),
+                        None => {}
+                    }
+                });
+            });
+        }),
+    };
+    yes.asks(nova, ask);
+}
+
+/// So often Nova looks whether it may.
+#[cfg(target_os = "macos")]
+const LOOKS: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 1_000 });
+
+#[cfg(target_os = "macos")]
+fn opens_settings(nova: &mut Nova) {
+    #[cfg(test)]
+    {
+        mine(nova).opened += 1;
+    }
+    #[cfg(not(any(test, feature = "harness")))]
+    nova.system(|host| _ = host.open_url(nova_windows::PAGE_OF_FILES));
+    #[cfg(all(feature = "harness", not(test)))]
+    let _ = nova;
+}
+
+/// Nova began anew after the person let it in. They said yes before that, so nobody asks again.
+#[cfg(target_os = "macos")]
+fn goes_on(nova: &mut Nova) {
+    let Some(folder) = mine(nova).waits.take() else { return };
+    nova.keep(WAITS, None);
+    let post = nova.post();
+    std::thread::spawn(move || {
+        if let Ok(all) = nova_pages::others::safari(&folder) {
+            post.send(move |n: &mut Nova| {
+                let many = count(all.len(), "pages");
+                pages(n, all);
+                n.tell(format!("{many} came over from Safari."));
+            });
+        }
+    });
 }
 
 fn chooses(nova: &mut Nova) {

@@ -51,6 +51,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("file-text", "carbon/document"),
     ("globe", "own/page"),
     ("terminal", "own/terminal"),
+    ("key", "own/key"),
     ("sound", "own/sound"),
     ("silent", "own/silent"),
     ("hears", "own/hears"),

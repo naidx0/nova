@@ -19,11 +19,24 @@ const FILES: [&str; 3] = ["Bookmarks", "History", "StorableSidebar.json"];
 const MOST: usize = 1_000;
 /// Nobody marked or saved more than fits in this.
 const LARGE: u64 = 64 << 20;
-/// From the first day of their clock to the first of ours, in milliseconds.
-const THEIRS: i64 = 11_644_473_600_000;
+/// An address, its title, how often and when last by our clock, in milliseconds. Not in an order: for that all of it would
+/// have to be read before the first one came.
+const CHROME: &str = "SELECT url, title, visit_count, last_visit_time / 1000 - 11644473600000 FROM urls
+    WHERE hidden = 0 AND visit_count > 1";
+#[cfg(target_os = "macos")]
+const SAFARI: &str =
+    "SELECT i.url, COALESCE(v.title, ''), i.visit_count, CAST((MAX(v.visit_time) + 978307200) * 1000 AS INTEGER)
+    FROM history_items i JOIN history_visits v ON v.history_item = i.id WHERE i.visit_count > 1 GROUP BY i.id";
 
 const STRANGE: &str = "That is no file of bookmarks, of visited pages or of passwords from a browser.";
+<<<<<<< the-base
 const MIXED: &str = "This file names a column twice or mixes two programs, so Nova took nothing from it.";
+||||||| a1b24a9ff9
+=======
+#[cfg(target_os = "macos")]
+const NOT_SAFARI: &str =
+    "Nova could not read that folder. In Safari choose File, Export Browsing Data to File, and drop that file on Nova.";
+>>>>>>> as-it-was
 const TOO_MUCH: &str = "This file holds more than a browser saves, so Nova did not open it.";
 
 /// A page of another browser. `times` is 0 for one that was only marked.
@@ -149,7 +162,7 @@ impl Other {
             if let Some(it) = reads(&profile.join(FILES[0])).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
                 marks(&it, &mut all);
             }
-            all.extend(used(&profile.join(FILES[1])));
+            all.extend(used(&profile.join(FILES[1]), CHROME));
         }
         // Arc keeps what one pinned beside its people.
         let pinned = self.folder.parent().map(|it| it.join(FILES[2])).filter(|_| self.name == "Arc");
@@ -158,6 +171,37 @@ impl Other {
         }
         let all = once(all);
         if all.is_empty() { Err(format!("Nova could not read any bookmarks of {}.", self.name)) } else { Ok(all) }
+    }
+}
+
+/// Why nothing came of the folder of Safari.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq, Eq)]
+pub enum Closed {
+    /// The system lets no other program in.
+    Shut,
+    /// There is nothing of Safari in it, in one sentence.
+    Nothing(&'static str),
+}
+
+/// Whether the system lets Nova in there. Nothing is read of what is inside.
+#[cfg(target_os = "macos")]
+pub fn is_shut(folder: &Path) -> bool {
+    let no = |why: std::io::Error| why.kind() == std::io::ErrorKind::PermissionDenied;
+    std::fs::read_dir(folder).is_err_and(no)
+        || ["Bookmarks.plist", "History.db"].iter().any(|it| std::fs::File::open(folder.join(it)).is_err_and(no))
+}
+
+/// The folder of Safari, which the person chose themselves: only so may another program read there.
+#[cfg(target_os = "macos")]
+pub fn safari(folder: &Path) -> Result<Vec<Page>, Closed> {
+    let mut all = reads(&folder.join("Bookmarks.plist")).and_then(|it| crate::mac::marks(&it)).unwrap_or_default();
+    all.extend(used(&folder.join("History.db"), SAFARI));
+    let all = once(all);
+    match all.is_empty() {
+        true if is_shut(folder) => Err(Closed::Shut),
+        true => Err(Closed::Nothing(NOT_SAFARI)),
+        false => Ok(all),
     }
 }
 
@@ -246,37 +290,34 @@ fn pins(all: &Value, into: &mut Vec<Page>) {
 
 /// The addresses that were gone to most. The browser may write there meanwhile: nothing is locked for it, and of a page that
 /// is half written comes what was read before.
-fn used(file: &Path) -> Vec<Page> {
+fn used(file: &Path, ask: &str) -> Vec<Page> {
     let mut all = vec![];
     if file.is_file() {
-        _ = uses(file, &mut all);
+        _ = uses(file, ask, &mut all);
     }
     all.sort_by_key(|it| std::cmp::Reverse(it.times));
     all.truncate(MOST);
     all
 }
 
-fn uses(file: &Path, into: &mut Vec<Page>) -> rusqlite::Result<()> {
+fn uses(file: &Path, ask: &str, into: &mut Vec<Page>) -> rusqlite::Result<()> {
     use rusqlite::{Connection, OpenFlags};
     // What stands for something else in such an address of a file.
     let path = file.to_string_lossy().replace('%', "%25").replace('?', "%3f").replace('#', "%23");
     let path = if cfg!(windows) { format!("/{}", path.replace('\\', "/")) } else { path };
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let all = Connection::open_with_flags(format!("file:{path}?immutable=1"), flags)?;
-    // Not in an order: for that all of it would have to be read before the first one came.
-    let mut all =
-        all.prepare("SELECT url, title, visit_count, last_visit_time FROM urls WHERE hidden = 0 AND visit_count > 1")?;
+    let mut all = all.prepare(ask)?;
     let mut rows = all.query([])?;
     while let Some(row) = rows.next()? {
         // One that says nonsense is one less.
         let one = || -> rusqlite::Result<Page> {
-            let last: i64 = row.get(3)?;
             Ok(Page {
                 address: row.get(0)?,
                 title: row.get(1)?,
                 folder: None,
                 times: row.get(2)?,
-                last: (last / 1000 - THEIRS).max(0),
+                last: row.get::<_, i64>(3)?.max(0),
             })
         };
         into.extend(one());

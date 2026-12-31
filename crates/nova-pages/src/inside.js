@@ -852,6 +852,15 @@
     },
     // For the person's press in Nova's window, and only at this site.
     made: (origin) => (makes() && location.origin === origin ? made() : null),
+    // The keyboard goes to the field that the system's own list is to fill: where it was, else the first that is empty.
+    aims(origin) {
+      if (window !== top || location.origin !== origin) return "elsewhere";
+      const pass = fields().find(asksWords), first = whose(pass);
+      if (!pass && !first) return "none";
+      const its = [first, pass].filter(Boolean);
+      (its.find((el) => el === active()) || its.find((el) => !el.value) || its.at(-1)).focus();
+      return "done";
+    },
     fill(origin, name, words) {
       if (window !== top || location.origin !== origin) return "elsewhere";
       const pass = fields().find(asksWords), first = whose(pass);

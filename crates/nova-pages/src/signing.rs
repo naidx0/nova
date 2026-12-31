@@ -123,6 +123,28 @@ impl Pages {
         });
     }
 
+    /// The system's own list of passwords comes to the form of the page that the person has in front of them, after their press
+    /// in the window. Never while an agent has the page, nor on one that works with an agent's own sign-ins.
+    #[cfg(target_os = "macos")]
+    pub fn list(&self, id: PageId) {
+        let Some(page) = self.0.page(id).filter(|page| page.may_list()) else { return };
+        let of = Rc::downgrade(&page);
+        page.corner(
+            &format!("nova.aims({})", json!(origin_of(&page.shared.board().address).unwrap_or_default())),
+            move |said| {
+                if let Some(page) = of.upgrade().filter(|page| said == json!("done") && page.may_list()) {
+                    page.wants_list();
+                }
+            },
+        );
+    }
+
+    /// What is done instead of opening it, for a test: nobody is there to close it.
+    #[cfg(target_os = "macos")]
+    pub fn list_is(&self, does: impl Fn() + 'static) {
+        *self.0.list.borrow_mut() = Some(Box::new(does));
+    }
+
     /// A made-up maker, for a test.
     pub fn maker_is(&self, origin: &str) {
         *self.0.maker.borrow_mut() = origin.into();
@@ -335,11 +357,21 @@ impl Page {
         }
     }
 
+<<<<<<< the-base
     /// The agent that has it, where that one may have the sign-ins of the person at all.
     pub fn who(&self) -> Option<Uuid> {
         self.by.get().filter(|_| self.person.get())
     }
 
+||||||| a1b24a9ff9
+=======
+    /// The person has it in front of them, and it is theirs alone.
+    #[cfg(target_os = "macos")]
+    pub fn may_list(&self) -> bool {
+        self.profile == Profile::Mine && !self.lent() && !self.busy() && self.in_sight()
+    }
+
+>>>>>>> as-it-was
     /// Whose sign-ins it works with now.
     pub fn uses(&self) -> Profile {
         if self.as_person.get() { Profile::Mine } else { self.profile }

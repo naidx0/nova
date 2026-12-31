@@ -92,9 +92,16 @@ pub enum Timer {
     /// Whose it is was said long enough.
     #[cfg(target_os = "macos")]
     Whose,
+<<<<<<< the-base
     /// Whether anything comes after a load that was given up.
     #[cfg(target_os = "macos")]
     Cancelled,
+||||||| a1b24a9ff9
+=======
+    /// The Mac's own passwords come to the field.
+    #[cfg(target_os = "macos")]
+    List,
+>>>>>>> as-it-was
     /// Whether a site keeps something of the person that would go with the engine. Of no page.
     #[cfg(target_os = "macos")]
     Kept,
@@ -951,8 +958,14 @@ impl Inner {
             #[cfg(target_os = "macos")]
             Timer::Whose => page.said_whose(),
             #[cfg(target_os = "macos")]
+<<<<<<< the-base
             Timer::Cancelled => page.did_not_come(),
             #[cfg(target_os = "macos")]
+||||||| a1b24a9ff9
+=======
+            Timer::List => page.opens_list(),
+            #[cfg(target_os = "macos")]
+>>>>>>> as-it-was
             Timer::Kept => {}
             // The engine starts it with the first question. An empty address would stay behind as a way back.
             #[cfg(target_os = "macos")]

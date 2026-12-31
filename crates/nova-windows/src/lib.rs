@@ -56,12 +56,20 @@ pub use lend::Windows;
 #[cfg(target_os = "linux")]
 pub use lin::{Plays, asks_for_messages, holds, listen, messages, page_of_messages};
 #[cfg(target_os = "macos")]
+<<<<<<< the-base
 pub use mac::Plays;
 #[cfg(target_os = "macos")]
+||||||| a1b24a9ff9
+pub use mac::{Plays, Still};
+#[cfg(target_os = "macos")]
+=======
+>>>>>>> as-it-was
 pub use mac::{
-    allowed, allowed_anew, asks_again, asks_for, asks_for_messages, cannot_ask, ends_whole, holds, in_dock, listen,
-    messages, on_dock, on_sign, opens_page, page_of_messages, quits, says, shut, to_menu,
+    PAGE_OF_FILES, allowed, allowed_anew, asks_again, asks_for, asks_for_messages, cannot_ask, ends_whole, holds,
+    in_dock, listen, messages, on_dock, on_sign, opens_page, page_of_messages, quits, says, shut, to_menu,
 };
+#[cfg(target_os = "macos")]
+pub use mac::{Plays, Still};
 pub use sys::Live;
 pub use uuid::Uuid;
 #[cfg(windows)]

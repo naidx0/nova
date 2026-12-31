@@ -115,6 +115,9 @@ pub struct Signed {
     /// The row that is open in Connections, and whose password is typed anew.
     open: Option<String>,
     anew: Option<(String, String)>,
+    /// The system has a list of passwords, in a test.
+    #[cfg(test)]
+    pub list: bool,
     /// Windows Hello has its question on the screen.
     hello_asks: bool,
     has_hello: Has,
@@ -684,6 +687,27 @@ pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
     hush(nova, thing);
 }
 
+/// Whether the system has a list of passwords of its own that can come to this page: to one of the person's, never to an agent's.
+fn has_list(nova: &Nova, thing: ThingId) -> bool {
+    #[cfg(test)]
+    let there = seen(nova).signed.list;
+    #[cfg(all(target_os = "macos", not(test)))]
+    let there = !nova.pretend && nova_pages::passwords_there();
+    #[cfg(not(any(target_os = "macos", test)))]
+    let there = false;
+    there && page(nova, thing).is_some_and(|it| it.mine)
+}
+
+/// The system asks for its person and writes the one they pick. Nova sees nothing of it.
+fn list(nova: &mut Nova, thing: ThingId) {
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("list"));
+    // The keyboard is the page's from here on.
+    nova.later(|doc, _| doc.blur());
+    #[cfg(target_os = "macos")]
+    seen(nova).with(thing, |pages, id| pages.list(id));
+}
+
 /// Not now: until the next form.
 fn hush(nova: &mut Nova, thing: ThingId) {
     if let Some(page) = page_mut(nova, thing) {
@@ -714,6 +738,9 @@ pub fn key(nova: &mut Nova, thing: ThingId) {
         let name = name.clone();
         return fills(nova, thing, &name);
     }
+    if offer.is_none() && form.is_some_and(|f| f.names.is_empty()) {
+        return list(nova, thing);
+    }
     nova.focus_on(first_id(thing), None);
 }
 
@@ -728,8 +755,14 @@ fn shows(nova: &Nova, thing: ThingId) -> Option<(Option<&Offer>, Option<&Form>)>
     if wishes::stands(nova, thing) {
         return None;
     }
+<<<<<<< the-base
     let form = page.form.as_ref().filter(|f| !f.names.is_empty() && page.offer.is_none());
     let form = form.filter(|f| fills::may(nova, &f.origin));
+||||||| a1b24a9ff9
+    let form = page.form.as_ref().filter(|f| !f.names.is_empty() && page.offer.is_none());
+=======
+    let form = page.form.as_ref().filter(|f| page.offer.is_none() && (!f.names.is_empty() || has_list(nova, thing)));
+>>>>>>> as-it-was
     (page.offer.is_some() || form.is_some()).then_some((page.offer.as_ref(), form))
 }
 
@@ -759,14 +792,21 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                         </div>
                     } else if let Some(form) = form {
                         <div class="glass floats page-yours" role="group" aria-label="Fill in a sign-in">
-                            <p>"Sign in as"</p>
+                            if !form.names.is_empty() { <p>"Sign in as"</p> }
                             <span class="page-sign-acts">
                                 for (n, name) in form.names.iter().enumerate(), key = name.clone() {
                                     <button id={if n == 0 { first_id(thing) } else { format!("{}-{n}", first_id(thing)) }} class="act page-way" title={if n == 0 { crate::keys::here("Ctrl+Shift+L") } else { String::new() }} aria-label={format!("Sign in as {}", called(name))}
                                         on:click={press({ let name = name.clone(); move |n| fills(n, thing, &name) })}><span class="fades">{called(name)}</span></button>
                                 }
+<<<<<<< the-base
                                 <button id={format!("{}-more", first_id(thing))} class="icon" title="More" aria-label="More" aria-haspopup="menu"
                                     on:click={press({ let origin = form.origin.clone(); move |n| fills::asks(n, &origin, Under::Node(format!("{}-more", first_id(thing)))) })}><i:more-horizontal/></button>
+||||||| a1b24a9ff9
+=======
+                                if has_list(nova, thing) {
+                                    <button id={format!("list-{thing}")} class="act page-way" title="From the Passwords of this Mac" on:click={press(move |n| list(n, thing))}><i:key/>"Passwords"</button>
+                                }
+>>>>>>> as-it-was
                                 <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| hush(n, thing))}><i:x/></button>
                             </span>
                         </div>

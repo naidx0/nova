@@ -1,6 +1,6 @@
 //! What a person can do with a page on a Mac.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::time::Duration;
@@ -68,6 +68,7 @@ all! {
     a_page_that_hangs_says_so_and_ends_when_i_load_it_again,
     a_page_that_is_refused_the_microphone_says_so_to_nova,
     a_site_hears_that_there_are_no_passkeys_and_can_still_ask_for_one,
+    the_passwords_of_the_mac_come_to_the_field_of_my_page_and_to_no_agents,
     a_site_asks_me_before_it_knows_where_i_am,
     a_file_comes_down_and_never_over_another,
     two_downloads_in_flight_get_their_own_names,
@@ -1300,6 +1301,42 @@ fn a_page_that_is_refused_the_microphone_says_so_to_nova() {
         assert!(!w.heard(page, |n| *n == News::Refused(not)), "{path}");
         w.pages.close(page);
     }
+}
+
+/// Here only as far as the window of the system: nobody is there to close it.
+fn the_passwords_of_the_mac_come_to_the_field_of_my_page_and_to_no_agents() {
+    let (_data, w) = world();
+    w.draws();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    let opened = Rc::new(Cell::new(0));
+    let count = opened.clone();
+    w.pages.list_is(move || count.set(count.get() + 1));
+    let asks = |page| {
+        w.pages.list(page);
+        w.wait(Duration::from_millis(600));
+        opened.take()
+    };
+    let page = w.open_as(Profile::Mine, "/login");
+    assert_eq!(asks(page), 0, "nobody looks at it");
+    w.pages.place(page, room.place());
+    // Two quick presses are one, and the field has the keyboard.
+    w.pages.list(page);
+    assert_eq!(asks(page), 1);
+    assert_eq!(w.js(&room, "document.activeElement.name"), "user");
+    w.js(&room, "document.querySelector('[name=user]').value = 'ada', 'x'");
+    w.js(&room, "document.activeElement.blur(), 'x'");
+    assert_eq!((asks(page), w.js(&room, "document.activeElement.name")), (1, "pass".into()), "the one that is empty");
+    // Where the site calls it itself nothing is there to call.
+    assert_eq!(w.js(&room, "typeof nova"), "undefined");
+    // An agent has it, and comes while it is on its way.
+    let answer = w.start(page, crate::agent::slow_program(), Duration::from_secs(15));
+    assert_eq!(asks(page), 0);
+    w.pages.give_back(page);
+    drop(answer);
+    w.pages.place(page, None);
+    let other = w.open("/login");
+    w.pages.place(other, room.place());
+    assert_eq!(asks(other), 0, "a page of an agent");
 }
 
 /// What sites ask before they offer one, in the page and in a frame of another site, where some keep their sign-in.

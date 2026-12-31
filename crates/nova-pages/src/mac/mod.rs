@@ -16,7 +16,9 @@ mod loading;
 mod log;
 mod page;
 mod pane;
+mod passwords;
 mod rest;
+mod safari;
 #[path = "../signing.rs"]
 mod signs;
 mod still;
@@ -55,6 +57,8 @@ use both::{Page, Timer};
 pub use extensions::extends;
 pub use hello::{hello_signs, hello_there};
 pub use page::Was;
+pub use passwords::there as passwords_there;
+pub use safari::marks;
 
 /// To make a view and to start its program each hold the window for some hundredths of a second. So long it may draw between
 /// the two.
@@ -108,6 +112,8 @@ struct Inner {
     quiet: RefCell<crate::signs::Quiet>,
     /// Whose page makes passwords for programs. Another one only in a test.
     maker: RefCell<String>,
+    /// What a test does instead of opening the list of passwords.
+    list: RefCell<Option<Box<dyn Fn()>>>,
     /// None on a system that cannot run them.
     extensions: OnceCell<Option<Rc<extensions::Extensions>>>,
     /// The cookies of the person's own pages, once one was there.
@@ -173,6 +179,7 @@ impl Pages {
             sites: RefCell::default(),
             quiet: RefCell::default(),
             maker: RefCell::new(crate::signs::MAKER.into()),
+            list: RefCell::default(),
             extensions: OnceCell::new(),
             cookies: OnceCell::new(),
             anyway: RefCell::default(),

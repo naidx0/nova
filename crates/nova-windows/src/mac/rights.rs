@@ -215,6 +215,10 @@ pub fn asks_for_messages(id: &str, then: impl Fn(Messages) + Clone + Send + 'sta
     unsafe { msg_send![&*center, requestAuthorizationWithOptions: what, completionHandler: then] }
 }
 
+/// Where the person lets a program read the files of others.
+pub const PAGE_OF_FILES: &str =
+    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles";
+
 /// Where the person lets Nova send them.
 pub fn page_of_messages(id: &str) -> String {
     format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}")

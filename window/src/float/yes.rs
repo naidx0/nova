@@ -114,6 +114,35 @@ impl Yes {
     }
 }
 
+impl Yes {
+    /// One question more before it can be done, in the same place.
+    #[cfg(target_os = "macos")]
+    pub fn asks(self, nova: &mut Nova, ask: Ask) {
+        if let Some(it) = nova.my::<Asked>().all.iter_mut().find(|it| it.id == self.id) {
+            (it.along, it.ask, it.stands) = (ask.along.is_some(), ask, Stands::Asks);
+        }
+    }
+
+    /// Gone as soon as the person closed it, for who waits on another thread.
+    #[cfg(target_os = "macos")]
+    pub fn while_open(&self, nova: &Nova) -> std::sync::Weak<()> {
+        let all = &nova.see::<Asked>().all;
+        all.iter()
+            .find(|it| it.id == self.id)
+            .map_or_else(std::sync::Weak::new, |it| std::sync::Arc::downgrade(&it.open))
+    }
+
+    /// It was not done after all, and the person knows: they closed what was to follow.
+    pub fn is_no(self, nova: &mut Nova) {
+        let all = &mut nova.my::<Asked>().all;
+        if all.front().is_some_and(|it| it.id == self.id) {
+            nova.shut_over();
+        } else {
+            all.retain(|it| it.id != self.id);
+        }
+    }
+}
+
 enum Stands {
     Asks,
     Works,
@@ -128,10 +157,17 @@ struct One {
     ask: Ask,
     along: bool,
     stands: Stands,
+<<<<<<< the-base
     /// Something stands in its field.
     typed: bool,
     /// Counts the questions in this place.
     turn: u32,
+||||||| a1b24a9ff9
+=======
+    /// Goes with it.
+    #[cfg(target_os = "macos")]
+    open: std::sync::Arc<()>,
+>>>>>>> as-it-was
 }
 
 /// Those that wait for the person, the one that is seen first.
@@ -177,8 +213,21 @@ impl Nova {
 fn asks(nova: &mut Nova, ask: Ask, stands: Stands) -> u64 {
     let its = nova.my::<Asked>();
     its.last += 1;
+<<<<<<< the-base
     let id = its.last;
     its.all.push_back(One { id, along: ask.along.is_some(), ask, stands, typed: false, turn: 0 });
+||||||| a1b24a9ff9
+    its.all.push_back(One { id: its.last, along: ask.along.is_some(), ask, stands });
+=======
+    its.all.push_back(One {
+        id: its.last,
+        along: ask.along.is_some(),
+        ask,
+        stands,
+        #[cfg(target_os = "macos")]
+        open: Default::default(),
+    });
+>>>>>>> as-it-was
     shows(nova);
     id
 }
