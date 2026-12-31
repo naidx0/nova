@@ -3933,7 +3933,7 @@ async fn what_the_real_omp_sent_is_a_turn() {
 }
 
 /// Claude Code calls a task `remote_agent` when it works at its maker and not here.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_helper_of_claude_in_the_cloud_is_told_as_one() {
     for (words, cloud) in [("clouds", true), ("sends on", false)] {
         let mut talk = Talk::new(FAKES[0].0, FAKES[0].1).await;
