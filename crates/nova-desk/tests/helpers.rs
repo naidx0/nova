@@ -237,9 +237,10 @@ fn the_session_itself_counts_before_its_copy() {
     }
 }
 
-/// One line says on which computer it runs and what comes next, what stands in the way, or who goes on with it.
+/// While it works its own line and the computer under the box say all. One line more comes only when there is something to do or
+/// to know: what stands in the way, or who goes on with it.
 #[test]
-fn one_line_says_where_a_helper_runs_and_what_comes_next() {
+fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
     use nova_desk::relay::Next;
     use nova_model::{Relay, STOPPED, Thing};
     let mut host = Engine::new("PC", 7);
@@ -260,11 +261,13 @@ fn one_line_says_where_a_helper_runs_and_what_comes_next() {
     assert_eq!(line(&mut hosts, boss, &|_| ()), None);
     assert_eq!(line(&mut hosts, far, &|_| ()), None, "without a list there is nothing to say");
     let four = far_as(4, 6, "Five");
-    let it = line(&mut hosts, far, &|it| it.relay = four.clone());
-    assert_eq!(it, Some(("On Mac mini | 4 of 6 done, next: Five".into(), Next::Works)));
-    assert_eq!(line(&mut hosts, near, &|it| it.relay = four.clone()), None, "beside its session it needs no word");
-    let it = line(&mut hosts, near, &|it| it.relay.from = Some(far));
-    assert_eq!(it, Some(("On PC | 4 of 6 done, next: Five".into(), Next::Works)));
+    assert_eq!(line(&mut hosts, far, &|it| it.relay = four.clone()), None, "it works, and that is said already");
+    assert_eq!(line(&mut hosts, near, &|it| it.relay = four.clone()), None);
+    assert_eq!(
+        line(&mut hosts, near, &|it| it.relay.from = Some(far)),
+        None,
+        "also when it goes on with that one's work"
+    );
 
     // This one computer has no other, so the one that works here cannot go on elsewhere. That one can come here.
     let stops = |it: &mut Thing| (it.mark, it.line) = (Mark::Seen, STOPPED.into());
@@ -314,7 +317,7 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     app.settle(&mut hosts, &mut rng);
     let line = |app: &App| app.desk.stands_at(id).map(|it| (it.head, it.says, it.next));
     let far = "4 of 6 done, next: Five".to_owned();
-    assert_eq!(line(&app), Some(("On Mac mini".into(), far.clone(), Next::Works)));
+    assert_eq!(line(&app), None, "it works");
     assert_eq!(app.desk.thing(id).unwrap().name, "First");
 
     copy.on.as_mut().unwrap().away = Some(5);

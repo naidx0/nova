@@ -601,29 +601,23 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.until("it is there", |s| old(s).is_some());
     let first = old(&b).unwrap();
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(first)));
-    b.until("four are done", |s| s.says(".talk-relay").contains("On Desk4 of 6 done, next: Five"));
+    b.until("four are done", |s| s.window.nova.desk.thing(first).is_some_and(|it| it.relay.done == 4));
+    b.run(400.0);
+    assert!(b.all(".talk-relay").is_empty(), "while it works its own line says all");
     b.shots("relay-works", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
 
     b.window.nova.act(|d| d.stop(first));
     b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
-    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE], "it goes on here with a word in its box");
+    assert_eq!(b.each(".talk-relay button"), ["Go on here"], "at the Desk it goes on with a word in its box");
     b.in_all_looks("relay-stopped");
     off.send(()).unwrap();
     b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
-    assert_eq!(b.each(".talk-relay button"), [nova_desk::relay::ELSEWHERE]);
-    for wide in [860.0, 1440.0] {
-        b.window.ui.set_viewport(wide, 900.0, 2.0);
-        b.run(400.0);
-        b.press(".talk-relay [data-does=\"elsewhere\"]");
-        b.run(400.0);
-        assert_eq!(b.each(".pop:not(.closing) .mi"), ["Laptop"], "where it was it goes on by itself");
-        b.shots("relay-computers", &[(wide, 900.0)], 100.0);
-        if wide < 1440.0 {
-            b.key(Key::Escape, Modifiers::default());
-            b.run(400.0);
-        }
-    }
-    b.choose("Laptop");
+    b.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    b.run(400.0);
+    assert_eq!(b.each(".talk-relay button"), ["Go on here"]);
+    b.press(".talk-relay [data-does=\"elsewhere\"]");
+    b.run(100.0);
+    assert!(b.all(".pop:not(.closing) .mi").is_empty(), "there is nothing to choose");
     b.until("the next one is in front", |s| s.window.nova.here().is_some_and(|it| it != first && it != boss));
     let next = b.window.nova.here().unwrap();
     b.until("all six are there", |s| s.window.nova.desk.thing(next).is_some_and(|it| it.relay.done == 6 && !it.busy()));
@@ -839,8 +833,6 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     looks(&mut b, "away");
     if !b.all("[data-does=\"elsewhere\"]").is_empty() {
         b.press("[data-does=\"elsewhere\"]");
-        b.run(400.0);
-        b.choose("Laptop");
         b.until("the rest is done here", |s| {
             let next = s.window.nova.here().filter(|it| *it != first);
             next.and_then(|it| s.window.nova.desk.thing(it)).is_some_and(|it| !it.busy() && it.line.contains("Six"))

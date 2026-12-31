@@ -614,6 +614,15 @@ fn a_helper_that_goes_on_elsewhere() {
         let more = Down::Items { thing: old.id, rev: rev + 1, items: vec![end], older: None, anew: false };
         hears(&mut it.s, vec![rows(rev + 1, vec![stopped.clone()]), more]);
         it.shot("2-away");
+        // With one more computer there are two to choose from.
+        let host = Host { id: HostId(uuid::Uuid::from_u128(26)), name: "Studio".into(), ..desk() };
+        let (start, nova) = (StartId::new(), ThingId::new());
+        it.s.window.nova.act(|d| {
+            d.link("ssh:studio");
+            d.hear("ssh:studio", Down::Welcome { protocol: PROTOCOL, host, start, nova });
+            d.hear("ssh:studio", Down::Rows { rev: 1, rows: vec![], anew: true });
+        });
+        it.s.run(300.0);
         it.press(&[".talk-relay [data-does=\"elsewhere\"]"]);
         it.shot("3-where");
         it.escape();

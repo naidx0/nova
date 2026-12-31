@@ -4,8 +4,9 @@
 use nova_desk::View;
 use nova_model::tools::{Did, LENT, What};
 use nova_model::{
-    Body, Call, CallState, Down, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, LentId, No, NoCode,
-    PROTOCOL, Profile, Row, RunId, StartId, Thing, ThingId, Tool, Up, Why, Workspace, WorkspaceId,
+    Act, Body, Call, CallState, Down, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, LentId, Mark, No,
+    NoCode, PROTOCOL, Place, Profile, Relay, Row, RunId, StartId, Thing, ThingId, Tool, Up, Why, Workspace,
+    WorkspaceId,
 };
 
 use crate::tests::Screen;
@@ -206,4 +207,72 @@ fn where_there_is_no_way_to_its_computer_the_name_of_that_is_said() {
         a.press(step);
         assert_eq!((a.asks(), a.note()), (None, says.to_owned()), "{step}");
     }
+}
+
+/// The computers at which the work of a stopped helper can go on, as the computer of its session knows them.
+fn stopped(a: &mut There, id: ThingId, rev: u64, places: &[(HostId, &str, Option<&str>)]) {
+    let talk = a.s.window.nova.desk.thing(a.talk).unwrap().clone();
+    let host = Host { id: HostId(uuid::Uuid::from_u128(5)), name: "Barn".into(), ..a.host.clone() };
+    let on = nova_model::afar::On { host, nick: None, away: None, lost: false };
+    let it = Thing {
+        rev,
+        from: Some(a.talk),
+        on: Some(on.into()),
+        mark: Mark::Seen,
+        line: nova_model::STOPPED.into(),
+        relay: Relay { done: 4, of: 6, next: "Five".into(), ..Relay::default() },
+        ..Thing::new(id, talk.workspace, Kind::Thread { pick: None }, "Prices".into(), 1)
+    };
+    a.s.window.nova.asked.clear();
+    a.s.window.nova.act(|d| {
+        d.hear(ROAD, Down::Rows { rev, rows: vec![Row::Thing(it)], anew: false });
+        d.go(View::Thing(id));
+    });
+    a.s.run(400.0);
+    let asked = a.s.window.nova.asked.iter().filter_map(|up| match up {
+        Up::Get { id: n, get: Get::Places(of) } if *of == id => Some(*n),
+        _ => None,
+    });
+    let n = asked.last().expect("Studio is asked where it can go on");
+    let place = |it: &(HostId, &str, Option<&str>)| Place { host: it.0, name: it.1.into(), why: it.2.map(Into::into) };
+    a.hears(n, Ok(Got::Places(places.iter().map(place).collect())));
+    a.s.run(400.0);
+}
+
+/// With one other computer there is nothing to choose, so the press says where and does it. With two it opens them, over the
+/// line and never over the box. What stands in the way of the only one is said, and there is no press that does nothing.
+#[test]
+fn with_one_other_computer_a_press_goes_on_and_with_two_one_chooses() {
+    let mut a = There::new();
+    let (id, attic) = (ThingId::new(), HostId::new());
+    let studio = (a.host.id, "Studio", None);
+    let button = ".talk-relay [data-does=\"elsewhere\"]";
+
+    stopped(&mut a, id, 9, &[(studio.0, "Studio", Some("does not have this project"))]);
+    assert_eq!(a.s.each(".talk-relay button"), [""; 0]);
+    let says = "4 of 6 done, next: Five. Studio: does not have this project";
+    assert_eq!(a.s.says(".talk-relay .lacks-says"), says);
+
+    stopped(&mut a, id, 10, &[studio, (attic, "Attic", None)]);
+    assert_eq!(a.s.each(".talk-relay button"), ["Go on elsewhere"]);
+    for wide in [480.0, 860.0, 1440.0] {
+        a.s.window.ui.set_viewport(wide, 900.0, 1.0);
+        a.s.run(400.0);
+        a.s.press(button);
+        a.s.run(400.0);
+        assert_eq!(a.s.each(".pop:not(.closing) .mi"), ["Studio", "Attic"]);
+        let [list, line] = [".pop:not(.closing)", ".talk-relay"].map(|it| a.s.one(it)).map(|it| a.s.rect(it));
+        assert!(list[1] + list[3] <= line[1], "{wide}: over the line: {list:?} {line:?}");
+        assert!((list[0] + list[2] - line[0] - line[2]).abs() <= 1.0, "{wide}: they end together: {list:?} {line:?}");
+        a.s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+        a.s.run(400.0);
+    }
+
+    stopped(&mut a, id, 11, &[studio]);
+    assert_eq!(a.s.each(".talk-relay button"), ["Go on at Studio"]);
+    a.s.press(button);
+    a.s.run(100.0);
+    assert!(a.s.all(".pop:not(.closing) .mi").is_empty());
+    let goes = |up: &Up| matches!(up, Up::Do(it) if matches!(it.act, Act::GoOn { thing, on, .. } if thing == id && on == Some(studio.0)));
+    assert_eq!(a.s.window.nova.asked.iter().filter(|it| goes(it)).count(), 1);
 }
