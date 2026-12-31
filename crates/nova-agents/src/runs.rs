@@ -840,6 +840,10 @@ mod unix {
         }
         // SAFETY: takes numbers only. That it is still the same program was looked at right before.
         unsafe { libc::kill(it.id as i32, if hard { libc::SIGKILL } else { libc::SIGTERM }) };
+        if !hard {
+            // One that pauses hears it only when it goes on.
+            stands(it.id, it.born, false);
+        }
     }
 
     pub fn stands(id: u32, birth: i64, on: bool) -> bool {
