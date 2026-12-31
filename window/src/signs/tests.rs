@@ -1015,7 +1015,8 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         let root = s.window.ui.root();
         s.window.ui.set_state(root, May(true));
         let does = if long {
-            format!("run {}\nwait", "check the till and what was paid back, ".repeat(5))
+            // What it says before it begins is what this line says while the step is in sight.
+            format!("say {}\nrun npm test\nwait", "Good, I check the till and what was paid back, ".repeat(5))
         } else {
             "wait".into()
         };
@@ -1026,11 +1027,6 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
             whole && s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty()
         });
         let (words, mut lends) = (s.one(".talk-says"), Lends::default());
-        if long {
-            // At the end of the talk this line says only since when, in few words. Further up it says the whole command.
-            s.window.ui.set_text(words, &"Running check the till and what was paid back, ".repeat(5));
-            s.window.ui.toggle_class(words, "brief", false);
-        }
         s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
         let looks = lends.out[&words];

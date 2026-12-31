@@ -173,6 +173,39 @@ fn a_command_that_runs_again_is_one_row_with_what_came_of_the_last_run() {
     assert_eq!(w.sees(), ["Ran the tests, 3 times | 46 passed"]);
 }
 
+/// "Worked in the terminal says nothing. A command without words of its own shows itself, in the letters of code. Nothing that looks
+/// like a key stands in it, and what is known by name keeps its words. With Ran 6 commands the last one is named in the same way"
+/// (LEAD, 31 December, #730).
+#[test]
+fn a_command_without_words_of_its_own_shows_itself() {
+    let code = |w: &Works| {
+        let one = |it| if let Is::Live { it, .. } = it { Some((it.words().to_owned(), it.code.clone())) } else { None };
+        w.0.rows(w.1).into_iter().filter_map(one).collect::<Vec<_>>()
+    };
+    let both = |says: &str, code: &str| (says.to_owned(), code.to_owned());
+    let (long, shown) = (
+        "cd /home/shop && npx prettier --check src/prices src/till src/receipts --token abc 2>&1",
+        "npx prettier --check src/prices src/till src/receipts --token ***",
+    );
+    let mut w = Works::new();
+    let next = w.runs(ran(long));
+    assert_eq!(code(&w), [both(shown, shown)], "while it runs");
+    w.ends(&next, ran(long));
+    assert_eq!(code(&w), [both(shown, shown)], "and when it is over");
+    w.does(ran(long));
+    assert_eq!(code(&w), [both(&format!("2 times {shown}"), shown)]);
+    w.does(ran("npm test"));
+    w.does(ran("git status"));
+    let known = [both("Ran the tests", ""), both("Used Git", "")];
+    assert_eq!(code(&w)[1..], known, "what is known by name keeps its words");
+    w.does(ran("node scripts/list.mjs"));
+    assert_eq!(code(&w), [both("Ran 5 commands, last node scripts/list.mjs", "node scripts/list.mjs")]);
+    let why = Call { why: "Look at the prices".into(), ..ran(long) };
+    let mut w = Works::new();
+    w.does(why);
+    assert_eq!(code(&w), [both("Look at the prices", "")], "nor what its agent says it is for");
+}
+
 /// Different commands stand for themselves up to three in a row. From the fourth on they are one row with the last one named.
 #[test]
 fn from_the_fourth_on_commands_are_one_row() {

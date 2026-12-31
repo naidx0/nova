@@ -285,9 +285,10 @@ fn a_command_that_was_cut_off_did_not_go_wrong() {
         Is::Live { it, .. } => [it.words(), &it.wrong, &it.came].map(str::to_owned),
         _ => panic!("no work"),
     };
-    assert_eq!(of(0), ["Worked in the terminal", "failed", ""]);
+    // "A command without words of its own shows itself" (LEAD, 31 December, #730). It said that it worked in the terminal.
+    assert_eq!(of(0), ["sleep 60", "failed", ""]);
     // Perhaps it never ran, so nobody says that it did.
-    assert_eq!(of(1), ["Working in the terminal", "", "stopped"]);
+    assert_eq!(of(1), ["sleep 60", "", "stopped"]);
 }
 
 /// It ran, nobody pressed stop, and nothing went wrong with it: a clock was over. That stands there in a story, too.
@@ -390,7 +391,8 @@ fn what_it_does_is_said_by_its_name() {
     put(&mut w, None, calls(Tool::Agent, "Looks at the tests", running, ""));
     assert_eq!(says(&w).1, "Waits for Looks at the tests");
     put(&mut w, None, Body::Words { text: "I".into(), done: false });
-    assert_eq!(says(&w).1, "Writing the answer");
+    // "The clock over the box jumps to 0 s when the answer begins. The time of the turn goes on until its end" (#730).
+    assert_eq!(says(&w), is(1_000, "Writing the answer"));
     // The end of its turn comes before the list hears of it: nothing is done any more, so both change in one picture.
     put(&mut w, None, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
     assert_eq!((w.app.desk.at_work(t), w.app.desk.paper(t).works), (None, true));
@@ -1127,8 +1129,8 @@ fn a_step_is_said_by_its_purpose() {
         [
             "  Show the tests of the branch",
             "\"One.\"",
-            // It writes a file as well.
-            "  Working in the terminal",
+            // Without the way into its folder and into a log.
+            "  git show origin/pr/16:tests/orders-shown-by-id.test.ts",
             "\"Two.\"",
             "  Run the tests",
             "\"Three.\"",
@@ -1311,15 +1313,15 @@ fn a_failure_moves_nothing_and_goes_only_when_the_same_goes_well() {
     let (done, failed) = (CallState::Done, CallState::Failed);
     ends(&mut w, "ls", done, "");
     ends(&mut w, "node scripts/deploy.mjs", failed, "exit 2");
-    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"]);
+    assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"]);
     ends(&mut w, "node scripts/list.mjs", done, "");
-    assert_eq!(reds(&w.0, w.1), ["Running a script: exit 2"], "another one has the same words");
+    assert_eq!(reds(&w.0, w.1), ["node scripts/deploy.mjs: exit 2"], "another one puts nothing right");
     for of in ["npm test", "rg a", "git status"] {
         ends(&mut w, of, done, "");
     }
     w.add(call(Tool::Read, "a.ts", None));
     w.add(call(Tool::Read, "b.ts", None));
-    let first = "Running a script: exit 2";
+    let first = "node scripts/deploy.mjs: exit 2";
     assert_eq!(reds(&w.0, w.1), [first]);
     w.says("I look why.");
     assert_eq!(reds(&w.0, w.1), [first], "it stays where it was, also when it speaks (#730)");
@@ -3004,7 +3006,7 @@ fn what_runs_on_behind_is_said_once() {
     w.all[0].write(vec![], vec![runs]);
     w.rest();
     let did: Vec<_> = w.rows(t).iter().filter_map(did_of).collect();
-    assert_eq!(did, ["Read a.ts", "Ran a script"], "nothing goes on any more");
+    assert_eq!(did, ["Read a.ts", "npm run dev"], "nothing goes on any more");
 }
 
 /// A thought stands with all of its words where it was thought, also with the headline that its program gave to it, and is in
@@ -4370,13 +4372,10 @@ fn a_no_is_said_once() {
         (vec![step(CallState::Refused), asked("rm -r old", no()), stopped()], vec![refused]),
         // The agent went on, and then the person did press Stop.
         (vec![step(CallState::Refused), asked("rm -r old", no()), words(), stopped()], vec![refused, "words", over]),
-        (
-            vec![step(CallState::Done), asked("rm -r old", AskState::Answered(Answer::Allow))],
-            vec!["Working in the terminal"],
-        ),
+        (vec![step(CallState::Done), asked("rm -r old", AskState::Answered(Answer::Allow))], vec!["rm -r old"]),
         // No step says it, or not yet.
-        (vec![step(CallState::Done), asked("rm -r new", no())], vec!["Working in the terminal", "Not allowed"]),
-        (vec![step(CallState::Done), asked("rm -r old", AskState::Open)], vec!["Working in the terminal", "open"]),
+        (vec![step(CallState::Done), asked("rm -r new", no())], vec!["rm -r old", "Not allowed"]),
+        (vec![step(CallState::Done), asked("rm -r old", AskState::Open)], vec!["rm -r old", "open"]),
     ] {
         let mut w = World::new(1);
         let t = w.thread(0, "Clean up");

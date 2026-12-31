@@ -4,6 +4,7 @@
 use nova_model::{Body, Call, CallState, Changes, Tool};
 use stencil_platform::PointerButton;
 use stencil_ui::NodeId;
+use stencil_ui::css::Property;
 
 use super::stream_tests::{Told, call, ran, read, runs, words};
 
@@ -199,4 +200,62 @@ fn a_head_ends_where_its_steps_end() {
         });
         assert!((ends[0] - ends[1]).abs() < 0.6, "{wide}: {ends:?}");
     }
+}
+
+/// "Under a step it is 42 points to the next head, under a thought 47. The same before every head" (LEAD, 31 December, #730).
+#[test]
+fn before_every_head_is_the_same_distance() {
+    let mut t = Told::new();
+    let steps = |t: &mut Told| {
+        t.does(read("src/till.ts"));
+        t.does(ran("npm test", "46 passed"));
+    };
+    steps(&mut t);
+    t.puts(words("Under a step."), 0);
+    steps(&mut t);
+    t.puts(Body::Thought { text: "Both of them round.".into(), took: Some(2_000) }, 0);
+    t.puts(words("Under a thought."), 0);
+    steps(&mut t);
+    t.does(ran("node scripts/list.mjs --all", ""));
+    t.puts(words("Under a command."), 0);
+    steps(&mut t);
+    t.s.run(600.0);
+    // From the middle of the line above it to the middle of its own: letters of another size have another box.
+    let mut lines: Vec<(f32, bool)> = vec![];
+    for (what, head) in [(".told-does .told-what", false), (".told-thinks", false), (".told-chapter .told-name", true)]
+    {
+        for node in t.s.all(what) {
+            let it = t.s.window.ui.rect_now(node).raw();
+            lines.push((it.y + it.h / 2.0, head));
+        }
+    }
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let far: Vec<_> = lines.windows(2).filter(|it| it[1].1).map(|it| it[1].0 - it[0].0).collect();
+    assert_eq!(far.len(), 3, "{}", t.s.text());
+    assert!(far.iter().all(|it| (it - far[0]).abs() < 0.6), "before each head: {far:?}");
+}
+
+/// "A command without words of its own shows itself, in the letters of code and on one line that fades at its end" (LEAD, 31
+/// December, #730).
+#[test]
+fn a_command_without_words_stands_in_the_letters_of_code() {
+    let mut t = Told::new();
+    let long = format!("npx prettier --check {}", "src/prices/receipts ".repeat(12).trim_end());
+    let (id, n) = t.does(runs(&long));
+    let mono = |t: &Told, what: &str| {
+        let node = t.s.all(what).pop().unwrap_or_else(|| panic!("no {what}: {}", t.s.text()));
+        let family = t.s.window.ui.node(node).style().computed.get(Property::FontFamily).clone();
+        format!("{family:?}").contains("Mono")
+    };
+    assert!(t.s.says(".told-what").starts_with("npx prettier --check"), "{}", t.s.text());
+    assert!(mono(&t, ".told-what"), "while it runs");
+    let high = |t: &mut Told| t.s.rect(t.s.one(".told-does"))[3];
+    assert_eq!(high(&mut t), 30.0, "one line");
+    t.says(id, n, Body::Call(ran(&long, "")), 0);
+    assert!(mono(&t, ".told-what .told-command"), "and when it is over");
+    assert_eq!(high(&mut t), 30.0);
+    let (what, line) = (t.s.rect(t.s.one(".told-what")), t.s.rect(t.s.one(".told-does")));
+    assert!(what[0] + what[2] <= line[0] + line[2] + 0.5, "{what:?} in {line:?}");
+    t.does(ran("npm test", "46 passed"));
+    assert!(!mono(&t, ".told-what"), "what is known by name has its words");
 }
