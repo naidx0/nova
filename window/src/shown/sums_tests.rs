@@ -519,24 +519,40 @@ fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
         let it = s.moment();
         assert_eq!((it.drawn, it.laid), (false, 0), "picture {n}");
     }
-    let many: Vec<_> = (0..50).map(|_| Body::Words { text: PARTY.into(), done: true }).collect();
-    let mut all = [std::time::Duration::MAX; 100];
+    // Beside the same fifty with numbers that nobody can change, as they were before there were others.
+    let fixed = PARTY
+        .replace("10 to 60 by 2, *24", "24")
+        .replace("€25 to €70 by 5, *45", "€45")
+        .replace("Guests * Food, a head + Guests * 18 + 570", "€2,082")
+        .replace("Guests * Food, a head", "€1,080")
+        .replace("Guests * €18", "€432")
+        .replace("With {Guests} guests it is {Together}, so {round(Together / Guests)} a head.", "All | €2,082");
+    assert!(!nova_model::sums::may_change(&fixed), "{fixed}");
+    let mut all = [[std::time::Duration::MAX; 100]; 2];
     for _ in 0..3 {
-        let mut s = answer("Good");
-        crate::talk::tests::hears(&mut s, many.clone());
-        let scroll = s.one(".talk-scroll");
-        for (n, frame) in all.iter_mut().enumerate() {
-            let begun = std::time::Instant::now();
-            // From where it is: what comes into sight is as high as it is, and moves the rest.
-            let y = if n == 0 { 0.0 } else { s.window.ui.node(scroll).scroll.y + 40.0 };
-            s.window.ui.set_scroll(scroll, 0.0, y);
-            s.frame();
-            *frame = begun.elapsed().min(*frame);
+        for (all, text) in all.iter_mut().zip([&*fixed, PARTY]) {
+            let many: Vec<_> = (0..50).map(|_| Body::Words { text: text.into(), done: true }).collect();
+            let mut s = answer("Good");
+            crate::talk::tests::hears(&mut s, many);
+            let scroll = s.one(".talk-scroll");
+            for (n, frame) in all.iter_mut().enumerate() {
+                let begun = std::time::Instant::now();
+                // From where it is: what comes into sight is as high as it is, and moves the rest.
+                let y = if n == 0 { 0.0 } else { s.window.ui.node(scroll).scroll.y + 40.0 };
+                s.window.ui.set_scroll(scroll, 0.0, y);
+                s.frame();
+                *frame = begun.elapsed().min(*frame);
+            }
         }
     }
-    all.sort();
-    println!("the first {first} s; a picture of 100 while scrolling, middle and worst: {:?} {:?}", all[50], all[99]);
-    assert!(all[99].as_millis() < 50, "{:?}", all[99]);
+    // The first one is a jump from the end to the beginning, with a whole screen of answers that were not there.
+    let jumps = [all[0][0], all[1][0]];
+    all.iter_mut().for_each(|it| it[1..].sort());
+    let [middle, worst] = [50, 99].map(|n| [all[0][n], all[1][n]]);
+    println!("fixed and free: the jump {jumps:?}, a picture while scrolling, middle {middle:?} and worst {worst:?}");
+    assert!(worst[1].as_millis() < 50, "{worst:?}");
+    assert!(jumps[1] < jumps[0] * 3, "as quick as before there were others: {jumps:?}");
+    assert!(middle[1] < middle[0] * 2, "{middle:?}");
 }
 
 /// One asks what a party costs, and the answer comes. `looks`: how the window looks.
