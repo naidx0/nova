@@ -361,10 +361,16 @@ fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws()
     let mut s = Screen::new();
     let mut lends = Some(played(&mut s));
     agents(&mut s, 1, "wait\n");
+    let has = |lends: &Option<Lends>| !lends.as_ref().unwrap().out.is_empty();
     for far in [false, true, false] {
         s.window.rate.far = far;
         seen(&mut s, &mut lends, 1.0, false);
-        assert_eq!(lends.as_ref().unwrap().out.is_empty(), far, "seen from afar: {far}");
+        // Before the system takes any the agent has begun, and that is by the clock on the wall.
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        while !far && !has(&lends) && Instant::now() < end {
+            seen(&mut s, &mut lends, 0.5, false);
+        }
+        assert_eq!(has(&lends), !far, "seen from afar: {far}");
     }
 }
 
