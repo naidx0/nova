@@ -87,6 +87,15 @@ fn counted() -> usize {
 /// Memory that is let go and not given back helps nobody. How much it is stands in the log of the run.
 #[test]
 fn what_is_let_go_of_large_changes_goes_back_to_the_system() {
+    // A Mac takes it back only from a program that was told so at its start, as Nova tells its engine. So this one starts
+    // itself once more: from macOS 26 on all of it stayed here without that.
+    if cfg!(target_os = "macos") && std::env::var_os("NOVA_TEST_LEAN").is_none() {
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        let name = "held::what_is_let_go_of_large_changes_goes_back_to_the_system";
+        again.args(["--exact", name, "--nocapture"]).env("NOVA_TEST_LEAN", "1");
+        assert!(nova_first::lean(&mut again).status().unwrap().success());
+        return;
+    }
     let room = tempfile::tempdir().unwrap();
     let find = || Some(nova_changes::Tools { git: nova_changes::find("git").unwrap(), gh: None });
     let shelf = nova_changes::Shelf::new(room.path().join("nova"), find);
