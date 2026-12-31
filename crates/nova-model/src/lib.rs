@@ -33,6 +33,7 @@ mod service;
 pub mod signals;
 mod site;
 mod skills;
+pub mod sources;
 pub mod terminal;
 mod thing;
 pub mod times;
@@ -61,7 +62,7 @@ pub use routines::Routine;
 pub use servers::Server;
 pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
 pub use site::*;
-pub use skills::{Skill, SkillId, SkillLink, SkillNotice, SkillSource};
+pub use skills::{Skill, SkillGoes, SkillGone, SkillId, SkillLink, SkillNotice, SkillSource, SkillWays};
 pub use thing::*;
 pub use times::Times;
 pub use tools::{

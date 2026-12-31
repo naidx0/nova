@@ -19,6 +19,10 @@ mod kept;
 mod places_tests;
 pub use hand::page_of;
 mod keys;
+/// The before and after of each change, which is built in the version before too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
