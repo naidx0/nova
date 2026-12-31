@@ -1,0 +1,204 @@
+"""Tests of the tools in this folder, without a network: `python3 tools/cloud/test_cloud.py`. git is real, in a folder of its own, and GitHub is a pretended `gh`."""
+import json, os, pathlib, stat, subprocess, sys, tempfile, unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import asks
+
+WHOLE = ["linux:engine", "linux:window", "windows:engine", "windows:window"]
+
+
+class Asks(unittest.TestCase):
+    def test_a_whole_part_is_cut_and_every_piece_is_asked_for_once(self):
+        jobs = asks.jobs("x\n\n" + "\n".join(f"Test: {it}" for it in WHOLE))
+        self.assertEqual([it["name"] for it in jobs][:3], ["linux engine 1", "linux engine 2", "linux window 3"])
+        cuts = {}
+        for it in jobs: cuts.setdefault(it["name"].rsplit(" ", 1)[0], []).append(it["cut"].split()[1])
+        self.assertEqual(cuts, {"linux engine": ["slice:1/2", "slice:2/2"], "linux window": ["slice:1/2", "slice:2/2"],
+                                "windows engine": [f"slice:{n}/4" for n in range(1, 5)], "windows window": [f"slice:{n}/4" for n in range(1, 5)]})
+        self.assertTrue(all("--retries 1" in it["cut"] for it in jobs))
+
+    def test_what_is_named_repeated_or_looked_at_stays_whole_and_is_asked_once(self):
+        for said in ("Test: windows:engine:all()", "Test: linux:window:test(a)", "Times: 20\nTest: windows:window", "Look: linux:window:test(a)", "Test: mac:engine"):
+            jobs = asks.jobs(said)
+            self.assertEqual((len(jobs), jobs[0]["cut"]), (1, ""), said)
+
+    def test_to_build_and_run_nothing_is_no_red(self):
+        self.assertEqual(asks.jobs("Test: linux:engine:none()")[0]["cut"], "--no-tests pass")
+
+    def test_a_landing_is_tested_on_its_own_branch_and_not_again_where_it_goes(self):
+        said = "Land 3\n\nLand: naid/land-3\nTest: linux:engine"
+        for branch, some in (("naid/land-3", True), ("naid/light-and-fast", False), ("naid/a-new-piece", False)):
+            out = subprocess.run([sys.executable, HERE / "asks.py"], input=said, capture_output=True, text=True, env={**os.environ, "GITHUB_REF_NAME": branch}).stdout
+            self.assertEqual(json.loads(out.split("jobs=")[1].split("\n")[0]) != [], some, branch)
+
+
+LOG = """   TRY 1 FAIL [   0.010s] (1/3) nova-a::all real_red
+   TRY 2 FAIL [   0.010s] (1/3) nova-a::all real_red
+thread 'real_red' panicked at src/a.rs:1:1:
+    no
+     Summary [   1.0s] 3 tests run: 2 passed (1 flaky), 1 failed
+   FLAKY 2/2 [   0.010s] (2/3) nova-a::all unsteady
+   TRY 2 FAIL [   0.010s] (1/3) nova-a::all real_red
+"""
+
+
+class Tells(unittest.TestCase):
+    def says(self, log, result="failure"):
+        with tempfile.TemporaryDirectory() as at:
+            folder = pathlib.Path(at, "logs/log-0"); folder.mkdir(parents=True); (folder / "log.txt").write_text(log)
+            env = {**os.environ, "GITHUB_REPOSITORY": "a/b", "GITHUB_RUN_ID": "1", "GITHUB_SHA": "0123456789", "GITHUB_REF_NAME": "x", "RESULT": result,
+                   "JOBS": json.dumps([{"name": "linux engine 1", "what": "", "only": "all()"}])}
+            return subprocess.run([sys.executable, HERE / "tells.py"], cwd=at, env=env, capture_output=True, text=True, check=True).stdout
+
+    def test_a_red_after_two_tries_is_named_once_and_what_came_and_went_is_named_too(self):
+        said = self.says(LOG)
+        self.assertEqual(said.count("`nova-a::all real_red`"), 1)
+        self.assertNotIn("times", said)
+        self.assertIn("came and went: `nova-a::all unsteady`", said)
+
+    def test_a_red_without_a_second_try_is_named_and_counted_as_before(self):
+        one = "        FAIL [   0.010s] (1/3) nova-a::all real_red\n"
+        self.assertIn("`nova-a::all real_red`: 2 times", self.says(one * 2 + "     Summary [   1.0s] 3 tests run: 1 failed\n" + one))
+
+
+def git(at, *a, ok=True):
+    done = subprocess.run(["git", "-C", str(at), *a], capture_output=True, text=True)
+    if ok and done.returncode: raise AssertionError(f"git {a}: {done.stderr}")
+    return done.stdout.strip()
+
+
+GH = """#!%s
+import json, os, sys
+at = json.load(open(os.environ["PRETENDED"])); path = sys.argv[2]
+for part, said in at.items():
+    if part in path: print(said if isinstance(said, str) else json.dumps(said)); sys.exit()
+sys.exit("nothing pretended for " + path)
+"""
+
+
+class Land(unittest.TestCase):
+    BASE = "naid/base"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); at = pathlib.Path(self.tmp.name).resolve()
+        self.far, self.at, self.said = at / "far.git", at / "here", at / "said.json"
+        subprocess.run(["git", "init", "-q", "--bare", self.far], check=True); subprocess.run(["git", "init", "-q", "-b", "naid/base", self.at], check=True)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("core.hooksPath", "/dev/null")): git(self.at, "config", k, v)
+        git(self.at, "remote", "add", "origin", str(self.far))
+        self.write({"a.txt": "1\n2\n3\n", "b.txt": "b\n", "window/look.css": "a{}\n"}); self.commit("begin"); git(self.at, "push", "-q", "origin", "naid/base")
+        gh = at / "bin/gh"; gh.parent.mkdir(); gh.write_text(GH % sys.executable); gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
+        self.env = {**os.environ, "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "PRETENDED": str(self.said)}; self.pretend({})
+
+    def tearDown(self): self.tmp.cleanup()
+    def write(self, files):
+        for name, words in files.items(): p = self.at / name; p.parent.mkdir(exist_ok=True); p.write_text(words)
+    def commit(self, words): git(self.at, "add", "-A"); git(self.at, "commit", "-qm", words); return git(self.at, "rev-parse", "HEAD")
+    def pretend(self, it): self.said.write_text(json.dumps(it))
+    def piece(self, name, files, begin="origin/naid/base"):
+        git(self.at, "checkout", "-q", "-B", name, begin); self.write(files); head = self.commit(name); git(self.at, "push", "-q", "origin", name); git(self.at, "checkout", "-q", "naid/base"); return head
+    def far_head(self, name): return git(self.far, "rev-parse", "--verify", "-q", f"refs/heads/{name}", ok=False)
+    def land(self, *a, ready=None):
+        if ready is not None: (self.at.parent / "ready.txt").write_text(ready); a = (*a, "--ready", str(self.at.parent / "ready.txt"))
+        done = subprocess.run([sys.executable, HERE / "land.py", a[0], *(["--base", self.BASE] if a[0] == "join" else []), *a[1:]], cwd=self.at, env=self.env, capture_output=True, text=True)
+        return done.returncode, done.stdout + done.stderr
+    def ran(self, branch, end="success", jobs=None, logs=None):
+        """What GitHub would say of the newest run of a branch."""
+        head = self.far_head(branch); asked = asks.jobs(git(self.far, "log", "-1", "--format=%B", head))
+        names = {it["name"]: end for it in asked} | (jobs or {}); n = 1000 + sum(map(ord, branch))
+        return {f"head_sha={head}": {"workflow_runs": [{"id": n, "head_sha": head, "head_branch": branch, "status": "completed", "conclusion": end, "html_url": f"run/{n}"}]},
+                f"runs/{n}/jobs": {"jobs": [{"id": n * 100 + k, "name": name, "status": "completed", "conclusion": c} for k, (name, c) in enumerate([("asks", "success"), *names.items()])]},
+                **{f"jobs/{n * 100 + k}/logs": (logs or {}).get(name, "") for k, name in enumerate(["asks", *names])}}
+
+    def test_without_the_word_nothing_goes_up(self):
+        a = self.piece("naid/a", {"a.txt": "1\n2\n4\n"})
+        code, said = self.land("join", ready=f"READY: `naid/a` {a[:9]} nobody sees it")
+        self.assertEqual(code, 0, said); self.assertIn("would join naid/a", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*--push")
+        self.assertEqual(git(self.far, "for-each-ref", "--format=%(refname:short)").split(), ["naid/a", "naid/base"])
+
+    def test_what_shows_something_new_needs_the_yes(self):
+        a, b, c, d = (self.piece(f"naid/{k}", {f"{k}.txt": "x\n"}) for k in "wxyz"); css = self.piece("naid/css", {"window/look.css": "a{color:red}\n"})
+        ready = "\n".join([f"READY: naid/w {a}", f"READY: naid/x {b} seen", f"READY: naid/y {c} seen, approved: entry 13", f"READY: naid/z {d} nobody sees it", f"READY: naid/css {css} nobody sees it"])
+        code, said = self.land("join", "--push", ready=ready); self.assertEqual(code, 0, said)
+        for name, why in (("naid/w", "does not say"), ("naid/x", "no yes"), ("naid/css", "window/look.css")): self.assertRegex(said, f"left out {name}: .*{why}")
+        files = git(self.far, "ls-tree", "--name-only", "naid/land-1").split(); self.assertIn("y.txt", files); self.assertIn("z.txt", files); self.assertNotIn("w.txt", files); self.assertNotIn("x.txt", files)
+        self.assertIn("approved: entry 13", git(self.far, "log", "-1", "--format=%B", "naid/land-1"))
+
+    def test_only_a_commit_that_is_on_its_branch_is_joined(self):
+        self.piece("naid/a", {"a.txt": "x\n"}); other = self.piece("naid/b", {"b.txt": "x\n"})
+        code, said = self.land("join", ready=f"READY: naid/a {other} nobody sees it\nREADY: naid/none {other} nobody sees it")
+        self.assertRegex(said, "left out naid/a: .*not on"); self.assertRegex(said, "left out naid/none: "); self.assertEqual(code, 1)
+
+    def test_a_clash_is_left_out_and_the_rest_goes(self):
+        a = self.piece("naid/a", {"a.txt": "1\nA\n3\n"}); b = self.piece("naid/b", {"a.txt": "1\nB\n3\n"}); c = self.piece("naid/c", {"b.txt": "c\n"})
+        code, said = self.land("join", "--push", ready="\n".join(f"READY: naid/{k} {h} nobody sees it" for k, h in (("a", a), ("b", b), ("c", c))))
+        self.assertEqual(code, 0, said); self.assertRegex(said, "left out naid/b: .*a.txt")
+        self.assertEqual(git(self.far, "show", "naid/land-1:a.txt"), "1\nA\n3"); self.assertEqual(git(self.far, "show", "naid/land-1:b.txt"), "c")
+
+    def test_a_clash_that_the_preview_solved_is_solved_the_same_way_and_said(self):
+        a = self.piece("naid/a", {"a.txt": "1\nA\n3\n"}); b = self.piece("naid/b", {"a.txt": "1\nB\n3\n"})
+        git(self.at, "checkout", "-q", "-B", "naid/preview", a); git(self.at, "merge", "-q", b, ok=False); self.write({"a.txt": "1\nA and B\n3\n"}); self.commit("Merge"); git(self.at, "push", "-q", "origin", "naid/preview"); git(self.at, "checkout", "-q", "naid/base")
+        code, said = self.land("join", "--push", "--learn", "naid/preview", ready=f"READY: naid/a {a} nobody sees it\nREADY: naid/b {b} nobody sees it")
+        self.assertEqual(code, 0, said); self.assertRegex(said, "naid/b.*solved as in naid/preview: a.txt"); self.assertEqual(git(self.far, "show", "naid/land-1:a.txt"), "1\nA and B\n3")
+
+    def test_the_checkout_of_who_runs_it_stays_as_it_is(self):
+        a = self.piece("naid/a", {"a.txt": "x\n"}); self.write({"b.txt": "mine\n"}); self.land("join", "--push", ready=f"READY: naid/a {a} nobody sees it")
+        self.assertEqual(git(self.at, "status", "--porcelain"), "M b.txt"); self.assertEqual(git(self.at, "branch", "--show-current"), "naid/base"); self.assertEqual(len(git(self.at, "worktree", "list").splitlines()), 1)
+
+    def up(self, *pieces):
+        ready = "\n".join(f"READY: naid/{k} {self.piece(f'naid/{k}', files)} nobody sees it" for k, files in pieces); code, said = self.land("join", "--push", ready=ready); self.assertEqual(code, 0, said); return self.far_head("naid/land-1")
+
+    def test_the_base_moves_only_with_the_word_and_to_the_commit_that_was_green(self):
+        head = self.up(("a", {"a.txt": "x\n"})); before = self.far_head(self.BASE); self.pretend(self.ran("naid/land-1"))
+        code, said = self.land("move", "1"); self.assertEqual((code, self.far_head(self.BASE)), (0, before), said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*move 1 --move-the-base")
+        code, said = self.land("move", "1", "--move-the-base"); self.assertEqual((code, self.far_head(self.BASE)), (0, head), said)
+
+    def test_the_base_does_not_move_on_a_red_an_unfinished_or_an_empty_run(self):
+        self.up(("a", {"a.txt": "x\n"})); before = self.far_head(self.BASE); good = self.ran("naid/land-1")
+        run = next(k for k in good if k.startswith("head_sha")); jobs = next(k for k in good if k.endswith("/jobs"))
+        cases = {"red": self.ran("naid/land-1", "failure"), "no run": {run: {"workflow_runs": []}},
+                 "still goes": {**good, run: {"workflow_runs": [{**good[run]["workflow_runs"][0], "status": "in_progress", "conclusion": None}]}},
+                 "green without its tests": {**good, jobs: {"jobs": good[jobs]["jobs"][:1]}},
+                 "one job skipped": self.ran("naid/land-1", jobs={"linux engine 1": "skipped"})}
+        for what, it in cases.items():
+            self.pretend(it); code, said = self.land("move", "1", "--move-the-base"); self.assertEqual((code != 0, self.far_head(self.BASE)), (True, before), f"{what}: {said}"); self.assertIn("NEXT: ", said.splitlines()[-1])
+
+    def test_the_base_does_not_move_when_it_went_on(self):
+        self.up(("a", {"a.txt": "x\n"})); self.pretend(self.ran("naid/land-1")); self.write({"b.txt": "on\n"}); on = self.commit("on"); git(self.at, "push", "-q", "origin", self.BASE)
+        code, said = self.land("move", "1", "--move-the-base"); self.assertNotEqual(code, 0); self.assertEqual(self.far_head(self.BASE), on); self.assertIn("went on", said); self.assertIn("join --again 1", said.splitlines()[-1])
+
+    RED = "        TRY 2 FAIL [   0.010s] (1/3) nova-a::all talk::real_red\n     Summary [   1.0s] 3 tests run: 1 failed\n"
+    def test_a_red_is_asked_for_each_piece_alone_and_for_the_base(self):
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); self.pretend(self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED}))
+        code, said = self.land("look", "1"); self.assertIn("talk::real_red", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*look 1 --push"); self.assertEqual(self.far_head("naid/land-1-0"), "")
+        code, said = self.land("look", "1", "--push")
+        for n, a, b in ((0, "1\n2\n3", "b"), (1, "x", "b"), (2, "1\n2\n3", "x")):
+            self.assertEqual((git(self.far, "show", f"naid/land-1-{n}:a.txt"), git(self.far, "show", f"naid/land-1-{n}:b.txt")), (a, b)); words = git(self.far, "log", "-1", "--format=%B", f"naid/land-1-{n}")
+            self.assertEqual([l for l in words.splitlines() if l.startswith("Test:")], ["Test: linux:engine:test(=talk::real_red)"]); self.assertNotIn("Issue:", words)
+
+    def asked(self, *red):
+        """The joined tree was red and each was asked alone: these were red."""
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED}); self.pretend(whole); self.land("look", "1", "--push")
+        for n in range(3): whole |= self.ran(f"naid/land-1-{n}", *(("failure", None, {"linux engine 1": self.RED}) if n in red else ()))
+        self.pretend(whole); return self.land("look", "1")
+    def test_the_guilty_one_is_named_and_left_out_next_time(self):
+        code, said = self.asked(2); self.assertRegex(said, "naid/b.*red alone"); self.assertRegex(said.splitlines()[-1], "^NEXT: .*join --again 1 --without naid/b --push")
+        code, said = self.land("join", "--again", "1", "--without", "naid/b", "--push"); self.assertEqual(code, 0, said); self.assertEqual(git(self.far, "show", "naid/land-2:a.txt") + git(self.far, "show", "naid/land-2:b.txt"), "xb")
+    def test_a_red_of_the_base_is_nobodys_fault(self):
+        code, said = self.asked(0, 1, 2); self.assertIn("red on the base", said); self.assertNotIn("--without", said)
+    def test_when_none_is_red_alone_they_are_halved(self):
+        code, said = self.asked(); self.assertIn("none is red alone", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*join --again 1 --without naid/b --push")
+    def test_what_does_not_build_is_asked_again_whole_for_each(self):
+        self.up(("a", {"a.txt": "x\n"})); self.pretend(self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": "error[E0425]: cannot find\n"})); self.land("look", "1", "--push")
+        self.assertIn("Test: linux:engine:none()", git(self.far, "log", "-1", "--format=%B", "naid/land-1-1"))
+
+
+class Ready(unittest.TestCase):
+    def test_a_line_in_an_issue_counts_only_from_the_owner_and_a_yes_only_from_a_lead(self):
+        import land
+        said = [("somebody", "READY: naid/evil 1234567 nobody sees it"), ("naidx0", "READY: naid/a 1234567 seen, approved: entry 4"), ("naidx0", "LEAD: (cloud)\n\nREADY: **`naid/b`, head 2234567** seen, approved: entry 5"), ("naidx0", "READY: naid/c 3234567 seen"), ("naidx0", "READY: naid/c 4234567 nobody sees it")]
+        got = {it.branch: it for it in land.said_ready(said)}
+        self.assertEqual(set(got), {"naid/a", "naid/b", "naid/c"}); self.assertEqual((got["naid/a"].seen, got["naid/a"].yes), (True, None)); self.assertEqual((got["naid/b"].head, got["naid/b"].yes), ("2234567", "entry 5")); self.assertEqual((got["naid/c"].head, got["naid/c"].seen), ("4234567", False))
+
+
+if __name__ == "__main__": unittest.main()
