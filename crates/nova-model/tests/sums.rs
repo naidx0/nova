@@ -247,6 +247,28 @@ fn an_amount_can_be_named_with_what_stands_behind_it() {
     }
 }
 
+/// `1 000 to 5 000` are a thousand and five thousand, for who changes it and for what follows from it. And what has more digits
+/// than anybody reads is no number at all.
+#[test]
+fn thousands_with_a_blank_between_them_have_two_ends_too() {
+    for (gap, ends) in
+        [(" ", "1 000 to 5 000 by 500, *2 500"), ("\u{a0}", "1\u{a0}000 to 5\u{a0}000 by 500, *2\u{a0}500")]
+    {
+        let (sums, sheet) = numbers(&format!("Stems | {ends}\nTwice | Stems * 2"));
+        let (_, _, it) = sums.free().next().unwrap();
+        assert_eq!((it.low, it.high, it.by, it.guess), (1000.0, 5000.0, 500.0, Some(2500.0)));
+        assert_eq!(says(&sums, &sheet, &[]), [format!("Stems 2{gap}500"), format!("Twice 5{gap}000")]);
+        assert_eq!(says(&sums, &sheet, &[("Stems", 5000.0)])[1], format!("Twice 10{gap}000"));
+    }
+    let long = format!("0.{}1", "0".repeat(60));
+    let (sums, sheet) = numbers(&format!("a | 1 to 9, *5\nb | 0 to {long}, *{long}\nc | {long}\nd | a * {long}"));
+    assert_eq!(sums.free().count(), 1);
+    assert_eq!(
+        says(&sums, &sheet, &[])[1..],
+        [format!("b 0 to {long}, *{long}"), format!("c {long}"), format!("d a * {long}")]
+    );
+}
+
 /// No more digits than one reads, and as many at each step.
 #[test]
 fn a_result_has_as_many_digits_as_one_reads() {

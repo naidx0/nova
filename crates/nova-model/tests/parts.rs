@@ -169,11 +169,31 @@ fn a_number_is_shown_as_its_agent_writes_numbers() {
         ("-50,000 to 50,000", -1250.0, "-1,250"),
         ("$-500 to $1,500", -500.0, "-$500"),
         ("1 % to 8 % by 0.5 %, *4 %", 4.0, "4.0 %"),
+        ("1 000 to 5 000", 2500.0, "2 500"),
+        ("1 000 to 5 000 by 100, *2 500", 5000.0, "5 000"),
+        ("1\u{202f}000 € to 5\u{202f}000 €, *2\u{202f}500 €", 2500.0, "2\u{202f}500 €"),
+        ("0 to 12 000 km", 900.0, "900 km"),
+        ("1'000 to 5'000", 2500.0, "2'500"),
     ] {
         let it = number(&format!("? | {line}"));
         assert_eq!(it.says(is), says, "{line}");
         assert_eq!(it.of(says), Some(is), "{line}: and read again");
     }
+}
+
+/// Nobody means one with so many digits, and its smallest step would be nothing. It stands there as its words.
+#[test]
+fn a_number_with_more_digits_than_anybody_reads_is_none() {
+    let long = |digits: usize| format!("0.{}1", "0".repeat(digits - 2));
+    let ends = |digits: usize| format!("0 to {}", long(digits));
+    assert!(matches!(field(&format!("? | {}", ends(40))), Field::Number(_)));
+    for digits in [41, 400] {
+        assert_eq!(field(&format!("? | {}", ends(digits))), words(&ends(digits), ""), "{digits}");
+        let zeros = format!("{} to 5", "0".repeat(digits));
+        assert_eq!(field(&format!("? | {zeros}")), words(&zeros, ""), "{digits}");
+    }
+    let Field::Number(it) = field("? | 0 to 5, *2") else { panic!() };
+    assert_eq!(it.of(&long(400)), None);
 }
 
 /// What a person types is read as one writes it, never past the ends. A step ends on the next one that there is.
