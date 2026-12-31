@@ -96,6 +96,10 @@ pub(crate) trait Speak: Send + 'static {
         true
     }
     fn refresh(&mut self, _desk: &mut Desk) {}
+    /// What runs now is over when nothing comes for a while, so each piece of words has to come here.
+    fn hears_each(&self, _desk: &Desk) -> bool {
+        false
+    }
     /// In words for the person, where these complaints of its program have a known cause.
     fn why_it_ended(&self, _complaints: &str) -> Option<String> {
         None
@@ -167,8 +171,8 @@ pub(crate) struct Desk {
     asks: HashMap<String, (AskKind, Value)>,
     forms: Vec<Form>,
     steers: Vec<String>,
-    /// Those of them that went to a helper.
-    to_helpers: HashSet<String>,
+    /// Sending these again after a lost reply can deliver them twice.
+    needs_receipt: HashSet<String>,
     /// What stands in them.
     texts: HashMap<String, String>,
     /// These the agent was told to leave out, and what became of them until it has read that.
@@ -522,8 +526,12 @@ impl Desk {
         known.into_iter().for_each(|(used, all)| self.fill(Fill { used, all, ..Fill::default() }));
     }
 
-    pub fn who(&mut self, signed_in: bool, models: Vec<ModelInfo>) {
-        self.events.push(Event::Who { signed_in, models });
+    pub fn efforts(&mut self, model: String, efforts: Vec<String>) {
+        self.events.push(Event::Efforts { model, efforts });
+    }
+
+    pub fn who(&mut self, signed_in: Option<bool>, models: Vec<ModelInfo>, selected: Option<&str>) {
+        self.events.push(Event::Who { signed_in, models, selected: selected.map(Into::into) });
     }
 
     pub fn named(&mut self, name: &str) {
@@ -688,10 +696,27 @@ impl Desk {
         (asks.filter(|request| !request.is_null()), std::mem::take(&mut self.forms))
     }
 
+    pub fn needs_receipt(&mut self, key: &str) {
+        self.needs_receipt.insert(key.into());
+    }
+
     pub fn steered(&mut self, key: &str, taken: bool) {
+        self.steer_outcome(key, Some(taken));
+    }
+
+    pub fn steer_outcome(&mut self, key: &str, taken: Option<bool>) {
         let Some(at) = self.steers.iter().position(|open| open == key) else { return };
         self.steers.remove(at);
-        self.to_helpers.remove(key);
+        self.needs_receipt.remove(key);
+        let taken = match taken {
+            Some(taken) => taken,
+            // An uncertain withdrawal cannot undo a confirmed delivery.
+            None if key.starts_with(LEAVE_OUT) => false,
+            None => {
+                self.texts.remove(key);
+                return;
+            }
+        };
         if key.starts_with(NEWS) {
             self.later.extend(self.texts.remove(key).filter(|_| !taken));
             return;
@@ -867,8 +892,8 @@ impl Desk {
         self.gone = true;
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
-        // The helper may have read what it was sent, so of that nothing is said.
-        let unknown = std::mem::take(&mut self.to_helpers);
+        // Without a receipt the turn ends with these marked unsure.
+        let unknown = std::mem::take(&mut self.needs_receipt);
         for key in std::mem::take(&mut self.steers).into_iter().filter(|it| !is_ours(it) && !unknown.contains(it)) {
             self.events.push(Event::Steered { key, taken: false });
         }
@@ -1132,7 +1157,7 @@ async fn speak_with(
                 }
                 Some(Tell::ToHelper { key, part, text }) => {
                     desk.steers.push(key.clone());
-                    desk.to_helpers.insert(key.clone());
+                    desk.needs_receipt(&key);
                     speak.tell_helper(key, &part, nova_model::explained(text), &mut desk);
                 }
                 Some(Tell::TakeBack { key }) => desk.take_back(&key, &mut speak),
@@ -1232,7 +1257,7 @@ async fn speak_with(
                 Some(line) => {
                     speak.hear(line, &mut desk);
                     (lines, came) = (lines + 1, true);
-                    if short.as_ref().is_some_and(Source::is_wanted) && desk.goes_on_so() {
+                    if short.as_ref().is_some_and(Source::is_wanted) && desk.goes_on_so() && !speak.hears_each(&desk) {
                         desk.events.push(Event::Straight(lines));
                     }
                 }

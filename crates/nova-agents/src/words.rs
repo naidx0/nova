@@ -874,6 +874,10 @@ pub(crate) fn no_auto(label: &str) -> String {
     format!("{label} has no Auto here, so it asks before commands.")
 }
 
+pub(crate) fn too_old_to_hold(label: &str) -> String {
+    format!("{label} cannot be told what it may do. Bring it up to date.")
+}
+
 /// The person chose this, and its program would do more.
 pub(crate) fn not_held(label: &str, rights: Rights) -> String {
     let what = match rights {

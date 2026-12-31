@@ -17,8 +17,8 @@ pub fn extends() -> bool {
     true
 }
 
-pub fn hello_there(then: impl FnOnce(bool) + Send + 'static) {
-    then(false);
+pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    then(Some(false));
 }
 
 impl Pages {
@@ -72,6 +72,9 @@ never! {
     allow(id: PageId, yes: bool);
     starts(address: &str);
     answer(id: PageId, yes: bool, text: Option<&str>);
+    last(id: PageId) -> Option<Vec<u8>>;
+    shows_last(id: PageId, on: bool);
+    lasts() -> (usize, usize);
     still(id: PageId, done: impl FnOnce(Option<Vec<u8>>) + 'static);
     glance(id: PageId, wide: u32, done: impl FnOnce(Option<Vec<u8>>) + 'static);
     follow(id: PageId, on: bool);

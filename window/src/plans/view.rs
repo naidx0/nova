@@ -59,6 +59,20 @@ impl Area for Page {
         if !news.any(mine) && !news.own::<Plans>() {
             return;
         }
+        // Without a plan of Nova's it is the list that the agent keeps for itself, to be read.
+        if nova.desk.plan(thing).is_none()
+            && !nova.see::<Plans>().writes.contains(&thing)
+            && nova.desk.list_of(thing).is_some()
+        {
+            ui!(retain doc, self.at =>
+                <div class="pl-all">
+                    <div ref={&mut self.page} id={page_id(thing)} class="pl-page scrolls" role="group" aria-label={words::OWN_LIST} tabindex="0">
+                        <div class="pl-in pl-list">{|doc: &mut Document, at| glass::of_list(doc, at, nova, thing)}</div>
+                    </div>
+                </div>
+            );
+            return;
+        }
         let none = Plan::new(thing, 0);
         let it = nova.desk.plan(thing).unwrap_or(&none);
         let plans = nova.see::<Plans>();
