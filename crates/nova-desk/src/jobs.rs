@@ -1,10 +1,38 @@
 //! What goes on for a session without its turn: servers, commands, and what stands in its side. Each computer says its list
 //! whole, so nothing is kept here that it did not say.
 
-use nova_model::{Act, Job, JobId, JobState, Kind, ThingId};
+use nova_model::{Act, Job, JobId, JobState, Kind, Ms, ThingId, Weight};
 
 use crate::places::View;
 use crate::{Desk, PaneId, Reach, Show};
+
+/// One that was left behind, for the line in its session.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftBehind {
+    pub job: Job,
+    pub name: String,
+    /// "1.8 GB"
+    pub holds: String,
+}
+
+/// STUB
+impl Desk {
+    pub fn ask_weights(&mut self) {}
+    pub(crate) fn heard_weights(&mut self, _: usize, _: Vec<Weight>) {}
+    pub fn job_holds(&self, _: &Job) -> Option<String> {
+        None
+    }
+    pub fn left_alone(&self, _: &Job) -> Option<u32> {
+        None
+    }
+    pub fn again_until(&self) -> Option<Ms> {
+        None
+    }
+    pub fn left_behind(&self, _: ThingId) -> Option<LeftBehind> {
+        None
+    }
+    pub fn keep_job(&mut self, _: ThingId, _: JobId) {}
+}
 
 impl Desk {
     pub(crate) fn heard_jobs(&mut self, h: usize, all: Vec<Job>) {

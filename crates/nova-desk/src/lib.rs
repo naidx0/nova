@@ -103,6 +103,7 @@ pub use groups::{Group, Left, Lines, SIZES};
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
+pub use jobs::LeftBehind;
 pub use keys::{Command, KEYS, Key, command};
 pub use line::{Meter, Number, is_full, load_meters, load_words, percent, size, speed};
 pub use list::{Computer, Entry, Look, Need, Open, Project, Sentence, WaitsFor};
@@ -464,6 +465,8 @@ enum Asked {
     Logged,
     /// What takes that computer, or with true its disk.
     Takes(bool),
+    /// What each job holds there.
+    Holds,
     Library,
     Came(came::Of),
     Made(String),
@@ -1664,6 +1667,9 @@ impl Desk {
                 }
                 *self.hosts[h].takes.of(disk) = Some((self.now, all));
                 self.show(Show::Takes);
+            }
+            (Asked::Holds, got) => {
+                self.heard_weights(h, if let Ok(Got::Holds(all)) = got { all } else { vec![] });
             }
             (Asked::Came(of), got) => self.came_came(h, id, of, got),
             (Asked::Library, Ok(Got::Library(all))) => {
