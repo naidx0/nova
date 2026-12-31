@@ -30,6 +30,7 @@ mod panels;
 mod picker;
 mod plans;
 mod proof;
+mod proof_storm;
 mod real;
 mod saw;
 mod sees;
