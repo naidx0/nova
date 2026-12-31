@@ -822,6 +822,29 @@ fn a_window_that_wakes_a_little_early_waits_for_its_second() {
     WALL.set(None);
 }
 
+/// A picture that took 85 ms made the window wake 85 ms before the second, as what was left was reckoned from its end and asked
+/// for from its beginning. What was held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_slow_picture_does_not_wake_the_window_before_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    let (from, begins) = (s.now + (second + 500 - crate::nova::now()) as f64, second + 500);
+    WALL.set(Some(begins));
+    s.frame_at(from);
+    // It is still the same picture for the document, and at the wall this much of it is over.
+    for (took, words) in [(85, "two"), (300, "three")] {
+        WALL.set(Some(begins + took));
+        super::held(&mut s.window.ui, node, words);
+    }
+    let due = s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    assert_eq!(due - from, 500.0, "from the beginning of the picture to its second");
+    WALL.set(Some(begins + (due - from) as Ms));
+    s.frame_at(due);
+    assert_eq!(s.window.ui.text_content(node), "three");
+    WALL.set(None);
+}
+
 /// One that is gone is forgotten with the next that changes.
 #[test]
 fn a_row_that_went_wakes_nobody() {
