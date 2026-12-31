@@ -468,6 +468,14 @@ impl Reach for Mac {
         self.line.pause(REACTS)
     }
 
+    fn held_key(&self, _: Option<&Part>, _: &str, _: bool) -> Step<()> {
+        Err("No key can be held yet.".into())
+    }
+
+    fn drag(&self, _: (i32, i32), _: (i32, i32), _: &dyn Fn(bool) -> Step<()>) -> Step<()> {
+        Err("On a Mac nothing can be dragged in the background. Find another way, or use yourTurn(\"why\").".into())
+    }
+
     fn scroll(&self, part: Option<&Part>, down: bool) -> Step<bool> {
         let parts = self.look(false)?;
         let bars = parts.iter().filter_map(|p| Some((p, get(self.all.borrow().get(p.at)?, "AXVerticalScrollBar")?)));

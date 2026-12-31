@@ -429,6 +429,14 @@ impl Reach for Win {
         })
     }
 
+    fn held_key(&self, _: Option<&Part>, _: &str, _: bool) -> Step<()> {
+        Err("No key can be held yet.".into())
+    }
+
+    fn drag(&self, _: (i32, i32), _: (i32, i32), _: &dyn Fn(bool) -> Step<()>) -> Step<()> {
+        Err("Nothing can be dragged yet.".into())
+    }
+
     fn scroll(&self, part: Option<&Part>, down: bool) -> Step<bool> {
         list::wait_for(self.root, &self.line)?;
         let one;
