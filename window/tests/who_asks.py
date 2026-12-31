@@ -35,7 +35,7 @@ class Trace:
 
     def reads(self, text, pid):
         """Each piece that is there at a mark counts for who asked for it."""
-        heads, asked, stacks, seen = {}, [], collections.defaultdict(list), collections.Counter()
+        heads, asked, stacks, seen = {}, [], collections.defaultdict(lambda: collections.defaultdict(list)), collections.Counter()
         with open(text, encoding="utf-8", errors="replace") as all_:
             for line in all_:
                 it = [word.strip() for word in line.rstrip().split(",")]
@@ -43,12 +43,12 @@ class Trace:
                 if it[0] in ("VirtualAlloc", "VirtualFree", "Stack") and it[0] not in heads: heads[it[0]] = it; continue
                 if it[0] in ("VirtualAlloc", "VirtualFree"):
                     if re.search(rf"\(\s*{pid}\)", it[2]): asked.append(it)
-                elif it[0] == "Stack": stacks[it[1], it[2]].append(it[-1])
+                elif it[0] == "Stack": stacks[it[1]][it[2]].append(it[-1])
         print("\nWHO heads", heads, "\nWHO first", asked[:2], len(asked), "asked,", len(stacks), "stacks", seen.most_common(6))
         if not asked: return
         head = [it.lower() for it in heads["VirtualAlloc"]]
         def at(*names): return next(n for n, it in enumerate(head) if any(name in it for name in names))
-        base, end, flags, thread = at("base"), at("end"), at("flags"), at("thread") if any("thread" in it for it in head) else None
+        base, end, flags = at("base"), at("end"), at("flags")
         there, marks, was = {}, list(self.marks), {}
         def says(name):
             by, whole = collections.Counter(), collections.Counter()
@@ -68,8 +68,8 @@ class Trace:
             except ValueError: continue
             what = it[flags].upper()
             if it[0] == "VirtualAlloc" and "COMMIT" in what:
-                way = [word for word in stacks.get((it[1], it[thread]) if thread else (), ())]
-                if not way: way = next((stacks[key] for key in ((it[1], one) for one in it[3:]) if key in stacks), [])
+                # The line itself does not name its thread. Two that ask within the same millionth of a second are rare.
+                way = next((them for them in stacks[it[1]].values() if any("alloc" in word.lower() for word in them)), next(iter(stacks[it[1]].values()), []))
                 theirs = [word for word in way if not word.lower().startswith(THROUGH)]
                 who = theirs[0].split("!")[0] if theirs else "nobody that was written down"
                 there[first] = (last - first, who, " < ".join(theirs[:7]))

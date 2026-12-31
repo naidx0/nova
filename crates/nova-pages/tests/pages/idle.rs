@@ -132,7 +132,13 @@ fn what_the_first_page_takes_after_a_long_rest() {
             match way {
                 0 => {
                     w.pages.warm();
-                    w.until("its sleep", || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true)));
+                    // An engine that is busy says no, and is asked again a quarter of a minute later.
+                    let slept = || w.news.borrow().iter().any(|(_, n)| *n == News::Asleep(true));
+                    let end = Instant::now() + Duration::from_secs(60);
+                    while !slept() && Instant::now() < end {
+                        w.breathe();
+                    }
+                    assert!(slept(), "the empty page never slept");
                 }
                 1 => {
                     w.pages.warm();
