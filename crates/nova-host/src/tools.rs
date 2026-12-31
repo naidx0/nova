@@ -5348,7 +5348,7 @@ pub fn about(
     let mut text = if me.nova {
         NOVA.to_owned()
     } else {
-        format!("{} You are session {}.", THREAD_TEXT.trim_end(), short(thing.0))
+        format!("{} You are session {}.", nova_mcp::words("thread.md", THREAD_TEXT).trim_end(), short(thing.0))
     };
     let who = host.who(w, thing)?;
     let place = whereabouts::starts(host, w, (thing, agent, &who), goes_on, around)?;

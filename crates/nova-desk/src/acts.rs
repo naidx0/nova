@@ -1121,6 +1121,11 @@ impl Desk {
         self.generated(thing, words, files.into_iter().collect(), false);
     }
 
+    /// What the person gave to a part of an answer that asked for it.
+    pub fn say_back(&mut self, thing: ThingId, words: &str, _files: Vec<String>) {
+        self.say(thing, words);
+    }
+
     /// What stands in the box of a helper that hears only its session goes there. A session that stands still until this
     /// helper is done could not pass it on, so there it waits and can be taken back. Says whether the session has it now.
     pub fn tell_helper(&mut self, helper: ThingId) -> bool {
