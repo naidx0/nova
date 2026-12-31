@@ -908,6 +908,31 @@ fn ends(s: &mut Screen, what: &str) -> [f32; 2] {
     [all.first().unwrap()[0], all.last().map(|it| it[0] + it[2]).unwrap()]
 }
 
+/// What runs stands still under the pointer. Whoever goes elsewhere by key with the pointer on it, and comes back with it
+/// somewhere else, sees what runs now.
+#[test]
+fn what_ended_is_not_kept_for_a_pointer_that_is_gone() {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let talk = s.window.nova.here().unwrap();
+    runs(&mut s, talk, &FIVE);
+    s.press(".side-turns");
+    s.run(300.0);
+    s.over(s.all(".run .goes")[3]);
+    s.run(100.0);
+    s.window.nova.act(|d| d.go(View::Control));
+    s.until("the Inbox", |s| s.all(".run").is_empty());
+    s.over_nothing();
+    let left = nova_model::Down::Jobs(s.window.nova.desk.jobs_of(talk).into_iter().skip(1).cloned().collect());
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, left));
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.until("what runs", |s| !s.all(".run").is_empty());
+    s.over_nothing();
+    s.run(300.0);
+    assert_eq!(s.each(".run .goes-first").len(), 4, "{:?}", s.each(".run"));
+}
+
 /// A talk that changed three files, and a new tab beside it for one who knows some sites.
 pub fn beside_a_talk() -> Screen {
     let mut s = Screen::new();

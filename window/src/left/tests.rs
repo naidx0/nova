@@ -2843,3 +2843,37 @@ fn cost_of_scrolling_under_menus() {
         }
     }
 }
+
+/// The list keeps its order while the pointer is on it. In a narrow window it closes under the pointer with the press on one
+/// of its lines, and where nothing moves, as over Remote Desktop, nobody hears then that the pointer left.
+#[test]
+fn a_list_that_closed_under_the_pointer_keeps_no_order() {
+    for less in [false, true] {
+        closes_under_the_pointer(less);
+    }
+}
+
+fn closes_under_the_pointer(less: bool) {
+    let mut s = Screen::new();
+    two(&mut s);
+    let rows = |s: &Screen| s.each(".left.over .session .name");
+    s.window.ui.set_viewport(700.0, 900.0, 1.0);
+    s.window.ui.set_reduced_motion(less);
+    s.run(300.0);
+    let opens = |s: &mut Screen| {
+        s.press("#fold");
+        s.until("the list", |s| s.all(".left.over .session").len() >= 2);
+    };
+    opens(&mut s);
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let last = s.all(".left.over .session .what")[1];
+    s.press_with(last, PointerButton::Primary);
+    s.until("it closed", |s| s.all(".left.over").is_empty());
+    s.over_nothing();
+    s.press(".pane.on .field");
+    s.types("say Once more");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("it answers", |s| s.says(".answer").contains("Once more") && s.window.nova.desk.running().is_empty());
+    opens(&mut s);
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "who spoke last is the first again, less motion: {less}");
+}
