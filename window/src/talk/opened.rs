@@ -498,6 +498,7 @@ pub fn change(
         all = all.into_iter().skip(from).filter(|it| it.0 != "told-where").take(LINES).collect();
         all.truncate(all.iter().rposition(|it| new(it)).map_or(0, |it| it + 1));
     }
+    let lacks = lacks(nova, thing, id);
     // It begins at the left edge, however deep it stands in its file.
     let depth = |it: &str| it.len() - it.trim_start_matches(' ').len();
     let said = all.iter().filter(|it| it.0 != "told-where" && !it.1.trim().is_empty());
@@ -510,6 +511,7 @@ pub fn change(
                 <span class="fades">{nova.desk.file_called(path)}</span><span class="told-figure digits">{|doc: &mut Document, at| lines(doc, at, changes.added, changes.removed)}</span>
             </button>
             if open { {|doc: &mut Document, at| there::file(doc, at, thing, path.to_owned())} }
+            if let Some(lacks) = lacks { <p>{lacks}</p> }
             if whole > 0 { <div class="told-code scrolls" class:open={open}>for (n, (is, line)) in all.enumerate(), key = n { <pre class={is}>{if line.is_empty() { " " } else { line }}</pre> }</div> }
         </div>
     )
@@ -570,7 +572,7 @@ pub fn step(
             }
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at =>
                 <div class="told-came" class:thought={it.thought}>
-                    if let Some(lacks) = lacks(nova, thing, id, it) { <p>{lacks}</p> }
+                    if let Some(lacks) = lacks(nova, thing, id).filter(|_| it.open) { <p>{lacks}</p> }
                     if it.thought { {|doc: &mut Document, at| thinks::says(doc, at, nova, thing, out, None)} } else if none { <p>"Nothing came out of it"</p> } else { <pre class="scrolls">{out}</pre> }
                 </div>
             ))}
