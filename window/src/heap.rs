@@ -122,7 +122,7 @@ fn the_rules_for_the_colours_of_code_are_light() {
 fn the_rules_for_the_colours_of_code_go_when_no_code_needs_them() {
     let (before, first) = coloured(CODE);
     let with = holds().saturating_sub(before);
-    crate::start::rules_go(Duration::from_millis(50));
+    crate::start::rules_go(Duration::from_millis(50), || {});
     let end = Instant::now() + Duration::from_secs(10);
     let mut left = with;
     while left + 1_000_000 > with && Instant::now() < end {
