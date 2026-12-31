@@ -848,15 +848,15 @@ mod tests {
         service.active.get().expect("open now").close().await;
     }
 
-    /// Its key store can wait for a password, or fail. Then the engine here knows nothing of another computer, and only one
-    /// from before this question hangs up on it.
+    /// Its key store can wait for a password, or fail, and one from before this question hangs up on it. Then the engine here
+    /// knows nothing of another computer. (An older one counted as proof here until a reader saw that it says nothing.)
     #[tokio::test(start_paused = true)]
     async fn an_engine_here_that_cannot_look_calls_nobody_away() {
         use nova_link::{Door as _, Road as _};
         let answers: [(&str, fn() -> Option<Answer>, bool); 4] = [
             ("its key is closed", || Some(Answer::Closed), false),
             ("its key store fails", || Some(Answer::Unavailable), false),
-            ("an older one", || None, true),
+            ("an older one", || None, false),
             ("it is away", || Some(Answer::Done), true),
         ];
         let id = iroh::SecretKey::generate().public();
