@@ -1531,11 +1531,11 @@ fn settles(doc: &mut Document, at: NodeId, place: Place, heard: Heard, held: Opt
     if left && stood {
         leaves_from(doc, at, place);
     }
-    let keys = card.held.keys.filter(|_| !left && doc.focused().is_none());
+    let keys = card.held.keys.filter(|_| !left);
     doc.set_state(at, card);
     let node = shows(doc, at);
-    // It was drawn anew while one was at it.
-    if let Some(Keys(nth, caret)) = keys {
+    // It was drawn anew while one was at it. Until then the old one has the keyboard, so this is asked now and not before.
+    if let Some(Keys(nth, caret)) = keys.filter(|_| doc.focused().is_none()) {
         match nth.and_then(|it| controls(doc, at).get(it).copied()) {
             Some(it) => {
                 doc.focus(it);
