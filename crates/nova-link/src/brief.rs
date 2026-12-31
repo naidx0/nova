@@ -435,7 +435,16 @@ mod tests {
             if n % 3 == 0 {
                 let pick = nova_model::Pick { agent: "claude".into(), model: Some(format!("m{n}")), effort: None };
                 let folder = format!(r"C:\work\{n}");
-                thing.runs(nova_model::Ran { at: n, host: host.clone(), pick, model: None, folder });
+                thing.runs(nova_model::Ran {
+                    at: n,
+                    host: host.clone(),
+                    pick,
+                    model: None,
+                    folder,
+                    lies: None,
+                    rights: None,
+                    account: None,
+                });
             } else {
                 thing.runs_with(&format!("m{n}"), n);
             }

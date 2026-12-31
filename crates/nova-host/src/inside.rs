@@ -163,6 +163,8 @@ impl Inside {
             }
             Event::Words { more, .. } => add(Body::Words { text: words::clip(&more, LONG), done: true })?,
             Event::Thought { more, .. } => add(Body::Thought { text: words::clip(&more, LONG), took })?,
+            // So it ran on no computer that Nova knows, and not where its program is.
+            Event::Cloud => return w.change_thing(thing, |it| (it.cloud, it.ran) = (true, vec![])),
             Event::Ready { model, .. } => {
                 let agent = if let Kind::Thread { pick } = row.kind { pick } else { None };
                 return agent.map_or(Ok(()), |it| answers(w, thing, Pick { model, ..it }));

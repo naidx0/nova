@@ -218,6 +218,8 @@
 .plug-one .ico, .plug-mark .ico { width: 18px; height: 18px; }
 /* A computer and a phone are drawn for 16. */
 .plug-computer .ico { width: 16px; height: 16px; margin: 1px; }
+.plug-what .gone, .plug-what .gone-in { display: inline-flex; }
+.plug-what .gone-is { display: grid; }
 .plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
 .plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
@@ -396,6 +398,7 @@
 .now-live { position: absolute; inset: 0; }
 .now-rests { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 var(--side); font: var(--interface); color: var(--words); }
 .now-rests > .fades { flex: 1; }
+.now-gone { color: var(--words3); }
 .now-rests > .ico { order: 1; }
 .now-rests .ico, .now-state { flex: none; color: var(--words3); }
 .nova-role:hover { color: var(--words); }
@@ -816,7 +819,7 @@
 .mail-reads { --cols: 20px min(var(--from) * 1px, 132px) minmax(0, 1fr) var(--when); }
 .mail-reads .of-from .table-edge, .mail-reads .mail-at { display: none; }
 .mail-line { padding: 12px 0; }
-.mail-rest { padding: 4px 0 12px; color: var(--words3); }
+.mail-rest { display: flex; align-items: center; gap: 10px; padding: 4px 0 12px; color: var(--words3); }
 .mail-why { padding-bottom: 8px; font: var(--second); color: var(--words3); }
 .mail-open { height: 100%; overflow-y: auto; }
 .mail-in { max-width: 820px; margin: 0 auto; padding: 14px 20px 72px; }

@@ -839,7 +839,7 @@ impl Fake for Acp {
     fn about(&self) -> String {
         let text = |value: &Value| value.as_str().unwrap_or("").to_owned();
         let all = self.open["mcpServers"].as_array().cloned().unwrap_or_default();
-        let tools = all.into_iter().find(|one| one["name"] == common::server()).unwrap_or_default();
+        let tools = all.into_iter().find(|one| one["name"] == "nova").unwrap_or_default();
         // Told in the protocol alone.
         let proof = text(&tools["env"][0]["value"]) + &std::env::var("NOVA_PROOF").unwrap_or_default();
         format!(

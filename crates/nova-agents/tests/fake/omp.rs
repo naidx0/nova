@@ -954,7 +954,7 @@ impl Fake for Omp {
         let tools = folders.map(|folder| Path::new(folder).join(".mcp.json")).find(|it| it.is_file());
         let tools = tools.and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
         let tools: Value = serde_json::from_str(&tools).unwrap_or_default();
-        let tools = &tools["mcpServers"][common::server()];
+        let tools = &tools["mcpServers"]["nova"];
         // The engine lets a call of a patient one take four minutes. An older one gives up by itself long before.
         assert!(tools.is_null() || tools["timeout"].as_u64() > Some(240_000), "it is told how long: {tools}");
         // Its tools are given to nobody else, so what is in its own environment is theirs.

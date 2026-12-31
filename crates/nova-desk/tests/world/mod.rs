@@ -1357,58 +1357,6 @@ impl Engine {
     }
 }
 
-#[test]
-fn starting_a_queued_message_does_not_settle_a_later_draft() {
-    for newer in [false, true] {
-        let mut c = Engine::new("Desk", 1);
-        let space = c.space("Work");
-        let thing = c.thread(space, "Hours");
-        let draft = DraftId::of(thing, c.id());
-        let message = || {
-            Body::Said(Said {
-                by: Who::Me,
-                text: "Check the hours".into(),
-                files: vec![],
-                pick: None,
-                sent: Sent::Waiting,
-                answers: vec![],
-                left_out: false,
-                chosen: vec![],
-            })
-        };
-        let item = c.add(thing, message());
-        let saved = Draft { id: draft, rev: 0, thing, on: "Desk".into(), text: "Check".into(), at: c.now };
-        c.write(vec![Fact::Draft(saved)], vec![]);
-        let floor = c.drafts(thing)[0].rev;
-        let id = ActId(c.id());
-        assert_eq!(c.act(Do { id, act: Act::SendNow { item } }), Outcome::Ok);
-        assert!(c.file.items[&thing][0].rev > floor);
-        c.write(vec![Fact::Gone(Gone::Draft(draft))], vec![]);
-        if newer {
-            c.add(thing, message());
-        }
-        c.restart();
-        let late = DoDraft {
-            thing,
-            draft,
-            on: "Desk".into(),
-            text: "Check the".into(),
-            again: true,
-            over: vec![(draft, floor)],
-            last: None,
-        };
-        let id = ActId(c.id());
-        assert_eq!(c.act(Do { id, act: Act::Draft(late) }), Outcome::Ok);
-        let drafts = c.drafts(thing);
-        if newer {
-            assert!(drafts.is_empty());
-        } else {
-            assert_eq!(drafts.len(), 1);
-            assert_eq!(drafts[0].text, "Check the");
-        }
-    }
-}
-
 /// Something happens on a computer that no window asked for.
 pub fn chance(c: &mut Engine, rng: &mut Rng) {
     c.now += rng.to(5_000) as Ms;

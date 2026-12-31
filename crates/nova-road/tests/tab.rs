@@ -2340,36 +2340,45 @@ async fn a_command_that_prints_costs_a_phone_nothing_until_one_looks() {
         serde_json::from_value(id.clone()).unwrap(),
         serde_json::from_value(screen["runs"]["front"][0]["call"].clone()).unwrap(),
     );
-    let line = |all: bool, looks: bool| {
+    let line = async |all: bool| {
         let (up, mut down) = nova_link::connect(Local::of(dir.path()).unwrap(), "line");
-        tokio::spawn(async move {
-            up.send(Up::Prints(all)).unwrap();
-            up.send(Up::Open { thing, since: None, last: 30 }).unwrap();
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            while down.try_recv().is_ok() {}
-            let ask = |id, had| {
-                if looks {
-                    up.send(Up::Get { id, get: nova_model::Get::Prints { thing, item, had } }).unwrap()
-                }
-            };
-            ask(1, 0);
-            let (mut bytes, mut last, mut id) = (0, String::new(), 1);
-            while let Ok(Some(it)) = timeout(Duration::from_millis(2_500), down.recv()).await {
-                bytes += serde_json::to_vec(&it).unwrap().len();
-                if let Down::Got { got: Ok(nova_model::Got::Prints { text, had, .. }), .. } = it {
-                    (last, id) = (text, id + 1);
-                    ask(id, had);
+        up.send(Up::Prints(all)).unwrap();
+        up.send(Up::Open { thing, since: None, last: 30 }).unwrap();
+        // A long talk comes in parts, and only the last one says how far it goes.
+        while !matches!(down.recv().await.unwrap(), Down::Items { rev: 1.., .. }) {}
+        (up, down)
+    };
+    let size = |it: &Down| serde_json::to_vec(it).unwrap().len();
+    let counts = async {
+        let (all, none, (up, mut down)) = (line(true).await, line(false).await, line(false).await);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        let ask = |id, had| up.send(Up::Get { id, get: nova_model::Get::Prints { thing, item, had } }).unwrap();
+        ask(1, 0);
+        let (mut looks, mut last, mut id) = (0, String::new(), 1);
+        while !last.ends_with("90 of 90 passed, tests/till-90.ts") {
+            let it = down.recv().await.unwrap();
+            looks += size(&it);
+            if let Down::Got { got: Ok(nova_model::Got::Prints { text, had, .. }), .. } = it {
+                (last, id) = (text, id + 1);
+                ask(id, had);
+            }
+        }
+        // The last line is out. So the other two have all that is for them before the answer to this.
+        let rest = async |(up, mut down): (mpsc::UnboundedSender<Up>, mpsc::Receiver<Down>)| {
+            up.send(Up::Get { id: 1, get: nova_model::Get::Older { thing, before: 0, count: 0, light: false } })
+                .unwrap();
+            let mut bytes = 0;
+            loop {
+                match down.recv().await.unwrap() {
+                    Down::Got { .. } => break bytes,
+                    it => bytes += size(&it),
                 }
             }
-            (bytes, last)
-        })
+        };
+        (rest(all).await, rest(none).await, looks)
     };
-    let (all, none, looks) = (line(true, false), line(false, false), line(false, true));
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    std::fs::write(dir.path().join("go"), "").unwrap();
-    let ((all, _), (none, _), (looks, last)) = (all.await.unwrap(), none.await.unwrap(), looks.await.unwrap());
+    let (all, none, looks) = timeout(Duration::from_secs(60), counts).await.expect("the last line");
     println!("bytes: all of it {all}, nobody looks {none}, somebody looks {looks}");
-    assert!(last.ends_with("90 of 90 passed, tests/till-90.ts"), "{last}");
     assert!(none < 1_000 && looks < all / 10, "all of it {all}, nobody looks {none}, somebody looks {looks}");
 }
 
