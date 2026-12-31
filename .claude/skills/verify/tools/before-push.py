@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""The check before a push: what GitHub's machines would turn red and this one can know already, cheapest first.
+   before-push.py             all that fits the change. Ends with 0 and keeps that for this commit, or stops with one line
+   before-push.py --quick     only what needs no build, in seconds
+   before-push.py --base X    against X, not against the newest that the server has of it
+A push without it is refused (`tools/cloud/hooks/pre-push`, `.claude/settings.json`). Red on purpose: a commit that begins with
+`test(` may push the red of tests that are new or changed in it. In a hurry: a line `Unchecked: <why>` in the last commit."""
+import glob, json, os, re, shutil, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+START = time.time()
+ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, cwd=HERE).stdout.strip()
+sys.path.insert(0, os.path.join(ROOT, "tools", "cloud"))
+import asks, there
+
+SYSTEM = {"linux": "linux", "darwin": "mac"}.get(sys.platform, "windows")
+CARGO = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo")
+NOT_ON_LINUX = re.findall(r"--exclude (\S+)", asks.NO_LINUX)
+# At most so many tests of the parts that were touched. All of them are for GitHub.
+MOST = {"engine": 400, "window": 60}
+left_out = []
+
+
+class Red(Exception):
+    pass
+
+
+def git(*words, ok=True):
+    done = subprocess.run(["git", *words], capture_output=True, text=True, encoding="utf8", errors="replace")
+    if done.returncode and ok: raise Red(f"git {words[0]}: {done.stderr.strip()[:300]}")
+    return done.stdout.strip("\n")
+
+
+def says(words):
+    print(f"{time.time() - START:5.0f} s  {words}", flush=True)
+
+
+class Change:
+    """What a push of this commit brings to the server."""
+
+    def __init__(self, commit, base=None):
+        self.commit = git("rev-parse", "--verify", f"{commit}^{{commit}}")
+        self.tree = git("rev-parse", f"{self.commit}^{{tree}}")
+        self.message = git("log", "-1", "--format=%B", self.commit)
+        self.subject = self.message.splitlines()[0] if self.message else ""
+        # The newest branch of the server that is wholly in this commit; else where it left `next`.
+        tips = git("for-each-ref", "--merged", self.commit, "--sort=-committerdate", "--count=1", "--format=%(objectname)", "refs/remotes/origin", ok=False)
+        self.base = git("rev-parse", "--verify", f"{base}^{{commit}}") if base else tips or git("merge-base", self.commit, "origin/next", ok=False)
+        if not self.base: raise Red("no branch of the server is known here, so what is new cannot be told. `git fetch origin next`, or --base <commit>")
+        self.files = [it for it in git("diff", "--name-only", "--diff-filter=d", self.base, self.commit).splitlines()]
+        self.gone = git("diff", "--name-only", "--diff-filter=D", self.base, self.commit).splitlines()
+        self.on_purpose = self.subject.startswith("test(")
+
+    def added(self):
+        """Each new line as (file, number, words)."""
+        file, no = "", 0
+        for line in git("diff", "-U0", "--no-color", "--no-ext-diff", self.base, self.commit).splitlines():
+            if line.startswith("+++ "): file = line[6:]
+            elif line.startswith("@@"): no = int(re.search(r"\+(\d+)", line)[1])
+            elif line.startswith("+"):
+                yield file, no, line[1:]
+                no += 1
+
+    def engine(self): return [it for it in self.files + self.gone if it.startswith(("crates/", "Cargo.", "rust-toolchain"))]
+    def window(self): return [it for it in self.files + self.gone if it.startswith("window/") and not it.startswith("window/tests/")]
+    def builds(self): return [it for it in self.engine() + self.window() if not it.endswith((".md", ".txt", ".py"))]
+
+
+# What needs no build.
+
+def the_message(change):
+    """The `Test:` and `Look:` lines, as cloud.yml will read them."""
+    try: jobs = asks.jobs(change.message)
+    except SystemExit as why: raise Red(f"{why}\n  In a filter stands no \\ ' \" ` $. The systems are linux, windows, mac; the parts engine, window, kit.")
+    known = {}
+    for job in jobs:
+        on, part = job["name"].split()[:2]
+        if part not in ("engine", "window"): continue
+        if (on, part) not in known: known[on, part] = there.tests(ROOT, part, on)
+        said = re.sub(r"^\((.*)\) - test\(/\(.*\)\$/\)$", r"\1", job["only"])
+        try: found = there.chosen(job["only"], known[on, part])
+        except there.Wrong as why: raise Red(f"The filter of `{on}:{part}:{said}` cannot be read: {why}")
+        runs = [it for it in found if job.get("look") or not it.ignored]
+        if runs: continue
+        if found: raise Red(f"`Test: {on}:{part}:{said}` names only tests that run when they are asked for ({found[0].name}). Make it a `Look:` line.")
+        elsewhere = [it for it in ("linux", "windows", "mac") if it != on and there.chosen(said, there.tests(ROOT, part, it))]
+        raise Red(f"`{on}:{part}:{said}` names no test, and that run would be red. " + (f"They are there on {' and '.join(elsewhere)}." if elsewhere else
+                  f"See what there is: python3 tools/cloud/there.py '{on}:{part}:<filter>'"))
+    if not jobs:
+        if change.builds(): left_out.append("the last commit has no `Test:` line, so GitHub runs nothing for it")
+        return
+    asked = {tuple(job["name"].split()[:2]) for job in jobs}
+    for part, touched in (("engine", change.engine()), ("window", change.window())):
+        if touched and not any(it[1] == part for it in asked): left_out.append(f"the {part} was changed and no `Test:` line asks for it")
+        ours = [it for it in touched if it.endswith(".rs")]
+        for on, sign in (("windows", r"(^|/)win(dows)?[/._]|windows/"), ("mac", r"(^|/)mac[/._]")):
+            if any(re.search(sign, it.replace("nova-windows", "")) for it in ours) and (on, part) not in asked:
+                left_out.append(f"files that only {on} builds were changed and no `Test: {on}:{part}:` asks for them")
+
+
+KEYS = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}\b|\bgithub_pat_\w{60,}|\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{32,}|\bAKIA[0-9A-Z]{16}\b|\bxox[abprs]-\d[\w-]{20,}|\bAIza[\w-]{35}\b")
+# The folder of a person. Names that stand for anybody are none.
+HOME = re.compile(r"(?:/Users/|/home/|[A-Za-z]:[\\/]+Users[\\/]+)([A-Za-z0-9][\w.-]*)")
+ANYBODY = re.compile(r"(?i)^(me|you|user|username|name|someone|somebody|person|runner\w*|public|shared|default|max|ann?a?|ada|bob|kim|sam|jo|alice|x+|a|b|u|p|test\w*|example|nobody|linuxbrew)$")
+
+
+def the_words(change):
+    """What nobody may push: a key, a folder of a person, what git left of a clash, a long dash or a middle dot."""
+    lines = [("the message", n + 1, it) for n, it in enumerate(change.message.splitlines())]
+    for file, no, it in [*lines, *change.added()]:
+        if file.startswith("window/vendor/"): continue
+        if KEYS.search(it) and not re.search(r"(?i)pretend|fake|example|0{8}|x{8}|1234", it): raise Red(f"{file}:{no} looks like a key. Take it out of every commit that has it, and make a new one where it was real.")
+        if re.match(r"(<{7}|>{7}) \S", it): raise Red(f"{file}:{no} still has what git left of a clash.")
+        if file == "the message":
+            who = HOME.search(it)
+            if who and not ANYBODY.match(who[1]): raise Red(f"{file}, line {no}, names the folder of a person: {who[0]}. This repository is public.")
+            if re.search("[\u2014\u00b7]", it): raise Red(f"{file}, line {no}, has a long dash or a middle dot. Write a comma, a colon or two sentences.")
+
+
+def the_format(change):
+    """How a file is set out turns no run red, so it is only said."""
+    rustfmt = os.path.join(os.path.dirname(CARGO), "rustfmt")
+    if not os.path.exists(rustfmt) or git("rev-parse", "HEAD") != change.commit: return
+    for at, start in ((".", "crates/"), ("window", "window/")):
+        ours = [os.path.join(ROOT, it) for it in change.files if it.startswith(start) and it.endswith(".rs") and "/vendor/" not in it]
+        if not ours: continue
+        done = subprocess.run([rustfmt, "--edition", "2024", "--check", "-l", *ours], capture_output=True, text=True, cwd=os.path.join(ROOT, at))
+        # It goes on into the files that those name. Theirs are not ours.
+        wrong = [it for it in done.stdout.splitlines() if os.path.realpath(it) in {os.path.realpath(one) for one in ours}]
+        if wrong: left_out.append(f"{len(wrong)} changed files are not set out as cargo fmt does it, {os.path.relpath(wrong[0], ROOT)} is one: cargo fmt{'' if at == '.' else ' in window'}")
+
+
+# What needs a build. The same words for cargo each time, so that nothing is built twice.
+
+def cargo(words, at, limit=None, env=None):
+    """(exit code, all it said). None as the code: the time was over."""
+    log = os.path.join(git("rev-parse", "--absolute-git-dir"), "before-push.log")
+    with open(log, "w", encoding="utf8") as out:
+        run = subprocess.Popen(words, cwd=os.path.join(ROOT, at), stdout=out, stderr=subprocess.STDOUT, env={**os.environ, "CARGO_TERM_COLOR": "never", **(env or {})})
+        try: done = run.wait(limit)
+        except subprocess.TimeoutExpired:
+            run.terminate()
+            run.wait()
+            done = None
+    with open(log, encoding="utf8", errors="replace") as said: return done, said.read()
+
+
+def compiles(what, words, at, mend):
+    begun = time.time()
+    done, said = cargo(words, at)
+    if done:
+        why = re.search(r"^.*?: error.*$", said, re.M) or re.search(r"^error.*(?:\n.*){0,3}", said, re.M)
+        raise Red(f"{what} does not compile: {why[0].strip() if why else said[-400:]}\n  {mend}")
+    says(f"{what} compiles ({time.time() - begun:.0f} s)")
+    return said
+
+
+def the_types(change):
+    """All that uses what was changed, tests and examples too: what broke at GitHub was nearly always a user of it elsewhere."""
+    own = [f"--exclude={it}" for it in NOT_ON_LINUX] if SYSTEM == "linux" else []
+    if any(not it.endswith((".md", ".txt")) for it in change.engine()):
+        words = [CARGO, "check", "--locked", "--workspace", *own, "--lib", "--bins", "--tests", "--examples", "--message-format=short"]
+        said = compiles("the engine", words, ".", " ".join(["cargo", *words[1:-1]]))
+        ours = {it for it in re.findall(r"^(\S+?):\d+:\d+: warning", said, re.M) if it.replace("\\", "/") in change.files}
+        if ours: left_out.append(f"warnings in what you changed: {', '.join(sorted(ours)[:4])}")
+        if own and any(re.match(r"crates/(%s)/" % "|".join(NOT_ON_LINUX), it) for it in change.files): left_out.append(f"{', '.join(NOT_ON_LINUX)}: they do not build on Linux")
+    if SYSTEM == "linux":
+        for system, name in (("win", "Windows"), ("mac", "a Mac")):
+            compiles(f"the window for {name}", ["bash", os.path.join(HERE, "window-types.sh"), system], "window", f".claude/skills/verify/tools/window-types.sh {system}")
+    else: left_out.append(f"the types for other systems than this one ({SYSTEM})")
+
+
+FN = re.compile(r"^( *)(?:pub(?:\([^)\n]*\))? )?(?:async |const |unsafe )*fn (\w+)", re.M)
+READS = re.compile(r"CARGO_MANIFEST_DIR|include_str!\(")
+CALLS = re.compile(r"\b(\w+)::(\w+)\(")
+SOURCE = re.compile(r'"src"|/src|\.css"|"css"|"rs"|sources?\(|sheets\(|"\.\./|\.rs"|files\(')
+OPENS = re.compile(r"Screen::|opened\(|World::|\.frame\(")
+
+
+def functions(text):
+    """Each function: (name, its text, its first line)."""
+    line, seen = 1, 0
+    for it in FN.finditer(text):
+        line, seen = line + text.count("\n", seen, it.start()), it.start()
+        line_end = text.find("\n", it.start())
+        end = line_end if text[it.start():line_end].rstrip().endswith("}") else text.find("\n" + it[1] + "}", it.start())
+        yield it[2], text[it.start():end if end > 0 else len(text)], line
+
+
+def guards(part, all_tests):
+    """The tests that read our own code and open neither a window nor an engine. Found by what they do, so a new one is in it."""
+    texts, readers = {}, {}
+    for base in ("window/src", "crates"):
+        for folder, _, names in os.walk(os.path.join(ROOT, base)):
+            for name in names:
+                if not name.endswith(".rs"): continue
+                path = os.path.join(folder, name)
+                with open(path, encoding="utf8", errors="replace") as file: text = file.read()
+                texts[os.path.relpath(path, ROOT).replace(os.sep, "/")] = text
+                if READS.search(text):
+                    module = os.path.basename(folder) if name == "mod.rs" else name[:-3]
+                    readers.setdefault(module, set()).update(fn for fn, body, _ in functions(text) if READS.search(body))
+    by_file, out = {}, []
+    for test in all_tests:
+        if not test.ignored: by_file.setdefault(test.file, {})[test.line] = test
+    from_elsewhere = lambda words: any(name in readers.get(module, ()) for module, name in CALLS.findall(words))
+    for file, tests in by_file.items():
+        text = texts.get(file, "")
+        if not READS.search(text) and not from_elsewhere(text): continue
+        ours = list(functions(text))
+        reads = {name for name, body, _ in ours if READS.search(body) or from_elsewhere(body)}
+        more = True
+        while more:
+            more = {name for name, body, _ in ours if name not in reads and any(re.search(rf"(?<![\w.:]){it}\(", body) for it in reads)}
+            reads |= more
+        out += [tests[line] for name, body, line in ours if line in tests and name in reads and SOURCE.search(body) and not OPENS.search(body)
+                and "async fn" not in body[:80]]
+    return out
+
+
+def touched(change, part, all_tests):
+    """The tests nearest to the change first: new or changed ones, those in changed files, those of the same module."""
+    lines = {}
+    for file, no, _ in change.added(): lines.setdefault(file, []).append(no)
+    by_file = {}
+    for test in all_tests:
+        if not test.ignored: by_file.setdefault(test.file, []).append(test)
+    new, near, module = [], [], []
+    for file, tests in by_file.items():
+        tests.sort(key=lambda it: it.line)
+        for n, test in enumerate(tests):
+            end = tests[n + 1].line if n + 1 < len(tests) else 1 << 30
+            if any(test.line - 3 <= no < end - 3 for no in lines.get(file, [])): new.append(test)
+        if file in lines: near += tests
+    for file in change.files + change.gone:
+        if not file.endswith((".rs", ".css")): continue
+        parts = file.split("/")
+        inside, crate = (parts[2:], "nova-window") if parts[0] == "window" else (parts[3:], parts[1])
+        if (crate == "nova-window") != (part == "window") or not inside: continue
+        path = [it for it in re.sub(r"\.\w+$", "", "/".join(inside)).split("/") if it not in ("mod", "lib", "main", "tests")]
+        for depth in range(len(path), 0, -1):
+            start = "::".join(path[:depth]) + "::"
+            module += [(len(path) - depth, it) for it in all_tests if not it.ignored and it.package == crate and it.name.startswith(start)]
+    ordered = list(dict.fromkeys([*new, *near, *(it for _, it in sorted(module, key=lambda it: it[0]))]))
+    return new, ordered
+
+
+def the_tests(change):
+    """All guards, and of the rest what lies nearest to the change."""
+    with open(os.path.join(HERE, "known-reds.txt"), encoding="utf8") as file: known = [it.strip() for it in file if it.strip() and it[0] != "#"]
+    never = re.compile(rf"({asks.NOT_ON_LINUX}|{asks.WINDOW_NOT_ON_LINUX})$") if SYSTEM == "linux" else None
+    for part, at in (("engine", "."), ("window", "window")):
+        all_tests = there.tests(ROOT, part, SYSTEM)
+        watch = guards(part, all_tests)
+        new, near = touched(change, part, all_tests)
+        if part == "window" and SYSTEM == "linux" and not glob.glob("/usr/share/vulkan/icd.d/lvp*"):
+            left_out.append("tests that draw the window: apt-get install mesa-vulkan-drivers libvulkan1")
+            near = []
+        near = [it for it in near if it not in watch and not (never and never.search(it.name))]
+        if len(near) > MOST[part]:
+            left_out.append(f"{len(near) - MOST[part]} of {len(near)} tests of the touched parts of the {part}")
+            near = near[:MOST[part]]
+        chosen = watch + near
+        crates = sorted({it.package for it in chosen})
+        if not chosen: continue
+        only = " + ".join(f"(package({crate}) & test(/^({'|'.join(sorted({it.name for it in chosen if it.package == crate}))})$/))" for crate in crates)
+        words = [CARGO, "nextest", "run", "--locked", *(f"-p={it}" for it in crates if part == "engine")]
+        compiles(f"the tests of the {part}", [*words, "--no-run"], at, f"cd {at} && cargo nextest run --locked --no-run")
+        begun = time.time()
+        done, said = cargo([*words, "--no-fail-fast", "--retries=1", "--status-level=fail", "--final-status-level=fail", "-E", only], at, LIMIT, as_nobody())
+        fails = dict.fromkeys(re.findall(r"^\s+(?:FAIL|TIMEOUT|SIG\w+|ABORT)(?: \+ LEAK)? \[.*?\] +(?:\[.*?\] +)?(?:\(.*?\) +)?(\S+ .*?)\r?$", said, re.M))
+        if done and not fails: raise Red(f"the tests of the {part} did not run: {said.strip()[-400:]}")
+        if done is None: left_out.append(f"tests of the {part} that were not through after {LIMIT} s")
+        names = {it.name for it in new}
+        mine = [it for it in fails if not any(old in it for old in known)]
+        meant = [it for it in mine if change.on_purpose and it.split(" ", 1)[1] in names]
+        bad = [it for it in mine if it not in meant]
+        if meant: left_out.append(f"red on purpose: {', '.join(it.split(' ', 1)[1] for it in meant)}")
+        if bad:
+            why = re.search(rf"thread '{re.escape(bad[0].split(' ', 1)[1])}'.*?panicked at (.*\n.*)", said)
+            guard = any(it.name == bad[0].split(" ", 1)[1] for it in watch)
+            raise Red(f"{'a guard' if guard else 'a test'} is red{f', and {len(bad) - 1} more' if len(bad) > 1 else ''}: {bad[0]}\n  {why[1][:900] if why else ''}\n"
+                      f"  {'cd window && ' if part == 'window' else ''}cargo nextest run --locked {'' if part == 'window' else '-p ' + bad[0].split(' ')[0].split(':')[0] + ' '}-E 'test(={bad[0].split(' ', 1)[1]})'")
+        says(f"{len(watch)} guards and {len(near)} near tests of the {part} are green ({time.time() - begun:.0f} s)")
+
+
+LIMIT = 150
+
+
+def as_nobody():
+    """Nova does not run as root, and to root no file is forbidden."""
+    if SYSTEM == "windows" or os.getuid() != 0: return {}
+    host = re.search(r"host: (\S+)", subprocess.run([os.path.join(os.path.dirname(CARGO), "rustc"), "-vV"], capture_output=True, text=True).stdout)[1]
+    may = subprocess.run(["setpriv", "--reuid", "nobody", "--regid", "nogroup", "--clear-groups", "ls", os.path.join(ROOT, "window")], capture_output=True)
+    if may.returncode:
+        left_out.append("the tests ran as root, because nobody else may read this folder")
+        return {}
+    home = "/tmp/before-push-home"
+    os.makedirs(home, exist_ok=True)
+    shutil.chown(home, "nobody", "nogroup")
+    return {f"CARGO_TARGET_{host.upper().replace('-', '_')}_RUNNER": f"setpriv --reuid nobody --regid nogroup --clear-groups env HOME={home}"}
+
+
+# What is kept, and who asks for it.
+
+def receipts():
+    return os.path.join(ROOT, git("rev-parse", "--git-common-dir"), "before-push.txt")
+
+
+def unchecked(change):
+    said = re.search(r"^Unchecked:[ \t]*(.*)$", change.message, re.M)
+    if said and len(said[1].strip()) < 10: raise Red("`Unchecked:` needs its reason in the same line.")
+    return said and said[1].strip()
+
+
+def quick(change):
+    the_message(change)
+    the_words(change)
+    the_format(change)
+
+
+def for_hook(commit):
+    """What the hooks ask: the quick part anew, and for what is built a green result for exactly this tree."""
+    if not git("rev-list", "--max-count=1", commit, "--not", "--remotes=origin"): return
+    change = Change(commit)
+    why = unchecked(change)
+    if why:
+        with open(receipts(), "a", encoding="utf8") as file: file.write(f"{change.tree} unchecked {time.strftime('%Y-%m-%d %H:%M')} {change.commit[:10]} {why}\n")
+        print(f"before-push: {change.commit[:10]} goes UNCHECKED: {why}", file=sys.stderr)
+        return
+    quick(change)
+    if not change.builds(): return
+    kept = open(receipts(), encoding="utf8").read() if os.path.exists(receipts()) else ""
+    if f"{change.tree} green" not in kept:
+        raise Red(f"no green check for {change.commit[:10]} yet. Run .claude/skills/verify/tools/before-push.py, then push.")
+
+
+def for_claude():
+    """The words that an agent wants to run come as JSON. Ends with 2 when they push what was not checked."""
+    asked = json.load(sys.stdin)
+    words = asked.get("tool_input", {}).get("command", "")
+    push = re.search(r"(?:^|[\n;&|(])\s*(?:\w+=\S+\s+)*git((?:\s+-[cC]\s+\S+)*)\s+push\b([^\n;&|]*)", words)
+    if not push or re.search(r"\s(--delete|-d|--dry-run|-n|--tags)\b", push[2]): return
+    if "--no-verify" in push[2]: raise Red("not with --no-verify. In a hurry: a line `Unchecked: <why>` in the last commit.")
+    if re.search(r"\bgit\b[^\n;&|]*\s(commit|merge|rebase|cherry-pick|am)\b", words[:push.start() + 1]): raise Red("commit first, then run .claude/skills/verify/tools/before-push.py, then push, each by itself.")
+    folder = re.search(r"-C\s+(\S+)", push[1])
+    os.chdir(os.path.join(asked.get("cwd") or ".", folder[1].strip("'\"") if folder else "."))
+    if os.path.realpath(git("rev-parse", "--show-toplevel", ok=False) or "/") != os.path.realpath(ROOT): return
+    for_hook("HEAD")
+
+
+def main():
+    words = sys.argv[1:]
+    if words[:1] == ["--claude"]: return for_claude()
+    os.chdir(ROOT)
+    if words[:1] == ["--hook"]:
+        # As git tells it to pre-push: <local ref> <local commit> <remote ref> <remote commit>
+        for line in sys.stdin:
+            _, commit, ref, _ = line.split()
+            if ref.startswith("refs/heads/") and commit.strip("0"): for_hook(commit)
+        return
+    base = words[words.index("--base") + 1] if "--base" in words else None
+    change = Change("HEAD", base)
+    only_quick = "--quick" in words
+    if not only_quick and git("status", "--porcelain", "--", "crates", "window", "Cargo.toml", "Cargo.lock", "tools/cloud"):
+        raise Red("there is something that is not in the commit. Commit it, or take it away: what is tested has to be what is pushed.")
+    says(f"{change.commit[:10]} {change.subject[:60]}: {len(change.files) + len(change.gone)} files since {change.base[:10]}")
+    why = unchecked(change)
+    if why: return print(f"UNCHECKED: {why}")
+    quick(change)
+    says("the message, the words and the filters are right")
+    if not only_quick and change.builds():
+        if not os.path.exists(CARGO): left_out.append("all that needs a build: there is no cargo here")
+        else:
+            the_types(change)
+            the_tests(change)
+    if not only_quick:
+        with open(receipts(), "a", encoding="utf8") as file: file.write(f"{change.tree} green {time.strftime('%Y-%m-%d %H:%M')} {change.commit[:10]} {time.time() - START:.0f} s\n")
+    for it in left_out: print(f"  NOT checked: {it}")
+    if not only_quick: print(f"  NOT checked: what only {'Windows and a Mac do' if SYSTEM == 'linux' else 'the other systems do'}, all other tests, and whether it is what a person wants")
+    says("green" if not only_quick else "green, as far as one sees without a build")
+
+
+if __name__ == "__main__":
+    try: main()
+    except Red as why:
+        print(f"before-push: {why}", file=sys.stderr)
+        sys.exit(2 if sys.argv[1:2] == ["--claude"] else 1)
