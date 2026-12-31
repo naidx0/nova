@@ -1110,6 +1110,7 @@ impl Desk {
             | Down::Bye { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
             | Down::Freely(_)

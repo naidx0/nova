@@ -1629,6 +1629,7 @@ impl Link {
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::Here(_)
             | Down::Again { .. }
             | Down::SetHere(_)

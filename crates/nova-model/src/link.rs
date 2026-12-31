@@ -1,9 +1,9 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
-    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    ActId, Another, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory,
+    MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId,
+    Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -282,6 +282,7 @@ pub enum Down {
     Page(PageAsk),
     /// The same for a window that is lent here.
     Window(WindowAsk),
+    Another(Another),
     /// Nova does something in this window for the person.
     Here(DoHere),
     SetHere(SetHere),
