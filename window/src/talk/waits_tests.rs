@@ -1,7 +1,7 @@
 //! What waits in the talk, with real presses and a real engine.
 
 use nova_desk::Desk;
-use stencil_ui::{Key, Modifiers, PointerButton};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::tests::thing;
 use crate::tests::Screen;
@@ -195,6 +195,74 @@ fn the_list_moves_and_the_talk_stands_still() {
     assert!(seen.windows(2).all(|it| it[1] <= it[0] + 0.1), "it goes one way: {seen:?}");
     assert!(seen.windows(2).all(|it| it[0] - it[1] < 14.0), "without a jump: {seen:?}");
     assert!(seen.iter().filter(|it| **it < was - 0.5 && **it > end + 0.5).count() >= 6, "{seen:?}");
+}
+
+/// Two that differ in height change their places once on the way of the hand, and once on its way back. Each change goes to the
+/// engine, so where the hand lets go is no chance.
+#[test]
+fn one_that_is_pulled_over_a_higher_one_changes_its_place_once() {
+    let long = "say Two\nsay b\nsay c\nsay d\nsay e";
+    let mut s = at_work(&["say One", long]);
+    let high = |s: &mut Screen, n: usize| {
+        let it = s.all(".waits-one")[n];
+        s.rect(it)[3]
+    };
+    let (one, two) = (high(&mut s, 0), high(&mut s, 1));
+    assert!(two > 1.5 * one, "one is much higher: {one} and {two}");
+    let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+    let says = s.all(".waits-says");
+    let ((x, from), to) = (s.middle(says[0]), s.middle(says[1]).1 + two / 2.0);
+    s.does(InputEvent::PointerMove { x, y: from, pointer, mods });
+    s.does(InputEvent::PointerDown { x, y: from, button, clicks: 1, pointer, mods });
+    let (steps, mut was, mut turns) = (60, lines(&s), vec![]);
+    for step in (0..=steps).chain((0..steps).rev()) {
+        let y = from + (to - from) * step as f32 / steps as f32;
+        s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        s.run(32.0);
+        let now = lines(&s);
+        if now != was {
+            turns.push(step);
+            was = now;
+        }
+    }
+    s.does(InputEvent::PointerUp { x, y: from, button, pointer, mods });
+    assert_eq!(turns.len(), 2, "it changed at these steps of the way there and back: {turns:?}");
+    assert_eq!(was, ["say One", long], "it is where it was");
+}
+
+/// What the agent writes comes in over them, and what the hand is about to press stays under it.
+#[test]
+fn what_one_is_about_to_press_stands_still_while_the_agent_writes() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let more = "sleep 150\nmore \\nOne more line of its answer.\n".repeat(12);
+    s.say(&format!("say The till takes each order once now.\nhold\n{more}"));
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    s.say("say One");
+    s.until("it waits", |s| lines(s).len() == 1);
+    s.window.ui.set_viewport(580.0, 370.0, 1.0);
+    let policy = s.window.ui.frame_policy();
+    s.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
+    s.run(1000.0);
+    let line = s.one(".waits-line");
+    s.over(line);
+    s.run(200.0);
+    let away = s.one(".waits-away");
+    s.over(away);
+    s.run(400.0);
+    let at = |s: &Screen| s.window.ui.rect_now(away).raw().y;
+    let (was, mut seen, many) = (at(&s), vec![], |s: &Screen| s.says(".answer").matches("One more line").count());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it writes on", |s| many(s) > 0);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while many(&s) < 10 {
+        assert!(std::time::Instant::now() < end, "it never wrote all of it");
+        s.frame();
+        seen.push(at(&s) - was);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let most = seen.iter().fold(0.0_f32, |most, it| most.max(it.abs()));
+    assert!(s.window.ui.node(s.one(".talk-scroll")).scroll.y > 100.0, "the talk went on over it");
+    assert!(most < 1.0, "it ran away by {most} points: {seen:?}");
 }
 
 fn queued_pair(first: &str) -> Screen {
