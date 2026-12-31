@@ -1422,6 +1422,137 @@ fn what_nova_remembers() {
     });
 }
 
+/// 39: three helpers are at work and two wait, for this computer has no memory left. The talk of their session, all of them
+/// over the box and beside it, each with the pointer on one that waits, and the talk of that one. Desk has room.
+#[test]
+#[ignore = "pictures"]
+fn a_helper_that_waits_for_room() {
+    let names = ["Honey at six shops", "Labels for the jars", "Letter to the beekeeper", "Prices of last year", "Jars"];
+    let does = ["Reading the page of Feldberg", "Running npm test", "Editing letter.md"];
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        crate::talk::tests::job(&mut s, 5, 0);
+        s
+    };
+    let desk = HostId(uuid::Uuid::from_u128(39));
+    // Where one could begin is asked of the engine, which knows nothing of these.
+    let answers = |s: &mut Screen| {
+        // Before the engine can say no.
+        for _ in 0..20 {
+            let asks =
+                |it: &nova_model::Up| serde_json::to_value(it).is_ok_and(|it| it["get"]["get"]["places"].is_string());
+            if s.window.nova.asked.iter().any(asks) {
+                break;
+            }
+            s.frame();
+        }
+        let asked: Vec<Value> = s.window.nova.asked.drain(..).filter_map(|it| serde_json::to_value(it).ok()).collect();
+        for it in asked.iter().filter(|it| it["get"]["get"]["places"].is_string()) {
+            let place = json!([{"host": desk, "name": "Desk"}]);
+            let got = json!({"got": {"id": it["get"]["id"], "got": {"Ok": {"places": place}}}});
+            if let Ok(got) = serde_json::from_value(got) {
+                s.window.nova.act(|d| d.hear(HERE, got));
+            }
+        }
+        s.run(100.0);
+    };
+    each("39-waits", makes, |it| {
+        let of = it.s.window.nova.here().unwrap();
+        let now = crate::nova::now();
+        let mut all: Vec<Thing> = it.s.window.nova.desk.things().filter(|it| it.from == Some(of)).cloned().collect();
+        all.sort_by_key(|it| it.id);
+        let rev = all[0].rev + 1_000;
+        for (n, one) in all.iter_mut().enumerate() {
+            let pick = nova_model::Pick { agent: "claude".into(), model: None, effort: None };
+            (one.rev, one.name, one.made) = (rev, names[n].into(), now - (4 - n as i64) * 10_000 - MINUTE);
+            (one.kind, one.answers, one.touched) = (Kind::Thread { pick: Some(pick) }, None, now);
+            if let Some(does) = does.get(n) {
+                one.line = (*does).into();
+                continue;
+            }
+            *one = with(one.clone(), json!({"waits": true, "lacks": "memory"}));
+            // What the engine of each version says.
+            one.line = match (serde_json::to_value(&*one).unwrap()["lacks"].is_null(), n) {
+                (true, _) => "Waits, its computer is busy",
+                (_, 3) => "Waits for memory",
+                _ => "Waits for memory, 1 before it",
+            }
+            .into();
+            one.mark = Mark::Working { work: Work::Think };
+        }
+        let last = all[4].id;
+        let host = Host {
+            id: desk,
+            name: "Desk".into(),
+            system: "windows".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let rows = all.into_iter().map(Row::Thing).collect();
+        it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev, rows, anew: false }));
+        // With each new line to Desk it is asked again, and sometimes the engine is quicker with its no.
+        let knows = |it: &mut Look| {
+            for _ in 0..12 {
+                let (host, start, nova) = (host.clone(), StartId::new(), ThingId::new());
+                it.s.window.nova.asked.clear();
+                it.s.window.nova.act(|d| {
+                    d.link("ssh:desk");
+                    d.hear("ssh:desk", Down::Welcome { protocol: PROTOCOL, host, start, nova });
+                    d.hear("ssh:desk", Down::Rows { rev: 1, rows: vec![], anew: true });
+                });
+                answers(&mut it.s);
+                if !it.s.all("[data-does=\"elsewhere\"]").is_empty() {
+                    break;
+                }
+            }
+        };
+        knows(it);
+        it.shot("1-talk");
+        let points = |it: &mut Look, all: &str| {
+            let at = it.s.all(all).into_iter().rfind(|at| it.s.rect(*at)[2] > 0.0);
+            at.into_iter().for_each(|at| it.s.over(at));
+        };
+        points(it, ".who-helps .helps");
+        it.shot("2-talk-pointed");
+        it.s.over_nothing();
+
+        let id = crate::talk::crew::switch(of);
+        if it.press(&[&format!("[id=\"{id}\"]")]) {
+            knows(it);
+            points(it, ".crew-list .helps");
+            it.shot("3-over");
+            it.escape();
+        }
+        crate::helpers::sees(&mut it.s.window.nova, of);
+        it.s.run(400.0);
+        knows(it);
+        it.s.over_nothing();
+        it.shot("4-page");
+        points(it, ".helpers-row");
+        it.shot("5-page-pointed");
+
+        it.s.window.nova.act(|d| d.go(View::Thing(last)));
+        let mut items = talk(last, rev, now - MINUTE, "How many jars are left in the cellar?", "");
+        if let Down::Items { items, .. } = &mut items {
+            items.truncate(1);
+            if let Body::Said(said) = &mut items[0].body {
+                said.sent = Sent::Waiting;
+            }
+        }
+        for _ in 0..8 {
+            it.s.window.nova.act(|d| d.hear(HERE, items.clone()));
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            it.s.run(100.0);
+            answers(&mut it.s);
+        }
+        knows(it);
+        it.s.over_nothing();
+        it.shot("6-own");
+    });
+}
+
 /// Sixty pictures a second by a clock of its own, so a busy computer changes nothing. With `ffmpeg` it is a film, else the
 /// pictures lie there by their numbers, for `ffmpeg -framerate 60 -i <name>-%04d.png -pix_fmt yuv420p <name>.mp4`.
 pub struct Film {
@@ -1538,6 +1669,7 @@ fn left(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job 
         since: crate::nova::now() - 3 * MINUTE * n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     }
 }
 
@@ -1551,6 +1683,7 @@ fn beside(s: &mut Screen, all: &[Beside]) {
         port: port.map(|(port, page)| Port { port, page: Some(page.into()) }),
         since: crate::nova::now() - 12 * MINUTE,
         terminal: terminal.map(|it| ThingId(uuid::Uuid::from_u128(it))),
+        mega: 0,
     };
     crate::fresh::going::pretends(&mut s.window.nova, all.iter().map(one).collect());
 }
@@ -1602,6 +1735,71 @@ fn what_runs_now_under_a_new_tab() {
         if it.press(&[".now-on-more"]) {
             it.s.over_nothing();
             it.shot("13-all");
+        }
+    });
+}
+
+/// 38: a model server of 1.8 GB that ran for four hours with two small ones beside it: under a new tab, in the side of its
+/// session, and over the box of it. The version before says none of the numbers.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_stays_running() {
+    const HOUR: i64 = 3_600_000;
+    let scene = || {
+        let mut s = Screen::new();
+        s.say("called Words for the shop\nsay The model runs at **localhost:8000**, and the shop at **localhost:5173**. I leave both on for you.");
+        s.until("it rests", |s| {
+            s.says(".answer").contains("The model runs") && s.window.nova.desk.running().is_empty()
+        });
+        let talk = s.window.nova.here().unwrap();
+        let hours = |job: Job| Job { since: crate::nova::now() - 4 * HOUR, ..job };
+        let model = Job {
+            words: "vllm serve small".into(),
+            idle: Some(1_843),
+            ..hours(left(1, talk, "", Some((8000, "Model server"))))
+        };
+        let jobs = vec![
+            hours(left(2, talk, "npm run dev", Some((5173, "Shop")))),
+            hours(left(3, talk, "npm run docs", Some((4000, "Docs of the shop")))),
+            model,
+        ];
+        (s, talk, jobs)
+    };
+    let hears = |s: &mut Screen, jobs: &[Job]| {
+        let now = crate::nova::now();
+        let one = |(job, mega): (&Job, u32)| nova_model::Weight { job: job.id, mega, asked: now - 4 * HOUR };
+        let weighs = jobs.iter().zip([90, 240, 1_843]).map(one).collect();
+        s.window.nova.act(|d| {
+            d.hear(HERE, Down::Jobs(jobs.to_vec()));
+            d.pretends_weights(weighs);
+        });
+        s.run(700.0);
+    };
+    let session = || {
+        let (mut s, _, jobs) = scene();
+        hears(&mut s, &jobs);
+        s
+    };
+    let tab = || {
+        let (mut s, _, jobs) = scene();
+        s.key(Key::Char('t'), CTRL);
+        beside(&mut s, &[("garden", Some((4321, "Garden")), None)]);
+        hears(&mut s, &jobs);
+        s
+    };
+    each("38-stays-running", session, |it| {
+        it.shot("session");
+        if it.press(&["[id^=runs-on-]"]) {
+            it.s.run(400.0);
+            it.shot("list");
+        }
+    });
+    each("38-stays-running", tab, |it| {
+        it.shot("tab");
+        if let Some(row) = it.s.all(".now-on .run-line").first().copied() {
+            it.s.over(row);
+            it.s.run(300.0);
+            it.shot("tab-hand");
         }
     });
 }

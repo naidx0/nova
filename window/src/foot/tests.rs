@@ -329,6 +329,7 @@ fn busy_with(s: &mut Screen, thing: nova_model::ThingId, job: nova_model::JobId)
         since: 1,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| {
         d.hear(nova_desk::HERE, Down::Jobs(vec![one]));
@@ -482,6 +483,7 @@ fn the_sheets_hold_with_nothing_and_with_very_many() {
             since: 1,
             state: JobState::Runs,
             settled: false,
+            idle: None,
         })
         .collect();
     s.window.nova.act(|d| {
