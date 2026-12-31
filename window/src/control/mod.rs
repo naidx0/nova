@@ -251,6 +251,8 @@ pub struct Page {
     held: Option<table::Held>,
     /// The whole Inbox opens as it is here.
     stays: bool,
+    /// Beside a session the field in which one looks for something is there.
+    finds: bool,
 }
 
 #[derive(Default)]
@@ -762,6 +764,20 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     if ev.mods.primary || ev.mods.secondary || doc.top_layer().is_some() && set.is_none() {
         return false;
     }
+    // Who looks for something goes from one that was found to the next, and writes on.
+    let by = if let Some(Key::Up) = ev.key { -1 } else { 1 };
+    if matches!(ev.key, Some(Key::Up | Key::Down)) && !ev.mods.alt && here(came::FIELD) {
+        let field = doc.get_element_by_id(&came::FIELD[1..]);
+        if field.is_some() && doc.focused() == field {
+            ev.prevent();
+            // Over the box, and where both would be too narrow, it would lie over the list.
+            let shows = field.and_then(|it| doc.closest(it, ".inbox")).is_some_and(|it| {
+                doc.has_class(it, "aside") || !doc.has_class(it, "small") && doc.box_size(it).w > BOTH
+            });
+            hand(doc, move |n| goes_on(n, by, shows));
+            return true;
+        }
+    }
     let focused = doc.focused().filter(|it| !doc.matches(*it, ".inbox"));
     if !here(".centre") || focused.is_some_and(|it| doc.matches(it, "textarea, input")) {
         return false;
@@ -784,14 +800,14 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
             return false;
         }
         // One step back at a time, and from its lines it closes. The way back of what was cleared there is no step.
-        Some(Key::Escape) if small && !here(".small :is([data-does=none], .mail-reads)") => return false,
-        Some(Key::Escape) if !here(".centre-picked, .inbox.goes-back, .mail-reads") => {
+        Some(Key::Escape) if small && !here(".small :is([data-does=none], .mail-reads, .small-find)") => return false,
+        Some(Key::Escape) if !here(".centre-picked, .inbox.goes-back, .mail-reads, .small-find") => {
             return false;
         }
         Some(it @ (Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Left | Key::Right)) => it,
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
-        Some(Key::Char('/')) if set.is_none() && here("#find-came") => Key::Char('/'),
+        Some(Key::Char('/')) if set.is_none() && (small || here(came::FIELD)) => Key::Char('/'),
         Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
@@ -828,6 +844,13 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         }
         // First what is marked, then the list that shows alone.
         Key::Escape => {
+            let stops = {
+                let page = nova.see::<Mine>().0.borrow();
+                page.finds && !page.reading() && !page.has_taken()
+            };
+            if stops {
+                return came::leaves(nova);
+            }
             return change(nova, |page, d| {
                 if page.reading() {
                     return page.closes();
@@ -1004,6 +1027,28 @@ fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
         }
     });
     true
+}
+
+/// A page that wide has room for the list and a letter beside each other, as its sheet says.
+const BOTH: f32 = 1060.0;
+
+/// From one line to the next while one writes what one looks for. `shows`: its letter has room beside the list, and the first
+/// step shows that of the line that is chosen.
+fn goes_on(nova: &mut Nova, by: isize, shows: bool) {
+    change(nova, |page, d| {
+        let is = page.here().filter(|it| shows && !page.reading() && !matches!(it, InTable::Same(_)));
+        if is.is_none() {
+            page.moves(d, by, false);
+        }
+        if let Some(is) = is.or_else(|| page.here()).filter(|_| shows) {
+            page.stands(is, true);
+        }
+    });
+    nova.later(|doc, _| {
+        if let Some(row) = drawn(doc, ".mail-row.here") {
+            doc.scroll_into_view(row, ScrollBlock::Nearest);
+        }
+    });
 }
 
 /// The first time its second line, then what it is about.
@@ -1348,7 +1393,7 @@ impl Area for Control {
         let named = !matches!(beside::at(nova), Some((_, beside::At::Side)) if small);
         let d = &nova.desk;
         ui!(retain doc, self.at =>
-            <div class="centre inbox" class:small={small} class:goes-back={page.goes_back(d)} tabindex="-1" role={named.then(|| "region".to_owned())} aria-label={named.then(|| "Inbox".to_owned())}
+            <div class="centre inbox" class:small={small} class:aside={small && !named} class:goes-back={page.goes_back(d)} tabindex="-1" role={named.then(|| "region".to_owned())} aria-label={named.then(|| "Inbox".to_owned())}
                 on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}>
                 if small { <div>{|doc: &mut Document, at| beside::head(doc, at, nova, page)}</div> } else { <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div> }
                 <div class="inbox-page">

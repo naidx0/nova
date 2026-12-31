@@ -41,6 +41,7 @@ const FILES: usize = 12;
 const HOUR: Ms = 3_600_000;
 const DAY: Ms = 24 * HOUR;
 const FIND: &str = "find-came";
+pub const FIELD: &str = "#find-came";
 const ASK: &str = "ask-came";
 const READER: &str = "came-reader";
 const SORTS: &str = "Who sorts letters";
@@ -262,7 +263,7 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     ui!(retain doc, at => <div class="mail-top">
         <div class="mail-find">
             <div class="mail-finds">
-                {|doc: &mut Document, at| Entry { id: FIND, name: if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" }, begins: &came.look.words, secret: false, types: Some(Rc::new(finds)), enter: Rc::new(|n, _| to_lines(n)), leave: Some(leaves) }.draw(doc, at)}
+                {|doc: &mut Document, at| field(doc, at, nova, page)}
                 <button id="came-now" class="icon small" class:shows={busy || wrong} title="Look everywhere now" aria-label="Look everywhere now" aria-busy={busy.to_string()} disabled={busy} on:click={press(|n| n.act(Desk::bring_all))}><i:{Icon::RefreshCw}/></button>
             </div>
             <div>{|doc: &mut Document, at| sifts::button(doc, at)}</div>
@@ -271,13 +272,29 @@ pub fn head(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     </div>)
 }
 
+/// Where one says what one looks for.
+pub fn field(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let name = if page.only == Some(Only::Sent) { "Search what you sent" } else { "Search everything" };
+    Entry {
+        id: FIND,
+        name,
+        begins: &nova.desk.came().look.words,
+        secret: false,
+        types: Some(Rc::new(finds)),
+        enter: Rc::new(|n, _| to_lines(n)),
+        leave: Some(leaves),
+    }
+    .draw(doc, at)
+}
+
 /// The keys are for the lines again.
 fn to_lines(nova: &mut Nova) {
     nova.later(|doc, _| super::inbox(doc));
 }
 
 /// Out of the field, and nothing is looked for.
-fn leaves(nova: &mut Nova) {
+pub fn leaves(nova: &mut Nova) {
+    change(nova, |page, _| page.finds = false);
     finds(nova, "");
     empties(nova);
     to_lines(nova);
@@ -285,6 +302,10 @@ fn leaves(nova: &mut Nova) {
 
 /// The next words are what one looks for.
 pub fn searches(nova: &mut Nova) {
+    // Beside a session its field comes when one asks for it.
+    if beside::session(nova).is_some() {
+        change(nova, |page, _| page.finds = true);
+    }
     // In a narrow page what is read stands over it.
     nova.later(|doc, _| {
         let hidden = doc.get_element_by_id(FIND).is_some_and(|it| doc.rect(it).raw().w < 1.0);
@@ -475,8 +496,8 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
 }
 
 fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    // Beside a session it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() {
+    // Over the box it leads to the lines in the same place, and a cross closes all of it.
+    if beside::session(nova).is_some() && !beside::is_aside(nova) {
         return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
     }
     ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)

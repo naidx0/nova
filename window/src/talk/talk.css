@@ -628,6 +628,11 @@
 .box-above > .over-view.open { opacity: 1; pointer-events: auto; transition: opacity var(--comes) var(--lands); }
 /* Nothing is said over the box: the glass ends at its edge, and there is no line behind which it goes on. */
 .box-above > .over-view.over-alone { margin-bottom: 0; padding-bottom: 0; }
+/* The Inbox stands there only where the window has no room for it at the side, so it takes all that the talk has. */
+.box-above > .over-view.over-wide { margin-left: 0; margin-right: 0; }
+.box-above > .over-view.over-wide::before { display: none; }
+/* It goes on behind the round corners of the box. */
+.box-above > .over-view.over-wide.over-alone { margin-bottom: -24px; padding-bottom: 24px; }
 .over-in { position: relative; height: var(--high, 0px); overflow: hidden; transition: height var(--unrolls) var(--lands); }
 .over-in.at-once { transition: none; }
 /* A press on the head of what is open folds it. The light is that of a row, and goes out to the edges of the glass. */

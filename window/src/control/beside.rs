@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use nova_desk::{Over as Lies, View};
 use nova_model::ThingId;
-use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, NodeId, ScrollBlock, ui};
 
 use super::{Control, Mine, Page, came, change, row, table};
 use crate::areas::Area;
@@ -142,9 +142,14 @@ fn in_sight(nova: &Nova, of: ThingId) -> bool {
     nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|it| it.view == View::Inbox(of)))
 }
 
-/// Where the person has it, as far as there is room.
+/// At the side, where one reads and gives with the talk before the eyes. Over the box only where two have no room.
 fn wants(nova: &Nova) -> At {
-    if nova.desk.table().at_side && panes::has_side(nova) { At::Side } else { At::Over }
+    if panes::has_side(nova) { At::Side } else { At::Over }
+}
+
+/// A letter has room there beside the list, which stays in sight.
+pub fn is_aside(nova: &Nova) -> bool {
+    at(nova).is_some_and(|it| it.1 == At::Side)
 }
 
 /// The key, and the same again. Where no session is in front it is the whole Inbox.
@@ -224,17 +229,6 @@ pub fn escape(nova: &mut Nova) -> bool {
     is
 }
 
-/// To the other place, and that is where the person finds it the next time.
-fn moves(doc: &mut Document) {
-    let stood = Stood { keys: true, ..Stood::of(doc) };
-    goes(doc, stood, |n| {
-        let (of, is) = at(n)?;
-        let to = if is == At::Over { At::Side } else { At::Over };
-        n.act(|d| d.make_table(|it| it.at_side = to == At::Side));
-        Some((of, to))
-    });
-}
-
 fn goes(doc: &mut Document, stood: Stood, to: impl FnOnce(&mut Nova) -> Option<(ThingId, At)> + 'static) {
     if let Some(at) = small(doc) {
         forgets(doc, at);
@@ -249,7 +243,8 @@ fn goes(doc: &mut Document, stood: Stood, to: impl FnOnce(&mut Nova) -> Option<(
 
 /// The whole Inbox, with the letter that one reads.
 fn whole(nova: &mut Nova) {
-    change(nova, |page, _| page.stays = true);
+    // What one looks for goes along: the whole one has a field for it.
+    change(nova, |page, _| (page.stays, page.finds) = (true, false));
     let of = at(nova).map(|it| it.0);
     nova.my::<Small>().over = None;
     nova.act(|d| {
@@ -324,14 +319,17 @@ pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeI
         true => came::IMPORTANT,
         false => came::EVERYTHING,
     };
-    let place = if over { "Keep at the side" } else { "Back over the box" };
     let key = crate::keys::here("Ctrl+0");
+    let finds = page.finds || !nova.desk.came().look.words.is_empty();
     ui!(retain doc, host => <div class="small-head">
-        <span class="small-name">{name}</span><span class="small-many digits">{lines.many().to_string()}</span>
+        if finds { <div class="small-find">{|doc: &mut Document, at| came::field(doc, at, nova, page)}</div> }
+        else { <span class="small-name">{name}</span><span class="small-many digits">{lines.many().to_string()}</span> }
         if lines.new > 0 { <button id="came-new" class="act bare" role="status" on:click={press(|n| change(n, |page, _| page.held = None))}>{format!("{} new", lines.new)}</button> }
-        <span class="with-grows"></span>
-        // The caret stays where one writes, so that it goes along.
-        if !over || panes::has_side(nova) { <button id="inbox-place" class="icon small-place" title={place} aria-label={place} on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()} on:click={|doc: &mut Document, _: &mut Event| moves(doc)}><i:{Icon::Sidebar}/></button> }
+        if finds { <button class="icon" title="Leave the search, Escape" aria-label="Leave the search" on:click={press(came::leaves)}><i:x/></button> }
+        else {
+            <span class="with-grows"></span>
+            <button id="inbox-find" class="icon" title="Search, /" aria-label="Search" on:click={press(came::searches)}><i:{Icon::Search}/></button>
+        }
         <button id="inbox-whole" class="icon" title={format!("Open the whole Inbox, {key}")} aria-label="Open the whole Inbox" on:click={press(whole)}><i:{Icon::Larger}/></button>
         if over { <button id="inbox-shut" class="icon" title="Close, Escape" aria-label="Close" on:click={press(shuts)}><i:x/></button> }
     </div>)
@@ -346,7 +344,8 @@ pub fn fit(doc: &mut Document, nova: &Nova, host: NodeId) {
     }
     let mut page = nova.see::<Mine>().0.borrow_mut();
     // What is still on its way there is not new.
-    let writes = writes(doc) && (page.held.is_some() || nova.desk.is_all_looked());
+    let looks = doc.focused().is_some_and(|it| doc.matches(it, came::FIELD));
+    let writes = writes(doc) && !looks && (page.held.is_some() || nova.desk.is_all_looked());
     if page.held.is_some() != writes {
         if writes && has_keys(doc) {
             reveals(doc, host);

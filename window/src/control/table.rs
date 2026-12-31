@@ -738,6 +738,14 @@ pub fn shows_beside(nova: &mut Nova, is: Is) {
         Is::Talk(id) => reads(page, d, id),
         _ => page.stands(is, true),
     });
+    // At the side the list gets lower for it.
+    if beside::is_aside(nova) {
+        nova.later(|doc, _| {
+            if let Some(row) = crate::press::drawn(doc, ".mail-row.here") {
+                doc.scroll_into_view(row, stencil_ui::ScrollBlock::Nearest);
+            }
+        });
+    }
 }
 
 /// One that stands under its sender comes out of there.
