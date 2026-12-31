@@ -1202,6 +1202,32 @@ fn the_copies_of_pictures_in_answers_are_gone_when_nobody_was_there_for_five_min
     assert_eq!(copies(&s.window.nova).len(), 0);
 }
 
+/// A window that is made small for the night gets no more pictures. Its clock stood with the last one, and all that was left
+/// shortly before stayed until somebody looked.
+#[test]
+fn a_window_that_nobody_sees_lets_go_of_the_copies_too() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    s.until("it is there", |s| s.all(".part-open:not([disabled])").len() == 1);
+    s.press("#new-tab");
+    s.run(400.0);
+    s.window.rate.covered = Some(|_| true);
+    s.window.ui.set_occluded(true);
+    (s.window.goes, s.window.looks) = (std::time::Duration::from_millis(50), false);
+    s.frame();
+    assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
+    // The last picture was five minutes ago. From here on the kit only asks what is new when something wakes it.
+    s.window.shown = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(300));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !copies(&s.window.nova).is_empty() {
+        assert!(std::time::Instant::now() < end, "it stays until somebody looks");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        stencil_window::Doc::refresh(&mut s.window);
+    }
+}
+
 /// The words of one that is named are others once the answer is whole, and what came behind it was cut where it stood before.
 #[test]
 fn what_stands_behind_a_picture_that_an_answer_names_stays_in_one_piece() {

@@ -422,6 +422,8 @@ pub(crate) struct Host {
     library_again: Option<own::Last>,
     /// An older Nova is there. It has more, and cannot say what.
     library_short: bool,
+    /// How often agents used the services there, once somebody asked.
+    server_uses: Option<nova_model::ServerUses>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -505,6 +507,7 @@ enum Asked {
     Plugins,
     /// Those of another computer.
     TheirPlugins,
+    ServerUses,
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -637,6 +640,8 @@ pub struct Desk {
     removed: Vec<(ThingId, ItemId, waits::Undo)>,
     /// The message whose late words went last.
     late: HashMap<ThingId, ItemId>,
+    /// Plans whose offer was put away in this version, which their computer cannot keep: see `take_off_only_here`.
+    off_only_here: Vec<(ThingId, Uuid)>,
     chats: Vec<Chat>,
     /// The files of projects, or of the folder in which one works for them, and when they were asked for.
     names: HashMap<(WorkspaceId, Option<String>), (Ms, Arc<Files>)>,
@@ -1584,7 +1589,7 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if a.again != b.again {
+                if (a.again, a.plan_off) != (b.again, b.plan_off) {
                     self.show(Show::Box(thing));
                 }
                 if a.nick != b.nick {
@@ -1800,6 +1805,7 @@ impl Desk {
             }
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Server, got) => self.server_came(id, got),
+            (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;
@@ -3658,14 +3664,16 @@ impl Desk {
     /// The same in words, and whether they are on their way.
     pub fn lacks_lines(&self, thing: ThingId, row: RowId) -> Option<(String, bool)> {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
+        let away = self.comes_when(thing);
+        let comes = away.is_none() && !no;
+        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
+    }
+
+    /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
+    pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        let here = host.reach == Reach::Here;
-        let why = match (here, no) {
-            (false, _) => format!("come when {} is back", host.called()),
-            (true, true) => "could not be read".into(),
-            (true, false) => "are on their way".into(),
-        };
-        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), here && !no))
+        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
@@ -4121,8 +4129,11 @@ impl Desk {
         self.settle_acts();
         self.carry();
         self.carry_library();
-        let open =
-            |it: &Soon| [View::New(it.thing), View::Thing(it.thing)].iter().any(|it| self.places.tab_of(*it).is_some());
+        // Some talks stand in no tab: Nova's on the glass, and that of a helper in the place of the list.
+        let open = |it: &Soon| {
+            let views = [View::New(it.thing), View::Thing(it.thing)];
+            views.iter().any(|it| self.places.tab_of(*it).is_some()) || self.in_sight().contains(&views[1])
+        };
         if self.soon.as_ref().is_some_and(|(_, it, _)| !open(it)) {
             self.not_soon();
         }
@@ -4189,7 +4200,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if (self.less || self.chats[at].is_cut && sight.contains(&thing))
                 && let Some(h) = self.host_of(thing.0).filter(|h| self.hosts[*h].reach == Reach::Here)
-                && let Some((before, count)) = self.chats[at].wants_whole()
+                && let Some((before, count)) = self.chats[at].wants_whole(self.less)
             {
                 self.ask(h, Asked::Whole(thing), Get::Older { thing, before, count, light: false });
             }

@@ -302,6 +302,19 @@ impl Desk {
         }
     }
 
+    /// What the button of a list that is shut says of all in it: that one needs the person, else that one is done and new.
+    pub fn sign_of_all(&self) -> Sign {
+        let all = self.tells();
+        let needs = |it: &(About, Ms)| matches!(it.0, About::Need(need) if self.session_of(need).is_some());
+        if all.iter().any(needs) {
+            Sign::NeedsYou
+        } else if all.iter().any(|it| matches!(it.0, About::Done(_))) {
+            Sign::New
+        } else {
+            Sign::None
+        }
+    }
+
     /// Both are the same thing. A question that comes again is another one, a card that changes is not.
     pub fn is_same(a: (About, Ms), b: (About, Ms)) -> bool {
         a.0 == b.0 && (a.1 == b.1 || matches!(a.0, About::Need(Need::Decision(_))))

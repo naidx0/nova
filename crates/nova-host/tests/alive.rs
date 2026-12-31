@@ -432,11 +432,7 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
     let mut w = Window::open(folder.path());
     let other = |name: &str| Tool::Other(name.into());
     let (running, done) = (CallState::Running, CallState::Done);
-    let ended = |what: &str| {
-        vec![format!(
-            "After 4 hours without work the agent's program has ended, and with it {what}. Say something to go on."
-        )]
-    };
+    let ended = |what: &str| vec![format!("{LONG_REST} {what}. Say something to go on.")];
     let all = [
         (vec![(other("ScheduleWakeup"), done)], ended("a timer")),
         (
@@ -446,6 +442,9 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
         (vec![(Tool::Agent, running)], ended("a helper")),
         (vec![(other("watch"), running)], ended("something that still ran")),
         (vec![(other("weather"), done)], vec![]),
+        // However often it was used it is one, and that alone is nothing that one waits for.
+        (vec![(other("Chrome"), done); 3], ended("a browser")),
+        (vec![(other("Chrome"), done), (other("schedule"), done)], ended("a browser and a timer")),
     ];
     for (calls, says) in all {
         let thing = w.thread_with(pick_of("a")).await;
@@ -460,7 +459,8 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
         timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays for ever");
         w.wait(300).await;
         assert_eq!(w.notes(thing), says);
-        assert_eq!(w.things[&thing].mark == Mark::Stopped, !says.is_empty(), "{:?}", w.things[&thing]);
+        let stands = !says.is_empty() && says != ended("a browser");
+        assert_eq!(w.things[&thing].mark == Mark::Stopped, stands, "{:?}", w.things[&thing]);
         // It goes on where it was.
         w.say(thing, "go on").await;
         let mut p = programs.next().await;
@@ -468,6 +468,190 @@ async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
         p.answer("yes").await;
         w.ended(thing, 2).await;
         w.send(Up::Close { thing });
+    }
+}
+
+/// A session in which these calls were made, one after the other, and what its agent says it left: nothing.
+async fn called(w: &mut Window, programs: &mut Programs, calls: &[Call], says_left: bool) -> (ThingId, Program) {
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go on").await;
+    let mut p = programs.next().await;
+    calls_in_a_turn(&mut p, calls, says_left, Why::Done).await;
+    w.ended(thing, 1).await;
+    (thing, p)
+}
+
+async fn calls_in_a_turn(p: &mut Program, calls: &[Call], says_left: bool, why: Why) {
+    let key = p.begin().await;
+    for (n, call) in calls.iter().enumerate() {
+        p.tell(Event::Call { part: format!("{key} {n}"), call: call.clone() }).await;
+    }
+    if says_left {
+        p.tell(Event::Left(0, vec![])).await;
+    }
+    p.end(key, why).await;
+}
+
+fn used(name: &str) -> Call {
+    Call { tool: Tool::Other(name.into()), state: CallState::Done, ..Call::default() }
+}
+
+const LONG_REST: &str = "After 4 hours without work the agent's program has ended, and with it";
+const ENDED: &str = "The agent's program has ended, and with it";
+
+/// Claude Code and OMP say that nothing runs on, and mean commands and helpers. A timer and a browser they do not count, so
+/// "look again in 5 minutes" was lost when one looked at another session for two.
+#[tokio::test]
+async fn a_timer_and_a_browser_keep_also_an_agent_that_says_what_it_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let browser = |holds| Call { tool: Tool::Web, state: CallState::Done, holds: Some(holds), ..Call::default() };
+    let to = |target: &str| Call { target: target.into(), ..used("Playwright's browser") };
+    let all = [
+        ("a wakeup", vec![used("ScheduleWakeup")], true),
+        ("a routine of its own", vec![used("CronCreate")], true),
+        ("a browser of a server", vec![to("https://example.com")], true),
+        ("Edge", vec![used("Edge")], true),
+        ("its own browser", vec![browser(true)], true),
+        ("its own browser, closed", vec![browser(true), browser(false)], false),
+        ("a browser of a server, closed", vec![to("https://example.com"), to("close")], false),
+        ("one that was refused", vec![Call { state: CallState::Failed, ..used("ScheduleWakeup") }], false),
+        ("a look at them", vec![used("CronList")], false),
+        ("one less", vec![used("CronDelete")], false),
+        ("a calendar", vec![used("calendar schedule meeting")], false),
+        ("a tool of a server", vec![used("shop find")], false),
+    ];
+    let mut there = vec![];
+    for (is, calls, stays) in all {
+        let (thing, p) = called(&mut w, &mut programs, &calls, true).await;
+        w.send(Up::Close { thing });
+        there.push((is, p, stays));
+    }
+    w.wait(2_500).await;
+    let is: Vec<_> = there.iter().map(|(is, p, _)| (*is, !p.events.is_closed())).collect();
+    assert_eq!(is, there.iter().map(|(is, _, stays)| (*is, *stays)).collect::<Vec<_>>());
+}
+
+/// It rang, the agent looked again, and there is none any more. One that rings again and again goes on.
+#[tokio::test]
+async fn a_timer_that_has_rung_keeps_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let mut there = vec![];
+    for (name, stays) in [("ScheduleWakeup", false), ("CronCreate", true)] {
+        let (thing, p) = called(&mut w, &mut programs, &[used(name)], true).await;
+        w.wait(300).await;
+        p.tell(Event::Began(None)).await;
+        p.words("w", "The build is green.").await;
+        p.tell(Event::Ended(None, Why::Done)).await;
+        w.ended(thing, 2).await;
+        w.send(Up::Close { thing });
+        there.push((thing, p, stays));
+    }
+    w.wait(2_000).await;
+    for (thing, p, stays) in there {
+        assert_eq!((!p.events.is_closed(), w.notes(thing)), (stays, vec![]));
+    }
+}
+
+/// Whatever ends it: another right, a program that dies, a computer that slept through all of its hours.
+#[tokio::test]
+async fn what_ends_a_timer_before_its_time_says_so_in_the_talk() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], Limits::default());
+    let mut w = Window::open(folder.path());
+    let ended = format!("{ENDED} a timer. Say something to go on.");
+    let says = vec![&*ended];
+    let timer = [used("ScheduleWakeup")];
+
+    let (thing, p) = called(&mut w, &mut programs, &timer, true).await;
+    p.leaves().await;
+    w.until("a program that died", |w| w.things[&thing].mark == Mark::Stopped && !w.notes(thing).is_empty()).await;
+    assert_eq!(w.notes(thing), says);
+
+    // It slept for an hour, and the timer goes on where it was.
+    let (thing, mut p) = called(&mut w, &mut programs, &timer, true).await;
+    nova_store::AHEAD.fetch_add(3_600_000, std::sync::atomic::Ordering::Relaxed);
+    w.say(thing, "and now?").await;
+    p.answer("I still wait.").await;
+    w.ended(thing, 2).await;
+    assert!(programs.none() && w.notes(thing).is_empty());
+    nova_store::AHEAD.fetch_add(5 * 3_600_000, std::sync::atomic::Ordering::Relaxed);
+    w.say(thing, "and now?").await;
+    programs.next().await.answer("Here.").await;
+    w.ended(thing, 3).await;
+    assert_eq!(w.notes(thing), says, "it slept for longer than any stays");
+
+    let (thing, _p) = called(&mut w, &mut programs, &timer, true).await;
+    w.ok(Act::RightsHere { thing, rights: Some(Rights::Reads) }).await;
+    w.say(thing, "and now?").await;
+    programs.next().await.answer("Here.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.notes(thing), says, "it may less now");
+}
+
+/// Stop is for what goes on now. "Look again in an hour" from the turn before is none of that.
+#[tokio::test]
+async fn a_stop_leaves_the_timer_of_an_earlier_turn() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    for says_left in [true, false] {
+        let (a, mut programs) = Puppet::with("a", Duration::ZERO, says_left);
+        let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+        let at = folder.path().join(says_left.to_string());
+        let _host = Here::with(&at, &[&a], limits);
+        let mut w = Window::open(&at);
+        let timer = [used("schedule")];
+        let (kept, mut p) = called(&mut w, &mut programs, &timer, says_left).await;
+        w.say(kept, "and this").await;
+        calls_in_a_turn(&mut p, &[used("weather")], says_left, Why::Stopped).await;
+        w.ended(kept, 2).await;
+        let (over, mut q) = called(&mut w, &mut programs, &[], says_left).await;
+        w.say(over, "and this").await;
+        calls_in_a_turn(&mut q, &timer, says_left, Why::Stopped).await;
+        w.ended(over, 2).await;
+        [kept, over].into_iter().for_each(|thing| w.send(Up::Close { thing }));
+        w.wait(2_000).await;
+        assert_eq!([&p, &q].map(|p| !p.events.is_closed()), [true, false], "says what it left: {says_left}");
+    }
+}
+
+/// Codex, Grok Build and Devin: their helper works on behind the turn and is done. It counted as running for four hours, and
+/// then a session that was done long ago said "Stopped".
+#[tokio::test]
+async fn a_helper_that_is_done_behind_its_turn_is_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(100), wakes: ms(100), again: ms(100), idle: ms(500), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let helper = Call { tool: Tool::Agent, behind: true, state: CallState::Running, ..Call::default() };
+    let watch = Call { state: CallState::Running, ..used("watch") };
+    for call in [helper, watch] {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        p.tell(Event::Call { part: "h".into(), call: call.clone() }).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        w.wait(1_200).await;
+        assert!(!p.is_gone(), "{:?} still runs", call.tool);
+        p.tell(Event::Call { part: "h".into(), call: Call { state: CallState::Done, ..call.clone() } }).await;
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays for one that is done");
+        w.wait(200).await;
+        assert_eq!((w.notes(thing), w.things[&thing].mark == Mark::Stopped), (vec![], false), "{:?}", call.tool);
     }
 }
 
