@@ -237,6 +237,34 @@ fn that_the_same_ones_wait_still_draws_nothing_and_an_open_list_asks_anew() {
     }
 }
 
+/// Somebody else cleared the letter while this window had asked for the list. The answer from before that came after the word
+/// of it, and the letter stood there until the clock asked again, seconds later.
+#[test]
+fn a_list_from_before_somebody_else_cleared_a_letter_is_asked_for_again_at_once() {
+    let mut w = World::new(1);
+    w.looks();
+    let here = w.app.road(0);
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let look = |it: &Up| match it {
+        Up::Get { id, get: Get::Inbox(AskBrain::Look(_)) } => Some(*id),
+        _ => None,
+    };
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    w.app.desk.hear(&here, Down::Waits(vec![]));
+    assert_eq!(w.app.desk.came_due(), None, "that question is still on its way");
+    let before = Stream { ways: true, open: 1, talks: vec![talk(1, "Of the Studio", 10)], ..Stream::default() };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(before.clone()))) });
+    assert!(w.due(), "what it gave is from before that");
+    // The next answer is from after it, and then the clock is enough.
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    let now = Stream { open: 0, talks: vec![], ..before };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(now))) });
+    assert!(w.shows().is_empty() && !w.due());
+}
+
 /// Two windows, one at each computer. No clock goes on in between.
 #[test]
 fn what_is_done_at_one_computer_is_asked_for_at_once_at_the_other() {
