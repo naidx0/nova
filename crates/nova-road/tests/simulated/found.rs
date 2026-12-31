@@ -27,6 +27,8 @@ struct Away {
     moved: bool,
     /// Somebody at the first one works on the second one, too.
     both: bool,
+    /// No way but the one through a relay.
+    relay: bool,
     secs: u64,
 }
 
@@ -173,6 +175,11 @@ async fn back_after(line: Line, rests: u64, away: Away) -> Vec<Option<Duration>>
     {
         net.move_node(at as u8);
     }
+    if away.how == End::Sleeps {
+        // The kit says so when a real network is back. Of a made-up one it knows nothing.
+        let device = hosts[at].host.device.clone();
+        tokio::spawn(async move { device.look().await });
+    }
     // What is new on each of them says whether the line is alive: one that broke for nobody has no new welcome.
     let mut news = vec![];
     for (n, host) in hosts.iter().enumerate().take(windows.len()) {
@@ -206,10 +213,10 @@ fn storm(hows: &[End]) {
         for (m, how) in hows.iter().enumerate() {
             for (k, first) in bools.into_iter().enumerate() {
                 for (j, moved) in bools.into_iter().enumerate() {
-                    for both in bools {
-                        let away = Away { first, how: *how, moved, both, secs };
+                    for (both, relay) in [(true, false), (false, false), (true, true), (false, true)] {
+                        let away = Away { first, how: *how, moved, both, relay, secs };
                         // At once: what the other one still does about the end meets the new beginning.
-                        for seed in 0..seeds * if secs == 0 { 6 } else { 1 } {
+                        for seed in 0..seeds * if secs == 0 && !relay { 6 } else { 1 } {
                             many += 1;
                             let seed = seed * 97 + (n * 31 + m * 13 + k * 5 + j * 3) as u64;
                             let took = one(seed, false, away);
@@ -232,6 +239,12 @@ fn a_computer_whose_engine_starts_anew_is_found_again_from_both_sides() {
     storm(&[End::Dies, End::Stops, End::Closes]);
 }
 
+/// Nothing ended there, so nothing begins anew: only its network went and is back.
+#[test]
+fn a_computer_that_slept_is_found_again_from_both_sides() {
+    storm(&[End::Sleeps]);
+}
+
 #[test]
 #[ignore = "a measurement"]
 fn how_long_until_it_is_found() {
@@ -248,7 +261,7 @@ fn how_long_until_it_is_found() {
             for how in [End::Sleeps, End::Dies, End::Stops, End::Closes] {
                 for first in bools("FIRST") {
                     for moved in bools("MOVED") {
-                        let away = Away { first, how, moved, both, secs };
+                        let away = Away { first, how, moved, both, relay: set("RELAY", "") == "1", secs };
                         let all: Vec<_> = (0..seeds).map(|seed| says(&one(seed, real, away))).collect();
                         println!("{away:?}: {}", all.join(" "));
                     }
@@ -264,7 +277,8 @@ fn one(seed: u64, real: bool, away: Away) -> Vec<Option<Duration>> {
         let line = if real {
             Line::Real(MemoryLookup::new())
         } else {
-            let net = Net::new(seed, Day { delay: 8, router: [Router::Open; 2], ..clear() });
+            let router = if away.relay { Router::NoUdp } else { Router::Open };
+            let net = Net::new(seed, Day { router: [router; 2], ..clear() });
             Line::Made(net)
         };
         back_after(line, if real { 2 } else { 20 + seed % 7 }, away).await
