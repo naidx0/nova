@@ -163,3 +163,22 @@ fn in_a_small_window_the_sweep_is_the_last_line_of_the_list() {
     assert_eq!((open(&s, &all), s.all(".all-tabs:not(.bye)").len()), (0, 0));
     WALL.set(None);
 }
+
+/// Whoever closed a terminal has nothing else that says that it runs on.
+#[test]
+fn a_terminal_that_runs_on_stands_first_and_beside_the_five() {
+    let mut s = Screen::new();
+    let shell = crate::terminal::tests::shell(&mut s);
+    close(&mut s, &[shell]);
+    let all = pages(&mut s, &NAMES[..6]);
+    close(&mut s, &all);
+    s.press("#closed-tabs");
+    s.run(300.0);
+    let lines = s.each(".all-tabs > .all-go");
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    // It is called after its folder.
+    assert_eq!(lines[0], "Shopruns");
+    assert!(!lines[1..].iter().any(|it| it.contains("runs")), "{lines:?}");
+    s.press(".all-tabs > .all-go");
+    s.until("it is there", |s| s.window.nova.desk.front() == View::Thing(shell));
+}

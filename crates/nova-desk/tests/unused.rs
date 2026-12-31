@@ -1070,6 +1070,7 @@ fn no_tab_that_is_closed_stands_among_what_is_settled() {
         w.app.desk.close_tab(w.app.desk.tab().unwrap().id);
     }
     assert_eq!(has(&w), 1);
+    assert_eq!(w.app.desk.closed_tabs()[0].main, View::Thing(shell), "what runs is first");
 }
 
 #[test]
