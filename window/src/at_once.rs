@@ -653,3 +653,56 @@ fn settled_slim_and_alone() {
     s.run(400.0);
     both(&mut s, "f-alone");
 }
+
+/// How a talk stands: its rows, those in sight, where it is scrolled to and how far it goes, and where its first and last
+/// row lie.
+fn stands_now(s: &mut Screen) -> String {
+    let at = s.one(".talk-scroll");
+    let ([_, top, _, tall], rows) = (s.rect(at), s.all(".talk-row"));
+    let all: Vec<_> = rows.iter().map(|it| s.rect(*it)).map(|[_, y, _, h]| [y - top, h]).collect();
+    let seen = all.iter().filter(|[y, h]| *h > 0.0 && *y < tall && y + h > 0.0).count();
+    format!(
+        "{} rows, {seen} in sight, at {} of {}, view {tall}, first {:?} last {:?}, took {}, told {}",
+        rows.len(),
+        s.window.ui.node(at).scroll.y,
+        s.window.ui.max_scroll(at).y,
+        all.first(),
+        all.last(),
+        s.all(".took").len(),
+        s.all(".told-head").len()
+    )
+}
+
+/// A look: what a long turn leaves on the screen once it is folded.
+#[test]
+fn look_blank_talk() {
+    let mut blank = 0;
+    for n in 0..12 {
+        let (mut s, _) = shop();
+        if n >= 4 {
+            s.window.ui.set_viewport(700.0 + 90.0 * n as f32, 500.0 + 40.0 * n as f32, 1.0);
+        }
+        eprintln!("--- {n}: less motion {}", s.window.ui.reduced_motion);
+        s.say(&turn([5, 12][n % 2], &format!("A second tap is ignored now: {}.", named(4))));
+        s.until("it rests", |s| {
+            s.all(".answer").last().is_some_and(|it| s.window.ui.text_content(*it).contains("A second tap"))
+                && s.window.nova.desk.running().is_empty()
+        });
+        eprintln!("it rests: {}", stands_now(&mut s));
+        let it = thing(&s);
+        s.window.nova.act(|d| d.stand(it, u64::MAX));
+        for ms in [16.0, 16.0, 16.0, 50.0, 100.0, 300.0, 1000.0, 3000.0] {
+            s.run(ms);
+            eprintln!("{ms} on: {}", stands_now(&mut s));
+        }
+        blank += usize::from(stands_now(&mut s).contains(" 0 in sight"));
+        if let Some(took) = s.all(".took").pop() {
+            press(&mut s, took);
+            for ms in [16.0, 16.0, 50.0, 300.0, 1000.0] {
+                s.run(ms);
+                eprintln!("pressed, {ms} on: {}", stands_now(&mut s));
+            }
+        }
+    }
+    panic!("look: {blank} blank");
+}
