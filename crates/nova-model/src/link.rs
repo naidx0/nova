@@ -978,6 +978,12 @@ pub struct AgentInfo {
     /// Its program has a way to say whether somebody is signed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub says_who: bool,
+    /// The program has offered usable models without confirming a sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works_without_sign_in: bool,
+    /// The program answered, but it could not offer any of its models. A sign-in alone cannot fix that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_failed: bool,
     /// The program's own command to sign in. Empty: nobody knows one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sign_in: String,
@@ -1034,6 +1040,9 @@ impl Listed {
 #[serde(default)]
 pub struct Renewal {
     pub agent: String,
+    /// A talk opened after a refusal. Ask again, since that need not mean anybody signed in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_sign_in: bool,
     pub version: String,
     /// Empty: as before.
     pub models: Vec<ModelInfo>,
@@ -1114,6 +1123,23 @@ impl ModelInfo {
         })?;
         let effort = effort.map(|effort| it.nearest(effort));
         Some(crate::Pick { model: Some(it.id.clone()), effort, ..pick })
+    }
+
+    /// A choice can carry over to another model only if that model offers a matching effort. While nobody knows the list, it does.
+    pub fn inherited_effort(all: &[Self], parent: &crate::Pick, next: &crate::Pick) -> Option<String> {
+        let effort = parent.effort.clone()?;
+        if parent.model == next.model || all.is_empty() {
+            return Some(effort);
+        }
+        let named = |id: &String| all.iter().find(|it| &it.id == id);
+        let id = next.model.as_ref()?;
+        let it = named(id).or_else(|| all.iter().find(|it| it.is.as_ref() == Some(id)))?;
+        let from = parent.model.as_ref().and_then(named).and_then(|m| m.is.as_ref()).or(parent.model.as_ref());
+        if from == Some(it.is.as_ref().unwrap_or(&it.id)) {
+            return Some(effort);
+        }
+        let near = it.nearest(effort);
+        it.efforts.contains(&near).then_some(near)
     }
 
     fn nearest(&self, effort: String) -> String {

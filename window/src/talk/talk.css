@@ -874,24 +874,16 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
   .talk-now:has(.plan-starts):has(.talk-does) .talk-since,
   .talk-now:has(.plan-starts):has(.talk-does) .with-grows { display: none; }
 }
-/* The current step is already there in full. Keep its count at the edge of the open list. */
+/* The current step is already there in full. Keep its strokes at the edge of the open list. */
 .over-view.open:has(.plan-list) + .talk-now .step-now { min-width: 0; flex: none; }
 .over-view.open:has(.plan-list) + .talk-now .step-now .fades { display: none; }
 .talk-since { flex: none; color: var(--words3); }
 .talk-quiet { flex: none; color: var(--words3); }
-/* What came of the turn until now counts along. Without room the lines stay longest. */
-.talk-came { flex: none; display: flex; align-items: center; gap: 12px; color: var(--words3); }
-.talk-came > span { display: inline-flex; align-items: center; gap: 4px; }
-.talk-came .came-files:has(+ .came-lines) { margin-right: -6px; }
-.talk-now:has(.step-now, .goal-now) .talk-came > :is(.came-read, .came-ran) { display: none; }
-/* What it is at keeps its words. */
-@container pane (max-width: 700px) { .talk-came > :is(.came-files, .came-ran) { display: none; } }
-@container pane (max-width: 560px) { .talk-came { gap: 8px; } .talk-came > :is(.came-read, .came-ran, .came-files) { display: none; } .talk-now:has(.over-signs, .step-now, .key-leads) .talk-came > .came-tests { display: none; } }
-@container pane (max-width: 440px) { .talk-came > .came-tests { display: none; } }
 .talk-quiet:has(:empty) { display: none; }
 @container pane (max-width: 560px) { .talk-quiet { display: none; } }
 .step-now { display: flex; align-items: center; gap: 10px; flex: 0 100 auto; min-width: 96px; height: 28px; color: var(--words3); }
 .step-now .fades { margin-right: -8px; }
+.plan-strokes { flex: none; display: block; height: 12px; }
 .step-now:hover { color: var(--words); }
 .step-gone { margin-left: -8px; color: var(--words3); }
 /* With nothing before it, it begins where the line does. */
@@ -1234,10 +1226,9 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-width: 440px) { .with:has(:is(.word, .word-computer)) .model .effort { display: none; } }
 /* Who hears it matters more than how much its model thinks. */
 .send { flex: none; width: 28px; height: 28px; margin-left: 4px; display: grid; place-items: center; border-radius: 50%; background: var(--words); color: var(--on-white); transition: transform var(--goes) var(--lands); }
-.send:is(.send-waits, .send-below) { background: var(--soft); color: var(--words); }
+.send:is(.send-ends, .send-below) { background: var(--soft); color: var(--words); }
 .send:active { transform: scale(0.94); }
-.send[disabled] { opacity: 0.4; }
-.send-ring { display: grid; }
+.send:is([disabled], .send-ends) { opacity: 0.4; }
 .taken { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 12px 0; }
 .chip { max-width: 220px; }
 /* Words that are longer end before what takes the chip away. */
@@ -1514,7 +1505,7 @@ a.named:hover { background: var(--pressed); }
 /* What one cannot use yet, under "Add an agent". */
 :is(.models-all, .models-adds) .row.models-other { height: 32px; padding: 0 0 0 10px; gap: 0; }
 .models-other b { flex: none; font: var(--name); color: var(--words2); }
-.models-press { flex: none; display: flex; }
+.models-press { flex: none; display: flex; gap: 6px; }
 .models-provider .act.bare.models-does { margin-right: 0; }
 .models-opens { flex: 1; min-width: 0; display: flex; align-items: center; height: 32px; padding: 0 0 0 10px; text-align: left; }
 .models-ends { flex: none; display: flex; align-items: center; height: 32px; padding: 0 10px 0 0; }
