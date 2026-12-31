@@ -314,6 +314,8 @@ pub struct Lines {
     /// What they were made of, and until when that holds.
     of: u64,
     until: Ms,
+    /// How one looks at them. With another filter the whole list is another one.
+    way: u64,
 }
 
 /// Every one of these is chosen, also those under their sender.
@@ -410,6 +412,7 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
         talks: all.iter().map(|it| it.1.id).collect(),
         senders: all.iter().filter_map(|it| came::sender(d, it.1)).collect(),
         until: came::again(d, &all),
+        way: way_of(d, page),
         of,
         ..Lines::default()
     };
@@ -429,8 +432,8 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
 /// What stood there when the person began to write.
 #[derive(Debug)]
 pub struct Held {
-    talks: HashSet<Id>,
-    asks: HashSet<Asked>,
+    pub talks: HashSet<Id>,
+    pub asks: HashSet<Asked>,
 }
 
 pub fn holds(page: &Page) -> Option<Held> {
@@ -438,6 +441,20 @@ pub fn holds(page: &Page) -> Option<Held> {
     let lines = lines.as_ref()?;
     let asks = lines.keys.iter().filter_map(|it| if let Is::Asks(at) = it { Some(*at) } else { None }).collect();
     Some(Held { talks: lines.talks.clone(), asks })
+}
+
+fn way_of(d: &Desk, page: &Page) -> u64 {
+    let (mut of, look) = (DefaultHasher::new(), &d.came().look);
+    (&look.words, &look.feed, look.worth, format!("{:?} {:?}", look.which, page.only)).hash(&mut of);
+    (page.plain, &d.table().sift).hash(&mut of);
+    of.finish()
+}
+
+/// What stands in the first of them and not in the other.
+fn came_into(d: &Desk, now: &Lines, had: &Lines) -> Option<Held> {
+    let (had_all, asks) = (by_both(d, &had.talks, &shown_asks(had.all.iter())), shown_asks(now.all.iter()));
+    let new = Held { talks: &now.talks - &had_all.talks, asks: &asks - &had_all.asks };
+    (now.way == had.way && !(new.talks.is_empty() && new.asks.is_empty())).then_some(new)
 }
 
 /// All that says which lines there are and how they stand.
@@ -478,9 +495,30 @@ fn shown_asks<'a>(slots: impl Iterator<Item = &'a Slot>) -> HashSet<Asked> {
         .collect()
 }
 
-pub(super) fn clear_asks(d: &mut Desk, page: &mut Page) {
-    let shown = shown_asks(lines(d, page).all.iter());
-    page.through.clear_in(d, &shown);
+/// These under both of their names. One and the same letter stands there as a talk or as a question, and changes from one to
+/// the other by itself.
+fn by_both(d: &Desk, talks: &HashSet<Id>, asks: &HashSet<Asked>) -> Held {
+    let mut both = Held { talks: talks.clone(), asks: asks.clone() };
+    for (it, card) in d.came().talks().filter_map(|it| Some((it.id, Asked::Need(Need::Decision(it.card?))))) {
+        if talks.contains(&it) || asks.contains(&card) {
+            both.talks.insert(it);
+            both.asks.insert(card);
+        }
+    }
+    both
+}
+
+/// What one has seen of the list: it stands in the picture and did not come in this very moment. A press on all of it is
+/// for this.
+pub(super) fn seen(d: &Desk, page: &Page, clock: f64) -> Held {
+    let drawn = page.drawn.borrow().as_ref().map_or_else(|| lines(d, page), |it| it.1.clone());
+    let mut seen = by_both(d, &drawn.talks, &shown_asks(drawn.all.iter()));
+    for (_, late) in page.late.borrow().iter().filter(|it| clock - it.0 < BLINK) {
+        let late = by_both(d, &late.talks, &late.asks);
+        seen.talks.retain(|it| !late.talks.contains(it));
+        seen.asks.retain(|it| !late.asks.contains(it));
+    }
+    seen
 }
 
 fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
@@ -751,11 +789,19 @@ pub fn reads(page: &mut Page, d: &Desk, id: Id) {
 
 /// What is done with one goes, and the next line comes to its place.
 pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
+    let clock = nova.clock;
     change(nova, |page, d| {
         let (ids, says) = match is {
             Is::Talk(id) => (vec![id], says.to_owned()),
             Is::Same(key) => {
-                let all = lines(d, page).letters(d, key);
+                let mut all = lines(d, page).letters(d, key);
+                let every = all.clone();
+                let seen = seen(d, page, clock);
+                all.retain(|id| seen.talks.contains(id));
+                // The line itself has only just come.
+                if all.is_empty() {
+                    all = every;
+                }
                 let says = format!("{} {}", words::many(all.len(), "letter", "letters"), says.to_lowercase());
                 (all, says)
             }
@@ -928,14 +974,29 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     </div>)
 }
 
+/// A letter whose answer is ready stands there as a question, and is the same line under the pointer.
+fn key_of(d: &Desk, lines: &Lines, slot: &Slot) -> u64 {
+    let card =
+        if let Slot::Talk { n, deep: false, .. } = slot { d.came().nth(*n).and_then(|it| it.card) } else { None };
+    let asks = card.map(|id| Asked::Need(Need::Decision(id)));
+    let asks = asks.filter(|at| !lines.places.contains_key(&Is::Asks(*at)));
+    asks.map_or_else(|| slot.key(), |at| Slot::Asks(at).key())
+}
+
 fn list(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let list = ui!(retain doc, host => <div class="mail-lines"></div>);
     let lines = lines(&nova.desk, page);
     if page.drawn.borrow().as_ref().is_none_or(|(at, had)| *at != list || !Rc::ptr_eq(had, &lines)) {
         let slots = &lines.all;
         WALKED.set(WALKED.get() + slots.len() as u64);
-        doc.sync_items(list, ItemSelection::Widget, once(slots.iter().map(|it| (it.key(), 0))), |i, _| slots[i].high());
+        let keys = slots.iter().map(|it| (key_of(&nova.desk, &lines, it), 0));
+        doc.sync_items(list, ItemSelection::Widget, once(keys), |i, _| slots[i].high());
         doc.set_item_overscan(list, 4);
+        if let Some((_, had)) = page.drawn.borrow().as_ref().filter(|it| it.0 == list) {
+            let mut late = page.late.borrow_mut();
+            late.retain(|it| nova.clock - it.0 < BLINK);
+            late.extend(came_into(&nova.desk, &lines, had).map(|it| (nova.clock, it)));
+        }
         page.drawn.replace(Some((list, lines.clone())));
     }
     doc.pin_item(list, page.here().and_then(|is| lines.places.get(&is)).map(|it| it.0));
@@ -1112,7 +1173,8 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
 
 /// What stands on a line comes where one was about to press the line itself, so in the first blink a press is for that.
 fn too_early(nova: &mut Nova, is: Is) -> bool {
-    let early = nova.clock - nova.see::<Over>().0 < BLINK;
+    // It is about what was there as the press began. The line may have come elsewhere since, and another one under it.
+    let early = (0.0..BLINK).contains(&(nova.down - nova.see::<Over>().0));
     if early {
         if let Is::Same(key) = is { unfolds(nova, key) } else { shows_beside(nova, is) }
     }

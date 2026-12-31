@@ -362,6 +362,64 @@ async fn a_question_of_a_friend_waits_and_what_is_done_with_its_card_is_done_wit
     assert!(s.stream(Which::Done).await.talks.iter().any(|it| it.id == talk));
 }
 
+/// What was done with its card and taken back is open again in the Inbox, too. It was done there for good: its card stood
+/// open, and nobody saw it anywhere.
+#[tokio::test]
+async fn a_letter_whose_card_is_taken_back_is_open_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[SHOP, FRIEND]).unwrap();
+    post.writes("From: me@example.com\nTo: bo@example.com\nSubject: The stand\n\nIt is ready.\n");
+    let mut host = Some(Engine::start(at));
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    s.w.until("its card", |w| w.decisions.iter().any(|it| it.same == "friday@example.com")).await;
+    let card = s.w.decisions.iter().find(|it| it.same == "friday@example.com").unwrap().clone();
+    let there = |it: &Stream| it.talks.iter().any(|it| it.card == Some(card.id));
+    for again in [false, true] {
+        assert!(there(&s.stream(Which::Open).await), "{again}");
+        s.w.ok(Act::Decide { decision: card.id, choice: "Done".into(), asked: card.made }).await;
+        assert!(!there(&s.stream(Which::Open).await), "{again}");
+        if again {
+            drop(host.take());
+            host = Some(Engine::start(at));
+            s = Post::open(at);
+            assert!(!there(&s.stream(Which::Open).await), "a start brings nothing back");
+        }
+        s.w.ok(Act::Undo { decision: card.id }).await;
+        assert!(there(&s.stream(Which::Open).await), "taken back, after a start: {again}");
+    }
+    drop(host);
+}
+
+/// The same with what comes from a service.
+#[tokio::test]
+async fn a_review_whose_card_is_taken_back_is_open_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let made = chrono::DateTime::from_timestamp_millis(nova_store::now() - 3_600_000).unwrap().to_rfc3339();
+    let pull = json!({"id": "P7", "url": "https://github.com/small/shop/pull/7", "number": 7, "title": "Search fix",
+        "body": "It looks in both lists.", "state": "OPEN", "createdAt": made, "author": {"login": "bo"},
+        "headRefOid": "sha7", "repository": {"name": "shop"}, "comments": {"nodes": []}});
+    let all = json!({"data": {"asked": {"nodes": [pull]}, "mine": {"nodes": []}}, "involves": [pull]});
+    std::fs::write(at.join("gh.json"), all.to_string()).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    s.w.until("a review", |w| w.decisions.iter().any(|it| it.source == "github")).await;
+    s.asked(AskBrain::Now).await;
+    let card = s.w.decisions.iter().find(|it| it.source == "github").unwrap().clone();
+    let there = |it: &Stream| it.talks.iter().any(|it| it.card == Some(card.id));
+    assert!(there(&s.stream(Which::Open).await));
+    let leave = card.choices.iter().position(|it| it.does == Does::Back).unwrap();
+    s.w.ok(card.press(leave as u32).unwrap()).await;
+    s.asked(AskBrain::Now).await;
+    assert!(!there(&s.stream(Which::Open).await));
+    s.w.ok(Act::Undo { decision: card.id }).await;
+    s.asked(AskBrain::Now).await;
+    assert!(there(&s.stream(Which::Open).await));
+}
+
 /// The number stands at the tile also while the Inbox is closed, so every window hears it by itself.
 #[tokio::test]
 async fn every_window_hears_who_waits_and_what_is_done_with_the_talk_is_done_with_its_card() {

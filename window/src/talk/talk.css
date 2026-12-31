@@ -24,17 +24,17 @@
 /* Copy, how long ago it came, how long it took. The newest answer has it always, any other one under the pointer, and then
    also its tokens and who gave it, in room that is always there. What it took no longer changes, so its numbers have no room
    for longer ones. */
-.told { --count-room: 0; position: absolute; left: 23px; right: 28px; padding-left: 5px; bottom: 0; display: flex; align-items: center; gap: 10px; height: 26px; font: var(--second); color: var(--step); white-space: nowrap; overflow: hidden; opacity: 0; transition: opacity var(--goes) var(--lands); }
-.row-newest .told, .told:focus-within { opacity: 1; }
+.told { --count-room: 0; position: absolute; left: 23px; right: 28px; padding-left: 5px; bottom: 0; display: flex; align-items: center; gap: 10px; height: 26px; font: var(--second); color: var(--step); white-space: nowrap; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
+.row-newest .told, .told:focus-within { pointer-events: auto; opacity: 1; }
 .told-by { opacity: var(--points, 0); }
 /* Its picture begins where the words do. */
 .told-copy { margin: 0 -5px; }
 .told-copy > :last-child, .told-copy.copied > :first-child { display: none; }
 .told-copy.copied > :last-child { display: block; }
 /* The files stand right under the words, and it under them. One points at any of it. */
-.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
+.row-told:hover .told, .row-answer:hover + .row-told .told, .row-answer:hover + .row-fold + .row-told .told, .row-made:hover + .row-told .told, .row-answer:hover + .row-made + .row-told .told, .row-answer:hover + .row-saw + .row-told .told, .row-saw:hover + .row-told .told { --points: 1; pointer-events: auto; opacity: 1; transition: opacity var(--goes) var(--lands) var(--rests); }
 /* What was true then says when that was. The row itself knows that: asked for with :has(), each row that comes has all styled anew. */
-.row-large.row-told .told, .row-large.row-whole:not(.row-told) + .row-told .told { opacity: 1; }
+.row-large.row-told .told, .row-large.row-whole:not(.row-told) + .row-told .told { pointer-events: auto; opacity: 1; }
 /* In Nova's talk a bubble takes the room a chart or cards need. */
 .messenger .bubble:has(:is(.md-cards, figure, .tbl)) { width: 100%; }
 .row-answer { padding-bottom: 14px; }
@@ -603,7 +603,7 @@
 .read-sign { flex: none; display: block; width: 14px; height: 14px; border-radius: 4px; }
 .read-signs .read-sign { box-shadow: 0 0 0 1px var(--page); background: var(--page); }
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
-.row-lists .told { opacity: 1; }
+.row-lists .told { pointer-events: auto; opacity: 1; }
 .row-told + .talk-row.row-read { padding-top: 0; }
 .row-read + .talk-row:not(.row-turns) { padding-top: 12px; }
 .read-all { max-height: 360px; margin: 0 -12px; padding: 2px 12px 10px; }

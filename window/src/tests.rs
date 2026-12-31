@@ -445,8 +445,31 @@ impl Screen {
 
     pub fn press_with(&mut self, node: NodeId, button: PointerButton) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at(x, y, button);
+    }
+
+    /// Nobody presses what comes under the pointer before it is there (`not-yet` in look.css).
+    fn sees_first(&mut self, node: NodeId) {
+        use stencil_ui::css::{Keyword, Property};
+        let ui = &self.window.ui;
+        let hidden = ui.node(node).style().computed.is(Property::PointerEvents, Keyword::None);
+        if hidden && ui.attr(node, "disabled").is_none() {
+            self.over(node);
+            self.run(300.0);
+        }
+    }
+
+    /// A finger, which is over nothing before it touches: how long it stays there.
+    pub fn taps(&mut self, node: NodeId, ms: f64) {
+        let (x, y) = self.middle(node);
+        let pointer = Pointer { kind: stencil_ui::PointerType::Touch, id: 7, pressure: 0.5, ..Pointer::default() };
+        let (button, mods) = (PointerButton::Primary, Modifiers::default());
+        self.does(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+        self.run(ms);
+        self.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        self.frame();
     }
 
     /// Whatever is there.
@@ -456,6 +479,7 @@ impl Screen {
 
     pub fn press_modified(&mut self, node: NodeId, button: PointerButton, mods: Modifiers) {
         self.opens_first(node);
+        self.sees_first(node);
         let (x, y) = self.middle(node);
         self.press_at_with(x, y, button, mods);
     }
@@ -1379,6 +1403,52 @@ fn no_sheet_writes_a_time_of_its_own() {
     let own: Vec<_> =
         all.iter().flat_map(|(name, sheet)| own_motion(sheet).into_iter().map(move |it| (name, it))).collect();
     assert!(own.is_empty(), "{own:?}");
+}
+
+/// What stands behind the last blank of each selector that shows something under the pointer.
+fn comes_under_the_pointer(sheet: &str) -> Vec<String> {
+    let rules = sheet.split('}').filter_map(|it| it.rsplit_once('{'));
+    let shows = rules.filter(|(_, does)| does.split(';').any(|it| it.trim() == "opacity: 1"));
+    let mut all = vec![];
+    for (of, _) in shows {
+        // A comma inside of brackets parts no selectors.
+        let mut deep = 0;
+        let parts = of.split(|c: char| {
+            deep += i32::from(c == '(') - i32::from(c == ')');
+            c == ',' && deep == 0
+        });
+        // A drawn part of the thing itself comes, and the thing was there.
+        for part in parts.filter(|it| it.contains(":hover") && !it.contains("::")) {
+            let last = part.rsplit(":hover").next().unwrap_or_default();
+            all.extend(last.rsplit_once('.').map(|(_, it)| {
+                let ends = it.find(|c: char| !c.is_alphanumeric() && c != '-').unwrap_or(it.len());
+                it[..ends].to_owned()
+            }));
+        }
+    }
+    all
+}
+
+/// A press on what nobody saw did something: a finger at the end of a session settled it. All that comes only under the
+/// pointer stands in one rule, and who adds another one is told here.
+#[test]
+fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
+    // They are signs in a button, or say something, and are none themselves.
+    const SIGNS: [&str; 6] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told"];
+    let look = include_str!("look.css");
+    let rule = look.split_once("@keyframes not-yet").map_or("", |it| it.1);
+    let rule = rule.split("/*").next().unwrap_or_default();
+    let (mut found, mut takes) = (0, vec![]);
+    for (name, sheet) in files("css") {
+        for it in comes_under_the_pointer(&sheet).into_iter().filter(|it| !SIGNS.contains(&it.as_str())) {
+            found += 1;
+            if !rule.contains(&format!(".{it}")) && !sheet.contains(&format!(".{it} {{ pointer-events: none")) {
+                takes.push(format!("{name}: .{it}"));
+            }
+        }
+    }
+    assert!(takes.is_empty(), "hidden, and they take a press: {takes:?}");
+    assert!(found > 15, "they were found: {found}");
 }
 
 /// `item(Icon::Pencil, "Rename", ..)` in the source: the picture and the words of each line of a menu that always says the same.

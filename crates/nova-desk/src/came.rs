@@ -143,6 +143,8 @@ enum Back {
 
 pub struct Just {
     back: Back,
+    /// When the person did it.
+    at: Ms,
     pub words: String,
     pub until: Ms,
 }
@@ -1098,7 +1100,8 @@ impl Desk {
         let all: Vec<_> = talks.iter().copied().filter(worth).collect();
         if !all.is_empty() {
             self.say_worths(&all, false, false);
-            self.came.just = Some(Just { back: Back::Worth(all), words: says.into(), until: self.now + JUST });
+            self.came.just =
+                Some(Just { back: Back::Worth(all), at: self.now, words: says.into(), until: self.now + JUST });
         }
     }
 
@@ -1624,7 +1627,7 @@ impl Desk {
             // Nobody waits for one that is away to say that it is done.
             if away {
                 let back = Back::Batches(vec![]);
-                self.came.just = Some(Just { back, words: says.into(), until: self.now + JUST });
+                self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
             }
             self.came.doing = (!owe.is_empty()).then(|| Doing { owe, did: vec![], since: self.now });
         }
@@ -1678,7 +1681,13 @@ impl Desk {
     }
 
     pub fn may_undo_came(&self) -> bool {
-        self.came.just.is_some() || self.came.doing.is_some()
+        self.undoes_came().is_some()
+    }
+
+    /// When that was done which can be taken back.
+    pub fn undoes_came(&self) -> Option<Ms> {
+        let doing = self.came.doing.as_ref().map(|it| it.since);
+        doing.or_else(|| self.came.just.as_ref().map(|it| it.at))
     }
 
     pub fn undo_came(&mut self) {
@@ -1924,7 +1933,8 @@ impl Desk {
                     doing.owe.remove(&held.key);
                     doing.did.push(Id { on, n });
                     let (back, over) = (Back::Batches(doing.did.clone()), doing.owe.is_empty());
-                    let long = self.now - doing.since >= LATER;
+                    let at = doing.since;
+                    let long = self.now - at >= LATER;
                     if over {
                         self.came.doing = None;
                     }
@@ -1932,7 +1942,7 @@ impl Desk {
                     match &mut self.came.just {
                         Some(just) if words.is_empty() => just.back = back,
                         _ if long || words.is_empty() => {}
-                        just => *just = Some(Just { back, words, until: self.now + JUST }),
+                        just => *just = Some(Just { back, at, words, until: self.now + JUST }),
                     }
                     self.show(Show::Control);
                 }

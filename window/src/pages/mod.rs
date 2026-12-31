@@ -27,7 +27,7 @@ mod look_tests;
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
 #[cfg(test)]
-mod storm;
+pub mod storm;
 #[cfg(test)]
 pub mod tests;
 #[cfg(windows)]

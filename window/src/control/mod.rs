@@ -238,6 +238,8 @@ pub struct Page {
     /// The lines of the table, and those that its list was made of. They are the same until something in them changes.
     lines: RefCell<Option<Rc<table::Lines>>>,
     drawn: RefCell<Option<(NodeId, Rc<table::Lines>)>>,
+    /// What came into them a moment ago, and when.
+    late: RefCell<Vec<(f64, table::Held)>>,
     /// More places are there than the few that one sees at first, and the person wants all of them.
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
@@ -838,18 +840,51 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     true
 }
 
+/// What was done last with letters or with what agents ask, unless something else was after it.
+fn undoes_last(nova: &mut Nova) -> bool {
+    let last = {
+        let page = nova.see::<Mine>().0.borrow();
+        let asks = page.through.undoes().filter(|_| page.asks_here());
+        let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.until - UNDO);
+        nova.desk.undoes_came().max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
+    };
+    last.into_iter().for_each(|at| undoes(nova, at));
+    last.is_some()
+}
+
+/// This one, and what the same press did with letters.
+fn undoes_one(nova: &mut Nova, id: u64) {
+    let at = nova.see::<Mine>().0.borrow().through.just(id).and_then(|it| it.undoes());
+    change(nova, |page, d| {
+        page.through.undo(d, id);
+        if at.is_some() && at == d.undoes_came() {
+            d.undo_came();
+        }
+    });
+}
+
+/// All that one press did at that time: "Clear all" takes letters and questions.
+fn undoes(nova: &mut Nova, at: Ms) {
+    if nova.see::<Mine>().0.borrow().through.undoes() == Some(at) {
+        answers(nova, |through, d| through.key(d, Go::TakeBack));
+    }
+    if nova.desk.undoes_came() == Some(at) {
+        change(nova, |_, d| d.undo_came());
+    }
+}
+
 fn pressed(nova: &mut Nova, key: Key, more: bool) {
     if nova.see::<Mine>().0.borrow().mail && in_table(nova, key, more) {
+        return;
+    }
+    let takes_back = matches!(key, Key::Char('z' | 'u'));
+    if takes_back && undoes_last(nova) {
         return;
     }
     let (list, asks) = {
         let page = nova.see::<Mine>().0.borrow();
         // It is for the agent that the keys are at, or takes back what was done with one. No answer is given down there.
-        let below = if let Key::Char('z' | 'u') = key {
-            page.gone.iter().any(|it| it.list == List::Inbox) || nova.desk.may_undo_came()
-        } else {
-            page.at.is_some()
-        };
+        let below = if takes_back { page.gone.iter().any(|it| it.list == List::Inbox) } else { page.at.is_some() };
         (page.list, page.asks_here() && !below)
     };
     match key {
@@ -919,9 +954,7 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         }
         Key::Enter => enter(nova),
         Key::Char('z' | 'u') => change(nova, |page, d| {
-            if d.may_undo_came() {
-                d.undo_came();
-            } else if let Some(At::Done(id)) = page.at {
+            if let Some(At::Done(id)) = page.at {
                 page.through.undo_decision(d, id);
             } else if let Some(id) = page.gone.iter().rfind(|it| it.list == list).map(|it| it.id) {
                 page.undo(d, id);

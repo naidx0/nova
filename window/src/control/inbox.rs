@@ -65,7 +65,7 @@ fn parts<'a>(nova: &Nova, at: At, from: &'a str) -> (&'a str, &'a str) {
 
 pub fn answered(doc: &mut Document, at: NodeId, through: &Through, id: u64) -> NodeId {
     let Some(it) = through.just(id) else { return at };
-    just(doc, at, &it.title, &it.chose, it.undo.then(|| press(move |n| change(n, |page, d| page.through.undo(d, id)))))
+    just(doc, at, &it.title, &it.chose, it.undo.then(|| press(move |n| super::undoes_one(n, id))))
 }
 
 pub fn id_of(at: At) -> String {

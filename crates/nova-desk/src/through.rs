@@ -104,6 +104,13 @@ pub struct Just {
     until: Ms,
 }
 
+impl Just {
+    /// When it was answered, if it can be taken back.
+    pub fn undoes(&self) -> Option<Ms> {
+        self.undo.then(|| self.until - UNDO)
+    }
+}
+
 /// Own words, in place of the answers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Writes {
@@ -247,6 +254,11 @@ impl Through {
         self.just.iter().map(|it| (it.above, it.id))
     }
 
+    /// When that was answered last which can be taken back.
+    pub fn undoes(&self) -> Option<Ms> {
+        self.just.iter().rev().find_map(Just::undoes)
+    }
+
     /// The keys are for this one from now on.
     pub fn stands_at(&mut self, at: At) {
         (self.at, self.lost, self.back) = (Some(at), false, None);
@@ -377,7 +389,9 @@ impl Through {
     pub fn turn(&mut self, d: &Desk) -> Option<Ms> {
         let now = d.now();
         for i in (0..self.just.len()).rev() {
-            if self.just[i].until <= now || !self.just[i].of.counts(d) {
+            // What one press cleared together with letters is offered as long as these are, and then says itself that it is over.
+            let with = self.just[i].undoes().is_some_and(|at| d.undoes_came() == Some(at));
+            if self.just[i].until <= now && !with || !self.just[i].of.counts(d) {
                 let gone = self.just.remove(i);
                 self.just.iter_mut().filter(|it| it.above > gone.above).for_each(|it| it.above -= 1);
             }
@@ -428,7 +442,7 @@ impl Through {
             writes == Some(Writes::Reply(*id)) || d.decision(*id).is_some_and(|it| it.state == Decided::Open)
         });
         self.keeps_letter(d);
-        self.just.iter().map(|it| it.until).min()
+        self.just.iter().map(|it| it.until).filter(|until| *until > now).min()
     }
 
     /// The page is no longer in front. What was typed stays.

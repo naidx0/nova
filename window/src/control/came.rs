@@ -63,7 +63,13 @@ pub fn talks<'a>(d: &'a Desk, page: &Page) -> Vec<(usize, &'a One)> {
         };
         plain && open != Some(At::Talk(it.id)) && it.card.as_ref().is_some_and(shows)
     };
-    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1));
+    // Its computer names only cards that are open. One that is not was answered here just now, and the list does not know yet.
+    let over = move |it: &One| {
+        open != Some(At::Talk(it.id))
+            && matches!(it.stand, Stand::New | Stand::Seen)
+            && it.card.and_then(|id| d.decision(id)).is_some_and(|it| it.state != Decided::Open)
+    };
+    let all = d.came().talks().enumerate().filter(move |it| !works && !asks(it.1) && !over(it.1));
     all.filter(|it| page.only != Some(Only::Waits) || d.is_waiting(it.1)).collect()
 }
 
@@ -103,10 +109,16 @@ pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
 
 /// All that shows and needs no answer is done with one press, and comes back with one.
 pub fn clears(nova: &mut Nova) {
+    let clock = nova.clock;
     change(nova, |page, d| {
-        let ids: Vec<_> = talks(d, page).into_iter().filter(|it| !d.is_waiting(it.1)).map(|it| it.1.id).collect();
+        let seen = table::seen(d, page, clock);
+        let ids: Vec<_> = talks(d, page)
+            .into_iter()
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_waiting(it.1))
+            .map(|it| it.1.id)
+            .collect();
         if page.asks_here() {
-            table::clear_asks(d, page);
+            page.through.clear_in(d, &seen.asks);
         }
         if !ids.is_empty() {
             let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));
@@ -855,7 +867,7 @@ pub fn later(d: &Desk, is: Is) -> Vec<MenuItem> {
 /// Said over the foot of the page, with the way back.
 pub fn undo(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Some(it) = &nova.desk.came().just else { return ui!(retain doc, at => <div></div>) };
-    ui!(retain doc, at => <div class="glass clear floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.act(Desk::undo_came))))}</div>)
+    ui!(retain doc, at => <div class="glass clear floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.desk.undoes_came().into_iter().for_each(|at| super::undoes(n, at)))))}</div>)
 }
 
 /// The words go to Nova with the number of the talk, so that it reads there what it needs. Only the number: what others
