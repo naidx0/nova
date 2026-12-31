@@ -337,8 +337,9 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
         return;
     }
     open.lost = false;
-    let again =
-        matches!((&open.got, &it.got), (Some(Got::Page), Got::Page)) && (here || of != FileKind::Page || written);
+    // One that was gone meanwhile stands in the engine as it was before that.
+    let stood = matches!(open.got, Some(Got::Page | Got::Not(_)));
+    let again = stood && matches!(it.got, Got::Page) && (here || of != FileKind::Page || written);
     let made = of == FileKind::Blender && matches!(it.got, Got::Solid(_));
     (open.got, open.known, open.began, open.round) = (Some(it.got), it.known, Some(it.began), open.round + 1);
     open.seen = now;

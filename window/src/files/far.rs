@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Ms, No, NoCode, ThingId, Up, far_page};
 
 use super::read::{self, Got, Reading, SIDE, Seen};
 use super::{Files, beside, came, kind, path, shots};
@@ -146,7 +146,7 @@ pub fn lies(nova: &Nova, thing: ThingId) -> Option<String> {
     (kind(nova, thing, &at) == FileKind::Page).then(|| beside::lies(nova, thing, it.real.as_ref()?)).flatten()
 }
 
-pub use beside::{leaves, named, turn, wants};
+pub use beside::{Goes, comes, leaves, named, turn, wants};
 
 /// What a page is called that the engine has at this address: by its file there.
 pub fn at(nova: &Nova, thing: ThingId, address: &str) -> Option<String> {
@@ -436,6 +436,13 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     let is = (piece.written, piece.size);
     if piece.size > LARGE {
         return not(nova, thing, "Too large. Open it on its computer".into(), "Too large");
+    }
+    // A page has what lies in its folder, and that is the one in which it was opened.
+    let was = it.page.and(it.real.as_deref()).map(far_page::plain);
+    let folder = was.as_deref().and_then(|it| it.rsplit_once('/')).map(|it| it.0);
+    if folder.is_some_and(|it| far_page::below(it, &piece.path).is_none()) {
+        it.shown = None;
+        return not(nova, thing, "Its name leads out of its folder now. Open it where it lies".into(), "Not here");
     }
     it.real = Some(piece.path.clone());
     if it.is != is {

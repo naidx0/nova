@@ -745,8 +745,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let (id, wants) = (page.id, std::mem::take(&mut page.wants));
         wants.into_iter().zip(id.into_iter().cycle()).for_each(|(it, id)| files::far::wants(nova, thing, id, it));
     }
-    let ids: HashSet<_> = seen(nova).open.values().filter_map(|it| it.id).collect();
-    next = earlier(next, files::far::turn(nova, |id| ids.contains(&id)));
+    let open = seen(nova).open.iter().map(|(it, page)| (*it, page.id)).collect();
+    next = earlier(next, files::far::turn(nova, &open));
     earlier(earlier(earlier(next, counts), glances), remember(nova))
 }
 
@@ -820,7 +820,7 @@ pub fn goes_along(nova: &mut Nova, to: &mut Nova, things: &[ThingId]) {
 
 /// Pages between two windows, each with who has it until the other one takes it.
 #[derive(Default)]
-pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>)>);
+pub struct Along(Vec<(ThingId, Page, Option<Rc<Pages>>, files::far::Goes)>);
 
 pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
     if seen(nova).keyboard.is_some_and(|it| things.contains(&it)) {
@@ -828,10 +828,11 @@ pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
     }
     let mut all = vec![];
     for thing in things {
-        let wants = seen(nova).id(*thing).map(|id| files::far::leaves(nova, id)).unwrap_or_default();
+        let id = seen(nova).id(*thing);
+        let mut far = files::far::leaves(nova, *thing, id);
         let from = web(nova);
         let Some(mut page) = from.open.remove(thing) else { continue };
-        page.wants.extend(wants);
+        page.wants.append(&mut far.wants);
         from.keyboard.take_if(|it| it == thing);
         let has = page.id.and_then(|id| {
             from.goes.insert(id, to.clone());
@@ -839,14 +840,15 @@ pub fn gives(nova: &mut Nova, to: &Post, things: &[ThingId]) -> Along {
             let at = from.comes.iter().position(|it| it.0 == id);
             at.and_then(|at| from.comes.remove(at).1).or_else(|| from.pages.clone())
         });
-        all.push((*thing, page, has));
+        all.push((*thing, page, has, far));
     }
     Along(all)
 }
 
 pub fn receives(nova: &mut Nova, all: Along) {
-    let there = web(nova);
-    for (thing, page, has) in all.0 {
+    for (thing, page, has, far) in all.0 {
+        files::far::comes(nova, thing, far);
+        let there = web(nova);
         if let Some(id) = page.id {
             there.goes.remove(&id);
             there.comes.push((id, has));
