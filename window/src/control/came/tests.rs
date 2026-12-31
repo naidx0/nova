@@ -4355,3 +4355,37 @@ fn two_windows_clear_and_take_back_while_an_agent_reads_the_letters() {
     clears_at_random(true, 23);
     clears_at_random(true, 40);
 }
+
+/// The list came anew while the button was down, with the same line in the same place, and the press was for nothing. Of
+/// all lines with a "Clear" nobody could say any more which one it was.
+#[test]
+fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let title = s.each(".mail-one .mail-title")[0].clone();
+    let button = |s: &Screen| s.part(says_of(s, &title).unwrap(), "[data-does=settle]");
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    let (at, was) = (s.middle(button(&s)), button(&s));
+    s.over(was);
+    let button_is = PointerButton::Primary;
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    s.does(stencil_ui::InputEvent::PointerDown { x: at.0, y: at.1, button: button_is, clicks: 1, pointer, mods });
+    s.frame();
+    for who in [vec!["Nobody".to_owned()], vec![]] {
+        s.window.nova.act(|d| d.make_table(|it| it.sift.who = who));
+        let some = s.window.nova.desk.table().sift.who.is_empty();
+        s.until("the list came anew", |s| s.all(".mail-one").is_empty() != some);
+    }
+    s.run(400.0);
+    assert_ne!(button(&s), was, "it is another one");
+    let [x, y, w, h] = s.rect(button(&s));
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place");
+    s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
+    s.run(600.0);
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+    assert_eq!(s.all(".mail-one").len(), 1);
+}
