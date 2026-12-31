@@ -132,6 +132,19 @@ fn a_first_message_on_an_older_page_is_not_queued_while_the_agent_starts() {
     w.rest();
     assert!(w.app.desk.thing(t).unwrap().busy());
     assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "waiting for the program");
+    // After a plan limit the row can still name the old agent before a new claim.
+    for line in ["Starting", words::SHORTENS] {
+        w.all[0].change(t, |it| {
+            it.at_it = Some(Pick { agent: "pretend".into(), model: None, effort: None });
+            it.line = line.into();
+        });
+        w.rest();
+        assert_eq!((says(&w, t).len(), talk(&w, t)), (0, 1), "{line}");
+    }
+    w.app.desk.stop(t);
+    w.act();
+    w.rest();
+    assert!(w.app.desk.paper(t).text.is_empty());
 }
 
 /// The first message of a turn never was in the list.
