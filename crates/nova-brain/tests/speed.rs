@@ -208,16 +208,28 @@ fn a_search_in_one_project() {
     let count = |it: &Brain, words: &str, space: Option<&str>| {
         it.ask("SELECT count(*) FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind = 'agent'", words, space).unwrap().ids[0]
     };
-    for (what, words) in [("each message", "river"), ("1 talk in 80", "apricot"), ("one message", "number4712")] {
+    let mut late = vec![];
+    let mut times = |name: String, does: &mut dyn FnMut()| {
+        if !times(&name, 50.0, does) {
+            late.push(name);
+        }
+    };
+    // As the open Inbox asks: with how many there would be for each choice of days.
+    let days = [1, 7, 30].map(|it| NOW - it * DAY).to_vec();
+    for (what, words) in
+        [("each message", "river"), ("one letter", "r"), ("1 talk in 80", "apricot"), ("one message", "number4712")]
+    {
         println!("{what} has it: of this project {} are found", count(&it, words, Some("space 3")));
-        times(&format!("  agent: {words}, in a project"), 50.0, || _ = it.ask("", words, Some("space 3")).unwrap());
-        times(&format!("  agent: {words}, everywhere"), 50.0, || _ = it.ask("", words, None).unwrap());
-        times(&format!("  what came in, {words}"), 50.0, || _ = it.came(words, ["", ""], 0, Some("space 3")).unwrap());
-        let look = Look { words: words.into(), count: 60, ..Look::default() };
-        println!("  the list shows {}", it.stream(&look, NOW).unwrap().talks.len());
-        times(&format!("  the list: {words}"), 50.0, || _ = it.stream(&look, NOW).unwrap());
-        let mail = Look { feed: Some("mail".into()), ..look.clone() };
-        println!("  of mail alone {}", it.stream(&mail, NOW).unwrap().talks.len());
-        times(&format!("  the list of mail: {words}"), 50.0, || _ = it.stream(&mail, NOW).unwrap());
+        times(format!("  agent: {words}, in a project"), &mut || _ = it.ask("", words, Some("space 3")).unwrap());
+        times(format!("  agent: {words}, everywhere"), &mut || _ = it.ask("", words, None).unwrap());
+        times(format!("  what came in, {words}"), &mut || _ = it.came(words, ["", ""], 0, Some("space 3")).unwrap());
+        for (of, feed) in [("the list", None), ("the list of mail", Some("mail".to_owned()))] {
+            let look = Look { words: words.into(), count: 60, feed, ..Look::default() };
+            println!("  {of} shows {}", it.stream(&look, NOW).unwrap().talks.len());
+            times(format!("  {of}: {words}"), &mut || _ = it.stream(&look, NOW).unwrap());
+            let look = Look { days: days.clone(), ..look };
+            times(format!("  {of} with numbers: {words}"), &mut || _ = it.stream(&look, NOW).unwrap());
+        }
     }
+    assert!(late.is_empty(), "later than 50 ms: {late:#?}");
 }

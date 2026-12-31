@@ -1547,6 +1547,54 @@ fn one_long_talk_does_not_fill_the_list() {
     assert_eq!(titles(&Look { way: Some(MailWay::Received), ..look(2) }), ["About long", "About o7"]);
 }
 
+/// A word that most messages have, in talks whose messages came by turns: the list, whose message it was and every number are
+/// those that one gets who reads all of it.
+#[test]
+fn a_common_word_is_found_and_counted_as_if_each_message_was_read() {
+    let (_folder, mut b) = brain();
+    let names = ["ada", "bo", "cy", "di", "eve", "fay", "gus"];
+    // The talk, who, whether the person wrote it, how many minutes ago, and whether it has the word.
+    let all: Vec<(usize, usize, bool, i64, bool)> = (0..6_000)
+        .map(|n| {
+            let dice = (n * 7_919 + n * n % 1_013) % 10_007;
+            let talk = if n % 3 == 0 { 7 } else { dice % 400 };
+            (talk, talk % 7, dice % 5 == 0, (6_000 - n) as i64, talk % 9 != 4 && dice % 3 > 0)
+        })
+        .collect();
+    for (from, some) in all.chunks(500).enumerate() {
+        let one = |(n, (talk, who, own, at, has)): (usize, &(usize, usize, bool, i64, bool))| {
+            let (ext, to, says) =
+                (format!("m{}", from * 500 + n), format!("t{talk}"), if *has { "river" } else { "sand" });
+            match own {
+                true => Came { name: "You".into(), ..mine(&ext, &to, at * 60_000, says) },
+                false => came(&ext, &to, &format!("{}@example.com", names[*who]), at * 60_000, says),
+            }
+        };
+        b.put("mail", &some.iter().enumerate().map(one).collect::<Vec<_>>(), None, NOW).unwrap();
+    }
+    let since = [1_000, 3_000, 5_000].map(|it| NOW - it * 60_000);
+    for way in [None, Some(MailWay::Received), Some(MailWay::Sent)] {
+        let fits = |own: bool| way.is_none_or(|it| (it == MailWay::Sent) == own);
+        let mut found: Vec<(i64, String, bool)> = vec![];
+        for talk in 0..400 {
+            let of = || all.iter().filter(move |it| it.0 == talk);
+            let Some(hit) = of().filter(|it| it.4 && fits(it.2)).min_by_key(|it| it.3) else { continue };
+            found.push((of().map(|it| it.3).min().unwrap(), format!("About t{talk}"), hit.2));
+        }
+        found.sort();
+        let look = Look { words: "river".into(), count: 100, days: since.to_vec(), way, ..Look::default() };
+        let got = b.stream(&look, NOW).unwrap();
+        let shown: Vec<_> = got.talks.iter().map(|it| (it.title.clone(), it.hit_mine.unwrap())).collect();
+        let is: Vec<_> = found.iter().take(100).map(|it| (it.1.clone(), it.2)).collect();
+        assert_eq!(shown, is, "{way:?}");
+        assert_eq!(got.more, found.len() > 100);
+        let sifts = got.sifts.unwrap();
+        let days = [1_000, 3_000, 5_000].map(|most| found.iter().filter(|it| it.0 <= most).count() as u32);
+        assert_eq!((sifts.all, &*sifts.days), (found.len() as u32, &days[..]), "{way:?}");
+        assert_eq!(sifts.who.iter().map(|it| it.1).sum::<u32>(), found.len() as u32, "{way:?}");
+    }
+}
+
 #[test]
 fn a_filtered_search_counts_all_talks_and_keeps_the_open_one() {
     let (_folder, mut b) = brain();
