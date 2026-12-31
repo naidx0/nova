@@ -626,6 +626,7 @@ fn left(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job 
         since: crate::nova::now() - 3 * MINUTE * n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     }
 }
 
@@ -639,6 +640,7 @@ fn beside(s: &mut Screen, all: &[Beside]) {
         port: port.map(|(port, page)| Port { port, page: Some(page.into()) }),
         since: crate::nova::now() - 12 * MINUTE,
         terminal: terminal.map(|it| ThingId(uuid::Uuid::from_u128(it))),
+        mega: 0,
     };
     crate::fresh::going::pretends(&mut s.window.nova, all.iter().map(one).collect());
 }

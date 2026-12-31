@@ -14895,6 +14895,7 @@ fn what_runs_for_a_session_is_said_whole_and_stopped_by_its_name() {
         since: n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     w.app.desk.go(View::Thing(a));
     w.app.desk.hear(&road(0), Down::Jobs(vec![job(1, a, 0), job(2, a, 3000), job(3, b, 0)]));

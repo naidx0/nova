@@ -524,6 +524,7 @@ fn about(w: &Write, act: &Act) -> Result<Option<ThingId>> {
         | Act::Stop { thing }
         | Act::StopCall { thing, .. }
         | Act::Job { thing, .. }
+        | Act::KeepJob { thing, .. }
         | Act::End { thing }
         | Act::Shorten { thing }
         | Act::Switch { thing, .. }

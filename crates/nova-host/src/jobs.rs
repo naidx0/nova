@@ -489,6 +489,7 @@ impl Host {
                 since: if it.root.born > 0 { it.root.born } else { old.as_ref().map_or(now, |it| it.since) },
                 state: if stopping { JobState::Stopping } else { JobState::Runs },
                 settled: false,
+                idle: None,
             });
             ran.insert(id, it);
         }

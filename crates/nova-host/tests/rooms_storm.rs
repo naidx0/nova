@@ -99,6 +99,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Names { .. } => 53,
         Act::SendNow { .. } => 54,
         Act::Job { .. } => 55,
+        Act::KeepJob { .. } => 69,
         Act::Account(_) => 59,
         Act::Switch { .. } => 57,
         Act::Renews { .. } => 58,
@@ -113,7 +114,7 @@ fn act_kind(act: &Act) -> usize {
         Act::BringSkill { .. } => 68,
     }
 }
-const ACTS: usize = 69;
+const ACTS: usize = 70;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -253,6 +254,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
         55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0 },
+        69 => Act::KeepJob { thing, job: JobId(id) },
         59 => {
             let (agent, account) = ("pretend".into(), if luck.to(2) == 0 { "2".into() } else { String::new() });
             Act::Account(match luck.to(4) {
@@ -318,10 +320,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
         Get::Renew(_) => 30,
-        Get::Running => 31,
+        Get::Running => 32,
+        Get::Holds => 33,
     }
 }
-const GETS: usize = 32;
+const GETS: usize = 34;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -342,7 +345,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
-        31 => Get::Running,
+        32 => Get::Running,
+        33 => Get::Holds,
         13 => Get::Paces,
         14 => Get::Bring { id, name: "note.txt".into(), at: 0, piece: "VGVh".into(), last: true },
         15 => Get::Folders(String::new()),

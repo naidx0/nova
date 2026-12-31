@@ -122,7 +122,7 @@ impl Host {
             let page = it.port.and_then(|port| titles.get(&(port, it.by.id, it.by.born)).cloned().flatten());
             let worth = page.is_some() || !it.shows && it.port.is_none_or(|port| port < ANY);
             let port = it.port.map(|port| Port { port, page });
-            worth.then_some(Running { name: it.name, port, since: it.by.born, terminal: it.terminal })
+            worth.then_some(Running { name: it.name, port, since: it.by.born, terminal: it.terminal, mega: 0 })
         };
         found.into_iter().filter_map(one).collect()
     }

@@ -43,6 +43,7 @@ fn job(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job {
         since: crate::nova::now() - 180_000 * n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     }
 }
 
@@ -52,6 +53,7 @@ fn runs(name: &str, port: Option<(u16, &str)>, terminal: Option<u128>) -> Runnin
         port: port.map(|(port, page)| Port { port, page: Some(page.into()) }),
         since: crate::nova::now() - 720_000,
         terminal: terminal.map(|it| ThingId(uuid::Uuid::from_u128(it))),
+        mega: 0,
     }
 }
 

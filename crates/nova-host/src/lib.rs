@@ -1464,7 +1464,8 @@ impl Host {
         }
         let agent_is_here = |name: &str| self.agents.iter().any(|a| a.name() == name);
         // Before the lock: whoever looks at what runs holds these two the other way round.
-        let over = matches!(it.act, Act::Job { thing, job, .. } if !self.has_job(thing, job));
+        let over =
+            matches!(it.act, Act::Job { thing, job, .. } | Act::KeepJob { thing, job } if !self.has_job(thing, job));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1589,6 +1590,7 @@ impl Host {
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1720,6 +1722,7 @@ impl Host {
                 give(got.map(Got::Paces).map_err(failed));
             }
             Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
+            Get::Holds => give(Ok(Got::Holds(vec![]))),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.

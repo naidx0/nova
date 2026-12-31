@@ -3,7 +3,7 @@ use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
     ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
     No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
-    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, Weight, WindowAsk, Workspace, WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
     health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
@@ -463,6 +463,8 @@ pub enum Get {
     Paces,
     /// What runs on this computer and is no job of a session, looked for now. Only for the owner.
     Running,
+    /// How much each job of a session holds now. Only for the owner.
+    Holds,
     /// What the turns since then used. Only for the owner.
     Spent {
         since: Ms,
@@ -643,6 +645,7 @@ pub enum Got {
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
     Running(Vec<Running>),
+    Holds(Vec<Weight>),
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
