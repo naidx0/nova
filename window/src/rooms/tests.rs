@@ -255,9 +255,13 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
 
 /// The letter of the boat over the first session of the list, and let go.
 fn pulls_the_boat(s: &mut Screen) {
+    pulls_the(s, "The boat");
+}
+
+fn pulls_the(s: &mut Screen, letter: &str) {
     opens(s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
-    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(s.one(".session .what")));
+    let (from, to) = (s.middle(row_of(s, letter)), s.middle(s.one(".session .what")));
     s.pulls(from, to);
     s.run(300.0);
 }
@@ -284,6 +288,28 @@ fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
     two.a.say("@agent What is left for me?");
     two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
     assert!(two.a.all("#gives-yes").is_empty(), "it was said already");
+}
+
+/// The sheet asks before it is shared, for what it names and for nothing else in the box.
+#[test]
+fn each_letter_in_the_box_is_asked_about_by_its_name() {
+    let mut two = Two::with(boat);
+    let thing = two.thing;
+    pulls_the_boat(&mut two.a);
+    two.a.press(".session .what");
+    two.comes(&[], "Ben");
+    escape(&mut two.a);
+    pulls_the(&mut two.a, "Your order");
+    assert!(two.a.says(".deletes").contains("Your order\" to Ben?"), "{}", two.a.says(".deletes"));
+    two.a.press("#gives-yes");
+    two.a.run(300.0);
+    assert_eq!(two.a.window.nova.desk.paper(thing).files.len(), 2);
+    two.a.press(".session .what");
+    two.a.say("@agent What is left for me?");
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    assert!(!two.a.log().contains(nova_model::FROM_INBOX));
+    two.a.press("#gives-yes");
+    two.here("the agent has both", |s| s.log().contains(nova_model::FROM_INBOX));
 }
 
 /// The session of somebody else does not light up, and the hand says why. Let go there it goes back.
