@@ -216,6 +216,26 @@ fn without_a_name_nothing_goes_and_a_refused_one_comes_back_with_the_reason() {
 }
 
 #[test]
+fn one_that_is_refused_is_said_also_in_a_session() {
+    let (post, mut s) = with(&[LUNCH]);
+    post.refuses("nobody@example.com");
+    let d = &s.window.nova.desk;
+    let talk = d.things().find(|it| it.is_thread() && Some(it.id) != d.nova()).unwrap().id;
+    s.press("#new-letter");
+    s.until("a box", |s| !s.all(".letter").is_empty());
+    s.press("#letter-to");
+    s.types("nobody@example.com");
+    s.key(Key::Enter, ctrl());
+    s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    s.run(300.0);
+    assert!(s.all(".letter-goes").is_empty() && s.says(".answer").contains("The harbour is far"));
+    s.until("it did not go", |s| s.window.nova.note().is_some_and(|it| it.contains("came back")));
+    let said = s.window.nova.note().map(str::to_owned).unwrap_or_default();
+    assert!(said.contains("nobody@example.com"), "{said}");
+}
+
+#[test]
 fn an_answer_that_goes_to_another_address_says_so_before_one_writes() {
     let (_post, mut s) = with(&[LADDERS]);
     presses(&mut s, ".mail-one");
