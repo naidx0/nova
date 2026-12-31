@@ -4,7 +4,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
 
 use super::tests::{answer, says};
 use crate::talk::tests::{hears, thing};
-use crate::tests::Screen;
+use crate::tests::{Screen, worked};
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
@@ -605,7 +605,9 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
     then(&mut s.window.nova, vec![hare.clone()]);
     s.run(200.0);
     s.press(SEND);
-    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    // Another window hears of it from its engine, and from that moment on one can say "Send now".
+    let has_it = |s: &Screen| s.window.nova.desk.said_waiting(talk).first().is_some_and(|it| it.now);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty() && has_it(s));
     let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
     let was = [
         "Order until: Skipped",
@@ -632,7 +634,7 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
         assert!(y >= top && y < top + high * 0.8, "it is in sight: {y} in {top} {high}");
         assert_eq!(b.window.ui.focused().is_some_and(|it| b.window.ui.closest(it, ".ask-card").is_some()), changes);
         b.press(SEND);
-        b.until("it waits again", |b| !b.all(".waits-line").is_empty());
+        b.until("it waits again", |b| !b.all(".waits-line").is_empty() && has_it(b));
         let waits = &b.window.nova.desk.said_waiting(talk)[0];
         assert_eq!((waits.text, waits.files), (&*given, &[hare.to_string_lossy().into_owned()][..]));
         b.run(400.0);
@@ -1033,16 +1035,16 @@ fn with_less_motion_nothing_slides() {
     assert_eq!(first, at(&s));
 }
 
-/// Fifty of them in one talk: the first stands in under 100 ms, the others hold up no picture, and one that stands there costs
-/// nothing.
+/// Fifty of them in one talk: the first stands with the next picture and takes under 100 ms of work, the others hold up no
+/// picture, and one that stands there costs nothing.
 #[test]
 fn fifty_cards_stand_quickly_and_cost_nothing_while_they_stand() {
     let mut s = answer("Good");
-    let begun = std::time::Instant::now();
+    let begun = worked();
     says(&mut s, EASTER);
     s.frame();
-    let first = begun.elapsed();
-    assert!(!s.all(".ask-card").is_empty() && first.as_millis() < 100, "the first took {first:?}");
+    let first = worked() - begun;
+    assert!(!s.all(".ask-card").is_empty() && first < 0.1, "the first took {first} s of work");
     s.run(600.0);
     // The first one draws what stands there.
     s.moment();
@@ -1067,7 +1069,7 @@ fn fifty_cards_stand_quickly_and_cost_nothing_while_they_stand() {
     }
     all.sort();
     println!(
-        "the first card {first:?}; a picture of 100 while scrolling, middle and worst: {:?} {:?}",
+        "the first card {first} s; a picture of 100 while scrolling, middle and worst: {:?} {:?}",
         all[50], all[99]
     );
     assert!(all[99].as_millis() < 50, "{:?}", all[99]);

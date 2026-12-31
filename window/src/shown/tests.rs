@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers, NodeId, PointerButton, Tag};
 use super::chart::Chart;
 use crate::talk::rows::say;
 use crate::talk::tests::hears;
-use crate::tests::Screen;
+use crate::tests::{Screen, worked};
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 
@@ -760,8 +760,8 @@ fn a_choice_says_what_its_agent_would_take() {
     assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
     s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
     s.press("[data-does=send-picks]");
-    s.until("it was said", |s| s.all(".row-mine").len() == 1);
-    assert_eq!(s.says(".row-mine .bubble"), "Loft");
+    // The first message of the talk can be in sight as well.
+    s.until("it was said", |s| s.each(".row-mine .bubble").last().is_some_and(|it| it == "Loft"));
 }
 
 #[test]
@@ -879,12 +879,14 @@ fn nothing_that_an_answer_says_brings_the_window_down_or_holds_it_up() {
         ("nearly nothing", fence("mermaid", "xychart\ny-axis \"a\" 0 --> 1e-320\nbar [1e-320]")),
     ];
     for (what, text) in &wrong {
-        let began = std::time::Instant::now();
-        let mut s = answer(text);
+        let mut s = answer("Good");
+        let began = worked();
+        says(&mut s, text);
         s.run(100.0);
         assert!(s.all(".part, .graph").is_empty(), "{what} is drawn");
         assert!(!s.says(".answer").is_empty(), "{what} has no words");
-        assert!(began.elapsed().as_secs() < 8, "{what} takes {:?}", began.elapsed());
+        let took = worked() - began;
+        assert!(took < 5.0, "{what} takes {took} s of work");
     }
     for (what, text, is) in [
         ("the last four digits", fence("day", "9999-12-31\n0001-01-01"), ".part-day"),
@@ -894,13 +896,17 @@ fn nothing_that_an_answer_says_brings_the_window_down_or_holds_it_up() {
         ("a pie of nothing", fence("mermaid", "pie\n\"a\" : 0"), ".graph-pie"),
         ("a line of dots", fence("excalidraw", &dotted), ".drawing"),
     ] {
-        let began = std::time::Instant::now();
-        let mut s = answer(&text);
+        let mut s = answer("Good");
+        // The first picture makes what draws all of them.
+        s.image();
+        let began = worked();
+        says(&mut s, &text);
         s.run(200.0);
         s.image();
         assert!(!s.all(is).is_empty(), "{what} stands there");
         assert!(!s.text().contains("NaN"), "{what}");
-        assert!(began.elapsed().as_secs() < 8, "{what} takes {:?}", began.elapsed());
+        let took = worked() - began;
+        assert!(took < 5.0, "{what} takes {took} s of work");
     }
 }
 
