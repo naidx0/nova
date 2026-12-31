@@ -2,8 +2,8 @@
 //!
 //! [`lies`] puts it into its place, as a node of its own that holds nothing else, so that what is kept of it goes with that
 //! node. It is one line in its style: `background: #0b0b0c paint(ribbon, "looks", "beside")`. The second word is the member. Where words stand it sinks into the
-//! ground: `"beside"` for a head, or so many px above the lower edge, and nothing where no words are. It cannot stand in a
-//! sheet: the kit reads those while Nova is built, and knows no paint of ours there.
+//! ground: `"beside"` for a head, or so many px above the lower edge, and `""` where no words are. A third one says how much of the
+//! ribbon is there. It cannot stand in a sheet: the kit reads those while Nova is built, and knows no paint of ours there.
 //!
 //! It is drawn once and kept as a finished picture. At rest it asks for no frame. Its program is made beside the window when the
 //! first one is there, and until then its place has its plain ground.
@@ -16,10 +16,12 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Once};
 
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::css::{Property, Value};
 use stencil_ui::{Document, NodeId, PaintCx, Plugin, gfx};
 
-use numbers::{Ask, Words, member, record};
+pub use numbers::Words;
+use numbers::{Ask, member, record};
 
 #[cfg(test)]
 pub mod tests;
@@ -36,7 +38,7 @@ const RESTS: f64 = 200.0;
 /// Windows beside that one, which then came 7 to 15 ms later (`window/tests/starts.py`).
 static KIND: LazyLock<gfx::PaintKind> = LazyLock::new(|| gfx::register_paint_beside(program()));
 
-fn program() -> gfx::PaintDesc {
+pub fn program() -> gfx::PaintDesc {
     gfx::PaintDesc { label: "nova ribbon", wgsl: Cow::Borrowed(include_str!("ribbon.wgsl")), encode: Some(encode) }
 }
 
@@ -88,11 +90,19 @@ struct Drawn {
     pulled: bool,
 }
 
-/// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be.
+/// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be. It sinks into the ground
+/// where these words stand.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn lies(doc: &mut Document, at: NodeId, member: &str) -> NodeId {
+pub fn lies(doc: &mut Document, at: NodeId, member: &str, words: Words) -> NodeId {
+    grows(doc, at, member, words, 1.0)
+}
+
+/// The same, and only so much of it is there, from 0 to 1: strand after strand comes to it, and at 1 it is whole. It is drawn once
+/// for each step, and between two of them nothing runs.
+#[allow(dead_code, reason = "what writes the finished shaders has no page")]
+pub fn grows(doc: &mut Document, at: NodeId, member: &str, words: Words, whole: f64) -> NodeId {
     let it = stencil_ui::ui!(retain doc, at => <div class="pull"></div>);
-    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", head(member));
+    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", ground(member, words, whole));
     if doc.state::<String>(it) == Some(&style) {
         return it;
     }
@@ -151,10 +161,41 @@ fn size(doc: &mut Document, at: NodeId) -> [f32; 2] {
     [size.w / zoom, size.h / zoom]
 }
 
-/// The style of a ribbon under a head, whose words stand at its left.
+fn ground(member: &str, words: Words, whole: f64) -> String {
+    let words = match words {
+        Words::Nowhere => "\"\"".into(),
+        Words::Beside => "\"beside\"".into(),
+        Words::Below(high) => high.to_string(),
+    };
+    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", {words}, {})", whole.clamp(0.0, 1.0))
+}
+
+/// Lays a sign over a ribbon, with its shadow: 40 large on a card and 72 on one that invites. `at` lies in the place of the
+/// ribbon, behind it. The middle of what one sees of the sign stands at 73% of the width, where the ribbon does, and so far down.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn head(member: &str) -> String {
-    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", \"beside\")")
+pub fn floats(doc: &mut Document, at: NodeId, sign: impl IconSet, size: f32, down: f32) -> NodeId {
+    let sign = sign.any();
+    let place = floating(doc, at, size, down, middle(sign));
+    use AnyIcon as Icon;
+    stencil_ui::ui!(retain doc, place => <i:{sign}/>);
+    place
+}
+
+/// The place for a sign that is no drawing of the set, as Nova's face. `off`: where the middle of what one sees of it lies, from
+/// that of its box, which is 1 large.
+pub fn floating(doc: &mut Document, at: NodeId, size: f32, down: f32, off: [f32; 2]) -> NodeId {
+    let [x, y] = off.map(|it| size * (0.5 + it));
+    let style = format!("--s: {size}px; left: calc(73% - {x}px); top: {}px", down - y);
+    stencil_ui::ui!(retain doc, at => <i class="over-ribbon" style={style} aria-hidden="true"></i>)
+}
+
+/// Where the middle of what one sees of a sign lies, from that of its box, which is 1 large. A computer stands on its foot and the
+/// arrow of a page hangs below it, so both lie lower than their box says.
+fn middle(sign: AnyIcon) -> [f32; 2] {
+    let Some(svg) = sign.svg() else { return [0.0; 2] };
+    let (size, ink) = (svg.size(), svg.tree().root.stroke_bounding_box);
+    let edge = size.w.max(size.h);
+    [ink.x + (ink.w - size.w) / 2.0, ink.y + (ink.h - size.h) / 2.0].map(|it| it / edge)
 }
 
 /// The kit knows how many dots of the screen one px has, and the rows get it from there.
@@ -194,6 +235,7 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
         turned: 0.0,
         samples: samples(cx, [at.w.to_bits(), at.h.to_bits()]),
         own: None,
+        whole: args.get(2).map_or(1.0, |it| if let Value::Number(it) = it { f64::from(*it) } else { 1.0 }),
     };
     let rows = record(member, &ask);
     let mut version = DefaultHasher::new();

@@ -88,13 +88,13 @@ impl Keys for Kept {
     }
 
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        self.write_all(&[(of.into(), Zeroizing::new(bytes.into()))])
+        self.write_all(&[(of.into(), Zeroizing::new(bytes.into()))]).map(drop)
     }
 
-    fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<(), String> {
+    fn write_all(&self, new: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Vec<usize>, String> {
         let mut all = self.all()?;
         all.0.extend(new.iter().map(|(of, bytes)| (of.clone(), BASE64.encode(bytes))));
-        self.put(&all).ok_or_else(|| NO_ROOM.into())
+        self.put(&all).map(|()| vec![]).ok_or_else(|| NO_ROOM.into())
     }
 
     fn remove(&self, of: &str) -> Result<(), String> {

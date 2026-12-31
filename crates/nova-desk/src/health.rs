@@ -206,13 +206,23 @@ impl Desk {
         let is = self.held_by(on, of_account(&pick.agent).0, rights)?;
         // What was chosen for this session alone is not changed for all, nor this computer for one that works on another.
         let own = h == on && self.rights_at(h) == Some(rights) && self.own_computers().iter().any(|it| it.0 == h);
-        let next = if rights == Rights::Reads && is.can.holds_asks { Rights::Asks } else { Rights::All };
+        let next = if rights == Rights::Reads && is.can.holds_asks {
+            Rights::Asks
+        } else if is.can.holds_auto {
+            Rights::Auto
+        } else {
+            Rights::All
+        };
         Some((is, rights, own.then_some(next)))
     }
 
     /// The same of one agent there. An engine from before it was told says of nobody that they can.
     pub fn unheld(&self, at: usize, agent: &str) -> Option<&AgentInfo> {
         self.held_by(at, agent, self.agent_may(at, agent)?)
+    }
+
+    fn tells_rights(it: &AgentInfo) -> bool {
+        it.can.holds_asks || it.can.holds_reads || it.can.holds_auto
     }
 
     fn held_by(&self, at: usize, agent: &str, rights: Rights) -> Option<&AgentInfo> {
@@ -224,7 +234,7 @@ impl Desk {
             Rights::All => true,
         };
         let all = self.agents_at(at)?;
-        let told = all.iter().any(|it| it.can.holds_asks || it.can.holds_reads);
+        let told = all.iter().any(Self::tells_rights);
         all.iter().find(|it| it.name == agent).filter(|it| told && !can(it))
     }
 
@@ -468,7 +478,10 @@ impl Desk {
         // The talk of this check said who is in.
         let heard =
             |it: &AgentInfo| is == Is::Good && it.signed_in.is_none() && crate::known::says_who_in_a_talk(&it.name);
-        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || plans(it) || heard(it) || !it.stuck.is_empty();
+        // Whether somebody is signed in to one that named no models only the list says.
+        let before = |it: &AgentInfo| {
+            !agrees(is, it) || it.catalog_failed || other(it) || plans(it) || heard(it) || !it.stuck.is_empty()
+        };
         if let Part::Agent(name) = &part
             && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {
