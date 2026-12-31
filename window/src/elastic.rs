@@ -277,13 +277,134 @@ mod tests {
         assert_eq!(s.window.ui.node(inner).scroll.y, 300.0);
     }
 
+    /// How far it goes past its end until it rests again.
+    fn swings(s: &mut Screen, what: &str, from: f32) -> f32 {
+        let mut most: f32 = 0.0;
+        for _ in 0..90 {
+            s.frame();
+            let by = top(s, what) - from;
+            most = if by.abs() > most.abs() { by } else { most };
+        }
+        assert_eq!(top(s, what), from, "it does not come back");
+        most
+    }
+
+    /// The owner's 127: "when it hits, it bounces". On Windows each wheel and each trackpad comes in steps.
     #[test]
-    fn neither_a_wheel_with_steps_nor_less_motion() {
+    fn a_wheel_with_steps_gives_softly_and_comes_back() {
         let mut s = lists();
-        send(&mut s, 200.0, -120.0, false, P::None, P::None);
-        assert_eq!(top(&mut s, ".inner"), 0.0);
-        s.window.ui.reduced_motion = true;
-        fingers(&mut s, 200.0, -40.0, 3);
-        assert_eq!(top(&mut s, ".inner"), 0.0);
+        send(&mut s, 200.0, -100.0, false, P::None, P::None);
+        assert!(top(&mut s, ".inner") < 12.0, "it jumps");
+        let by = swings(&mut s, ".inner", 0.0);
+        assert!((6.0..=24.0).contains(&by), "{by}");
+        // Whoever rolls on at the end sees it once, and it does not shake.
+        let (mut was, mut turns, mut up) = (0.0, 0, true);
+        for n in 0..90 {
+            if n % 5 == 0 {
+                send(&mut s, 200.0, -100.0, false, P::None, P::None);
+            } else {
+                s.frame();
+            }
+            let now = top(&mut s, ".inner");
+            assert!((0.0..=24.0).contains(&now), "{now}");
+            if now != was && (now > was) != up {
+                (up, turns) = (!up, turns + 1);
+            }
+            was = now;
+        }
+        assert_eq!((was, turns), (0.0, 1), "it goes back and forth");
+        // What a step has room for scrolls, as ever, and nothing gives.
+        send(&mut s, 200.0, 100.0, false, P::None, P::None);
+        s.run(600.0);
+        let room = s.one(".outer");
+        assert_eq!(s.window.ui.node(room).scroll.y, 100.0);
+        assert_eq!(top(&mut s, ".inner"), -100.0);
+        // One inside another hands on first.
+        send(&mut s, 200.0, -100.0, false, P::None, P::None);
+        s.run(600.0);
+        send(&mut s, 50.0, 350.0, false, P::None, P::None);
+        s.run(600.0);
+        let inner = s.one(".inner");
+        assert_eq!([inner, room].map(|it| s.window.ui.node(it).scroll.y), [300.0, 50.0]);
+        assert_eq!(top(&mut s, ".inner"), -50.0);
+    }
+
+    /// Lines, a page a step, a trackpad on Windows, a hard throw: never more than a little.
+    #[test]
+    fn nothing_gives_more_than_a_little() {
+        for (step, apart, times) in [(3000.0, 1, 6), (100.0, 2, 30), (12.0, 1, 60), (900.0, 12, 5)] {
+            let mut s = lists();
+            let mut most: f32 = 0.0;
+            for n in 0..apart * times {
+                if n % apart == 0 {
+                    send(&mut s, 200.0, -step, false, P::None, P::None);
+                } else {
+                    s.frame();
+                }
+                most = most.max(top(&mut s, ".inner"));
+            }
+            assert!((3.0..=24.0).contains(&most), "{step} points {times} times: {most}");
+        }
+        let mut s = lists();
+        fingers(&mut s, 200.0, -400.0, 20);
+        let held = top(&mut s, ".inner");
+        assert!((15.0..=24.0).contains(&held), "{held}");
+        let mut s = lists();
+        send(&mut s, 200.0, -900.0, true, P::None, P::Began);
+        let thrown = swings(&mut s, ".inner", 0.0);
+        assert!((10.0..=24.0).contains(&thrown), "{thrown}");
+    }
+
+    /// In the talk itself, at its first word and at its last, with a wheel and with two fingers.
+    #[test]
+    fn the_talk_gives_a_little_at_both_ends() {
+        let mut s = Screen::new();
+        let all: Vec<_> = (0..60).map(|n| format!("Part {n} of what was said here.")).collect();
+        s.say(&format!("say {}", all.join("\\n\\n")));
+        s.until("all of it", |s| s.each(".answer").iter().any(|it| it.contains("Part 59")));
+        s.run(2000.0);
+        let talk = s.one(".talk-scroll");
+        let (x, y) = s.middle(talk);
+        let turns = |s: &mut Screen, dy: f32, precise: bool, phase: P| {
+            let (dx, momentum, mods) = (0.0, P::None, Modifiers::default());
+            s.does(InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods });
+        };
+        for way in [1.0, -1.0] {
+            for _ in 0..40 {
+                turns(&mut s, way * 300.0, false, P::None);
+                s.run(50.0);
+            }
+            s.run(1000.0);
+            let (at, most) = (s.window.ui.node(talk).scroll.y, s.window.ui.max_scroll(talk).y);
+            assert!(most > 500.0 && at == if way > 0.0 { most } else { 0.0 }, "{at} of {most}");
+            let stood = top(&mut s, ".talk-rows");
+            turns(&mut s, way * 100.0, false, P::None);
+            let wheel = swings(&mut s, ".talk-rows", stood) * -way;
+            assert!((6.0..=24.0).contains(&wheel), "a wheel: {wheel}");
+            turns(&mut s, 0.0, true, P::Began);
+            for _ in 0..10 {
+                turns(&mut s, way * 40.0, true, P::Changed);
+                s.frame();
+            }
+            let hand = (top(&mut s, ".talk-rows") - stood) * -way;
+            assert!((6.0..=24.0).contains(&hand), "two fingers: {hand}");
+            turns(&mut s, 0.0, true, P::Ended);
+            swings(&mut s, ".talk-rows", stood);
+            assert_eq!(s.window.ui.node(talk).scroll.y, at, "it reads on where it was");
+        }
+    }
+
+    #[test]
+    fn with_less_motion_and_from_another_computer_it_stops_at_the_end() {
+        for far in [false, true] {
+            let mut s = lists();
+            (s.window.ui.reduced_motion, s.window.rate.far) = (!far, far);
+            s.run(300.0);
+            for precise in [false, true] {
+                fingers(&mut s, 200.0, -40.0, if precise { 3 } else { 0 });
+                send(&mut s, 200.0, -120.0, precise, P::None, P::None);
+                assert_eq!(swings(&mut s, ".inner", 0.0), 0.0);
+            }
+        }
     }
 }
