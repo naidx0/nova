@@ -14,6 +14,10 @@ mod gives;
 mod glass;
 mod hand;
 mod kept;
+/// The before and after of each change, which is built in the newest version too.
+#[cfg(test)]
+#[path = "../look_tests.rs"]
+mod look_tests;
 #[cfg(test)]
 mod places_tests;
 pub use hand::page_of;
