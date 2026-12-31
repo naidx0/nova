@@ -164,10 +164,21 @@ pub enum Act {
         thing: ThingId,
         job: JobId,
         on: bool,
+        /// Since when it ran for whoever pressed Stop: `Job::since`. One that began later is another one and goes on. Older
+        /// windows do not say it, and older engines pass over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<Ms>,
     },
     /// It was told to stop and does not: its program is ended. The talk stays and can go on.
     End {
         thing: ThingId,
+    },
+    /// `Stop`, or `End` when it is `now`, of the work that whoever pressed it saw: `Thing::task`. When that is over it ends
+    /// nothing, however late it comes. An act of its own, because an older engine would not look at the number.
+    Halt {
+        thing: ThingId,
+        task: u32,
+        now: bool,
     },
     Answer {
         ask: AskId,

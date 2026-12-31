@@ -136,7 +136,7 @@ fn words_for_a_step_that_is_gone_come_back_into_the_box() {
 #[test]
 fn stop_goes_out_now_or_not_at_all() {
     let mut w = World::new(&["Ten to four"]);
-    let stop = DoPlan::Stop { thing: w.home, step: None };
+    let stop = DoPlan::Stop { thing: w.home, step: None, seen: None };
     w.away();
     let sent = w.sent();
     w.app.desk.do_plan(stop.clone());

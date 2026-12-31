@@ -267,7 +267,7 @@ async fn correct(world: &mut World, plan: &Plan, case: &str, actions: &[usize], 
         return Ok(());
     }
     let owner = &mut world.players[0];
-    owner.desk.do_plan(DoPlan::Stop { thing: home, step: None });
+    owner.desk.do_plan(DoPlan::Stop { thing: home, step: None, seen: None });
     owner.flush("")?;
     world.pass(5_000).await?;
     let stopped = all(world, home)?;

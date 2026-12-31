@@ -547,6 +547,10 @@ pub fn perform(
             crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             return Ok(Some((*thing, Order::End)));
         }
+        Act::Halt { thing, now, .. } => {
+            let act = if *now { Act::End { thing: *thing } } else { Act::Stop { thing: *thing } };
+            return perform(w, &act, by, nova, there, agent_is_here);
+        }
         Act::Shorten { thing } => {
             let it = thing_of(w, *thing)?;
             if it.busy() {

@@ -232,7 +232,7 @@ pub fn deleted(w: &mut Write, thing: ThingId) -> Result<()> {
 /// The person stopped a thread in which nothing runs but its plan.
 pub fn stop(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(mut it) = w.plan(PlanId::of(thing))?.filter(Plan::at_work) else { return Ok(()) };
-    let _ = it.does(&DoPlan::Stop { thing, step: None });
+    let _ = it.does(&DoPlan::Stop { thing, step: None, seen: None });
     w.put_plan(it)
 }
 

@@ -34,6 +34,7 @@ mod drafts;
 mod errands;
 mod fits;
 mod goals;
+mod halts;
 mod health;
 mod held;
 mod helpers;

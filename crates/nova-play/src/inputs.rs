@@ -261,7 +261,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
-        Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        Job => {
+            return send(
+                act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false, since: None }),
+                late,
+            );
+        }
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
         // Nobody gave this thread a goal, so there is no question about its check.

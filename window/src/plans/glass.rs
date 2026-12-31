@@ -295,7 +295,7 @@ fn does(it: &Plan, step: &Step) -> Vec<Does> {
     let done = step.state == State::Done;
     add(step.done_when.is_empty() && !done, "say-done", "Say what tells that it is done", "", Act::SaysDone);
     let stops = (step.at_work() && step.then.is_none()) || step.due;
-    add(stops, "stop-step", "Stop this step", "", Act::Plan(DoPlan::Stop { thing, step: Some(id) }));
+    add(stops, "stop-step", "Stop this step", "", Act::Plan(DoPlan::Stop { thing, step: Some(id), seen: None }));
     add(step.state != State::Todo && step.then != Some(Then::Again), "again-step", "Do it again", "", Act::Again);
     add(it.steps.first().is_some_and(|it| it.id != id), "move-up", "Move up", up, Act::Moves(false));
     add(it.steps.last().is_some_and(|it| it.id != id), "move-down", "Move down", down, Act::Moves(true));

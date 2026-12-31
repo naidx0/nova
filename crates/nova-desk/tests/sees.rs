@@ -16984,7 +16984,7 @@ const STOPS: [(&str, Press, fn(&Act) -> bool); 5] = [
     ("a server", |d, t, _| d.turn_job(t, JobId(t.0), false), |it| matches!(it, Act::Job { .. })),
     (
         "a plan",
-        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None }),
+        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None, seen: None }),
         |it| matches!(it, Act::Plan(DoPlan::Stop { .. })),
     ),
 ];

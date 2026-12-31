@@ -1098,6 +1098,34 @@ async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
     assert!(it.wire.dialed.load(SeqCst) > dialed, "the orders went there again");
 }
 
+/// The line is gone for hours, and the Stop waits here for it. Meanwhile that work ends, and somebody at the other computer
+/// goes on with something else.
+#[tokio::test]
+async fn a_stop_that_waited_for_the_line_ends_nothing_that_began_there_since() {
+    // A window of before says only whom it stops. The engine beside it knows what stood there.
+    for old in [false, true] {
+        let (it, mut near, mut far) = Two::new().await;
+        near.open(it.boss);
+        asks(&mut near, it.boss, &starts("Waits", "wait")).await;
+        let id = helper(&mut far, it.boss, "Waits").await.id;
+        until_row(&mut far, id, "at work there", |it| it.busy()).await;
+        let row = until_row(&mut near, id, "at work here", |it| it.busy() && !it.line.starts_with("On its way")).await;
+        it.wire.cut();
+        until_row(&mut near, id, "that one is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+        near.does(if old { Act::Stop { thing: id } } else { row.halt(false) }).await;
+        let there = until_row(&mut far, id, "at work there", |it| it.busy()).await;
+        far.does(there.halt(false)).await;
+        until_row(&mut far, id, "it stopped there", |it| !it.busy()).await;
+        far.does(say(id, "sleep 2000\nsay Something else", How::Next)).await;
+        until_row(&mut far, id, "at something else", |it| it.busy()).await;
+        it.wire.mend();
+        until_row(&mut near, id, "that one is here", |it| it.on.as_ref().unwrap().away.is_none()).await;
+        let row = until_row(&mut far, id, "it rests there", |it| !it.busy()).await;
+        assert_eq!(&*row.line, "Something else", "a window of before: {old}");
+        until_row(&mut near, id, "it rests here", |it| !it.busy() && it.line == "Something else").await;
+    }
+}
+
 /// The projects, each as often as this window heard of it.
 fn spaces(seat: &Seat) -> Vec<Workspace> {
     let rows = seat.heard.iter().filter_map(|it| if let Down::Rows { rows, .. } = it { Some(rows) } else { None });
