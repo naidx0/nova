@@ -1180,6 +1180,22 @@ fn a_picture_in_an_answer_stands_there_without_a_copy_of_it() {
     s.until("it was read again", |s| there(s) == 1 && copies(&s.window.nova).len() == 1);
 }
 
+/// After a day twenty of them, 11 MB, still lay in a window that nobody had touched for five minutes.
+#[test]
+fn the_copies_of_pictures_in_answers_are_gone_when_nobody_was_there_for_five_minutes() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    s.until("it is there", |s| s.all(".part-open:not([disabled])").len() == 1);
+    s.press("#new-tab");
+    s.run(400.0);
+    s.jump(180.0);
+    assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
+    s.jump(120.0);
+    assert_eq!(copies(&s.window.nova).len(), 0);
+}
+
 /// The words of one that is named are others once the answer is whole, and what came behind it was cut where it stood before.
 #[test]
 fn what_stands_behind_a_picture_that_an_answer_names_stays_in_one_piece() {
