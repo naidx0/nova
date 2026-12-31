@@ -165,6 +165,9 @@ fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
     let thing = s.window.nova.here().unwrap();
     let folder = s.folder().join("shop");
     std::fs::create_dir(&folder).unwrap();
+    // A Mac has its temporary folder behind a link, and an agent says where a file really is.
+    #[cfg(target_os = "macos")]
+    let folder = folder.canonicalize().unwrap();
     s.window.nova.act(|d| {
         let project = d.make_project(0, "Shop", Some(folder.to_string_lossy().into_owned()));
         d.choose_project(thing, project);
