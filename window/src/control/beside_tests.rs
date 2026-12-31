@@ -948,7 +948,7 @@ fn pictures_of_the_inbox_beside_a_session() {
     let (mut s, of) = session();
     let id = asks_for_an_answer(&mut s);
     let looks = ["night", "dusk", "black", "ultra"];
-    let sizes = [1440.0, 900.0];
+    let sizes = [1440.0, 900.0, 480.0];
     let mut each = |s: &mut Screen, name: &str, look: &str, wide: f32| {
         s.window.nova.act(|d| _ = d.set("frame", look));
         s.still_at(&format!("beside-{name}-{look}-{wide}"), wide, 900.0);

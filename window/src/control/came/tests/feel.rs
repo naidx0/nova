@@ -139,6 +139,41 @@ fn a_closed_group_opens_under_a_hand_and_takes_what_is_given_to_one_in_it() {
     assert!(is_open(&s, "Pier"), "one sees where it went");
 }
 
+/// The two that everybody has open in the same way: those in no group, and those that are done.
+#[test]
+fn default_and_settled_open_under_a_hand_too() {
+    for (id, settles) in [("default", false), ("settled", true)] {
+        let mut s = many(3, |_| None);
+        if settles {
+            let mut done = s.window.nova.desk.things().find(|it| it.name == "Berth 1").unwrap().clone();
+            (done.rev, done.settled) = (2, true);
+            let rows = vec![Row::Thing(done)];
+            s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 2, rows, anew: false }));
+        } else {
+            s.window.nova.act(|d| d.fold_default());
+        }
+        s.run(600.0);
+        let open =
+            |s: &Screen| s.window.ui.attr(s.one(&format!("#{id}")), "aria-expanded").unwrap().text().unwrap() == "true";
+        assert!(!open(&s), "{id}");
+        let (row, head) = (row_of(&s, "The boat"), s.one(&format!("#{id}")));
+        let (from, to) = (middle(&mut s, row), middle(&mut s, head));
+        s.carries(from, to);
+        s.run(300.0);
+        assert!(!open(&s), "one passes there");
+        s.run(800.0);
+        assert!(open(&s), "{id}");
+        let line = line_of(&s, "Berth 1");
+        let to = middle(&mut s, line);
+        moves_to(&mut s, to);
+        let back = if settles { ", back from Settled" } else { "" };
+        assert_eq!(s.says(".gives-to"), format!("Give to Berth 1{back}"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        assert!(!open(&s), "{id}: nothing went there");
+    }
+}
+
 /// Who only came by finds it as it was.
 #[test]
 fn a_group_that_opened_for_a_hand_closes_when_nothing_went_there() {

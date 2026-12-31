@@ -390,6 +390,36 @@ fn the_sign_stands_for_a_settled_session_and_goes_when_the_box_is_emptied() {
     assert_eq!(unsent(&s, all[0]), None);
 }
 
+/// It is the first row one looks at. In front of its box one sees what lies there.
+#[test]
+fn the_sign_stands_for_nova_too() {
+    let (mut s, _) = sessions(&["Till"]);
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some() && !s.all("#nova-tile").is_empty());
+    let sign = |s: &Screen| {
+        let title = s.window.ui.attr(*s.all("#nova-tile .unsent").first()?, "title")?;
+        title.text().map(|it| it.into_owned())
+    };
+    let high = s.rect(s.one("#nova-tile"));
+    let id = s.window.nova.desk.nova().unwrap();
+    s.window.nova.act(|d| d.typed(id, "Is Friday right?"));
+    s.run(32.0);
+    assert_eq!(sign(&s).as_deref(), Some("Words are not sent yet"));
+    let (tile, it) = (s.rect(s.one("#nova-tile")), s.rect(s.one("#nova-tile .unsent")));
+    assert_eq!(tile, high, "it moves nothing");
+    assert_eq!((it[2], it[3], tile[0] + tile[2] - it[0] - it[2]), (14.0, 14.0, 12.0));
+    let heard = s.window.ui.attr(s.one("#nova-tile"), "aria-label").unwrap().text().unwrap().into_owned();
+    assert!(heard.ends_with("Words are not sent yet"), "{heard}");
+    s.press("#nova-tile");
+    s.run(400.0);
+    assert_eq!(sign(&s), None, "one is there");
+    s.window.nova.act(|d| d.go_tab(d.tabs()[0].id));
+    s.run(400.0);
+    assert!(sign(&s).is_some());
+    s.window.nova.act(|d| d.typed(id, ""));
+    s.run(32.0);
+    assert_eq!(sign(&s), None);
+}
+
 /// What somebody else could build with it: a card that goes into another one's place, and says so.
 struct Panel(&'static str);
 
