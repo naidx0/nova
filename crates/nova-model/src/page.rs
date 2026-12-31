@@ -39,8 +39,9 @@ pub struct Alone {
 }
 
 impl Alone {
-    pub fn reaches(&self, _address: &str) -> bool {
-        true
+    pub fn reaches(&self, address: &str) -> bool {
+        let site = crate::site_of(address);
+        self.only.as_ref().is_none_or(|all| site.is_some_and(|site| all.contains(&site)))
     }
 }
 
@@ -56,8 +57,19 @@ pub struct Undone {
 
 /// As the person and the agent read it: `press "Send" at shop.example`. Its name can stand among words that are shown with
 /// their marks, so it makes none itself.
-pub fn left(_it: &Undone) -> String {
-    String::new()
+pub fn left(it: &Undone) -> String {
+    let clean = |text: &str| -> String {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let plain =
+            line.replace(['"', '`', '<', '>'], "'").replace('[', "(").replace(']', ")").replace(['*', '\\', '|'], "");
+        let short = crate::clip(plain.trim(), 80);
+        if short.is_empty() { short } else { format!(" \"{short}\"") }
+    };
+    let mut does = it.does.chars();
+    let does = does.next().map(|it| it.to_lowercase().to_string() + does.as_str()).unwrap_or_default();
+    let site = it.site.replace(|it: char| !it.is_alphanumeric() && !".-:_[]".contains(it), "");
+    let at = if site.is_empty() { String::new() } else { format!(" at {}", crate::clip(&site, 80)) };
+    format!("{does}{}{at}", clean(&it.what))
 }
 
 /// To an agent that wants to read on where the person went after they gave it the page.

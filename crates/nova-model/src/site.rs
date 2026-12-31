@@ -32,8 +32,21 @@ pub fn site_of(address: &str) -> Option<String> {
 }
 
 /// The sites that a sentence names. One of a mail address is none: it says to whom, and not where.
-pub fn sites_in(_words: &str) -> Vec<String> {
-    vec![]
+pub fn sites_in(words: &str) -> Vec<String> {
+    let ends = |it: char| it.is_whitespace() || "()<>[]{}\"'`,;".contains(it);
+    let site = |word: &str| {
+        let word = word.trim_end_matches(['.', ':', '!', '?']);
+        if word.contains("://") {
+            return site_of(word);
+        }
+        let host = word.split(['/', '?', '#']).next()?.to_lowercase();
+        let name = host.split(':').next()?;
+        // `readme.md` is a name of the web as well, and that of a stranger.
+        let file = host == word.to_lowercase() && crate::files::FileKind::of(word) != crate::files::FileKind::Text;
+        let is = is_top(name.rsplit_once('.')?.1) && !name.starts_with('.') && !host.contains('@') && !file;
+        is.then(|| site_of(&format!("https://{host}")))?
+    };
+    words.split(ends).filter_map(site).collect()
 }
 
 /// The ends of names below which each name has an owner of its own: `com`, `co.uk`, `github.io`. Its first line says of
