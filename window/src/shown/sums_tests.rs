@@ -783,6 +783,119 @@ fn what_streams_below_does_not_read_it_again() {
     assert!(super::sums::READ.get() < 3, "it was read {} times", super::sums::READ.get());
 }
 
+/// Whatever an agent writes into a fence, in whatever language it names: nothing ends, and what is there is seen, as itself or
+/// as its words. Each has its number, by which it is made again. The reading alone has a larger storm in `nova-model`.
+#[test]
+fn a_storm_of_broken_fences_is_drawn() {
+    const BITS: &[&str] = &[
+        "|",
+        "|",
+        " | ",
+        " | ",
+        "{",
+        "}",
+        "{a | 1 to 9, *5}",
+        "\n",
+        "\n",
+        "\n",
+        "\\|",
+        "*",
+        "**",
+        " to ",
+        " by ",
+        ", ",
+        ";",
+        ": ",
+        "€25 to €70 by 5, *45",
+        "10 to 60, 24",
+        "0 to 6",
+        "title ",
+        "from ",
+        "×",
+        "÷",
+        "·",
+        "\u{2212}",
+        "+",
+        "-",
+        "/",
+        "(",
+        ")",
+        "[",
+        "]",
+        "%",
+        "€",
+        "a",
+        "x",
+        "Guests",
+        "Gäste",
+        "客数",
+        "İ",
+        "e\u{301}",
+        "\u{1f600}",
+        "\u{202f}",
+        "\u{200f}",
+        "3",
+        "24",
+        "1,240",
+        "1 240",
+        "9e9",
+        "٣٤",
+        "５",
+        "½",
+        "min(",
+        "round(",
+        "2026-03",
+        "2026-03-04",
+        "now",
+        "n/a",
+        "09:00",
+        "Mon",
+        "any of ",
+        "|--|",
+        "x-axis ",
+        "bar ",
+        "99999999999999999999999999999999999999999999",
+    ];
+    let langs = [super::parts::LANGS, super::sums::LANGS, &["mermaid", "rust"]].concat();
+    let mut s = answer("Good");
+    let row = s.one(".row-answer");
+    let mut slow = vec![];
+    for n in 0..1_200_u64 {
+        let mut seed = (n + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut any = |to: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % to as u64) as usize
+        };
+        let mut text = String::new();
+        for _ in 0..1 + any(3) {
+            text += &format!("```{}\n", langs[any(langs.len())]);
+            (0..1 + any(24)).for_each(|_| text += BITS[any(BITS.len())]);
+            text += "\n```\n\n";
+        }
+        let at = s.window.ui.create(stencil_ui::Tag::Div);
+        s.window.ui.append(row, at);
+        let begun = std::time::Instant::now();
+        let end = (0..=text.len() / 2).rfind(|it| text.is_char_boundary(*it)).unwrap_or(0);
+        say(&mut s.window.ui, at, &text[..end], Some(""));
+        say(&mut s.window.ui, at, &text, None);
+        s.frame();
+        if begun.elapsed().as_millis() > 400 {
+            slow.push((n, begun.elapsed(), text.clone()));
+        }
+        let seen = s.window.ui.text_content(at);
+        let letters = |it: &str| it.chars().any(|it| it.is_ascii_digit() || it.is_alphabetic());
+        let body: String = text.lines().filter(|it| !it.starts_with("```")).collect();
+        // Pictures are looked for by the row of an answer, and here is none.
+        let pictures =
+            [super::pictures::TWO, super::pictures::ROW].iter().any(|it| text.contains(&format!("```{it}\n")));
+        assert!(letters(&seen) || pictures || !letters(&body), "{n}: nothing is seen of {text:?}");
+        s.window.ui.remove(at);
+    }
+    assert!(slow.is_empty(), "{slow:?}");
+}
+
 /// The first one stands with the next picture, fifty hold up none, and one that nobody touches costs nothing.
 #[test]
 fn fifty_answers_with_numbers_stand_quickly_and_cost_nothing() {
