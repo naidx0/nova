@@ -345,8 +345,13 @@ impl Guest {
                         }
                     };
                 }
-                // What a command printed can hold anything. That it ran is enough.
+                // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
                 Body::Call(call) => {
+                    if call.tool == nova_model::Tool::Run {
+                        call.target = nova_model::shown_command(&call.target);
+                        // Why it failed can say it once more.
+                        call.result = nova_model::shown_line(&call.result);
+                    }
                     call.out.clear();
                     call.inked.clear();
                     call.at.clear();

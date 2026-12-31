@@ -38,7 +38,7 @@ pub fn open(nova: &mut Nova, thing: ThingId, behind: Option<ItemId>) {
 /// goes on in the box.
 pub fn stop(doc: &mut Document, at: NodeId, thing: ThingId, call: ItemId, is: &str, types: bool) -> NodeId {
     ui!(retain doc, at =>
-        <button class="icon line-stop" title={words::STOP_COMMAND} aria-label={format!("Stop {is}")}
+        <button class="icon line-stop" title={words::STOP_COMMAND} aria-label={format!("Stop {}", words::short(&Tool::Run, is))}
             on:click={press(move |n| {
                 n.act(|d| d.stop_call(thing, call));
                 if types { n.focus_box(); }

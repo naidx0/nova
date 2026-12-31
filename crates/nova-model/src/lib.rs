@@ -54,7 +54,7 @@ pub use door::{Caller, DoDoor};
 pub use drafts::{DoDraft, Draft, begins};
 pub use errands::{Errand, Stands};
 pub use goals::{Aim, Goal, Stage};
-pub use hides::shown_command;
+pub use hides::{shown_command, shown_line, shown_lines};
 pub use id::*;
 pub use inert::{FROM_INBOX, explained, inert, inert_but};
 pub use item::*;
