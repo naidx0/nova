@@ -17,23 +17,28 @@ use objc2_web_kit::*;
 use super::both::{Page, all_pages};
 use super::safely;
 use crate::News;
-use crate::far::{Lacks, Part, Wants, part, says};
+use crate::far::{Lacks, Part, Wants, is_still, part, says};
 
 type Task = Retained<ProtocolObject<dyn WKURLSchemeTask>>;
 
 /// What a page is to get and has not yet.
 #[derive(Default)]
 pub struct Waits {
-    /// Where the page itself is on its way to. It asks for that before it shows anything of it.
-    next: RefCell<Option<String>>,
+    /// Where the page and what it holds in frames are on their way to. They ask for that before they show anything of it.
+    next: RefCell<Vec<String>>,
     count: Cell<u64>,
     /// Each with the address of its own host, when it asked at another.
     tasks: RefCell<HashMap<u64, (Task, Wants, Option<String>)>>,
 }
 
 impl Waits {
-    pub fn goes_to(&self, address: Option<String>) {
-        *self.next.borrow_mut() = address;
+    /// `whole`: the page itself, and all that it held goes.
+    pub fn goes_to(&self, whole: bool, address: Option<String>) {
+        let mut next = self.next.borrow_mut();
+        if whole {
+            next.clear();
+        }
+        next.extend(address);
     }
 
     /// To say one more word of them throws.
@@ -42,10 +47,15 @@ impl Waits {
     }
 
     fn is_next(&self, address: &str) -> bool {
-        // The engine keeps the end of an address, which names a place in the page, to itself.
-        let bare = |it: &str| it.split('#').next().map(str::to_owned);
-        self.next.borrow_mut().take_if(|it| bare(it) == bare(address)).is_some()
+        let mut next = self.next.borrow_mut();
+        let at = next.iter().position(|it| bare(it) == bare(address));
+        at.map(|at| next.remove(at)).is_some()
     }
+}
+
+/// The engine keeps the end of an address, which names a place in the page, to itself.
+fn bare(address: &str) -> &str {
+    address.split('#').next().unwrap_or_default()
 }
 
 define_class!(
@@ -86,20 +96,29 @@ fn page(view: &WKWebView) -> Option<Rc<Page>> {
     all_pages().into_iter().find(|page| page.view().is_some_and(|it| it.is(view)))
 }
 
-/// Whether this frame shows something of that folder. One that a page wrote itself has the origin of who wrote it.
-fn shows(frame: &WKFrameInfo, place: uuid::Uuid) -> bool {
+/// What stands in this frame: whose it is, and its address. One that a page wrote itself has the origin of who wrote it.
+fn stands(frame: &WKFrameInfo) -> (String, String) {
     // SAFETY: a live object of the engine's, on the main thread. A frame without an address has an empty one.
-    let (origin, address) = unsafe {
+    unsafe {
         let origin = frame.securityOrigin();
         let address = frame.request().URL().and_then(|it| it.absoluteString());
         (format!("{}://{}/", origin.protocol(), origin.host()), address.map(|it| it.to_string()).unwrap_or_default())
-    };
+    }
+}
+
+/// Whether this frame shows something of that folder.
+fn shows(frame: &WKFrameInfo, place: uuid::Uuid) -> bool {
+    let (origin, address) = stands(frame);
     [origin, address].iter().any(|it| far_page::of(it).is_some_and(|it| it.place == place))
 }
 
+/// As for a file here that is not the page's: nothing comes, and it reads no answer either.
 fn no(task: &ProtocolObject<dyn WKURLSchemeTask>) {
-    let wants = Wants { no: 0, place: uuid::Uuid::nil(), name: String::new(), part: None };
-    tells(task, &wants, Err(Lacks::Shut), None);
+    // SAFETY: a name of the system's.
+    let of = unsafe { NSURLErrorDomain };
+    let why = NSError::new(NSURLErrorNoPermissionsToReadFile, of);
+    // SAFETY: a live task that was not stopped, on the main thread.
+    unsafe { task.didFailWithError(&why) };
 }
 
 /// `at`: where it was sent on to.
@@ -144,8 +163,19 @@ impl Page {
             || from.is_some_and(|from| shows(&from, far.place))
     }
 
-    /// Who asks is the page itself on its way there, or a frame that shows something of the same folder.
-    fn far_may(&self, task: &ProtocolObject<dyn WKURLSchemeTask>, address: &str, place: uuid::Uuid) -> bool {
+    /// Whether something is loaded when a frame goes to this address of another computer. For another place in what stands
+    /// there already nothing is.
+    pub fn far_loads(to: &WKNavigationAction, address: &str) -> bool {
+        // SAFETY: the engine passes a live object.
+        let (kind, frame) = unsafe { (to.navigationType(), to.targetFrame()) };
+        matches!(kind, WKNavigationType::BackForward | WKNavigationType::Reload)
+            || !address.contains('#')
+            || frame.is_none_or(|it| bare(&stands(&it).1) != bare(address))
+    }
+
+    /// Who asks is the page itself on its way there, or a frame that shows something of the same folder. What stands in a
+    /// frame has the same host as its own file, so it could read that. One that lies here cannot, so it gets it once.
+    fn far_may(&self, task: &ProtocolObject<dyn WKURLSchemeTask>, address: &str, far: &far_page::Far) -> bool {
         if self.far.is_next(address) {
             return true;
         }
@@ -156,7 +186,8 @@ impl Page {
         }
         // SAFETY: it was asked whether it knows this, and gives a live object or none.
         let frame: Option<Retained<WKFrameInfo>> = unsafe { msg_send![its, _frame] };
-        frame.is_some_and(|frame| shows(&frame, place))
+        let Some(frame) = frame.filter(|it| shows(it, far.place)) else { return false };
+        !address.starts_with(&stands(&frame).0) || far.right.is_some() || is_still(&far.name)
     }
 
     fn far_asks(self: &Rc<Self>, task: &ProtocolObject<dyn WKURLSchemeTask>) {
@@ -164,7 +195,7 @@ impl Page {
         let request = unsafe { task.request() };
         let address = request.URL().and_then(|it| it.absoluteString()).map(|it| it.to_string()).unwrap_or_default();
         let gets = request.HTTPMethod().is_none_or(|it| it.to_string() == "GET");
-        let far = far_page::of(&address).filter(|it| gets && self.far_may(task, &address, it.place));
+        let far = far_page::of(&address).filter(|it| gets && self.far_may(task, &address, it));
         let Some(far) = far.filter(|it| far_page::may(&it.name)) else { return no(task) };
         let range = request.valueForHTTPHeaderField(ns_string!("Range")).and_then(|it| part(&it.to_string()));
         let n = self.far.count.get() + 1;

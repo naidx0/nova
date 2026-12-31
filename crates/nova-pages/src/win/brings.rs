@@ -59,13 +59,19 @@ impl Page {
         unsafe {
             let request = args.Request()?;
             // The page itself comes before it is what one sees. All else is asked for by what is there.
-            let itself = ask(|it| args.ResourceContext(it)) == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+            let kind = ask(|it| args.ResourceContext(it));
+            let itself = kind == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
             let its = [self.shows_far(), self.far.next.get().filter(|_| itself)].contains(&Some(far.place));
             let wants = |no, part| Wants { no, place: far.place, name: far.name.clone(), part };
             if !its || read(|p| request.Method(p)) != "GET" || !far_page::may(&far.name) {
                 return self.far_says(args, &wants(0, None), Err(Lacks::Shut));
             }
-            if let Some(right) = &far.right {
+            // A page that lies here cannot fetch a file, not even its own. This one is sent to where nothing is, and that is
+            // another's, so it does not even read the no.
+            let nowhere = [COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST]
+                .contains(&kind)
+                .then(|| far_page::address(Uuid::nil(), "no"));
+            if let Some(right) = nowhere.as_ref().or(far.right.as_ref()) {
                 // Its own host. What came from there is another's to the page, so it shows it and cannot read it.
                 let head = HSTRING::from(format!("Location: {right}\r\nCache-Control: no-store"));
                 let Some(engine) = self.made_by() else { return Ok(()) };

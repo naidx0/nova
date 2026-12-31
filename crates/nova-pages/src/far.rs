@@ -64,7 +64,7 @@ pub fn says(wants: &Wants, got: Result<Part, Lacks>) -> Says {
         ("Accept-Ranges", "bytes".into()),
         ("Content-Length", it.bytes.len().to_string()),
     ];
-    let end = wants.name.rsplit(['.', '/']).next().unwrap_or_default().to_ascii_lowercase();
+    let end = end(&wants.name);
     head.extend(kind(&end).map(|it| ("Content-Type", it.into())));
     // An engine wants a word for letters from another host, and these are all it reads of them.
     if FONTS.contains(&&*end) {
@@ -79,6 +79,19 @@ pub fn says(wants: &Wants, got: Result<Part, Lacks>) -> Says {
     }
     head.push(("Content-Range", format!("bytes {}-{}/{}", it.at, it.at + it.bytes.len() as u64 - 1, it.size)));
     Says { code: 206, word: "Partial Content", head, bytes: it.bytes }
+}
+
+/// What stands behind the last dot. A file that is called `woff2` has nothing there.
+fn end(name: &str) -> String {
+    let name = name.rsplit('/').next().unwrap_or_default();
+    name.rsplit_once('.').map(|it| it.1.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// Whether nothing in it can run when it stands there by itself. The engine then asks for its parts from where it lies.
+#[cfg(target_os = "macos")]
+pub fn is_still(name: &str) -> bool {
+    let kind = kind(&end(name)).unwrap_or_default();
+    ["video/", "audio/", "image/", "application/pdf"].iter().any(|it| kind.starts_with(it)) && kind != "image/svg+xml"
 }
 
 const FONTS: [&str; 4] = ["woff2", "woff", "ttf", "otf"];

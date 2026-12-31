@@ -1045,8 +1045,8 @@ impl Page {
                 self.link(&address, true);
                 return WKNavigationActionPolicy::Cancel;
             }
+            self.far.goes_to(whole == Some(true), (far && Self::far_loads(to, &address)).then(|| address.clone()));
             if whole == Some(true) {
-                self.far.goes_to(far.then(|| address.clone()));
                 // From a page of an extension to a site, for that is another kind of page.
                 if let Some(inner) = self.up.upgrade().filter(|_| self.own.get() && scheme.starts_with("http")) {
                     inner.jobs.push(Job::Elsewhere { page: self.id, address });
