@@ -188,7 +188,15 @@ impl Place {
             "a window that was lent" => {
                 let talk = self.says("Look").await;
                 let (id, to) = (LentId::new(), talk.thing);
-                let it = Lent { id, to, name: "Letters".into(), program: "Post".into(), tab: false, needs: None };
+                let it = Lent {
+                    id,
+                    to,
+                    name: "Letters".into(),
+                    program: "Post".into(),
+                    tab: false,
+                    whole: false,
+                    needs: None,
+                };
                 self.w.send(Up::Lent(vec![it]));
                 self.w.wait(50).await;
                 self.ask(&talk, json!({"read": {"what": "Letters"}}));

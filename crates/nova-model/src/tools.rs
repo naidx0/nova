@@ -686,6 +686,8 @@ pub enum What {
     Started,
     Opened,
     Showed,
+    /// Another window of a program that the person lends whole.
+    Took,
     AskedYou,
     Remembered,
     Forgot,
@@ -769,6 +771,7 @@ impl Did {
             What::Started => ("Started", None),
             What::Opened => ("Opened", Some("Opening")),
             What::Showed => ("Showed", None),
+            What::Took => ("Took", None),
             What::AskedYou => ("Asked you:", None),
             What::Remembered => ("Remembered:", None),
             What::Forgot => ("Forgot:", None),

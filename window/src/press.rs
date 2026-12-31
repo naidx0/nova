@@ -392,6 +392,7 @@ pub fn listen(doc: &mut Document) {
         let presses = ev.clicks;
         soon(doc, move |n| {
             (n.pressed, n.down, n.presses, n.again) = (n.clock, n.clock, presses, again);
+            n.hand = crate::nova::now();
             n.act(nova_desk::Desk::somebody_is_here);
             moves(n);
         });
@@ -428,7 +429,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
         soon(doc, |n| {
-            (n.presses, n.typed) = (1, n.clock);
+            (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
             n.act(nova_desk::Desk::somebody_is_here);
         });
         let root = doc.root();
@@ -446,10 +447,12 @@ pub fn listen(doc: &mut Document) {
         }
     });
     // What is spoken or put together from several keys comes without one.
-    doc.on_capture_event(root, EventKind::Input, |doc, _| soon(doc, |n| n.typed = n.clock));
+    doc.on_capture_event(root, EventKind::Input, |doc, _| {
+        soon(doc, |n| (n.typed, n.hand) = (n.clock, crate::nova::now()))
+    });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
-        soon(doc, |n| n.pressed = n.clock);
+        soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
             && doc.hit_test(ev.x, ev.y).and_then(|at| doc.closest(at, TARGET)) == Some(it)
