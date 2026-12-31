@@ -1256,6 +1256,12 @@ impl Talk {
                     self.parts += 1;
                     self.tell(Event::Call { part: format!("serve-{}", self.parts), call }).await?;
                 }
+                "skill" => {
+                    self.parts += 1;
+                    let (tool, state) = (Tool::Other("Skill".into()), CallState::Done);
+                    let call = Call { tool, state, skill: rest.into(), ..Call::default() };
+                    self.tell(Event::Call { part: format!("skill-{}", self.parts), call }).await?;
+                }
                 "read" | "search" => {
                     let (tool, result, out) = if step == "read" {
                         (Tool::Read, "9 lines", "Lines 20 to 28")
