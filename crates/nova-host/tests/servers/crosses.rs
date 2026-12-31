@@ -98,7 +98,7 @@ async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
         fs::write(folder.join(file), text).unwrap();
     };
     skill("plain", "Nothing in it", "notes.md", "Pour slowly.");
-    skill("told", &format!("Use the api key: {KEY}"), "notes.md", "Pour slowly.");
+    skill("told", &format!("Its key is {KEY}"), "notes.md", "Pour slowly.");
     skill("typed", "A key in a file", ".env", &format!("TOKEN={KEY}"));
     skill("drawn", "A key behind a picture", "a.png", &format!("\u{89}PNG {KEY}"));
     skill("sealed", "A key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1\n");

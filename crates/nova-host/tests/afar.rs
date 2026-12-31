@@ -259,7 +259,7 @@ fn engine(
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
         outside: vec![],
-        keys: None,
+        keys: Some(Arc::new(nova_host::PretendKeys { folder: folder.into(), all: Mutex::default() })),
     };
     let (door, take) = mpsc::channel(4);
     (door, Within::new(options, Some(Box::new(Gate(take, wire)))))
