@@ -15020,6 +15020,30 @@ fn one_that_i_stopped_can_be_started_again_for_ten_seconds() {
     assert_eq!(ids(&w), [], "it was stopped elsewhere this time");
 }
 
+/// Its helper works on another computer and left a server behind there. That computer says so, and Stop and Keep go to it.
+#[test]
+fn what_a_helper_on_another_computer_left_behind_is_named_here_and_stopped_there() {
+    let mut w = World::new(2);
+    let (a, helper) = (w.thread(0, "a"), w.thread(1, "helper"));
+    w.all[1].change(helper, |it| it.from = Some(a));
+    w.rest();
+    let one = nova_model::Job { idle: Some(1_843), ..model_server(1, helper, "Model server") };
+    w.app.desk.hear(&road(1), Down::Jobs(vec![one.clone()]));
+    let desk = &mut w.app.desk;
+    assert_eq!(desk.left_behind(a).map(|it| it.job.id), Some(one.id), "its session here says it");
+    assert_eq!(desk.left_behind(helper).map(|it| it.job.id), Some(one.id));
+    desk.take();
+    desk.turn_job(helper, one.id, false);
+    let to = |out| match out {
+        Out::Say { road, up: Up::Do(it) } => matches!(it.act, Act::Job { on: false, .. }).then_some(road),
+        _ => None,
+    };
+    assert_eq!(desk.take().into_iter().filter_map(to).collect::<Vec<_>>(), [road(1)]);
+    // That computer is away: nobody knows what runs there now, and nothing could be stopped.
+    w.away(1);
+    assert!(w.app.desk.left_behind(a).is_none());
+}
+
 /// The line over the box: the largest that was left behind for this session, also by who helps it.
 #[test]
 fn what_was_left_behind_is_named_in_its_session_with_the_largest_first() {

@@ -144,6 +144,94 @@ fn the_largest_that_nobody_uses_is_first_in_the_list_of_a_session() {
     assert_eq!(s.each(".going-name"), ["Model server", "Docs", "Shop"]);
 }
 
+/// With 40 of them the list of a session scrolls, and each row keeps its number, its time and its Stop in their columns.
+#[test]
+fn forty_servers_stand_in_one_list_wide_and_narrow() {
+    let (mut s, id) = talk();
+    let name = |n: u128| {
+        if n == 7 { "A server with a name that is far too long for any list".into() } else { format!("Server {n}") }
+    };
+    let all: Vec<_> = (1..=40).map(|n| model(n, id, &name(n), (n == 40).then_some(1_843))).collect();
+    let weighs = all.iter().zip(1u32..).map(|(it, n)| Weight { job: it.id, mega: n * 46, asked: it.since }).collect();
+    hears(&mut s, &all);
+    s.window.nova.act(|d| d.pretends_weights(weighs));
+    for wide in [1440.0, 900.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(400.0);
+        assert_eq!(s.says(".behind-says"), "Server 40 holds 1.8 GB for 4 h", "one line for the largest");
+        s.press("[id^=runs-on-]");
+        s.run(400.0);
+        let (names, list) = (s.each(".going-name"), s.rect(s.one(".going-lines")));
+        assert_eq!((names.len(), &*names[0], &*names[39]), (40, "Server 40", "Server 4"));
+        assert!(list[0] >= 0.0 && list[0] + list[2] <= wide && list[1] >= 0.0 && list[3] < 900.0, "{wide}: {list:?}");
+        assert!(s.window.ui.max_scroll(s.one(".going-lines")).y > 0.0);
+        for what in [".going-holds", ".going-end", ".going-lines .helper-time"] {
+            let ends: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
+            assert!(ends.len() >= 36, "{what}: {}", ends.len());
+            assert!(
+                ends.iter().all(|it| (it - ends[0]).abs() < 1.0 && *it <= list[0] + list[2]),
+                "{wide} {what}: {ends:?}"
+            );
+        }
+        s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+        s.run(400.0);
+    }
+    // And none of them.
+    hears(&mut s, &[]);
+    assert!(s.all(".left-behind").is_empty() && s.all("[id^=runs-on-]").is_empty(), "{}", s.text());
+}
+
+/// Decided 64: what belongs to the agent begins at one left edge, and so does the line over the box.
+#[test]
+fn what_was_left_behind_begins_where_the_answer_begins() {
+    let (mut s, id) = talk();
+    hears(&mut s, &[model(1, id, "Model server", Some(1_843))]);
+    for wide in [1440.0, 900.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(400.0);
+        let (says, answer) = (s.rect(s.one(".behind-says")), s.rect(s.one(".answer")));
+        assert!((says[0] - answer[0]).abs() < 1.0, "{wide}: {says:?} {answer:?}");
+    }
+}
+
+/// Its helper works on another computer. That one says what was left behind there, and the line says where it is.
+#[test]
+fn what_a_helper_left_behind_on_another_computer_says_where_it_is() {
+    use nova_model::{Host, HostId, Kind, PROTOCOL, Row, StartId, Thing, Workspace, WorkspaceId};
+    let (mut s, id) = talk();
+    let (helper, space) = (ThingId::new(), WorkspaceId::new());
+    let host = Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    let mut project = Workspace::new(space, "Shop".into(), None, 1);
+    project.rev = 1;
+    let mut thread = Thing::new(helper, space, Kind::Thread { pick: None }, "Review".into(), 1);
+    (thread.rev, thread.from) = (1, Some(id));
+    s.window.nova.act(|d| {
+        d.link("other");
+        d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        let rows = vec![Row::Workspace(project), Row::Thing(thread)];
+        d.hear("other", Down::Rows { rev: 1, rows, anew: true });
+        d.hear("other", Down::Jobs(vec![model(1, helper, "Model server", Some(1_843))]));
+    });
+    s.run(500.0);
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(400.0);
+        assert_eq!(s.says(".behind-says"), "Model server on Studio holds 1.8 GB for 4 h");
+        let (line, says) = (s.rect(s.one(".left-behind")), s.rect(s.one(".behind-says")));
+        assert!(says[3] < 30.0 && line[0] >= 0.0 && line[0] + line[2] <= wide, "{wide}: {line:?} {says:?}");
+    }
+    press(&mut s, "Keep");
+    assert!(s.all(".left-behind").is_empty());
+    s.window.nova.act(|d| d.hear("other", Down::Bye { words: String::new() }));
+}
+
 /// The words over the box are one sentence, without a hole in it.
 #[test]
 fn what_was_left_behind_is_one_sentence() {
