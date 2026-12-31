@@ -497,6 +497,18 @@ impl Back {
         all.join("\n")
     }
 
+    /// What was taken of a choice goes with the numbers that were changed, before all of them.
+    pub fn takes(&mut self, of: &str, name: &str) {
+        let asks = if of.is_empty() { "I take" } else { of };
+        let at = self.taken().count();
+        self.lines.insert(at, Told { asks: asks.into(), is: name.into(), how: How::Given });
+    }
+
+    /// What was asked, and what was taken.
+    pub fn taken(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.lines.iter().take_while(|it| it.how == How::Given).map(|it| (&*it.asks, &*it.is))
+    }
+
     /// Nothing: these are words of a person like any others.
     pub fn read(words: &str) -> Option<Self> {
         // Every message is asked, a whole page that somebody pasted too, and its end tells enough of nearly all of them.
@@ -575,6 +587,11 @@ pub fn cells(line: &str) -> Vec<String> {
         }
     }
     all.iter().map(|it| it.trim().to_owned()).collect()
+}
+
+/// `Each month: €400` in its two parts. Without the first one it says only what it is.
+pub fn labelled(part: &str) -> (&str, &str) {
+    part.split_once(": ").filter(|it| !it.0.contains('{')).map_or(("", part), |(name, is)| (name.trim(), is.trim()))
 }
 
 /// Several in one part, between commas. Where a `;` stands that parts them, and a comma is one of their words.

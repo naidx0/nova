@@ -398,6 +398,67 @@ fn a_stretch_is_a_row_for_each_of_its_steps() {
     assert_eq!(read(&[(Kind::Chart, "0 to 100000 | x * 2")]).1, [None], "nobody looks through that");
 }
 
+/// Rows that go along a number, or along the days, can be drawn as lines. Names cannot, nor what one pulls.
+#[test]
+fn a_chart_that_goes_along_a_number_is_known() {
+    let along = |text: &str| chart(text).1.along;
+    assert_eq!(
+        along("Years | *New one | Repair\n0 to 6 by 2 | 14500 + Years * 4800 | 3900 + Years * 8340"),
+        [0.0, 2.0, 4.0, 6.0]
+    );
+    assert_eq!(along("2023 | 14\n2024 | 18\n2026 | 31"), [2023.0, 2024.0, 2026.0]);
+    assert_eq!(along("Now | 14\n1 year | 18\n2 years | 31"), [0.0, 1.0, 2.0]);
+    let days = along("2027-01-31 | 3\n2027-02-01 | 4\n2027-02-03 | 6");
+    assert!((days[1] - days[0] - 1.0).abs() < 1e-9 && (days[2] - days[1] - 2.0).abs() < 1e-9, "{days:?}");
+    for text in [
+        "Food | 14\nDrinks | 18\nRoom | 31",
+        "1. Berlin | 14\n2. Paris | 18\n3. Rome | 31",
+        "2023 | 14\n2024 | 18",
+        "2024 | 14\n2023 | 18\n2026 | 31",
+        "18 to 24 | 31\n25 to 34 | 48\n35 to 44 | 12",
+        "2023 | 14\n2024 | 18\n2026 | 10 to 40, *31",
+    ] {
+        assert_eq!(along(text), [0.0; 0], "{text}");
+    }
+}
+
+/// What one takes can be told in numbers of the same answer. They are what stands in braces, one after the other.
+#[test]
+fn a_choice_hangs_on_the_numbers_above_it() {
+    let choice = "title Repair or new?\n*Buy the new one | €14,500 today | Each month: €400\nRepair the old one | €3,900 today | Each month: {Repairs} | In six years: {€3,900 + 72 * Repairs}\nAsk for one more offer";
+    let (sums, all) =
+        read(&[(Kind::Numbers, "Repairs | €450 to €1,000 by 5, *695"), (Kind::of("choice").unwrap(), choice)]);
+    let sheet = all[1].as_ref().unwrap();
+    assert_eq!(says(&sums, sheet, &[]), ["€695", "€53,940"]);
+    assert_eq!(says(&sums, sheet, &[("Repairs", 500.0)]), ["€500", "€39,900"]);
+    // One without them is none of this, and what is behind it knows what was above it.
+    let (sums, all) = read(&[
+        (Kind::Numbers, "Repairs | €450 to €1,000 by 5, *695"),
+        (Kind::Choice, "*Loft | €320\nBarn | €180"),
+        (Kind::Numbers, "A year | Repairs * 12"),
+    ]);
+    assert!(all[1].is_none());
+    assert_eq!(says(&sums, all[2].as_ref().unwrap(), &[]), ["A year €8,340"]);
+}
+
+/// Who changed the numbers and then takes one of them says both with one press.
+#[test]
+fn what_one_takes_goes_with_the_numbers() {
+    let (sums, _) =
+        numbers("title The roaster\nRepairs | €450 to €1,000 by 5, *695\nIn six years | €3,900 + 72 * Repairs");
+    let mut back = sums.back(&sums.reckon(|_| Some(500.0)));
+    back.takes("Repair or new?", "Repair the old one");
+    let words = back.says();
+    assert_eq!(
+        words,
+        "The roaster\nRepair or new? | Repair the old one | answered\nRepairs | €500 | changed\nIn six years | €39,900 | follows"
+    );
+    let read = Back::read(&words).unwrap();
+    assert_eq!(sums.hears(&read), Some(vec![(0, 500.0)]));
+    assert_eq!(read.taken().collect::<Vec<_>>(), [("Repair or new?", "Repair the old one")]);
+    assert_eq!(sums.back(&sums.reckon(|_| None)).taken().count(), 0);
+}
+
 /// All parts of an answer are one sheet: what stands in one above can be named in one below.
 #[test]
 fn the_parts_of_an_answer_know_each_other() {

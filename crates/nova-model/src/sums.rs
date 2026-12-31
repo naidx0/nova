@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::parts::{Amount, Back, Field, How, MOST, Number, Told, Writes};
-use crate::parts::{cells, fences, joined, numbers, opens, star, uncalled};
+use crate::parts::{cells, fences, joined, labelled, numbers, opens, star, uncalled};
 
 /// Nobody reads a sum that goes deeper into brackets, nor a longer one.
 const DEEP: usize = 20;
@@ -30,6 +30,8 @@ const LARGE: f64 = 1e15;
 pub enum Kind {
     Numbers,
     Chart,
+    /// What one takes of it can be told in numbers: of that only what stands in braces is here.
+    Choice,
 }
 
 impl Kind {
@@ -38,6 +40,7 @@ impl Kind {
         match () {
             () if lang.eq_ignore_ascii_case("numbers") => Some(Self::Numbers),
             () if lang.eq_ignore_ascii_case("chart") => Some(Self::Chart),
+            () if ["choice", "choices"].iter().any(|it| lang.eq_ignore_ascii_case(it)) => Some(Self::Choice),
             () => None,
         }
     }
@@ -58,6 +61,8 @@ pub struct Sheet {
     /// What the columns of a chart are called, the names of its rows first. Empty: it does not say.
     pub heads: Vec<Head>,
     pub lines: Vec<Line>,
+    /// Where each row of a chart lies when they go along a number or along the days. Empty: they lie beside each other.
+    pub along: Vec<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -438,7 +443,7 @@ fn has(text: &[char], name: &[char]) -> bool {
 }
 
 /// A sentence in its pieces: words, and what stands in braces.
-pub(crate) fn pieces(line: &str) -> Vec<(bool, &str)> {
+pub fn pieces(line: &str) -> Vec<(bool, &str)> {
     let (mut all, mut rest) = (vec![], line);
     while let Some((from, long)) = rest.find('{').and_then(|from| Some((from, rest[from..].find('}')?))) {
         all.extend([(false, &rest[..from]), (true, &rest[from + 1..from + long])]);
@@ -846,6 +851,14 @@ impl Sums {
                 }
             }
             Kind::Chart => makes.chart(&lines, &mut sheet)?,
+            Kind::Choice => {
+                let told = lines.iter().flat_map(|it| cells(it).into_iter().skip(1)).filter(|it| is_sentence(it));
+                sheet.lines = told.map(|it| Line::Says(makes.says(labelled(&it).1))).collect();
+                if sheet.lines.is_empty() {
+                    return None;
+                }
+                sheet.title.clear();
+            }
         }
         makes.follow();
         makes.show();
@@ -863,7 +876,10 @@ impl Sums {
                 Line::Says(all) => all.iter_mut().for_each(|it| self.tells(it, whole)),
             }
         }
-        (kind == Kind::Numbers || self.stands(&sheet)).then_some((sheet, written))
+        if kind == Kind::Chart {
+            sheet.along = self.along(&sheet).unwrap_or_default();
+        }
+        (kind != Kind::Chart || self.stands(&sheet)).then_some((sheet, written))
     }
 
     /// What was no number after all stands there as its words. While more of it comes a sum waits for its names, when there is
@@ -885,6 +901,26 @@ impl Sums {
             Is::Follows(Rule::Of(same, _), _) if self.all[*id].name.is_empty() => *piece = Piece::Number(*same),
             _ => (),
         }
+    }
+
+    fn along(&self, chart: &Sheet) -> Option<Vec<f64>> {
+        let rows = chart.lines.iter().filter_map(|it| if let Line::Row(it) = it { Some(it) } else { None });
+        // What one pulls is a bar.
+        let is_free = |it: &Cell| matches!(it, Cell::Number(id) if self.is_free(*id));
+        let (mut all, mut kind) = (vec![], None);
+        for row in rows {
+            if row.cells.iter().any(is_free) {
+                return None;
+            }
+            let (at, of) = place(&row.name, self.parts.last().map_or(Written::default(), |it| it.written).point())?;
+            if all.last().is_some_and(|last| at <= *last) || of.as_ref().zip(kind.as_ref()).is_some_and(|(a, b)| a != b)
+            {
+                return None;
+            }
+            all.push(at);
+            kind = kind.or(of);
+        }
+        (all.len() > 2).then_some(all)
     }
 
     /// All of it can be drawn on one axis: there are numbers, nothing else, and they count the same thing.
@@ -1038,7 +1074,7 @@ impl Sums {
 
     /// The numbers in what was sent, when that was sent from here.
     pub fn hears(&self, back: &Back) -> Option<Vec<(usize, f64)>> {
-        let told: Vec<_> = back.lines.iter().filter(|it| it.how != How::Follows).collect();
+        let told: Vec<_> = back.lines.iter().filter(|it| !matches!(it.how, How::Follows | How::Given)).collect();
         let free: Vec<_> = self.free().collect();
         if back.not_now || uncalled(self.title()) != back.title || told.is_empty() || told.len() != free.len() {
             return None;
@@ -1409,6 +1445,36 @@ impl<'a> Makes<'a> {
             }
         }
     }
+}
+
+/// Where a row lies that is called by a day, a month or a number, and what is counted there. None of that for now.
+fn place(name: &str, point: char) -> Option<(f64, Option<String>)> {
+    if ["now", "today"].iter().any(|it| name.eq_ignore_ascii_case(it)) {
+        return Some((0.0, None));
+    }
+    let parts: Vec<_> = name.split('-').collect();
+    if let [year, month, rest @ ..] = &parts[..]
+        && year.len() == 4
+        && rest.len() < 2
+        && parts.iter().all(|it| !it.is_empty() && it.len() != 1 && it.bytes().all(|it| it.is_ascii_digit()))
+    {
+        let day = |it: &str| it.parse::<f64>().ok();
+        return Some((days(day(year)?, day(month)?, rest.first().map_or(Some(1.0), |it| day(it))?), Some("-".into())));
+    }
+    let rest = name.trim_start_matches(|it: char| it.is_ascii_digit() || it == '.' || it == ',');
+    let is = &name[..name.len() - rest.len()];
+    let unit = rest.trim();
+    if is.is_empty() || is.ends_with(['.', ',']) || unit.contains(|it: char| it.is_ascii_digit()) {
+        return None;
+    }
+    Some((amount(is, point)?.0, Some(unit.strip_suffix('s').unwrap_or(unit).into())))
+}
+
+/// So many days since some day. Each month has its own length, and every fourth year one more.
+fn days(year: f64, month: f64, day: f64) -> f64 {
+    // The year begins with March, so that the odd day is its last one.
+    let (year, month) = if month < 3.0 { (year - 1.0, month + 9.0) } else { (year, month - 3.0) };
+    (year * 365.25).floor() + ((month * 153.0 + 2.0) / 5.0).floor() + day
 }
 
 /// `1 year` is 1 and `Week 3` is 3. Of `2026-03` nobody knows it.
