@@ -15728,7 +15728,10 @@ fn why_a_sign_in_failed_is_no_note_over_the_page_that_says_it() {
             _ => None,
         };
         let asked = d.take().into_iter().find_map(is).unwrap();
-        d.hear(&road(0), Down::Got { id: asked, got: Err(nova_model::No { code: nova_model::NoCode::Failed, words: why.into() }) });
+        d.hear(
+            &road(0),
+            Down::Got { id: asked, got: Err(nova_model::No { code: nova_model::NoCode::Failed, words: why.into() }) },
+        );
         d.take().into_iter().filter(|out| matches!(out, Out::Show(Show::Note(_)))).count()
     };
     assert_eq!([fails(View::Connections), fails(View::Usage)], [0, 1]);

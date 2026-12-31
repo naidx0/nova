@@ -357,7 +357,11 @@ fn this_computer_does_not_go_while_something_is_open_over_the_talk() {
     s.press("#list-keys");
     rests(&mut s, 60_000);
     assert!(!went(&s), "another page of the settings is open, and somebody may be filling something in");
-    s.press("#list-general");
+    s.press("#to-connections");
+    rests(&mut s, 60_000);
+    assert!(!went(&s), "somebody may be pasting a key on the page Connections");
+    s.leaves();
+    settings(&mut s);
     s.window.nova.yes_or_no(Ask { title: "Shop".into(), yes: "Connect", ..Ask::default() });
     rests(&mut s, 60_000);
     assert!(!went(&s), "a question is open over the page");

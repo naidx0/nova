@@ -1449,7 +1449,10 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
+        // One that has no word for the disk would take all others with it.
+        let goes = |view| {
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+        };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);
