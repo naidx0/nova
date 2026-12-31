@@ -102,8 +102,8 @@
 /* The same for music out of a tab that has no room. It ends where the plus begins. */
 .out-plays { margin: 15px 0 0 2px; app-region: no-drag; }
 .out-plays .tab-sound { margin: 0; }
-.holds-one > .tab-sound { position: absolute; top: 6px; right: 31px; margin: 0; }
-.holds-one:has(> .tab-sound) > .holds-go { padding-right: 60px; }
+.all-tabs .tab-sound { position: absolute; top: 6px; right: 31px; margin: 0; }
+.all-tabs .all-go:has(+ .tab-sound) { padding-right: 60px; }
 /* All of it is for the sign and the beginning of the name. */
 .tab.tight:not(.on, .tiny) { gap: 6px; padding: 0 4px 0 8px; }
 /* In front the cross stays, and the picture makes room for the name. */
