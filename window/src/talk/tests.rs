@@ -8917,6 +8917,57 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
     folds_at_its_head(&mut s, "a list");
 }
 
+/// Who opens one of them with the mouse has the keyboard in the box still. The next Escape closes what they opened, and a second
+/// one by habit asks before it stops anything (#747).
+#[test]
+fn escape_in_the_box_closes_what_is_open_over_it_and_stops_nothing() {
+    for (name, says, press) in [
+        ("who helps", format!("{}run npm test\nwait", many(3).1), ".crew-switch"),
+        ("a command", "run npm test => line 1\\nline 2\nhold".to_owned(), ".talk-runs:not([disabled])"),
+        ("a list", "plan Look at the till, Check the prices, Run it\nrun npm test\nhold".to_owned(), ".step-now"),
+        (
+            "what runs on",
+            "behind npm run dev => Ready on port 3000\nbehind npm run types => No errors\nrun npm test\nhold"
+                .to_owned(),
+            ".over-kinds .over-sign",
+        ),
+    ] {
+        let mut s = talk(&says);
+        s.until("its switch", |s| !s.all(press).is_empty());
+        s.run(400.0);
+        s.press(press);
+        s.over_nothing();
+        s.until("it is open", |s| !s.all(".over-view.open .over-fold").is_empty());
+        s.run(400.0);
+        let asks = |s: &Screen| s.window.nova.desk.asks_stop(thing(s));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+        assert!(s.all(".over-view.open").is_empty() && !asks(&s), "{name}: {}", s.says(".talk-now"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(100.0);
+        assert!(asks(&s) && s.window.nova.desk.paper(thing(&s)).works, "{name}: now it is for the agent");
+    }
+}
+
+/// What a session watches is not in sight while it asks something, or once nobody helps any more. Then no Escape is lost to it.
+#[test]
+fn escape_is_for_the_agent_when_nothing_is_open_in_sight() {
+    let mut s = talk(
+        "help a asks Explore | Check the prices | Read them.\nhelp a behind\nhold\nhelp a done 4\nrun npm test\nwait",
+    );
+    s.until("a helper", |s| !s.all(".crew-switch").is_empty());
+    s.watch();
+    s.over_nothing();
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("nobody helps any more", |s| s.all(".crew-glass").is_empty() && s.all(".crew-switch").is_empty());
+    s.run(400.0);
+    s.window.nova.focus_box();
+    s.run(50.0);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(100.0);
+    assert!(s.window.nova.desk.asks_stop(thing(&s)), "{}", s.says(".talk-now"));
+}
+
 /// `NOVA_PICTURES=<folder>`: the heads, with the pointer on them.
 #[test]
 #[ignore = "pictures to look at"]
