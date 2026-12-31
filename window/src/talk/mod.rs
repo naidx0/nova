@@ -151,6 +151,8 @@ const GIVES: f64 = 1.0;
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
 const FAR: f32 = 120.0;
+/// How far from its upper end a talk goes out there.
+const FADES: f32 = 36.0;
 /// So much under a line that was pressed is seen at the least: three lines of what it opened.
 const SHOWS: f32 = 72.0;
 /// The air over the first thing in sight.
@@ -1209,7 +1211,7 @@ impl Area for Talk {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
         }
         let y = doc.node(self.scroll).scroll.y;
-        let gone = (y / part).clamp(0.0, 6.0);
+        let gone = (y / part).clamp(0.0, if self.glass { 6.0 } else { FADES });
         if self.gone != gone {
             self.gone = gone;
             doc.style(if self.glass { self.at } else { self.fades }).var("--gone", &format!("{gone}px"));
