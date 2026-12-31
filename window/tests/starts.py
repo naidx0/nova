@@ -504,7 +504,7 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
-    ask.add_argument("--ways", action="store_true", help="with --parts: what each word to the engine of the pages brings")
+    ask.add_argument("--ways", nargs="?", const="all", help="with --parts: what each word to the engine of the pages brings, or only those of these numbers: 0,7,8")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
@@ -531,7 +531,7 @@ def main():
             return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
-            return parts_hold.ways(programs[0], min(ask.rounds, 2)) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3))
+            return parts_hold.ways(programs[0], min(ask.rounds, 2), ask.ways) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3))
         if ask.rest:
             from rests import rest
             return rest(programs, ask.seconds, ask.rest.split(","))

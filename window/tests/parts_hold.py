@@ -166,7 +166,8 @@ def once(program, turn, port, way=None):
             held, kinds, lacks = all_.holds()
             if tabs and not kinds: raise SystemExit("NOT MEASURED: pages run, and no program of WebView2 was found. There are: " + str([(it.pid, it.ppid(), it.name()) for it in psutil.process_iter() if "webview" in it.name().lower()]) + f", the window is {win.pid}. {lacks}")
             live = beats(names)
-            live, asleep, gone = states(tabs, live, all_.pages) if tabs else (0, 0, 0)
+            # Several pages can share a program there, and none is let go in so short a time.
+            live, asleep, gone = (live, tabs - live, 0) if way else states(tabs, live, all_.pages) if tabs else (0, 0, 0)
             rows[moment] = {"each": all_.each, "held": held, "kinds": dict(kinds), "live": live, "asleep": asleep, "let go": gone, "tabs": tabs, "lacks": lacks}
             print(f"PARTS {program.name:6} run {turn + 1}, {moment:24} " + ", ".join(f"{part} {n}: {own:.1f} own {asked:.1f} reserved" for part, (n, own, asked) in held.items())
                   + f"; of WebView2 {dict(kinds)}, {all_.alone} found by the folder alone; others {dict(all_.others)}; {tabs} tabs with pages: {live} live, {rows[moment]['asleep']} asleep, {rows[moment]['let go']} let go; programs of pages, reserved {[round(it) for it in sorted(all_.pages)]}" + "".join(f"; NOT READ {it}" for it in lacks), flush=True)
@@ -235,12 +236,15 @@ def inside(name, runs):
         print(f"| {moment} | " + " | ".join(cells) + " |")
 
 
-def ways(program, rounds):
-    """Each word to the engine by itself. A round goes through all of them, the next one the other way round."""
+def ways(program, rounds, which):
+    """Each word to the engine by itself. A round goes through all of them, the next one the other way round. `which`: their numbers in
+    `WAYS`, with commas, or all."""
     test()
-    port, got = serves(), {it: [] for it in WAYS}
+    some = [it for n, it in enumerate(WAYS) if which == "all" or str(n) in which.split(",")]
+    if not some: raise SystemExit(f"no such way: {which}")
+    port, got = serves(), {it: [] for it in some}
     for turn in range(rounds):
-        for way in list(WAYS)[::-1 if turn % 2 else 1]:
+        for way in some[::-1 if turn % 2 else 1]:
             print(f"-- {way}", flush=True)
             # One that the engine does not bear is a result too.
             try: got[way].append(once(program, turn, port, way))
