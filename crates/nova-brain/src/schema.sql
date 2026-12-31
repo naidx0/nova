@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS talks (
 CREATE INDEX IF NOT EXISTS talks_stand ON talks (stand, at);
 CREATE INDEX IF NOT EXISTS talks_waits ON talks (at) WHERE waits = 1;
 CREATE INDEX IF NOT EXISTS talks_at ON talks (at);
+CREATE INDEX IF NOT EXISTS talks_space ON talks (space, feed) WHERE space IS NOT NULL;
 CREATE INDEX IF NOT EXISTS talks_url ON talks (url) WHERE url IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS entries (

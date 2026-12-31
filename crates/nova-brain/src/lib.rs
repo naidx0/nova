@@ -12,7 +12,7 @@ mod reads;
 mod rules;
 
 use nova_model::{
-    Ms,
+    Ms, ThingId, WorkspaceId,
     brain::{
         BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, MailWay, Moved, PART, PARTS, Pile, Same, Sift, Sifts,
         Sorting, Stand, Stream, Talk, Which,
@@ -963,6 +963,17 @@ impl Brain {
 
     /// These were deleted where they come from. All that is kept of them goes, also what was learned from them.
     pub fn gone(&mut self, feed: &str, talks: &[String], entries: &[String]) -> Result<()> {
+        self.changes(feed, talks, entries, &[])
+    }
+
+    /// Moves and removals are visible together, before the next question.
+    pub fn changes(
+        &mut self,
+        feed: &str,
+        talks: &[String],
+        entries: &[String],
+        moved: &[(ThingId, WorkspaceId)],
+    ) -> Result<()> {
         let w = self.db.transaction()?;
         let id = |sql: &str, ext: &str| -> Result<Option<i64>> {
             w.prepare_cached(sql)?.query_row([feed, ext], |r| r.get(0)).optional()
@@ -976,6 +987,35 @@ impl Brain {
             if let Some(id) = id("SELECT id FROM entries WHERE feed = ? AND ext = ?", ext)? {
                 entry_goes(&w, id)?;
             }
+        }
+        for (thread, space) in moved {
+            w.prepare_cached("UPDATE talks SET space = ?3 WHERE feed = ?1 AND ext = ?2 AND space IS NOT ?3")?
+                .execute(params![feed, thread.to_string(), space.to_string()])?;
+        }
+        w.commit()
+    }
+
+    /// The host can have stopped between a move in the store and its copy here.
+    /// Check the old talks too, without reading their messages or advancing the cursor.
+    pub fn projects(&mut self, feed: &str, there: &HashMap<ThingId, WorkspaceId>) -> Result<()> {
+        let mut changes = vec![];
+        {
+            let mut all = self.db.prepare_cached("SELECT id, ext, space FROM talks WHERE feed = ?")?;
+            let mut rows = all.query([feed])?;
+            while let Some(row) = rows.next()? {
+                let ext = row.get_ref(1)?.as_str()?;
+                let space = ext.parse::<ThingId>().ok().and_then(|id| there.get(&id)).map(ToString::to_string);
+                if row.get::<_, Option<String>>(2)? != space {
+                    changes.push((row.get::<_, i64>(0)?, space));
+                }
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let w = self.db.transaction()?;
+        for (id, space) in changes {
+            w.prepare_cached("UPDATE talks SET space = ? WHERE id = ?")?.execute(params![space, id])?;
         }
         w.commit()
     }
@@ -1147,13 +1187,8 @@ impl Brain {
         Ok(if there { (Some(first), rest) } else { (None, words) })
     }
 
-    /// Whether one looks for words, and not only for a place.
-    fn finds(&self, look: &Look) -> Result<bool> {
-        Ok(matching(self.within(&look.words)?.1).is_some())
-    }
-
     /// Which talks this look is about, before anything is let through or held back.
-    fn ways(&self, look: &Look, now: Ms) -> Result<(String, Vec<Value>)> {
+    fn ways(&self, look: &Look, now: Ms) -> Result<(String, Vec<Value>, Option<String>)> {
         let mut ways = vec![match look.which {
             // What the person sent is there also when the conversation was cleared.
             Which::Open if look.way == Some(MailWay::Sent) => "t.stand < 4",
@@ -1165,9 +1200,21 @@ impl Brain {
         let mut given: Vec<Value> = vec![];
         let (place, words) = self.within(&look.words)?;
         let matching = matching(words);
+<<<<<<< the-base
         if let Some(words) = &matching {
             ways = vec!["t.id IN (SELECT talk FROM hits)"];
             given.push(words.clone().into());
+||||||| 8f975321c3
+        if let Some(words) = &matching {
+            ways = vec![
+                "t.id IN (SELECT e.talk FROM (SELECT rowid FROM words WHERE words MATCH ? ORDER BY rowid DESC LIMIT 2000) w
+                 JOIN entries e ON e.id = w.rowid)",
+            ];
+            given.push(words.clone().into());
+=======
+        if matching.is_some() {
+            ways.clear();
+>>>>>>> as-it-was
         }
         if let Some(way) = look.way {
             ways.push("f.kind IN ('mail','message')");
@@ -1203,7 +1250,7 @@ impl Brain {
                 Pile::Letters => LETTERS,
             });
         }
-        Ok((ways.join(" AND "), given))
+        Ok((ways.join(" AND "), given, matching))
     }
 
     /// Each kind is counted as if nothing of it were chosen, so that one sees what else there is. All of it in one walk:
@@ -1292,16 +1339,23 @@ impl Brain {
 
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
         let count = look.count.clamp(1, MOST) as usize;
-        let (ways, given) = self.ways(look, now)?;
+        let (mut ways, mut given, matching) = self.ways(look, now)?;
         let order = match look.which {
             Which::Open => "t.waits DESC, t.bulk, t.at DESC",
             Which::Later => "t.until",
             Which::Done => "t.at DESC",
         };
+<<<<<<< the-base
         let hits = self.hits(look)?;
         let order = if !hits.is_empty() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
         let order = if look.way == Some(MailWay::NoAnswer) { "t.at, t.id" } else { order };
+||||||| 8f975321c3
+        let order = if self.finds(look)? { "t.at DESC" } else { order };
+=======
+        let order = if matching.is_some() { "t.at DESC, t.id DESC" } else { order };
+>>>>>>> as-it-was
         let (fits, sifts) = sifted(&look.sift);
+<<<<<<< the-base
         let select = if hits.is_empty() {
             Cow::Borrowed(TALK)
         } else {
@@ -1326,6 +1380,70 @@ impl Brain {
                 Ok(it)
             })?
             .collect::<Result<_>>()?;
+||||||| 8f975321c3
+        let sql = format!("{TALK} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
+        let last = [look.keep.unwrap_or(0).into(), ((count + 1) as i64).into()];
+        let all = given.iter().cloned().chain(sifts).chain(last);
+        let mut talks: Vec<Talk> =
+            self.db.prepare_cached(&sql)?.query_map(params_from_iter(all), talk)?.collect::<Result<_>>()?;
+=======
+        let mut filter = format!("{ways} AND ({fits} OR t.id = ?)");
+        let mut all: Vec<Value> = given.iter().cloned().chain(sifts).collect();
+        all.push(look.keep.unwrap_or(0).into());
+        if let Some(words) = matching {
+            const MATCHES: &str =
+                " AND t.id IN (SELECT e.talk FROM words w CROSS JOIN entries e WHERE words MATCH ? AND e.id = w.rowid)";
+            let common = self
+                .db
+                .prepare_cached("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1 OFFSET 2000")?
+                .exists([&words])?;
+            all.push(words.clone().into());
+            if common {
+                // A single range suits dense histories. For sparse mailboxes skip blocks with
+                // no eligible entries. Only search older conversations when a page is short.
+                filter = format!(
+                    "t.id IN (WITH eligible AS NOT MATERIALIZED (
+                         SELECT t.id, t.at FROM talks t CROSS JOIN feeds f ON f.key = t.feed
+                         LEFT JOIN people p ON p.id = t.person WHERE {filter}
+                     ), recent AS MATERIALIZED (
+                         SELECT id FROM eligible ORDER BY at DESC, id DESC LIMIT 256
+                     ), extent AS MATERIALIZED (
+                         SELECT min(e.id) AS lo, max(e.id) AS hi, count(*) AS n
+                         FROM recent r CROSS JOIN entries e ON e.talk = r.id
+                     ), span AS MATERIALIZED (
+                         SELECT lo, hi FROM extent WHERE hi - lo <= n * 4
+                         UNION ALL
+                         SELECT min(e.id), max(e.id) FROM extent CROSS JOIN recent r CROSS JOIN entries e ON e.talk = r.id
+                         WHERE hi - lo > n * 4 GROUP BY e.id >> 9
+                     ), matches AS NOT MATERIALIZED (
+                         SELECT rowid AS n FROM words WHERE words MATCH ?
+                     ), near AS MATERIALIZED (
+                         SELECT DISTINCT e.talk FROM span CROSS JOIN matches m CROSS JOIN entries e ON e.id = m.n
+                         WHERE m.n BETWEEN lo AND hi AND e.talk IN recent
+                     ), more AS MATERIALIZED (
+                         SELECT 1 WHERE (SELECT count(*) FROM recent) = 256 AND (SELECT count(*) FROM near) <= ?
+                     ), older AS MATERIALIZED (
+                         SELECT min(e.id) AS lo, max(e.id) AS hi FROM more CROSS JOIN eligible r
+                         CROSS JOIN entries e ON e.talk = r.id WHERE r.id NOT IN recent GROUP BY e.id >> 9
+                     )
+                     SELECT talk FROM near
+                     UNION ALL
+                     SELECT e.talk FROM older CROSS JOIN matches m CROSS JOIN entries e ON e.id = m.n
+                     WHERE m.n BETWEEN lo AND hi AND e.talk IN (SELECT id FROM eligible))"
+                );
+                all.push((count as i64).into());
+            } else {
+                filter.push_str(MATCHES);
+            }
+            // Counts include even the talks beyond the page and those outside a chosen filter.
+            ways.push_str(MATCHES);
+            given.push(words.into());
+        }
+        all.push(((count + 1) as i64).into());
+        let sql = format!("{TALK} WHERE {filter} ORDER BY {order} LIMIT ?");
+        let mut talks: Vec<Talk> =
+            self.db.prepare_cached(&sql)?.query_map(params_from_iter(all), talk)?.collect::<Result<_>>()?;
+>>>>>>> as-it-was
         let more = talks.len() > count;
         talks.truncate(count);
         let mut many = Stream {

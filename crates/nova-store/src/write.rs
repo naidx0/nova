@@ -87,9 +87,16 @@ impl Write<'_> {
             }
         }
         thing.rev = self.news.rev;
+<<<<<<< the-base
         let (id, name) = (thing.id, thing.name.clone());
         let other = before.as_ref().is_some_and(|b| usual(b) != usual(&thing));
+||||||| 8f975321c3
+        let (id, name) = (thing.id, thing.name.clone());
+=======
+        let (id, name, workspace) = (thing.id, thing.name.clone(), thing.workspace);
+>>>>>>> as-it-was
         self.put(id.0, Row::Thing(thing))?;
+<<<<<<< the-base
         // Who else is in it can call the one that answers now, and hears of it with the room.
         if other
             && let Some(Row::Room(room)) = self.row(RoomId::of(id).0)?
@@ -97,6 +104,12 @@ impl Write<'_> {
         {
             self.put_room(room)?;
         }
+||||||| 8f975321c3
+=======
+        if before.as_ref().is_some_and(|b| b.workspace != workspace) {
+            self.news.moved.push((id, workspace));
+        }
+>>>>>>> as-it-was
         if before.is_none_or(|b| b.name != name) {
             let key = key(&self.db, id.0)?.unwrap_or_default() * PLACES;
             index(&self.db, key, &name)?;

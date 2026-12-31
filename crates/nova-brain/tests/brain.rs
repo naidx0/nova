@@ -1348,6 +1348,125 @@ fn letters_that_one_conversation_has_at_its_source_are_one_here() {
     assert_eq!(now.talks.len(), 2, "the other one is in it");
 }
 
+#[test]
+fn the_first_six_places_in_all_source_search_are_for_incoming_messages() {
+    let (_folder, mut b) = brain();
+    b.put("mail", &[came("first", "A", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let replies: Vec<_> = (1..=2000).map(|n| reply_in(n, "lake", 0, "river stone")).collect();
+    b.put("agents", &replies, None, NOW).unwrap();
+    assert_eq!(b.incoming("river").unwrap().rows, 0);
+    b.lets_agents("mail", true).unwrap();
+    let first = b.incoming("river").unwrap();
+    assert_eq!(first.rows, 1);
+    assert!(first.text.contains("river water"));
+    let mail = || b.came("river", ["", "mail"], 0, Some("lake")).unwrap().ids;
+    assert_eq!(mail(), first.ids);
+    assert_eq!(b.came("river", ["ada", ""], 0, Some("lake")).unwrap().ids, first.ids);
+    b.lets_agents("mail", false).unwrap();
+    assert_eq!(b.came("river", ["", "mail"], 0, Some("lake")).unwrap().rows, 0);
+    assert_eq!(b.incoming("river").unwrap().rows, 0);
+}
+
+fn reply_in(n: usize, project: &str, ago: i64, text: &str) -> Came {
+    Came {
+        space: Some(project.into()),
+        thing: Some(project.into()),
+        ..came(&n.to_string(), project, "session local", ago, text)
+    }
+}
+
+#[test]
+fn the_limit_on_matches_counts_only_this_project() {
+    let (_folder, mut b) = brain();
+    b.put("agents", &[reply_in(0, "here", HOUR, "river water")], None, NOW).unwrap();
+    let newer: Vec<_> = (1..=2000).map(|n| reply_in(n, "away", 0, "river stone")).collect();
+    b.put("agents", &newer, None, NOW).unwrap();
+    let count = |words| b.ask("SELECT count(*) FROM found", words, Some("here")).unwrap().ids;
+    assert_eq!(count("river"), [1]);
+    assert_eq!(count("stone"), [0]);
+    assert_eq!(count("water"), [1]);
+    assert_eq!(b.ask("SELECT count(*) FROM found", "river", None).unwrap().ids, [2000]);
+}
+
+#[test]
+fn filling_an_old_gap_does_not_hide_the_newest_result_or_a_different_feed() {
+    let (_folder, mut b) = brain();
+    b.put("agents", &[reply_in(0, "here", HOUR, "river water")], None, NOW).unwrap();
+    b.put("mail", &[came("m", "letter", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let old: Vec<_> = (1..=2000).map(|n| reply_in(n, "away", 2 * HOUR, "river stone")).collect();
+    b.put("agents", &old, None, NOW).unwrap();
+    let found = || {
+        b.ask("SELECT count(*) FROM found f JOIN entries e ON f.entry=e.id WHERE e.text='river water'", "river", None)
+            .unwrap()
+            .ids
+    };
+    assert_eq!(found(), [1]);
+    for (words, feed) in [("mail river", None), ("river", Some("mail".to_owned()))] {
+        let look = Look { words: words.into(), feed, count: 2, ..Look::default() };
+        let stream = b.stream(&look, NOW).unwrap();
+        assert_eq!(stream.talks.len(), 1);
+        assert_eq!(stream.talks[0].feed, "mail");
+    }
+    b.lets_agents("mail", true).unwrap();
+    assert_eq!(
+        b.ask("SELECT count(*) FROM found f JOIN entries e ON f.entry=e.id WHERE e.text='river water'", "river", None)
+            .unwrap()
+            .ids,
+        [2]
+    );
+}
+
+#[test]
+fn two_thousand_matching_messages_in_one_talk_still_leave_room_for_another() {
+    let (_folder, mut b) = brain();
+    let repeated = (0..2000).map(|i| came(&i.to_string(), "B", "bo@example.com", 2 * HOUR, "river stone"));
+    b.put("mail", &repeated.collect::<Vec<_>>(), None, NOW).unwrap();
+    let other = [
+        came("old", "A", "ada@example.com", 3 * HOUR, "river water"),
+        came("later", "A", "ada@example.com", HOUR, "evening"),
+    ];
+    b.put("mail", &other, None, NOW).unwrap();
+    let read = |count| b.stream(&Look { words: "river".into(), count, ..Look::default() }, NOW).unwrap();
+    let first = read(1);
+    assert!(first.more);
+    assert_eq!(first.talks.len(), 1);
+    assert_eq!(first.talks[0].title, "About A");
+    let both = read(2);
+    assert!(!both.more);
+    assert_eq!(both.talks.iter().map(|t| &*t.title).collect::<Vec<_>>(), ["About A", "About B"]);
+
+    let quiet: Vec<_> =
+        (0..256).map(|n| came(&format!("new{n}"), &format!("quiet{n}"), "ada@example.com", 0, "summer")).collect();
+    b.put("mail", &quiet, None, NOW).unwrap();
+    for count in [1, 2, 256] {
+        let matches = b.stream(&Look { words: "river".into(), count, ..Look::default() }, NOW).unwrap();
+        assert_eq!(matches.more, count == 1);
+        assert_eq!(matches.talks, both.talks[..(count as usize).min(2)]);
+    }
+}
+
+#[test]
+fn a_filtered_search_counts_all_talks_and_keeps_the_open_one() {
+    let (_folder, mut b) = brain();
+    b.put("mail", &[came("m", "A", "ada@example.com", HOUR, "river water")], None, NOW).unwrap();
+    let replies: Vec<_> = (0..2000).map(|n| reply_in(n, &format!("t{}", n % 256), 0, "river stone")).collect();
+    b.put("agents", &replies, None, NOW).unwrap();
+    let mut look = Look { words: "river".into(), count: 1, days: vec![NOW - 2 * HOUR], ..Look::default() };
+    let first = b.stream(&look, NOW).unwrap();
+    assert_eq!(first.sifts.unwrap().all, 257);
+    let keep = first.talks[0].id;
+    look.sift.feeds = vec!["mail".into()];
+    let filtered = b.stream(&look, NOW).unwrap();
+    assert_eq!(filtered.talks[0].feed, "mail");
+    assert!(!filtered.more);
+    assert_eq!(filtered.sifts.unwrap().all, 1);
+    look.keep = Some(keep);
+    let reading = b.stream(&look, NOW).unwrap();
+    assert_eq!(reading.talks[0].id, keep);
+    assert!(reading.more);
+    assert_eq!(reading.sifts.unwrap().all, 1);
+}
+
 /// `cargo test --release -p nova-brain -- --ignored --nocapture a_filter_among_ten_thousand_letters`.
 #[test]
 #[ignore = "a measurement"]

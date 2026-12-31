@@ -1070,6 +1070,7 @@ impl Host {
             return self.computers_for(thing).await;
         }
         let step = ItemId::new();
+<<<<<<< the-base
         // In a room others would hear it too.
         let room = self.write(Keep::Soon, |w| Ok(rooms::table(w, thing)?.is_some()))?;
         if !room && let Some(said) = self.models_for(&words).await {
@@ -1080,6 +1081,11 @@ impl Host {
             return Ok(said);
         }
         let (me, memories, by_itself, at, how, paired) = self.write(Keep::Soon, |w| {
+||||||| 8f975321c3
+        let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
+=======
+        let (me, memories, by_itself, at, how, rev) = self.write(Keep::Soon, |w| {
+>>>>>>> as-it-was
             let me = self.me(w, thing)?;
             let (what, name) =
                 if words.is_empty() { (What::Looked, "what is going on") } else { (What::Found, &*words) };
@@ -1093,7 +1099,13 @@ impl Host {
                 false => vec![],
             };
             let how = can::how(&words, &self.who(w, thing)?);
+<<<<<<< the-base
             Ok((me, memories, by_itself, at, how, afar::paired(w)?))
+||||||| 8f975321c3
+            Ok((me, memories, by_itself, at, how))
+=======
+            Ok((me, memories, by_itself, at, how, self.inbox.revision()))
+>>>>>>> as-it-was
         })?;
         let host = self.clone();
         let all: Vec<String> = words.split(' ').map(str::to_lowercase).collect();
@@ -1136,6 +1148,7 @@ impl Host {
             let shown = |out: &[String]| {
                 let out = out.join("\n\n");
                 host.write(Keep::Soon, |w| {
+                    host.inbox.unchanged(rev)?;
                     let mut seen = near.iter().filter(|t| out.contains(&short(t.id.0)));
                     seen.try_for_each(|t| foreign::sees(w, me.thing.id, t.id))
                 })?;

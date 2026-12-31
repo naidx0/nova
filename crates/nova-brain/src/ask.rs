@@ -20,8 +20,6 @@ const TIME: Duration = Duration::from_secs(1);
 const ROWS: usize = 200;
 const CELL: usize = 600;
 const ALL: usize = 16 << 10;
-/// So many of the newest that hold the words are looked at.
-const FOUND: i64 = 2_000;
 
 /// What an agent is told of it, in its own words.
 pub const GUIDE: &str = "\
@@ -99,7 +97,13 @@ fn guard(it: &AuthContext<'_>, ours: &str) -> Authorization {
     if fine { Authorization::Allow } else { Authorization::Deny }
 }
 
-fn open(brain: &Brain, words: &str, space: Option<&str>) -> Result<Connection> {
+enum Matches {
+    Entries,
+    Incoming,
+    Talks,
+}
+
+fn open(brain: &Brain, words: &str, space: Option<&str>, matches: Matches) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let mut db = Connection::open_with_flags(brain.file(), flags)?;
     db.busy_timeout(Duration::from_secs(2))?;
@@ -115,20 +119,74 @@ fn open(brain: &Brain, words: &str, space: Option<&str>) -> Result<Connection> {
     db.execute(&format!("CREATE TEMP TABLE {ours}by (space TEXT)"), [])?;
     db.execute(&format!("INSERT INTO {ours}by VALUES (?)"), [space])?;
     db.execute_batch(&views.replace('~', &ours))?;
-    if let Some(words) = matching(words) {
-        db.execute(
-            &"INSERT INTO found SELECT e.id, e.talk FROM (SELECT rowid FROM main.words WHERE words MATCH ? ORDER BY rowid DESC LIMIT ?) w
-             JOIN ~entries e ON e.id = w.rowid".replace('~', &ours),
-            params![words, FOUND],
-        )?;
-    }
     db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 1 << 20)?;
     db.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, 16 << 10)?;
     db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
-    db.authorizer(Some(move |it: AuthContext<'_>| guard(&it, &ours)))?;
     let ends = Instant::now() + TIME;
     db.progress_handler(5_000, Some(move || Instant::now() > ends))?;
+    if let Some(words) = matching(words) {
+        let hits = match matches {
+            // The inbox limits talks after the source and sender are known. Keep one hit per
+            // visible talk here so one long conversation cannot fill that list on its own.
+            Matches::Talks => {
+                db.execute_batch("CREATE UNIQUE INDEX temp.by_talk ON found(talk)")?;
+                "INSERT OR IGNORE INTO found SELECT e.id, e.talk FROM main.words w
+                 CROSS JOIN ~entries e ON e.id = w.rowid WHERE words MATCH ?"
+                    .replace('~', &ours)
+            }
+            Matches::Entries => newest(&ours, false, space.is_some()),
+            Matches::Incoming => newest(&ours, true, false),
+        };
+        db.execute(&hits, [words])?;
+    }
+    db.authorizer(Some(move |it: AuthContext<'_>| guard(&it, &ours)))?;
     Ok(db)
+}
+
+/// Most imports follow message time. Take one extra hit to know if there is any more.
+/// A full page needs only older rowids that could be newer in time. A page shortened
+/// by permissions needs only blocks containing the right feeds or project. Both paths
+/// still check each hit against the same restricted view before it can reach found.
+fn newest(ours: &str, incoming: bool, project: bool) -> String {
+    let filter = if incoming { "e.source IN (SELECT source FROM sources WHERE kind <> 'agent')" } else { "1" };
+    let area = match (incoming, project) {
+        (true, _) => "WHERE f.kind <> 'agent'",
+        (false, true) => {
+            "WHERE f.kind <> 'agent'
+             UNION ALL SELECT t.id FROM main.talks t WHERE t.space = (SELECT space FROM ~by)
+             AND t.feed IN (SELECT source FROM sources WHERE kind = 'agent')"
+        }
+        (false, false) => "",
+    };
+    format!(
+        "INSERT INTO found
+         WITH hits AS NOT MATERIALIZED (
+             SELECT rowid AS id FROM main.words WHERE words MATCH ?1
+         ), head AS MATERIALIZED (
+             SELECT id FROM hits ORDER BY id DESC LIMIT 2001
+         ), recent AS MATERIALIZED (
+             SELECT e.id, e.talk, e.at FROM head w CROSS JOIN ~entries e ON e.id = w.id WHERE {filter}
+         ), edge AS MATERIALIZED (
+             SELECT min(id) AS lo, (SELECT min(at) FROM recent) AS oldest, (SELECT count(*) FROM recent) AS n
+             FROM head HAVING count(*) = 2001
+         ), allowed AS NOT MATERIALIZED (
+             SELECT t.id FROM sources f CROSS JOIN main.talks t ON t.feed = f.source {area}
+         ), span AS MATERIALIZED (
+             SELECT (SELECT min(id) FROM main.entries INDEXED BY entries_at WHERE at >= oldest AND id < lo) AS a,
+                    lo - 1 AS b FROM edge WHERE n >= 2000
+             UNION ALL
+             SELECT min(p.id), max(p.id) FROM edge CROSS JOIN allowed t CROSS JOIN main.entries p ON p.talk = t.id
+             WHERE n < 2000 AND p.id < lo GROUP BY p.id >> 9
+         )
+         SELECT r.id, r.talk FROM (
+             SELECT * FROM recent
+             UNION ALL
+             SELECT e.id, e.talk, e.at FROM span CROSS JOIN hits w CROSS JOIN ~entries e ON e.id = w.id
+             WHERE a IS NOT NULL AND w.id BETWEEN a AND b AND {filter}
+         ) r
+         ORDER BY r.at DESC, r.id DESC LIMIT 2000"
+    )
+    .replace('~', ours)
 }
 
 fn cell(it: ValueRef<'_>) -> String {
@@ -187,6 +245,7 @@ impl Brain {
                 " AND t.source IN (SELECT s.source FROM sources s WHERE s.kind = '{kind}' OR s.name {it} OR s.source {it})"
             );
         }
+<<<<<<< the-base
         // One more than it shows, to know whether there are others.
         sql += if searches { " ORDER BY t.at DESC LIMIT 21" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 21" };
         let mut table = self.ask(&sql, words, space)?;
@@ -196,11 +255,29 @@ impl Brain {
             table.text += "\nThere are more than these 20. Words, from, source or days narrow it.";
         }
         Ok(table)
+||||||| 8f975321c3
+        sql += if searches { " ORDER BY t.at DESC LIMIT 20" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 20" };
+        self.ask(&sql, words, space)
+=======
+        sql += if searches { " ORDER BY t.at DESC LIMIT 20" } else { " ORDER BY t.waits DESC, t.at DESC LIMIT 20" };
+        self.select(&sql, words, space, Matches::Talks)
+>>>>>>> as-it-was
     }
 
     /// `space`: the project of who asks, or nothing for one that reaches everything.
     pub fn ask(&self, sql: &str, words: &str, space: Option<&str>) -> Result<Table> {
-        let db = open(self, words, space)?;
+        self.select(sql, words, space, Matches::Entries)
+    }
+
+    /// Search beyond the agent replies that the session search already covers.
+    pub fn incoming(&self, words: &str) -> Result<Table> {
+        const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
+            FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
+        self.select(FEW, words, None, Matches::Incoming)
+    }
+
+    fn select(&self, sql: &str, words: &str, space: Option<&str>, matches: Matches) -> Result<Table> {
+        let db = open(self, words, space, matches)?;
         let sql = sql.trim().trim_end_matches(';');
         let sql = if sql.is_empty() { WORDS } else { sql };
         // `prepare` looks at the first statement alone.

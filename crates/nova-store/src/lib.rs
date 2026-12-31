@@ -129,8 +129,14 @@ pub struct News {
     pub rev: Rev,
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
+<<<<<<< the-base
     /// The kinds of which something was kept, or is kept no more. No window hears of these.
     pub kept: Vec<String>,
+||||||| 8f975321c3
+=======
+    /// Only project changes, in the order they were committed.
+    pub moved: Vec<(ThingId, nova_model::WorkspaceId)>,
+>>>>>>> as-it-was
 }
 
 /// Words that stream: whole in memory, `saved` bytes of them in their row, the rest in `pieces`.
