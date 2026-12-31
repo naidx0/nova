@@ -1323,10 +1323,47 @@ async fn all_windows_hear_the_same_computer_to_call_at() {
     let _host = Engine::start(folder.path());
     let (mut one, mut two) = (Post::open(folder.path()), Post::open(folder.path()));
     let (far, near) = (HostId::new(), HostId::new());
-    let asks = |on, idle| AskBrain::Tells { on, idle };
+    let asks = |on, idle| AskBrain::Tells { on, idle, front: false };
     let both = tokio::join!(one.asked(asks(far, 600_000)), two.asked(asks(near, 1_000)));
     assert_eq!(both, (GotBrain::Tells(near), GotBrain::Tells(near)));
     assert_eq!(one.asked(asks(far, 0)).await, GotBrain::Tells(near), "it was said there already");
+}
+
+/// Nova is in front of the person on one computer, so none of them says it: that one says nothing by itself, and the others
+/// hear that it is that one. Also when they touched the other one last, in another program.
+#[tokio::test]
+async fn where_nova_is_in_front_comes_before_what_was_touched_last() {
+    let minute = 60_000;
+    let ask = async |all: &[(HostId, i64, bool)]| {
+        let folder = tempfile::tempdir().unwrap();
+        let _host = Engine::start(folder.path());
+        let mut said = vec![];
+        for (on, idle, front) in all {
+            let mut post = Post::open(folder.path());
+            let (on, idle, front) = (*on, *idle, *front);
+            said.push(tokio::spawn(async move { post.asked(AskBrain::Tells { on, idle, front }).await }));
+        }
+        let mut got = vec![];
+        for it in said {
+            got.push(it.await.unwrap());
+        }
+        got
+    };
+    let (nova, other) = (HostId::new(), HostId::new());
+    let is = |on| vec![GotBrain::Tells(on), GotBrain::Tells(on)];
+    assert_eq!(ask(&[(nova, minute, true), (other, 0, false)]).await, is(nova));
+    assert_eq!(ask(&[(nova, 60 * minute, true), (other, 0, false)]).await, is(other), "they left it an hour ago");
+
+    // It holds at once, also when the other one was told a moment ago. And no longer than it is so.
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut post = Post::open(folder.path());
+    let asks = |on, idle, front| AskBrain::Tells { on, idle, front };
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(other));
+    assert_eq!(post.asked(asks(nova, 0, true)).await, GotBrain::Tells(nova));
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(nova));
+    tokio::time::sleep(std::time::Duration::from_millis(10_300)).await;
+    assert_eq!(post.asked(asks(other, 0, false)).await, GotBrain::Tells(other));
 }
 
 /// An agent of another computer put it away there. Here it is done as well, no line tells of it a second time, and with

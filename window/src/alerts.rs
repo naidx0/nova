@@ -21,6 +21,8 @@ const KNOW: &str = "nova-to-know";
 const LATE: &str = "nova-late";
 /// So long a question waits for its words. Then its message goes without them.
 const WORDS: std::time::Duration = std::time::Duration::from_secs(2);
+/// And so long the other computers have to say where the person is. Then it is said here.
+const WHERE: std::time::Duration = std::time::Duration::from_secs(5);
 /// So many of those that need the person stand there each for itself.
 const EACH: usize = 3;
 
@@ -166,25 +168,30 @@ pub fn turn(nova: &mut Nova) {
         leave::asks(nova);
     }
     // Where the person looks at Nova it calls nobody, and says so to the others.
+    let here = nova.desk.focused() || nova.small && !over::alone();
     if nova.desk.came_unasked() {
         let idle = idle();
-        nova.act(|d| d.asks_who_tells(idle));
+        if let Some(asked) = nova.act(|d| d.asks_who_tells(idle, here)) {
+            let post = nova.post();
+            // A window that nobody sees draws nothing, and this wakes it.
+            std::thread::spawn(move || {
+                std::thread::sleep(WHERE);
+                post.send(move |n| n.act(|d| d.nobody_told(asked)));
+            });
+        }
     }
-    let (told, here) = (nova.see::<Told>(), nova.desk.focused() || nova.small && !over::alone());
+    let told = nova.see::<Told>();
     let front = (nova.desk.focused().then(|| nova.desk.front()), nova.desk.counts_at_icon());
     let wordless = if here { vec![] } else { wordless(nova) };
     let calls = !here && nova.desk.calls();
-    // One letter calls on one computer: on that where the person is. Until that is known it is not there.
-    let who = |nova: &Nova, it: &What| match it.0 {
-        notice::About::Talk(id) if calls => nova.desk.tells_here(id),
-        _ => Some(true),
-    };
+    // Each calls on one computer: on that where the person is, and nowhere while they are in Nova. Until that is known it is
+    // not there.
+    let who = |nova: &Nova, it: &What| if calls { nova.desk.tells_here(*it) } else { Some(true) };
     let knows = |nova: &Nova, it: &What| nova.see::<Told>().known.iter().any(|one| Desk::is_same(*one, *it));
     // What has its answer on the way is no message, and when its computer refuses that answer it is new again.
-    let is_now = |it: &What| match it.0 {
-        notice::About::Talk(_) => knows(nova, it) || who(nova, it).is_some(),
-        notice::About::Need(need) => !nova.desk.is_answered(need) && !wordless.contains(&(need, false)),
-        _ => true,
+    let is_now = |it: &What| {
+        let waits = |need| nova.desk.is_answered(need) || wordless.contains(&(need, false));
+        !matches!(it.0, notice::About::Need(need) if waits(need)) && (knows(nova, it) || who(nova, it).is_some())
     };
     let known: Vec<_> = nova.desk.tells().into_iter().filter(is_now).collect();
     if told.wordless != wordless {
@@ -574,6 +581,51 @@ mod tests {
             assert_eq!(s.window.nova.desk.tells().len(), 1, "{words}: it stands in the list as always");
             s.run(1_000.0);
             assert_eq!(sent(&mut s), [""; 0], "{words}: and never again");
+        }
+    }
+
+    /// The other computer is asleep and nobody has noticed yet, so it never answers. The one they left calls all the same.
+    #[test]
+    fn what_no_computer_answers_is_said_after_five_seconds_unless_nova_is_in_front() {
+        use nova_desk::Out;
+        use nova_model::brain::AskBrain;
+        use nova_model::{
+            Down, Get, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Up, WorkspaceId,
+        };
+        for front in [true, false] {
+            let mut s = Screen::new();
+            s.until("its computer", |s| s.window.nova.desk.host_on(nova_desk::HERE).is_some());
+            let (name, system, version) = ("Studio".into(), "windows".into(), "1".into());
+            let id = HostId(uuid::Uuid::from_u128(1));
+            let host = Host { id, name, system, laptop: false, made: None, version };
+            s.window.nova.act(|d| {
+                d.focus(front);
+                d.link("other");
+                let start = StartId::new();
+                d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId::new() });
+                d.hear("other", Down::Rows { rev: 1, rows: vec![], anew: true });
+            });
+            s.press("#new-tab");
+            s.say("choose A, B\nwait");
+            s.press("#new-tab");
+            s.until("it came", |s| !s.window.nova.desk.tells().is_empty());
+            assert!(s.window.nova.my::<Sent>().0.is_empty());
+            s.live(6_000.0, |_, _| ());
+            assert_eq!(s.window.nova.my::<Sent>().0.len(), usize::from(!front), "in front: {front}");
+            // And what this one says of itself when it asks.
+            let (id, space, now) = (ThingId::new(), WorkspaceId::new(), s.window.nova.desk.now());
+            let it = Thing::new(id, space, Kind::Thread { pick: None }, "The till".into(), now);
+            let rows = vec![Row::Thing(Thing { mark: Mark::Asks, ..it })];
+            s.window.nova.desk.hear("other", Down::Rows { rev: 2, rows, anew: false });
+            // The list is made anew with that.
+            s.window.nova.desk.take();
+            super::turn(&mut s.window.nova);
+            let asked = |out: Out| match out {
+                Out::Say { up: Up::Get { get: Get::Inbox(AskBrain::Tells { front, .. }), .. }, .. } => Some(front),
+                _ => None,
+            };
+            let asked: Vec<_> = s.window.nova.desk.take().into_iter().filter_map(asked).collect();
+            assert_eq!(asked, [front]);
         }
     }
 

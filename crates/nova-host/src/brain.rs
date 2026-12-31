@@ -59,6 +59,17 @@ const COPIED: usize = 1 << 20;
 /// So long it waits for the other windows to ask which computer the person is at, and so long the answer counts.
 const HEARS: std::time::Duration = std::time::Duration::from_millis(700);
 const SITS: Ms = 10_000;
+/// Whoever touched nothing for so long has left it, also with Nova in front.
+const LEFT: Ms = 5 * 60_000;
+
+/// What a computer said of the person: since when nobody touched it, and whether Nova is in front there.
+#[derive(Clone, Copy)]
+struct Sits {
+    on: HostId,
+    touched: Ms,
+    said: Ms,
+    front: bool,
+}
 /// So long somebody waits for the rest of a conversation: less than a message waits for the words of a letter in its box.
 const COMPLETES: std::time::Duration = std::time::Duration::from_millis(1_800);
 /// So often at most, while somebody looks.
@@ -115,9 +126,8 @@ pub struct Inbox {
     /// One question about letters at a time, and when one had no answer.
     judges: tokio::sync::Mutex<()>,
     silent: AtomicI64,
-    /// Which computers could say that somebody waits: since when nobody touched each, and when that was said. And which one
-    /// was told to, last.
-    sits: Mutex<(Vec<(HostId, Ms, Ms)>, Option<(HostId, Ms)>)>,
+    /// Which computers could say that somebody waits. And which one was told to, last, and when.
+    sits: Mutex<(Vec<Sits>, Option<(HostId, Ms)>)>,
 }
 
 /// Goes up when a mailbox says something more of each letter. 1: whether it is important there.
@@ -264,16 +274,23 @@ impl Inbox {
 
     /// The computer that the person is at, of all whose windows ask for it now. For a while they all hear the same, so that
     /// one that asks later does not say it a second time.
-    async fn sits_at(&self, on: HostId, idle: Ms) -> HostId {
-        crate::lock(&self.sits).0.push((on, now() - idle.max(0), now()));
+    /// Who has Nova in front of them is there, whatever was touched after it: that computer says nothing, so none does.
+    async fn sits_at(&self, on: HostId, idle: Ms, front: bool) -> HostId {
+        {
+            let all = &mut crate::lock(&self.sits).0;
+            // What it said before is over.
+            all.retain(|it| it.on != on);
+            all.push(Sits { on, touched: now() - idle.max(0), said: now(), front: front && idle < LEFT });
+        }
         tokio::time::sleep(HEARS).await;
         let mut sits = crate::lock(&self.sits);
         let at = now();
-        if let Some((is, _)) = sits.1.filter(|it| at - it.1 < SITS) {
+        sits.0.retain(|it| at - it.said < SITS);
+        let last = sits.0.iter().max_by_key(|it| (it.front, it.touched, it.on)).copied();
+        if let Some((is, _)) = sits.1.filter(|it| at - it.1 < SITS && !last.is_some_and(|it| it.front)) {
             return is;
         }
-        sits.0.retain(|it| at - it.2 < SITS);
-        let is = sits.0.iter().max_by_key(|it| (it.1, it.0)).map_or(on, |it| it.0);
+        let is = last.map_or(on, |it| it.on);
         sits.1 = Some((is, at));
         is
     }
@@ -1091,8 +1108,8 @@ impl Host {
             self.dream(last.unwrap_or(0)).await;
             return Ok(GotBrain::Well);
         }
-        if let AskBrain::Tells { on, idle } = it {
-            return Ok(GotBrain::Tells(self.inbox.sits_at(on, idle).await));
+        if let AskBrain::Tells { on, idle, front } = it {
+            return Ok(GotBrain::Tells(self.inbox.sits_at(on, idle, front).await));
         }
         if let AskBrain::Reads(reader) = it {
             if let Some(pick) = &reader

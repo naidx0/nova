@@ -336,7 +336,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailWhole => AskBrain::Whole(1),
                 MailPlace => AskBrain::Place(1),
                 MailCopy => AskBrain::Copy { had: 0 },
-                MailTells => AskBrain::Tells { on: nova_model::HostId::new(), idle: 0 },
+                MailTells => AskBrain::Tells { on: nova_model::HostId::new(), idle: 0, front: false },
                 MailMoved => AskBrain::Moved { since: 0, back: 0 },
                 MailBack => AskBrain::Back(Uuid::from_u128(1)),
                 MailUndo => AskBrain::Undo(1),

@@ -8121,6 +8121,34 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
 }
 
+/// Each kind asks where the person is, once, and says whether that is in Nova.
+#[test]
+fn whatever_calls_asks_first_where_the_person_is() {
+    let mut w = World::new(2);
+    let both = [w.thread(1, "The letter"), w.thread(0, "The till")];
+    w.app = App::here(2, 0);
+    w.rest();
+    assert_eq!((w.app.desk.came_unasked(), w.app.desk.asks_who_tells(0, true)), (false, None), "nothing came");
+    for (t, on) in both.into_iter().zip([1, 0]) {
+        w.all[on].change(t, |it| it.mark = Mark::Asks);
+        w.rest();
+        let of = nova_desk::notice::About::Need(nova_desk::Need::Asks(t));
+        let it = w.app.desk.tells().into_iter().find(|it| it.0 == of).unwrap();
+        assert_eq!((w.app.desk.tells_here(it), w.app.desk.came_unasked()), (None, true));
+        w.app.desk.take();
+        w.app.desk.asks_who_tells(7, true);
+        let asked = |out: &Out| match out {
+            Out::Say {
+                up: Up::Get { get: Get::Inbox(nova_model::brain::AskBrain::Tells { idle, front, .. }), .. },
+                ..
+            } => Some((*idle, *front)),
+            _ => None,
+        };
+        assert_eq!(w.app.desk.take().iter().filter_map(asked).collect::<Vec<_>>(), [(7, true)]);
+        assert!(!w.app.desk.came_unasked());
+    }
+}
+
 /// Who only reads in a room of somebody else sends nothing, so nothing of theirs waits.
 #[test]
 fn who_only_reads_in_a_room_is_not_told_that_something_waits() {
@@ -8803,7 +8831,11 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
+    assert!(
+        matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."),
+        "{:?}",
+        w.rows(t)
+    );
     assert_eq!(w.app.desk.due(), None);
 }
 
