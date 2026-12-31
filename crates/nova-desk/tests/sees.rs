@@ -12640,7 +12640,7 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let end = shows(&w);
     assert!(end.len() < all.len() && all.ends_with(&end), "{} of {} rows", end.len(), all.len());
     assert_eq!(says(&w), said);
-    assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+    assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(240_000), "of what its steps said it lets go later");
 
     // Something comes meanwhile, and only that is asked for when one is there again.
     w.all[0].add(t, i_say("And one more"));
@@ -12656,6 +12656,152 @@ fn a_long_talk_lets_go_of_its_beginning_a_minute_after_one_left_it() {
     let again = shows(&w);
     assert_eq!((&again[..all.len()], again.len()), (&all[..], all.len() + 1));
     assert_eq!(w.app.desk.wrote(t), Some((30, 60, 30)));
+}
+
+/// So many letters of what its steps said are here.
+fn said_in_steps(w: &World, t: ThingId) -> usize {
+    let all = w.all[0].file.items[&t].iter();
+    all.filter_map(|it| w.app.desk.command(t, it.id)).map(|(_, out)| out.len()).sum()
+}
+
+/// Ten turns whose steps say much. One failed, one is still at work behind all.
+fn talk_that_says_much() -> (World, ThingId, ThingId) {
+    let mut w = World::new(1);
+    let (other, t) = (w.thread(0, "Other"), w.thread(0, "Long"));
+    for turn in 0..10 {
+        let out = |n: usize| (0..200).map(|line| format!("part {turn}.{n} line {line}\n")).collect::<String>();
+        let ran = |n, state, result: &str| {
+            let (target, result) = (format!("npm test {turn} {n}"), result.into());
+            Body::Call(Call {
+                tool: Tool::Run,
+                target,
+                state,
+                result,
+                out: out(n),
+                behind: turn == 3 && n == 2,
+                ..Call::default()
+            })
+        };
+        let last = if turn == 3 { CallState::Running } else { CallState::Done };
+        let failed = if turn == 5 { (CallState::Failed, "exit 1") } else { (CallState::Done, "ok") };
+        let all = [
+            i_say(&format!("Change number {turn}")),
+            ran(0, CallState::Done, "ok"),
+            ran(1, failed.0, failed.1),
+            ran(2, last, ""),
+            Body::Words { text: format!("Number {turn} is changed."), done: true },
+            Body::Ended(Ended::default()),
+        ];
+        let run = Some(RunId(w.all[0].id()));
+        for body in all {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+        }
+        w.rest();
+    }
+    (w, t, other)
+}
+
+/// Every row that can be opened, and then what came to light in it.
+fn opens_every_row(w: &mut World, t: ThingId) {
+    let mut opened = std::collections::HashSet::new();
+    let next = |w: &World| (0..w.app.desk.rows(t)).filter_map(|at| Some(w.app.desk.row(t, at)?.id)).collect::<Vec<_>>();
+    while let Some(id) = next(w).into_iter().find(|it| !opened.contains(it)) {
+        opened.insert(id);
+        w.app.desk.unfold(t, id);
+        w.rest();
+    }
+}
+
+/// Five minutes after one left it a talk keeps of its steps only what their shut rows say, for the engine has the rest. Who
+/// comes back sees every row as it was before anything came, and a moment later all of it is here again.
+#[test]
+fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest_again_when_one_is_back() {
+    let (mut w, t, other) = talk_that_says_much();
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(much > 80_000, "{much}");
+    for _ in 0..2 {
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        assert_eq!(w.app.desk.due().map(|it| it - w.app.now), Some(300_000), "the window wakes up for it");
+        w.app.now += 299_000;
+        w.rest();
+        assert_eq!(said_in_steps(&w, t), much, "one was there a moment ago");
+        w.app.now += 1_000;
+        w.rest();
+        // The one that goes on is not cut, nor are the last lines of the others.
+        let left = said_in_steps(&w, t);
+        assert!(left < 6_000, "{left} of {much} letters");
+        assert_eq!(shows(&w), all);
+        assert_eq!(w.app.desk.due(), None, "there is no more to let go of");
+
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        assert_eq!(shows(&w), all, "the first picture waits for nobody");
+        w.rest();
+        assert_eq!((said_in_steps(&w, t), shows(&w)), (much, all.clone()), "whole again, and no row is another one");
+    }
+}
+
+/// What somebody has open stands there whole in the first picture.
+#[test]
+fn what_is_open_in_a_talk_stays_whole_while_nobody_looks_at_it() {
+    let (mut w, t, other) = talk_that_says_much();
+    opens_every_row(&mut w, t);
+    let shows = |w: &World| w.rows(t).iter().map(|it| format!("{it:?}")).collect::<Vec<_>>();
+    let (all, much) = (shows(&w), said_in_steps(&w, t));
+    assert!(all.concat().contains("part 9.1 line 100"), "a step is open");
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    assert_eq!((shows(&w), said_in_steps(&w, t)), (all, much));
+}
+
+/// More of a talk can stay than comes with it when it opens. What a step up there said comes when somebody opens that, also in
+/// another window to which its tab was dragged from behind.
+#[test]
+fn what_a_step_far_up_said_comes_again_when_one_opens_it_after_a_rest() {
+    for moves in [false, true] {
+        let (mut w, t, other) = talk_that_says_much();
+        w.all[0].page = 10;
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let (tab, much) = (w.app.desk.tab().unwrap().id, said_in_steps(&w, t));
+        w.app.desk.new_tab(nova_desk::Strip::Agent);
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        w.app.now += 301_000;
+        w.rest();
+        if moves {
+            let moved = w.app.desk.lift(tab).unwrap();
+            // The other window, which knows nothing yet.
+            w.app.close_and_open(&mut w.all);
+            w.app.desk.land(moved);
+        }
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let here = said_in_steps(&w, t);
+        assert!(here < much / 2, "{here} of {much}");
+        opens_every_row(&mut w, t);
+        let far = w.all[0].file.items[&t][1].id;
+        let said = w.app.desk.command(t, far).unwrap().1;
+        assert!(said.contains("part 0.0 line 100"), "{said}, in another window: {moves}");
+    }
+}
+
+/// Nobody could bring it again.
+#[test]
+fn a_talk_keeps_what_its_steps_said_while_its_computer_is_away() {
+    let (mut w, t, other) = talk_that_says_much();
+    let much = said_in_steps(&w, t);
+    w.away(0);
+    w.app.desk.go(View::Thing(other));
+    w.act();
+    w.app.now += 3_600_000;
+    w.act();
+    assert_eq!(said_in_steps(&w, t), much, "it is away");
 }
 
 /// While something of it goes on or waits for the person, all from there on stays. And from a computer that is away nobody
