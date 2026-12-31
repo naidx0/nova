@@ -154,7 +154,7 @@ fn the_page_keys_go_through_a_talk() {
 }
 
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(how_a_long_talk_scrolls)'` writes the table there.
-/// `NOVA_TURNS=28`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=12`, `NOVA_ONLY=wheel`.
+/// Each hand goes as before that and as it is now. `NOVA_TURNS=28`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=12`, `NOVA_ONLY=wheel`.
 #[test]
 #[ignore = "a measurement"]
 fn how_a_long_talk_scrolls() {
@@ -164,7 +164,10 @@ fn how_a_long_talk_scrolls() {
         (number("NOVA_TURNS", "28"), number("NOVA_OTHERS", "4"), number("NOVA_SECONDS", "12"), set("NOVA_ONLY", ""));
     let mut s = long(turns, others);
     let mut table = "| The hand | pictures a second | worked out, ms: middle, 19 of 20, worst | drawn, ms: middle, 19 of 20, worst | from the hand to the picture, ms: middle, 19 of 20, worst | of so many worked on for more than 8 ms, 16.7 ms | points gone |\n|---|---|---|---|---|---|---|\n".to_owned();
-    for (name, hand) in HANDS.into_iter().filter(|it| it.0.contains(&only)) {
+    let both = HANDS.into_iter().filter(|it| it.0.contains(&only)).flat_map(|it| [(it, true), (it, false)]);
+    for ((name, hand), before) in both {
+        crate::talk::rows::AS_BEFORE.set(before);
+        let name = format!("{name}, {}", if before { "before" } else { "now" });
         if !s.all(".looks-up .to-end").is_empty() {
             s.press(".to-end");
         }
