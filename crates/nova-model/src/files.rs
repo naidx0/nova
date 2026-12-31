@@ -41,6 +41,12 @@ impl From<Paths> for Files {
 }
 
 impl Files {
+    /// How large all of it is in memory: the paths, and what makes looking for one quick.
+    pub fn bytes(&self) -> usize {
+        let paths = self.paths.iter().map(|it| it.capacity() + size_of::<String>());
+        paths.sum::<usize>() + self.plain.capacity() + self.starts.capacity() * size_of::<(u32, u8, u32)>()
+    }
+
     /// To send them. Whoever gets them makes the order.
     pub fn bare(folder: String, paths: Vec<String>) -> Self {
         Self { folder, paths, ..Self::default() }

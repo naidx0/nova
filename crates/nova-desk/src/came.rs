@@ -4,7 +4,7 @@
 
 use crate::models::models;
 use crate::table::{Line, SPANS};
-use crate::{Asked, Desk, HERE, Need, Reach, Show, words};
+use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
@@ -467,6 +467,16 @@ fn is_alike(a: &Look, b: &Look) -> bool {
 }
 
 impl Came {
+    /// How many letters and other talks of what came in are here, and how large they are with what belongs to them.
+    pub(crate) fn weighs(&self) -> (usize, usize) {
+        let all = || self.parts.iter().flat_map(|it| &it.talks);
+        let talks: usize = all().map(|it| weighs::room::<One>(1) + weighs::written(&it.talk)).sum();
+        let open = self.talk.as_ref().map_or(0, |(_, all, facts)| weighs::written(all) + weighs::written(facts));
+        let places =
+            weighs::room::<(Id, usize)>(self.places.capacity()) + weighs::room::<(u32, u32)>(self.order.capacity());
+        (all().count(), talks + open + places)
+    }
+
     /// All that is said beside the talks, of all computers together.
     pub fn stream(&self) -> Option<&Stream> {
         self.whole.as_ref()

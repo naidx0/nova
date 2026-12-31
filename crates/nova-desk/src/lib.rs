@@ -123,7 +123,7 @@ pub use takes::{Taker, memory};
 pub use turns::Leads;
 pub use usage::{Even, Extra, Limit, Model as ModelUse, Much, Other, Plan as PlanUse, Series};
 pub use waits::Waits;
-pub use weighs::Weight;
+pub use weighs::{Weight, written};
 
 use acts::Slip;
 use chat::Chat;

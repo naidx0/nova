@@ -12,6 +12,7 @@ use crate::{
     hops::{self, Talk, Talks},
     row::Is,
     story::{ITEM, Told},
+    weighs,
     words::{self, Ends},
 };
 pub use nova_model::Wrote as File;
@@ -1287,6 +1288,14 @@ impl Chat {
     }
 
     /// All that is known of it, in order, also from far above what is loaded.
+    /// How many rows were made of its items, and how large they are with all that is known of each step.
+    pub(crate) fn rows_weigh(&self) -> (usize, usize) {
+        let made: usize = self.made.values().map(weighs::shown).sum();
+        let room = weighs::room::<Slot>(self.slots.capacity()) + weighs::room::<(RowId, Made)>(self.made.capacity());
+        let wrote: usize = self.wrote.values().map(weighs::shown).sum();
+        (self.slots.len(), made + room + wrote + self.kept.weighs())
+    }
+
     pub fn items(&self) -> impl Iterator<Item = &nova_model::Item> {
         self.below.values().chain(&self.items).chain(self.above.values())
     }
