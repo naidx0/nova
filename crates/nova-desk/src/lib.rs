@@ -1103,6 +1103,7 @@ impl Desk {
             // Pages are not in here: whoever has them hears that before.
             Down::Welcome { .. }
             | Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Page(_)
             | Down::Window(_)
             | Down::PageCut { .. }

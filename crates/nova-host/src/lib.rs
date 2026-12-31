@@ -36,6 +36,7 @@ mod logs;
 mod loops;
 mod made;
 mod memory;
+mod newest;
 mod opened;
 mod own;
 mod picks;
@@ -111,10 +112,11 @@ pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
+pub use newest::Brings;
 pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
-pub use program::{CHECK, program, program_with_door};
+pub use program::{CHECK, program, program_with, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
 #[cfg(feature = "pretend")]
@@ -195,6 +197,8 @@ pub struct Limits {
     pub mail: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
+    /// The program that brings this computer to the newest Nova, when it can do that by itself.
+    pub newest: Option<Brings>,
     /// For one part to say how it stands.
     pub check: Duration,
     /// How long a window waits at most for an agent that does not say how it is, before it hears about the others.
@@ -273,6 +277,7 @@ impl Default for Limits {
             mail: Duration::from_secs(120),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
+            newest: None,
             check: health::PATIENCE,
             looks: Duration::from_secs(10),
             lately: Duration::from_secs(60 * 60),
@@ -999,9 +1004,7 @@ async fn listen(
         return;
     }
     if protocol != PROTOCOL {
-        let words = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
-                     it does not, close Nova everywhere and open it again.";
-        line.end(Out::words(&Down::Bye { words: words.into() }).ok());
+        line.end(Out::words(&Down::Bye { words: nova_model::STRANGE.into() }).ok());
         return std::future::pending().await;
     }
     let guest = match guest {
@@ -1070,7 +1073,8 @@ async fn listen(
             say_ahead(line, &Down::Got { id, got: Ok(Got::Older { items: vec![], older: false }) });
             continue;
         }
-        if matches!(up, Up::Watch { .. }) {
+        let watches = matches!(up, Up::Watch { .. });
+        if watches {
             line.listed().await;
         }
         if person.is_none_or(|who| guest::pass(host, id, who, line, &up))
@@ -1512,6 +1516,7 @@ impl Host {
             Up::Offers(offers) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.offers = offers),
             Up::Soon(soon) => self.soon(id, soon),
             Up::Uses(uses) => self.used_in(id, &uses),
+            Up::Newest(_) => {}
             Up::Prints(prints) => self.core().windows.get_mut(&id).into_iter().for_each(|it| it.quiet = !prints),
             Up::Hello { .. } => {}
         }

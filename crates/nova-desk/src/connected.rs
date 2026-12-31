@@ -802,7 +802,7 @@ pub fn is_phone(d: &Desk, row: Row) -> bool {
 fn device(name: &str) -> &str {
     match name {
         "" => "A device",
-        "tab" => "A phone",
+        nova_model::TAB => "A phone",
         "window" => "Another computer",
         name => name,
     }

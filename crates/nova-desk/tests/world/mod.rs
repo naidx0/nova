@@ -882,6 +882,7 @@ impl Engine {
             | Up::Yours(_)
             | Up::Uses(_)
             | Up::Rests(_)
+            | Up::Newest(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -1564,7 +1565,7 @@ impl Link {
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) | Up::Newest(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1631,6 +1632,7 @@ impl Link {
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
+            | Down::ComesNewest
             | Down::Busy(_) => true,
         }
     }
