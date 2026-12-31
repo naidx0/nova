@@ -667,10 +667,10 @@
 .only-signs .over-signs { border-radius: var(--r-pill); box-shadow: none; }
 .over-view.open + .only-signs .over-signs { background: none; backdrop-filter: none; }
 .dock-in { position: relative; max-width: var(--measure); margin: 0 auto; pointer-events: auto; }
-/* A new tab hangs from its heading, so what comes below the box moves nothing. The head of the pane is 44. */
-.fresh .dock { --measure: 592px; --over: max(12px, 50% - var(--new-over, 230px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
+/* A new tab hangs from its heading, so what comes below the box moves nothing. In the half of a split the open tabs stand over the box and grow upwards. The head of the pane is 44. */
+.fresh .dock { --measure: 592px; --over: max(var(--over-least, 12px), 50% - var(--new-over, 230px) - var(--offers, 0px)); top: 0; padding-top: 0; padding-bottom: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; scroll-padding: calc(var(--covers, 100px) + 28px) 0 28px; pointer-events: auto; }
 /* The room for a second line of who can answer. The first minute has no such line, and needs all of the least window. */
-@container pane (max-width: 640px) { .fresh .dock:not(:has(> .no-agent)) { --over: max(48px, 50% - var(--new-over, 230px)); } }
+@container pane (max-width: 640px) { .fresh .dock:not(:has(> .no-agent)) { --over: max(48px, 50% - var(--new-over, 230px) - var(--offers, 0px)); } }
 .fresh .dock::before { content: ""; position: static; display: block; height: var(--over); background: none; }
 /* It goes as far as the box needs to come to the upper edge, where it stays. */
 .fresh .dock-in { min-height: calc(100% - var(--over) + var(--further, 0px)); }

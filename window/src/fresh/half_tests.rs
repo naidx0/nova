@@ -60,6 +60,7 @@ fn the_half_of_a_split_offers_the_open_tabs_and_one_press_puts_one_there() {
     s.run(500.0);
     assert_eq!(in_panes(&s), [View::Thing(all[2]), View::Thing(all[0])]);
     assert_eq!(s.window.nova.desk.tabs().len(), 2, "it is no tab of its own any more");
+    assert_eq!(s.says(".pane.on .answer"), "Labels", "with its talk");
     assert_eq!(has_keyboard(&s), box_id(all[0]));
 }
 

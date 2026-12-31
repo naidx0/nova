@@ -2114,3 +2114,53 @@ fn film_of_tabs_that_nobody_used() {
     film.ends();
     WALL.set(None);
 }
+
+/// 47: somebody splits the view, and wants one of the open tabs beside their session.
+#[test]
+#[ignore = "pictures to look at"]
+fn who_splits_the_view_is_offered_the_open_tabs() {
+    let one = |it: &mut Look| {
+        it.s.key(Key::Char('d'), CTRL);
+        it.s.over_nothing();
+        it.s.run(700.0);
+        it.shot("1-splits");
+        it.s.types("labels");
+        it.s.run(400.0);
+        it.shot("2-looks-for-one");
+    };
+    each("47-split", forgotten, one);
+    each(
+        "47-page",
+        || {
+            let mut s = forgotten();
+            page(&mut s);
+            says(&mut s, News::Address("https://orders.example/today".into()));
+            says(&mut s, News::Title("Orders of today".into()));
+            says(&mut s, News::Loaded { ok: true });
+            let talk = s.window.nova.desk.tabs()[0].main;
+            s.window.nova.act(|d| d.go(talk));
+            s.run(400.0);
+            s
+        },
+        |it| {
+            it.s.key(Key::Char('d'), CTRL);
+            it.s.over_nothing();
+            it.s.run(700.0);
+            it.shot("1-splits");
+        },
+    );
+    each("47-comes", forgotten, |it| {
+        it.s.key(Key::Char('d'), CTRL);
+        it.s.run(700.0);
+        // In the version before the same session stands under the box.
+        let all = it.s.all(".pane.on .goes");
+        let row = all.into_iter().find(|row| it.s.window.ui.text_content(*row).starts_with("Labels for the lids"));
+        if let Some(row) = row {
+            it.s.press_with(row, PointerButton::Primary);
+        }
+        it.s.over_nothing();
+        it.s.run(700.0);
+        it.shot("1-pressed");
+    });
+    WALL.set(None);
+}
