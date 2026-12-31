@@ -1041,12 +1041,12 @@ fn the_page_stands_still_while_its_agent_works() {
     }
 }
 
-/// "The turn as a test that holds the order and the place of every row from its first picture to the end of the turn, and that no
-/// row ever goes over another one" (LEAD, 30 December, #730). A thought, a search, a file, tests that fail, the change, tests that
-/// pass, an answer. Each row stands from its first picture on, in the order in which they came, under the one before it, and what
-/// stands above the open place only goes up with the page.
+/// "Nothing above the running step moves when the step changes" (99, 8264642872, #743). The rule of 30 December (#730) was that each
+/// row stands from its first picture to the end of the turn, and the owner does not want that: "Right now everything's unfolded".
+/// What stays of it: the order in which they came, no row goes over another one, and none comes down. Only a part that is over and
+/// folds into its head may bring down what stands over it, and never what stands under it.
 #[test]
-fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
+fn nothing_over_the_step_that_runs_moves_when_the_step_changes() {
     for wide in [620.0, 1440.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -1059,7 +1059,7 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
         let list = s.one(".talk-rows");
         let mut stood: Vec<(nova_desk::RowId, f32, f32)> = vec![];
         let mut ids: Vec<nova_desk::RowId> = vec![];
-        let mut folds = 0.0;
+        let (mut folds, mut shut, mut steps) = (0.0, 0, 0);
         for n in 0..(ends * 0.06) as usize {
             let at = n as f64 * 1000.0 / 60.0;
             WALL.set(Some(reel.wall + at as Ms));
@@ -1081,8 +1081,11 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
             let mut had: Vec<_> = ids.iter().filter(|it| all.iter().any(|now| is(it, now))).map(|it| it.item).collect();
             had.dedup();
             assert!(items.starts_with(&had), "{wide}, {at:.0} ms: {ids:?} {all:?}");
-            if had.len() < ids.len() {
+            let heads = s.all(":is(.told-head[aria-expanded=false], .row-fold)").len();
+            if std::mem::replace(&mut shut, heads) != heads {
                 folds = at + 250.0;
+            } else if had.len() < ids.len() {
+                steps += 1;
             }
             ids = all;
             let nodes = s.window.ui.children(list).to_vec();
@@ -1108,7 +1111,7 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
                 .iter()
                 .filter_map(|it| stood.iter().find(|old| old.0 == it.1).map(|old| (it.0, it.2 - old.1)))
                 .collect();
-            // Only what stands over lines that fold comes down to what stands under them.
+            // Only what stands over a part that folds comes down to what stands under it.
             let last = ways.last().map(|it| it.0);
             for (row, by) in ways.iter().filter(|it| at > folds || Some(it.0) == last) {
                 assert!(*by <= 0.6, "{wide}, {at:.0} ms: row {row} came down by {by}: {ways:?}");
@@ -1116,7 +1119,7 @@ fn every_row_of_a_turn_keeps_its_place_from_its_first_picture_to_the_end() {
             stood = rows.into_iter().map(|it| (it.1, it.2, it.3)).collect();
         }
         WALL.set(None);
-        assert!(reel.all.is_empty());
+        assert!(reel.all.is_empty() && steps > 2, "{steps} steps went into the line that counts");
         assert!(s.says(".told-end").starts_with("Done in"), "{}", s.text());
         s.run(1000.0);
         assert_eq!((s.all(".told-now").len(), s.all(".row-fold").len()), (0, 1), "{}", s.text());
@@ -1134,8 +1137,8 @@ fn stand(s: &mut Screen) -> Vec<(nova_desk::RowId, f32)> {
 }
 
 /// "After a step is done it should be folded, right? Right now everything's unfolded. It gets really messy." "Nothing folds after
-/// finishing." (99, #743). One part is open, the one that runs, and in it the last three that are done. A second after the end all
-/// of it is one line over the answer, in one movement of at most 200 ms, and the answer stands still for it.
+/// finishing." (99, #743). One part is open, the one that runs, and in it one line that counts what is done. A second after the end
+/// all of it is one line over the answer, in one movement of at most 200 ms, and the answer stands still for it.
 #[test]
 fn what_is_done_folds_itself_and_the_answer_stands_still() {
     for (wide, turn, parts) in [
@@ -1182,7 +1185,7 @@ fn what_is_done_folds_itself_and_the_answer_stands_still() {
             (over.expect("it ends"), fold.unwrap_or_else(|| panic!("{wide}: nothing folds: {}", s.text())));
         assert!((950.0..1_150.0).contains(&(fold - over)), "{wide}: it folds {} ms after the end", fold - over);
         assert!(moved <= 200.0, "{wide}: that moves for {moved} ms");
-        assert!(most <= parts + 6, "{wide}: {most} lines of work at once");
+        assert!(most <= parts + 2, "{wide}: {most} lines of work at once");
         assert!(opened <= 1, "{wide}: {opened} parts are open at once");
         assert_eq!((s.all(".row-fold").len(), s.all(".in-story").len()), (1, 0), "{}", s.text());
         assert!(
