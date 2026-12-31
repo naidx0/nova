@@ -201,7 +201,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     s.press(".question .pill:nth-child(2)");
     s.until("it has it", |s| told(s).contains("lends it to you"));
     assert_eq!(names(&s), ["Stock list"]);
-    assert_eq!(s.says(".lent-program"), "Nova may use every window of Shop in this sessionTake back");
+    assert_eq!(s.says(".lent-program"), "All windows of Shop for this sessionTake back");
 
     did(&mut s);
     borrows_unasked(&mut s, "Order form");

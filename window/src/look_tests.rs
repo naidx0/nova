@@ -433,20 +433,20 @@ fn filling_in_a_password() {
     });
 }
 
+fn two_windows() -> Screen {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
+    s
+}
+
 /// 32: an agent needs two windows of one program.
 #[test]
 #[ignore = "pictures to look at"]
 fn two_windows_of_one_program() {
-    let makes = || {
-        let mut s = Screen::new();
-        s.say("say Hello");
-        s.until("an answer", |s| s.says(".answer").contains("Hello"));
-        let rests = |s: &Screen| s.window.nova.desk.running().is_empty();
-        s.until("it rests", rests);
-        lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
-        s
-    };
-    each("32-program", makes, |it| {
+    each("32-program", two_windows, |it| {
         let borrows = |it: &mut Look, window: &str| {
             it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
             it.s.run(1100.0);
@@ -678,5 +678,33 @@ fn film_of_the_list_of_models() {
         film.rolls(160.0);
     }
     film.rolls(800.0);
+    film.ends();
+}
+
+/// 32: the person lends a whole program, and its next window comes without a question.
+#[test]
+#[ignore = "a film"]
+fn film_of_a_program_that_is_lent() {
+    let mut s = two_windows();
+    s.say("tool borrow {\"window\":\"Stock list\"}");
+    s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+    let mut film = Film::new("32-program-film", s);
+    film.rolls(700.0);
+    let whole = film.s.all(".question .pill")[1];
+    film.taps(whole);
+    let comes = |film: &mut Film, words: &str| {
+        for _ in 0..30 {
+            if film.s.log().contains(words) && film.s.window.nova.desk.running().is_empty() {
+                break;
+            }
+            film.rolls(50.0);
+        }
+        assert!(film.s.log().contains(words), "{}", film.s.log());
+    };
+    comes(&mut film, "lends it to you");
+    film.rolls(1100.0);
+    film.s.say("tool borrow {\"window\":\"Order form\"}");
+    comes(&mut film, "whole program, so you have it");
+    film.rolls(1300.0);
     film.ends();
 }

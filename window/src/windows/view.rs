@@ -146,7 +146,7 @@ impl Area for Pane {
                 <div class="lent-programs">
                     for (of, name) in whole, key = of.process {
                         <div class="lent-program">
-                            <span class="fades" title={name.clone()}>"Nova may use every window of "{name}" in this session"</span>
+                            <span class="fades" title={name.clone()}>"All windows of "{name}" for this session"</span>
                             <button class="act bare" aria-label={format!("Take back {name}")} on:click={press(move |n| {
                                 take_program(n, thread, of);
                                 n.focus_box();
