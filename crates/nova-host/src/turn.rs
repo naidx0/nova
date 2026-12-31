@@ -1717,7 +1717,7 @@ impl Worker {
                 false
             }
             Some(Event::Used(spans, plan)) => {
-                self.host.core().used(&live.agent, spans, plan);
+                self.host.says_used(self.thing, &live.agent, spans, plan);
                 false
             }
             Some(Event::Gone(_)) | None => true,
@@ -2218,7 +2218,7 @@ impl Worker {
                         host.hears_who(self.thing, &live.agent, signed_in, models, selected.as_deref(), live.opened)
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
-                    Some(Event::Used(spans, plan)) => host.core().used(&live.agent, spans, plan),
+                    Some(Event::Used(spans, plan)) => host.says_used(self.thing, &live.agent, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
                     Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
@@ -3451,7 +3451,13 @@ impl Worker {
             });
         }
         let mut tries = None;
+        let theirs = matches!(ended.why, Why::Limit { .. }) && host.works_as_another(self.thing, &t.agent);
         match ended.why {
+            // That is the plan of the account before, and the next program begins with the one of now.
+            Why::Limit { .. } if theirs => {
+                self.signed_out(&t.agent);
+                tries = Some((now(), 0));
+            }
             Why::Limit { until: Some(until) } => {
                 let plans = host.core().plans.clone();
                 tries = Some(host.swarm.limit(&t.agent, chosen.clone(), until, t.at, &plans));
@@ -3496,7 +3502,11 @@ impl Worker {
             }
             let (at_plan, next) = match (prompt, &ended.why) {
                 (Some((id, run, _)), Why::Limit { until }) if run == t.run && back.is_none() && t.stopped.is_none() => {
-                    (waits_again(w, id, run, &t.agent, *until, tries)?, Some(id))
+                    let at_plan = waits_again(w, id, run, &t.agent, *until, tries)?;
+                    if theirs && at_plan == AtPlan::Waits {
+                        ended.goes_on = Some(id);
+                    }
+                    (at_plan, Some(id))
                 }
                 (Some((id, ..)), _) if w.kept::<Refused>(REFUSED, id.0)?.is_some() => {
                     refused_no_more(w, id)?;
@@ -3658,7 +3668,7 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
-            Event::Used(spans, plan) => host.core().used(&t.agent, spans, plan),
+            Event::Used(spans, plan) => host.says_used(thing, &t.agent, spans, plan),
             Event::Who { signed_in, models, selected } => {
                 let opened = self.live.as_ref().map_or_else(Instant::now, |it| it.opened);
                 host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)

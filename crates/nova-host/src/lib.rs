@@ -93,7 +93,7 @@ use nova_model::{
 use nova_model::{
     LIBRARY,
     files::Files,
-    health::{Device, First, Used},
+    health::{Device, First, Span, Used},
     servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
@@ -496,6 +496,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
+    early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
@@ -693,6 +695,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
@@ -766,6 +769,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(health::whose_plans(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
@@ -2215,6 +2219,10 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
+            if info.signed_in == Some(false) {
+                let key = self.key_in_use(name);
+                self.core().plan_of_nobody(&key);
+            }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
