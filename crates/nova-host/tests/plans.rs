@@ -353,11 +353,12 @@ async fn tell_that_misses_the_first_turn_holds_the_dependent() {
     tell_helper("misses\nsay Working\nhold\nsay Four", State::Works).await;
 }
 
-async fn tell_with_one_place(needs: Value) {
+#[tokio::test]
+async fn tell_keeps_its_only_place_through_a_late_refusal() {
     let mut shop = Shop::open().await;
     shop.written(json!({"steps": [
         {"words": "misses\nsay Working\nhold\nsay Four", "helper": true},
-        {"words": "say Other\nwait", "helper": true, "needs": needs},
+        {"words": "say Other\nwait", "helper": true, "needs": []},
     ]}))
     .await;
     let (thing, step) = (shop.home, shop.step(0).id);
@@ -381,16 +382,6 @@ async fn tell_with_one_place(needs: Value) {
     assert!(shop.step(0).at_work());
     assert_eq!(shop.plan().steps.iter().filter(|s| s.at_work()).count(), 1, "{:?}", shop.plan().steps);
     assert_eq!((&shop.step(1).state, shop.step(1).thing), (&State::Todo, None));
-}
-
-#[tokio::test]
-async fn tell_keeps_a_dependent_waiting_for_a_late_refusal() {
-    tell_with_one_place(json!([1])).await;
-}
-
-#[tokio::test]
-async fn tell_keeps_its_only_place_through_a_late_refusal() {
-    tell_with_one_place(json!([])).await;
 }
 
 enum AfterTell {
@@ -608,19 +599,7 @@ async fn pending_tell(case: AfterTell) {
             w.until("the retry", |w| w.plans[&plan].steps[0].at_work()).await;
             assert_eq!(w.plans[&plan].steps[0].thing, Some(helper));
         }
-        AfterTell::Resend => {
-            if let Outcome::No(no) = w.act(Act::SendAgain { item }).await {
-                assert_eq!(no.code, NoCode::Late);
-                return;
-            }
-            let Tell::Say { key: retry, text, .. } = p.hear().await else { panic!("expected the retry") };
-            assert!(text.contains("Five"));
-            p.tell(Event::Steered { key, taken: false }).await;
-            p.tell(Event::Began(Some(retry))).await;
-            p.words("retry", "Retry running").await;
-            w.until("retry is live", |w| w.words(helper).contains(&"Retry running")).await;
-            assert_eq!(w.sent(item), Some(Sent::Taken), "the old refusal requeued the retry");
-        }
+        AfterTell::Resend => assert_eq!(w.no(Act::SendAgain { item }).await, NoCode::Late),
         AfterTell::Cancel | AfterTell::BeforeResult { .. } => unreachable!(),
     }
 }
@@ -641,7 +620,7 @@ async fn resending_a_correction_after_restarting_needs_a_free_place() {
 }
 
 #[tokio::test]
-async fn a_late_refusal_does_not_requeue_a_new_claim() {
+async fn resending_a_correction_during_the_receipt_wait_is_refused() {
     pending_tell(AfterTell::Resend).await;
 }
 

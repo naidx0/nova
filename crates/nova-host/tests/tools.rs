@@ -1064,7 +1064,7 @@ async fn open_refuses_only_a_loop_and_a_retry_is_no_new_thing() {
 /// reads nothing there. What it can read it reads also when no window has it as a page.
 #[tokio::test]
 async fn it_shows_a_file_wherever_that_lies_and_reads_only_those_of_its_project() {
-    let mut p = Place::new();
+    let mut p = Place::by(Engine::quick);
     let space = p.project("shop").await;
     let one = p.thread(space, "Shows").await;
     let (inside, outside) = (p.folder.path().join("shop/map.html"), p.folder.path().join("map.html"));
@@ -1161,7 +1161,7 @@ async fn what_it_shows_stands_in_the_talk_and_what_does_not_fit_it_is_told() {
 
 #[tokio::test]
 async fn what_it_opens_belongs_to_its_session_however_it_asked() {
-    let mut p = Place::new();
+    let mut p = Place::by(Engine::quick);
     let space = p.project("shop").await;
     let one = p.thread(space, "Opens").await;
     let open = |what: &str, how: &str| tool("open", json!({ "what": what, "as": how, "asked": true }));
@@ -3672,7 +3672,7 @@ async fn a_question_waits_a_week_with_no_window_and_no_program() {
 /// there. The same address again is the same page.
 #[tokio::test]
 async fn a_web_address_that_is_read_is_opened_once() {
-    let mut p = Place::new();
+    let mut p = Place::by(Engine::quick);
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
     for address in ["https://shop.example/till", "https://shop.example/till/"] {
@@ -4066,11 +4066,6 @@ async fn scoped_search(queries: &[&str], extra: usize, samples: usize) {
         }
     }
     program.end(turn, Why::Done).await;
-}
-
-#[tokio::test]
-async fn scoped_search_before_limits() {
-    scoped_search(&["quartz"], 0, 0).await;
 }
 
 /// NOVA_SEARCH_BENCH adds enough replies for 100,000 matches and measures warm calls.

@@ -4,7 +4,7 @@
 use crate::{
     Book, Inner,
     git::{Gh, Heard, NO_GH, Result, complaint, no},
-    out::{branch, goes_out},
+    out::goes_out,
 };
 use nova_model::{
     Ms, NoCode,
@@ -333,10 +333,12 @@ impl Book {
 
     fn read_pull(&self) -> Result<Option<Pull>> {
         let (goes, gh, here) = {
-            let it = self.inner();
+            let mut it = self.inner();
+            let it = &mut *it;
             let Some(gh) = &it.gh else { return Ok(None) };
-            let Some(goes) = goes_out(&it.repo, true, &it.state.urls) else { return Ok(None) };
-            (goes, gh.clone(), branch(&it.repo))
+            let here = it.repo.here(true);
+            let Some(goes) = goes_out(&mut it.repo, true, &it.state.urls) else { return Ok(None) };
+            (goes, gh.clone(), here.branch.clone())
         };
         let url = match goes.url {
             Some(url) => url,

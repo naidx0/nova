@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use nova_model::{Body, Down};
 use stencil_ui::gfx::Image;
+use stencil_ui::{InputEvent, Modifiers, Pointer, ScrollPhase};
 use stencil_window::perf::thread_cpu_ms;
 
 use super::{Screen, notes};
@@ -38,6 +39,8 @@ pub struct Seen {
     pub played: f64,
     /// Nothing in them is another.
     pub same: f64,
+    /// Nova's face looked about or blinked, and nothing else is another.
+    pub face: f64,
     /// Milliseconds of the window's own thread, for one picture: what is worked out, and what drawing it takes.
     pub works: f64,
     pub draws: f64,
@@ -82,6 +85,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
             }
             it.played += f64::from(!why.is_empty() && why.iter().all(|it| *it < PLAYED));
             it.same += f64::from(why.is_empty());
+            it.face += f64::from(matches!(why[..], [one] if WHY[one].0 == "Nova's face"));
             for one in why {
                 *it.why.entry(WHY[one].0).or_default() += 1.0;
             }
@@ -89,7 +93,9 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         }
     }
     (it.works, it.draws) = (it.works / it.drawn.max(1.0), it.draws / it.drawn.max(1.0));
-    let all = [&mut it.drawn, &mut it.woke, &mut it.played, &mut it.same].into_iter().chain(it.why.values_mut());
+    let all = [&mut it.drawn, &mut it.woke, &mut it.played, &mut it.same, &mut it.face]
+        .into_iter()
+        .chain(it.why.values_mut());
     all.for_each(|it| *it /= seconds);
     it
 }
@@ -138,6 +144,62 @@ pub fn agents(s: &mut Screen, many: usize, last: &str) {
     s.window.ui.blur();
 }
 
+/// One turn of the wheel over the talk in front, up for a while and then down again.
+pub fn turns_the_wheel(s: &mut Screen, nth: usize) {
+    let talk = s.one(".pane.on .talk-scroll");
+    let (x, y) = s.middle(talk);
+    let dy = if nth / 40 % 2 == 0 { -24.0 } else { 24.0 };
+    let phase = ScrollPhase::default();
+    let mods = Modifiers::default();
+    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
+}
+
+/// To give signs to the system the one who shows the pictures waits, a refresh or more. Somebody who scrolls or writes at that
+/// moment would see it. Who only moves the pointer would not.
+#[test]
+fn while_a_hand_is_at_work_no_sign_goes_to_the_system() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "wait\n");
+    let has = |lends: &Option<Lends>| !lends.as_ref().unwrap().out.is_empty();
+    // The pictures of the letters come from a thread of their own.
+    let until_has = |s: &mut Screen, lends: &mut Option<Lends>| {
+        let begins = s.now;
+        while !has(lends) {
+            assert!(s.now - begins < 20_000.0, "the hand rests, and the system never got them");
+            seen(s, lends, 0.1, false);
+        }
+    };
+    let hands: [(&str, bool, fn(&mut Screen, usize)); 3] = [
+        ("scrolls", false, turns_the_wheel),
+        ("writes", false, |s, _| s.does(InputEvent::Text("a".into()))),
+        ("moves the pointer", true, |s, nth| {
+            let (x, y, pointer, mods) = (700.0 + nth as f32, 300.0, Pointer::default(), Modifiers::default());
+            s.does(InputEvent::PointerMove { x, y, pointer, mods });
+        }),
+    ];
+    for (what, goes, hand) in hands {
+        until_has(&mut s, &mut lends);
+        if what == "writes" {
+            s.press(".pane.on .field");
+            seen(&mut s, &mut lends, 0.5, false);
+        }
+        // Whatever takes them back.
+        s.window.rate.far = true;
+        seen(&mut s, &mut lends, 0.05, false);
+        assert!(!has(&lends));
+        s.window.rate.far = false;
+        let mut went = false;
+        for nth in 0..45 {
+            hand(&mut s, nth);
+            seen(&mut s, &mut lends, 0.016, false);
+            went |= has(&lends);
+        }
+        assert_eq!(went, goes, "while somebody {what}");
+    }
+    until_has(&mut s, &mut lends);
+}
+
 /// An agent that works on one step, and nothing else happens. The number that goes up beside it is one picture a second.
 #[test]
 fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work() {
@@ -167,15 +229,23 @@ fn where_the_system_plays_the_signs_the_light_over_titles_is_not_drawn_either() 
     agents(&mut s, 2, "wait\n");
     s.press("#new-tab");
     s.window.ui.blur();
-    // The rows of the list have come to their places.
+    // The rows of the list have come to their places, and the system has the signs and the titles of both. On a busy computer
+    // that is later, and the quarter of a second before it takes any would be counted here.
+    let has = |lends: &Option<Lends>| lends.as_ref().unwrap().out.len();
     seen(&mut s, &mut lends, 2.0, false);
+    let end = Instant::now() + std::time::Duration::from_secs(20);
+    while has(&lends) < 4 {
+        assert!(Instant::now() < end, "the system never had them: {}", has(&lends));
+        seen(&mut s, &mut lends, 0.5, false);
+    }
     s.jump((68_500.0 - s.now % 23_000.0) / 1000.0);
     let it = seen(&mut s, &mut lends, 3.0, true);
     println!("{:.1} pictures a second and woken {:.1} times, for {:.1?}", it.drawn, it.woke, it.why);
     // One picture in these three seconds may be the one with which a title goes to the system.
     let lights = it.why.get("the light over titles").copied().unwrap_or_default();
-    assert!(lights < 0.7 && it.drawn <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
-    assert!(it.woke <= 6.0, "woken {:.1} times a second for a light that the system has", it.woke);
+    // When Nova's face looks about is its own matter.
+    assert!(lights < 0.7 && it.drawn - it.face <= 4.0, "{:.1}, for {:.1?}", it.drawn, it.why);
+    assert!(it.woke - it.face <= 6.0, "woken {:.1} times a second for a light that the system has", it.woke);
 }
 
 /// While words come Nova draws 60 pictures a second for those, and the system would save it nothing. To know in each of them

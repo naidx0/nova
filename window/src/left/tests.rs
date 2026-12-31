@@ -2514,10 +2514,7 @@ fn pictures_of_a_calm_list() {
     // What each of them would have said last.
     for link in [nova_desk::HERE, "office"] {
         s.window.nova.act(|d| {
-            let host =
-                d.things().find(|it| it.is_thread() && (d.entry(it.id).unwrap().on == "PC") == (link == "office"));
-            let Some(host) = host.map(|it| d.entry(it.id).unwrap().on.to_owned()) else { return };
-            let its = d.things().filter(|it| it.is_thread() && d.entry(it.id).unwrap().on == host);
+            let its = d.things().filter(|it| it.is_thread() && d.computer_for(it.id).unwrap().road == Some(link));
             let rows: Vec<_> = its
                 .cloned()
                 .map(|mut it| {
@@ -2531,6 +2528,7 @@ fn pictures_of_a_calm_list() {
                     nova_model::Row::Thing(it)
                 })
                 .collect();
+            assert!(!rows.is_empty(), "nothing is on {link}");
             d.hear(link, nova_model::Down::Rows { rev: 4, rows, anew: false });
         });
     }

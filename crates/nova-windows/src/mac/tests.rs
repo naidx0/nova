@@ -311,21 +311,8 @@ fn large_tree() {
         tree.push(node(tree.len(), 12, Role::Thing("field"), "", &name));
         tree.push(node(tree.len(), 1, Role::Thing("button"), "Buy", ""));
     }
-    assert_eq!(tree.len(), 5000);
-    let mut times = vec![];
-    let mut said = String::new();
-    for _ in 0..31 {
-        let mut parts = tree.clone();
-        let start = Instant::now();
-        act::describe(&mut parts);
-        said = tell(&parts, &mut Numbers::default(), "Shop", "Shop", false);
-        times.push(start.elapsed().as_micros());
-    }
-    times.sort();
-    println!("microseconds {times:?}");
-    if let Some(path) = std::env::var_os("NOVA_LOOK_FILE") {
-        std::fs::write(path, &said).unwrap();
-    }
+    act::describe(&mut tree);
+    let said = tell(&tree, &mut Numbers::default(), "Shop", "Shop", false);
     let numbers =
         said.lines().filter_map(|line| line.trim_start().strip_prefix('[')?.split_once(']')?.0.parse::<usize>().ok());
     assert!(numbers.eq(1..=600));

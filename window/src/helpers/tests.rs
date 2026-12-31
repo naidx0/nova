@@ -208,7 +208,16 @@ fn ran(name: &str, model: &str) -> nova_model::Ran {
     let (made, version) = (None, String::new());
     let host = nova_model::Host { id, name: name.into(), system: "windows".into(), laptop: false, made, version };
     let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
-    nova_model::Ran { at: 1, host, pick, model: None, folder: "/work/shop".into() }
+    nova_model::Ran {
+        at: 1,
+        host,
+        pick,
+        model: None,
+        folder: "/work/shop".into(),
+        lies: None,
+        rights: None,
+        account: None,
+    }
 }
 
 /// Where they ran is said once over the list while it is one place for all, and by each as soon as it is not.
