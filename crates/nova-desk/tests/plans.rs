@@ -526,3 +526,96 @@ fn a_step_on_another_computer_says_where() {
     let whole = ["A helper in api on Mac mini", "A helper in /srv/shop/api on Mac mini"];
     assert_eq!(says(step(Some("Mac mini"), "/srv/shop/api")), whole);
 }
+
+/// What the box offers: the person has not put it away.
+fn offers(app: &App, home: ThingId) -> bool {
+    app.desk.plan(home).is_some_and(|it| it.waits() && !app.desk.is_put_off(it))
+}
+
+/// It counted in the window where it was pressed, and the other computer went on asking.
+#[test]
+fn a_plan_that_was_put_away_is_so_everywhere_also_for_who_was_away() {
+    let mut w = World::new(&["Measure", "Compare"]);
+    let home = w.home;
+    let mut other = App::new(1, 2);
+    other.settle(&mut w.all, &mut w.rng);
+    let rev = w.kept().rev;
+    assert!(offers(&w.app, home) && offers(&other, home));
+
+    // Nobody is told anything while its computer is away, and the window can go meanwhile.
+    w.app.flush();
+    w.away();
+    let version = w.app.desk.put_plan_off(home).unwrap();
+    w.act();
+    assert!(!offers(&w.app, home), "at once");
+    w.app.die();
+    w.act();
+    assert!(!offers(&w.app, home), "also after the window was gone");
+    other.settle(&mut w.all, &mut w.rng);
+    assert!(offers(&other, home), "nobody could know");
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    assert!(!offers(&w.app, home) && !offers(&other, home));
+    assert_eq!(w.kept().rev, rev, "a window of 0.0.10 knows by this number what was put away in it");
+
+    other.desk.plan_back(home, version);
+    other.settle(&mut w.all, &mut w.rng);
+    w.rest();
+    assert!(offers(&w.app, home) && offers(&other, home), "Undo counts everywhere, too");
+
+    w.app.desk.put_plan_off(home);
+    w.rest();
+    w.writes(0, "Measure twice");
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    assert!(offers(&w.app, home) && offers(&other, home), "what was changed is offered again");
+}
+
+/// Whoever comes back with a press about an old version hides nothing that they have not seen.
+#[test]
+fn a_late_dismiss_leaves_a_newer_plan_and_one_that_was_started_alone() {
+    let mut w = World::new(&["Measure", "Compare"]);
+    let home = w.home;
+    w.away();
+    w.app.desk.put_plan_off(home);
+    w.act();
+    let mut newer = w.kept();
+    newer.steps[0].words = "Measure on both".into();
+    w.says(newer);
+    assert!(offers(&w.app, home), "{:?}", w.plan());
+
+    for start_first in [true, false] {
+        let mut w = World::new(&["Measure", "Compare"]);
+        let home = w.home;
+        let mut other = App::new(1, 2);
+        other.settle(&mut w.all, &mut w.rng);
+        w.app.desk.start_plan(home);
+        other.desk.put_plan_off(home);
+        let (first, second) = if start_first { (&mut w.app, &mut other) } else { (&mut other, &mut w.app) };
+        first.settle(&mut w.all, &mut w.rng);
+        second.settle(&mut w.all, &mut w.rng);
+        w.rest();
+        other.settle(&mut w.all, &mut w.rng);
+        let it = w.kept();
+        assert_eq!((it.begun(), it.starts), (true, 1), "Start wins, first: {start_first}");
+        assert!(!w.app.desk.is_put_off(&it) && !other.desk.is_put_off(&it));
+        assert!(w.app.notes.is_empty() && other.notes.is_empty(), "{:?} {:?}", w.app.notes, other.notes);
+    }
+}
+
+/// A computer with 0.0.10 cannot keep it. The window does, as it did, and nobody hears of a fault.
+#[test]
+fn a_computer_that_is_too_old_leaves_it_to_the_window() {
+    let mut w = World::new(&["Measure"]);
+    let (home, rev) = (w.home, w.kept().rev);
+    w.all[0].old = true;
+    w.app.desk.put_plan_off(home);
+    w.rest();
+    assert_eq!(w.app.desk.take_off_only_here(), [(home, rev)]);
+    assert_eq!(w.app.desk.take_off_only_here(), []);
+    let version = w.app.desk.put_plan_off(home).unwrap();
+    w.app.desk.plan_back(home, version);
+    w.rest();
+    assert_eq!(w.app.desk.take_off_only_here(), [], "it was taken back before its computer answered");
+    assert!(offers(&w.app, home) && w.app.notes.is_empty(), "{:?}", w.app.notes);
+}

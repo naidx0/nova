@@ -252,6 +252,10 @@ pub struct Thing {
     /// The messages in it that nobody has read, as the person put them, and the one that is being changed.
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+    /// The version of its plan that the person put away: `Plan::version`. An engine from before 0.0.11 does not say it, and
+    /// then each window keeps it for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_off: Option<uuid::Uuid>,
 }
 
 /// So many of them a row keeps.
@@ -456,6 +460,7 @@ impl Thing {
             before: vec![],
             only: None,
             waiting: Waiting::default(),
+            plan_off: None,
         }
     }
 

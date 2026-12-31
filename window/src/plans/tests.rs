@@ -906,7 +906,7 @@ fn offer() -> Shop {
 }
 
 #[test]
-fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening() {
+fn dismiss_keeps_the_plan_and_draft_and_leaves_only_the_way_to_it_also_after_reopening() {
     let mut shop = offer();
     let home = shop.home;
     let field = format!("#{}", box_id(home));
@@ -914,7 +914,9 @@ fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening(
     shop.types("Keep this draft");
     let plan = shop.plan().clone();
     shop.press(&format!("#dismiss-{home}"));
-    assert!(!shop.there(".plan-comes, .step-now, .talk-now"));
+    // Nothing was left there once, and nobody found the plan again.
+    let left = |shop: &Shop| !shop.there(".plan-comes, .plan-starts") && shop.s.says(".talk-now") == "Plan";
+    assert!(left(&shop), "{}", shop.s.says(".talk-now"));
     assert_eq!(shop.plan(), &plan);
     assert_eq!(shop.s.window.ui.focused(), Some(shop.s.one(&field)));
     assert_eq!(shop.s.window.ui.input_value(shop.s.one(&field)), "Keep this draft");
@@ -922,7 +924,8 @@ fn dismiss_keeps_the_plan_and_draft_but_loses_the_reminder_even_after_reopening(
     shop.s = shop.s.again();
     shop.s.until("the same plan", |s| s.window.nova.desk.plan_comes(home) == Some(&plan));
     shop.s.run(300.0);
-    assert!(!shop.there(".plan-comes, .step-now, .talk-now"));
+    assert!(left(&shop), "{}", shop.s.says(".talk-now"));
+    nameless(&mut shop.s);
     shop.press(&format!("#plus-{home}"));
     shop.s.choose("Open the plan");
     shop.s.run(300.0);
@@ -944,7 +947,7 @@ fn dismiss_by_key_leaves_a_new_offer_alone() {
     assert_eq!(focused(&shop.s), "Dismiss");
     shop.key(Key::Enter);
     shop.s.run(300.0);
-    assert!(!shop.there(".plan-comes, .step-now"));
+    assert!(!shop.there(".plan-comes, .plan-starts"));
     assert!(shop.plan().waits());
     shop.s.say(&format!("tool plan {}", sundays()));
     shop.s.until("the new offer", |s| s.says(".plan-comes").contains("Open the shop on Sundays too"));
@@ -996,7 +999,9 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let says = shop.s.one(".talk-says");
     assert!(shop.s.rect(says)[2] >= 52.0, "the offer obscures what is running: {:?}", shop.s.rect(says));
     shop.press(&dismiss);
-    assert!(!shop.there(".step-now, .plan-starts") && shop.plan().waits());
+    assert!(!shop.there(".plan-starts") && shop.plan().waits());
+    let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
+    assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
     assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
 }
 

@@ -102,6 +102,14 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
         return refuse(NoCode::Missing, "This is not there any more.");
     };
     let mut before = of(w, home.id)?;
+    if let DoPlan::PutOff { version, away, .. } = act {
+        let mut now = home.clone();
+        before.puts_off(&mut now, *version, *away);
+        if now != home {
+            w.put_thing(now)?;
+        }
+        return Ok(None);
+    }
     if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. }) {
         let old = before.gone;
         before = before.open().or_else(|why| refuse(NoCode::Late, why))?;
