@@ -1,12 +1,14 @@
-//! Where a browser is, as the system knows it by its own name for it, and the sign that lies in its bundle.
+//! Where a browser is, as the system knows it by its own name for it, and the round sign that lies in its bundle. What the
+//! system itself shows for a program is that sign, small, on a white tile.
 
 use std::path::{Path, PathBuf};
 
-use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSBundle, NSString, ns_string};
+use objc2::AnyThread;
+use objc2_app_kit::{NSImage, NSWorkspace};
+use objc2_foundation::NSString;
 
 use super::icon::painted;
-use crate::programs::Sign;
+use crate::programs::{Sign, logo};
 
 pub fn place(browser: &str) -> Option<PathBuf> {
     let its = match browser {
@@ -21,17 +23,13 @@ pub fn place(browser: &str) -> Option<PathBuf> {
 }
 
 pub fn sign(program: &Path, side: u32) -> Option<Sign> {
-    let path = NSString::from_str(&program.to_string_lossy());
-    let about = NSBundle::bundleWithPath(&path)?;
-    let says = |key: &NSString| about.objectForInfoDictionaryKey(key).is_some();
-    if !says(ns_string!("CFBundleIconFile")) && !says(ns_string!("CFBundleIconName")) {
-        return None;
-    }
-    let dots = painted(&NSWorkspace::sharedWorkspace().iconForFile(&path), side)?;
+    let file = NSString::from_str(&logo(program)?.to_string_lossy());
+    let dots = painted(&*NSImage::initWithContentsOfFile(NSImage::alloc(), &file)?, side)?;
     let bytes = dots.bitmapData();
+    // One that has less than was asked for comes as it is: larger it would only be a blurred one.
+    let side = u32::try_from(dots.pixelsWide()).ok()?;
     let long = side as usize * side as usize * 4;
-    // A smaller one would not fill the room.
-    if bytes.is_null() || dots.pixelsWide() != side as isize || dots.bytesPerRow() != side as isize * 4 {
+    if bytes.is_null() || dots.pixelsHigh() != side as isize || dots.bytesPerRow() != side as isize * 4 {
         return None;
     }
     // SAFETY: the room of the picture, which lives until the end of this.

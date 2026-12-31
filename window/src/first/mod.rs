@@ -609,7 +609,7 @@ pub fn offers(nova: &mut Nova, agent: &str, under: Under) {
         n.shut_over();
         go(n, &command);
     });
-    let own = item(Icon::Terminal, "The maker's own program", |n| {
+    let own = item(Icon::Plug, "The maker's own program", |n| {
         n.shut_over();
         control::connected::all_agents(n);
     });
