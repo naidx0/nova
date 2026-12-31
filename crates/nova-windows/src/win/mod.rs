@@ -15,6 +15,7 @@ mod paint;
 mod picture;
 mod plays;
 mod show;
+mod start;
 mod tells;
 mod tree;
 mod watch;
@@ -33,6 +34,7 @@ pub use live::{Live, Stage};
 pub use mouse::idle;
 pub use plays::{Does, Over, Plays};
 pub use show::moves;
+pub use start::{installed, is_of, starts};
 pub use tells::{asks_for_messages, messages, page_of_messages};
 pub use watch::{Watch, is_locked};
 

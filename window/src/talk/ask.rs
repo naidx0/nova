@@ -139,6 +139,9 @@ fn gives<'a>(nova: &Nova, q: &'a Question) -> Vec<(Cow<'a, str>, &'a str, Answer
     if let Some((says, is)) = windows::whole(nova, q) {
         all.insert(1.min(all.len()), (says.into(), "", is));
     }
+    if windows::is_opening(nova, q.id) {
+        all.drain(..all.len().saturating_sub(1));
+    }
     all
 }
 
