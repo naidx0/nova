@@ -2262,8 +2262,7 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
         s.opens("#program-1");
     }
-    s.press("#open-program-1 [data-does=\"more\"]");
-    s.choose("Remove");
+    s.press("#open-program-1 [data-does=\"remove\"]");
     // It is nothing that one has any longer, and stays open with the way back.
     s.until("it is out", |s| s.all("#program-1").is_empty() && s.says("#open-program-1").contains("Taken out of Nova"));
     s.press("#new-tab");
@@ -2705,7 +2704,7 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     assert!(!card.contains("stopped trying"), "stuck card should not say stopped trying beside Try again: {card}");
     assert!(card.contains("Try again"), "{card}");
 
-    // #8: Failed server shows one retry button, one error line, and a comma in "In <name>, Nova".
+    // #8: Failed server shows one retry button and one error line.
     connected(&mut s);
     connects(&mut s, &crate::tests::server("dies", at.path(), false));
     agrees(&mut s);
@@ -2721,7 +2720,6 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
         "Connect again is already on the row: {row}"
     );
     assert_eq!(row.matches("exit 3").count(), 1, "error should not be printed twice: {row}");
-    assert!(row.contains("In dies, Nova"), "comma after service name: {row}");
 }
 
 #[test]
@@ -2801,15 +2799,7 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     assert!(s.works(&row), "that it works needs no word: {}", s.told(&row));
 
     let open = s.opens(&row);
-    assert!(s.told(&row).contains("1 tool for every agent"), "{}", s.told(&row));
-    let names = &s.window.nova.desk.server(id).unwrap().tools[0].name.clone();
-    assert!(!s.told(&row).contains(names), "nobody asked for the words of a program: {}", s.told(&row));
-    let tools = format!("{open} [data-does=\"tools\"]");
-    assert_eq!(s.says(&tools), "What it can do");
-    s.press(&tools);
-    assert!(s.told(&row).contains(names), "nothing else says what this one can do: {}", s.told(&row));
-    s.press(&tools);
-    assert!(!s.told(&row).contains(names));
+    assert_eq!(s.each(&format!("{open} .tool-one")), ["Count", "PlantClosed"], "what it can do is said in words");
     assert!(s.all(&format!("{open} .shop-more .centre-ways button")).len() <= 3, "two at most, and three dots");
     s.press(&format!("{open} [data-does=\"more\"]"));
     s.choose("Sign out");
@@ -2828,10 +2818,11 @@ fn a_service_is_connected_by_its_link_and_the_allow_in_the_browser() {
     });
     s.press(&does);
     allows(&mut s, 4);
-    s.until("it is there again", |s| s.told(&row).contains("1 tool for every agent"));
+    s.until("it is there again", |s| s.works(&row));
 
     site.forgets(true);
-    s.press(&format!("{open} [data-does=\"try\"]"));
+    s.press(&format!("{open} [data-does=\"more\"]"));
+    s.choose("Try it again");
     s.until("it ran out", |s| s.says(&does) == "Sign in again" && s.told(&row).contains("Sign-in expired"));
     s.run(300.0);
     assert_eq!(s.window.nova.went.len(), 4, "no browser opens that nobody asked for");
@@ -2962,7 +2953,7 @@ fn a_skill_stands_in_the_list_and_is_switched_off_in_one_project() {
         ("Only in Shop".into(), "".into())
     );
     let says = opened(&mut s, "notes");
-    assert!(says.contains("In Shop"), "{says}");
+    assert!(says.contains("Works inShop"), "{says}");
     s.press(".shop-open .centre-switch");
     s.run(300.0);
     s.press("#shop-shut");
@@ -3465,8 +3456,7 @@ fn the_switch_of_a_project_there_stands_as_it_stood_when_the_skill_is_back() {
     let on: Vec<String> = stand(&b).into_iter().map(|it| it.1).collect();
     assert_eq!(on, ["true", "true"]);
     let of_the_desk = |s: &Screen| {
-        let line =
-            s.all(".shop-open .connected-line").into_iter().find(|it| s.window.ui.text_content(*it) == "In Till");
+        let line = s.all(".shop-open .connected-line").into_iter().find(|it| s.window.ui.text_content(*it) == "Till");
         line.map(|it| s.part(it, "[role=switch]"))
     };
     let switch = of_the_desk(&b).unwrap();
@@ -4868,7 +4858,17 @@ fn a_service_that_changed_its_tools_offers_no_other_try() {
             s.opens(&format!("#server-{id}"));
             s.run(400.0);
         }
-        s.all(&format!("#open-server-{id} [data-does=\"try\"]")).len()
+        // Of one that works it stands behind the three dots.
+        let more = format!("#open-server-{id} [data-does=\"more\"]");
+        if s.all(&more).is_empty() {
+            return s.all(&format!("#open-server-{id} [data-does=\"try\"]")).len();
+        }
+        s.press(&more);
+        let all = s.all(".pop:not(.closing) .mi");
+        let many = all.into_iter().filter(|it| s.window.ui.text_content(*it).contains("Try it again")).count();
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        many
     };
     assert_eq!(tries(&mut s, 9, json!("well")), 1);
     assert_eq!(tries(&mut s, 10, json!({"wants": ["view"]})), 0, "{}", s.told(&format!("#server-{id}")));
@@ -4901,7 +4901,7 @@ fn what_may_change_things_waits_for_one_word() {
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
     s.until("it works", |s| s.works(&row));
     let open = s.opens(&row);
-    s.until("only the one that reads", |s| s.told(&row).contains("1 tool for every agent"));
+    s.until("only the one that reads", |s| s.each(&format!("{open} .tool-one")) == ["Count", "PlantClosed"]);
     let id = s.window.nova.desk.servers()[0].id;
     let plants = |s: &mut Screen| {
         ctrl(s, Key::Char('t'));
@@ -4916,10 +4916,10 @@ fn what_may_change_things_waits_for_one_word() {
     // Nothing of it comes into the Inbox, so there is nothing to press either.
     assert_eq!(
         (s.says(&format!("{open} [role=\"radiogroup\"]")), on(&s)),
-        ("ReadsAgents may too".into(), "Reads".into())
+        ("Only readChange things".into(), "Only read".into())
     );
     s.press(&format!("#agents-may-{id}"));
-    assert_eq!(on(&s), "Agents may too");
+    assert_eq!(on(&s), "Change things");
     s.until("both", |s| s.window.nova.desk.server(id).unwrap().usable() == 2);
     plants(&mut s);
     assert!(site.calls().contains(&"plant".into()), "{:?}", site.calls());
@@ -4945,7 +4945,8 @@ fn a_service_of_one_computer_is_used_on_another() {
 
     site.forgets(true);
     let open = a.opens(&row);
-    a.press(&format!("{open} [data-does=\"try\"]"));
+    a.press(&format!("{open} [data-does=\"more\"]"));
+    a.choose("Try it again");
     a.until("it ran out", |s| s.told(&row).contains("Sign in again"));
     connected(&mut b);
     let open = b.opens(&row);
@@ -4958,7 +4959,7 @@ fn a_service_of_one_computer_is_used_on_another() {
     b.until("it has its own", |s| s.window.nova.desk.servers().len() == 2);
     let own = b.window.nova.desk.servers().iter().map(|it| format!("#server-{}", it.id)).find(|it| *it != row).unwrap();
     b.opens(&own);
-    b.until("it works", |s| s.told(&own).contains("1 tool for every agent"));
+    b.until("it works", |s| s.works(&own));
 }
 
 /// The window draws the same rows as the host sends. The fake services are exercised separately in the host tests.

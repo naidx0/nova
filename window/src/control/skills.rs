@@ -796,7 +796,7 @@ pub fn places(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
                         let (project, on, skill_id) = (p.id, p.on, id.clone());
                         ui!(retain doc, at =>
                             <div class="connected-line">
-                                <span>{words::in_project(&p.name)}</span>
+                                <span>{words::plain_project(&p.name)}</span>
                                 {|doc: &mut Document, at| {
                                     let (skill, heard) = (skill_id.clone(), format!("{name} in {}", p.name));
                                     switch(doc, at, &format!("skill-in-{project}"), &heard, on, move |n| links(n, |_, d| d.switch_skill(project, skill.clone(), !on)))

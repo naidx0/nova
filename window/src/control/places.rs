@@ -41,7 +41,7 @@ pub fn others(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row
             for (computer, server, stands) in stands.iter(), key = server.id.to_string() {
                 <div class="centre-says" role="group" aria-label={format!("On {}", d.nick(*computer))}>
                     <b>{format!("On {}", d.nick(*computer))}</b>
-                    {|doc: &mut Document, at| of_server(doc, at, d, server, stands, true, page.tools == Some(server.id))}
+                    {|doc: &mut Document, at| of_server(doc, at, nova, page, server, stands, (true, false))}
                 </div>
             }
         </div>

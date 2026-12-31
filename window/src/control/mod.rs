@@ -32,6 +32,8 @@ mod memory;
 mod moments;
 pub mod now;
 #[cfg(test)]
+mod opened_tests;
+#[cfg(test)]
 pub mod orchard;
 mod own;
 mod panels;
@@ -45,13 +47,12 @@ mod programs_tests;
 pub(crate) mod row;
 pub mod skill_table;
 #[cfg(test)]
-mod opened_tests;
-#[cfg(test)]
 mod skill_table_tests;
 pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
 mod cookbook;
+mod service;
 pub mod settings;
 pub mod shop;
 mod sifts;
@@ -252,6 +253,8 @@ pub struct Page {
     under: bool,
     /// Of the page Connections: it shows, and those that need the person there. While somebody points at them they stay.
     seen: bool,
+    /// How often the services were used is to be asked.
+    counts: bool,
     needs: Vec<At>,
     /// What stands beside what one has.
     side: shop::Side,
@@ -429,6 +432,8 @@ impl Page {
             (self.side, self.open) = (side, open);
             self.gone.iter_mut().for_each(|it| it.until = d.now());
         }
+        // How often a service was used is asked for each time one comes to look.
+        self.counts |= seen && !self.seen;
         self.seen = seen;
         self.lets_past(d);
         if self.connected.adds.turn(d)
@@ -801,6 +806,9 @@ fn links<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T 
             }
         }
         std::mem::take(&mut page.asks).into_iter().for_each(|row| nova_desk::connected::ask(d, row));
+        if std::mem::take(&mut page.counts) {
+            d.ask_server_uses();
+        }
         std::mem::take(&mut page.skills.wants).into_iter().for_each(|project| d.ask_skills(project));
         out
     });

@@ -68,7 +68,7 @@ fn opens(at: At) -> Press {
 
 pub fn shows(nova: &mut Nova, at: At) {
     let side = if matches!(at, At::Skill(_)) { Side::Skills } else { Side::Shop };
-    links(nova, |page, _| (page.at, page.open, page.side) = (Some(at), Some(at), side));
+    links(nova, |page, _| (page.at, page.open, page.side, page.counts) = (Some(at), Some(at), side, true));
     // Whoever looks at a computer that is away wants it there.
     if matches!(at, At::Connected(Row::Computer(_))) {
         nova.retry_connections();
@@ -168,7 +168,7 @@ fn line_of(nova: &Nova, page: &Page, at: At) -> Option<Line> {
     }
 }
 
-fn mark(doc: &mut Document, at: NodeId, it: &Mark) -> NodeId {
+pub fn mark(doc: &mut Document, at: NodeId, it: &Mark) -> NodeId {
     match *it {
         Mark::Is(of, icon) => sign_of(doc, at, of, icon),
         Mark::Waits => signs::waits(doc, at),
@@ -431,8 +431,11 @@ fn in_table(page: &Page) -> bool {
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Line) -> NodeId {
     let d = &nova.desk;
     let what = if let At::Connected(row) = it.at { connected::known(d, row).map_or("", |it| it.what) } else { "" };
-    let mut says: Vec<&str> = vec![what, &it.about];
-    says.extend(it.ends.iter().map(|it| &**it).filter(|end| *end != it.about));
+    // Of a service that works all of that stands below, one by one.
+    let said = |about: &str| about.contains(" for every agent") || about == "Your agents can use it";
+    let good = matches!(it.at, At::Connected(Row::Server(_))) && !it.bad && said(&it.about);
+    let mut says: Vec<&str> = vec![what, if good { "" } else { &it.about }];
+    says.extend(it.ends.iter().filter(|_| !good).map(|it| &**it).filter(|end| *end != it.about));
     let says = says.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ");
     let id = row::id_of(it.at);
     let act = |which, white, (words, does): &(String, Press)| (which, words.clone(), white, Press::clone(does));

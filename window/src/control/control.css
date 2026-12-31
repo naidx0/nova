@@ -1293,3 +1293,14 @@
 .skill-heads > :is(.of-added, .of-used, .of-adds) { justify-self: end; white-space: nowrap; }
 /* What else lies on another computer: one line with its press. */
 .shop-over .whole-over { min-height: 40px; margin-top: 10px; }
+/* A service that is open. */
+.use-all { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 6px 0; }
+.use-one { display: flex; align-items: center; gap: 8px; }
+.shop-more .shop-sign, .shop-more .shop-sign .ico { width: 16px; height: 16px; }
+.use-not { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.use-not b { font: var(--interface); }
+.use-not > span { flex: 1; min-width: 0; color: var(--words3); }
+.tool-more { display: flex; margin-top: 4px; }
+.shop-more .use-since { margin: 0; }
+.shop-is + .shop-more .use-since { margin-top: -14px; }
+.use-in .centre-says { gap: 0; }

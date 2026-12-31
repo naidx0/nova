@@ -18,7 +18,7 @@ use stencil_window::system::OpenDialog;
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::places;
 use super::row::{Way, switch_line, way, ways_more};
-use super::{At, Field, Links, List, Page, accounts, connect, links, may_one, open, shop};
+use super::{At, Field, Links, List, Page, accounts, connect, links, may_one, open, service, shop};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
@@ -772,7 +772,7 @@ pub(super) fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row
                 if !words.is_empty() && (it.bad || it.idle) { <p>{words}</p> }
                 <p class="connected-when">{when}</p>
             }
-            if let Some(server) = server { <div>{|doc: &mut Document, at| of_server(doc, at, &nova.desk, server, it, said.is_none(), page.tools == Some(server.id))}</div> }
+            if let Some(server) = server { <div>{|doc: &mut Document, at| of_server(doc, at, nova, page, server, it, (said.is_none(), true))}</div> }
             {|doc: &mut Document, at| places::others(doc, at, nova, page, row)}
         </div>
     )
@@ -858,27 +858,33 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
         here(d).filter(|_| there).and_then(|home| may_one::one(d, home, it, format!("more-{}", id_of(Row::Agent(at))))),
     );
     if there {
-        ways.push((Icon::Trash, way("remove", "Remove", move |n| uses(n, at, Some("")))));
+        first.push(way("remove", "Remove", move |n| uses(n, at, Some(""))));
     }
     (first, ways)
 }
 
-/// What Nova does there, each with what stands before it.
+/// What agents may do there, and what Nova does where the person presses. Each with what stands before it.
 const MAYS: [(May, &str, &str); 3] = [
-    (May::Reads, "reads", "Reads"),
-    (May::Presses, "presses", "Does what I press"),
-    (May::Agents, "agents-may", "Agents may too"),
+    (May::Reads, "reads", "Only read"),
+    (May::Presses, "presses", "Do what I press"),
+    (May::Agents, "agents-may", "Change things"),
 ];
+
+/// What one switches there: its words, its name for the code and for who hears it, whether it is on, and a line under it.
+type Turn = (String, String, String, bool, Rc<dyn Fn(&mut Nova)>, Option<String>);
 
 pub(super) fn of_server(
     doc: &mut Document,
     at: NodeId,
-    d: &Desk,
+    nova: &Nova,
+    page: &Page,
     it: &Server,
     stands: &Stands,
-    unasked: bool,
-    named: bool,
+    // Whether nobody has said yet why it does not work, and whether it is the one that is open: the same one on another
+    // computer says only what is its own.
+    (unasked, whole): (bool, bool),
 ) -> NodeId {
+    let d = &nova.desk;
     let (id, name, mailbox) = (it.id, &it.name, it.reach.mailbox());
     let why = if let (Works::No(why), true) = (&it.works, unasked) {
         Some(why).filter(|w| stands.about != **w)
@@ -886,10 +892,7 @@ pub(super) fn of_server(
         None
     };
     let what = if mailbox.is_some() { "Its password is".into() } else { it.keys.join(", ") };
-    // The words of a program. They stand behind a press, and only where nothing else says what it can do.
-    let tools = mailbox.is_none() && services::known(it).is_none() && !it.tools.is_empty();
-    let named = tools && named;
-    let names = it.tools.iter().filter(|_| named).map(|tool| &*tool.name).collect::<Vec<_>>().join(", ");
+    let tools = mailbox.is_none() && !it.tools.is_empty();
 
     // What one switches: its words, its name for the code and for who hears it, and a line under it.
     let does =
@@ -901,7 +904,7 @@ pub(super) fn of_server(
             goes::lets(n, goes, on, move |n| n.act(|d| d.do_server(does)));
         }) as Rc<dyn Fn(&mut Nova)>
     };
-    let mut all = vec![(
+    let mut works = vec![(
         "In use".to_owned(),
         format!("switch-{id}"),
         name.clone(),
@@ -909,11 +912,12 @@ pub(super) fn of_server(
         does(DoServer::Switch { id, on: !it.on }),
         None,
     )];
+    let (mut asks, mut inbox) = (vec![], vec![]);
     if let Some(on) = it.mail {
         let (heard, brings) =
             (format!("What is new in {name}, in the Inbox"), nova_desk::brings::says(it).filter(|_| on));
-        all.push((
-            "What is new there, in the Inbox".into(),
+        inbox.push((
+            "What is new there, in the Inbox".to_owned(),
             format!("mail-{id}"),
             heard,
             on,
@@ -929,8 +933,8 @@ pub(super) fn of_server(
         } else {
             (&READS, goes::from(nova_model::brain::Kind::Message))
         };
-        all.push((
-            "Agents may read it".into(),
+        asks.push((
+            "Agents may read it".to_owned(),
             format!("agents-{id}"),
             heard,
             on,
@@ -942,7 +946,7 @@ pub(super) fn of_server(
     if it.is_post() && services::known(it).is_none_or(|one| !SERVICES.contains(&one.key)) {
         let on = it.thinks;
         let (words, whose) = goes::thinks(it);
-        all.push((
+        inbox.push((
             words.into(),
             format!("thinks-{id}"),
             format!("{words}, {name}"),
@@ -952,7 +956,7 @@ pub(super) fn of_server(
         ));
     }
     // All that a yes there means, for who points at it.
-    let whole = |key: &str| match key.split('-').next() {
+    let whole_of = |key: &str| match key.split('-').next() {
         Some("agents") => format!("{MAY_READ}. {}", READS_MAIL.whole),
         Some("thinks") => goes::thinks(it).1.whole.to_owned(),
         _ => String::new(),
@@ -965,8 +969,8 @@ pub(super) fn of_server(
     for to in d.projects().into_iter().filter(|to| there && d.host_of(to.id.0) == d.host_of(id.0)) {
         let (workspace, on) = (to.id, !it.not_in.contains(&to.id));
         let turns = does(DoServer::SwitchIn { id, workspace, on: !on });
-        all.push((
-            nova_desk::words::in_project(to.name),
+        works.push((
+            words::plain_project(to.name).to_owned(),
             format!("in-{workspace}"),
             format!("{name} in {}", to.name),
             on,
@@ -981,7 +985,9 @@ pub(super) fn of_server(
         && it.works != Works::Trying
         && !nova_desk::brings::changed(it)
     {
-        first.push(way("try", "Try it again", move |n| links(n, |_, d| ask(d, Row::Server(id)))));
+        let again = way("try", "Try it again", move |n| links(n, |_, d| ask(d, Row::Server(id))));
+        // What works needs that only when somebody doubts it.
+        if it.works == Works::Yes { rest.push((Icon::RefreshCw, again)) } else { first.push(again) }
     }
     if it.login == Some(Login::Saved) {
         rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
@@ -989,34 +995,47 @@ pub(super) fn of_server(
     if let Some(address) = mailbox.map(str::to_owned) {
         rest.push((Icon::Pencil, way("password", "Another password", move |n| again(n, &address))));
     }
-    if tools {
-        first.push(way("tools", "What it can do", move |n| links(n, |page, _| page.tools = (!named).then_some(id))));
-    }
     if !it.brings.is_empty() {
         let text = nova_desk::brings::report(it);
         rest.push((Icon::Copy, way("copy", "Copy what was found", move |n| copy(n, text.clone()))));
     }
     // What came with a plugin goes with it.
     if plugin_of(d, Row::Server(id)).is_none() {
-        rest.push((Icon::Trash, way("remove", "Remove", move |n| links(n, |page, d| page.remove_server(d, id)))));
+        first.push(way("remove", "Remove", move |n| links(n, |page, d| page.remove_server(d, id))));
     }
-    ui!(retain doc, at =>
-        <div class="centre-says">
-            if let Some(why) = why { <p>{why}</p> }
-            if !it.keys.is_empty() { <p class="connected-when">{format!("{what} in the key store of the computer")}</p> }
-            if !mays.is_empty() {
-                <div class="connected-line"><span>{format!("In {}, Nova", services::known(it).map_or(&**name, |it| it.name))}</span>
-                    {|doc: &mut Document, at| several(doc, at, &format!("What Nova does in {name}"), "several",
-                        mays.iter().map(|(may, key, words)| (format!("{key}-{id}"), (*words).into(), *may)), it.may(), move |n, may| connect::may(n, id, may))}
-                </div>
-            }
-            for (words, key, heard, on, does, under) in all.iter(), key = key.clone() {
-                <div class="centre-says" title={whole(key)}>
+    let segment = |doc: &mut Document, at: NodeId| {
+        if mays.is_empty() {
+            return at;
+        }
+        let heard = format!("What agents do in {}", services::known(it).map_or(&**name, |it| it.name));
+        let all = mays.iter().map(|(may, key, words)| (format!("{key}-{id}"), (*words).into(), *may));
+        ui!(retain doc, at =>
+            <div class="connected-line tool-may"><span>"Agents"</span>
+                {|doc: &mut Document, at| several(doc, at, &heard, "several", all.clone(), it.may(), move |n, may| connect::may(n, id, may))}
+            </div>
+        )
+    };
+    let lines = |doc: &mut Document, at: NodeId, all: &[Turn]| {
+        ui!(retain doc, at =>
+            <div class="centre-says">for (words, key, heard, on, does, under) in all.iter(), key = key.clone() {
+                <div class="centre-says" title={whole_of(key)}>
                     {|doc: &mut Document, at| { let does = Rc::clone(does); switch_line(doc, at, "connected-line", (words, None), (key, heard), *on, move |n| does(n)) }}
                     if let Some(under) = under { <p class="connected-when">{under}</p> }
                 </div>
-            }
-            if named { <p>{&names}</p> }
+            }</div>
+        )
+    };
+    ui!(retain doc, at =>
+        <div class="centre-says">
+            if let Some(why) = why { <p>{why}</p> }
+            if whole { <div>{|doc: &mut Document, at| service::used(doc, at, d, it)}</div> }
+            if whole { <div>{|doc: &mut Document, at| service::agents(doc, at, nova, page, it)}</div> }
+            if !asks.is_empty() { <div>{|doc: &mut Document, at| lines(doc, at, &asks)}</div> }
+            if tools { <div>{|doc: &mut Document, at| service::tools(doc, at, page, it, segment)}</div> }
+            else { <div>{|doc: &mut Document, at| segment(doc, at)}</div> }
+            if !inbox.is_empty() { <div><h3>"Inbox"</h3>{|doc: &mut Document, at| lines(doc, at, &inbox)}</div> }
+            <div class="use-in"><h3>"Works in"</h3>{|doc: &mut Document, at| lines(doc, at, &works)}</div>
+            if !it.keys.is_empty() { <p class="connected-when">{format!("{what} in the key store of the computer")}</p> }
             <div>{|doc: &mut Document, at| ways_more(doc, at, format!("more-{}", id_of(Row::Server(id))), &first, &rest)}</div>
         </div>
     )

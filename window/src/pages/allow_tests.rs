@@ -84,7 +84,7 @@ fn a_service_asks_for_my_allow_in_a_tab_of_nova_and_then_i_am_back_where_i_press
     assert_eq!(seen(&s.window.nova).closed, [FIRST]);
     s.until("its tick", |s| s.says(&row(id)).contains("Connected"));
     s.opens(&row(id));
-    assert!(s.told(&row(id)).contains("1 tool for every agent"), "{}", s.told(&row(id)));
+    assert_eq!(s.says(".tool-many"), "1 reads, 1 changes things");
 }
 
 /// While I look at something else it waits in its tab, and its end takes me nowhere.
@@ -177,7 +177,7 @@ fn the_same_sign_in_goes_on_in_my_other_browser() {
     allow(&visit);
     s.until("it is there", |s| s.says(&row(id)).contains("Connected"));
     s.opens(&row(id));
-    assert!(s.told(&row(id)).contains("1 tool for every agent"), "{}", s.told(&row(id)));
+    assert_eq!(s.says(".tool-many"), "1 reads, 1 changes things");
     assert_eq!(s.window.nova.went.len(), 1);
 }
 

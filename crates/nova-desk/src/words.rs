@@ -265,6 +265,11 @@ pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
     if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
 }
 
+/// The same where the words before it say that it is a place.
+pub fn plain_project(name: &str) -> &str {
+    if name == NO_PROJECT { "Without a project" } else { name }
+}
+
 /// In the list of a helper that works where this window does not reach.
 pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
 
