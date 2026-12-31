@@ -23,22 +23,25 @@ fn agy(signed_in: bool) -> Screen {
 
 /// Whether somebody is in Devin only a talk says.
 fn one(name: &str, label: &str, signed_in: bool) -> Screen {
+    Screen::with(|data| programs(data, name, label, signed_in))
+}
+
+/// What there is on that computer, before its engine looks.
+fn programs(data: &std::path::Path, name: &str, label: &str, signed_in: bool) {
     crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
-    Screen::with(|data| {
-        let at = data.display().to_string().replace('\\', "/");
-        std::fs::write(data.join("agy.sh"), DOES).unwrap();
-        for (file, is, model, hangs) in [
-            ("in", true, "new", false),
-            ("out", false, "old", false),
-            ("hangs", false, "old", true),
-            ("agents.json", signed_in, "old", false),
-        ] {
-            let all = json!([{"name": name, "label": label, "version": "1.6.5", "signed_in": is, "hangs": hangs,
-                "talks": name == "devin", "says_who": false, "accounts": false, "models": [model],
-                "sign_in": format!("sh '{at}/agy.sh' '{at}' login")}]);
-            std::fs::write(data.join(file), all.to_string()).unwrap();
-        }
-    })
+    let at = data.display().to_string().replace('\\', "/");
+    std::fs::write(data.join("agy.sh"), DOES).unwrap();
+    for (file, is, model, hangs) in [
+        ("in", true, "new", false),
+        ("out", false, "old", false),
+        ("hangs", false, "old", true),
+        ("agents.json", signed_in, "old", false),
+    ] {
+        let all = json!([{"name": name, "label": label, "version": "1.6.5", "signed_in": is, "hangs": hangs,
+            "talks": name == "devin", "says_who": false, "accounts": false, "models": [model],
+            "sign_in": format!("sh '{at}/agy.sh' '{at}' login")}]);
+        std::fs::write(data.join(file), all.to_string()).unwrap();
+    }
 }
 
 fn did(s: &Screen) -> Vec<String> {
@@ -120,6 +123,35 @@ fn another_account_takes_the_place_of_the_only_one_in_one_popup() {
     };
     s.until("the models of the new one", models);
     assert_eq!((terminals(&s), did(&s).len()), (0, 2));
+}
+
+/// All of them are asked again and again while a sign-in runs, and one that is slow holds that answer up. What it says then
+/// about this one is from before, and "The sign-in did not finish" stood there although somebody was in.
+#[test]
+fn who_signed_in_is_in_while_an_answer_from_before_is_still_to_come() {
+    let mut s = Screen::with(|data| {
+        programs(data, "antigravity", "Antigravity", true);
+        // Another one stands beside it, and hangs from the sign-out on.
+        for (file, hangs) in [("agents.json", false), ("out", true), ("in", true)] {
+            let at = data.join(file);
+            let mut all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+            all.push(json!({"name": "slow", "label": "Slow", "version": "1.0.0", "signed_in": true, "hangs": hangs}));
+            std::fs::write(at, serde_json::to_vec(&all).unwrap()).unwrap();
+        }
+    });
+    connected(&mut s);
+    s.until("its row", |s| row(s).starts_with("Antigravity, signed in"));
+    chooses(&mut s, "Change account");
+    s.press("#yes");
+    s.until("the new one is asked for", |s| did(s) == ["logout", "login"]);
+    s.until("the list says that the old one is out", |s| {
+        let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
+        all.iter().any(|it| it.name == "antigravity" && it.signed_in == Some(false))
+            && s.window.nova.desk.asks_agents(0)
+    });
+    goes(&s, "in");
+    s.until("they are in", |s| s.says(".yes-done") == "Done" || !s.says(".yes-title").starts_with("Change"));
+    assert_eq!(s.says(".yes-done"), "Done", "{}", s.says(".yes-title"));
 }
 
 #[test]
