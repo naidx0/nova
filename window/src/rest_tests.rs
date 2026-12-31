@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 use std::process::{Child, Command, Stdio};
+#[cfg(not(windows))]
 use std::time::Duration;
 
 use nova_desk::{HERE, Reach, View};
@@ -11,7 +12,9 @@ use stencil_ui::{InputEvent, Key, Modifiers};
 use crate::files::Stage;
 use crate::nova::{WALL, box_id, now};
 use crate::talk::tests::page_png;
-use crate::tests::{Screen, notes};
+use crate::tests::Screen;
+#[cfg(not(windows))]
+use crate::tests::notes;
 
 /// What is alive in the heap of this program, in bytes.
 #[cfg(target_os = "linux")]
@@ -99,6 +102,7 @@ pub fn goes_away(s: &mut Screen, engine: Engine) {
 /// A picture later. It goes as far as the scene, for the kit lets go of nothing that it has yet to draw.
 fn draws(s: &mut Screen) {
     s.run(100.0);
+    #[cfg(not(windows))]
     s.scene();
 }
 
@@ -229,6 +233,7 @@ fn a_file_that_nobody_looks_at_holds_little_more_than_its_words() {
 /// How long the first picture takes of each of twenty talks to which one comes back, a moment after one left it and after
 /// more than five minutes, and what the pictures of a talk that streams take while the twenty let go: its longest ones, and
 /// those of the second in which it happens. Without the graphics card. `NOVA_PICTURES=<folder>` writes the numbers there.
+#[cfg(not(windows))]
 #[test]
 #[ignore = "a measurement"]
 fn what_the_way_back_takes() {
