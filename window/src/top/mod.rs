@@ -681,6 +681,8 @@ impl Top {
                     (true, false) => CLOSE,
                     (false, here) => AROUND + if here { CROSS } else { 0.0 },
                 };
+            // A press on it takes no word away. The cross lies over the end of what it said behind the others.
+            let room = if tab.here { room.max(behind) } else { room };
             let fits = |it: &&str| self.names.get(*it).is_none_or(|wide| *wide <= room);
             if self.signs && !tab.here {
                 return String::new();
