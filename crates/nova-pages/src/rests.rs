@@ -134,12 +134,48 @@ mod tests {
         }
     }
 
+    /// So many of the bar, all out of sight for this long.
+    fn unseen(many: u64, long: Duration, now: Instant) -> Vec<Slept> {
+        let mut all = tabs(many, now);
+        all.iter_mut().for_each(|tab| tab.used = now - long);
+        all
+    }
+
     #[test]
-    fn no_time_puts_one_of_the_bar_away() {
+    fn half_an_hour_out_of_sight_puts_those_of_the_bar_away_but_for_the_last_three() {
+        let (now, half) = (now(), Duration::from_secs(1_800));
+        for free in [Free::Enough, Free::Little] {
+            let early = unseen(5, half - Duration::from_secs(1), now);
+            assert_eq!(goes(&early, of(24, free), now), [0usize; 0], "{free:?}");
+            // The one in front is one of the three.
+            let mut all = unseen(5, half, now);
+            (all[4].used, all[4].stays) = (now, true);
+            assert_eq!(goes(&all, of(24, free), now).len(), 2, "{free:?}");
+            // However little they weigh.
+            all.iter_mut().for_each(|tab| tab.weighs = Some(1));
+            assert_eq!(goes(&all, of(24, free), now).len(), 2, "{free:?}");
+            assert_eq!(goes(&all[2..], of(24, free), now), [0usize; 0], "{free:?}");
+        }
+    }
+
+    #[test]
+    fn no_time_puts_one_away_that_is_pinned_or_stands_in_the_window() {
+        let now = now();
+        let mut all = unseen(6, Duration::from_secs(80_000), now);
+        (all[0].stays, all[1].stays) = (true, true);
+        let gone = goes(&all, of(24, Free::Enough), now);
+        assert!(!gone.is_empty() && !gone.contains(&0) && !gone.contains(&1), "{gone:?}");
+    }
+
+    /// Two windows, and in each a tab of the same number with two pages.
+    #[test]
+    fn of_all_windows_together_three_tabs_stay_and_two_pages_side_by_side_are_one_of_them() {
         let now = now();
         let mut all = tabs(8, now);
-        all.iter_mut().for_each(|tab| tab.used -= Duration::from_secs(80_000));
-        assert_eq!(goes(&all, of(24, Free::Little), now), [0usize; 0]);
+        all.iter_mut().for_each(|tab| tab.used -= Duration::from_secs(1_800));
+        (all[6].tab, all[7].tab) = (Some((1, 7)), Some((1, 7)));
+        (all[4].tab, all[5].tab) = (Some((2, 7)), Some((2, 7)));
+        assert_eq!(goes(&all, of(24, Free::Enough), now), [0, 1, 2]);
     }
 
     #[test]
