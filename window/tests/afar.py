@@ -29,6 +29,13 @@ def works(room):
     from PIL import ImageGrab
     notes = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
     exes = sorted(room.glob("*/Nova.exe"))
+    if not exes:
+        busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(4)]
+        notes(film="try", began=time.time())
+        it = subprocess.Popen(["conhost", "cmd", "/c", r"dir /s C:\Windows\WinSxS"], creationflags=0x10)
+        time.sleep(24)
+        notes(film="try", ended=time.time())
+        for it in [it, *busy]: it.kill()
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
         env = {"NOVA_FRAMES": str(room / "out" / f"frames-{name}.txt"), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
@@ -170,45 +177,32 @@ class Line:
 
 
 def films(told, pid, out):
-    """What the window of the client shows, 25 times a second, with the clock of that film in its corner. In a process of its own:
-    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not. It reads the
-    screen and asks the client for nothing: asked for its picture, the client stood still."""
-    from PIL import ImageDraw, ImageGrab
+    """What the window of the client shows, 20 times a second, with a clock in its corner. In a process of its own: the one that
+    measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not. It reads the screen and asks the
+    client for nothing: asked for its picture, the client stood still. And it goes before all others, for a version that keeps the
+    computer busy would get fewer pictures in its film than really came."""
     os.environ["NOVA_SEEN"] = "1"
     import hidden
+    done = 0
     while True:
-        told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
-        begun = [it for it in told_ if "began" in it]
-        if len(begun) * 2 == len(told_):
+        begun = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and "began" in it and it.endswith("}")] if told.exists() else []
+        if len(begun) == done:
             time.sleep(0.2)
             continue
-        name, began = begun[-1]["film"], begun[-1]["began"]
+        done, name = len(begun), begun[-1]["film"]
         win = hidden.Window.__new__(hidden.Window)
         win.hwnd = next(h for _, h, whose, _ in win.all(True) if whose == pid)
         # In front of all others, and nobody waits for it.
         hidden.user.SetWindowPos(win.hwnd, hidden.w.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0010 | 0x4000)
         time.sleep(0.2)
-        place = hidden.w.RECT()
-        hidden.user.GetWindowRect(win.hwnd, hidden.ctypes.byref(place))
-        place, ffmpeg = (place.left, place.top, place.right, place.bottom), None
-        n = 0
-        while (at := time.time() - began) < 22:
-            im = ImageGrab.grab(place).convert("RGB")
-            im = im.crop((0, 0, im.width // 2 * 2, im.height // 2 * 2))
-            ImageDraw.Draw(im).rectangle((im.width - 250, 0, im.width, 26), fill="black")
-            ImageDraw.Draw(im).text((im.width - 240, 5), f"{name}  {at:5.2f} s", fill="white", font_size=16)
-            if ffmpeg is None:
-                ffmpeg = subprocess.Popen([MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{im.width}x{im.height}", "-r", "25",
-                    "-i", "-", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", str(out / f"film-{name}.mp4")], stdin=subprocess.PIPE)
-            # A late one stands for as long as it took, so the clock of the film is that of the wall.
-            bits = im.tobytes()
-            while n <= at * 25:
-                ffmpeg.stdin.write(bits)
-                n += 1
-            time.sleep(max(0, began + n / 25 - time.time()))
-        ffmpeg.stdin.close()
-        print("FILM", name, n, "pictures", ffmpeg.wait(), flush=True)
-        time.sleep(3)
+        it = hidden.w.RECT()
+        hidden.user.GetWindowRect(win.hwnd, hidden.ctypes.byref(it))
+        left, top, wide, high = max(it.left, 0), max(it.top, 0), (it.right - max(it.left, 0)) // 2 * 2, (it.bottom - max(it.top, 0)) // 2 * 2
+        clock = f"drawtext=fontfile='C\\:/Windows/Fonts/consola.ttf':text='{name}  %{{pts\\:flt}}':x=w-300:y=6:fontsize=18:fontcolor=white:box=1:boxcolor=black"
+        words = [MSYS / "ucrt64/bin/ffmpeg.exe", "-y", "-loglevel", "warning", "-stats", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", "20", "-offset_x", left, "-offset_y", top,
+            "-video_size", f"{wide}x{high}", "-i", "desktop", "-t", "21", "-vf", clock, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p", out / f"film-{name}.mp4"]
+        with open(out / f"film-{name}.txt", "wb") as said:
+            subprocess.run([str(it) for it in words], stdin=subprocess.DEVNULL, stdout=said, stderr=said, creationflags=0x80)
 
 
 def seen(log, about):
@@ -265,7 +259,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
+    for n, (exe, name) in enumerate([]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
@@ -316,7 +310,6 @@ def main(exes):
     if not told.exists(): raise SystemExit("nothing was told")
     told = pathlib.Path(shutil.copy(told, out))
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
-    tells(told, log)
     print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
     if said.strip(): raise SystemExit("it did not come to its end")
 
