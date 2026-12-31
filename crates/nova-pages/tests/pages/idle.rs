@@ -175,3 +175,50 @@ fn what_the_first_page_takes_after_a_long_rest() {
         println!("EACH {name}: {:.0?}", all.iter().map(|it| it[0]).collect::<Vec<_>>());
     }
 }
+
+/// Now and then a page by key came only after five seconds, right after the engine had gone. Who was still there meanwhile?
+#[test]
+#[ignore = "it only measures"]
+fn what_holds_up_the_first_page_after_the_engine_went() {
+    let (data, w) = crate::world();
+    let room = Room::new(w.window);
+    let cookies = data.path().join("EBWebView").join("WV2Profile_mine").join("Network").join("Cookies");
+    let free = || {
+        use std::os::windows::fs::OpenOptionsExt;
+        let one = std::fs::OpenOptions::new().read(true).share_mode(0).open(&cookies);
+        one.map_or_else(|why| format!("{why}"), |_| "free".into())
+    };
+    for turn in 0..60 {
+        w.pages.idle_after(Duration::from_millis(1));
+        w.pages.warm();
+        w.until("the end of the engine", || !runs(&w));
+        w.pages.idle_after(Duration::from_secs(600));
+        w.wait(Duration::from_millis([20, 200, 1000][turn % 3]));
+        let (was, others) = (free(), w.all_engines());
+        w.clear();
+        let began = Instant::now();
+        let page = w.pages.open(Profile::Mine, &w.site.at("/count"));
+        w.pages.place(page, room.place([0, 0, 1000, 800], 1.0, false));
+        w.pages.watch(page, Some(Watch { wide: 400, high: 300, every: Duration::from_millis(16) }));
+        let (mut lines, mut had, mut heard) = (vec![], (String::new(), vec![]), 0);
+        w.until("its first picture", || {
+            let at = began.elapsed().as_millis();
+            let now = (if at > 600 { free() } else { String::new() }, w.all_engines());
+            if now != had {
+                lines.push(format!("{at}: {now:?}"));
+                had = now;
+            }
+            for (_, news) in w.news.borrow().iter().skip(heard) {
+                heard += 1;
+                lines.push(format!("{at}: {}", format!("{news:?}").chars().take(90).collect::<String>()));
+            }
+            w.heard(page, |n| matches!(n, News::Seen { .. }))
+        });
+        let took = began.elapsed().as_millis();
+        println!("EACH {turn} {took} ms, before: {was} {others:?}");
+        if took > 1000 || turn < 2 {
+            println!("SLOW {}", lines.join("\nSLOW "));
+        }
+        w.pages.close(page);
+    }
+}
