@@ -75,6 +75,15 @@ pub(super) fn opened(s: &mut Screen) {
         s.press("#connections");
         s.run(400.0);
     }
+    // Where the two halves stand in turn, this is in the one to add from.
+    let it = s.one("#setup-here");
+    if s.rect(it)[2] == 0.0 {
+        s.press("#half-add");
+        s.run(400.0);
+    }
+    let it = s.one("#setup-here");
+    s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
+    s.run(64.0);
     s.press("#setup-here");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
@@ -192,6 +201,10 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     assert!(s.all("#set-edge :is(.ico, .site-mark)").is_empty(), "Edge has only its name");
     s.over_nothing();
     s.run(400.0);
+    // It is glass, and what shines through from the page is no box of a sign.
+    let page = s.one(".shop");
+    s.window.ui.set_style(page, "visibility: hidden");
+    s.run(300.0);
     let mut begin = vec![];
     for line in s.all(".set-up .set-line") {
         let (row, name) = (s.rect(line), s.part(line, ".set-name"));

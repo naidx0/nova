@@ -17,7 +17,7 @@ use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::places;
-use super::row::{self, Way, switch_line, way, ways_more};
+use super::row::{Way, switch_line, way, ways_more};
 use super::{At, Field, Links, List, Page, accounts, connect, links, may_one, open, shop};
 use crate::clock;
 use crate::devices::{self, Devices};
@@ -28,8 +28,7 @@ use crate::nova::Nova;
 use crate::pages::makes;
 use crate::press::{Press, press, soon};
 use crate::rove::several;
-use crate::signs;
-use crate::signs::boxed::{Of, sign_of, theirs};
+use crate::signs::boxed::Of;
 use crate::start::Icon;
 
 /// Under the pointer: why that is asked at all.
@@ -401,7 +400,7 @@ impl Line {
             .ends
             .iter()
             .map(|it| &**it)
-            .filter(|it| !self.told.contains(*it) && *it != self.about && !it.starts_with("Through "));
+            .filter(|it| !self.told.contains(it.strip_prefix("Through ").unwrap_or(it)) && *it != self.about);
         listed(&[&*self.name, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
     }
 
@@ -608,73 +607,9 @@ pub(super) fn seen(about: &str) -> String {
 pub enum Mark {
     /// Nova looks how it stands.
     Waits,
-    Nothing,
     Is(Option<Of>, Icon),
-}
-
-/// One row of Connections or Skills: picture, words, state and tick, optional action, and a second line when opened.
-#[allow(clippy::too_many_arguments)]
-pub fn plug_row(
-    doc: &mut Document,
-    at: NodeId,
-    page: &Page,
-    row: At,
-    class: &str,
-    comes: bool,
-    mark: Mark,
-    gone: Option<&Absent>,
-    head: (&str, &str, Option<&str>, &str),
-    silent: Option<Ms>,
-    end_of: (&[&str], bool, bool),
-    action: Option<(&str, bool, Press)>,
-    more: impl Fn(&mut Document, NodeId) -> NodeId,
-) -> NodeId {
-    let (at_it, open) = (page.at == Some(row), page.open == Some(row));
-    let (title, about, note, extra) = head;
-    let read = if class == "row-of plug-row" { seen(about) } else { about.into() };
-    // The row of that computer has the mark on its own picture, and says since when. Another one has the sign of it.
-    let heard = [title, about, extra].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
-    let (mut all, mut button) = (NodeId::default(), NodeId::default());
-    let computer = matches!(row, At::Connected(Row::This | Row::Computer(_) | Row::Way | Row::Phone(_) | Row::Offer));
-    // With a time in it, it is said anew each time that this is another one.
-    let label = silent.is_none().then_some(&heard);
-    let node = ui!(retain doc, at =>
-        <div ref={&mut all} id={row::id_of(row)} class={class} class:here={at_it} class:open={open} class:comes={comes} role="group" aria-label={label.cloned()}>
-            <div class="plug-line">
-                <button ref={&mut button} class="entry plug-entry" aria-expanded={open.to_string()} aria-label={label.cloned()}
-                    on:click={press(move |n| {
-                        links(n, |page, _| page.toggle(row));
-                        // Whoever looks at a computer that is away wants it there.
-                        if matches!(row, At::Connected(Row::Computer(_))) { n.retry_connections(); }
-                        // What one can do with it stands at its end.
-                        n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
-                    })}>
-                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| theirs(doc, at, |doc, at| signs::asleep(doc, at, it.made))}</i> }
-                    else if let Mark::Is(of, icon) = mark { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> }
-                    else { <span>if let Mark::Waits = mark { {|doc: &mut Document, at| signs::waits(doc, at)} }</span> }
-                    <span class="plug-what">
-                        <b class:fades={!open}>{title}</b>
-                        if let Some(then) = silent { <span class:fades={!open}>{|doc: &mut Document, at| clock::tells(doc, at, then, |ms| seen(&words::silent(ms)))}</span> }
-                        else if let Some(it) = gone.filter(|_| !computer) { <span>{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }
-                        else if !read.is_empty() { <span class:fades={!open}>{&read}</span> }
-                        if let Some(note) = note { <span class="skill-note">{note}</span> }
-                    </span>
-                </button>
-                // The ticks stand under each other at the end.
-                if let Some((words, false, does)) = &action { <button id={format!("does-{}", row::id_of(row))} class="act bare" data-does="does" on:click={Press::clone(does)}>{*words}</button> }
-                {|doc: &mut Document, at| end(doc, at, end_of.0, end_of.1, end_of.2)}
-                if let Some((words, true, does)) = &action { <button id={format!("does-{}", row::id_of(row))} class="act main" data-does="does" on:click={Press::clone(does)}>{*words}</button> }
-            </div>
-            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="entry-more plug-more">{|doc: &mut Document, at| more(doc, at)}</div>))}
-        </div>
-    );
-    if let Some(then) = silent {
-        for it in [all, button] {
-            let (title, extra) = (title.to_owned(), extra.to_owned());
-            clock::names(doc, it, "aria-label", then, move |ms| listed(&[&title, &words::silent(ms), &extra]));
-        }
-    }
-    node
+    /// A computer that is away.
+    Away(nova_model::computer::Kind),
 }
 
 pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
@@ -768,12 +703,21 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     });
     // What is missing says the press already, and by the name that one gets it under.
     let gets = it.does.as_ref().filter(|_| it.bad).and_then(|(words, _)| words.strip_prefix("Get "));
+    // What is wrong on another computer says on which.
+    let whose =
+        elsewhere.filter(|_| it.bad && gone.is_none()).map(|at| format!("{}: ", d.nick(at))).unwrap_or_default();
     // GitHub is no server, and says there only that it is signed in.
     let what = known.filter(|_| good && ours && server.is_none()).map(|it| it.what.to_owned());
     Line {
         at: At::Connected(row),
-        about: gets.map_or_else(|| seen(&it.about), |it| format!("Needs {it}")),
-        mark: if waits { Mark::Waits } else { picture(d, row, known) },
+        about: gets.map_or_else(|| format!("{whose}{}", seen(&it.about)), |it| format!("Needs {it}")),
+        mark: match row {
+            _ if waits => Mark::Waits,
+            Row::Computer(at) if d.absent(at).is_some() => {
+                Mark::Away(d.absent(at).map(|it| it.made).unwrap_or_default())
+            }
+            _ => picture(d, row, known),
+        },
         told: gets.map(|it| format!("Needs {it}")).or(what).unwrap_or_else(|| it.about.clone()),
         ends: [away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
             .into_iter()
@@ -790,18 +734,6 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         name: title,
         act: action,
     }
-}
-
-/// The end of a row: what is unusual about it, and the tick of what works. New: it says so in green.
-pub fn end(doc: &mut Document, at: NodeId, says: &[&str], good: bool, just: bool) -> NodeId {
-    let says = says.iter().filter(|it| !it.is_empty()).map(|it| (*it).to_owned()).collect::<Vec<_>>();
-    ui!(retain doc, at =>
-        <span class="plug-end" class:good={just}>
-            for word in says.iter(), key = word.clone() { <span class="plug-state fades">{word}</span> }
-            if just { <span>"Connected"</span> }
-            if good { <i:check/> }
-        </span>
-    )
 }
 
 /// The second line: what was seen, when, and what else one can do.
@@ -842,6 +774,11 @@ fn computer(d: &Desk, row: Row) -> Option<usize> {
         Row::Computer(at) => Some(at),
         _ => None,
     }
+}
+
+/// Whether this computer said already which ones it has.
+pub(super) fn knows_agents(d: &Desk) -> bool {
+    here(d).and_then(|at| d.agents_at(at)).is_some()
 }
 
 fn agents(d: &Desk) -> &[AgentInfo] {
@@ -1105,7 +1042,7 @@ mod tests {
         desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
         let sign = |at: u8| match picture(&desk, Row::Phone([at; 32]), None) {
             Mark::Is(_, sign) => Some(sign),
-            Mark::Waits | Mark::Nothing => None,
+            Mark::Waits | Mark::Away(_) => None,
         };
         assert_eq!((sign(1), sign(2)), (Some(Icon::Phone), Some(marks::computer(Default::default()))));
     }

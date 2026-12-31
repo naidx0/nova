@@ -270,8 +270,7 @@ fn an_agent_that_is_here_and_signed_out_is_the_only_question() {
     assert_eq!(minute(&s), PLANS);
     s.press(".minute-else");
     s.until("the list of agents", |s| !s.all(".shop").is_empty());
-    s.key(stencil_ui::Key::Escape, Default::default());
-    s.run(300.0);
+    s.leaves();
     s.press("#could-codex");
     s.until("its sign-in, not its installer", |s| typed(s).contains("echo Welcome"));
     assert!(!typed(&s).contains("chatgpt.com"));
@@ -353,7 +352,7 @@ fn an_answer_is_taken_with_its_number() {
 
     let mut s = nobody();
     s.key(Key::Char('7'), Default::default());
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
     assert!(s.window.nova.see::<super::Minute>().brings.is_none(), "what lies over the question has the keys");
@@ -802,8 +801,8 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     s.press("#add-agent");
     let row = |s: &Screen| codex_row(s).map(|it| s.window.ui.text_content(it)).unwrap_or_default();
     s.until("its row", |s| row(s).contains("Install"));
-    let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
-    s.press_with(does, stencil_ui::PointerButton::Primary);
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    s.acts(&format!("#{id}"));
     s.until("it runs", |s| typed(s).contains("until"));
     s.press("#new-tab");
     s.run(300.0);
@@ -816,10 +815,16 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     assert_eq!(s.says(".note"), "", "the row says it now, and nothing lies over the list");
 
     std::fs::remove_file(&go).unwrap();
-    let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
-    s.press_with(does, stencil_ui::PointerButton::Primary);
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    s.acts(&format!("#{id}"));
     s.until("it runs again", |s| typed(s).contains("until"));
     s.press("#connections");
+    s.run(300.0);
+    s.press("#half-add");
+    let more = s.one("#add-agent");
+    s.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Nearest);
+    s.run(64.0);
+    s.press("#add-agent");
     s.until("the list", |s| codex_row(s).is_some());
     assert!(!row(&s).contains("The disk is full"), "that was the time before: {}", row(&s));
     std::fs::write(&go, "").unwrap();
@@ -835,14 +840,10 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     assert_eq!(s.says(".note"), "", "who looks at the list reads it there");
     assert!(row(&s).contains("Did not install. The disk is full"), "what it is about, then one sentence: {}", row(&s));
 
-    let first = s.all("[id^=\"program-\"]").into_iter().min_by(|a, b| s.rect(*a)[1].total_cmp(&s.rect(*b)[1])).unwrap();
-    let entry = s.part(first, ".entry");
-    s.press_with(entry, stencil_ui::PointerButton::Primary);
-    s.run(600.0);
-    let first = s.one(".plug-row.open");
-    let [_, top, ..] = s.rect(first);
-    let [_, y, _, h] = s.rect(s.all("#add-agent")[0]);
-    assert!((top - y - h - 8.0).abs() < 0.5, "between its plate and the press above it: {}", top - y - h);
+    // Opened it has the reason too, and the press that tries it once more.
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    let open = s.opens(&format!("#{id}"));
+    assert!(s.says(&open).contains("The disk is full") && s.says(&open).contains("Install"), "{}", s.says(&open));
 }
 
 /// Its row among the connections, wherever that stands now.
@@ -1182,7 +1183,7 @@ fn the_terminal_of_a_sign_in_from_the_connections_goes_too() {
     let mut s = Screen::with(|data| agents(data, &fig(false)));
     s.press("#connections");
     s.until("its row", |s| !s.all("[id^=\"program-\"] [data-does=\"does\"]").is_empty());
-    s.acts("[id^=\"program-\"]");
+    s.acts(".shop-need[id^=\"program-\"]");
     s.until("the sign-in is over", |s| typed(s).contains("\nWelcome\n"));
     let it = s.window.nova.desk.things().find(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })).unwrap().id;
     s.until("its shell asks for more", |s| crate::terminal::rests(&s.window.nova, it));

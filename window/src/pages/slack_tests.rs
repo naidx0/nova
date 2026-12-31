@@ -109,7 +109,9 @@ fn an_app_of_my_own_brings_slack_and_i_only_press_create_and_allow() {
     allow(&visit);
     s.until("it is said", |s| s.says(".note").contains("Slack is connected"));
     assert_eq!(*apps.lock().unwrap(), [APP]);
-    s.until("its tick, where I pressed", |s| row(s, id).contains("No new talks"));
+    s.until("its tick, where I pressed", |s| s.works(&format!("#server-{id}")));
+    s.opens(&format!("#server-{id}"));
+    assert!(row(&s, id).contains("No new talks"), "{}", row(&s, id));
     assert!(s.window.nova.went.is_empty(), "no other browser opened");
     assert!(seen(&s.window.nova).slack.is_none());
 }

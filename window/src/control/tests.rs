@@ -796,7 +796,13 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     let [x, y, w, h] = place(&mut s);
     assert_eq!([x + w / 2.0, y + h / 2.0], [720.0, 450.0], "in the middle");
     // Left and right go from list to list, and none is larger than another.
-    for (goes, name) in [(Key::Right, "General"), (Key::Right, "Keys"), (Key::Left, "General"), (Key::Right, "Keys"), (Key::Left, "General")] {
+    for (goes, name) in [
+        (Key::Right, "General"),
+        (Key::Right, "Keys"),
+        (Key::Left, "General"),
+        (Key::Right, "Keys"),
+        (Key::Left, "General"),
+    ] {
         key(&mut s, goes);
         s.run(100.0);
         assert_eq!((s.says(".set-list.on"), s.says(".set-head h2")), (name.into(), name.into()));
@@ -1461,7 +1467,7 @@ fn connects(s: &mut Screen, words: &str) {
 
 /// The page for a phone has an address.
 pub fn phones_go_to(s: &mut Screen, page: &str) {
-    super::change(&mut s.window.nova, |it, _| it.connected.page = Some(page.into()));
+    super::links(&mut s.window.nova, |it, _| it.connected.page = Some(page.into()));
 }
 
 /// The browser opened so many times by now, and there the person presses Allow.
@@ -1808,7 +1814,10 @@ fn with_open(what: &str) -> Screen {
         "agents" => s.press("#add-agent"),
         "unknown" => connects(&mut s, "Acme Tracker"),
         "looked" => connects(&mut s, "npx -y no-such-server-anywhere"),
-        _ => s.press("#join"),
+        _ => {
+            s.press("#add-computer");
+            s.press("#join");
+        }
     }
     s.run(600.0);
     s
@@ -1817,16 +1826,20 @@ fn with_open(what: &str) -> Screen {
 /// "Dont see why we have these indents on settings": there were four left edges in one column.
 #[test]
 fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
-    let holds = |s: &mut Screen, name: &str| {
+    let holds = |s: &mut Screen, page: &str, name: &str| {
         for wide in WIDE {
             s.window.ui.set_viewport(wide, 1400.0, 1.0);
             s.run(400.0);
-            let page = s.one(".set-page");
-            s.one_edge(page, "nothing", &format!("{name} at {wide}"));
+            let page = s.one(page);
+            // The words of the field stand behind its sign, and its ground on the edge.
+            s.one_edge(page, ".shop-field input, .shop-field .act, .connect input", &format!("{name} at {wide}"));
         }
     };
+    // What is open in Connections, under its sign and its name.
     for what in OPENS {
-        holds(&mut with_open(what), what);
+        let mut s = with_open(what);
+        let page = if s.all(".shop-more").is_empty() { ".shop-in" } else { ".shop-more" };
+        holds(&mut s, page, what);
     }
     let mut s = Screen::new();
     connected(&mut s);
@@ -1836,7 +1849,7 @@ fn each_page_of_the_settings_has_one_left_and_one_right_edge() {
         if *name == "set-up" {
             continue;
         }
-        holds(&mut s, name);
+        holds(&mut s, ".set-page", name);
     }
 }
 
@@ -3007,6 +3020,9 @@ fn a_skill_says_when_the_switch_is_not_the_whole_truth() {
         in_place(s, "notes", ".of-in").contains("Claude Code always has it")
     });
 }
+
+/// The line of a plugin, or what it needs over that.
+const PLUGIN: &str = ".shop-yours [id^=plugin-row-]";
 
 /// The row of a skill, by its name.
 fn skill_row(s: &Screen, name: &str) -> NodeId {
@@ -4831,6 +4847,8 @@ fn what_may_change_things_waits_for_one_word() {
     connects(&mut s, &site.link());
     allows(&mut s, 1);
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
+    s.until("it works", |s| s.works(&row));
+    let open = s.opens(&row);
     s.until("only the one that reads", |s| s.told(&row).contains("1 tool for every agent"));
     let id = s.window.nova.desk.servers()[0].id;
     let plants = |s: &mut Screen| {
@@ -4841,11 +4859,11 @@ fn what_may_change_things_waits_for_one_word() {
     plants(&mut s);
     assert!(!site.calls().contains(&"plant".into()), "{:?}", site.calls());
     connected(&mut s);
-    s.press(&format!("{row} .entry"));
-    let on = |s: &Screen| s.says(&format!("{row} [role=\"radiogroup\"] .on"));
+    s.opens(&row);
+    let on = |s: &Screen| s.says(&format!("{open} [role=\"radiogroup\"] .on"));
     // Nothing of it comes into the Inbox, so there is nothing to press either.
     assert_eq!(
-        (s.says(&format!("{row} [role=\"radiogroup\"]")), on(&s)),
+        (s.says(&format!("{open} [role=\"radiogroup\"]")), on(&s)),
         ("ReadsAgents may too".into(), "Reads".into())
     );
     s.press(&format!("#agents-may-{id}"));
@@ -5412,25 +5430,21 @@ fn preview_a_plugin_and_cancel() {
     assert!((words[1] + words[3] / 2.0 - switch[1] - switch[3] / 2.0).abs() <= 0.5, "{words:?} {switch:?}");
     s.press("#plugin-part-2");
     s.press("#plugin-add");
-    s.until("installed", |s| s.all("[id^=plugin-row-] .entry").len() == 1);
+    s.until("installed", |s| s.all(PLUGIN).len() == 1);
     let mut s = s.again();
     connected(&mut s);
-    s.until("in Connections after restart", |s| s.all("[id^=plugin-row-] .entry").len() == 1);
-    s.opens("[id^=plugin-row-]");
-    assert_eq!(s.each(".plug-more code"), ["Command /pour", "Skill /cup"]);
-    // As every row of Connections: its words on the edge of the others, no card in a card, one kind of button. It has no sign.
-    assert_eq!(
-        (s.all("[id^=plugin-row-] .plug-entry .ico").len(), s.all("[id^=plugin-row-] .plug-looked").len()),
-        (0, 0)
-    );
+    s.until("in Connections after restart", |s| s.all(PLUGIN).len() == 1);
+    s.opens(PLUGIN);
+    assert_eq!(s.each(".shop-more code"), ["Command /pour", "Skill /cup"]);
+    // As all that is open there: one edge under its name, no card in a card, one kind of button.
+    assert_eq!(s.all(".shop-open .plug-looked").len(), 0);
     let left = |s: &mut Screen, what: &str| {
         let it = s.all(what)[0];
         s.rect(it)[0]
     };
-    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, ".set-head h2"));
-    assert_eq!(left(&mut s, "[id^=plugin-row-] .plug-what"), left(&mut s, "[id^=plugin-row-] code"));
-    assert_eq!(left(&mut s, "#remove-plugin"), left(&mut s, "[id^=plugin-row-] code"));
-    assert!(!s.says(".plug-more").contains("Startup"), "it has none");
+    assert_eq!(left(&mut s, ".shop-of"), left(&mut s, ".shop-more code"));
+    assert_eq!(left(&mut s, "#remove-plugin"), left(&mut s, ".shop-more code"));
+    assert!(!s.says(".shop-more").contains("Startup"), "it has none");
     assert!(s.window.nova.desk.servers().is_empty());
     shots(&mut s, "installed");
     s.press("#remove-plugin");
@@ -5455,27 +5469,17 @@ fn a_plugin_with_a_server_is_one_row_that_says_how_the_server_stands() {
         s.until("the preview", |s| s.all("#plugin-add").len() == 1);
         s.press("#plugin-add");
         s.until("its server was tried", |s| matches!(s.window.nova.desk.servers()[..], [it] if !matches!(it.works, nova_model::servers::Works::Trying)));
-        s.until("its row", |s| s.all("[id^=plugin-row-] .entry").len() == 1);
+        s.until("its row", |s| s.all(PLUGIN).len() == 1);
         s.run(300.0);
         assert!(s.all("[id^=server-]").is_empty(), "{}", s.says(".shop"));
+        assert_eq!(s.works(PLUGIN), works, "{}", s.says(".shop-yours"));
+        assert_eq!(s.all(".shop-yours [data-does=\"does\"]").len(), usize::from(!works), "{}", s.says(".shop-yours"));
+        let open = s.opens(PLUGIN);
         assert_eq!(
-            s.all("[id^=plugin-row-] .plug-end .ico").len(),
-            usize::from(works),
-            "{}",
-            s.says("[id^=plugin-row-]")
-        );
-        assert_eq!(
-            s.all("[id^=plugin-row-] [data-does=\"does\"]").len(),
-            usize::from(!works),
-            "{}",
-            s.says("[id^=plugin-row-]")
-        );
-        s.opens("[id^=plugin-row-]");
-        assert_eq!(
-            (!s.all("[id^=plugin-row-] [role=switch]").is_empty(), s.says(".plug-more").matches("Remove").count()),
+            (!s.all(&format!("{open} [role=switch]")).is_empty(), s.says(&open).matches("Remove").count()),
             (true, 1),
             "{}",
-            s.says(".plug-more")
+            s.says(&open)
         );
         s.press("#remove-plugin");
         s.until("removed with its server", |s| {
@@ -5544,9 +5548,10 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Check everything".to_owned()));
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
-    for (id, name) in [("add-computer", "A computer"), ("add-agent", "An agent"), ("add-mailbox", "A mailbox")] {
+    for (id, name) in [("add-computer", "A computer"), ("add-mailbox", "A mailbox")] {
         assert_eq!(s.says(&format!("#{id}")), name);
     }
+    assert!(s.all("#add-agent").is_empty(), "the only one that there is, is here");
     assert_eq!(s.says(".shop h2"), "What do you work with?");
     assert_eq!(
         s.window.ui.attr(s.one("#connect"), "placeholder").unwrap().text().unwrap(),

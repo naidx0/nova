@@ -1823,7 +1823,7 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     for site in ["open.example", "shut.example", "other.example"] {
         super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
     }
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
         s.press(&format!("[id='site-{site}'] .plug-entry"));
@@ -2305,7 +2305,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     signed(&mut s);
     offers(&mut s, "bob");
     s.press(".page-sign .page-way:not(.page-does)");
-    s.press("#connections");
+    websites(&mut s);
     s.run(300.0);
     // No to keeping is in the same list.
     assert_eq!(s.each(".fills-name"), ["shop.example New passwords not kept"]);
@@ -2327,7 +2327,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     s.press("#note-undo");
     s.run(300.0);
     // A press on the note puts the settings away, as every press beside them.
-    s.press("#connections");
+    websites(&mut s);
     s.run(300.0);
     assert_eq!(s.each(".fills-name"), both, "each as it was");
     for n in 0..9 {
@@ -2384,7 +2384,7 @@ fn pictures_of_where_nothing_is_filled_in() {
             }
             super::signed::asks_never(&mut s.window.nova, "figma.com", true);
             super::signed::asks_never(&mut s.window.nova, "github.com", true);
-            s.press("#connections");
+            websites(&mut s);
             s.run(500.0);
             let line = s.one("#fills-on");
             s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -2402,10 +2402,10 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     let all = super::signed::logins(&mut s.window.nova);
     all.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
     super::web(&mut s.window.nova).signed.asked.clear();
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     assert_eq!(super::seen(&s.window.nova).signed.asked, ["shop.example"], "one can have signed out there since");
-    assert_eq!(s.says(".plug-sites .plug-head"), "Websites");
+    assert_eq!(s.says(".shop-open h2"), "Websites");
     let row = "[id='site-shop.example']";
     assert!(s.says(row).contains("Signed in, agents ask first"), "{}", s.says(row));
     s.press(&format!("{row} .plug-entry"));
@@ -2434,11 +2434,36 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     assert_eq!(super::signed::open_to(&s.window.nova), []);
 }
 
+/// Connections, with the websites opened.
+fn websites(s: &mut Screen) {
+    s.press("#connections");
+    s.run(64.0);
+    if s.all(".plug-sites").is_empty() {
+        s.press("#websites");
+    }
+    s.run(300.0);
+}
+
+/// "Bring over from a browser" at the websites, or what leads there while there is none.
+fn brings_over(s: &mut Screen) {
+    if s.all("#bring-over").is_empty() && !s.all("#websites").is_empty() {
+        s.press("#websites");
+        s.run(300.0);
+    }
+    if !s.all("#bring-over").is_empty() {
+        return s.press("#bring-over");
+    }
+    if s.all("#setup-here").is_empty() {
+        s.press("#shop-add");
+    }
+    reach(s, "#setup-here");
+}
+
 /// The person saved this in another browser and chooses it here.
 fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
     let file = s.window.nova.data.join("saved by a browser");
     std::fs::write(&file, words).unwrap();
-    s.press("#bring-over");
+    brings_over(s);
     s.run(300.0);
     s.press("#set-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
@@ -2475,7 +2500,7 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     std::fs::write(home.join("programs").join(from), "").unwrap();
     web(&mut s.window.nova).brings.home = Some(home);
     s.press("#connections");
-    s.press("#bring-over");
+    brings_over(&mut s);
     s.run(300.0);
     let line = format!("#set-{}", from.to_lowercase());
     assert!(!seen(&s.window.nova).known.is_marked("https://bread.example/loaf"), "nothing before I say so");
@@ -2484,7 +2509,7 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     assert!(s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
-    assert!(!s.all("#bring-over").is_empty(), "the settings are as they were");
+    assert!(!s.all(".shop").is_empty(), "the page is as it was");
     new_page(&mut s);
     let site = s.one(".pane.on .site");
     assert_eq!(s.window.ui.attr(site, "aria-label").unwrap().text().unwrap(), "A white loaf");
@@ -2515,6 +2540,7 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     assert_eq!(all.names("https://site3.example").unwrap(), ["ada"]);
     // Twenty rows would bury the others.
     assert!(s.all("[id='site-site3.example']").is_empty());
+    websites(&mut s);
     s.press("#all-kept");
     assert!(s.says("[id='site-site3.example']").contains("A password is kept"));
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
@@ -2944,20 +2970,20 @@ fn bring_over_stands_at_the_websites_or_else_with_what_one_can_add() {
     let mut s = Screen::new();
     page(&mut s);
     s.press("#connections");
-    assert!(s.all(".plug-sites .plug-head").is_empty());
-    assert_eq!(s.all(".shop > .centre-ends #bring-over").len(), 1);
+    assert!(s.all("#websites").is_empty());
+    assert_eq!(s.all(".shop-in #setup-here").len(), 1);
     signed(&mut s);
-    s.run(64.0);
+    websites(&mut s);
     assert_eq!((s.all("#bring-over").len(), s.all(".plug-sites .plug-kind #bring-over").len()), (1, 1));
 }
 
-/// It hung over the right edge of the settings.
+/// It hung over the right edge of what it stands in.
 #[test]
-fn the_menu_of_bring_over_stays_within_the_settings() {
+fn the_menu_of_bring_over_stays_within_the_page() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
-    s.press("#connections");
+    websites(&mut s);
     for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
@@ -2965,7 +2991,7 @@ fn the_menu_of_bring_over_stays_within_the_settings() {
         s.run(400.0);
         let line = s.one("#set-file");
         let menu = s.window.ui.closest(line, ".sheet").unwrap();
-        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".set")));
+        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".shop")));
         assert!(x >= left && x + w <= left + room, "at {wide}: {x} and {w} wide in {left} and {room}");
         s.key(Key::Escape, PLAIN);
         s.run(300.0);
@@ -3285,7 +3311,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     let mut s = Screen::new();
     let agent = page(&mut s);
     signed(&mut s);
-    s.press("#connections");
+    websites(&mut s);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
     assert!(s.says(row).contains("agents ask first"), "{}", s.says(row));
@@ -3412,7 +3438,7 @@ fn without_hello_it_is_as_before_and_the_row_says_so() {
 }
 
 fn row(s: &mut Screen) -> String {
-    s.press("#connections");
+    websites(s);
     s.run(64.0);
     s.press("[id='site-shop.example'] .plug-entry");
     s.says("[id='site-shop.example']")
@@ -3504,7 +3530,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     offers(&mut s, "bob");
     s.press(".page-sign .page-does");
     assert_eq!(after(&s).0, 0);
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
@@ -3964,7 +3990,7 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
         says(s, News::Wishes(Some(Wish { origin: origin.into(), what })));
         s.run(600.0);
         s.press(answer);
-        s.press("#connections");
+        websites(s);
         s.run(64.0);
     };
     wants(&mut s, "https://no.example", May::Hear, "[data-does=no]");
@@ -4205,7 +4231,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     assert!(s.all(".page-wish").is_empty(), "Escape is a no");
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
     assert!(kept.contains("zoommtg") && !kept.contains("join"), "what lies in the file: {kept}");
-    s.press("#connections");
+    websites(&mut s);
     s.press("[id='site-call.example'] .plug-entry");
     assert!(s.says("[id='site-call.example']").contains("call.example may open Zoom"));
     s.press("[id='starts-zoommtg-https://call.example']");
@@ -4254,13 +4280,21 @@ fn reach(s: &mut Screen, what: &str) {
 
 /// "From a file", and what the system's own window says then.
 fn from_file(s: &mut Screen, file: &std::path::Path) {
-    reach(s, "#extension");
+    if s.all("#extension-file").is_empty() {
+        s.press("#shop-add");
+        s.run(300.0);
+    }
     reach(s, "#extension-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
     then(&mut s.window.nova, vec![file.into()]);
-    s.run(16.0);
-    s.until("it is read", |s| s.all("#extension-file[aria-busy=true]").is_empty());
-    s.run(64.0);
+    s.until("it is read", |s| s.says(".yes-title") == "Add Paper Hat?");
+    s.run(400.0);
+}
+
+fn adds_it(s: &mut Screen) {
+    s.press("#yes");
+    s.until("its line", |s| s.all(HAT).len() == 1);
+    s.run(400.0);
 }
 
 /// What lies in Nova's folder of them.
@@ -4269,8 +4303,10 @@ fn lie(s: &Screen) -> Vec<String> {
     all.into_iter().flatten().flatten().map(|it| it.file_name().to_string_lossy().into_owned()).collect()
 }
 
-const PART: &str = ".plug-extensions";
-const HAT: &str = ".plug-extensions .row-of";
+const PART: &str = ".shop";
+/// Its line at the left, and what it says when it is open.
+const HAT: &str = ".shop-yours [id^=extension-]";
+const OPEN: &str = "#open-extension";
 
 /// What is scrolled out of sight in Connections lies under the foot there, and is in nobody's way.
 #[test]
@@ -4282,13 +4318,14 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     let file = hat(own.path());
     extends(&mut s);
     from_file(&mut s, &file);
-    s.press("[aria-label='Add it, Paper Hat']");
-    s.run(400.0);
-    s.press(&format!("{HAT} .plug-entry"));
+    adds_it(&mut s);
+    s.press(HAT);
     s.run(400.0);
     assert!(s.says(".note").starts_with("Paper Hat is on."), "{}", s.text());
-    let [note, set] = [".note", ".set"].map(|it| s.rect(s.one(it)));
-    assert!(note[1] >= set[1] + set[3], "{note:?} lies over {set:?}");
+    let (note, more) = (s.rect(s.one(".note")), s.rect(s.one(".shop-open .shop-more")));
+    assert!(note[1] >= more[1] + more[3], "{note:?} lies over {more:?}");
+    let line = s.rect(s.one(HAT));
+    assert!(note[1] >= line[1] + line[3], "{note:?} lies over {line:?}");
 }
 
 #[test]
@@ -4302,18 +4339,11 @@ fn an_extension_and_a_site_have_their_plain_signs_and_no_boxes() {
     from_file(&mut s, &file);
     s.over_nothing();
     s.run(600.0);
-    let asks = s.all(&format!("{PART} .plug-offer"))[0];
-    s.window.ui.scroll_into_view(asks, stencil_ui::ScrollBlock::Center);
-    s.run(300.0);
-    let [_, _, w, h] = s.bare_sign(asks);
-    assert_eq!([w, h], [18.0, 18.0], "before it is added");
-    s.press("[aria-label='Add it, Paper Hat']");
+    adds_it(&mut s);
     s.over_nothing();
     s.run(600.0);
-    let row = s.one(&format!("{HAT} .plug-entry"));
-    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
-    s.run(300.0);
-    let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, ".plug-what"));
+    let row = s.one(HAT);
+    let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, "b"));
     assert_eq!(([w, h], s.rect(words)[0]), ([18.0, 18.0], x + 28.0));
 }
 
@@ -4360,31 +4390,30 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     let own = tempfile::tempdir().unwrap();
     let file = hat(own.path());
     extends(&mut s);
-    assert_eq!(s.says(PART), "", "without one there is no head, and the four stand behind a press");
-    reach(&mut s, "#extension");
+    assert!(s.all(HAT).is_empty(), "there is none, and the four stand in the shop");
     for it in &nova_pages::extension::OFFERS {
-        assert!(
-            [it.name, &it.what(), it.may, &it.not()].iter().all(|words| s.says(PART).contains(words)),
-            "{}: {}",
-            it.name,
-            s.says(PART)
-        );
+        // The last one has a short name in the shop.
+        reach(&mut s, &format!("#add-{}", it.name.to_lowercase().replace(' ', "-")));
+        s.run(400.0);
+        assert_eq!(s.says(".yes-title"), format!("Add {}?", it.name));
+        let says = s.says(".yes-line");
+        assert!([it.what(), it.may.into(), it.not()].iter().all(|words| says.contains(words.trim())), "{says}");
+        s.press("#yes-no");
+        s.run(400.0);
     }
-    assert!(!s.says(PART).contains("store of Chrome"), "the rows say whose they are, no sentence beside the buttons");
-    reach(&mut s, "#extension-none");
 
     from_file(&mut s, &file);
-    let says = s.says(PART);
-    assert!(
-        ["Paper Hat", EVERY, "Parts of it will not work: your bookmarks."].iter().all(|words| says.contains(words)),
-        "{says}"
-    );
+    let says = s.says(".yes-line");
+    assert!([EVERY, "Parts of it will not work: your bookmarks."].iter().all(|words| says.contains(words)), "{says}");
     assert!(s.all(HAT).is_empty() && s.all("[id^=extensions-]").is_empty(), "it is not there before I say so");
-    reach(&mut s, "#extension-none");
+    s.press("#yes-no");
+    s.run(400.0);
     assert!(!s.says(PART).contains("Paper Hat"));
     from_file(&mut s, &file);
-    reach(&mut s, "[aria-label='Add it, Paper Hat']");
-    assert!(s.says(HAT).contains("Paper Hat") && s.says(HAT).contains(EVERY), "{}", s.says(PART));
+    adds_it(&mut s);
+    s.press(HAT);
+    s.run(300.0);
+    assert!(s.says(HAT).contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
     let [key] = &lie(&s)[..] else { panic!("{:?}", lie(&s)) };
     assert!(!key.contains("hat"), "a site cannot guess its address: {key}");
     assert_eq!(named(&s), cfg!(windows));
@@ -4392,12 +4421,18 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     // It is still there tomorrow, and off is off.
     let mut s = s.again();
     extends(&mut s);
-    reach(&mut s, &format!("{HAT} .plug-entry"));
-    assert!(s.says(HAT).contains("Parts of it will not work: your bookmarks."));
+    s.press(HAT);
+    s.run(300.0);
+    assert!(s.says(OPEN).contains("Parts of it will not work: your bookmarks."));
     reach(&mut s, "[id^=uses-]");
-    assert!(s.says(&format!("{HAT} .plug-what")).contains("Off"), "{}", s.says(HAT));
+    assert!(s.says(HAT).contains("Off"), "{}", s.says(HAT));
+    // The page of that agent is loaded once one looks at it.
+    s.window.nova.act(|d| d.go(View::Thing(at)));
+    s.run(100.0);
     assert!(!named(&s));
-    reach(&mut s, &format!("{HAT} [data-does=remove]"));
+    s.press("#connections");
+    s.run(100.0);
+    reach(&mut s, &format!("{OPEN} [data-does=remove]"));
     assert!(s.all(HAT).is_empty() && lie(&s).is_empty(), "{:?}", lie(&s));
     assert!(file.join("manifest.json").exists(), "my own folder is not touched");
 }
@@ -4408,14 +4443,14 @@ fn another_file_than_the_one_that_was_tried_is_not_added() {
     page(&mut s);
     extends(&mut s);
     web(&mut s.window.nova).extensions.web = b"another one".to_vec();
-    reach(&mut s, "#extension");
-    // They come into sight by themselves.
-    s.press("[aria-label='Add, Dark Reader']");
+    reach(&mut s, "#add-dark-reader");
+    s.run(400.0);
+    s.press("#yes");
     s.until("a word about it", |s| s.window.nova.note().is_some());
     assert_eq!(s.window.nova.note(), Some("What came is not the Dark Reader that was tried, so it was not added."));
     s.run(64.0);
     assert!(s.all(HAT).is_empty() && lie(&s).is_empty(), "{:?}", lie(&s));
-    assert!(s.all("[aria-label='Add, Dark Reader']").len() == 1, "one can try again");
+    assert!(s.all("#add-dark-reader").len() == 1, "one can try again");
 }
 
 #[cfg(target_os = "macos")]
@@ -4430,7 +4465,7 @@ fn hatted(s: &mut Screen, own: &std::path::Path) -> ThingId {
         .unwrap();
     extends(s);
     from_file(s, &file);
-    reach(s, "[aria-label='Add it, Paper Hat']");
+    adds_it(s);
     s.press("#connections");
     go(s, mine);
     s.until("its own sign", |s| !s.all(".plug-sign .site-icon").is_empty());
@@ -4499,7 +4534,7 @@ fn a_sign_on_my_page_opens_those_that_are_on_and_a_page_of_an_agent_has_none() {
     let file = hat(own.path());
     extends(&mut s);
     from_file(&mut s, &file);
-    reach(&mut s, "[aria-label='Add it, Paper Hat']");
+    adds_it(&mut s);
     s.press("#connections");
     go(&mut s, mine);
     s.press(&sign);
@@ -4528,7 +4563,11 @@ fn a_sign_on_my_page_opens_those_that_are_on_and_a_page_of_an_agent_has_none() {
     web(&mut s.window.nova).extensions.there = false;
     s.press("#connections");
     s.run(64.0);
-    assert!(s.all(&sign).is_empty() && s.says(PART).is_empty(), "{}", s.says(PART));
+    assert!(
+        s.all(&sign).is_empty() && s.all(HAT).is_empty() && s.all("#extension-file").is_empty(),
+        "{}",
+        s.says(PART)
+    );
 }
 
 /// Of all that an agent can use nothing has a word for them. That none gets into a page of mine: `nova-pages`, extensions.
@@ -4618,7 +4657,7 @@ fn pictures_of_addresses_and_sign_ins() {
     s.shots("visits", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.press("#connections");
-    let it = s.one("#bring-over");
+    let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
     s.shots("no-website", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -4628,6 +4667,7 @@ fn pictures_of_addresses_and_sign_ins() {
     all.keep(DOOR, "bob", Secret::new("second-word".into())).unwrap();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
+    websites(&mut s);
     s.press("[id='site-shop.example'] .plug-entry");
     s.shots("websites", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -5432,7 +5472,11 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.run(400.);
         s.press("#connections");
         s.run(400.);
-        s.press("#setup-here");
+        if width < 600. {
+            s.press("#half-add");
+            s.run(300.);
+        }
+        reach(&mut s, "#setup-here");
         s.run(400.);
         s.shot(&format!("setup-menu-{look}"));
         // Without a browser there is only the file that one has.

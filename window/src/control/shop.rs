@@ -15,6 +15,7 @@ use crate::devices;
 use crate::first::round;
 use crate::float::Under;
 use crate::glide::{self, Lines};
+use crate::marks;
 use crate::nova::Nova;
 use crate::pages::{extensions, signed};
 use crate::press::{Press, drawn, hand, item, press, soon};
@@ -167,7 +168,7 @@ fn mark(doc: &mut Document, at: NodeId, it: &Mark) -> NodeId {
     match *it {
         Mark::Is(of, icon) => sign_of(doc, at, of, icon),
         Mark::Waits => signs::waits(doc, at),
-        Mark::Nothing => at,
+        Mark::Away(made) => signs::asleep(doc, at, made),
     }
 }
 
@@ -314,20 +315,20 @@ fn short(name: &str) -> &str {
 type Else = (&'static str, Icon, &'static str, fn(&mut Nova));
 
 /// What no list has.
-fn others(nova: &Nova) -> Vec<Else> {
+fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     let mut all: Vec<Else> = vec![
         ("add-skills", Icon::Folder, "Skills from a folder", connect::plugin_folder),
         ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
         ("add-agent", Icon::Cell, "An agent", |n| to(n, Side::Agents)),
-        ("add-computer", Icon::Macbook, "A computer", |n| to(n, Side::Computers)),
+        ("add-computer", marks::computer(Default::default()), "A computer", |n| to(n, Side::Computers)),
         ("add-meetings", Icon::Mic, "A folder of meetings", came::adds_meetings),
         ("setup-here", Icon::Globe, "From another browser", crate::pages::setup),
     ];
     if cfg!(target_os = "macos") && !came::has(nova, "messages") {
         all.insert(4, ("add-messages", Icon::MessageSquare, "Messages on this Mac", came::adds_messages));
     }
-    // Without any agent those that one could get stand at the left already.
-    if no_agent(&nova.desk) {
+    // With all of them here there is none to add, and without any those that one could get stand at the left already.
+    if !adds_agents(&nova.desk, page) {
         all.retain(|it| it.0 != "add-agent");
     }
     if extensions::runs(nova) {
@@ -364,7 +365,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                 }
                 <h3>"Something else"</h3>
                 <div class="shop-grid" role="group" aria-label="Something else">
-                    for (id, sign, name, does) in others(nova), key = id {
+                    for (id, sign, name, does) in others(nova, page), key = id {
                         <div>{|doc: &mut Document, at| offer(doc, at, id, sign, (name, ""), press(does))}</div>
                     }
                 </div>
@@ -398,6 +399,14 @@ fn opened(
 
 /// Back to where it was opened from.
 pub fn shuts(nova: &mut Nova) {
+    // The digits for another computer are good only while one looks at them.
+    let pairs = {
+        let page = nova.see::<super::Links>().0.borrow();
+        page.open.is_none() && page.side == Side::Computers
+    };
+    if pairs && !devices::rests(nova) {
+        devices::step(nova, devices::Step::No);
+    }
     links(nova, |page, _| {
         if page.open.take().is_none() {
             page.side = Side::Shop;
@@ -449,6 +458,14 @@ fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skill
     )
 }
 
+/// Whether any agent is still to be had.
+pub fn adds_agents(d: &Desk, page: &Page) -> bool {
+    // Those that nobody asked for are among the rows only once one looks at all of them.
+    let more = || here(d).and_then(|at| d.agents_at(at)).is_some_and(|all| all.iter().any(|it| it.version.is_none()));
+    let offers = page.connected.rows().iter().any(|row| row.group() == 1 && is_offer(d, page, *row));
+    !no_agent(d) && (offers || !page.connected.every && more())
+}
+
 /// Agents that are not here, each with the press that brings it.
 fn agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let d = &nova.desk;
@@ -463,7 +480,6 @@ fn agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     if let Some((words, does)) = &it.act { <button id={format!("does-{}", row::id_of(it.at))} class="act" data-does="does" on:click={Press::clone(does)}>{words}</button> }
                 </div>
             }
-            if all.is_empty() { <p class="connected-when">"All that Nova knows are here"</p> }
         </div>
     )
 }
@@ -477,7 +493,7 @@ fn computers(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
                 <div class="shop-need shop-way"><span class="shop-what"><b>"From here"</b><span>"Shows a link and six digits for the other one"</span></span><button id="add-device" class="act" on:click={press(|n| devices::offer(n, None))}>"Add a device"</button></div>
                 <div class="shop-need shop-way"><span class="shop-what"><b>"From the other one"</b><span>"It shows a link already"</span></span><button id="join" class="act" on:click={press(devices::join)}>"I have a link"</button></div>
                 if let Some((it, (words, does))) = phone.as_ref().and_then(|it| Some((it, it.act.as_ref()?))) {
-                    <div class="shop-need shop-way"><span class="shop-what"><b>{&it.name}</b><span>{&it.about}</span></span><button id="does-no-phone" class="act" on:click={Press::clone(does)}>{words}</button></div>
+                    <div id="no-phone" class="shop-need shop-way"><span class="shop-what"><b>{&it.name}</b><span>{&it.about}</span></span><button id="does-no-phone" data-does="does" class="act" on:click={Press::clone(does)}>{words}</button></div>
                 }
             }
             {|doc: &mut Document, at| devices::draw(doc, at, nova)}
@@ -496,11 +512,14 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
         Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), None, |doc, at| {
             agents(doc, at, nova, page)
         }),
-        Side::Computers => {
-            opened(doc, at, icon(Icon::Macbook), ("computers", "Add a computer", ""), None, |doc, at| {
-                computers(doc, at, nova, page)
-            })
-        }
+        Side::Computers => opened(
+            doc,
+            at,
+            icon(marks::computer(Default::default())),
+            ("computers", "Add a computer", ""),
+            None,
+            |doc, at| computers(doc, at, nova, page),
+        ),
         Side::Extension(key) => match extensions::all(nova).iter().find(|it| it.key == *key) {
             Some(it) => opened(
                 doc,
@@ -620,7 +639,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let skill = if let Some(At::Skill(key)) = page.open { page.skills.one(key) } else { None };
     let open = page.open.and_then(|at| line_of(nova, page, at));
     let shops = open.is_none() && page.side == Side::Shop;
-    let adds = page.plugs.adds || !shops;
+    // Whoever writes there sees what they write, also when the window gets narrow.
+    let adds = page.plugs.adds || !shops || !page.plugs.words.trim().is_empty();
     let key = open.as_ref().map_or_else(|| format!("{:?}", page.side), |it| row::id_of(it.at));
     let key = skill.map_or(key, |it| skills::id_of(it.key()));
     let in_skills = page.side == Side::Skills && open.is_none();

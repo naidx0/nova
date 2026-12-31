@@ -530,8 +530,13 @@ impl Float {
             r
         };
         let own = all(doc, ".note button");
-        let pressed: Vec<Rect> =
-            all(doc, PRESSED).into_iter().filter(|it| !own.contains(it)).map(|it| seen(doc, it)).filter(near).collect();
+        // What lies behind the settings is not pressed.
+        let reached = |doc: &Document, it: NodeId| {
+            sheet.is_none() || [".sheet", ".foot"].iter().any(|what| doc.closest(it, what).is_some())
+        };
+        let mut pressed = all(doc, PRESSED);
+        pressed.retain(|it| !own.contains(it) && reached(doc, *it));
+        let pressed: Vec<Rect> = pressed.into_iter().map(|it| seen(doc, it)).filter(near).collect();
         // How much it lies over, and then how much it nearly touches.
         let covers = |top: f32| {
             let all = |around: f32| {

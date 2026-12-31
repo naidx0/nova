@@ -42,7 +42,7 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
     }
     let all = s.all(".shop [aria-label=\"Services\"] .shop-line, .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it: stencil_ui::NodeId| ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
-    let there = |it| ["Through", " is away"].iter().any(|words| heard(it).contains(words));
+    let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
     all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).collect()
 }
 

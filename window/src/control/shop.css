@@ -51,7 +51,7 @@
 .shop-field { margin-top: 18px; }
 .shop-field .plug-field { max-width: 424px; height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
 .shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
-.shop-field .plug-says { padding-left: 12px; }
+.shop-field .plug-says { padding-left: 0; }
 .shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 22px 0 0 -10px; }
 .shop-in > h3 + .shop-grid { margin-top: 0; }
 .shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 60px; padding: 0 10px; border-radius: var(--r-row); }
@@ -148,3 +148,9 @@
 .shop-of #shop-shut { margin-right: -8px; }
 .skilled .skills-gone .need-just { margin: 0; padding: 0 0 0 26px; }
 .skilled .skills-gone > p, .skilled .centre-ways:has(#skills-gone) { margin-left: 26px; }
+/* A computer is drawn for 16. */
+.shop-line[id^="computer-"] .ico, .shop-line#this-computer .ico { width: 16px; height: 16px; }
+/* Alone in its line, its sign stands on the edge of the words. */
+.shop-more .centre-ways > .icon:first-child { margin-left: -6px; }
+/* The page is its ground, so a step in it has none of its own. */
+.shop-more .connect { margin: 0; padding: 0; background: none; }

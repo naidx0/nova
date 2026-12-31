@@ -105,8 +105,6 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let site = Orchard::open();
     let mut a = studio(&book, own.path());
     connects(&mut a, &site.link());
-    a.window.ui.scroll_into_view(a.one("#add-device"), ScrollBlock::Center);
-    a.run(300.0);
     let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
     cookbook::put(&b.window.nova.data, "tea", "Make tea as in the shop.");
@@ -189,8 +187,8 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let makers = HashMap::from([("Dark Reader", own.path().join("nowhere")), ("Vimium", own.path().join("nowhere"))]);
     extensions::pretends(&mut b.window.nova, makers);
     asks(&mut b);
-    a.until("the row of the other one", |s| !s.all("[id^=phone-] .entry").is_empty());
-    for what in ["[id^=phone-] .entry", "[data-does=remove]", "[data-does=remove]"] {
+    a.until("the row of the other one", |s| !s.all("[id^=phone-]").is_empty());
+    for what in ["[id^=phone-]", "[data-does=remove]", "[data-does=remove]"] {
         a.window.ui.scroll_into_view(a.all(what)[0], ScrollBlock::Center);
         a.run(200.0);
         a.press_with(a.all(what)[0], PointerButton::Primary);

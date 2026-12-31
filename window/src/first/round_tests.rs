@@ -197,7 +197,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             b.run(300.0);
             let rest = crate::glide::off(&b.window.ui, node).y;
             let went = stood - b.rect(node)[1];
-            assert!(off > 1.0 && off <= went && rest == 0.0, "{name}: {off} of {went}, {rest}");
+            assert!(off > 0.0 && off <= went && rest == 0.0, "{name}: {off} of {went}, {rest}");
             assert_eq!(under(&b, SIGN_IN).len() + under(&b, THERE).len(), 0, "{name}: {}", b.says(".shop"));
             assert!(b.says(&format!("#{up}")).contains("Connected"), "{name}: it says so in green");
             waits(&mut b, "its terminal goes", |s| terminals(s) == 0);

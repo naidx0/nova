@@ -327,7 +327,7 @@ fn the_pages_have_that_sign_too() {
 
     s.press("#connections");
     s.run(500.0);
-    let marks: Vec<_> = s.all(".plug-computer .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
+    let marks: Vec<_> = s.all(".shop-line .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
     lacks.so("the picture of that computer in Connections has the mark", marks.len() == 1 && marks[0] <= 9.0, marks);
     lacks.end();
 }

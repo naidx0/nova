@@ -1384,7 +1384,7 @@ fn the_plug_opens_the_connections() {
     s.general();
     s.run(100.0);
     assert_eq!(lit(&mut s), [1, 0, 0], "the gear leads to the other settings");
-    assert!(s.all("#connect-linear").is_empty());
+    assert_eq!(s.all(".set").len(), 1, "they lie over it");
     s.press("#connections");
     s.press("#usage");
     s.run(100.0);
