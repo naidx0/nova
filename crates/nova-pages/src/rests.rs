@@ -35,9 +35,12 @@ const BREATH: Duration = Duration::from_secs(5);
 /// What one weighs when the engine cannot say it, in bytes.
 const UNKNOWN: u64 = 200 << 20;
 
-/// One of the person's tabs that sleeps and could load again.
+/// One of the person's tabs.
 pub struct Slept {
     pub used: Instant,
+    /// Since when it sleeps, if it does and could load again as it is. One that is awake, or in which somebody wrote, never goes
+    /// and is one of those used last all the same.
+    pub asleep: Option<Instant>,
     /// Its window and its tab there. Two pages side by side are one tab. None: nobody said it.
     pub tab: Option<(usize, u64)>,
     /// None: the engine has not said it yet.
@@ -101,7 +104,7 @@ mod tests {
     fn tabs(many: u64, now: Instant) -> Vec<Slept> {
         let used = |n| now - Duration::from_secs(60 * (many - n));
         (0..many)
-            .map(|n| Slept { used: used(n), tab: None, weighs: Some(300 << 20), stays: false, aside: None })
+            .map(|n| Slept { used: used(n), asleep: Some(used(n)), tab: None, weighs: Some(300 << 20), stays: false, aside: None })
             .collect()
     }
 
@@ -139,7 +142,7 @@ mod tests {
     /// So many of the bar, all out of sight for this long.
     fn unseen(many: u64, long: Duration, now: Instant) -> Vec<Slept> {
         let mut all = tabs(many, now);
-        all.iter_mut().for_each(|tab| tab.used = now - long);
+        all.iter_mut().for_each(|tab| (tab.used, tab.asleep) = (now - long, Some(now - long)));
         all
     }
 
@@ -160,6 +163,33 @@ mod tests {
         }
     }
 
+    /// The page in sight is awake, and going to and fro between it and two others takes no time.
+    #[test]
+    fn one_that_is_awake_is_one_of_the_three_and_never_goes() {
+        let now = now();
+        let mut all = unseen(5, Duration::from_secs(2_000), now);
+        (all[4].used, all[4].asleep) = (now, None);
+        // One with words in it, that nobody looked at for the longest time.
+        (all[0].used, all[0].asleep) = (now - Duration::from_secs(9_000), None);
+        for free in [Free::Enough, Free::Little] {
+            assert_eq!(goes(&all, of(24, free), now), [1], "{free:?}");
+            assert_eq!(goes(&all, of(0, free), now), [1], "{free:?}");
+        }
+        // The last one that sleeps stays also when the system runs out.
+        assert_eq!(goes(&all, of(24, Free::Critical), now), [1, 2]);
+    }
+
+    /// It played out of sight for an hour, and ended just now.
+    #[test]
+    fn one_that_was_busy_until_now_has_its_half_hour_from_now() {
+        let now = now();
+        let mut all = unseen(4, Duration::from_secs(3_600), now);
+        all[0].asleep = Some(now - Duration::from_secs(1_799));
+        assert_eq!(goes(&all, of(24, Free::Enough), now), [0usize; 0]);
+        all[0].asleep = Some(now - Duration::from_secs(1_800));
+        assert_eq!(goes(&all, of(24, Free::Enough), now), [0]);
+    }
+
     #[test]
     fn no_time_puts_one_away_that_is_pinned_or_stands_in_the_window() {
         let now = now();
@@ -174,7 +204,10 @@ mod tests {
     fn of_all_windows_together_three_tabs_stay_and_two_pages_side_by_side_are_one_of_them() {
         let now = now();
         let mut all = tabs(8, now);
-        all.iter_mut().for_each(|tab| tab.used -= Duration::from_secs(1_800));
+        for tab in &mut all {
+            tab.used -= Duration::from_secs(1_800);
+            tab.asleep = Some(tab.used);
+        }
         (all[6].tab, all[7].tab) = (Some((1, 7)), Some((1, 7)));
         (all[4].tab, all[5].tab) = (Some((2, 7)), Some((2, 7)));
         assert_eq!(goes(&all, of(24, Free::Enough), now), [0, 1, 2]);

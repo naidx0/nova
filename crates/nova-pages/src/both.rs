@@ -1474,7 +1474,8 @@ impl Page {
     /// `programs`: one for each page there is. Those that share one weigh as much as it does together. The engine of Windows has
     /// done that sum already.
     fn stands(&self, programs: &[i32], now: Instant) -> Slept {
-        let asleep = self.asleep.get().map(|at| now.saturating_duration_since(at)).unwrap_or_default();
+        let since = self.asleep.get();
+        let asleep = since.map(|at| now.saturating_duration_since(at)).unwrap_or_default();
         let share = programs.iter().filter(|it| Some(**it) == self.program()).count() as u64;
         Slept {
             used: if self.placed() && (self.in_sight() || self.up.upgrade().is_some_and(|inner| inner.front.get())) {
@@ -1482,6 +1483,7 @@ impl Page {
             } else {
                 self.used_by_hand.get().0
             },
+            asleep: since.filter(|_| self.may_be_put_away()),
             // Each window counts its tabs for itself.
             tab: self.tab.get().map(|tab| (self.up.0.borrow().as_ptr() as usize, tab)),
             weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),

@@ -8,11 +8,11 @@ mod agent;
 #[path = "../pages/asks.rs"]
 mod asks;
 #[cfg(target_os = "macos")]
-mod extensions;
-#[cfg(target_os = "macos")]
 #[path = "../pages/away.rs"]
 mod away;
-
+#[cfg(target_os = "macos")]
+mod extensions;
+#[cfg(target_os = "macos")]
 #[path = "../pages/files.rs"]
 mod files;
 #[cfg(target_os = "macos")]
