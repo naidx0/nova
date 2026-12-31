@@ -24,9 +24,16 @@ pub(crate) struct Gift {
     from: String,
     data: Vec<u8>,
     at: usize,
+    /// No more of it goes there, and what is there already is told to go away.
+    over: bool,
 }
 
 impl Gift {
+    /// Nobody wants it any more.
+    pub(crate) fn ends(&mut self) {
+        (self.data, self.over) = (vec![], true);
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         self.data.capacity()
     }
@@ -51,7 +58,7 @@ impl Desk {
     pub(crate) fn gives_to(&mut self, h: usize, whose: Whose, from: String, data: Vec<u8>) {
         let id = self.luck.id(self.now);
         let name = nova_model::files::names(&from).next().unwrap_or("file").to_owned();
-        self.gifts.insert(id, Gift { whose, h, name, from, data, at: 0 });
+        self.gifts.insert(id, Gift { whose, h, name, from, data, at: 0, over: false });
         self.give_on(id);
     }
 
@@ -97,8 +104,10 @@ impl Desk {
     fn give_on(&mut self, id: Uuid) {
         // `gives_again` sends it once the line is up.
         let Some(it) = self.gifts.get(&id).filter(|it| self.hosts[it.h].listed()) else { return };
-        let end = (it.at + PIECE).min(it.data.len());
-        let (piece, last) = (BASE64_STANDARD.encode(&it.data[it.at..end]), end == it.data.len());
+        // One that is over ends here with nothing more in it, so its computer says where it lies.
+        let all = if it.over { it.at } else { it.data.len() };
+        let end = (it.at + PIECE).min(all);
+        let (piece, last) = (BASE64_STANDARD.encode(it.data.get(it.at..end).unwrap_or_default()), end == all);
         let (h, get) = (it.h, Get::Bring { id, name: it.name.clone(), at: it.at as u64, piece, last });
         self.ask(h, Asked::Bring(id, end), get);
     }

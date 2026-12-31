@@ -2,7 +2,11 @@
 //! mailbox. Here is what the fields have before that one knows it, so nobody waits for a line while they write.
 
 use super::*;
-use crate::{came::Id, came::Of, given::Whose};
+use crate::{
+    came::Id,
+    came::Of,
+    given::{Gift, Whose},
+};
 use nova_model::{
     No,
     brain::{AskBrain, GotBrain},
@@ -214,9 +218,9 @@ impl Desk {
         self.does_letter(DoLetter::Back(id));
     }
 
-    /// Nobody wants it any more. What was on its way for it goes nowhere.
+    /// Nobody wants it any more. No more of its files goes to another computer, and what is there already goes away.
     pub fn drop_letter(&mut self, id: Uuid) {
-        self.gifts.retain(|_, it| !it.is_of(id));
+        self.gifts.values_mut().filter(|it| it.is_of(id)).for_each(Gift::ends);
         self.does_letter(DoLetter::Drop(id));
         self.writes.all.retain(|it| it.it.id != id);
         self.show(Show::Control);
@@ -311,8 +315,8 @@ impl Desk {
                 let Some(on) = self.hosts[h].id else { return };
                 self.ask_came(on, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::File { id, path }));
             }
-            Err(no) => self.say_note(&no.words),
-            Ok(_) => {}
+            Err(no) if self.letter(id).is_some() => self.say_note(&no.words),
+            _ => {}
         }
         self.show(Show::Control);
     }
