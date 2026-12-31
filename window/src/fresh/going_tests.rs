@@ -109,7 +109,7 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             assert_eq!(s.each(".now-on .goes-when")[1..], ["5173", "4321"]);
             assert_eq!((s.all(".now-on-column").len(), s.all(".now-on h3").len()), (1, 0));
             // Nova started the one and not the other.
-            assert_eq!(s.all(".now-on .run-does").len(), 1);
+            assert_eq!(s.all(".now-on .run-ways").len(), 1);
         }
         if many == 7 {
             assert_eq!(all.len(), 7);
@@ -476,12 +476,13 @@ fn weighs(s: &mut Screen, all: &[(&Job, u32, i64)]) {
     s.run(200.0);
 }
 
-/// The names of what one can do in the row with this name, by the keys as well.
+/// What one can do in the row with this name, as who listens hears it.
 fn does(s: &Screen, name: &str) -> Vec<(NodeId, String)> {
-    let at = names(s).iter().position(|it| it == name).unwrap_or_else(|| panic!("{name}: {:?}", names(s)));
-    let row = s.all(".now-on .run-line")[at];
+    let part = |row, what| s.window.ui.query_all_in(row, what).unwrap();
+    let is = |row: &NodeId| s.window.ui.text_content(part(*row, ".goes-first")[0]) == name;
+    let row = s.all(".now-on .run").into_iter().find(is).unwrap_or_else(|| panic!("{name}: {:?}", names(s)));
     let says = |it: NodeId| (it, s.window.ui.attr(it, "aria-label").and_then(|it| it.text()).unwrap().into_owned());
-    s.window.ui.query_all_in(row, "button.run-does").unwrap().into_iter().map(says).collect()
+    part(row, "button.run-does").into_iter().map(says).collect()
 }
 
 /// The owner had a model server of 1.8 GB and two more for four hours, and nobody saw it.

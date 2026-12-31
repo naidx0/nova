@@ -696,6 +696,71 @@ fn what_runs_now_under_a_new_tab() {
     });
 }
 
+/// 38: a model server of 1.8 GB that ran for four hours with two small ones beside it: under a new tab, in the side of its
+/// session, and over the box of it. The version before says none of the numbers.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_stays_running() {
+    const HOUR: i64 = 3_600_000;
+    let scene = || {
+        let mut s = Screen::new();
+        s.say("called Words for the shop\nsay The model runs at **localhost:8000**, and the shop at **localhost:5173**. I leave both on for you.");
+        s.until("it rests", |s| {
+            s.says(".answer").contains("The model runs") && s.window.nova.desk.running().is_empty()
+        });
+        let talk = s.window.nova.here().unwrap();
+        let hours = |job: Job| Job { since: crate::nova::now() - 4 * HOUR, ..job };
+        let model = Job {
+            words: "vllm serve small".into(),
+            idle: Some(1_843),
+            ..hours(left(1, talk, "", Some((8000, "Model server"))))
+        };
+        let jobs = vec![
+            hours(left(2, talk, "npm run dev", Some((5173, "Shop")))),
+            hours(left(3, talk, "npm run docs", Some((4000, "Docs of the shop")))),
+            model,
+        ];
+        (s, talk, jobs)
+    };
+    let hears = |s: &mut Screen, jobs: &[Job]| {
+        let now = crate::nova::now();
+        let one = |(job, mega): (&Job, u32)| nova_model::Weight { job: job.id, mega, asked: now - 4 * HOUR };
+        let weighs = jobs.iter().zip([90, 240, 1_843]).map(one).collect();
+        s.window.nova.act(|d| {
+            d.hear(HERE, Down::Jobs(jobs.to_vec()));
+            d.pretends_weights(weighs);
+        });
+        s.run(700.0);
+    };
+    let session = || {
+        let (mut s, _, jobs) = scene();
+        hears(&mut s, &jobs);
+        s
+    };
+    let tab = || {
+        let (mut s, _, jobs) = scene();
+        s.key(Key::Char('t'), CTRL);
+        beside(&mut s, &[("garden", Some((4321, "Garden")), None)]);
+        hears(&mut s, &jobs);
+        s
+    };
+    each("38-stays-running", session, |it| {
+        it.shot("session");
+        if it.press(&["[id^=runs-on-]"]) {
+            it.s.run(400.0);
+            it.shot("list");
+        }
+    });
+    each("38-stays-running", tab, |it| {
+        it.shot("tab");
+        if let Some(row) = it.s.all(".now-on .run-line").first().copied() {
+            it.s.over(row);
+            it.s.run(300.0);
+            it.shot("tab-hand");
+        }
+    });
+}
+
 /// 8: it opens over the box, a letter is read, and it goes to the side.
 #[test]
 #[ignore = "a film"]
