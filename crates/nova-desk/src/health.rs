@@ -18,6 +18,8 @@ pub struct Checked {
     pub(crate) came: Option<(Ms, Health)>,
     /// The ask number of the latest check on this part, so an older answer never overwrites a newer one.
     pub(crate) id: u64,
+    /// The person took it out or back in, and no answer since. What came before is of before.
+    pub(crate) out: Option<bool>,
 }
 
 /// A press on what agents may do.
@@ -344,7 +346,9 @@ impl Desk {
         {
             self.taste.picks.remove(&id);
         }
-        self.check_now(at, Part::Agent(agent.into()));
+        let part = Part::Agent(agent.into());
+        self.check_now(at, part.clone());
+        self.hosts[at].health.entry(part).or_default().out = Some(file == Some(""));
     }
 
     /// The person does not want this one any more, on any computer of their own. One that is away hears of it when it is back.
@@ -369,7 +373,8 @@ impl Desk {
         self.own_computers().into_iter().map(|it| it.0).filter(knows).collect()
     }
 
-    /// Whether it was taken out of Nova there: by what is still on its way to that computer, else as that says.
+    /// Whether it was taken out of Nova there: by what is still on its way to that computer or not answered yet, else as that
+    /// says.
     pub(crate) fn is_out(&self, h: usize, agent: &str) -> bool {
         let on_its_way = self.slips.values().filter(|it| it.h == h).flat_map(|it| &it.acts);
         let on_its_way = on_its_way.filter(|it| !it.done && it.no.is_none()).filter_map(|it| match &it.act {
@@ -379,7 +384,11 @@ impl Desk {
         if let Some((_, out)) = on_its_way.max_by_key(|it| it.0) {
             return out;
         }
-        match self.health(h, &Part::Agent(agent.into())) {
+        let part = Part::Agent(agent.into());
+        if let Some(out) = self.hosts[h].health.get(&part).and_then(|it| it.out) {
+            return out;
+        }
+        match self.health(h, &part) {
             Some((_, it)) => it.is == Is::Unused,
             None => self.agents_at(h).is_some_and(|all| all.iter().any(|it| it.name == agent && it.out)),
         }
@@ -423,7 +432,7 @@ impl Desk {
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
         }
-        self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
+        self.hosts[h].health.insert(part.clone(), Checked { came: Some((self.now, came)), id, ..Checked::default() });
         // What the boxes and the list of models go by is from before.
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
@@ -447,8 +456,9 @@ impl Desk {
         for it in agents.iter().filter(|it| !it.silent()) {
             if let Some(checked) = host.health.get_mut(&Part::Agent(it.name.clone()))
                 && checked.id < ask
-                && let Some((_, came)) = &mut checked.came
             {
+                checked.out = None;
+                let Some((_, came)) = &mut checked.came else { continue };
                 if agrees(came.is, it) {
                     it.version.iter().filter(|it| !it.is_empty()).for_each(|it| came.version.clone_from(it));
                 } else {

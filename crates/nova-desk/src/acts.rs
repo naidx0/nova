@@ -1748,6 +1748,12 @@ impl Desk {
                     self.ask_takes(&road, true);
                 }
             }
+            // It is as it was.
+            if let (Act::Program { agent, .. }, Outcome::No(_)) = (&act, &outcome)
+                && let Some(it) = self.hosts[h].health.get_mut(&nova_model::health::Part::Agent(agent.clone()))
+            {
+                it.out = None;
+            }
             if matches!(act, Act::Account(_)) && matches!(outcome, Outcome::No(_)) {
                 self.ask(h, crate::Asked::Agents, nova_model::Get::Agents);
             }
