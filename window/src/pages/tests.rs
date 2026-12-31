@@ -4914,6 +4914,53 @@ fn a_page_where_an_agent_needs_my_hand_says_so_on_its_tab_and_in_the_list() {
     assert_eq!((calls(&s).0, s.all("#more-tabs .needs").len()), (0, 0), "it goes on");
 }
 
+/// Read an hour with 25 tabs: fourteen lines with the same sign, and one looks for the bank.
+#[test]
+fn where_pages_are_listed_each_has_the_sign_of_its_site() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    for n in 0..4 {
+        new_page(&mut s);
+        s.say(&format!("first{n}.example/a"));
+        s.run(48.0);
+    }
+    let one = page(&mut s);
+    came(&mut s, "Bread");
+    let icon = icon_of(&s, 32, |_, _| [200, 60, 30, 255]);
+    says(&mut s, News::Icon(Some(icon)));
+    for n in 0..14 {
+        new_page(&mut s);
+        s.say(&format!("site{n}.example/a"));
+        s.run(48.0);
+    }
+    s.window.ui.set_viewport(700.0, 800.0, 1.0);
+    s.run(400.0);
+    s.press("#more-tabs");
+    s.run(300.0);
+    let line = |s: &Screen, what: &str| {
+        let all = s.all(what);
+        let one = all.iter().find(|it| s.window.ui.text_content(**it).starts_with("Bread")).copied();
+        let one = one.unwrap_or_else(|| panic!("no Bread in {}", s.says(what)));
+        s.window.ui.query_all_in(one, ".site-mark, .site-icon").unwrap().len()
+    };
+    assert_eq!(line(&s, ".pop:not(.closing) .mi"), 1, "in the list of those that have no room");
+    s.key(Key::Escape, PLAIN);
+    s.run(300.0);
+    s.key(Key::Char('k'), CTRL);
+    s.types("bread");
+    s.run(100.0);
+    assert_eq!(line(&s, ".hit"), 1, "where one finds everything");
+    s.key(Key::Escape, PLAIN);
+    // Also when its tab is closed and only the address is known.
+    let tab = s.window.nova.desk.tabs().into_iter().find(|t| t.main == View::Thing(one)).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    s.run(300.0);
+    s.key(Key::Char('k'), CTRL);
+    s.types("bread");
+    s.run(100.0);
+    assert_eq!(line(&s, ".hit"), 1);
+}
+
 #[test]
 fn a_terminal_in_the_background_counts_with_the_commands() {
     use nova_model::{Down, Row, Thing};
