@@ -605,7 +605,9 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
     then(&mut s.window.nova, vec![hare.clone()]);
     s.run(200.0);
     s.press(SEND);
-    s.until("it waits", |s| !s.all(".waits-line").is_empty());
+    // Another window hears of it from its engine, and from that moment on one can say "Send now".
+    let has_it = |s: &Screen| s.window.nova.desk.said_waiting(talk).first().is_some_and(|it| it.now);
+    s.until("it waits", |s| !s.all(".waits-line").is_empty() && has_it(s));
     let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
     let was = [
         "Order until: Skipped",
@@ -632,7 +634,7 @@ fn an_answer_that_is_taken_back_elsewhere_is_in_the_card_again() {
         assert!(y >= top && y < top + high * 0.8, "it is in sight: {y} in {top} {high}");
         assert_eq!(b.window.ui.focused().is_some_and(|it| b.window.ui.closest(it, ".ask-card").is_some()), changes);
         b.press(SEND);
-        b.until("it waits again", |b| !b.all(".waits-line").is_empty());
+        b.until("it waits again", |b| !b.all(".waits-line").is_empty() && has_it(b));
         let waits = &b.window.nova.desk.said_waiting(talk)[0];
         assert_eq!((waits.text, waits.files), (&*given, &[hare.to_string_lossy().into_owned()][..]));
         b.run(400.0);

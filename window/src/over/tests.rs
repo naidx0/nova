@@ -1394,6 +1394,11 @@ fn beside_each_other() -> [Screen; 2] {
         }
     });
     fronts(&mut all, 0);
+    // It is read now, and in the list of the other one it goes down for that.
+    let read = all[0].window.nova.desk.front().thing().unwrap();
+    both_until(&mut all, "it is read", |all| {
+        all.iter().all(|s| s.window.nova.desk.thing(read).unwrap().mark == nova_model::Mark::Seen)
+    });
     all
 }
 

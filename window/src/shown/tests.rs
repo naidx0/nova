@@ -760,8 +760,8 @@ fn a_choice_says_what_its_agent_would_take() {
     assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
     s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
     s.press("[data-does=send-picks]");
-    s.until("it was said", |s| s.all(".row-mine").len() == 1);
-    assert_eq!(s.says(".row-mine .bubble"), "Loft");
+    // The first message of the talk can be in sight as well.
+    s.until("it was said", |s| s.each(".row-mine .bubble").last().is_some_and(|it| it == "Loft"));
 }
 
 #[test]
