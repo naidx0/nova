@@ -1,10 +1,12 @@
 //! The page as short text, taken from the accessibility tree: what a screen reader would say, with a number for each
 //! thing that can be pressed or typed into.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::line::{Board, Extensions, Line, No, Session, Step};
@@ -518,8 +520,76 @@ fn sight(document: &Value, window: Option<Room>) -> Sight {
 
 /// What the engine wrote as an answer.
 #[cfg_attr(not(windows), allow(dead_code, reason = "elsewhere the answers do not come as text"))]
-pub fn answer(_is_tree: bool, text: &str) -> Result<Value, String> {
-    serde_json::from_str(text).map_err(|e| e.to_string())
+pub fn answer(is_tree: bool, text: &str) -> Result<Value, String> {
+    let read = if is_tree { serde_json::from_str(text).map(|Used(tree)| tree) } else { serde_json::from_str(text) };
+    read.map_err(|e| e.to_string())
+}
+
+/// A tree without what nobody uses, as where each name comes from. On a large page that is most of it.
+struct Used(Value);
+
+impl<'de> Deserialize<'de> for Used {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_any(Uses).map(Self)
+    }
+}
+
+struct Uses;
+
+impl<'de> Visitor<'de> for Uses {
+    type Value = Value;
+
+    fn expecting(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("the tree of a page")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, it: bool) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_i64<E>(self, it: i64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_u64<E>(self, it: u64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_f64<E>(self, it: f64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_str<E>(self, it: &str) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = Vec::new();
+        while let Some(Used(it)) = from.next_element()? {
+            all.push(it);
+        }
+        Ok(all.into())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = serde_json::Map::new();
+        while let Some(name) = from.next_key::<Cow<'de, str>>()? {
+            match &*name {
+                "sources" | "type" | "chromeRole" | "ignoredReasons" | "relatedNodes" | "description" => {
+                    from.next_value::<IgnoredAny>()?;
+                }
+                _ => {
+                    let Used(it) = from.next_value()?;
+                    all.insert(name.into_owned(), it);
+                }
+            }
+        }
+        Ok(all.into())
+    }
 }
 
 struct Node {
