@@ -2721,7 +2721,7 @@ fn the_plan_at_the_right_side_of_its_talk() {
     let play = "called Receipt one cent off\n\
         say The receipt rounds every line and adds then. The till adds first and rounds once. I change it in one place, and both ask it.\n\
         plan +Read how the till rounds, +Read how the receipt adds, Round in one place, Run the tests, Print the receipts of last week anew\n\
-        read src/till.ts, src/receipt.ts\nran npm test => 46 passed\nedit src/till.ts one\\ntwo\nrun npm run build\nhold";
+        read src/till.ts, src/receipt.ts\nran npm test => 46 passed\nedit src/till.ts export function total(lines: Line[]) {\\n    return round(sum(lines.map(cents)))\\n}\nrun npm run build\nhold";
     let makes = || {
         let plays = json!({ asked: play });
         let mut s = starts(|data| std::fs::write(data.join("plays.json"), plays.to_string()).unwrap());
