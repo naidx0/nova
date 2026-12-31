@@ -5,7 +5,7 @@ use stencil_ui::{Key, Modifiers};
 use crate::tests::Screen;
 
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const PAGES: [&str; 5] = ["look", "agents", "browser", "notifications", "this-nova"];
+const PAGES: [&str; 5] = ["look", "agents", "browser", "notifications", "this"];
 
 fn opened() -> Screen {
     let mut s = Screen::new();
@@ -70,7 +70,7 @@ fn whoever_is_led_to_a_rare_setting_sees_it() {
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
     super::open(&mut s.window.nova, super::List::This);
     s.run(600.0);
-    let [x, _, w, _] = s.rect(s.one("#list-this-nova.on"));
+    let [x, _, w, _] = s.rect(s.one("#list-this.on"));
     assert!(x >= 0.0 && x + w <= 480.0, "at {x}, {w} wide");
     s.window.ui.set_viewport(1200.0, 800.0, 1.0);
     s.run(300.0);
@@ -126,6 +126,108 @@ fn typing_finds_the_other_lines_too() {
         let field = s.one("#settings-find");
         assert_eq!(s.window.ui.input_value(field), "", "{words}");
         assert!(!s.all(sees).is_empty(), "{words}: {}", s.says(".set-page"));
+    }
+}
+
+/// What a person changed they want to find again, and nothing moves under the pointer that changed it.
+#[test]
+fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
+    let mut s = opened();
+    page(&mut s, "browser");
+    assert!(!there(&s).contains(&"visits"));
+    s.press("#settings-more");
+    s.run(600.0);
+    let more = s.rect(s.one("#settings-more"));
+    s.press("#visits");
+    s.run(400.0);
+    assert_eq!(s.rect(s.one("#settings-more")), more, "it stays where it was pressed");
+    page(&mut s, "look");
+    page(&mut s, "browser");
+    assert!(there(&s).contains(&"visits"), "{}", s.says(".settings-page"));
+    assert!(!there(&s).contains(&"agents-pages"));
+    s.press("#visits");
+    page(&mut s, "look");
+    page(&mut s, "browser");
+    assert!(!there(&s).contains(&"visits"), "it is as it was at first");
+}
+
+/// Else one has to open each to find out.
+#[test]
+fn more_says_what_lies_in_it() {
+    let mut s = opened();
+    for (name, has) in [
+        ("look", "names, old tabs and sessions, help while you write, the line under the box, the line at the bottom"),
+        ("agents", "other programs"),
+        ("browser", "your history, where agents work, what they open"),
+        ("this", "no telemetry, tell us what broke, take Nova off"),
+    ] {
+        page(&mut s, name);
+        let says = s.says("#settings-more");
+        assert!(says.starts_with(&format!("More: {has}")), "{name}: {says}");
+        s.press("#settings-more");
+        s.run(600.0);
+        assert_eq!(s.says("#settings-more"), "Less");
+    }
+}
+
+#[test]
+fn there_are_eight_pages_and_the_last_one_is_this_computer() {
+    let mut s = opened();
+    let names = s.each(".set-list-name");
+    let this = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
+    assert_eq!(names, ["Set up", "Look", "Agents", "Browser", "Notifications", "Connections", "Keys", this]);
+    page(&mut s, "this");
+    assert!(
+        s.says(".settings-page").starts_with(concat!("Nova ", env!("CARGO_PKG_VERSION"))),
+        "{}",
+        s.says(".set-page")
+    );
+}
+
+/// Not only ours.
+#[test]
+fn typing_finds_by_the_words_that_people_use() {
+    let mut s = opened();
+    for (words, says) in [
+        ("dark", "Theme"),
+        ("dark mode", "Theme"),
+        ("background color", "Theme"),
+        ("font size", "Size in percent"),
+        ("zoom", "Size in percent"),
+        ("bigger text", "Size in percent"),
+        ("sidebar", "Slim list"),
+        ("sound", "In other programs, say when something needs you"),
+        ("mute", "In other programs, say when something needs you"),
+        ("badge", "Number on the app icon"),
+        ("password", "Agents use your sign-ins"),
+        ("password", "Connections"),
+        ("login", "Agents use your sign-ins"),
+        ("cookies", "Agents use your sign-ins"),
+        ("chrome", "Agents use"),
+        ("search engine", "Search the web with"),
+        ("permission", "What agents may do"),
+        ("default model", "New sessions begin with"),
+        ("autocomplete", "Tab finishes the word"),
+        ("spell", "Put clear slips right"),
+        ("delete", "Take Nova off this computer"),
+        ("uninstall", "Take Nova off this computer"),
+        ("privacy", "No telemetry"),
+        ("bug", "Tell us what broke"),
+        ("help", "Tell us what broke"),
+        ("version", "Updates of Nova"),
+        ("where are my files", "Your work is kept in"),
+        ("shortcut", "Keys"),
+        ("phone", "Connections"),
+        ("gmail", "Connections"),
+    ] {
+        // What cannot be taken off here has no line, on its page either.
+        if says.starts_with("Take Nova off") && !crate::setup::can_go() {
+            continue;
+        }
+        s.press("#settings-find");
+        s.instead(words);
+        s.run(200.0);
+        assert!(s.says(".settings-page").contains(says), "{words}: {}", s.says(".settings-page"));
     }
 }
 

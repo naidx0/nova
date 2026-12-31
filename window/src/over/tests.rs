@@ -587,7 +587,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     s.run(400.0);
     s.general();
     s.run(400.0);
-    s.press("#list-mac");
+    s.press("#list-this");
     s.run(100.0);
     assert_eq!(s.all("#right-see.has").len(), 1, "and it stays in the settings");
 }

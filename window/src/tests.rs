@@ -4176,7 +4176,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["look", "agents", "browser", "notifications", "connected", "keys", "this-nova"] {
+    for list in ["look", "agents", "browser", "notifications", "connected", "keys", "this"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&format!("#list-{list}"));

@@ -883,7 +883,7 @@ fn the_settings_fade_where_they_go_on() {
     use stencil_ui::css::{self, Image, Property};
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 420.0, 1.0);
-    for name in ["look", "browser", "connected", "keys", "this-nova"] {
+    for name in ["look", "browser", "connected", "keys", "this"] {
         settings(&mut s, name);
         s.run(300.0);
         let page = s.one(".set .centre-scroll");
@@ -1929,7 +1929,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.window.nova.act(|d| d.show_size(size));
         s.run(300.0);
-        for name in ["look", "browser", "connected", "keys", "this-nova"] {
+        for name in ["look", "browser", "connected", "keys", "this"] {
             // With large letters the row goes on sideways, and one brings the name there first.
             let there = s.one(&format!("#list-{name}"));
             s.window.ui.scroll_into_view(there, stencil_ui::ScrollBlock::Nearest);
@@ -3490,7 +3490,7 @@ fn the_settings_say_who_begins_whether_nova_calls_and_where_the_work_lies() {
     s.general();
     list(&mut s, "agents");
     s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
-    list(&mut s, "this-nova");
+    list(&mut s, "this");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
     list(&mut s, "notifications");
@@ -3589,7 +3589,7 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
     // The lower part of the list, which no other picture has. A picture is larger, so nothing is measured after it.
-    s.sheet("this-nova");
+    s.sheet("this");
     s.until("where the work is", |s| !s.all("#show-work").is_empty());
     let (kept, shows) = (s.one(".settings-told:has(#show-work) .settings-about"), s.one("#show-work"));
     let room = [s.window.ui.scroll_size(kept).w, s.window.ui.box_size(kept).w];
@@ -3610,7 +3610,7 @@ fn pictures_of_general() {
         s.sheet("agents");
         s.until("who begins", |s| !s.all("#begins-with").is_empty());
         takes(&mut s, &format!("general-{wide}"));
-        list(&mut s, "this-nova");
+        list(&mut s, "this");
         s.run(300.0);
         takes(&mut s, &format!("general-{wide}-end"));
         s.key(Key::Escape, Modifiers::default());
@@ -3666,10 +3666,7 @@ fn pictures_of_every_list_of_the_settings() {
         for (wide, size) in [(860.0, 100), (1440.0, 100), (1440.0, 150)] {
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             s.window.nova.act(|d| d.show_size(size));
-            for list in ["look", "browser", "connected", "keys", "mac", "this-nova"] {
-                if list == "mac" && !cfg!(target_os = "macos") {
-                    continue;
-                }
+            for list in ["look", "browser", "connected", "keys", "this"] {
                 settings(&mut s, list);
                 s.run(500.0);
                 s.shot(&format!("settings-{list}-{wide}-{size}-{name}"));
@@ -5133,7 +5130,7 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     alt(&mut s, '3');
     s.run(300.0);
     assert_eq!(begins(&mut s, ".inbox .types, .centre-lead, .centre-groups .head, .centre-groups .row-of").len(), 1);
-    for name in ["look", "browser", "connected", "keys", "this-nova"] {
+    for name in ["look", "browser", "connected", "keys", "this"] {
         settings(&mut s, name);
         s.run(300.0);
         assert_eq!(
@@ -5794,7 +5791,7 @@ fn of_many_memories_only_those_in_sight_are_made() {
 fn the_settings_say_that_there_is_no_telemetry_and_whom_nova_asks() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.sheet("this-nova");
+    s.sheet("this");
     s.run(400.0);
     let line = s.one("#tells-nobody");
     let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
@@ -5825,7 +5822,7 @@ fn no_heading_of_the_keys_says_what_its_line_says() {
 fn pictures_of_no_telemetry() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.sheet("this-nova");
+    s.sheet("this");
     s.run(400.0);
     let line = s.one("#tells-nobody");
     for ground in ["night", "ultra"] {
