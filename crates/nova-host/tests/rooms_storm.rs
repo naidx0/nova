@@ -112,9 +112,10 @@ fn act_kind(act: &Act) -> usize {
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
         Act::Panels { .. } => 69,
+        Act::TakeBackMoment { .. } => 70,
     }
 }
-const ACTS: usize = 70;
+const ACTS: usize = 71;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -251,6 +252,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
         69 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
+        70 => Act::TakeBackMoment { moment: MomentId(id), line: None, again: false },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -323,9 +325,10 @@ fn get_kind(get: &Get) -> usize {
         Get::LibraryAfter(..) => 31,
         Get::Renew(_) => 32,
         Get::Given => 33,
+        Get::Moments(_) => 35,
     }
 }
-const GETS: usize = 35;
+const GETS: usize = 36;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -369,6 +372,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
+        35 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }
