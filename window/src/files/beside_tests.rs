@@ -300,12 +300,12 @@ fn what_came_for_a_page_far_away_is_weighed_until_nobody_wanted_it_for_a_while()
     assert!(weighs(&s).bytes < 300_000, "{}", weighs(&s).bytes);
 }
 
-fn goes_away(s: &mut Screen) {
+pub fn goes_away(s: &mut Screen) {
     s.window.nova.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
     s.run(48.0);
 }
 
-fn comes_back(s: &mut Screen, id: HostId) {
+pub fn comes_back(s: &mut Screen, id: HostId) {
     let host =
         Host { id, name: "Studio".into(), system: "macos".into(), laptop: false, made: None, version: "1".into() };
     let hello = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };

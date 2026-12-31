@@ -334,9 +334,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Show { .. } => 37,
         Get::Moments(_) => 38,
         Get::Held => 39,
+        Get::Picture { .. } => 40,
     }
 }
-const GETS: usize = 40;
+const GETS: usize = 41;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -378,6 +379,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
+        40 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,

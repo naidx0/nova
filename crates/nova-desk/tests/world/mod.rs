@@ -859,6 +859,7 @@ impl Engine {
                     | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
+                    | Get::Picture { .. }
                     | Get::Join { .. }
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };

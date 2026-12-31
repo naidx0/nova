@@ -1692,6 +1692,7 @@ impl Host {
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
+            | Get::Picture { .. }
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
@@ -1716,6 +1717,7 @@ impl Host {
             Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
+                | Get::Picture { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
@@ -1984,6 +1986,7 @@ impl Host {
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
+            Get::Picture { .. } => give(Err(no(NoCode::Invalid, "Not yet."))),
             Get::Join { link, digits } => self.spawn(async move {
                 let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
                 let joined = joins.await.map(|()| Got::Joined);

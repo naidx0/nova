@@ -383,6 +383,32 @@ fn parts(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// It stood there as its words, with the paths of the pictures in it.
+    #[test]
+    fn the_pictures_of_an_answer_have_their_places_on_the_phone() {
+        let two = "```compare\ntitle The till\nwas.png | Last week\n/a b/is.png\n```\n";
+        let html = read(two, false).concat();
+        assert!(html.contains("<p>The till</p>") && html.contains("class=\"shots both\""), "{html}");
+        for (file, says) in [("was.png", "Last week"), ("/a b/is.png", "After")] {
+            let place = format!("data-file=\"{file}\"><i></i><small>{says}</small>");
+            assert!(html.contains(&place), "{place} in {html}");
+        }
+        let row = "Here:\n\n```pictures\none.png | A \"new\" <b>one</b>\ntwo.png\n```\n\nDone.";
+        let all = read(row, false);
+        assert_eq!((all.len(), all[1].matches("<i></i>").count()), (3, 2), "{all:?}");
+        assert!(all[1].contains("&lt;b>") && !all[1].contains("<pre>") && !all[1].contains("| A"), "{all:?}");
+        // One with a mistake in it stands there as its words, as it does in the window.
+        for wrong in ["```compare\none.png\n```\n", "```pictures\nhttps://example.com/x.png\n```\n", "```pictures\n```"]
+        {
+            let html = read(wrong, false).concat();
+            assert!(html.contains("<pre>") && !html.contains("shots"), "{html}");
+        }
+        // Half a path is none. The place of a picture is there once its line is whole.
+        let html = read("```pictures\none.png | One\nshots/tw", true).concat();
+        assert!(html.contains("data-file=\"one.png\"") && !html.contains("shots/tw"), "{html}");
+        assert!(!read("```pictures\none", true).concat().contains("data-file"));
+    }
+
     #[test]
     fn a_codex_file_citation_is_a_file_on_the_phone() {
         let mark = r#":codex-file-citation{path="/work/May total.xlsx" artifact_kind="workbook" purpose="output"}"#;
