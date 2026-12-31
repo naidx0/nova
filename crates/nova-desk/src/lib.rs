@@ -457,6 +457,7 @@ enum Asked {
     /// Whether somebody had typed the sign.
     Slashes(ThingId, (WorkspaceId, String), bool),
     Skills(WorkspaceId),
+    SkillWays(WorkspaceId),
     SkillLinks(WorkspaceId, String),
     Plans,
     Renew,
@@ -558,6 +559,10 @@ pub struct Desk {
     slashes: HashMap<(WorkspaceId, String), (Ms, Vec<Slash>)>,
     skills: HashMap<WorkspaceId, skills::List>,
     skill_links: HashMap<WorkspaceId, skills::Preview>,
+    /// Which of them can go, and which did.
+    skill_ways: HashMap<WorkspaceId, nova_model::SkillWays>,
+    /// Those that went from here.
+    skills_went: Vec<skills::Went>,
     asked: HashMap<u64, (usize, Asked)>,
     asks: u64,
     /// Where an agent starts already, for which tab, and when that was said last.
@@ -1677,6 +1682,7 @@ impl Desk {
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),
             (Asked::Shelve(..) | Asked::MadeSince(_), _) => {}
             (Asked::Skills(project), got) => self.skills_came(project, got),
+            (Asked::SkillWays(project), got) => self.skill_ways_came(project, got),
             (Asked::SkillLinks(project, link), got) => self.links_came(project, link, got),
             (Asked::SignIn(server), Ok(Got::Visit(visit))) => {
                 self.visits.push_back((server, visit));

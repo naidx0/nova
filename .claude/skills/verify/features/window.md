@@ -11,7 +11,7 @@ Tests write pictures into the folder `NOVA_PICTURES`. `grep -rn NOVA_PICTURES wi
 `gh api repos/naidx0/nova/actions/runs/<run>/artifacts`, unpack `pictures-<n>` into a new folder and open them one by one.
 
 ## How words come
-- `Look: windows:window:test(how_an_answer_comes)` gives a table of ten ways to send, each before and now: `window/src/tests/flows.rs`.
+- `Look: windows:window:test(how_an_answer_comes)` gives a table of thirteen answers, each before and now: `window/src/tests/flows.rs`.
 - On a real computer, with real agents: make an empty folder `pieces` beside `nova.db`. Within ten seconds Nova writes numbers there, never a word: `<agent>.txt` (`words 26 120`: letters, ms since the piece before, a turn at a time when it is over) and `pictures.txt` (`piece 26 120 210`: the same and ms until its last word is drawn; `pictures 60 17`: in one second, and the longest ms between two). Delete the folder and it stops.
 
 ## Gotchas
