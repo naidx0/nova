@@ -295,3 +295,52 @@ async fn both_kinds_are_asked_at_once_and_say_which_they_are() {
         assert_eq!(said["content"][0]["text"], "find: ... tea");
     }
 }
+
+/// It is the person's own, so it is the same for every session that may read it.
+#[tokio::test]
+async fn the_persons_own_mailbox_is_open_once_for_all_who_may_read_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let letter = "From: The printer <p@example.com>\nSubject: Paper\n\nIs 300 g right?\n";
+    let post = PostOffice::open("abcd", &[letter]).unwrap();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let Reach::Program { command, args } = Reach::to_mailbox("me@example.com", &post.imap, &post.smtp) else { return };
+    let with = |password: &str| json!({"command": command, "args": args, "env": {"PASSWORD": password}}).to_string();
+    let logins = || post.heard().iter().filter(|line| line.contains("LOGIN")).count();
+    let id = added(&mut w, at, &with("abcd")).await;
+    w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    works(&mut w, id).await;
+    let before = logins();
+    let workspace = w.workspace().await;
+    for _ in 0..3 {
+        let one = within(&mut w, workspace).await;
+        assert!(answer(&mut w, one, "use mail list_unread_mail {}").await.contains("Is 300 g right?"));
+    }
+    assert_eq!(logins() - before, 1);
+}
+
+/// Who says a wrong password again and again is shut out in the end. So to ask in both ways costs no second one.
+#[tokio::test]
+async fn a_wrong_password_is_said_once_for_each_try() {
+    use nova_mcp::client::Client;
+    use nova_model::servers::{MAIL_ADDRESS, Patience, Ready};
+    let post = PostOffice::open("abcd", &[]).unwrap();
+    let ready = Ready {
+        name: "mail".into(),
+        reach: Reach::Program {
+            command: NOVA.into(),
+            args: ["mcp", "mailbox", &post.imap, &post.smtp].map(Into::into).into(),
+        },
+        with: vec![("PASSWORD".into(), "wrong".into()), (MAIL_ADDRESS.into(), "me@example.com".into())],
+        secrets: vec![],
+        folder: std::env::temp_dir().display().to_string(),
+        access: None,
+        reads: false,
+        tools: vec![],
+        patience: Patience { start: 5000, silent: 5000 },
+    };
+    let why = Client::open(&ready).await.err().unwrap();
+    assert!(why.contains("password"), "{why}");
+    assert_eq!(post.heard().iter().filter(|line| line.contains("LOGIN")).count(), 1, "{:?}", post.heard());
+}
