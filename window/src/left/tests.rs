@@ -3001,3 +3001,32 @@ fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
     s.frame();
     assert_eq!(rows(&s), ["Say The second", "Say The first"], "it left");
 }
+
+/// Who presses the tick twice means one session. The second press came to the next line, which had moved there: it opened
+/// that session, and because it was the second one, it began to give it another name.
+#[test]
+fn a_second_press_on_the_tick_does_nothing_to_the_line_that_came_there() {
+    use stencil_ui::InputEvent;
+    for wait in [0.0, 60.0, 160.0] {
+        let mut s = Screen::new();
+        two(&mut s);
+        third_in_shop(&mut s);
+        let here = s.window.nova.here();
+        let row = s.all(".session:not(.on)")[0];
+        let tick = s.part(row, ".tick");
+        s.over(tick);
+        s.run(300.0);
+        let ((x, y), button) = (s.middle(tick), PointerButton::Primary);
+        let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+        for clicks in 1..=2 {
+            s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+            s.frame();
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+            s.run(wait);
+        }
+        s.run(600.0);
+        assert_eq!(s.all(".session").len(), 2, "one of three is settled, {wait} ms between: {}", s.says(".left"));
+        assert_eq!(s.window.nova.here(), here, "and nobody went anywhere, {wait} ms between");
+        assert!(s.all(".session input").is_empty(), "and no name is written, {wait} ms between");
+    }
+}

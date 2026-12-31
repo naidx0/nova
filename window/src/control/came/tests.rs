@@ -4139,6 +4139,29 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     assert!(says_of(&s, title).is_none(), "{}", s.says(".mail-list"));
 }
 
+/// Who presses Clear twice means one letter. The next one had moved there, and the second press opened it.
+#[test]
+fn a_second_press_on_clear_does_nothing_to_the_letter_that_came_there() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = Screen::new();
+    letters_come(&mut s, post.path());
+    opens(&mut s);
+    s.until("the letters", |s| s.all(".mail-one").len() == 2);
+    let row = s.all(".mail-row:has(.mail-one)")[0];
+    assert!(rests(&mut s, row));
+    let ((x, y), button) = (s.middle(s.part(row, "[data-does=settle]")), PointerButton::Primary);
+    let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+    for clicks in 1..=2 {
+        s.does(stencil_ui::InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+        s.frame();
+        s.does(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+        s.run(60.0);
+    }
+    s.run(600.0);
+    assert_eq!(s.all(".mail-one").len(), 1, "one of two is cleared: {}", s.says(".mail-list"));
+    assert!(s.all(".mail-open").is_empty(), "and the other one is not opened: {}", s.says(".mail-side"));
+}
+
 /// The line may go to another place while the button is down.
 #[test]
 fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
