@@ -328,6 +328,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             </div>}
         </div>
         if footer { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        // Also while the agent comes: what one presses then goes as soon as it is there.
+        if first.is_some() && paper.text.is_empty() && fresh::ideas::there(nova, thing) { <div>{|doc: &mut Document, at| fresh::ideas::draw(doc, at)}</div> }
         if new && !asked.open() && first.is_none() {
             if nova.desk.nobody(thing) && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
