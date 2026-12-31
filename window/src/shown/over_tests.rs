@@ -515,6 +515,46 @@ fn words_in_the_box_answer_the_open_one() {
     assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Words(\"After Easter\")"]);
 }
 
+/// By the keys alone, as fast as one types: a number, Enter, a number, Enter. The keyboard is in the box all the time.
+#[test]
+fn a_number_and_enter_answer_one_after_the_other() {
+    let mut s = asks_three();
+    for (number, next) in [("2", "Who may change a day?"), ("1", "From when on?")] {
+        s.types(number);
+        s.key(Key::Enter, PLAIN);
+        s.run(400.0);
+        assert_eq!((open(&s).as_str(), is_in(&s, ".box")), (next, true));
+    }
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Picked([0])", "Picked([1])"]);
+}
+
+/// Who answers the last one first is asked for those before it, and what one skips by hand counts as looked at.
+#[test]
+fn the_ones_before_it_open_too_and_one_that_is_skipped_does_not() {
+    let mut s = asks_three();
+    hit(&mut s, ".over-card .ask-line", 1);
+    s.run(300.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("1");
+    s.key(Key::Enter, PLAIN);
+    s.run(400.0);
+    assert_eq!(open(&s), "Which library?");
+    s.press(".ask-body.is-open [data-does=\"skip\"]");
+    s.run(400.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    assert_eq!(open(&s), "Who may change a day?");
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Deny", "Picked([1])", "Picked([0])"]);
+    // Nobody forbade anything, so nothing says so.
+    let says = s.text();
+    assert!(says.contains("Which library? Skipped") && !says.contains("Not allowed"), "{says}");
+}
+
 /// Before Enter one reads which of them the words are for, in the empty box and beside what one types, and it is always the one that
 /// is open.
 #[test]
