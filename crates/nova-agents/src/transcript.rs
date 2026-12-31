@@ -497,6 +497,27 @@ mod tests {
     }
 
     #[test]
+    fn a_key_as_the_first_word_never_comes_over_whichever_program_it_is() {
+        // Made up, in the forms that makers give to theirs.
+        let keys = [
+            KEY,
+            "ghx_abcdefghijklmnop",
+            "AKIAEXAMPLE",
+            "eyJhbGciOi.eyJzdWIi",
+            "hunter2",
+            "abcdefabcdefabcdef",
+            "-pabcdef",
+        ];
+        for name in DO_MANY {
+            assert_eq!(program(&format!("{name} help")), format!("{name} help"));
+            for key in keys {
+                assert_eq!(program(&format!("{name} {key} help")), name);
+                assert_eq!(program(&format!("{name} '{key}'")), name);
+            }
+        }
+    }
+
+    #[test]
     fn no_step_of_any_program_brings_a_key_along() {
         let command = format!("STRIPE_KEY={KEY} git push https://me:{KEY}@example.com/{KEY}");
         let address = format!("https://me:{KEY}@example.com/{KEY}?key={KEY}#{KEY}");

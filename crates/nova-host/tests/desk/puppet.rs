@@ -94,6 +94,8 @@ pub struct Puppet {
     name: &'static str,
     /// It cannot start.
     pub broken: AtomicBool,
+    /// It cannot open an old talk, and begins a new one gladly.
+    pub lost: AtomicBool,
     /// How long it takes to say what it can do.
     look: Duration,
     /// How long it takes to start, in ms; how many start now, and how many did at most.
@@ -140,11 +142,12 @@ impl Puppet {
 
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
-        let (broken, slow, starts, most, leaves_a_trace) = Default::default();
+        let (broken, lost, slow, starts, most, leaves_a_trace) = Default::default();
         let (thinks, says, plan, who, copies) = Default::default();
         let new = Self {
             name,
             broken,
+            lost,
             look,
             slow,
             starts,
@@ -257,6 +260,9 @@ impl Agent for Puppet {
             let (events, heard) = mpsc::channel(64);
             if self.broken.load(SeqCst) {
                 let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
+            } else if self.lost.load(SeqCst) && start.resume.is_some() {
+                let why = format!("{} does not have this talk any more.", self.name);
+                let _ = events.send(Event::Gone(Why::Failed(why))).await;
             } else {
                 let copies = start.resume.clone().filter(|it| nova_agents::original(it).is_some());
                 let copies = copies.map(|it| self.copies.lock().unwrap().clone().unwrap_or(it));

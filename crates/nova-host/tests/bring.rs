@@ -110,19 +110,23 @@ async fn once_there_is_a_copy_it_goes_on_in_that() {
 /// Its program could not open the original, whyever. That is no reason to begin a talk that knows nothing.
 #[tokio::test]
 async fn a_copy_that_does_not_begin_is_said_and_stays_to_be_made() {
-    let folder = tempfile::tempdir().unwrap();
-    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
-    let thing = is_to_copy(folder.path(), &a).await;
-    a.broken.store(true, std::sync::atomic::Ordering::SeqCst);
-    let _host = Here::start(folder.path(), &[&a]);
-    let mut w = Window::open(folder.path());
-    w.look_at(thing).await;
-    w.say(thing, "go on").await;
-    w.until("the end", |w| !w.ends(thing).is_empty() && !w.busy(thing)).await;
-    assert!(programs.none());
-    a.broken.store(false, std::sync::atomic::Ordering::SeqCst);
-    w.say(thing, "once more").await;
-    assert_eq!(programs.next().await.resume.as_deref(), Some("fork:0198aaaa-original"));
+    // It cannot start at all, or it does not find the original and would gladly begin a new talk.
+    for lost in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+        let thing = is_to_copy(folder.path(), &a).await;
+        let breaks = |so| if lost { &a.lost } else { &a.broken }.store(so, std::sync::atomic::Ordering::SeqCst);
+        breaks(true);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        w.look_at(thing).await;
+        w.say(thing, "go on").await;
+        w.until("the end", |w| !w.ends(thing).is_empty() && !w.busy(thing)).await;
+        assert!(programs.none(), "lost: {lost}");
+        breaks(false);
+        w.say(thing, "once more").await;
+        assert_eq!(programs.next().await.resume.as_deref(), Some("fork:0198aaaa-original"), "lost: {lost}");
+    }
 }
 
 /// A log of another program, a line for each of these.
