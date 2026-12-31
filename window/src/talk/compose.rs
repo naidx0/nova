@@ -843,6 +843,7 @@ fn along(nova: &Nova, thing: ThingId) -> Vec<Along> {
 
 pub fn sent(nova: &mut Nova, thing: ThingId) {
     super::looks(nova, thing, None);
+    plans::sent(nova, thing);
     nova.focus_box();
     over::sent(nova);
 }
