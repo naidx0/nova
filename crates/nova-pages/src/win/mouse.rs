@@ -79,12 +79,17 @@ fn high(l: isize) -> i32 {
 }
 
 impl Inner {
-    /// Whether this turn of the wheel is a page's alone. The window would draw itself anew for each, with nothing new in it, and
-    /// the page would wait for that. Where the pointer just moved, the window may still have to say that something lies there.
-    pub fn wheel_is_a_pages(&self, message: u32) -> bool {
+    /// Whether this turn of the wheel, or this step of a hand that pulls something in a page, is the page's alone. The window
+    /// would draw itself anew for each, with nothing new in it, and the page would wait for that. Where the pointer just moved,
+    /// the window may still have to say that something lies there.
+    pub fn is_a_pages(&self, message: u32, w: WPARAM) -> bool {
         // SAFETY: only reads a number.
         let still = || unsafe { GetTickCount() }.wrapping_sub(self.pointer.moved.get()) >= SAID;
-        matches!(message, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) && self.pointer.over.get().is_some() && still()
+        match message {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => self.pointer.over.get().is_some() && still(),
+            WM_MOUSEMOVE => low(w.0 as isize) & (LEFT | MIDDLE) != 0 && self.pointer.pressed.get().is_some(),
+            _ => false,
+        }
     }
 
     pub fn pointer_over(self: &Rc<Self>, id: Option<PageId>) {
