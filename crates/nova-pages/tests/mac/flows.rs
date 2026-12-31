@@ -65,6 +65,7 @@ all! {
     a_page_goes_into_another_window_as_it_is,
     a_page_that_an_agent_has_stays_in_its_window,
     a_tab_that_was_closed_by_mistake_has_its_way_back,
+    look_at_the_way_back,
     a_page_that_hangs_says_so_and_ends_when_i_load_it_again,
     a_page_that_is_refused_the_microphone_says_so_to_nova,
     a_site_hears_that_there_are_no_passkeys_and_can_still_ask_for_one,
@@ -1437,6 +1438,52 @@ fn a_page_that_an_agent_has_stays_in_its_window() {
     assert!(w.pages.hands(page, &other.pages));
 }
 
+/// Whether the engine's own words for the way back say that one stands so far down: across and down, as it writes both.
+fn stands_at(room: &Room, down: i32) -> bool {
+    let view = room.page().expect("it is there");
+    // SAFETY: a live view, on its own thread.
+    let state = unsafe { view.interactionState() }.and_then(|it| it.downcast::<NSData>().ok()).expect("its way back");
+    let place = [0i32.to_le_bytes(), down.to_le_bytes()].concat();
+    state.to_vec().windows(8).any(|it| it == place)
+}
+
+fn look_at_the_way_back() {
+    let (_data, w) = world();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    let page = w.open_as(Profile::Mine, "/words");
+    w.pages.place(page, room.place());
+    let mut told = String::new();
+    for down in [1200, 900, 1500] {
+        w.clear();
+        w.pages.go(page, &w.site.at("/keeps"));
+        w.hears(page, &News::Loaded { ok: true });
+        w.js(&room, &format!("scrollTo(0, {down})"));
+        let began = std::time::Instant::now();
+        let mut was = Vec::new();
+        while began.elapsed() < Duration::from_secs(5) {
+            let view = room.page().expect("it is there");
+            // SAFETY: a live view, on its own thread.
+            let state = unsafe { view.interactionState() };
+            let kind = state.as_ref().map(|it| it.class().name().to_owned());
+            let bytes = state.and_then(|it| it.downcast::<NSData>().ok()).map(|it| it.to_vec()).unwrap_or_default();
+            if bytes != was {
+                let place = [0i32.to_le_bytes(), down.to_le_bytes()].concat();
+                let there = bytes.windows(8).position(|it| it == place);
+                let alone = bytes.windows(4).filter(|it| *it == down.to_le_bytes()).count();
+                told.push_str(&format!(
+                    "{down}: after {:?} {kind:?} {} bytes, there {there:?}, the number alone {alone} times, js {}\n",
+                    began.elapsed(),
+                    bytes.len(),
+                    w.js(&room, "scrollY")
+                ));
+                was = bytes;
+            }
+            w.breathe();
+        }
+    }
+    panic!("{told}");
+}
+
 fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     let (_data, w) = world();
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
@@ -1446,7 +1493,8 @@ fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     w.pages.go(page, &w.site.at("/keeps"));
     w.hears(page, &News::Loaded { ok: true });
     w.js(&room, "scrollTo(0, 1200)");
-    w.wait(Duration::from_millis(300));
+    // The page says where it stands a moment later, and on a computer that is full that takes its time.
+    w.until("the engine knows where one reads", || stands_at(&room, 1200));
     let was = w.pages.was(page).expect("it is there");
     w.pages.close(page);
     let page = w.pages.open_again(Profile::Mine, &w.site.at("/keeps"), was);
