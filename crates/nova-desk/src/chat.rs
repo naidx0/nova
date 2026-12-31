@@ -3424,9 +3424,15 @@ impl Chat {
             Body::Call(call) if call.tool == Tool::Write => Some((call, call.changes?)),
             _ => None,
         });
-        let mut add = |path: &'_ str, added: u32, removed: u32| match files.iter_mut().find(|it| it.path == path) {
-            Some(it) => (it.added, it.removed) = (it.added + added, it.removed + removed),
-            None => files.push(File { path: path.into(), added, removed, new: false }),
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut add = |path: &str, added: u32, removed: u32| {
+            let at = seen.get(path).copied().unwrap_or_else(|| {
+                files.push(File { path: path.into(), added: 0, removed: 0, new: false });
+                seen.insert(path.into(), files.len() - 1);
+                files.len() - 1
+            });
+            files[at].added += added;
+            files[at].removed += removed;
         };
         for (call, changes) in wrote.collect::<Vec<_>>().into_iter().rev() {
             // Codex changes several with one patch, and names them only in it.

@@ -1319,6 +1319,7 @@ a.named:hover { background: var(--pressed); }
 
 /* A question comes out of the box, over it. The talk behind it stays where it is. */
 .question-place:empty { display: none; }
+.question-place.glass { --pop-fill: var(--question-fill); --pop-filter: var(--question-filter); }
 .box-asks > .edge-place { display: none; }
 .question { display: grid; grid-template-rows: 1fr; animation: question-comes var(--changes) var(--lands); transition: grid-template-rows var(--comes) var(--lands), opacity var(--goes) var(--lands); }
 .question.question-goes { grid-template-rows: 0fr; pointer-events: none; opacity: 0; }
@@ -1332,8 +1333,8 @@ a.named:hover { background: var(--pressed); }
 @container pane (max-height: 440px) { .question-words { max-height: 92px; } }
 .asked { display: flex; gap: 10px; font: var(--asked); }
 .asked span { min-width: 0; overflow-wrap: anywhere; }
-.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-surface); }
-.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-surface); }
+.asked .question-more { flex: none; margin-left: auto; font: var(--second); line-height: 1lh; color: var(--on-glass); }
+.act.question-of { max-width: 40%; height: 20px; margin-left: auto; padding: 0 6px; font: var(--second); color: var(--on-glass); }
 .question-of + .question-more { margin-left: 0; }
 .asked .needs { flex: none; height: 1lh; }
 /* A plan stands there as a question does, with its steps. */

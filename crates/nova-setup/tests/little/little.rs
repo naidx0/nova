@@ -29,7 +29,7 @@ fn real(path: Option<&std::path::Path>) -> std::path::PathBuf {
     path.and_then(|it| fs::canonicalize(it).ok()).unwrap_or_default()
 }
 
-fn main() -> ExitCode {
+pub fn main() -> ExitCode {
     let lean = std::env::var("MallocSpaceEfficient").ok();
     // SAFETY: nothing else runs yet. The real one does so too, and what it starts has to be told anew.
     unsafe { nova_first::heard() };

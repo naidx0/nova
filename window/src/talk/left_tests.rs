@@ -333,3 +333,21 @@ fn what_was_left_behind_gives_way_to_a_line_that_says_why_nothing_goes_on() {
         assert!(s.all(".left-behind").is_empty(), "beside {what}: {}", s.text());
     }
 }
+
+/// A card that its agent does not wait for stands over the box while the work goes on. That is a question too.
+#[test]
+fn what_was_left_behind_gives_way_to_a_card_over_the_box() {
+    let steps = format!("say Two things.\n\n{}", crate::shown::card_tests::EASTER).replace('\n', "\\n");
+    let plays =
+        serde_json::json!({ "Easter": format!("{steps}\nhold\nran ls shop => 4 files\nhold later\nsay Done.") });
+    let (mut s, id) =
+        rests(Screen::with(|folder| std::fs::write(folder.join("plays.json"), plays.to_string()).unwrap()));
+    s.say("Easter");
+    s.until("it works", |s| s.window.nova.desk.running().contains(&id));
+    hears(&mut s, &[model(1, id, "Model server", Some(1_843))]);
+    s.goes_on("go");
+    s.until("the card is over the box", |s| !s.all(".over-card .ask-card").is_empty());
+    hears(&mut s, &[model(1, id, "Model server", Some(1_843))]);
+    assert!(s.window.nova.desk.running().contains(&id), "its agent works on");
+    assert!(s.all(".left-behind").is_empty(), "beside a card: {}", s.text());
+}

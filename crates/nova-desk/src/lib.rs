@@ -378,6 +378,8 @@ pub(crate) struct Host {
     pub laptop: bool,
     /// What it says that it is. Nothing from an older version.
     pub made: Option<nova_model::computer::Kind>,
+    /// The Nova that ran there when it was last here.
+    pub version: String,
     system: String,
     /// Its main agent.
     nova: Option<ThingId>,
@@ -772,6 +774,7 @@ struct Last {
     name: String,
     laptop: bool,
     made: Option<nova_model::computer::Kind>,
+    version: String,
     system: String,
     nova: Option<ThingId>,
     seen: Ms,
@@ -968,7 +971,7 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, system, nova, seen, agents, github, plugins, .. } = last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, .. } = last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -976,6 +979,7 @@ impl Desk {
             name,
             laptop,
             made,
+            version,
             system,
             nova,
             seen,
@@ -1133,8 +1137,10 @@ impl Desk {
             // Pages are not in here: whoever has them hears that before.
             Down::Welcome { .. }
             | Down::Bye { .. }
+            | Down::ComesNewest
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
             | Down::Freely(_)
@@ -1350,6 +1356,7 @@ impl Desk {
         let it = &mut self.hosts[h];
         (it.id, it.name, it.laptop, it.made, it.system, it.nova) =
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
+        it.version = host.version;
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
@@ -3690,18 +3697,6 @@ impl Desk {
         })
     }
 
-    /// What proves the work on code that ends with this row.
-    pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
-        self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
-    }
-
-    pub fn proof_at(&self, thing: ThingId, row: RowId) -> Option<&Proof> {
-        match self.chat(thing)?.made(row)? {
-            chat::Made::Files(_, proof) => proof.as_deref(),
-            _ => None,
-        }
-    }
-
     /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
     /// open. Nothing: this answer does not say where it comes from, or it ends work on code, and what proves that stands there.
     pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
@@ -3712,6 +3707,18 @@ impl Desk {
         let (end, it) = chat.ended_with(row)?;
         let id = RowId { item: end.id, part: Part::Read };
         Some((chat::read_for(it)?, id, chat.is_open(id)))
+    }
+
+    /// What proves the work on code that ends with this row.
+    pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
+        self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
+    }
+
+    pub fn proof_at(&self, thing: ThingId, row: RowId) -> Option<&Proof> {
+        match self.chat(thing)?.made(row)? {
+            chat::Made::Files(_, proof) => proof.as_deref(),
+            _ => None,
+        }
     }
 
     /// The files that stand as made under the turn that ends here.
@@ -4174,6 +4181,7 @@ impl Desk {
             name: host.name.clone(),
             laptop: host.laptop,
             made: host.made,
+            version: host.version.clone(),
             system: host.system.clone(),
             nova: host.nova,
             seen: host.seen,

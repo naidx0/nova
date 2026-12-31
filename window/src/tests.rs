@@ -686,7 +686,8 @@ impl Screen {
                 continue;
             }
             let it = ui.rect(node).raw();
-            if ui.matches(node, ".icon > .ico") {
+            // The way out in the corner of a ribbon stands over its words, and begins no line.
+            if ui.matches(node, ".icon > .ico") && !ui.matches(node, ".on-ribbon *") {
                 words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
             }
             if ui.matches(node, "input, textarea") {
@@ -882,14 +883,13 @@ impl Screen {
 
     /// Changes a routine in its open row: when, and what it does.
     pub fn rewrites(&mut self, row: &str, when: &str, what: &str) {
-        self.press(&format!("{row} [data-does=change]"));
-        self.run(100.0);
+        self.press("#routine-when");
         self.instead(when);
         self.press("#routine-what");
         self.instead(what);
         self.press(&format!("{row} [data-does=save]"));
         self.run(100.0);
-        assert!(self.all("#routine-what").is_empty(), "it is taken");
+        assert!(self.all(&format!("{row} [data-does=save]")).is_empty(), "it is taken");
     }
 
     pub fn typed(&self, field: &str) -> &str {
@@ -3547,6 +3547,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
     // that keeps what one pulls over two pictures visible on a white one, an empty box to tick: filled it looks switched off, and the ring round the chosen dot of the
     // chart, which is a mark of the drawing. So is the dark round the mark in a limit: it is seen on what is full and on what is not.
     // The edge of a switch that is off is as that of the empty box: a lighter ground looks switched on.
+    // A ribbon is a picture, and in the drawing that was chosen it has an edge inside: on Ultra black its ground is nearly that of the sheet.
     let may = [
         "1.5px solid var(--send)",
         "var(--box-rim)",
@@ -3571,7 +3572,9 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     }
                     _ => false,
                 };
-                if line && !may.iter().any(|it| one.1.contains(it)) {
+                let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
+                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
+                if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
             }

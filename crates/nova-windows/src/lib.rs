@@ -216,12 +216,62 @@ impl Room {
     }
 }
 
+/// A program as it runs now. Its name is what it says of itself, and any other can say the same. Opened again it is another one,
+/// also with the same number, for the system gives those out again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub process: u32,
+    pub since: u64,
+}
+
+/// Programs of which one window is lent and never all of them, by the file that runs or by what a Mac calls them: browsers,
+/// what keeps passwords, terminals, what looks after the system and Nova, and what has a whole other computer in its window.
+/// The folders are among them, because the old settings of Windows stand in the same program.
+#[cfg(any(windows, target_os = "macos", test))]
+const ONE_BY_ONE: &str = if cfg!(target_os = "macos") {
+    "\
+    com.google.chrome org.chromium com.apple.safari com.apple.safaritechnologypreview com.microsoft.edgemac \
+    com.brave.browser org.mozilla io.gitlab.librewolf-community net.librewolf company.thebrowser com.operasoftware \
+    com.vivaldi com.duckduckgo com.kagi app.zen-browser ai.perplexity.comet com.openai.atlas org.torproject \
+    net.waterfox ru.yandex net.imput.helium com.1password com.agilebits com.bitwarden org.keepassxc org.keepassx \
+    com.apple.passwords com.apple.keychainaccess com.dashlane com.lastpass me.proton.pass com.nordsec.nordpass \
+    in.sinew.enpass-desktop com.keepersecurity com.markmcguill.strongbox com.apple.terminal com.googlecode.iterm2 \
+    com.mitchellh.ghostty net.kovidgoyal.kitty org.alacritty com.github.wez.wezterm dev.warp co.zeit.hyper org.tabby \
+    com.raphaelamorim.rio com.termius-dmg.mac com.apple.finder com.apple.scripteditor2 com.apple.activitymonitor \
+    com.apple.diskutility com.apple.systempreferences com.apple.systemsettings app.trysequence.nova com.microsoft.rdc \
+    com.apple.screensharing com.parallels com.vmware.fusion org.virtualbox com.teamviewer com.philandro.anydesk \
+    com.utmapp tv.parsec com.carriez.rustdesk com.nomachine com.citrix com.p5sys.jump com.lemonmojo com.devolutions"
+} else {
+    "\
+    chrome chromium msedge msedgewebview2 brave firefox opera opera_gx vivaldi arc zen librewolf waterfox floorp \
+    thorium duckduckgo browser comet atlas dia iexplore 1password bitwarden keepassxc keepass dashlane lastpass \
+    protonpass nordpass enpass keeperpasswordmanager roboform windowsterminal openconsole conhost cmd powershell \
+    powershell_ise pwsh wsl mintty alacritty wezterm-gui kitty ghostty rio warp hyper tabby putty conemu conemu64 \
+    mobaxterm termius systemsettings explorer control mmc regedit taskmgr credwiz rundll32 applicationframehost nova \
+    mstsc msrdc msrdcw vmconnect vmware vmplayer virtualboxvm anydesk teamviewer parsecd rustdesk"
+};
+
+/// `file`: its name without the folder on Windows, and what the system calls it on a Mac. Never what it says of itself.
+#[cfg(any(windows, target_os = "macos", test))]
+fn one_by_one(file: &str) -> bool {
+    let file = file.to_lowercase();
+    if cfg!(target_os = "macos") {
+        // `com.google.Chrome.beta` is one too.
+        return ONE_BY_ONE
+            .split(' ')
+            .any(|it| file.strip_prefix(it).is_some_and(|more| more.is_empty() || more.starts_with(['.', '-'])));
+    }
+    ONE_BY_ONE.split(' ').any(|it| it == file.strip_suffix(".exe").unwrap_or(&file))
+}
+
 /// A window that a person could lend.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Open {
     pub id: WindowId,
     pub name: String,
     pub program: String,
+    /// Which running one that is, where all of its windows can be lent at once.
+    pub of: Option<Program>,
     pub size: (i32, i32),
     /// Why it cannot be lent, in plain words.
     pub no: Option<&'static str>,
@@ -333,11 +383,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_browser_a_terminal_and_what_keeps_passwords_are_lent_window_by_window() {
+        let (never, whole): (&[_], &[_]) = if cfg!(target_os = "macos") {
+            (
+                &[
+                    "com.google.Chrome.beta",
+                    "org.mozilla.firefox",
+                    "com.nordsec.nordpass",
+                    "com.apple.finder",
+                    "com.microsoft.rdc.macos",
+                    "com.parallels.desktop.console",
+                    "com.utmapp.UTM",
+                ],
+                &["com.microsoft.Excel", "com.google.chromecast"],
+            )
+        } else {
+            (
+                &["Chrome.exe", "firefox.EXE", "Bitwarden.exe", "WindowsTerminal.exe", "ConEmu64.exe", "mstsc.exe"],
+                &["EXCEL.EXE", "chromecast.exe"],
+            )
+        };
+        assert!(never.iter().all(|it| one_by_one(it)));
+        assert!(!whole.iter().any(|it| one_by_one(it)));
+        assert_eq!(ONE_BY_ONE, ONE_BY_ONE.to_lowercase(), "they are looked for in small letters");
+    }
+
+    #[test]
     fn a_window_is_found_by_what_an_agent_calls_it_only_when_no_other_fits() {
         let one = |n, name: &str, program: &str, no| Open {
             id: WindowId(n),
             name: name.into(),
             program: program.into(),
+            of: None,
             size: (9, 9),
             no,
         };
