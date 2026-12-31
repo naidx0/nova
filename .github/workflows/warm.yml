@@ -13,7 +13,7 @@ jobs:
     steps:
       # Where the branches of agents begin.
       - uses: actions/checkout@v5
-        with: { ref: next }
+        with: { ref: naid/light-and-fast }
       - id: it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -22,7 +22,7 @@ jobs:
         run: |
           echo "at=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&key=others-&ref=$GITHUB_REF" --jq '[.actions_caches[].key]')
-          printf 'Test: %s\n' linux:engine windows:engine windows:window mac:engine mac:window | python3 tools/cloud/asks.py | sed -n 's/^jobs=//p' |
+          printf 'Test: %s\n' 'linux:engine:all()' 'linux:window:all()' 'windows:engine:all()' 'windows:window:all()' 'mac:engine:all()' 'mac:window:all()' | python3 tools/cloud/asks.py | sed -n 's/^jobs=//p' |
             jq -r --argjson kept "$kept" '[.[] | .key = "others-\(.on)-\(.at)-\(if .at == "." then env.ENGINE else env.WINDOW end)" | select(.key | IN($kept[]) | not)] | "jobs=\(.)"' >> "$GITHUB_OUTPUT"
   t:
     needs: asks
@@ -33,7 +33,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - run: git config --global core.autocrlf false; git config --global core.longpaths true
-      # The commit that the key was made from, also when `next` has gone on.
+      # The commit that the key was made from, also when that branch has gone on.
       - uses: actions/checkout@v5
         with: { ref: "${{ needs.asks.outputs.at }}" }
       - working-directory: ${{ matrix.at }}
