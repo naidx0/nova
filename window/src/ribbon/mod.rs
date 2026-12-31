@@ -182,9 +182,13 @@ pub fn floating(doc: &mut Document, at: NodeId, size: f32, down: f32, off: [f32;
     stencil_ui::ui!(retain doc, at => <i class="over-ribbon" style={style} aria-hidden="true"></i>)
 }
 
-/// Most signs do not stand in the middle of their box: a folder has its flap, a computer its foot.
-fn middle(_: AnyIcon) -> [f32; 2] {
-    [0.0; 2]
+/// Where the middle of what one sees of a sign lies, from that of its box, which is 1 large. A computer stands on its foot and the
+/// arrow of a page hangs below it, so both lie lower than their box says.
+fn middle(sign: AnyIcon) -> [f32; 2] {
+    let Some(svg) = sign.svg() else { return [0.0; 2] };
+    let (size, ink) = (svg.size(), svg.tree().root.stroke_bounding_box);
+    let edge = size.w.max(size.h);
+    [ink.x + (ink.w - size.w) / 2.0, ink.y + (ink.h - size.h) / 2.0].map(|it| it / edge)
 }
 
 /// The kit knows how many dots of the screen one px has, and the rows get it from there.

@@ -59,6 +59,7 @@ mod grip;
 mod heap;
 mod helpers;
 #[cfg(test)]
+mod invites;
 mod keyboard;
 mod keys;
 mod lately;

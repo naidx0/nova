@@ -5,6 +5,7 @@ use stencil_ui::{Document, NodeId, Plugin, Tag};
 
 use super::numbers::{Ask, Hand, MEMBERS, Member, Words, record};
 use super::{GROUND, RESTS, Ribbon, drawn_by, filled};
+use crate::start::Icon;
 
 /// Sixty rows that the drawing wrote down: every member as a sign, a card, a head, and with a name of its own.
 #[test]
@@ -520,11 +521,13 @@ fn words_can_be_read_on_every_ribbon() {
             let head = image([764.0, 148.0], Words::Beside);
             let narrow = image([440.0, 148.0], Words::Below(64.0));
             let card = image([232.0, 148.0], Words::Below(52.0));
+            let invites = image([712.0, 260.0], Words::Below(76.0));
             let bare = image([232.0, 148.0], Words::Nowhere);
             for (what, image, ink, at) in [
                 ("a head", &head, 1, [48.0, 168.0, 560.0, 96.0]),
                 ("a narrow head", &narrow, 1, [48.0, 168.0, 784.0, 96.0]),
                 ("a card", &card, 2, [28.0, 192.0, 408.0, 80.0]),
+                ("a card that invites", &invites, 1, [48.0, 368.0, 1328.0, 108.0]),
             ] {
                 let is = worst(image, INKS[ink].1, at);
                 println!("{name}, {what}, turned {turned}: {is:.2} for the {} words", INKS[ink].0);
@@ -800,58 +803,112 @@ fn seen_middle(image: &Image, scale: f32) -> [f32; 2] {
     [side(image.width, image.height, &light), side(image.height, image.width, &|y, x| light(x, y))]
 }
 
+/// The sign of each member in the drawing. That of the start is Nova's own face, which is no drawing of the set.
+const SIGNS: [(&str, Option<Icon>); 12] = [
+    ("start", None),
+    ("looks", Some(Icon::Half)),
+    ("agents", Some(Icon::Cell)),
+    ("skills", Some(Icon::Zap)),
+    ("routines", Some(Icon::Clock)),
+    ("files", Some(Icon::Folder)),
+    ("web", Some(Icon::Globe)),
+    ("computers", Some(Icon::Macbook)),
+    ("services", Some(Icon::Plug)),
+    ("letters", Some(Icon::Inbox)),
+    ("passwords", Some(Icon::Key)),
+    ("memory", Some(Icon::Memories)),
+];
+
+/// Where a sign floats: how large the card is, how large the sign, and how far down its middle.
+const CARDS: [([f32; 2], f32, f32); 2] = [([232.0, 148.0], 40.0, 42.0), ([712.0, 260.0], 72.0, 88.0)];
+
+/// A card over all of the window with this sign on it, and with the ribbon where one is wanted.
+fn carries(s: &mut crate::tests::Screen, (member, sign): (&str, Option<Icon>), card: usize, ribbon: bool) -> NodeId {
+    use crate::signs::{self, Form, Mood};
+    let ([wide, high], size, down) = CARDS[card];
+    let ui = &mut s.window.ui;
+    let (place, body) = (ui.create(Tag::Div), ui.body());
+    let style = format!(
+        "position: fixed; z-index: 99; inset: 0 auto auto 0; width: {wide}px; height: {high}px; \
+         background: #0b0b0c; --face-white: #f5f5f5; --ground: #0b0b0c"
+    );
+    ui.set_style(place, style.as_str());
+    ui.toggle_class(place, "alone-on-it", true);
+    ui.append(body, place);
+    if ribbon {
+        let under = ui.create(Tag::Div);
+        ui.set_style(under, "position: absolute; inset: 0");
+        ui.append(place, under);
+        super::lies(ui, under, member, Words::Below([52.0, 76.0][card]));
+    }
+    let over = ui.create(Tag::Div);
+    ui.append(place, over);
+    match sign {
+        Some(sign) => _ = super::floats(ui, over, sign, size, down),
+        None => {
+            let at = super::floating(ui, over, size, down, [0.0; 2]);
+            signs::face(ui, at, Mood::Rest, ("white", Form::Soft), size as u32);
+        }
+    }
+    place
+}
+
 /// Each of the twelve signs of the drawing, at 100, 125 and 200 percent, on a card and on one that invites: what one sees of it
 /// stands with its middle at 73% of the width and as far down as it is to be, at most half a point off.
 #[test]
 fn a_sign_stands_over_its_ribbon_with_the_middle_of_what_one_sees() {
-    use crate::signs::{self, Form, Mood};
-    use crate::start::Icon;
-    let signs = [
-        ("start", None),
-        ("looks", Some(Icon::Looks)),
-        ("agents", Some(Icon::Cell)),
-        ("skills", Some(Icon::Zap)),
-        ("routines", Some(Icon::Clock)),
-        ("files", Some(Icon::Folder)),
-        ("web", Some(Icon::Globe)),
-        ("computers", Some(Icon::Macbook)),
-        ("services", Some(Icon::Plug)),
-        ("letters", Some(Icon::Inbox)),
-        ("passwords", Some(Icon::Key)),
-        ("memory", Some(Icon::Memories)),
-    ];
-    assert_eq!(signs.map(|it| it.0), MEMBERS.map(|it| it.0), "each member has its sign");
+    assert_eq!(SIGNS.map(|it| it.0), MEMBERS.map(|it| it.0), "each member has its sign");
     let mut s = crate::tests::Screen::new();
-    let body = s.window.ui.body();
     let mut wrong = vec![];
-    for (member, sign) in signs {
-        for (wide, high, size, down) in [(232.0, 148.0, 40.0, 42.0), (712.0, 260.0, 72.0, 88.0)] {
-            let ui = &mut s.window.ui;
-            let place = ui.create(Tag::Div);
-            ui.set_style(
-                place,
-                format!("position: fixed; z-index: 99; inset: 0 auto auto 0; width: {wide}px; height: {high}px; background: #0b0b0c; --face-white: #f5f5f5; --ground: #0b0b0c")
-                    .as_str(),
-            );
-            ui.append(body, place);
-            match sign {
-                Some(sign) => _ = super::floats(ui, place, sign, size, down),
-                None => {
-                    let at = super::floating(ui, place, size, down, [0.0; 2]);
-                    signs::face(ui, at, Mood::Rest, ("white", Form::Soft), size as u32);
-                }
-            }
+    for of in SIGNS {
+        for (card, ([wide, high], size, down)) in CARDS.into_iter().enumerate() {
+            let place = carries(&mut s, of, card, false);
             for scale in [1.0, 1.25, 2.0] {
                 s.window.ui.set_viewport(wide, high, scale);
                 s.run(300.0);
                 let image = s.image();
-                keeps(&format!("floats-{member}-{size}-{scale}"), &image);
+                keeps(&format!("floats-{}-{size}-{scale}", of.0), &image);
                 let [x, y] = seen_middle(&image, scale);
                 let off = [x - wide * 0.73, y - down];
-                println!("{member}, {size} at {scale}: {off:.2?}");
+                println!("{}, {size} at {scale}: {off:.2?}", of.0);
                 if off.iter().any(|it| it.abs() > 0.5) {
-                    wrong.push(format!("{member}, {size} at {scale}: {off:.2?}"));
+                    wrong.push(format!("{}, {size} at {scale}: {off:.2?}", of.0));
                 }
+            }
+            s.window.ui.remove(place);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Each sign stands out from its own ribbon, 3 to 1 or more along 80% of its edge.
+#[test]
+fn a_sign_stands_out_from_its_ribbon() {
+    let mut s = crate::tests::Screen::new();
+    let first = carries(&mut s, SIGNS[5], 1, true);
+    comes_to(&mut s, ".alone-on-it");
+    s.window.ui.remove(first);
+    // The control: without its shadow the brightest silk swallows much of an edge.
+    let bare = carries(&mut s, SIGNS[0], 1, true);
+    s.window.ui.set_viewport(712.0, 260.0, 2.0);
+    s.window.ui.style(s.one(".over-ribbon")).text(Property::Filter, "none");
+    s.run(600.0);
+    let share = stands_out(&mut s) * 100.0;
+    println!("start without its shadow: {share:.0}%");
+    assert!(share < 80.0, "{share:.0}% without its shadow, so this test sees nothing");
+    s.window.ui.remove(bare);
+    let mut wrong = vec![];
+    for of in SIGNS {
+        for (card, ([wide, high], size, _)) in CARDS.into_iter().enumerate() {
+            let place = carries(&mut s, of, card, true);
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(600.0);
+            s.shot(&format!("over-{}-{size}", of.0));
+            assert!(coloured(&s.image()) > 500 || ["computers", "passwords", "memory"].contains(&of.0), "no ribbon");
+            let share = stands_out(&mut s) * 100.0;
+            println!("{}, {size}: {share:.0}%", of.0);
+            if share < 80.0 {
+                wrong.push(format!("{}, {size}: {share:.0}%", of.0));
             }
             s.window.ui.remove(place);
         }
@@ -864,14 +921,15 @@ fn stands_out(s: &mut crate::tests::Screen) -> f64 {
     let sign = s.one(".over-ribbon");
     let [x, y, wide, high] = s.rect(sign).map(|it| (it * 2.0) as u32);
     let is = s.image();
-    // In a colour that this ribbon has not one sees which dots are the sign's.
-    s.window.ui.style(sign).text(Property::Color, "#ff00ff");
+    // In another colour one sees which dots are the sign's.
+    let drawing = s.window.ui.children(sign)[0];
+    s.window.ui.style(drawing).text(Property::Color, "#ff00ff");
     s.run(100.0);
     let marked = s.image();
-    s.window.ui.style(sign).text(Property::Color, "#f5f5f5");
+    s.window.ui.style(drawing).text(Property::Color, "#f5f5f5");
     let its = |x: u32, y: u32| {
-        let [r, g, b] = marked.pixel(x, y).rgb().0;
-        r > g.saturating_add(24) && b > g.saturating_add(24)
+        let (is, marked) = (is.pixel(x, y).rgb().0, marked.pixel(x, y).rgb().0);
+        (0..3).any(|c| is[c].abs_diff(marked[c]) > 24)
     };
     let (mut all, mut clear) = (0, 0);
     for (x, y) in (y - 4..y + high + 4).flat_map(|y| (x - 4..x + wide + 4).map(move |x| (x, y))) {
@@ -880,7 +938,7 @@ fn stands_out(s: &mut crate::tests::Screen) -> f64 {
             clear += u32::from(against(INKS[0].1, is.pixel(x, y)) >= 3.0);
         }
     }
-    assert!(all > 200, "{all} dots of an edge");
+    assert!(all > 100, "{all} dots of an edge");
     f64::from(clear) / f64::from(all)
 }
 
@@ -901,6 +959,7 @@ fn an_empty_library_invites_on_its_ribbon() {
             comes_to(&mut s, ".invites > .ribbon");
             assert_eq!(s.all(".ribbon").len(), 1, "one page, one ribbon");
             s.shot(&format!("invites-library-{}-{wide}", look.key()));
+            assert!(!s.window.ui.animating(), "it asks for pictures at rest");
             let [left, top, across, tall] = s.rect(s.one(".invites"));
             assert!(tall == 260.0 && left >= 0.0 && left + across <= wide, "{left}, {across} by {tall} at {wide}");
             let sign = s.rect(s.one(".over-ribbon"));

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use nova_desk::{Desk, words};
+use nova_desk::{Desk, Strip, words};
 use nova_model::{Kind, Made, Piece, Profile, ThingId, files, tools::Shape};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -13,6 +13,7 @@ use super::{Page, change, row::Entry};
 use crate::clock;
 use crate::files as shown;
 use crate::float::Under;
+use crate::invites::Invites;
 use crate::nova::Nova;
 use crate::press::{choice, opens, press};
 use crate::start::Icon;
@@ -31,6 +32,14 @@ pub struct Library {
     /// Of this one all versions show.
     open: Option<nova_model::PieceId>,
 }
+
+const NOTHING: Invites = Invites {
+    member: "files",
+    sign: Icon::Folder,
+    name: "Nothing made yet",
+    says: "What agents make for you is kept here",
+    begins: "Ask for something",
+};
 
 type All<'a> = Vec<(usize, &'a Piece)>;
 
@@ -88,7 +97,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let kind_menu: Vec<_> = kinds.iter().copied().collect();
     let project_menu: Vec<String> = projects.iter().map(|it| (*it).to_owned()).collect();
     ui!(retain doc, at => <section class="library" aria-label="Library">
-        if whole.is_empty() { if d.knows_library() { <p class="centre-none">"Nothing made yet."</p> } } else {
+        if whole.is_empty() { if d.knows_library() { <div>{|doc: &mut Document, at| NOTHING.draw(doc, at, |n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}</div> } } else {
             <div class="library-head">
                 <div>{|doc: &mut Document, at| finds(doc, at, page)}</div>
                 if kind_menu.len() > 1 { <button id="made-kind" class="act bare" aria-haspopup="menu" on:click={press(move |n| {
