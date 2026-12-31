@@ -84,16 +84,22 @@ fn counted() -> usize {
     programs.iter().find(|it| it.id == std::process::id()).map(|it| it.bytes as usize).unwrap()
 }
 
+/// A Mac takes memory back only from a program that was told so at its start, as Nova tells its engine: from macOS 26 on all
+/// of it stays without that. So a test that counts it runs once more in a program that heard it, and this one is done.
+fn ran_as_the_engine_does(test: &str) -> bool {
+    if !cfg!(target_os = "macos") || std::env::var_os("NOVA_TEST_LEAN").is_some() {
+        return false;
+    }
+    let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+    again.args(["--exact", test, "--nocapture"]).env("NOVA_TEST_LEAN", "1");
+    assert!(nova_first::lean(&mut again).status().unwrap().success(), "it says above why");
+    true
+}
+
 /// Memory that is let go and not given back helps nobody. How much it is stands in the log of the run.
 #[test]
 fn what_is_let_go_of_large_changes_goes_back_to_the_system() {
-    // A Mac takes it back only from a program that was told so at its start, as Nova tells its engine. So this one starts
-    // itself once more: from macOS 26 on all of it stayed here without that.
-    if cfg!(target_os = "macos") && std::env::var_os("NOVA_TEST_LEAN").is_none() {
-        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
-        let name = "held::what_is_let_go_of_large_changes_goes_back_to_the_system";
-        again.args(["--exact", name, "--nocapture"]).env("NOVA_TEST_LEAN", "1");
-        assert!(nova_first::lean(&mut again).status().unwrap().success());
+    if ran_as_the_engine_does("held::what_is_let_go_of_large_changes_goes_back_to_the_system") {
         return;
     }
     let room = tempfile::tempdir().unwrap();
@@ -173,6 +179,9 @@ async fn a_program_that_waits_holds_little_of_its_long_turn() {
 /// system counts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_work_took_goes_back_when_it_is_over() {
+    if ran_as_the_engine_does("held::what_work_took_goes_back_when_it_is_over") {
+        return;
+    }
     let mut it = straight::with("claude", nova_host::Limits::default()).await;
     it.w.say(it.thing, "hello").await;
     it.w.ended(it.thing, 1).await;
