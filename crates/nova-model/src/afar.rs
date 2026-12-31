@@ -110,6 +110,29 @@ pub struct Piece {
     pub part: String,
 }
 
+/// What lies in the one file that a folder goes in. With it the other computer makes the same folder again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packed {
+    /// The branch it is on. Nothing: it is no repository, so none is made of it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit that has to lie there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// Its names have 64 letters.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub long: bool,
+    /// The project is only this folder of the repository.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub below: String,
+    /// Folders in which nothing lies. Git does not know such.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty: Vec<String>,
+    /// What did not go along, by name, what a person misses first in front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
+}
+
 /// One thing to do there. Its id is noted where it is done, in the same write.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Order {
