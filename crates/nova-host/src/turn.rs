@@ -1004,7 +1004,11 @@ fn waits_anew(w: &mut Write, item: ItemId) -> Result<bool> {
 /// The one line that says why it stands there again. `name`: of the agent that could not begin.
 fn not_begun(name: &str, why: &Why) -> String {
     match why {
-        Why::Failed(words) => format!("{name} could not begin. {}", words::clip(words, RESULT)),
+        Why::Failed(words) => {
+            // It waits and goes by itself, so nobody has to send it again.
+            let says = words.split_inclusive(". ").filter(|it| !it.contains("send it again")).collect::<String>();
+            format!("{name} could not begin. {}", words::clip(says.trim_end(), RESULT)).trim_end().into()
+        }
         _ => format!("The limit of {name} is reached, too."),
     }
 }
@@ -4920,4 +4924,16 @@ fn only_the_clock_on_the_wall_goes_on_while_the_computer_sleeps() {
     let slept = |wall: i64, awake: u64| worked.slept(1_000_000 + wall * 1_000, secs(500 + awake));
     assert_eq!([slept(59, 0), slept(61, 0), slept(7_200 + 61, 7_200)], [59, 61, 61].map(secs));
     assert_eq!([slept(28_800, 28_800), slept(-3_600, 5), slept(5, 6)], [secs(0); 3]);
+}
+
+#[test]
+fn why_another_one_could_not_begin_asks_nobody_to_send_it_again() {
+    let says = |words: &str| not_begun("OMP", &Why::Failed(words.into()));
+    assert_eq!(
+        says("OMP has no model yet. Sign in to a provider, then send it again."),
+        "OMP could not begin. OMP has no model yet."
+    );
+    assert_eq!(says("Not signed in."), "OMP could not begin. Not signed in.");
+    assert_eq!(says("Then send it again."), "OMP could not begin.");
+    assert_eq!(not_begun("OMP", &Why::Limit { until: None }), "The limit of OMP is reached, too.");
 }

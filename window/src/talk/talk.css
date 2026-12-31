@@ -782,6 +782,12 @@
 .talk-does .talk-runs { min-width: 0; }
 /* The hour at which a plan opens stands at the end of its words, so with the way to another account beside it none is cut. */
 @container pane (max-width: 560px) { .talk-does > .past-limit { margin-right: -10px; } .talk-does:has(> .past-limit) + .with-grows { display: none; } }
+/* "Plan opens tomorrow at 10:28 PM" beside "Go on with another agent" needs all of it. */
+@container pane (max-width: 500px) {
+  .talk-now:has(.past-limit) { --to-talk: -4px; margin: 0 16px 8px; }
+  .talk-does:has(> .past-limit) { gap: 0; }
+  .talk-does:has(> .past-limit) .talk-runs > :first-child { display: none; }
+}
 .talk-gone { gap: 10px; color: var(--words3); }
 .talk-stays { flex: none; display: flex; align-items: center; gap: 4px; color: var(--words3); }
 /* The name of the command keeps its room: the time goes first, then all but the way that is left. */
