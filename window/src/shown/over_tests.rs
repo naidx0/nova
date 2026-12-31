@@ -608,8 +608,12 @@ fn what_was_given_stays_when_one_is_answered_elsewhere_and_nova_starts_again() {
 
 /// Two questions or more, and somebody types an answer of their own to the second one.
 fn types_to_the_second(more: &[&str]) -> Screen {
-    let two = "also Which library? temporal, date-fns\nalso Who may change a day? Everybody, Only me";
-    let mut s = agent(&format!("{}\nsay Good.\nhold", [&[two], more].concat().join("\n")), &[]);
+    types_after("Which library? temporal, date-fns", more)
+}
+
+fn types_after(first: &str, more: &[&str]) -> Screen {
+    let two = format!("also {first}\nalso Who may change a day? Everybody, Only me");
+    let mut s = agent(&format!("{}\nsay Good.\nhold", [&[&*two], more].concat().join("\n")), &[]);
     s.until("the questions", |s| s.window.nova.desk.questions(thing(s)).len() == 2 + more.len());
     stands(&mut s);
     hit(&mut s, ".ask-line", 0);
@@ -650,6 +654,36 @@ fn who_types_an_answer_to_a_question_that_goes_answers_no_other_one() {
     assert_eq!((open(&s), lines(&s).len()), ("Which library?".into(), 1));
     s.types(" and Bo");
     assert_eq!(s.typed(".ask-body.is-open .ask-own"), "");
+}
+
+/// As a keyboard does it: the key first, and its letter when nothing took that.
+fn writes(s: &mut Screen, words: &str) {
+    for letter in words.chars() {
+        let key = if letter == ' ' { Key::Space } else { Key::Char(letter) };
+        if !s.takes_key(key, PLAIN) {
+            s.types(&letter.to_string());
+        }
+    }
+}
+
+/// Found by a reader. A letter that nothing takes goes to the first field that Nova finds. That was the next question, when it
+/// is one that is answered in words, and else the box, whose words answer that question too.
+#[test]
+fn who_types_on_to_a_question_that_went_writes_in_no_other_field() {
+    for (first, field) in
+        [("What is it called?", ".ask-body.is-open .ask-words"), ("Which library? temporal, date-fns", ".box .field")]
+    {
+        let mut s = types_after(first, &["also Which colour? Red, Blue"]);
+        is_answered(&mut s, 1);
+        s.run(200.0);
+        assert_eq!((open(&s), lines(&s).len()), (first.split_inclusive('?').next().unwrap().into(), 1));
+        writes(&mut s, " and 2 more");
+        assert_eq!([field, ".box .field"].map(|it| s.typed(it).to_owned()), ["", ""], "{first}");
+        // After a pause they begin something new, and that goes where it always goes.
+        s.run(1500.0);
+        writes(&mut s, "Easter");
+        assert_eq!(s.typed(field), "Easter", "{first}");
+    }
 }
 
 /// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.

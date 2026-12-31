@@ -1381,9 +1381,11 @@ impl Talk {
                     // `choose Where to? Here: free, There`, or only what there is.
                     let (asks, rest) = match rest.split_once("? ") {
                         Some((asks, rest)) => (format!("{asks}?"), rest),
+                        // Nothing to choose from: one answers in words.
+                        None if rest.ends_with('?') => (rest.to_owned(), ""),
                         None => ("Which one?".into(), rest),
                     };
-                    let options = rest.split(", ").map(choice).collect();
+                    let options = rest.split(", ").filter(|it| !it.is_empty()).map(choice).collect();
                     let kind = AskKind::Choice { options, many: false, free: step != "choose" };
                     if step == "also" {
                         self.asks(kind, &asks).await?;
