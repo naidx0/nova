@@ -842,6 +842,9 @@ pub struct Memory {
 pub struct Given {
     pub of: Vec<(MemoryId, u64)>,
     pub days: Vec<GivenDay>,
+    /// The agents of those sessions, by their id. An engine up to 0.0.11 does not say them.
+    #[serde(default)]
+    pub agents: Vec<(String, u64)>,
 }
 
 /// All sentences of one folder together.

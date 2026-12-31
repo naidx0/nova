@@ -3907,6 +3907,14 @@ impl Desk {
         self.places.made_by = by;
     }
 
+    pub fn memory_as(&self) -> table::MemoryAs {
+        self.places.memory_as
+    }
+
+    pub fn show_memory_as(&mut self, it: table::MemoryAs) {
+        self.places.memory_as = it;
+    }
+
     pub fn show_library(&mut self, library: bool) {
         self.places.library = library;
     }
