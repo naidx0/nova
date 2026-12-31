@@ -67,6 +67,7 @@ fn a_person_finds_an_old_session_and_goes_on_in_it() {
     let rows: Vec<_> = s.says(".bring-row").lines().map(str::to_owned).collect();
     assert!(rows.iter().any(|it| it.contains("Mend the checkout") && it.contains("Already here")), "{rows:?}");
     assert!(rows.iter().any(|it| it.contains("Paint the door") && !it.contains("Already here")), "{rows:?}");
+    s.shots("bring-here", &[(860., 660.)], 320.);
 }
 
 /// Of very many only those in sight are drawn, and all that fit are ticked at once.
@@ -121,6 +122,7 @@ fn many_are_searched_and_ticked_together() {
     assert_eq!(s.says("#bring-ticked"), "4 chosen");
     s.press("#bring-ticked");
     assert_eq!((s.all(".bring-row").len(), s.says("#bring-ticked")), (4, "Show all".into()));
+    s.shots("bring-ticked", &[(860., 660.)], 320.);
 }
 
 /// The sheet was closed while they came, and something else is open now. What did not come is said, each with its reason, as soon

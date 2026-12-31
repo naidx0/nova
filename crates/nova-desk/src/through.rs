@@ -909,6 +909,9 @@ impl Through {
             // Which window it gets is chosen in its talk.
             return go(d, thing);
         }
+        if q.sessions && answer == Answer::Picked(vec![0]) {
+            return Then::Sessions(thing, ask);
+        }
         let chose = crate::row::chose(&answer, q.choices, q.always);
         // What an agent was allowed to do it does at once, and what is said to it is said.
         let (title, undo) = (q.text.to_owned(), q.wants.is_none() && q.window.is_none() && (q.free || !own));
