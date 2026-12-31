@@ -1689,7 +1689,7 @@ fn is_said(call: &Value, told: &Call) -> bool {
 }
 
 /// A call in Nova's words, from what the program said about it so far.
-fn describe(call: &Value, desk: &Desk) -> Call {
+pub(crate) fn describe(call: &Value, desk: &Desk) -> Call {
     let named = text(&call["_meta"]["cognition.ai/inferenceToolName"]);
     let title = text(&call["title"]);
     // Devin has the name of its tool there, and no title yet.

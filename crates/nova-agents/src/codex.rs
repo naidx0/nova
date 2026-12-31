@@ -29,7 +29,7 @@ use std::{
 };
 use tokio::time::timeout;
 
-const LABEL: &str = "Codex";
+pub(super) const LABEL: &str = "Codex";
 
 pub struct Codex {
     pub program: PathBuf,

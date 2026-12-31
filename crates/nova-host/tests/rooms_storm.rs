@@ -115,9 +115,10 @@ fn act_kind(act: &Act) -> usize {
         Act::GoOn { .. } => 70,
         Act::Panels { .. } => 71,
         Act::TakeBackMoment { .. } => 72,
+        Act::Bring { .. } => 73,
     }
 }
-const ACTS: usize = 73;
+const ACTS: usize = 74;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -288,6 +289,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
         }
+        73 => {
+            let (agent, session, folder) = ("claude".into(), SECRET.into(), text());
+            Act::Bring { id: thing, agent, session, folder, size: 1, ask: None }
+        }
         _ => Act::Unknown(json!({"grant": {"id": id, "may": "everything"}})),
     }
 }
@@ -334,9 +339,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Show { .. } => 37,
         Get::Moments(_) => 38,
         Get::Held => 39,
+        Get::Sessions => 40,
     }
 }
-const GETS: usize = 40;
+const GETS: usize = 41;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -385,6 +391,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         36 => Get::Places(own),
         37 => Get::Show { thing: own, what: InFront::Page(own) },
         38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
+        40 => Get::Sessions,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

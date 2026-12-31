@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
-    servers,
+    accounts, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms,
+    routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     unused, waiting, windows, words,
@@ -722,6 +722,7 @@ pub fn perform(
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
+        | Act::Bring { .. }
         | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
@@ -737,7 +738,7 @@ pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String
     if w.item(item)?.is_some() {
         return refuse(NoCode::Clash, "This message is already there.");
     }
-    if let Some(why) = tools::relay::is_over(w, thing)? {
+    if let Some(why) = tools::relay::is_over(w, thing)?.or(bring::only_reads(w, thing)?) {
         return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {

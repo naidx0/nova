@@ -189,6 +189,12 @@ impl Write<'_> {
 }
 
 impl Finder {
+    /// Whether there is anything with this id. Nothing: there never was. No: it is gone for good.
+    pub fn is_there(&self, id: uuid::Uuid) -> Result<Option<bool>> {
+        let sql = "SELECT json NOT LIKE '{\"gone\"%' FROM rows WHERE id = ?";
+        Ok(self.0.prepare_cached(sql)?.query_row([id], |r| r.get(0)).optional()?)
+    }
+
     /// Every thread, page and terminal, the last touched first, with the workspaces they are in.
     pub fn things(&self) -> Result<(Vec<Thing>, Vec<Workspace>)> {
         let mut all = self

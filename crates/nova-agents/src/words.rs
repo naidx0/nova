@@ -236,6 +236,11 @@ impl Folder {
         Self(ways)
     }
 
+    /// As a log names it. It can be gone, or at another computer, so nobody looks for it.
+    pub fn recorded(path: &str) -> Self {
+        Self(vec![slashes(path)])
+    }
+
     /// The path below the folder, or the whole path when it is somewhere else.
     pub fn below(&self, path: &str) -> String {
         let path = slashes(path);

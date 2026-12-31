@@ -584,6 +584,36 @@ impl Finder {
     }
 }
 
+/// The list of sessions of T3 Code: of which agent each is, how that calls it, its title and the folder of its project. Its own
+/// numbers for them say nothing here. `file` lies in its folder, `second`: written by its second engine.
+pub fn t3(file: &Path, second: bool, each: &mut dyn FnMut([String; 4])) -> Result<()> {
+    let mut beside = file.as_os_str().to_owned();
+    beside.push("-wal");
+    let quiet = std::fs::metadata(beside).map_or(0, |it| it.len()) == 0;
+    let db = theirs(file, quiet)?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+    let sql = if second {
+        "SELECT r.provider, json_extract(r.payload_json, '$.nativeThreadRef.nativeId'), t.title, p.workspace_root
+         FROM orchestration_v2_projection_provider_threads r
+         JOIN orchestration_v2_projection_threads t USING (thread_id)
+         JOIN projection_projects p USING (project_id) WHERE json_valid(r.payload_json)"
+    } else {
+        "SELECT r.provider_name, coalesce(json_extract(r.resume_cursor_json, '$.resume'),
+             json_extract(r.resume_cursor_json, '$.threadId')), t.title, p.workspace_root
+         FROM provider_session_runtime r JOIN projection_threads t USING (thread_id)
+         JOIN projection_projects p USING (project_id) WHERE json_valid(r.resume_cursor_json)"
+    };
+    let mut all = db.prepare(sql)?;
+    let mut rows = all.query([])?;
+    while let Some(row) = rows.next()? {
+        let [agent, session, title, folder] = [0, 1, 2, 3].map(|at| row.get::<_, Option<String>>(at));
+        if let (Some(agent), Some(session)) = (agent?, session?) {
+            each([agent, session, title?.unwrap_or_default(), folder?.unwrap_or_default()]);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,7 +26,7 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "Claude Code";
+pub(super) const LABEL: &str = "Claude Code";
 
 pub struct Claude {
     pub program: PathBuf,
@@ -1552,7 +1552,7 @@ fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
 }
 
 /// The tool, and what it was used on.
-fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
     let path = || ["file_path", "notebook_path", "path"].iter().find_map(|name| input[name].as_str());
     let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
     let file = || path().map(|path| desk.folder.below(path)).unwrap_or_default();

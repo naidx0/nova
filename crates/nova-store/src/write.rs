@@ -291,14 +291,27 @@ impl Write<'_> {
     /// Keeps an item, new or changed. Its place never changes.
     pub fn put_item(&mut self, mut item: Item) -> Result<()> {
         item.rev = self.news.rev;
-        let key = save(&self.db, &item)?;
+        self.save(&item)?;
+        self.news.items.retain(|i| i.id != item.id);
+        self.news.items.push(item);
+        Ok(())
+    }
+
+    /// What was said before a thread came here. Nobody has it open yet, so no window is told, and whoever opens it asks for it
+    /// page by page.
+    pub fn put_old(&mut self, thing: ThingId, n: u64, at: Ms, body: Body) -> Result<ItemId> {
+        let id = ItemId::new();
+        self.save(&Item { id, thing, n, rev: self.news.rev, at, body, run: None, stands: None })?;
+        Ok(id)
+    }
+
+    fn save(&self, item: &Item) -> Result<()> {
+        let key = save(&self.db, item)?;
         match &item.body {
             Body::Said(said) => index(&self.db, key, nova_model::own_words(&said.text))?,
             Body::Words { text, done: true } => index(&self.db, key, text)?,
             _ => {}
         }
-        self.news.items.retain(|i| i.id != item.id);
-        self.news.items.push(item);
         Ok(())
     }
 

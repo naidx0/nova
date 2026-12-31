@@ -8,6 +8,7 @@ mod acts;
 mod app;
 mod awake;
 mod brain;
+mod bring;
 mod browser;
 mod can;
 mod changes;
@@ -333,6 +334,8 @@ struct Host {
     nova: ThingId,
     folder: PathBuf,
     home: Option<PathBuf>,
+    /// What the logs of other programs said when the person last looked.
+    old: Mutex<bring::Found>,
     skill_site: Option<String>,
     /// Held while a skill is put aside or comes back.
     skills_move: Mutex<()>,
@@ -608,6 +611,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         start: store.start(),
         nova,
         folder: folder.clone(),
+        old: Mutex::default(),
         home: if private { Some(folder.clone()) } else { std::env::home_dir() },
         skill_site: if private {
             fs::read_to_string(folder.join("skill-port"))
@@ -1459,6 +1463,13 @@ impl Host {
                 let outcome = self.do_door(&it, id);
                 say(line, &Down::Done { id: it.id, outcome });
             }
+            // A long log is read beside everything else. It is of this computer, so only who sits here brings it.
+            Up::Do(it) if matches!(it.act, Act::Bring { .. }) => {
+                let here = |w: &Window| w.guest.is_none() && w.device.is_none() && !w.command;
+                let here = self.core().windows.get(&id).is_some_and(here);
+                let (host, line) = (self.clone(), line.clone());
+                spawn_blocking(move || say_done(&line, it.id, host.act(&it, here, None)));
+            }
             Up::Do(it) => {
                 let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
                 if from_afar
@@ -1567,6 +1578,11 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
+        // Before the lock too: it takes as long as the log is long.
+        let mut read = match &it.act {
+            Act::Bring { .. } if there && guest.is_none() => Some(self.read_old(&it.act)),
+            _ => None,
+        };
         // An act gives one order, and here there are several: what ends, and what begins.
         let mut more = vec![];
         let mut core = self.core();
@@ -1590,6 +1606,11 @@ impl Host {
                 }
                 if let Act::GoOn { thing, new, on } = it.act {
                     more = tools::relay::goes_on(w, self, (thing, new, on))?;
+                    return Ok(None);
+                }
+                if matches!(it.act, Act::Bring { .. }) {
+                    let Some(read) = read.take() else { return tools::refuse(NoCode::Forbidden, bring::ELSEWHERE) };
+                    bring::comes(w, &it.act, read?)?;
                     return Ok(None);
                 }
                 tools::relay::refuses(w, &it.act)?;
@@ -1722,7 +1743,12 @@ impl Host {
                 | Get::Renew(_)
                 | Get::Places(_)
                 | Get::Show { .. }
+                | Get::Sessions
         );
+        let here = |w: &Window| w.is_here() && !w.command;
+        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+            return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
+        }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
         }
@@ -1833,6 +1859,9 @@ impl Host {
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),
+            Get::Sessions => {
+                spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
+            }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
             }
