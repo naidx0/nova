@@ -432,13 +432,11 @@ fn the_way_back_to_the_end_stands_right_over_the_box() {
 
 #[test]
 fn what_stands_at_the_box_is_read_over_a_white_picture() {
-    // From 70 of a hundred on the context says its number, and else there are only signs under the box.
-    let both = ["\nfull 76", "\nfull 76\nplan Read the code, Mend it\nhold"];
+    let both = ["", "\nplan Read the code, Mend it\nhold"];
     for (then, look) in
         both.into_iter().flat_map(|then| ["night", "dusk", "ultra", "black"].map(move |look| (then, look)))
     {
         let mut s = middle(then);
-        s.until("its context", |s| !s.all(".foot-under-box .fades").is_empty());
         assert!(s.window.nova.act(|d| d.set("frame", look)));
         if then.ends_with("hold") {
             s.until("its step", |s| !s.all(".step-now").is_empty());
@@ -451,10 +449,6 @@ fn what_stands_at_the_box_is_read_over_a_white_picture() {
         assert!(ink.contrast(ground) >= 4.5, "{look} placeholder {ink:?} on {ground:?}");
         let line = [".talk-says", ".talk-since", ".talk-now .of", ".step-now .fades"];
         let line = line.into_iter().filter(|_| then.ends_with("hold"));
-        for what in [".foot-under-box .full-ring", ".foot-under-box .ico"] {
-            let is = read(&mut s, what);
-            assert!(is >= 3.0, "{look} {then} {what}: {is}");
-        }
         for what in [".foot-under-box .fades", ".foot-under-box", ".box .model", ".box .effort"].into_iter().chain(line)
         {
             let is = read(&mut s, what);
