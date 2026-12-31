@@ -735,6 +735,12 @@ fn asks(nova: &mut Nova, thing: ThingId, name: String, yes: impl Fn(&mut Nova) +
     });
 }
 
+fn shares(nova: &mut Nova, hold: Hold, room: ThingId) {
+    let Some(names) = rooms::goes_in(nova, hold, room) else { return nova.tell(GONE) };
+    rooms::onto_box(nova, hold, room);
+    nova.tell(format!("Shared with {names}."));
+}
+
 fn says_yes(nova: &mut Nova, thing: ThingId) {
     let of = others(nova, thing);
     let all = letters(nova, thing);
@@ -908,6 +914,11 @@ impl Taken for Held {
     fn lands(self: Rc<Self>, nova: &mut Nova, to: To, plate: Vec2) -> bool {
         let Hold::Thing(thing) = self.0 else { return hold_lands(nova, self.0, &to, plate) };
         match to {
+            // With no hand no card said who gets it, so it asks before it is shared.
+            To::Line(room) | To::Box(room) if plate == Vec2::ZERO && rooms::goes_in(nova, self.0, room).is_some() => {
+                let hold = self.0;
+                asks(nova, room, self.1.clone(), move |n| shares(n, hold, room));
+            }
             To::Tab => nova.act_then_type(|d| d.go(View::Thing(thing))),
             To::Beside(pane, side) => {
                 nova.act_then_type(|d| d.put_down(Hold::Thing(thing), Onto::Pane(pane, side)));
