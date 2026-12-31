@@ -2,7 +2,7 @@
 
 use nova_desk::{Lines, Sign, words};
 use nova_model::{Kind, ThingId};
-use stencil_ui::{Document, NodeId, ui};
+use stencil_ui::{Document, Event, EventKind, NodeId, ui};
 
 use super::Mine;
 use crate::clock;
@@ -25,23 +25,46 @@ const FREE: f32 = 8.0;
 #[derive(Default)]
 pub struct Rests {
     on: Option<(ThingId, String)>,
+    /// This one came under a pointer that lay still. Nobody pointed at it before the pointer moves there.
+    slid: Option<(ThingId, String)>,
     due: f64,
     said: bool,
 }
 
-pub fn over(nova: &mut Nova, id: ThingId, line: String) {
+/// Where the pointer was moved to last.
+struct Moved(f32, f32);
+
+pub fn listen(doc: &mut Document) {
+    doc.on_capture_event(doc.root(), EventKind::PointerMove, |doc, ev| doc.set_state(ev.current, Moved(ev.x, ev.y)));
+}
+
+/// Whether the pointer came here itself, and not the line under it. What it comes into hears that before its move is told.
+pub fn came(doc: &Document, ev: &Event) -> bool {
+    doc.state::<Moved>(doc.root()).is_none_or(|it| (it.0, it.1) != (ev.x, ev.y))
+}
+
+pub fn over(nova: &mut Nova, id: ThingId, line: String, came: bool) {
     // It would lie under what is held.
     if moving::is_held(nova) {
         return away(nova);
     }
+    if !came {
+        let clock = nova.clock;
+        let it = nova.my::<Rests>();
+        (it.on, it.slid, it.due) = (None, Some((id, line)), clock);
+        return;
+    }
     let clock = nova.clock;
     let it = nova.my::<Rests>();
     it.said = it.said && (it.on.is_some() || clock - it.due < NEXT);
-    (it.on, it.due) = (Some((id, line)), clock + AFTER);
+    (it.on, it.slid, it.due) = (Some((id, line)), None, clock + AFTER);
 }
 
 /// It moves on the same one. That draws nothing.
 pub fn moved(nova: &mut Nova) {
+    if let Some((id, line)) = nova.see::<Rests>().slid.clone() {
+        return over(nova, id, line, true);
+    }
     let due = nova.clock + AFTER;
     if nova.see::<Rests>().on.is_some() && !nova.see::<Rests>().said {
         nova.quiet::<Rests>().due = due;
@@ -49,6 +72,9 @@ pub fn moved(nova: &mut Nova) {
 }
 
 pub fn out(nova: &mut Nova, id: ThingId) {
+    if nova.see::<Rests>().slid.as_ref().is_some_and(|(slid, _)| *slid == id) {
+        nova.my::<Rests>().slid = None;
+    }
     // The pointer may be on the next one already.
     if nova.see::<Rests>().on.as_ref().is_some_and(|(on, _)| *on == id) {
         let clock = nova.clock;

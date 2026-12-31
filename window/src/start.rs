@@ -461,6 +461,7 @@ impl Window {
         crate::float::listen(&mut ui);
         crate::pace::listen(&mut ui);
         moving::listen(&mut ui);
+        crate::left::listen(&mut ui);
         let small = nova.small;
         if small {
             over::listen(&mut ui)

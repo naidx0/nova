@@ -24,6 +24,7 @@ use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
 mod card;
+pub use card::listen;
 pub mod change;
 pub mod edge;
 #[cfg(test)]
@@ -813,9 +814,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     };
     let row = ui!(retain doc, at =>
         <div class={format!("session {light}")} class:on={here} class:naming-it={naming}
-            on:pointerenter={move |doc: &mut Document, _: &mut Event| {
-                let on = of.clone();
-                soon(doc, move |n| card::over(n, id, on));
+            on:pointerenter={move |doc: &mut Document, ev: &mut Event| {
+                let (on, came) = (of.clone(), card::came(doc, ev));
+                soon(doc, move |n| card::over(n, id, on, came));
             }}
             on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, card::moved)}
             on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| card::out(n, id))}
