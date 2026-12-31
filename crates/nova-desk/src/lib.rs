@@ -3649,14 +3649,16 @@ impl Desk {
     /// The same in words, and whether they are on their way.
     pub fn lacks_lines(&self, thing: ThingId, row: RowId) -> Option<(String, bool)> {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
+        let away = self.comes_when(thing);
+        let comes = away.is_none() && !no;
+        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
+    }
+
+    /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
+    pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        let here = host.reach == Reach::Here;
-        let why = match (here, no) {
-            (false, _) => format!("come when {} is back", host.called()),
-            (true, true) => "could not be read".into(),
-            (true, false) => "are on their way".into(),
-        };
-        Some((format!("{} {why}", words::many(lines, "more line", "more lines")), here && !no))
+        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.
