@@ -81,6 +81,9 @@ struct Kept {
     uses: String,
     /// The highest number that was ever given: a folder never becomes that of another one.
     last: u32,
+    /// Who goes on each time its plan is used up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    then: Option<Pick>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,6 +123,11 @@ fn kept(w: &Write, agent: &str) -> Result<Kept> {
     Ok(w.kept(ACCOUNTS, id(agent))?.unwrap_or_default())
 }
 
+/// Who goes on by itself when the plan of this one is used up.
+pub fn then(w: &Write, agent: &str) -> Result<Option<Pick>> {
+    Ok(kept(w, agent)?.then)
+}
+
 /// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
 fn at_work(w: &Write, agent: &str) -> Result<bool> {
     if w.running_with(agent)? {
@@ -152,6 +160,15 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
 
 /// What the person does with one.
 pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
+    if let DoAccount::Then { agent, to } = it {
+        if to.as_ref().is_some_and(|to| of_account(&to.agent).0 == agent) {
+            return refuse(NoCode::Invalid, "Choose another agent.");
+        }
+        let mut all = kept(w, agent)?;
+        all.then.clone_from(to);
+        w.keep(ACCOUNTS, id(agent), Some(&all))?;
+        return Ok(None);
+    }
     let (DoAccount::New { agent, account }
     | DoAccount::Name { agent, account, .. }
     | DoAccount::Use { agent, account }
@@ -195,7 +212,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
-        DoAccount::SignsOut { .. } => {}
+        DoAccount::Then { .. } | DoAccount::SignsOut { .. } => {}
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)
@@ -400,11 +417,12 @@ impl Host {
     pub async fn with_accounts(self: &Arc<Self>, is: AgentInfo) -> AgentInfo {
         let Some(first) = self.agents.iter().find(|it| it.name() == is.name) else { return is };
         let is = AgentInfo { kept: first.kept().map_or_else(String::new, |it| it.display().to_string()), ..is };
+        let Ok(mut all) = self.write(Keep::Soon, |w| kept(w, &is.name)) else { return is };
+        let is = AgentInfo { then: all.then.clone(), ..is };
         // One that can have no other says so by giving none.
         if first.at(Path::new("")).is_none() {
             return is;
         }
-        let Ok(mut all) = self.write(Keep::Soon, |w| kept(w, &is.name)) else { return is };
         let mut asks = JoinSet::new();
         for id in all.all().filter(|id| is.version.is_some() && *id != all.uses).map(str::to_owned) {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
@@ -461,6 +479,9 @@ impl Host {
             let key = account_key(agent, account);
             crate::lock(&self.accounts).remove(&key);
             core.forget_plan(&key);
+        }
+        if let DoAccount::Then { .. } = it {
+            self.swarm.looks();
         }
         if let DoAccount::SignsOut { agent } = it {
             core.forget_plan(agent);

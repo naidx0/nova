@@ -1,6 +1,7 @@
 """What words that stream cost on Windows, two builds by turns in one job, on a desktop that nobody sees.
 
     python window/tests/streams.py <nova-window.exe with --features measure> <the one before it> [--rounds 6]
+    Test: windows:start:<commit before> --streams      the same on GitHub's Windows
 
 A pretended agent writes for fourteen seconds with a list, code and a table, and eight of them count. For each round and program:
 pictures drawn, what one costs the thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window
@@ -54,22 +55,24 @@ def streams(program):
     finally: ends(win.at)
 
 
+def by_turns(programs, rounds):
+    rows = {it.name: [] for it in programs}
+    for it in programs: streams(it)
+    for turn in range(rounds):
+        for it in programs if turn % 2 else programs[::-1]:
+            rows[it.name].append(row := streams(it))
+            print(turn, it.name, row, flush=True)
+    for name, them in rows.items():
+        print(f"words that stream {name:8}" + "  ".join(f"{key} {statistics.median(it[key] for it in them):.2f}" for key in them[0]))
+
+
 def main():
     ask = argparse.ArgumentParser()
     ask.add_argument("exes", nargs=2, type=pathlib.Path)
     ask.add_argument("--rounds", type=int, default=6)
     ask = ask.parse_args()
     room = pathlib.Path(tempfile.mkdtemp(prefix="streams-"))
-    programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, ("this", "before"))]
-    rows = {it.name: [] for it in programs}
-    try:
-        for it in programs: streams(it)
-        for turn in range(ask.rounds):
-            for it in programs if turn % 2 else programs[::-1]:
-                rows[it.name].append(row := streams(it))
-                print(turn, it.name, row, flush=True)
-        for name, them in rows.items():
-            print(f"words that stream {name:8}" + "  ".join(f"{key} {statistics.median(it[key] for it in them):.2f}" for key in them[0]))
+    try: by_turns([Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, ("this", "before"))], ask.rounds)
     finally:
         ends(room)
         shutil.rmtree(room, ignore_errors=True)

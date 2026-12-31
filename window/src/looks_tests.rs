@@ -161,8 +161,9 @@ fn every_look_can_be_read() {
     assert!(value(&s, "--twig").contrast(value(&s, "--page")) < 3.0);
 }
 
-/// The box is one flat tone with one even edge all round, and the page goes up to it in its own tone. A light only along the
-/// top and a shadow beside it made a gradient of both.
+/// "Still a clean border ... it needs some type of border, some type of dark system" (decided 53): one thin edge that is seen, as
+/// light at the top as at the sides and below, and the page goes up to it in its own tone. A light only along the top and a
+/// shadow beside it made a gradient of both.
 #[test]
 fn the_box_has_one_edge_all_round_and_no_shadow() {
     let mut s = Screen::new();
@@ -189,7 +190,7 @@ fn the_box_has_one_edge_all_round_and_no_shadow() {
             let edge = [top[100], at(x + 0.5, half), at(x + w - 0.5, half), at(middle, y + h - 0.5)];
             let inside = at(middle, y + h - 3.0);
             let even = edge.iter().max().unwrap() - edge.iter().min().unwrap() <= 3;
-            if !even || edge.iter().any(|it| (it - inside).abs() >= 6) {
+            if !even || edge.iter().any(|it| !(12..=40).contains(&(it - inside))) {
                 wrong.push(format!("{}, {typed}: top, sides and bottom are {edge:?} on {inside}", ground.name()));
             }
             // Under it there are 16 points of page.

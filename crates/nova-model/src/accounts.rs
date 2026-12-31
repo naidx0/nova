@@ -1,6 +1,7 @@
 //! Several sign-ins of the person at one agent, each in a folder of its own that the maker's program keeps. The first is the
 //! one that this program has anyway. Nova knows their names and what the program says of itself, never what lies in there.
 
+use crate::Pick;
 use serde::{Deserialize, Serialize};
 
 /// Letters of what a person calls one.
@@ -81,6 +82,12 @@ pub enum DoAccount {
     SignsOut {
         agent: String,
     },
+    /// Each time its plan is used up this other agent goes on, with the model that the person used last there. Nothing: it
+    /// waits, and nobody goes on by itself.
+    Then {
+        agent: String,
+        to: Option<Pick>,
+    },
 }
 
 impl DoAccount {
@@ -89,6 +96,7 @@ impl DoAccount {
         | Self::Name { agent, .. }
         | Self::Use { agent, .. }
         | Self::Remove { agent, .. }
+        | Self::Then { agent, .. }
         | Self::SignsOut { agent }) = self;
         agent
     }
