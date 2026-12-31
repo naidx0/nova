@@ -420,6 +420,20 @@ fn the_sign_stands_for_nova_too() {
     assert_eq!(sign(&s), None);
 }
 
+/// Nothing is written in it and nobody knows it yet, so there is nothing to give. It said "On another computer".
+#[test]
+fn an_empty_new_tab_is_given_to_nobody_and_nothing_is_said() {
+    let (mut s, all) = sessions(&["Till"]);
+    s.press("#new-tab");
+    s.run(300.0);
+    let id = s.window.nova.desk.tab().unwrap().id;
+    let tab = s.one(&format!("#tab-{id}"));
+    let to = over(&mut s, tab, all[0]);
+    assert_eq!((s.says(".gives-to"), s.all(".lands").len()), (String::new(), 0));
+    lets_go(&mut s, to);
+    assert_eq!((files(&s, all[0]), s.window.nova.note()), (0, None));
+}
+
 /// What somebody else could build with it: a card that goes into another one's place, and says so.
 struct Panel(&'static str);
 
