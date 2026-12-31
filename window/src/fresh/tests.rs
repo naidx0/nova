@@ -1142,7 +1142,8 @@ fn four_ideas_stand_under_the_box_until_a_first_work_was_begun() {
         assert_eq!(s.each(".idea"), IDEAS);
         s.press(&format!("#idea-{n}"));
         s.until("it goes", |s| !s.all(".said").is_empty());
-        assert_eq!(s.says(".said"), words);
+        // Until its agent took it, "Reads it after this step" stands under it.
+        assert!(s.says(".said").starts_with(words), "{}", s.says(".said"));
         s.until("it is heard", |s| s.log().contains(words));
         assert_eq!(s.log().matches(words).count(), 1, "once");
         fresh(&mut s);
@@ -1166,5 +1167,5 @@ fn the_ideas_give_way_for_what_one_types_and_are_reached_with_the_keys() {
     assert_eq!(s.window.ui.focused(), Some(s.all(".idea")[0]));
     s.key(Key::Down, PLAIN);
     s.key(Key::Enter, PLAIN);
-    s.until("the second goes", |s| s.says(".said") == IDEAS[1]);
+    s.until("the second goes", |s| s.says(".said").starts_with(IDEAS[1]));
 }

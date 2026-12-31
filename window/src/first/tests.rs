@@ -87,7 +87,7 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     s.until("the question", |s| !s.all(".minute-plan").is_empty());
     assert_eq!(minute(&s), PLANS, "one question, and an answer for each plan");
     assert!(s.all("#settled").is_empty());
-    assert_eq!(s.says(".minute-else"), "I use something else");
+    assert_eq!(words(&s, s.one(".minute-else")), "I use something else");
     let line = s.rect(s.one(".fresh-asks"))[1];
     assert!(s.all(".box").iter().all(|it| s.window.ui.rect(*it).raw().h == 0.0), "nobody would answer what one types");
     s.press("#could-codex");
