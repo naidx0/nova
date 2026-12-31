@@ -207,7 +207,6 @@ button.head:hover, button.head.here { background: var(--raised); }
 .glyph { position: relative; display: block; flex: none; color: var(--words); }
 /* The ring where another sign comes in its place. It goes out in the middle of that, and takes no room any more. */
 .ring-in { display: block; width: 14px; height: 14px; }
-.ring-in .glyph { color: inherit; }
 .ring-in.gives { position: absolute; left: calc(50% - 7px); top: calc(50% - 7px); opacity: 0; transition: opacity var(--turns) var(--runs); }
 
 /* The mark of a thing, see marks.rs. */
