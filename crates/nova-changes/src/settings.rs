@@ -6,7 +6,7 @@
 use crate::git::{Program, Result, no};
 use nova_model::NoCode;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -47,9 +47,9 @@ pub struct Folder {
     known: Mutex<Option<Arc<Known>>>,
 }
 
-type Stamp = Option<(u64, Option<SystemTime>)>;
+pub type Stamp = Option<(u64, Option<SystemTime>)>;
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Known {
     /// Every file that they came from, and how it was.
     from: Vec<(PathBuf, Stamp)>,
@@ -57,6 +57,48 @@ pub struct Known {
     closes: String,
     /// Filters that do nothing now. What git would say of their files is wrong.
     pub closed: BTreeSet<String>,
+    /// What is set, each by its last word. Only named is empty.
+    all: BTreeMap<String, String>,
+    /// Where the settings of the whole computer lie.
+    system: BTreeSet<PathBuf>,
+}
+
+impl Known {
+    /// As `git config --get` says it. The first and the last part of the name in small letters.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.all.get(name).map(|it| it.trim_end_matches(['\n', '\r'])).filter(|it| !it.is_empty())
+    }
+
+    /// Something stands there, if only its name.
+    pub fn has(&self, name: &str) -> bool {
+        self.all.contains_key(name)
+    }
+
+    /// Every place that something is set for, as `git remote` lists them.
+    pub fn remotes(&self) -> Vec<&str> {
+        let all = self.all.keys().filter_map(|it| Some(it.strip_prefix("remote.")?.rsplit_once('.')?.0));
+        all.filter(|it| !it.starts_with('/')).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Files of the person and of the computer that can say how one below `root` is kept. None: only git knows where they are.
+    pub fn attributes(&self, root: &Path) -> Option<Vec<PathBuf>> {
+        let home = env::home_dir().unwrap_or_default();
+        let own = match self.all.get("core.attributesfile").map(|it| (it, it.strip_prefix("~/"))) {
+            Some((_, Some(below))) => home.join(below),
+            Some((it, None)) if it.starts_with(['~', '%']) => return None,
+            Some((it, None)) => root.join(it),
+            None => {
+                let set = env::var_os("XDG_CONFIG_HOME").filter(|it| !it.is_empty());
+                set.map_or(home.join(".config"), PathBuf::from).join("git/attributes")
+            }
+        };
+        if self.has("attr.tree") {
+            return None;
+        }
+        let places = ["/etc", "/usr/local/etc", "/opt/homebrew/etc", "/opt/local/etc"].map(PathBuf::from);
+        let all = self.system.iter().cloned().chain(places).map(|it| it.join("gitattributes"));
+        Some(all.chain([own]).collect())
+    }
 }
 
 /// As it is given to git, for one call.
@@ -66,7 +108,7 @@ pub fn given(known: Option<&Known>, pressed: bool) -> String {
     format!("{}{watch}{closes}", if pressed { PRESSED } else { LOOKS })
 }
 
-fn stamp(file: &Path) -> Stamp {
+pub fn stamp(file: &Path) -> Stamp {
     fs::metadata(file).ok().map(|it| (it.len(), it.modified().ok()))
 }
 
@@ -121,7 +163,7 @@ impl Folder {
 
     fn read(&self, said: &str) -> Known {
         let mut files: BTreeSet<PathBuf> = self.files.iter().cloned().collect();
-        let mut all = vec![];
+        let (mut all, mut system) = (vec![], BTreeSet::new());
         let mut words = said.split('\0');
         while let (Some(scope), Some(origin), Some(entry)) = (words.next(), words.next(), words.next()) {
             let (key, value) = entry.split_once('\n').map_or((entry, None), |(key, value)| (key, Some(value)));
@@ -135,6 +177,7 @@ impl Folder {
                 let below = value.strip_prefix("~/").map(|it| env::home_dir().unwrap_or_default().join(it));
                 files.insert(below.unwrap_or_else(|| file.parent().unwrap_or(file).join(value)));
             }
+            system.extend(file.as_ref().filter(|_| scope == "system").and_then(|it| it.parent()).map(Path::to_owned));
             files.extend(file);
             all.push(One { own: ["local", "worktree"].contains(&scope), section, sub, last, key, value });
         }
@@ -142,7 +185,15 @@ impl Folder {
             it.value.is_none_or(|it| ["true", "yes", "on", "1"].contains(&it.to_ascii_lowercase().as_str()))
         });
         let (closes, closed) = closes(&all);
-        Known { from: files.into_iter().map(|it| (it.clone(), stamp(&it))).collect(), watch, closes, closed }
+        let all = all.iter().map(|it| (it.key.to_owned(), it.value.unwrap_or_default().to_owned())).collect();
+        Known {
+            from: files.into_iter().map(|it| (it.clone(), stamp(&it))).collect(),
+            watch,
+            closes,
+            closed,
+            all,
+            system,
+        }
     }
 }
 

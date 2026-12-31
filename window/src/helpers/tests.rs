@@ -99,7 +99,7 @@ fn mini(away: Option<i64>) -> Option<Box<nova_model::afar::On>> {
 fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
-    let (_, who) = parts(&mut s, 3);
+    let (of, who) = parts(&mut s, 3);
     assert!(s.all(".helper-on").is_empty(), "beside this one nobody has a sign");
     turns(&mut s, &[who[1]], 700, |it| it.on = mini(None));
     s.run(300.0);
@@ -133,11 +133,29 @@ fn a_helper_on_another_computer_has_its_sign_in_both_lists() {
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    // Away it is one sign with its short name, in the place of the word, and not a second one beside the model.
-    let line = s.window.ui.closest(s.one(".helpers-word .gone"), ".helpers-line").unwrap();
+    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
+    let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
     assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
     assert!(s.all(".helpers-line .helper-on").is_empty(), "{says}");
+    assert_eq!(s.all(".helpers-line .gone").len(), 1);
+    s.shot("a-helper-away");
+    // All of them there: each has the sign in that place, for their session is here.
+    turns(&mut s, &who, 702, |it| it.on = mini(Some(5)));
+    s.run(300.0);
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on .gone").len()), (0, 3));
+    s.shot("all-helpers-away");
+    // Their session went on there too: one line over the list names the computer, and the sign stands where the word is.
+    let there = ran("Mac mini", "fine");
+    let on = nova_model::afar::On { host: there.host.clone(), nick: None, away: Some(5), lost: false };
+    turns(&mut s, &who, 703, |it| (it.ran, it.on) = (vec![there.clone()], Some(Box::new(on.clone()))));
+    // The session is a real one: its engine wrote it later than any of these.
+    let later = s.window.nova.desk.thing(of).unwrap().rev + 100;
+    turns(&mut s, &[of], later, |it| it.ran = vec![there.clone()]);
+    s.run(300.0);
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-word .gone").len()), (1, 3));
+    assert!(s.each(".helpers-line").iter().all(|it| !it.contains("Away")), "{:?}", s.each(".helpers-line"));
+    s.shot("all-helpers-away-with-their-session");
 }
 
 /// Under the box of its talk stands the computer that it works on. This one has no numbers of that, and says so.
@@ -190,7 +208,16 @@ fn ran(name: &str, model: &str) -> nova_model::Ran {
     let (made, version) = (None, String::new());
     let host = nova_model::Host { id, name: name.into(), system: "windows".into(), laptop: false, made, version };
     let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: None };
-    nova_model::Ran { at: 1, host, pick, model: None, folder: "/work/shop".into() }
+    nova_model::Ran {
+        at: 1,
+        host,
+        pick,
+        model: None,
+        folder: "/work/shop".into(),
+        lies: None,
+        rights: None,
+        account: None,
+    }
 }
 
 /// Where they ran is said once over the list while it is one place for all, and by each as soon as it is not.

@@ -368,10 +368,6 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             }
         )),
         "/thinks-again" => page("<h1>Shop</h1><a href=/never?a onclick=\"setTimeout(()=>{stop();document.title='called back'},400)\">On</a><button onclick=\"const o=window.open('/never?b');setTimeout(()=>o.stop(),900)\">New</button>"),
-        "/mute" => {
-            std::thread::sleep(Duration::from_secs(900));
-            page("")
-        }
         "/late-word" => {
             std::thread::sleep(Duration::from_secs(50));
             page("<h1>Late</h1>")
@@ -574,6 +570,10 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/long" => page("<h1>Top</h1><button>First</button><div style='height:3000px'></div><button>Last</button><div style='height:200px;overflow:auto' tabindex=0 aria-label=Box><div style='height:900px'>Inner top</div><button>Deep</button></div>"),
         "/rolls" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><div style='height:400px'></div><h2>Half</h2><div style='height:2600px'></div><p>End</p><script>let own=location.hash==='#own';onscroll=()=>{document.title='at '+Math.round(scrollY);if(own&&scrollY>800){own=false;scrollTo(0,300)}}</script>"),
         "/column" => page("<div id=c style='height:90vh;overflow:auto'><h2>Half</h2><div style='height:3000px'></div><p>End</p></div><script>c.onscroll=()=>document.title='at '+Math.round(c.scrollTop)</script>"),
+        // Ten thousand parts.
+        "/many" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><table id=t></table><script>t.innerHTML=Array.from({length:2500},(_,n)=>`<tr class=row><td>Row ${n}<td><a href=/x${n}>Open ${n}</a>`).join('')</script>"),
+        // The same words on a button and on what only listens, in other letters, twice over, and once more as plain words.
+        "/alike" => page("<p id=out></p><button>Add</button><div onclick=\"out.textContent='listens'\" style='cursor:pointer'>Add</div><button>Save</button><button>save</button><button onclick=\"out.textContent='sent'\">Send</button><h2>Send</h2><button onclick=\"out.textContent='only'\"><b>Only</b> one</button><a href=#x>Open the door</a>"),
         "/count" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><input aria-label=Note>"),
         // How often it drew and its clock rang, and whether it was ever out of sight. `Say` begins to count anew.
         "/paces" => page("<button onclick=\"out.textContent=[drawn,rang,Math.round(performance.now()-from),saw.join('|')].join(' ');begin()\">Say</button><input aria-label=Note><p id=out></p><script>let drawn,rang,from,saw;const begin=()=>{drawn=rang=0;from=performance.now();saw=[]};begin();const draws=()=>{drawn++;requestAnimationFrame(draws)};draws();setInterval(()=>{rang++;const now=[document.visibilityState,document.hasFocus(),innerWidth,innerHeight].join();if(now!==saw.at(-1))saw.push(now)},20)</script>"),

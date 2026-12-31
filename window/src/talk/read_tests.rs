@@ -108,7 +108,8 @@ pub fn opens_all(s: &mut Screen) {
 fn works() -> (Screen, Told) {
     let mut s = Screen::new();
     s.say("hold");
-    s.until("it works", |s| !s.window.nova.desk.running().is_empty());
+    // With its row alone the talk is still on its way, and takes the place of what is told here.
+    s.until("it works", |s| s.window.nova.desk.running().iter().any(|it| s.window.nova.desk.is_all_here(*it)));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let mut told = Told::new();
     // What the person said stays, and its engine may say it once more.

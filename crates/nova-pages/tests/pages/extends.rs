@@ -5,17 +5,20 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use nova_pages::extension::{door, unpack};
+use nova_pages::extension::{OFFERS, door, unpack};
 use nova_pages::*;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, MSG, PM_REMOVE, PeekMessageW,
-    PostMessageW, WA_INACTIVE, WM_ACTIVATE,
+    PostMessageW, SW_SHOWNOACTIVATE, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
 };
 use windows::core::w;
 
+use crate::keys::KEYS;
 use crate::signs::{TRICKS, leaks};
+use crate::site::Touch;
 use crate::world::{Data, Room, World};
 
 const FILES: [(&str, &str); 7] = [
@@ -57,6 +60,15 @@ const FILES: [(&str, &str); 7] = [
           it.value = 'tiger-4711';
           it.dispatchEvent(new Event('input', { bubbles: true }));
         }
+        // As a password manager shows its list at the field, with the keyboard in it. Most hide it from the site.
+        if (['#list', '#hidden'].includes(location.hash)) {
+          const list = Object.assign(document.createElement('iframe'), { src: chrome.runtime.getURL('own.html') });
+          const at = document.createElement('div');
+          document.body.append(at);
+          (location.hash === '#list' ? at : at.attachShadow({ mode: 'closed' })).append(list);
+          list.focus();
+          document.body.append(Object.assign(document.createElement('p'), { id: 'has', textContent: document.activeElement.localName }));
+        }
         chrome.runtime.sendMessage('who').then(async (said) => {
           const came = (what) => fetch(what).then(() => 'came', () => 'kept out');
           if (location.pathname === '/words') said += ` ${await came('/words?good')} ${await came('/words?ad')}`;
@@ -83,11 +95,15 @@ const FILES: [(&str, &str); 7] = [
 
 /// As the window adds it: unpacked into the folder of Nova, and on.
 fn added(data: &Path) -> Vec<(String, PathBuf)> {
+    adds(data, &FILES)
+}
+
+fn adds(data: &Path, files: &[(&str, &str)]) -> Vec<(String, PathBuf)> {
     let (from, all) = (data.join("hat"), data.join("extensions"));
     for folder in [&from, &all] {
         std::fs::create_dir_all(folder).expect("a folder");
     }
-    FILES.iter().for_each(|(name, words)| std::fs::write(from.join(name), words).expect("a file"));
+    files.iter().for_each(|(name, words)| std::fs::write(from.join(name), words).expect("a file"));
     let it = unpack(&from, &all.join("new")).expect("one that can be read");
     let to = all.join(&it.key);
     std::fs::rename(all.join("new"), &to).expect("its place");
@@ -237,6 +253,248 @@ fn an_agent_reads_no_password_that_an_extension_filled_in() {
     assert!(!leaks(&said) && said.contains("p=(hidden)"), "{said}");
     let shown = w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it)));
     assert!(!shown, "the window writes addresses and titles down");
+}
+
+/// By a press on its sign and on its list, and from its small window. Nothing before a press, and again after a restart.
+#[test]
+fn a_password_manager_fills_in_when_the_person_presses() {
+    let data = Data::new();
+    let all = adds(data.path(), &KEYS);
+    // SAFETY: before this thread has any window.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let title = |w: &World, page: PageId, is: &str| w.heard(page, |n| matches!(n, News::Title(it) if it == is));
+    for (path, first, has) in [("/login#new", true, "true"), ("/login", false, "true")] {
+        let w = World::new(data.path());
+        let room = Room::new(w.window);
+        on(&w, &all);
+        let page = w.open_as(Profile::Mine, path);
+        w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
+        w.looks(page);
+        w.until("its sign, and nothing filled in", || title(&w, page, &format!("keys {has} 0")));
+        if first {
+            w.touch(page, Touch::Key("Enter".into()));
+            w.until("its list", || w.site.asked().iter().any(|it| it.contains("listed-true")));
+            w.wait(Duration::from_millis(500));
+            w.touch(page, Touch::Key("Enter".into()));
+        } else {
+            w.pages.press_extension(page, &all[0].0);
+        }
+        w.until("it to fill in", || title(&w, page, "keys filled 10"));
+        // What the window writes down has no word of it.
+        assert!(!w.news.borrow().iter().any(|(_, n)| matches!(n, News::Address(it) | News::Title(it) if leaks(it))));
+    }
+}
+
+/// What stands on the screen in this window, as a file, and how many colours it has.
+fn drawn(window: HWND) -> (Vec<u8>, usize) {
+    let mut at = RECT::default();
+    // SAFETY: a live window of this thread, and the picture is as large as the buffer it is read into.
+    unsafe {
+        GetWindowRect(window, &raw mut at).expect("its place");
+        let (wide, high) = (at.right - at.left, at.bottom - at.top);
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let picture = CreateCompatibleBitmap(screen, wide, high);
+        let old = SelectObject(memory, picture.into());
+        let copied = BitBlt(memory, 0, 0, wide, high, Some(screen), at.left, at.top, SRCCOPY);
+        let head = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: wide,
+            biHeight: -high,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        };
+        let mut about = BITMAPINFO { bmiHeader: head, ..Default::default() };
+        let mut dots = vec![0u32; (wide * high) as usize];
+        let to = Some(dots.as_mut_ptr().cast());
+        let lines = GetDIBits(memory, picture, 0, high as u32, to, &mut about, DIB_RGB_COLORS);
+        SelectObject(memory, old);
+        _ = DeleteObject(picture.into());
+        _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        assert!(copied.is_ok() && lines == high, "no picture of it");
+        let mut file = b"BM".to_vec();
+        [54 + dots.len() as u32 * 4, 0, 54, 40, wide as u32, (-high) as u32, 1 | 32 << 16, 0, 0, 0, 0, 0, 0]
+            .iter()
+            .for_each(|it: &u32| file.extend(it.to_le_bytes()));
+        dots.iter().for_each(|it| file.extend(it.to_le_bytes()));
+        (file, dots.iter().collect::<std::collections::HashSet<_>>().len())
+    }
+}
+
+/// The one of the list itself, as its maker published it, without an account: it starts, and its small window stands at the
+/// page and shows something, also after a restart.
+#[test]
+#[ignore = "fetches it from its maker, and it speaks to its maker by itself"]
+fn bitwarden_starts_and_opens_its_small_window_also_after_a_restart() {
+    let data = Data::new();
+    let offer = OFFERS.iter().find(|it| it.name.starts_with("Bitwarden")).expect("it is offered");
+    let (file, all) = (data.path().join("it.zip"), data.path().join("extensions"));
+    std::fs::create_dir_all(&all).expect("a folder");
+    let got =
+        std::process::Command::new("curl").args(["-fsSL", "--retry", "3", "-o"]).arg(&file).arg(offer.from).status();
+    assert!(got.is_ok_and(|it| it.success()), "it did not come");
+    assert!(offer.is(&std::fs::read(&file).expect("its file")), "it is another one than the one that is offered");
+    let it = unpack(&file, &all.join("new")).expect("one that can be read");
+    let to = all.join(&it.key);
+    std::fs::rename(all.join("new"), &to).expect("its place");
+    let all = vec![(it.key, to)];
+    // SAFETY: before this thread has any window.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    for time in ["first", "again"] {
+        let w = World::new(data.path());
+        let room = Room::new(w.window);
+        // Its small window comes up only where somebody sees the page.
+        // SAFETY: our own window.
+        _ = unsafe { ShowWindow(w.window, SW_SHOWNOACTIVATE) };
+        on(&w, &all);
+        let page = w.open_as(Profile::Mine, "/login");
+        w.pages.place(page, room.place([0, 0, 900, 700], 1.0, false));
+        w.looks(page);
+        w.wait(Duration::from_secs(8));
+        w.pages.press_extension(page, &all[0].0);
+        w.until("its window", || small().is_some());
+        let mut last = (vec![], 0);
+        w.until("something in it", || {
+            last = small().map(drawn).unwrap_or_default();
+            last.1 > 50
+        });
+        w.wait(Duration::from_secs(5));
+        let window = small().expect("it stays");
+        last = drawn(window);
+        println!("{time}: {} colours", last.1);
+        for (_, news) in &*w.news.borrow() {
+            if let News::Opened { address, .. } = news {
+                println!("{time}: it opened {address}");
+            }
+        }
+        if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+            std::fs::create_dir_all(&folder).expect("a folder for pictures");
+            std::fs::write(folder.join(format!("bitwarden-{time}.bmp")), &last.0).expect("a picture is kept");
+        }
+        assert!(last.1 > 50, "{time}: nothing stands in it");
+    }
+}
+
+/// The names in a vault stand there, and a press fills in. It is for the person alone.
+#[test]
+fn what_an_extension_shows_in_a_page_is_not_there_for_an_agent() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    on(&w, &added(data.path()));
+    w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+    // Nova lets nothing of an extension load into it, so this holds also where that wall falls.
+    let page = w.open("/count#list");
+    w.until("the extension to write", || hat(&w, page).is_some());
+    w.wait(Duration::from_secs(1));
+    let all = r#"look({ all: true }) + read() + readAll("p").join()"#;
+    assert_eq!(w.does(page, r#"return readAll("iframe").length"#), "1", "the list is there");
+    assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
+    let why = w.fails(page, r#"press("Words of its own")"#);
+    assert!(!why.contains("own.html"), "{why}");
+    let why = w.fails(page, r#"press("css=iframe")"#);
+    assert!(why.contains("Nothing was pressed: an extension of the person"), "{why}");
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    let keys = |page| w.asks(page, r#"waitFor("css=#has"); say(read("css=#has")); key("Enter")"#);
+    let (end, why, _) = keys(page);
+    assert!(end == End::Failed && why.contains("the keyboard is in what an extension"), "{end:?} {why}");
+    let page = w.open("/count#hidden");
+    w.until("the extension to write", || hat(&w, page).is_some());
+    w.wait(Duration::from_secs(1));
+    assert!(!w.does(page, &format!("return {all}")).contains("ords of its own"));
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    let (end, why, _) = keys(page);
+    assert!(end == End::Failed && why.contains("the keyboard is in what an extension"), "{end:?} {why}");
+    // Where there is none everything is as ever.
+    w.does(page, &format!(r#"goto("{}"); key("Escape")"#, w.site.at("/")));
+    let (_, said, pictures) = w.asks(page, "picture()");
+    assert_eq!((&*said, pictures), ("", 1));
+}
+
+/// It counts from the next press on, and not from the next start of Nova.
+#[test]
+fn an_extension_that_is_added_while_an_agent_works_is_known_at_once() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+    let page = w.open("/count#list");
+    assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "1");
+    assert_eq!(w.asks(page, "picture()").2, 1);
+    on(&w, &added(data.path()));
+    // It writes into the next page that comes.
+    let again = format!(r#"goto("{}"); goto("{}")"#, w.site.at("/"), w.site.at("/count#list"));
+    w.until("the extension to write", || {
+        w.does(page, &again);
+        w.wait(Duration::from_millis(500));
+        hat(&w, page).is_some()
+    });
+    w.wait(Duration::from_secs(1));
+    assert!(w.fails(page, r#"press("css=iframe")"#).contains("an extension of the person"));
+    assert!(w.fails(page, "picture()").contains("There is no picture"));
+    assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "1");
+}
+
+/// The middle of twenty, in milliseconds.
+fn middle(w: &World, page: PageId, program: &str) -> f64 {
+    let mut all: Vec<_> = (0..20)
+        .map(|_| {
+            let began = std::time::Instant::now();
+            w.asks(page, program);
+            began.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    all.sort_by(f64::total_cmp);
+    all[10]
+}
+
+/// Where the time of a press by name goes on a page of ten thousand parts.
+#[test]
+#[ignore = "it only measures"]
+fn what_a_press_by_name_costs_beside_one_by_path() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    let page = w.open("/many");
+    w.wait(Duration::from_secs(3));
+    let said: String = [r#"press("Add")"#, r#"press("css=button")"#, "look({ all: true })", r#"read("css=#n")"#]
+        .iter()
+        .map(|program| format!("| `{program}` | {:.0} |\n", middle(&w, page, program)))
+        .collect();
+    println!("{said}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("press.md"), said).expect("it is kept");
+    }
+}
+
+/// What a press and a picture take on a page of ten thousand parts, the middle of twenty. `NOVA_PICTURES`: a folder for it.
+#[test]
+#[ignore = "it only measures"]
+fn what_it_costs_to_look_for_extensions() {
+    let mut said = String::from("| | press ms | picture ms |\n|---|---|---|\n");
+    for (name, extension, path) in [
+        ("no extension", false, "/many"),
+        ("one that shows nothing", true, "/many"),
+        ("one that shows", true, "/many#list"),
+    ] {
+        let data = Data::new();
+        let w = World::new(data.path());
+        if extension {
+            on(&w, &added(data.path()));
+        }
+        w.pages.sites(vec![(site_of(&w.site.at("/")).expect("a site"), true)]);
+        let page = w.open(path);
+        w.wait(Duration::from_secs(3));
+        assert_eq!(hat(&w, page).is_some(), extension);
+        let middle = |program: &str| middle(&w, page, program);
+        said += &format!("| {name} | {:.0} | {:.0} |\n", middle(r#"press("Add")"#), middle("picture()"));
+        assert_eq!(w.does(page, r#"return read("css=#n")"#), "20");
+    }
+    println!("{said}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("cost.md"), said).expect("it is kept");
+    }
 }
 
 #[test]

@@ -10,11 +10,13 @@ use nova_pages::*;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Imp, Sel};
 use objc2::{class, sel};
-use objc2_app_kit::{NSPopover, NSPopoverDidCloseNotification, NSView};
+use objc2_app_kit::{NSEventType, NSPopover, NSPopoverDidCloseNotification, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSUInteger};
 use objc2_web_kit::WKWebView;
 
+use crate::keys::KEYS;
+use crate::site::Touch;
 use crate::world::{ACCOUNT, Data, Room, World};
 
 pub const ALL: &[(&str, fn())] = &[
@@ -26,6 +28,7 @@ pub const ALL: &[(&str, fn())] = &[
         "an_extension_opens_its_window_at_the_page_and_pages_beside_it",
         an_extension_opens_its_window_at_the_page_and_pages_beside_it,
     ),
+    ("a_password_manager_fills_in_when_the_person_presses", a_password_manager_fills_in_when_the_person_presses),
     ("an_extension_sends_a_tab_somewhere_that_sleeps", an_extension_sends_a_tab_somewhere_that_sleeps),
     ("what_an_extension_keeps_out_stays_out_after_a_file_too", what_an_extension_keeps_out_stays_out_after_a_file_too),
     ("an_extension_is_off_on_the_one_site_where_i_said_so", an_extension_is_off_on_the_one_site_where_i_said_so),
@@ -288,6 +291,45 @@ fn an_extension_opens_its_window_at_the_page_and_pages_beside_it() {
     asks(&w, &view, &format!("chrome.tabs.create({{ url: '{}' }}); ''", w.site.at("/words")));
     w.wait(Duration::from_millis(700));
     assert!(!w.news.borrow().iter().any(|(_, news)| matches!(news, News::Opened { .. })));
+}
+
+/// By a press on its sign and on its list, and from its small window. Nothing before a press.
+fn a_password_manager_fills_in_when_the_person_presses() {
+    let data = Data::new();
+    let w = World::with_keyboard(data.path());
+    no_window_comes_up();
+    let (from, to) = (data.path().join("keys"), data.path().join("extensions/keys"));
+    [&from, &data.path().join("extensions")].map(|it| std::fs::create_dir_all(it).expect("a folder"));
+    KEYS.iter().for_each(|(name, words)| std::fs::write(from.join(name), words).expect("a file"));
+    unpack(&from, &to).expect("one that can be read");
+    on(&w, &[("keys".into(), to)]);
+    let title = |page: PageId, is: &str| w.heard(page, |n| matches!(n, News::Title(it) if it == is));
+    let signed = |path: &str| {
+        let page = w.open_as(Profile::Mine, path);
+        let room = seat(&w, page);
+        w.pages.keyboard(Some(page));
+        w.until("its sign, and nothing filled in", || {
+            (0..10).any(|_| {
+                w.wait(Duration::from_millis(200));
+                title(page, "keys true 0")
+            }) || {
+                w.pages.reload(page);
+                false
+            }
+        });
+        (page, room)
+    };
+    let (page, room) = signed("/login#new");
+    w.touch(page, Touch::Key("Enter".into()));
+    w.until("its list, drawn", || w.site.asked().iter().any(|it| it.contains("drawn-true")));
+    // The keyboard stays with the page here until the person presses in the list.
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        w.mouse(&room, kind, (100.0, 250.0));
+    }
+    w.until("it to fill in from its list", || title(page, "keys filled 10"));
+    let (page, _room) = signed("/login");
+    w.pages.press_extension(page, "keys");
+    w.until("it to fill in from its small window", || title(page, "keys filled 10"));
 }
 
 /// The engine tells the view of a tab by itself what an extension wants of it, and throws when that sleeps.

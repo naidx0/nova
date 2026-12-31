@@ -810,6 +810,7 @@ pub fn begins_there(
                 name: words::name(&step.words, &[]),
                 pick: crate::accounts::plain(&pick),
                 named: true,
+                follows: None,
                 part: None,
                 copy: false,
             };

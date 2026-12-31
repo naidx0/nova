@@ -71,9 +71,21 @@ pub enum Job {
     },
 }
 
+/// Whether an extension of the person can show something in the pages of an agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Extensions {
+    /// In the person's own Chrome nobody says it, and what Nova's extension there lets through has only the slow question for it.
+    #[default]
+    Unknown,
+    None,
+    /// Also where it is off again: what it showed can stand there still.
+    Some,
+}
+
 /// The jobs, and how to wake the thread that does them.
 pub struct Jobs {
     list: Mutex<VecDeque<Job>>,
+    extensions: Mutex<Extensions>,
     #[cfg(test)]
     pub on_step: Box<dyn Fn(u64, bool) + Send + Sync>,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -83,10 +95,24 @@ impl Jobs {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             list: Mutex::default(),
+            extensions: Mutex::default(),
             wake: Box::new(wake),
             #[cfg(test)]
             on_step: Box::new(|_, _| {}),
         }
+    }
+
+    /// Of a window of Nova's, which knows its extensions.
+    pub fn of_a_window(wake: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { extensions: Mutex::new(Extensions::None), ..Self::new(wake) }
+    }
+
+    pub fn extensions(&self) -> Extensions {
+        *lock(&self.extensions)
+    }
+
+    pub fn have_extensions(&self) {
+        *lock(&self.extensions) = Extensions::Some;
     }
 
     pub fn push(&self, job: Job) {
@@ -376,7 +402,12 @@ impl Line {
     /// Waits for the answer. A page that shows a dialog answers nothing until the dialog is gone, so that ends it too. Nor
     /// does a frame that went with its page, and on Windows nobody says so.
     pub fn answer(&self, session: &str, call: u64) -> Step<Value> {
-        let answer = self.wait(Duration::from_secs(3600), |board| match board.answers.remove(&call) {
+        self.answer_in(Duration::from_secs(3600), session, call)
+    }
+
+    /// The same, for what the engine may never answer.
+    pub fn answer_in(&self, most: Duration, session: &str, call: u64) -> Step<Value> {
+        let answer = self.wait(most, |board| match board.answers.remove(&call) {
             Some(answer) => Some(answer),
             None if board.dialog.is_some() => Some(Err(asks(board))),
             None if !session.is_empty() && !board.sessions.iter().any(|it| it == session) => {
