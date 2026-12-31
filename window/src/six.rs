@@ -182,7 +182,7 @@ fn pictures_of_the_six_that_are_held() {
 #[ignore = "pictures"]
 fn pictures_of_the_places_with_all_six() {
     let mut s = with("grok");
-    s.press("#settings");
+    s.general();
     s.run(500.0);
     for (n, it) in s.all(".settings-kinds button, .set-nav button").into_iter().enumerate() {
         s.press_with(it, stencil_ui::PointerButton::Primary);

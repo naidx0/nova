@@ -16,7 +16,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::{Models, Talk};
-use crate::{clock, marks, over, signs};
+use crate::{clock, marks, over, pages, signs};
 
 #[cfg(test)]
 mod tests;
@@ -152,7 +152,8 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let last = it.as_ref().map(|it| it.line.clone()).filter(|it| !it.is_empty());
     let says = match sign {
         Sign::NeedsYou => last,
-        Sign::Works(_) if nova.desk.run_that_asks().is_none() => last,
+        // So does that its own message waits for its plan.
+        Sign::Works(_) | Sign::Limit if nova.desk.run_that_asks().is_none() => last,
         _ => at_work(nova).or(last),
     };
     // Before the first word there is no time to say.
@@ -169,7 +170,8 @@ pub fn tile(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             <span class="nova-words">
                 <span class="nova-first"><b>"Nova"</b>
                     if let Some(it) = time { <span class="nova-time digits">
-                        if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
+                        if sign == Sign::Limit && it.until.is_some() { {|doc: &mut Document, at| pages::End::of(it).draw(doc, at)} }
+                        else if let Some(since) = it.since { {|doc: &mut Document, at| clock::short(doc, at, since)} } else { {|doc: &mut Document, at| clock::brief(doc, at, it.touched)} }
                     </span> }
                 </span>
                 <span class="nova-second">

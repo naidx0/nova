@@ -9,12 +9,15 @@ use crate::{
     tools::{ago, data, did, put_did, refuse, step},
     words,
 };
-use nova_brain::{Brain, Came, ask, page, read};
+use nova_brain::{
+    Brain, Came, ask, page,
+    read::{self, Words},
+};
 use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who,
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
+    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MEETINGS, MailWay, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -39,7 +42,6 @@ use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
 use uuid::Uuid;
 
 const AGENTS: &str = "agents";
-const MEETINGS: &str = "meetings";
 const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
 const MAILS: &str = "mail:";
@@ -94,10 +96,17 @@ struct Went {
     ever: HashSet<String>,
 }
 
+/// A test can stand between working out who waits and saying it.
+#[cfg(feature = "pretend")]
+pub static BEFORE_SAID: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
     calls: Calls,
     pub asked: Notify,
+    /// The person named a folder with meetings, or came to look.
+    pub named: Notify,
+    meetings: Mutex<Watch>,
     /// What the sources of the cards read, until it is taken in.
     kept: Mutex<BTreeMap<String, Vec<Came>>>,
     /// The cards that stand open, the last changed last, and how far the work file was read for them.
@@ -110,6 +119,8 @@ pub struct Inbox {
     letters: Mutex<Option<Vec<(String, DecisionId)>>>,
     /// What waits for the person, as every window of theirs was told last.
     waits: Mutex<Vec<Talk>>,
+    /// Held from working that out until it is said, so that no older list comes after a newer one. Taken before `brain`.
+    saying: Mutex<()>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
     told: Mutex<Option<(u64, HashMap<i64, DecisionId>)>>,
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
@@ -224,6 +235,8 @@ impl Inbox {
             brain: Mutex::new(brain),
             calls: Calls::default(),
             asked: Notify::new(),
+            named: Notify::new(),
+            meetings: Mutex::default(),
             near: AtomicI64::new(0),
             kept: Mutex::default(),
             standing: Mutex::default(),
@@ -231,6 +244,7 @@ impl Inbox {
             cards: Mutex::default(),
             letters: Mutex::default(),
             waits: Mutex::default(),
+            saying: Mutex::default(),
             told: Mutex::default(),
             closed: Mutex::default(),
             gone: Mutex::default(),
@@ -386,6 +400,73 @@ pub async fn keep(host: Arc<Host>) {
     }
 }
 
+/// A file that is written when all is said rests for this part of the time that one waits for a speaker.
+const WHOLE: u32 = 24;
+/// After so many files it is kept how far that is.
+const PACK: usize = 100;
+
+/// What was read of a file of a meeting.
+#[derive(Clone, Serialize, Deserialize)]
+struct Had {
+    /// When the file was written that was read.
+    written: Ms,
+    /// When the meeting was over. Whoever mends a name in it a week later changes nothing of that.
+    ended: Ms,
+    /// What its talk is called: how the file was called at first.
+    talk: String,
+    words: Words,
+    /// It says when each word was said.
+    timed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    Now(Had),
+    /// As a Nova from before 0.0.12 kept it.
+    Before(Ms),
+}
+
+/// How the folder with the meetings was at the last look.
+#[derive(Default)]
+struct Watch {
+    /// All of it was read then.
+    all: Option<(PathBuf, Vec<read::File>)>,
+    /// Those that were written on just now: when, how large, and since when that is so.
+    files: HashMap<String, (Ms, u64, Instant)>,
+}
+
+impl Watch {
+    /// Nobody wrote into it for so long. The clock of another computer can have written its time, so looking counts, too.
+    fn rests(&mut self, name: &str, file: &read::File, wait: Duration) -> bool {
+        let is = (file.written, file.size);
+        let had = self.files.get(name).copied().filter(|it| (it.0, it.1) == is);
+        let since = had.map_or_else(Instant::now, |it| it.2);
+        self.files.insert(name.to_owned(), (is.0, is.1, since));
+        let wait_ms = wait.as_millis() as Ms;
+        since.elapsed() >= wait || now() - file.written >= wait_ms
+    }
+}
+
+/// A meeting that was written down is there within seconds, while somebody has Nova open. All else has its own time.
+pub async fn hears(host: Arc<Host>) {
+    let short = host.limits.mail / WHOLE;
+    loop {
+        let has = host.inbox.with(|b| b.place(MEETINGS)).is_ok_and(|it| it.is_some());
+        if !has || host.core().windows.is_empty() {
+            _ = timeout(host.limits.mail, host.inbox.named.notified()).await;
+            continue;
+        }
+        let (one, began) = (host.clone(), Instant::now());
+        // What went wrong stands at its place with the next look at everything.
+        if let Ok(Ok(true)) = spawn_blocking(move || one.reads_meetings(false)).await {
+            host.says_waits(false);
+        }
+        // A folder that answers slowly is asked less often.
+        tokio::time::sleep(short.max(began.elapsed() * 50)).await;
+    }
+}
+
 /// A stretch that is over counts no more, and neither does one of another model.
 fn used_up(plans: &[Used], key: &str, model: &str, now: Ms) -> bool {
     let model = model.to_lowercase();
@@ -507,6 +588,7 @@ impl Host {
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
     fn says_waits(self: &Arc<Self>, always: bool) {
+        let _saying = crate::lock(&self.inbox.saying);
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
             let now = Some((turned, letters));
@@ -516,6 +598,10 @@ impl Host {
     }
 
     fn say_waits(&self, all: Vec<Talk>, always: bool) {
+        #[cfg(feature = "pretend")]
+        if let Some(holds) = BEFORE_SAID.get() {
+            holds();
+        }
         let mut said = self.inbox.waits();
         if always || *said != all {
             *said = all;
@@ -796,35 +882,141 @@ impl Host {
     }
 
     fn from_meetings(&self) -> Result<(), String> {
+        self.reads_meetings(true).map(drop)
+    }
+
+    /// What was written down since the last look. One that somebody still speaks in is not there yet. `always`: also when
+    /// the folder is as it was. True: something is another one now.
+    fn reads_meetings(&self, always: bool) -> Result<bool, String> {
         let why = |no: No| no.words;
-        let Some(folder) = self.inbox.with(|b| b.place(MEETINGS)).map_err(why)? else { return Ok(()) };
+        // One look at a time: two would take in the same one with two names.
+        let mut watch = crate::lock(&self.inbox.meetings);
+        let Some(folder) = self.inbox.with(|b| b.place(MEETINGS)).map_err(why)? else { return Ok(false) };
         let folder = PathBuf::from(folder);
-        let files = read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
+        let mut files =
+            read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
+        if !always && watch.all.as_ref().is_some_and(|it| it.0 == folder && it.1 == files) {
+            return Ok(false);
+        }
+        watch.all = None;
+        let listed = files.clone();
+        // Of two that say the same the one with the times counts.
+        files.sort_by_key(|it| !read::is_timed(&it.path));
         let had = self.inbox.with(|b| b.cursor(MEETINGS)).map_err(why)?;
-        let mut had: HashMap<String, Ms> = serde_json::from_str(&had).unwrap_or_default();
-        let mut unread = None;
-        for (file, written) in files {
-            let name = file.strip_prefix(&folder).unwrap_or(&file).to_string_lossy().replace('\\', "/");
-            if had.get(&name) == Some(&written) {
-                continue;
-            }
+        let first = had.is_empty();
+        let mut had: HashMap<String, Kept> = serde_json::from_str(&had).unwrap_or_default();
+        let called =
+            |it: &read::File| it.path.strip_prefix(&folder).unwrap_or(&it.path).to_string_lossy().replace('\\', "/");
+        let there: HashSet<String> = files.iter().map(called).collect();
+        watch.files.retain(|name, _| there.contains(name));
+        let keeps = |had: &HashMap<String, Kept>| {
+            let cursor = serde_json::to_string(had).unwrap_or_default();
+            self.inbox.with(|b| b.put(MEETINGS, &[], Some(&cursor), now())).map_err(why)
+        };
+        let (mut unread, mut waits, mut news, mut done) = (None, false, false, 0);
+        for file in files {
+            let name = called(&file);
+            let mut before = match had.get(&name) {
+                Some(Kept::Now(it)) if it.written == file.written => {
+                    watch.files.remove(&name);
+                    continue;
+                }
+                Some(Kept::Now(it)) => Some(it.clone()),
+                _ => None,
+            };
+            // An older Nova had it, and knew nothing of it but its words.
+            let old = matches!(had.get(&name), Some(Kept::Before(at)) if *at == file.written);
             // What was read of it before stays, and the next look tries again.
-            let Ok(text) = fs::read(&file) else {
+            let Ok(bytes) = fs::read(&file.path) else {
                 unread.get_or_insert(name);
                 continue;
             };
             // One that is not words is passed over, until it is written anew.
-            let all = read::meeting(&folder, &file, written, &String::from_utf8_lossy(&text));
-            had.insert(name.clone(), written);
-            let cursor = serde_json::to_string(&had).unwrap_or_default();
-            self.inbox
-                .with(|b| {
-                    b.replace(MEETINGS, &name, &all, now())?;
-                    b.put(MEETINGS, &[], Some(&cursor), now())
-                })
-                .map_err(why)?;
+            let (text, broke) = read::whole(&file.path, &bytes);
+            let mut all = read::meeting(&folder, &file.path, file.written, &text);
+            let met = read::met(&file.path, &text, &all, broke);
+            let words = Words::of(&all);
+            let slack = self.limits.mail;
+            let goes_on = read::may_go_on(&file, met.long, words, slack.as_millis() as Ms);
+            // Whoever adds a folder or asks for a look has what is in it.
+            let at_once = first || old || always && had.contains_key(&name);
+            if !watch.rests(&name, &file, if goes_on { slack } else { slack / WHOLE }) && !at_once {
+                waits = true;
+                continue;
+            }
+            watch.files.remove(&name);
+            let timed = met.long.is_some();
+            let mut now_had = Had { written: file.written, ended: file.written, talk: name.clone(), words, timed };
+            // Some programs write each meeting over the one before. That one stays as it is.
+            if let Some(it) = &before
+                && words.are_enough()
+                && it.words.are_enough()
+                && !self.inbox.with(|b| b.shares(MEETINGS, &it.talk, &all)).map_err(why)?
+            {
+                now_had.talk = format!("{name}@{}", file.written);
+                before = None;
+            }
+            // The same one under another name, or in another kind of file.
+            let twin = if before.is_none() && words.many > 0 {
+                self.inbox.with(|b| b.met_as(MEETINGS, &words.name())).map_err(why)?
+            } else {
+                None
+            };
+            let stem = |name: &str| Path::new(name).with_extension("");
+            let twin = twin.filter(|it| words.are_enough() || stem(&it.0) == stem(&name));
+            let mut writes = true;
+            if let Some((talk, ended, had_times)) = &twin {
+                let is = |it: &Kept| matches!(it, Kept::Now(it) if it.talk == *talk);
+                had.retain(|other, it| there.contains(other) || !is(it));
+                if had.iter().any(|(other, it)| *other != name && is(it)) {
+                    writes = timed && !had_times;
+                }
+                (now_had.talk, now_had.ended) = (talk.clone(), *ended);
+            } else if let Some(it) = &before {
+                now_had.talk.clone_from(&it.talk);
+                // Another file says the same with the times beside it.
+                let better = |(other, one): (&String, &Kept)| {
+                    *other != name
+                        && matches!(one, Kept::Now(one) if one.talk == it.talk && one.timed && one.words == words)
+                };
+                writes = now_had.timed || !had.iter().any(better);
+            }
+            let more = before.as_ref().is_some_and(|it| it.words.go_on(&all));
+            if let Some(it) = before.as_ref().filter(|_| !more) {
+                now_had.ended = it.ended;
+            }
+            let long_ago = first && file.written < now() - 24 * HOUR;
+            let seen = if before.is_some() { !more } else { long_ago || old || twin.is_some() };
+            for it in &mut all {
+                it.seen = seen;
+                it.at += now_had.ended - file.written;
+                // The first name of its file is what it is called here.
+                if now_had.talk != name {
+                    it.ext = it.ext.replacen(&name, &now_had.talk, 1);
+                    it.talk.clone_from(&now_had.talk);
+                }
+            }
+            let talk = now_had.talk.clone();
+            had.insert(name, Kept::Now(now_had));
+            if writes {
+                self.inbox.with(|b| b.meeting(MEETINGS, &talk, &all, &met, &words.name(), now())).map_err(why)?;
+                news = true;
+            }
+            done += 1;
+            // Should Nova end in between, the rest is read once more and is there once.
+            if done % PACK == 0 {
+                keeps(&had)?;
+            }
         }
-        unread.map_or(Ok(()), |name| Err(format!("{name} cannot be read.")))
+        // Also of an empty folder: what comes from now on is news.
+        if first || done > 0 {
+            keeps(&had)?;
+        }
+        if let Some(name) = unread {
+            return Err(format!("{name} cannot be read."));
+        }
+        watch.all = (!waits).then_some((folder, listed));
+        Ok(news)
     }
 
     fn from_messages(&self) -> Result<(), String> {
@@ -1175,6 +1367,7 @@ impl Host {
                     _ = host.from_agents().and_then(|()| host.from_services());
                 }
                 host.mailboxes();
+                let saying = crate::lock(&host.inbox.saying);
                 let letters = host.letters_of()?;
                 let (it, waits) = host.inbox.with(|b| {
                     b.wake(now())?;
@@ -1186,6 +1379,8 @@ impl Host {
                     it.letters.sort_unstable();
                     Ok((it, waits))
                 })?;
+                host.say_waits(waits, false);
+                drop(saying);
                 let mut it = it;
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
@@ -1195,7 +1390,6 @@ impl Host {
                         cut_off(&one).clone_into(&mut feed.wrong);
                     }
                 }
-                host.say_waits(waits, false);
                 Ok(GotBrain::Stream(it))
             }
             AskBrain::Talk(id) | AskBrain::Whole(id) => {
@@ -1303,6 +1497,7 @@ impl Host {
                     return Err(no(NoCode::Invalid, "This folder is not there."));
                 }
                 self.inbox.with(|b| b.feed(MEETINGS, Kind::Meeting, "Meetings", &folder.to_string_lossy()))?;
+                self.inbox.named.notify_one();
             }
             DoFeed::Messages => {
                 // A pretend one lies beside everything else of the test.
