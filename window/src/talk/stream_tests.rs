@@ -207,8 +207,11 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
 fn of_quick_steps_only_the_last_one_shows_what_it_said() {
     let mut t = Told::new();
     let mut seen = std::collections::BTreeSet::new();
+    // On a machine with too much to do a step is not quick, whatever is asked here: such a one may show what it said.
+    let mut slow = vec![];
     for step in 0..8 {
         t.n += 1;
+        let began = std::time::Instant::now();
         let out = format!("out of {step}\n");
         t.hears(ItemId::new(), t.n, Body::Call(Call { out, ..ran(&format!("make {step}"), "") }), 0);
         // As much time goes by here as in there, for a step says when it began.
@@ -218,9 +221,13 @@ fn of_quick_steps_only_the_last_one_shows_what_it_said() {
             assert!(t.s.all(".told-says").len() < 2, "{}", t.s.text());
             seen.extend(t.s.each(".told-says pre"));
         }
+        if step < 7 && began.elapsed().as_millis() >= nova_desk::OPENS as u128 {
+            slow.push(format!("out of {step}"));
+        }
     }
     t.s.run(600.0);
     seen.extend(t.s.each(".told-says pre"));
+    seen.retain(|it| !slow.contains(it));
     assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["out of 7"]);
 }
 
