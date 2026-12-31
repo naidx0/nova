@@ -752,6 +752,29 @@ mod tests {
 		assert!(pool.lease(&shared).unwrap().is_some(), "and the next frame has one");
 	}
 
+	/// Nova: while frames are measured, a window at rest keeps no more than
+	/// one that nobody measures. It draws no refresh that would account for
+	/// the frame it showed last, and each is as large as the window.
+	#[test]
+	fn a_frame_that_is_only_measured_does_not_keep_its_surface() {
+		let (pool, shared) = pool();
+		let _measured = pool.monitor.capture(false);
+		let (gone, front) = objc2::rc::autoreleasepool(|_| {
+			let [gone, front] = [(); 2].map(|()| {
+				let lease = pool.lease(&shared).unwrap().unwrap();
+				let id = lease.slot.surface.id();
+				lease.publish_nested();
+				id
+			});
+			let now = Instant::now() + crate::canvas::SPARE_AGE;
+			pool.state.lock().trim(now);
+			(gone, front)
+		});
+		CATransaction::flush();
+		assert!(IOSurfaceRef::lookup(front).is_some(), "the one on screen stays");
+		assert!(IOSurfaceRef::lookup(gone).is_none(), "the one before it goes");
+	}
+
 	/// The window accounts for the frames shown every refresh on the UI
 	/// thread, while a frame publishing from Metal's thread may hold the
 	/// transaction lock for as long as the window server takes to commit:
