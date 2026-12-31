@@ -495,6 +495,16 @@ async fn it_stays_for_a_window_of_its_own_version_and_for_a_program_that_is_not_
     assert_eq!((w.starts.len(), w.byes), (1, byes));
 }
 
+/// Ends with the test, also when that is red: one that is left behind holds the whole machine of the tests.
+struct Ends(std::process::Child);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// So it is with an app that is laid over the old one while its engine runs.
 #[tokio::test]
 async fn it_goes_for_a_newer_program_in_its_own_place() {
@@ -502,7 +512,7 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
     let own = Path::new(env!("CARGO_BIN_EXE_nova-host"));
     let place = apart.path().join(own.file_name().unwrap());
     std::fs::copy(own, &place).unwrap();
-    let mut host = std::process::Command::new(&place).arg(folder.path()).arg("--pretend").spawn().unwrap();
+    let mut host = Ends(std::process::Command::new(&place).arg(folder.path()).arg("--pretend").spawn().unwrap());
     let mut window = Window::open(folder.path());
     window.thread().await;
     let mut asks = Asks::of(folder.path(), &place).await;
@@ -519,9 +529,9 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
         said = asks.hears().await;
     }
     if said == Stays::Same {
-        host.kill().unwrap();
+        host.0.kill().unwrap();
     }
-    assert_eq!((said, host.wait().unwrap().success()), (Stays::Leaves, true));
+    assert_eq!((said, host.0.wait().unwrap().success()), (Stays::Leaves, true));
 }
 
 /// Whatever moment it is killed at while it leaves, each message is told once and nobody misses a word.
