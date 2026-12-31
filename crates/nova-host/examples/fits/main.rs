@@ -1,12 +1,12 @@
 //! By hand: does an agent put into its answer what fits, when nobody names it? 24 requests as people make them (`fits.json`),
-//! and what a good answer to each would show.
+//! and what a good answer to each would show. And 5 orders in which all is said (25 to 29): does it ask there all the same?
 //!
 //!     cargo run -p nova-host --example fits -- claude
 //!     cargo run -p nova-host --example fits -- codex <model> 3 14 18 --times 3 --keep <folder>
 //!     cargo run -p nova-host --example fits -- claude --words origin/next
 //!
 //! The first name is one that Nova knows: claude, codex, antigravity, grok, omp, devin or opencode, or `pretend` to see that all
-//! of this runs. Without a model it takes its own, and without numbers all 24 are put to it. It works on the person's own plan, four at a time, each in a small made-up
+//! of this runs. Without a model it takes its own, and without numbers all 29 are put to it. It works on the person's own plan, four at a time, each in a small made-up
 //! shop. The engine is one of its own and gives it nothing of the person. It has to ask before it runs a command, and always
 //! hears no. A question gets the first of its answers. Its talks stay in the history of its own program, under that shop.
 //!
@@ -129,7 +129,7 @@ async fn runs(Wish { pick, which, keep, other }: Wish) -> ExitCode {
                 fs::write(folder.join(format!("{n:02}{of}-{again}.md")), ask.kept(&it)).unwrap();
             }
             all.push((set, ask, it));
-            // One that is not there, or not signed in, is not asked 24 times.
+            // One that is not there, or not signed in, is not asked 29 times.
             all.iter().any(|(_, _, it)| it.no.is_none())
         })
         .await;
@@ -194,5 +194,10 @@ fn sums(all: &[(&Request, &Stood)]) {
     let sum = |of: fn(&Stood) -> usize| all.iter().map(|(_, it)| of(it)).sum::<usize>();
     println!("\n{} of {} fit", all.iter().filter(|(ask, it)| ask.is_met(it)).count(), all.len());
     println!("{} questions one by one, {} more in plain words", sum(|it| it.asked), sum(|it| it.in_words));
+    let said = all.iter().filter(|(ask, _)| ask.is_all_said()).count();
+    if said > 0 {
+        let vain = all.iter().filter(|(ask, it)| ask.asked_in_vain(it)).count();
+        println!("asked although all was said: {vain} of {said}");
+    }
     println!("{} s and {} letters in the middle", middle(|it| it.took.as_secs() as usize), middle(|it| it.letters));
 }
