@@ -1225,3 +1225,36 @@ async fn an_agent_takes_a_plan_away_that_has_begun_and_its_turn_goes_on() {
     shop.written(json!({"title": "Mondays", "steps": [{"words": "say Four"}]})).await;
     assert_eq!((shop.plan().title.as_str(), shop.plan().steps.len(), shop.plan().begun()), ("Mondays", 1, false));
 }
+
+/// It is kept with the session, for every window and after a restart, and the plan stays as it was.
+#[tokio::test]
+async fn an_offer_that_was_put_away_stays_so_for_every_window_until_it_is_written_anew() {
+    let mut shop = Shop::open().await;
+    shop.written(side_by_side()).await;
+    let (home, before) = (shop.home, shop.plan().clone());
+    let put = |version, away| DoPlan::PutOff { thing: home, version, away };
+    shop.does(put(before.version(), true)).await;
+    let mut other = Window::open(shop.at());
+    other.until("the other window has it", |w| w.things.get(&home).is_some_and(|it| before.is_put_off(it))).await;
+    assert_eq!(shop.plan(), &before, "its number stays, by which a window of 0.0.10 knows it");
+
+    // A press about another version comes too late, and Undo takes back only its own.
+    shop.does(put(uuid::Uuid::new_v4(), true)).await;
+    shop.does(put(uuid::Uuid::new_v4(), false)).await;
+    assert!(before.is_put_off(shop.w.thing(home)));
+    shop.does(put(before.version(), false)).await;
+    shop.w.until("it is offered again", |w| w.thing(home).plan_off.is_none()).await;
+
+    shop.does(put(before.version(), true)).await;
+    shop.words(0, "say Ten to six").await;
+    assert!(!shop.plan().is_put_off(shop.w.thing(home)), "it is another one now");
+    let now = shop.plan().version();
+    shop.does(put(now, true)).await;
+    shop.start().await;
+    shop.over().await;
+    assert_eq!(shop.plan().starts, 1);
+    assert!(!shop.plan().is_put_off(shop.w.thing(home)), "Start wins");
+    // Whoever pressed Dismiss at the same moment changes nothing any more.
+    shop.does(put(now, true)).await;
+    assert!(!shop.plan().is_put_off(shop.w.thing(home)));
+}
