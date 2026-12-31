@@ -5,6 +5,7 @@ use nova_desk::View;
 use std::{collections::BTreeSet, path::Path};
 use stencil_ui::{Modifiers, PointerButton};
 
+mod attached;
 mod feel;
 pub mod pulled;
 mod put;
