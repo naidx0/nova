@@ -168,7 +168,7 @@ fn nobody_signs_in_again_also_not_when_nova_ends_in_the_middle() {
     let page = left(&w, "/single", "");
     let ask = r#"return read("css=#who")"#;
     let who = w.does(page, ask);
-    assert!(who.contains("sid=ada"), "{who}");
+    assert_eq!(who, "ada");
     w.pages.give_back(page);
     three(&w);
     goes(&w, page, "the one they signed in to");
