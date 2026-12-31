@@ -218,7 +218,7 @@
 .plug-says { padding: 10px 0 0; font: var(--interface); color: var(--words3); overflow-wrap: anywhere; }
 .plug-says.wrong { color: var(--stopped); }
 .plug-most { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin: 12px -10px 0 calc(0px - var(--sign) - var(--hang)); }
-.plug-one { display: flex; align-items: center; gap: 10px; min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
+.plug-one { display: flex; align-items: center; gap: calc(var(--sign) - 18px); min-width: 0; height: 40px; padding: 0 var(--hang); border-radius: var(--r-row); color: var(--words2); }
 .plug-one:hover, .plug-one.on { background: var(--raised); color: var(--words); }
 .plug-one .ico, .plug-mark > .ico { width: 18px; height: 18px; }
 /* One that is away, in its box. */
