@@ -13,11 +13,12 @@ use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{item, press};
-use crate::start::Icon;
 
 /// The line in the menus of a session, where there is another computer.
 pub fn line(nova: &Nova, thing: ThingId, under: Under) -> Option<MenuItem> {
-    nova.desk.can_go_elsewhere(thing).then(|| item(Icon::Monitor, ELSEWHERE, move |n| open(n, thing, under.clone())))
+    nova.desk
+        .can_go_elsewhere(thing)
+        .then(|| item(marks::computer(Kind::Desktop), ELSEWHERE, move |n| open(n, thing, under.clone())))
 }
 
 fn open(nova: &mut Nova, thing: ThingId, under: Under) {
