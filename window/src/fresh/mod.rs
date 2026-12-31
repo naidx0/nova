@@ -27,9 +27,9 @@ mod down_tests;
 pub mod going;
 #[cfg(test)]
 mod going_tests;
+pub mod ideas;
 #[cfg(test)]
 mod middle_tests;
-pub mod ideas;
 pub mod runs;
 #[cfg(test)]
 mod tests;
@@ -253,7 +253,8 @@ fn sessions(nova: &Nova, thing: ThingId) -> (Vec<ThingId>, Vec<ThingId>) {
         return (vec![], vec![]);
     }
     let busy = going::sessions(nova);
-    let lately = nova.desk.threads().iter().copied().filter(|it| !busy.contains(it)).take(room(nova, thing).lately).collect();
+    let lately =
+        nova.desk.threads().iter().copied().filter(|it| !busy.contains(it)).take(room(nova, thing).lately).collect();
     (busy, lately)
 }
 
@@ -550,7 +551,8 @@ fn shows_all(doc: &mut Document, dock: NodeId, under: NodeId, thing: ThingId, to
 
 /// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
 fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
-    let Some(first) = drawn_in(doc, under, ":is(.now-on, .lasts, .all-sessions)").filter(|_| !going::is_held(nova, thing))
+    let Some(first) =
+        drawn_in(doc, under, ":is(.now-on, .lasts, .all-sessions)").filter(|_| !going::is_held(nova, thing))
     else {
         return;
     };

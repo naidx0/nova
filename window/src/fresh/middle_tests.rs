@@ -3,7 +3,9 @@
 use nova_model::{Mark, Work};
 use stencil_ui::{Key, NodeId};
 
-use super::down_tests::{PAGE, PLAIN, all_of_them, at, begins, down, has_the_keys, hears, is_in_the_box, marks, name, names, with};
+use super::down_tests::{
+    PAGE, PLAIN, all_of_them, at, begins, down, has_the_keys, hears, is_in_the_box, marks, name, names, with,
+};
 use crate::tests::Screen;
 
 const BOX: &str = ".pane.on .fresh .box";
@@ -26,7 +28,11 @@ fn all_fits(s: &mut Screen, when: &str) {
     let page = at(s, PAGE);
     for it in s.all(&format!("{PAGE} :is(.goes, .kind, .now-on-more, .all-sessions)")) {
         let low = low_end(s, it);
-        assert!(low <= page[1] + page[3] - 28.0 + 0.5, "{when}: {} ends at {low} in {page:?}", s.window.ui.text_content(it));
+        assert!(
+            low <= page[1] + page[3] - 28.0 + 0.5,
+            "{when}: {} ends at {low} in {page:?}",
+            s.window.ui.text_content(it)
+        );
     }
 }
 
@@ -47,6 +53,25 @@ fn the_box_stands_in_the_middle_of_its_page() {
     }
 }
 
+/// Also with large letters, and beside a talk, where its page is only half of the window.
+#[test]
+fn it_is_the_middle_with_large_letters_and_beside_a_talk() {
+    let mut s = with(40);
+    for size in ["90", "125", "150"] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        sizes(&mut s, (1440.0, 900.0));
+        let off = beside_the_middle(&mut s);
+        assert!(off.abs() < 1.0 || size == "150" && off < 0.0, "{size}: {off}");
+        all_fits(&mut s, size);
+    }
+    let mut s = super::tests::beside_a_talk();
+    sizes(&mut s, (1440.0, 900.0));
+    let (page, paper) = (s.all(".fresh .dock").pop().unwrap(), s.all(".fresh .box").pop().unwrap());
+    let (page, paper) = (s.rect(page), s.rect(paper));
+    let off = paper[1] + paper[3] / 2.0 - page[1] - page[3] / 2.0;
+    assert!(off.abs() < 1.0, "{off} beside a talk");
+}
+
 /// What comes or goes over the box or under it, and what one writes, moves its upper edge nowhere.
 #[test]
 fn nothing_that_comes_moves_the_box() {
@@ -65,7 +90,9 @@ fn nothing_that_comes_moves_the_box() {
 #[test]
 fn only_so_many_stand_there_as_fit_and_never_more_than_five() {
     let mut s = with(40);
-    for (size, least) in [((1440.0, 900.0), 5), ((860.0, 700.0), 3), ((480.0, 800.0), 3), ((1440.0, 620.0), 3), ((480.0, 400.0), 0)] {
+    for (size, least) in
+        [((1440.0, 900.0), 5), ((860.0, 700.0), 3), ((480.0, 800.0), 3), ((1440.0, 620.0), 3), ((480.0, 400.0), 0)]
+    {
         sizes(&mut s, size);
         let all = names(&s);
         assert!((least..=5).contains(&all.len()), "{size:?}: {all:?}");
@@ -153,7 +180,20 @@ fn pictures_of_the_box_in_the_middle() {
             }
         }
     }
+    for (size, wide) in [("125", 1440.0), ("125", 860.0)] {
+        s.window.nova.act(|d| _ = d.set("size", size));
+        s.window.ui.set_viewport(wide, 900.0, 2.0);
+        s.run(500.0);
+        s.shot(&format!("middle-large-black-{wide}x900"));
+    }
+    s.window.nova.act(|d| _ = d.set("size", "100"));
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    // What stands under it while one writes, and for a page.
+    s.types("why does it wait");
+    s.run(400.0);
+    s.shot("middle-types-black-1440x900");
+    "why does it wait".chars().for_each(|_| _ = s.backspace());
+    s.run(200.0);
     all_of_them(&mut s);
     s.run(800.0);
     s.shot("middle-all-black-1440x900");
