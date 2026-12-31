@@ -132,6 +132,8 @@ pub struct Top {
     goes: Option<Goes>,
     /// The tabs of the row as it was drawn last, and that one came or went since it slid.
     open: HashSet<TabId>,
+    /// What the page in front opened just now.
+    beside: Vec<TabId>,
     opens: bool,
     /// The places of the row in their order.
     slots: Vec<Slot>,
@@ -294,6 +296,7 @@ impl Top {
             stood: HashMap::new(),
             goes: None,
             open: HashSet::new(),
+            beside: vec![],
             slots: vec![],
             opens: false,
             list: (false, false),
@@ -335,10 +338,11 @@ impl Top {
             if self.signs {
                 shown = stand(room, all.len(), LEAST + GAP, LEAST + GAP, MORE);
             }
-            // Those that stood here stay, and the last of them gives way to the one in front.
+            // Those that stood here stay, and the last of them gives way to the one in front, and to what that one just opened.
             let front = front.map(|at| all[at]);
             let mut stays: Vec<_> = all.clone();
-            stays.sort_by_key(|id| (front != Some(*id), !self.wide.iter().any(|it| it.0 == *id)));
+            let stood = |id: &TabId| self.wide.iter().any(|it| it.0 == *id);
+            stays.sort_by_key(|id| (front != Some(*id), !self.beside.contains(id), !stood(id)));
             stays.truncate(shown);
             all.retain(|id| stays.contains(id));
             let front = all.iter().position(|id| front == Some(*id)).filter(|_| !self.signs);
@@ -665,6 +669,8 @@ impl Top {
         DRAWS.set(DRAWS.get() + 1);
         let tabs = nova.desk.tabs();
         let ids = tabs.iter().map(|it| it.id).collect();
+        self.beside =
+            tabs.iter().map(|it| it.id).filter(|it| !self.open.contains(it) && nova.desk.is_opened_here(*it)).collect();
         self.opens |= moves && self.open != ids;
         self.open = ids;
         // Which one of all each is, also of those that stand in the list.

@@ -1444,6 +1444,10 @@ impl Places {
         self.tab_mut(new).into_iter().for_each(|t| t.from = Some(opener));
     }
 
+    pub fn opened_by(&self, tab: TabId) -> Option<TabId> {
+        self.tabs.iter().find(|t| t.id == tab)?.from
+    }
+
     /// The empty page is that thing now, and a tab that was only this page stands where such things do.
     pub fn begun(&mut self, thing: ThingId, strip: Option<Strip>) {
         let new = View::New(thing);
