@@ -5,7 +5,7 @@ use iroh::address_lookup::memory::MemoryLookup;
 use nova_model::passwords::{AskPasswords, Gives, PasswordsAsk, Wish};
 use nova_model::{Down, Get, Up};
 use nova_pages::others::Login;
-use nova_pages::{Hello, Secret};
+use nova_pages::{Asking, Hello, Secret};
 use uuid::Uuid;
 
 use super::look_tests::Film;
@@ -36,9 +36,11 @@ fn saves(s: &mut Screen, all: &[(&str, &str, &str)]) {
     signed::doors(n, doors);
 }
 
-/// The password that is saved there, if one is.
+/// The password that is saved there, if one is. Only sealed does one come out.
 fn has(s: &mut Screen, origin: &str, name: &str) -> Option<String> {
-    signed::logins(&mut s.window.nova).secret(origin, name).unwrap().map(|it| it.words().to_owned())
+    let (asks, all) = (Asking::new().unwrap(), signed::logins(&mut s.window.nova));
+    let (sealed, _) = all.gives(asks.wish(), &[(origin.into(), name.into())]).ok()?;
+    asks.opens(&sealed).unwrap().pop().map(|it| it.secret.into_words().to_string())
 }
 
 fn nothing(s: &mut Screen) -> bool {
@@ -263,8 +265,8 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
 fn a_question_that_comes_from_another_computer_by_itself_is_none() {
     let mut s = Screen::new();
     saves(&mut s, &ALL);
-    let wish = Some(Wish { id: Uuid::now_v7(), lock: "AAAA".into() });
-    let ask = PasswordsAsk { id: Uuid::now_v7(), device: "one".into(), name: "Office PC".into(), wish };
+    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into() });
+    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish };
     s.window.nova.hear(NOBODY, vec![Down::Passwords(ask.clone())]);
     s.run(300.0);
     assert!(s.all("#yes-picks").is_empty(), "{}", s.text());
@@ -290,8 +292,8 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     saves(&mut s, &first.map(|it| (it, "ada", "made-up")));
     // Any page can begin with that word.
     saves(&mut s, &[("https://web.bread.example", "ada", "made-up")]);
-    let wish = Some(Wish { id: Uuid::now_v7(), lock: "AAAA".into() });
-    let ask = PasswordsAsk { id: Uuid::now_v7(), device: "one".into(), name: "Office PC".into(), wish };
+    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into() });
+    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish };
     s.window.nova.hear(HERE, vec![Down::Passwords(ask)]);
     s.run(300.0);
     assert_eq!(s.says("#yes"), "Give 185");
