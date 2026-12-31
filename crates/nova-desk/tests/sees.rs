@@ -13517,6 +13517,37 @@ fn one_that_waits_for_its_helpers_or_is_out_of_reach_does_not_stand_still() {
     assert_eq!(still(&w), [true, false, true, false]);
 }
 
+/// It goes by itself once its plan is open, which can take days. Nothing of it is stuck, and it does not go on either.
+#[test]
+fn one_that_waits_for_its_plan_is_not_silent_and_does_not_go_on() {
+    const HOUR: Ms = 3_600_000;
+    use nova_model::AtLimit;
+    let mut w = World::new(1);
+    let [waits, works] = ["waits", "works"].map(|name| w.thread(0, name));
+    for id in [waits, works] {
+        w.all[0].change(id, |t| (t.mark, t.times.heard) = (Mark::Working { work: Work::Think }, t.touched));
+    }
+    let until = w.app.now + 72 * HOUR;
+    w.all[0].change(waits, |t| {
+        (t.waits, t.limit) = (true, Some(AtLimit { until: Some(until) }));
+        t.line = "Waits for the limit of its plan".into();
+    });
+    w.rest();
+    let goes = |w: &World| {
+        let all = w.app.desk.goes_on_without();
+        all.iter().map(|it| it.says(w.app.desk.now() - it.time.unwrap_or(0))).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(goes(&w), "1 agent goes on without you.");
+    w.app.now += 3 * HOUR;
+    w.act();
+    assert_eq!([waits, works].map(|id| w.app.desk.still(id).is_some()), [false, true]);
+    assert_eq!(w.app.desk.does_now(waits), "Waits for the limit of its plan");
+    assert!(!goes(&w).contains("waits has said nothing"), "{}", goes(&w));
+    w.all[0].change(works, |t| t.mark = Mark::Fresh);
+    w.rest();
+    assert_eq!(goes(&w), "", "nobody is at work");
+}
+
 #[test]
 fn what_holds_up_work_comes_first_and_then_what_waits_longest() {
     let mut w = World::new(1);

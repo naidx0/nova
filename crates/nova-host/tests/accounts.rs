@@ -219,6 +219,25 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
     assert_eq!(w.ends(other).len(), 1, "the other session waits as before");
 }
 
+/// Nothing came of it yet, so it waits by itself. For the account that is chosen then it goes at once.
+#[tokio::test]
+async fn what_waits_for_a_plan_goes_at_once_with_another_account() {
+    let folder = several();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    second(&mut w, at, "2").await;
+    let thing = w.thread_with(pick()).await;
+    w.say(thing, "limit 60").await;
+    w.until("it waits for its plan", |w| w.things[&thing].waits && w.things[&thing].limit.is_some()).await;
+    // Who looks once in a while has looked, and rests.
+    w.wait(300).await;
+    let since = std::time::Instant::now();
+    w.ok(uses("2")).await;
+    w.until("it goes", |_| starts(at).last().is_some_and(|it| it.0 == "pretend-2")).await;
+    assert!(since.elapsed() < std::time::Duration::from_secs(3), "{:?}", since.elapsed());
+}
+
 #[tokio::test]
 async fn one_that_is_signed_out_while_its_session_works_says_so_and_nobody_takes_its_place() {
     let folder = several();

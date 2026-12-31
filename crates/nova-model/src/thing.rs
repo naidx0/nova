@@ -690,6 +690,11 @@ impl Thing {
         (self.mark, self.line, self.limit) = (Mark::Stopped, line, None);
     }
 
+    /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
+    pub fn waits_for_plan(&self) -> bool {
+        self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
+    }
+
     /// It works, or cannot go on without the person.
     pub fn busy(&self) -> bool {
         matches!(self.mark, Mark::Working { .. } | Mark::Asks)
