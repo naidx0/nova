@@ -44,6 +44,8 @@ const LONG_REST: Duration = Duration::from_secs(300);
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
 /// A page that was given a file may send it for this long.
 const SENDS: Duration = Duration::from_secs(3_600);
+/// A page that hangs does not say whether it lets go of its document. After this another one may be asked, and later it again.
+const ANSWERS: Duration = Duration::from_secs(10);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
 const LIGHT: usize = 5;
 /// The same while the computer has memory to spare.
@@ -113,6 +115,8 @@ pub enum Timer {
     /// Whether no page was open for so long that the empty one goes.
     #[cfg(windows)]
     Idle,
+    /// It may leave its document, so its program ends now, or it may not and sleeps on.
+    Gone,
     /// Whether it is still to be put away.
     Away,
 }
@@ -862,7 +866,7 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
+            [Timer::Rest, Timer::LongRest, Timer::Gone, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
                 .into_iter()
                 .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
@@ -986,6 +990,7 @@ impl Inner {
             Timer::Ends => page.ends(),
             #[cfg(windows)]
             Timer::Idle => self.idles(&page),
+            Timer::Gone => page.gone(),
             Timer::Away if page.is_persons() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
@@ -1035,6 +1040,11 @@ pub struct Page {
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
+    /// Since when its engine is asked whether it lets go of its document. A site can ask back, for something that nobody typed: a
+    /// drawing that is not saved.
+    pub asks_to_go: Cell<Option<Instant>>,
+    /// It asked back, so it stays until somebody was there again.
+    pub holds_on: Cell<bool>,
     /// Something was typed into a frame of it.
     pub typed_inside: Cell<bool>,
     /// When this document was given a file last, by hand or by an agent.
@@ -1051,6 +1061,8 @@ pub struct Page {
     pub from: RefCell<HashMap<PathBuf, String>>,
     /// The addresses it came by that its view does not know, or not any more, the last one first to go back to.
     pub older: RefCell<Vec<String>>,
+    /// Where one stood on it, in the words of Nova's corner.
+    pub stood: Cell<Option<Value>>,
     /// What the site keeps for as long as this page lives, while the page may be put away.
     pub storage: RefCell<Option<Value>>,
     profile_epoch: Cell<u64>,
@@ -1093,6 +1105,8 @@ impl Page {
             tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
+            asks_to_go: Default::default(),
+            holds_on: Default::default(),
             typed_inside: Default::default(),
             given: Default::default(),
             glanced: Default::default(),
@@ -1102,6 +1116,7 @@ impl Page {
             loads: Default::default(),
             from: Default::default(),
             older: Default::default(),
+            stood: Default::default(),
             storage: Default::default(),
             profile_epoch: Cell::new(0),
             own: Own::default(),
@@ -1364,6 +1379,7 @@ impl Page {
     pub fn changed_profile(&self) {
         self.profile_epoch.set(self.profile_epoch.get() + 1);
         self.storage.take();
+        self.stood.take();
         #[cfg(target_os = "macos")]
         self.state.take();
         #[cfg(windows)]
@@ -1385,11 +1401,18 @@ impl Page {
         ))
     }
 
+    /// What brings somebody back to where they stood, once.
+    pub fn stands_again(&self) -> Option<String> {
+        self.stood.take().filter(|it| it["path"].is_array()).map(|it| format!("nova.returns({it}) && 0"))
+    }
+
     pub fn wake(self: &Rc<Self>) {
         let Some(inner) = self.up.upgrade() else { return };
         inner.stop_timer(self.id, Timer::Rest);
         inner.stop_timer(self.id, Timer::LongRest);
+        inner.stop_timer(self.id, Timer::Gone);
         inner.stop_timer(self.id, Timer::Away);
+        self.holds_on.set(false);
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
@@ -1400,6 +1423,7 @@ impl Page {
         if slept {
             // Nothing was lost.
             self.storage.take();
+            self.stood.take();
         }
         self.wakes(slept);
     }
@@ -1472,11 +1496,24 @@ impl Page {
         self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
     }
 
+    /// Its engine was asked, and this is the answer, however late it comes. What follows waits until the engine is done with it.
+    /// `yes`: the site lets go of its document. False: nobody asked.
+    pub fn answers_to_go(&self, yes: bool) -> bool {
+        let asked = self.asks_to_go.take().is_some();
+        if asked {
+            self.holds_on.set(!yes);
+            self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, Duration::ZERO));
+        }
+        asked
+    }
+
     pub fn may_be_put_away(&self) -> bool {
         self.loads_again()
             && self.asleep.get().is_some()
             && !self.away.get()
             && self.typed.get() == (false, false)
+            && !self.holds_on.get()
+            && !self.asks_to_go.get().is_some_and(|at| at.elapsed() < ANSWERS)
             && !self.awake()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
@@ -1487,7 +1524,7 @@ impl Page {
     }
 
     /// The person opened it, or looked at what an agent left. All others are pages of agents.
-    fn is_persons(&self) -> bool {
+    pub fn is_persons(&self) -> bool {
         self.profile == Profile::Mine || self.used_by_hand.get().1 && !self.lent()
     }
 

@@ -142,6 +142,16 @@ impl Still {
         }
     }
 
+    /// Asks the site whether it lets go of its document. The answer comes as if it closed itself, or as its question whether one
+    /// wants to leave. False: nothing runs there that could be asked, or the engine does not know how.
+    pub fn asks_its_site(&self) -> bool {
+        if !self.0.respondsToSelector(sel!(_tryClose)) {
+            return false;
+        }
+        let closed: bool = unsafe { msg_send![&*self.0, _tryClose] };
+        !closed
+    }
+
     /// The engine lets a page out of sight run on slowly. This stops it, or lets it go on.
     pub fn halt(&self, on: bool, done: impl Fn() + 'static) {
         let which = if on { sel!(_suspendPage:) } else { sel!(_resumePage:) };

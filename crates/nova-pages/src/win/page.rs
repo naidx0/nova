@@ -75,10 +75,10 @@ pub struct Own {
     /// The addresses it came by, the last one first to go back to. The engine knows them until the page is put away, then
     /// they are `older`.
     past: RefCell<Vec<String>>,
-    /// How far down it was when it was put away, once.
-    down: Cell<Option<f64>>,
     /// What its program had in memory when it fell asleep.
     weight: Cell<u64>,
+    /// It was sent away to hear whether it would go, and stopped at the door.
+    stopped: Cell<bool>,
     /// The engine was told that it needs less now.
     less: Cell<bool>,
 }
@@ -502,7 +502,6 @@ impl Page {
         // SAFETY: a live controller on its own thread.
         unsafe {
             if slept {
-                self.down.take();
                 let _ = control.view.Resume();
             }
             self.needs_less(false);
@@ -575,8 +574,8 @@ impl Page {
             }),
         );
         let page = self.same_profile();
-        let ask = "({ down: scrollY, origin: location.origin, all: { ...sessionStorage }, \
-                   small: !!document.pictureInPictureElement })";
+        let ask =
+            "({ origin: location.origin, all: { ...sessionStorage }, small: !!document.pictureInPictureElement })";
         self.call(
             "",
             "Runtime.evaluate",
@@ -584,23 +583,49 @@ impl Page {
             Box::new(move |found| {
                 let found = found.map(|mut found| found["result"]["value"].take()).unwrap_or_default();
                 let small = found["small"] == true;
-                if let Some(page) = page() {
-                    page.down.set(found["down"].as_f64());
-                    page.keeps(found);
-                }
-                then(small);
+                let Some(page) = page() else { return then(small) };
+                page.keeps(found);
+                let its = page.same_profile();
+                page.corner("nova.place()", move |place| {
+                    its().iter().for_each(|page| page.stood.set(Some(place.clone())));
+                    then(small);
+                });
             }),
         );
     }
 
     pub fn forget_position(&self) {
-        self.down.take();
         self.past.take();
     }
 
+    /// An agent that leaves means it. For the person the engine asks the page first: it is sent away and stopped at the door.
     pub fn put_away(self: &Rc<Self>) {
+        if !self.may_be_put_away() {
+            return;
+        }
+        let Some(control) = self.control().filter(|_| self.is_persons()) else { return self.ends() };
+        self.asks_to_go.set(Some(Instant::now()));
+        // SAFETY: a live view on its own thread.
+        unsafe {
+            // Asleep it answers nothing.
+            let asked = control.view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume());
+            if asked.and_then(|()| control.view.Navigate(w!("about:blank"))).is_err() {
+                self.asks_to_go.take();
+                self.ends();
+            }
+        }
+    }
+
+    pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.ends();
+        } else if self.holds_on.get()
+            && let Some(control) = self.control().filter(|_| !self.awake())
+        {
+            // It asked back, and sleeps on as it is.
+            let ready = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            // SAFETY: as above.
+            let _ = unsafe { control.view.TrySuspend(&ready) };
         }
     }
 
@@ -742,6 +767,7 @@ impl Page {
     }
 
     pub fn go(self: &Rc<Self>, address: &str) {
+        self.asks_to_go.take();
         *self.address.borrow_mut() = Some(address.into());
         self.with(|c| self.navigate(c, address));
     }
@@ -1127,6 +1153,10 @@ impl Page {
             on!(view, add_NavigationStarting, NavigationStartingEventHandler, |page, _, args| {
                 if let Some(args) = args {
                     let address = read(|p| args.Uri(p));
+                    if address == "about:blank" && page.answers_to_go(true) {
+                        page.stopped.set(true);
+                        return args.SetCancel(true);
+                    }
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
                     if !(was_there || page.beside(&address)) || !page.may_go(&address) {
@@ -1170,6 +1200,9 @@ impl Page {
                 // The engine's own page about a failure; what failed is said at the end.
                 if !page.broken.get() {
                     page.shared.note(|board| board.loading = false);
+                    if let Some(back) = page.stands_again() {
+                        page.corner(&back, |_| {});
+                    }
                 }
                 Ok(())
             });
@@ -1179,6 +1212,10 @@ impl Page {
                 }
                 let ok = args.as_ref().is_some_and(|a| ask(|v| a.IsSuccess(v)).as_bool());
                 let why = args.as_ref().map(|a| ask(|v| a.WebErrorStatus(v))).unwrap_or_default();
+                // It was only asked whether it would go.
+                if why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && page.stopped.take() {
+                    return Ok(());
+                }
                 // Something else that loads instead, a download, or a page with a bad code that is there all the same.
                 let code = args
                     .map_or(0, |a| ask(|c| a.cast::<ICoreWebView2NavigationCompletedEventArgs2>()?.HttpStatusCode(c)));
@@ -1191,9 +1228,6 @@ impl Page {
                         board.trouble = Some(trouble(why).into());
                     }
                 });
-                if let Some(down) = page.down.take().filter(|down| *down > 0.0) {
-                    page.fire("", "Runtime.evaluate", &json!({ "expression": format!("scrollTo(0, {down})") }));
-                }
                 page.stays();
                 page.waits_for_site();
                 page.tell(News::Loaded { ok });
@@ -1268,6 +1302,10 @@ impl Page {
                 }
                 let kind = ask(|k| args.Kind(k));
                 let leave = kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD;
+                if leave && page.answers_to_go(false) {
+                    // Nobody accepts it, and that is a no.
+                    return Ok(());
+                }
                 if leave && page.lent() {
                     // An agent that leaves means it.
                     return args.Accept();

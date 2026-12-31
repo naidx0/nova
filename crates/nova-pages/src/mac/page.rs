@@ -415,6 +415,7 @@ impl Page {
     }
 
     pub fn go(self: &Rc<Self>, address: &str) {
+        self.asks_to_go.take();
         *self.address.borrow_mut() = Some(address.into());
         self.load(address);
     }
@@ -884,6 +885,10 @@ impl Page {
             self.shared.note(|board| board.loading = false);
             self.stays();
             self.waits_for_site();
+            // The engine brings the page itself back to its place, and no column of it.
+            if let Some(back) = self.stands_again() {
+                self.evaluate(&back, |_| {});
+            }
             self.tell(News::Loaded { ok: true });
             return self.look_for_icon();
         };

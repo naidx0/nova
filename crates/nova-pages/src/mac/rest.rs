@@ -161,7 +161,9 @@ impl Page {
         // A field that the site emptied was sent, or its editor keeps the words elsewhere. Nobody can tell, so a page of the
         // person stays. An agent goes on to the next thing when it sent something.
         let unsaved = if self.lent() { "globalThis.nova?.unsaved()" } else { "true" };
-        let ask = &format!("({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved} }})");
+        let ask = &format!(
+            "({{ origin: location.origin, all: {{ ...sessionStorage }}, unsaved: {unsaved}, place: globalThis.nova?.place() }})"
+        );
         let Some(view) = self.roused() else { return };
         self.says_after(&view, SETTLES, ask, move |found| {
             let Some(page) = page().filter(|page| !page.awake()) else { return };
@@ -173,6 +175,7 @@ impl Page {
             if page.lent() && page.typed.get().0 {
                 return page.rest();
             }
+            page.stood.set(Some(found["place"].clone()));
             page.keeps(found);
             // From here on the engine takes nothing but the end of it.
             page.asleep.set(Some(Instant::now()));
@@ -208,10 +211,28 @@ impl Page {
         });
     }
 
-    /// Ends the program that draws it. It stays where it is and loads again when someone wants it.
-    pub fn put_away(&self) {
+    /// Ends the program that draws it. It stays where it is and loads again when someone wants it. An agent that leaves means
+    /// it. For the person the engine asks the page first.
+    pub fn put_away(self: &Rc<Self>) {
+        if !self.may_be_put_away() {
+            return;
+        }
+        if self.is_persons() && self.resumed().is_some() {
+            self.asks_to_go.set(Some(Instant::now()));
+            if self.view().is_some_and(|view| view.asks_its_site()) {
+                return;
+            }
+            self.asks_to_go.take();
+        }
+        self.leaves_its_view();
+    }
+
+    pub fn gone(self: &Rc<Self>) {
         if self.may_be_put_away() {
             self.leaves_its_view();
+        } else if self.holds_on.get() && self.asleep.get().is_some() {
+            // It asked back, and sleeps on as it is.
+            self.falls_asleep(|_| {});
         }
     }
 

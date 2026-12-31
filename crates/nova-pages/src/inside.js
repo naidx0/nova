@@ -560,7 +560,7 @@
 
   // What an agent reads goes by where somebody sees it, and nobody waits for that. The person's hand ends it, and so does
   // the agent's next step.
-  let reads = null;
+  let reads = null, moved = false;
   // What scrolls there: a column of its own, or the page.
   const page = () => document.scrollingElement || document.documentElement;
   const scrolls = (el) => {
@@ -582,10 +582,28 @@
     }
   };
   for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"]) {
-    addEventListener(kind, (e) => { if (e.isTrusted) reads = null; }, { capture: true, passive: true });
+    addEventListener(kind, (e) => { if (e.isTrusted) (reads = null, moved = true); }, { capture: true, passive: true });
   }
 
   globalThis.nova = {
+    // Where one stands on the page, and in the column of it that lies in the middle of the window, if that scrolls by itself.
+    place() {
+      const el = scrolls(document.elementFromPoint(innerWidth / 2, innerHeight / 2)), path = [];
+      for (let it = el === page() ? null : el; it?.parentElement; it = it.parentElement) path.unshift([...it.parentElement.children].indexOf(it));
+      return { down: page().scrollTop, path, top: el.scrollTop };
+    },
+    // Back to there. The words of many a page come after it, so it goes on until they are there or a hand moves the page.
+    async returns({ down, path, top }) {
+      if (moved) return;
+      const it = reads = {}, to = [[page, down]];
+      if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top]);
+      for (const end = performance.now() + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
+        const left = to.filter(([el, top]) => top > 0 && Math.abs((el()?.scrollTop ?? 0) - top) > 1);
+        if (!left.length) break;
+        for (const [el, top] of left) if (el()) rolls(el(), top);
+      }
+      if (reads === it) reads = null;
+    },
     // Whether something that a hand wrote stands there still, also in a part that the site has put aside.
     unsaved() {
       for (const el of touched) if (left(el)) return true;

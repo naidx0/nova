@@ -224,7 +224,7 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 10] = [
+const TIMERS: [Timer; 11] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
@@ -234,6 +234,7 @@ const TIMERS: [Timer; 10] = [
     Timer::Seen,
     Timer::Ends,
     Timer::Idle,
+    Timer::Gone,
     Timer::Away,
 ];
 const _: () = {
@@ -327,7 +328,7 @@ impl Pages {
             before_screen: screen::Before::default(),
             spare: Cell::new(None),
             memory: Cell::new(memory),
-            alone: Cell::new(crate::rests::ALONE),
+            alone: Cell::new(crate::rests::alone()),
             shut_began: Cell::new(false),
             logins: RefCell::default(),
             allowed: RefCell::default(),

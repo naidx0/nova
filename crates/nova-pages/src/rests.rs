@@ -31,6 +31,15 @@ const SAID: Duration = Duration::from_secs(30);
 /// So long out of sight one of the bar is put away, except for those used last.
 pub const ALONE: Duration = Duration::from_secs(1_800);
 const BREATH: Duration = Duration::from_secs(5);
+/// What measures cannot wait so long, and says how many seconds it gives.
+pub fn alone() -> Duration {
+    #[cfg(any(feature = "door", debug_assertions))]
+    if let Some(time) = std::env::var("NOVA_PAGES_AWAY").ok().and_then(|it| it.parse().ok()) {
+        return Duration::from_secs(time);
+    }
+    ALONE
+}
+
 /// What one weighs when the engine cannot say it, in bytes.
 const UNKNOWN: u64 = 200 << 20;
 

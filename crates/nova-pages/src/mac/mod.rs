@@ -165,7 +165,7 @@ impl Pages {
             downloads: RefCell::default(),
             spare: Cell::new(None),
             memory: Cell::new(rest::memory),
-            alone: Cell::new(crate::rests::ALONE),
+            alone: Cell::new(crate::rests::alone()),
             covered: Cell::new(false),
             front: Cell::new(false),
             timers: RefCell::default(),
