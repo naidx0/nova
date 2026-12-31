@@ -15411,6 +15411,32 @@ fn what_is_removed_goes_from_all_my_computers_and_one_undo_brings_it_back_everyw
     assert_eq!(w.claude(), (2, false, vec![false, false]));
 }
 
+/// Each computer said that it did it, and is still being asked how its agent is. What it said before is of before, so a press
+/// on "Add" in that moment did nothing, and one on "Remove" after it neither.
+#[test]
+fn what_was_removed_is_out_also_while_a_computer_is_still_asked_how_it_is() {
+    let mut w = two_with_plans();
+    let done = |w: &mut World| {
+        let told = w.app.desk.take().into_iter().filter_map(|out| match out {
+            Out::Say { road, up: Up::Do(Do { id, act: Act::Program { file, .. } }) } => Some((road, id, file)),
+            _ => None,
+        });
+        let told: Vec<_> = told.collect();
+        for (road, id, _) in &told {
+            w.app.desk.hear(road, Down::Done { id: *id, outcome: Outcome::Ok });
+        }
+        told.into_iter().map(|it| it.2).collect::<Vec<_>>()
+    };
+    let shows = |w: &World| (w.claude().0, w.claude().1);
+    w.app.desk.take();
+    w.app.desk.take_out("claude");
+    assert_eq!(done(&mut w), [Some(String::new()), Some(String::new())]);
+    assert_eq!(shows(&w), (0, true), "both did it");
+    w.app.desk.take_in("claude");
+    assert_eq!(done(&mut w), [None, None], "the press counts");
+    assert_eq!(shows(&w), (2, false), "and it is there again");
+}
+
 #[test]
 fn a_computer_that_is_away_hears_of_a_removal_when_it_is_back_also_in_the_next_window() {
     let mut w = two_with_plans();
