@@ -187,9 +187,9 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] Arc will sit on the sidebar. Instead of rotating like Today, the fairy, it'll be the arc. Above the chat box should probably use line. Orbit is cool but line is probably better.
+> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] Arc will sit on the sidebar. Instead of rotating like Today, the fairy, it'll be the arc. Above the chat box should probably use line. Orbit is cool but line is probably better. / Let's put the hexagonal spinner above the chat box and put the arc on the actual sidebar.
 
-**So:** Two movements in the shape of the hexagon: Arc in the list at the side, on the tabs and in the rows of helpers, Line over the chat box. Orbit rests.
+**So:** Two movements in the shape of the hexagon: Arc in the list at the side, on the tabs and in the rows of helpers, Line (a light that runs along a hexagon) over the chat box. Said twice, the second time after the film of before and after. Orbit rests.
 
 **Where it stands:** Built for 0.0.12.
 
@@ -347,11 +347,11 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The desktop icon is what I was talking about for that logo, making it a little bit refined. […] I like Rise. I still like Today. The Today one can get a little bit bigger though. […] I wouldn't work with the word Nova itself, more about what the app really does and the shape the app takes. / 80%, a little better. […] maybe 70% is a good part because it looks a little bit too big. It's almost bordering every corner. […] This little shiny metallic gradient I see on it is a little bit iffy. […] I'd say just save it at 70% as the main one for now and keep drafting me these copies
+> The desktop icon is what I was talking about for that logo, making it a little bit refined. […] I like Rise. I still like Today. The Today one can get a little bit bigger though. […] I wouldn't work with the word Nova itself, more about what the app really does and the shape the app takes. / 80%, a little better. […] maybe 70% is a good part because it looks a little bit too big. It's almost bordering every corner. […] This little shiny metallic gradient I see on it is a little bit iffy. […] I'd say just save it at 70% as the main one for now and keep drafting me these copies / Icon 70% looks good. The closest one is probably Rise or Orbit but I can't get behind those just yet.
 
-**So:** Today's star at 70 % of its tile is the main icon for now, plain white, without the metal shine that macOS lays over a flat shape. Rise is the cleanest of the others. The next drafts: Rise clean, Rise with Nova's own face or the orbit coming up, the cells with Nova's face. They have to be good at the size of a normal screen.
+**So:** Today's star at 70 % of its tile is the icon, plain white, without the metal shine that macOS lays over a flat shape. Of the drafts Rise and Orbit are the closest, and neither convinces yet. The face and the cells rest. A next draft goes on from Rise or Orbit and is shown only when it is clearly better.
 
-**Where it stands:** The star at 70 % is built for 0.0.12. The drafts are not urgent.
+**Where it stands:** The star at 70 % is in 0.0.12. No draft goes into the app.
 
 ![Nova's own icon: that of the desktop, a little refined](pictures/106-icon.png)
 
