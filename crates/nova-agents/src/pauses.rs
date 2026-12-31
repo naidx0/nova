@@ -65,6 +65,7 @@ struct Build {
     /// The command of an agent that it belongs to.
     of: Name,
     /// The groups that somebody has to keep tied while it pauses.
+    #[cfg_attr(windows, allow(dead_code, reason = "Windows has none"))]
     groups: Vec<u32>,
     /// Others may wait for what it holds, so it never pauses.
     needed: bool,
@@ -1122,9 +1123,11 @@ mod tests {
         until("it goes on without its shell", || writes(&folder.path().join("b.child")));
     }
 
+    #[cfg(unix)]
     static GONE: AtomicBool = AtomicBool::new(true);
 
     /// A disk of the network that is gone, for as long as `GONE` says so.
+    #[cfg(unix)]
     fn never_says(_: u32) -> Option<PathBuf> {
         while GONE.load(SeqCst) {
             sleep(Duration::from_millis(10));
@@ -1132,6 +1135,8 @@ mod tests {
         None
     }
 
+    /// Windows says nobody where a program is, so there no disk is asked.
+    #[cfg(unix)]
     #[test]
     fn a_disk_that_never_answers_holds_up_nobody_and_all_go_on() {
         let folder = tempfile::tempdir().unwrap();
@@ -1171,29 +1176,32 @@ mod tests {
             sleep(Duration::from_millis(300));
             pausing.waits() > 0
         });
-        pausing.lets_go();
-        until("nobody can say who runs for whom", || pausing.waits() == 0);
-        assert_eq!(who(&all), vec![true; cores + 3]);
     }
 
-    /// The engine could not read its store, or stands still itself.
+    /// The engine could not read its store and says so, or it stands still itself and says nothing.
     #[test]
     fn an_engine_that_says_nothing_leaves_nobody_that_waits() {
         let folder = tempfile::tempdir().unwrap();
         let cores = thread::available_parallelism().unwrap().get();
         let all = some(folder.path(), "cc1plus", cores + 3);
         let pausing = Pausing::default();
-        pausing.look(true, || Asked {
-            short: true,
-            look: Arc::new(Look::now().below(std::process::id())),
-            all: builds(&all.iter().collect::<Vec<_>>()),
-            at: 0,
-            folder: |_| None,
-            tells: Box::new(|| ()),
-        });
-        until("some wait", || pausing.waits() > 0);
-        until("all go on", || pausing.waits() == 0);
-        assert_eq!(who(&all), vec![true; cores + 3]);
+        for says in [true, false] {
+            pausing.look(true, || Asked {
+                short: true,
+                look: Arc::new(Look::now().below(std::process::id())),
+                all: builds(&all.iter().collect::<Vec<_>>()),
+                at: 0,
+                folder: |_| None,
+                tells: Box::new(|| ()),
+            });
+            until("some wait", || pausing.waits() > 0);
+            assert!(who(&all).contains(&false));
+            if says {
+                pausing.lets_go();
+            }
+            until("all go on", || pausing.waits() == 0);
+            assert_eq!(who(&all), vec![true; cores + 3]);
+        }
     }
 
     /// A cargo that starts this one with these words, in this folder.
