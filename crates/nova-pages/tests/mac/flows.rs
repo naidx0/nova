@@ -3251,10 +3251,10 @@ fn where_the_person_is_signed_in_already_nothing_comes_in() {
         ("mail.example", "sid"),
         ("shop.example", "seen"),
     ];
-    let took = takes_in(&w, new.map(|(host, name)| cookie_of(host, name, "there")).to_vec());
-    assert_eq!((took.kept, took.missing), (vec!["bread.example".into(), "mail.example".into()], 0));
+    let second = takes_in(&w, new.map(|(host, name)| cookie_of(host, name, "there")).to_vec());
+    assert_eq!((&*second.kept, second.missing), (&["bread.example".into(), "mail.example".into()][..], 0));
     let of = |it: &signins::Came| (it.site.clone(), it.marks.len());
-    assert_eq!(took.sites.iter().map(of).collect::<Vec<_>>(), [("shop.example".to_owned(), 0)]);
+    assert_eq!(second.sites.iter().map(of).collect::<Vec<_>>(), [("shop.example".to_owned(), 0)]);
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
     w.pages.place(w.open_as(Profile::Mine, "/me"), room.place());
     // SAFETY: a live view on its own thread.
@@ -3270,8 +3270,20 @@ fn where_the_person_is_signed_in_already_nothing_comes_in() {
     assert_eq!((&*plan.site, &*plan.address), ("plan.example", "https://app.plan.example"));
     assert_eq!(plan.marks, ["auth_token", "remember_me"]);
     assert_eq!(all_cookies(&w, &store).len(), 5);
-    w.pages.takes_out(took.cookies);
-    w.until("only what was there before", || all_cookies(&w, &store) == all);
+    let takes_out = |took: signins::Took| {
+        let left: Rc<RefCell<Option<Vec<signins::Named>>>> = Rc::default();
+        let into = left.clone();
+        w.pages.takes_out(took.cookies, took.before, move |it| *into.borrow_mut() = Some(it));
+        w.until("they are out", || left.borrow().is_some());
+        assert!(left.take().expect("an answer").is_empty(), "nothing of it is left");
+    };
+    takes_out(took);
+    assert_eq!(all_cookies(&w, &store), all);
+    // And what one of them took the place of is back.
+    takes_out(second);
+    let all = all_cookies(&w, &store);
+    let own = |name: &str| all.iter().any(|it| it.contains(name));
+    assert!(all.len() == 2 && own(" auth_token=here") && own(" seen=1"), "{all:?}");
 }
 
 /// A page sends the window to a site that never answers, and stays what one sees.

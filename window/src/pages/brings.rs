@@ -44,7 +44,7 @@ pub(super) struct Brings {
     /// The file with passwords that came over and still lies there, and the one of the time before.
     pub left: Option<set_up::Left>,
     pub left_before: Option<set_up::Left>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(test, target_os = "macos"))]
     pub signs: super::sign_ins::SignsIn,
     /// Whose browsers these are, where they put what one downloads, and what Nova asked them for, in a test.
     #[cfg(test)]
@@ -183,8 +183,8 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
     let many = all.len();
     signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
-        Ok((doors, _)) => {
-            signed::doors(n, doors);
+        Ok(new) => {
+            signed::doors(n, &new);
             set_up::came(n, many, None);
             pages(n, it.pages);
             if let Some(file) = file.filter(|_| yes.along) {
@@ -272,7 +272,7 @@ pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         }</div>
     );
     #[cfg(target_os = "macos")]
-    super::sign_ins::undo(doc, at, nova);
+    super::sign_ins::undo(doc, at);
     line
 }
 

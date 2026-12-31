@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::both::{Page, Timer};
 use super::{Inner, Pages};
-use crate::signins::{Came, Cookie, Named, SameSite, Took};
-use crate::signs::{LASTS, signed_in};
+use crate::signins::{Came, Cookie, Named, SameSite, Took, site_at};
+use crate::signs::{LASTS, Secret, signed_in};
 use crate::{PageId, Profile, site_of};
 
 /// Stands for the store itself among the pages.
@@ -127,23 +127,49 @@ impl Pages {
             };
             let there = all.iter().map(|it| named(it)).collect();
             let (goes, kept) = parts(new, is_in, &there);
-            puts(to, goes, vec![], Took { kept, ..Took::default() }, true, done);
+            let takes: HashSet<_> = goes.iter().map(Cookie::named).collect();
+            let before = all.iter().filter(|it| takes.contains(&named(it))).map(|it| held(it)).collect();
+            puts(to, goes, vec![], Took { kept, before, ..Took::default() }, true, done);
         });
     }
 
-    /// Takes them out again, whatever is in them by now.
-    pub fn takes_out(&self, all: Vec<Named>) {
+    /// Takes them out again, whatever is in them by now, and puts back what stood in their place. Says which are still there.
+    pub fn takes_out(&self, all: Vec<Named>, before: Vec<Cookie>, done: impl FnOnce(Vec<Named>) + 'static) {
         // SAFETY: a live store, on the main thread.
-        let Ok(store) = self.0.store(Profile::Mine).map(|it| unsafe { it.httpCookieStore() }) else { return };
+        let store = match self.0.store(Profile::Mine) {
+            Ok(store) => unsafe { store.httpCookieStore() },
+            Err(_) => return done(all),
+        };
         let from = store.clone();
         has(&store, move |there| {
-            let all: HashSet<_> = all.into_iter().collect();
-            there.iter().filter(|it| all.contains(&named(it))).for_each(|it| {
-                // SAFETY: as above.
-                unsafe { from.deleteCookie_completionHandler(it, None) }
+            // Another one in its place takes the first one out.
+            let comes: HashSet<_> = before.iter().map(Cookie::named).collect();
+            let goes: HashSet<_> = all.into_iter().filter(|it| !comes.contains(it)).collect();
+            let old: Vec<_> = there.iter().filter(|it| goes.contains(&named(it))).collect();
+            let new: Vec<_> = before.iter().filter_map(made).collect();
+            let to = from.clone();
+            let one = after(old.len() + new.len() + 1, move || {
+                has(&to, move |there| done(there.iter().map(|it| named(it)).filter(|it| goes.contains(it)).collect()));
             });
+            // SAFETY: as above, where each answer comes too.
+            unsafe {
+                old.iter().for_each(|it| from.deleteCookie_completionHandler(it, Some(&one)));
+                new.iter().for_each(|it| from.setCookie_completionHandler(it, Some(&one)));
+            }
+            one.call(());
         });
     }
+}
+
+/// Calls it once it was called so many times itself.
+fn after(many: usize, then: impl FnOnce() + 'static) -> RcBlock<dyn Fn()> {
+    let (open, then) = (Cell::new(many), Cell::new(Some(then)));
+    RcBlock::new(move || {
+        open.set(open.get() - 1);
+        if open.get() == 0 {
+            then.take().into_iter().for_each(|then| then());
+        }
+    })
 }
 
 /// Held by whoever takes some in. Two windows at once would both find a site free, and the later one would take it.
@@ -167,7 +193,7 @@ fn parts(new: Vec<Cookie>, is_in: impl Fn(&str) -> bool, there: &HashSet<Named>)
     for (site, its) in each {
         let told = |it: &Cookie| json!({ "name": it.name, "value": it.value.words(), "httpOnly": it.http_only });
         let unknown = || signed_in(&json!({ "cookies": its.iter().map(told).collect::<Vec<_>>() })).is_empty();
-        let takes = its.iter().any(|it| there.contains(&[&it.host, &it.path, &it.name].map(String::from)));
+        let takes = its.iter().any(|it| there.contains(&it.named()));
         match site.filter(|site| is_in(site) || takes && unknown()) {
             Some(site) => kept.push(site),
             None => goes.extend(its),
@@ -178,10 +204,6 @@ fn parts(new: Vec<Cookie>, is_in: impl Fn(&str) -> bool, there: &HashSet<Named>)
 
 fn named(it: &NSHTTPCookie) -> Named {
     [it.domain(), it.path(), it.name()].map(|it| it.to_string())
-}
-
-fn site_at(host: &str) -> Option<String> {
-    site_of(&format!("https://{}", host.trim_start_matches('.')))
 }
 
 fn by_site(all: impl Iterator<Item = (String, Value)>) -> BTreeMap<String, Vec<Value>> {
@@ -224,6 +246,11 @@ fn has(store: &WKHTTPCookieStore, then: impl FnOnce(Vec<Retained<NSHTTPCookie>>)
     unsafe { store.getAllCookies(&there) };
 }
 
+/// Whether one came, by what is in its place now and what was there before. A site that is open can have renewed it already.
+fn has_come(new: &str, now: Option<&str>, before: Option<&str>) -> bool {
+    now.is_some_and(|now| now == new || before != Some(now))
+}
+
 /// Puts them in and looks what is there. What is missing gets one more try.
 fn puts(
     store: Retained<WKHTTPCookieStore>,
@@ -234,38 +261,48 @@ fn puts(
     done: impl FnOnce(Result<Took, String>) + 'static,
 ) {
     let made: Vec<_> = new.iter().filter_map(made).collect();
-    let (open, to) = (Rc::new(Cell::new(made.len() + 1)), store.clone());
-    let then = Cell::new(Some(move || {
+    let to = store.clone();
+    let one = after(made.len() + 1, move || {
         let from = to.clone();
         has(&from, move |all| {
-            let sign = |it: &NSHTTPCookie| [it.domain(), it.path(), it.name(), it.value()].map(|it| it.to_string());
-            let there: BTreeMap<_, _> = all.iter().map(|it| (sign(it), it)).collect();
-            let its = |it: &Cookie| there.get(&[&it.host, &it.path, &it.name, it.value.words()].map(String::from));
-            for it in &new {
-                if let Some(one) = its(it) {
-                    came.push((it.host.clone(), told(one)));
-                    took.cookies.push([&it.host, &it.path, &it.name].map(String::from));
-                }
+            let there: BTreeMap<_, _> = all.iter().map(|it| (named(it), it)).collect();
+            let before: BTreeMap<_, _> = took.before.iter().map(|it| (it.named(), it.value.words())).collect();
+            let (here, left): (Vec<_>, Vec<_>) = new.into_iter().partition(|it| {
+                let now = there.get(&it.named()).map(|it| it.value().to_string());
+                has_come(it.value.words(), now.as_deref(), before.get(&it.named()).copied())
+            });
+            for it in here {
+                came.push((it.host.clone(), told(there[&it.named()])));
+                took.cookies.push(it.named());
             }
-            let left: Vec<_> = new.iter().filter(|it| its(it).is_none()).cloned().collect();
             if again && !left.is_empty() {
                 return puts(to, left, came, took, false, done);
             }
+            // Those stand where they stood.
+            let gone: HashSet<_> = left.iter().map(Cookie::named).collect();
+            took.before.retain(|it| !gone.contains(&it.named()));
             took.missing = left.len();
             took.sites = by_site(came.into_iter()).into_iter().map(|(site, its)| came_at(site, &its)).collect();
             done(Ok(took));
         });
-    }));
-    let one = RcBlock::new(move || {
-        open.set(open.get() - 1);
-        if open.get() == 0 {
-            then.take().into_iter().for_each(|then| then());
-        }
     });
     // SAFETY: on the main thread, where each answer comes too.
     made.iter().for_each(|it| unsafe { store.setCookie_completionHandler(it, Some(&one)) });
     // Also without any there is an answer.
     one.call(());
+}
+
+/// One that the engine has, so that it can have it again.
+fn held(it: &NSHTTPCookie) -> Cookie {
+    let [host, path, name] = named(it);
+    let same_site = it.sameSitePolicy().and_then(|it| match &*it.to_string() {
+        "lax" => Some(SameSite::Lax),
+        "strict" => Some(SameSite::Strict),
+        _ => None,
+    });
+    let ends = it.expiresDate().map(|it| it.timeIntervalSince1970() as i64);
+    let value = Secret::new(it.value().to_string());
+    Cookie { host, path, name, value, ends, secure: it.isSecure(), http_only: it.isHTTPOnly(), same_site }
 }
 
 /// As the engine has them. One that goes with the browser lasts as long as Nova's own do: see `makes_last`.
@@ -363,7 +400,6 @@ fn told(cookie: &NSHTTPCookie) -> Value {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::signs::Secret;
 
     fn cookie(host: &str, name: &str) -> Cookie {
         Cookie {
@@ -396,6 +432,16 @@ mod tests {
         let goes: Vec<_> = goes.iter().map(|it| (&*it.host, &*it.name)).collect();
         // Here its own mark says that nobody is signed in, so its number of a visitor may go.
         assert_eq!(goes, [("free.example", "sid"), ("known.example", "auth_token"), ("known.example", "sid")]);
+    }
+
+    /// The page of a site stood open and renewed one at once. It was in, and Undo knew nothing of it.
+    #[test]
+    fn one_that_the_site_renewed_at_once_came_too() {
+        assert!(has_come("new", Some("new"), None) && has_come("new", Some("new"), Some("old")));
+        assert!(has_come("new", Some("renewed"), None) && has_come("new", Some("renewed"), Some("old")));
+        assert!(has_come("same", Some("same"), Some("same")));
+        assert!(!has_come("new", None, None) && !has_come("new", None, Some("old")));
+        assert!(!has_come("new", Some("old"), Some("old")), "the engine did not take it");
     }
 
     #[test]

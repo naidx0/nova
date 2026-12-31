@@ -356,12 +356,6 @@ fn takes_all(nova: &mut Nova) {
     all.into_iter().for_each(|name| takes(nova, name));
 }
 
-/// Whoever waits there waits no more.
-#[cfg(target_os = "macos")]
-pub(super) fn shuts(nova: &mut Nova) {
-    mine(nova).shuts();
-}
-
 /// The line of the passwords opens, or shuts. While they come in it does neither.
 pub(super) fn asks(nova: &mut Nova) {
     if its(nova).keys.comes() {
@@ -473,8 +467,8 @@ fn takes_file(nova: &mut Nova) {
                 let many = all.len();
                 signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
                     Err(why) => mine(n).keys = Keys::Wrong(why),
-                    Ok((doors, _)) => {
-                        signed::doors(n, doors);
+                    Ok(new) => {
+                        signed::doors(n, &new);
                         brings::done(n);
                         came(n, many, from);
                         stays(n, left);

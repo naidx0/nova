@@ -64,6 +64,17 @@ pub struct Cookie {
     pub same_site: Option<SameSite>,
 }
 
+/// Of a host, or of all below it.
+pub fn site_at(host: &str) -> Option<String> {
+    crate::site_of(&format!("https://{}", host.trim_start_matches('.')))
+}
+
+impl Cookie {
+    pub fn named(&self) -> Named {
+        [&self.host, &self.path, &self.name].map(String::from)
+    }
+}
+
 /// One of the people who share a browser, by the name that they have in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Person {
@@ -100,6 +111,8 @@ pub struct Took {
     pub sites: Vec<Came>,
     /// All that came, so that it can be taken out again.
     pub cookies: Vec<Named>,
+    /// What stood in the place of some of them. It comes back when they go.
+    pub before: Vec<Cookie>,
     /// The sites where the person is signed in here already. Nothing changed there.
     pub kept: Vec<String>,
     /// So many the engine did not take, also not at the second time.
@@ -594,6 +607,36 @@ mod tests {
         let path: String =
             there.query_row("SELECT path FROM cookies WHERE name = 'sid'", [], |row| row.get(0)).unwrap();
         assert_eq!(path, "/", "half a page is none");
+    }
+
+    /// It has the length of a page and says that the change is done, and what is in it is not what was written.
+    #[test]
+    fn a_whole_page_with_a_wrong_sum_is_not_read() {
+        let home = tempfile::tempdir().unwrap();
+        let chrome = chrome(home.path(), 24);
+        let file = chrome.folder.join("Default/Cookies");
+        let theirs = Connection::open(&file).unwrap();
+        _ = theirs.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
+        for path in ["/one", "/two"] {
+            theirs.execute("UPDATE cookies SET path = ?1 WHERE name = 'sid'", [path]).unwrap();
+        }
+        let there = tempfile::tempdir().unwrap();
+        for it in ["", "-wal"] {
+            fs::copy(format!("{}{it}", file.display()), there.path().join(format!("Cookies{it}"))).unwrap();
+        }
+        let says = || -> String {
+            let all = reads(&there.path().join("Cookies")).unwrap();
+            all.query_row("SELECT path FROM cookies WHERE name = 'sid'", [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(says(), "/two");
+        let late = there.path().join("Cookies-wal");
+        let mut bytes = fs::read(&late).unwrap();
+        // The last page is all there. One letter in it is another one.
+        let at = bytes.windows(4).rposition(|it| it == b"/two").unwrap();
+        assert!(at > bytes.len() - 4096, "not in the last page");
+        bytes[at + 1] = b'x';
+        fs::write(&late, bytes).unwrap();
+        assert_eq!(says(), "/one");
     }
 
     /// The other form: what it was lies beside the file until the change is done.

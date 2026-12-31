@@ -2,17 +2,23 @@
 //! the passwords in "Set up this computer". Nova asks once whose, and then the system asks the person in its own window. No
 //! agent can begin it, ask for it or see it, and it can be undone until Nova closes.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::mem::take;
 use std::sync::Arc;
 
 use nova_desk::SignIns as SignInsFor;
+use nova_pages::Logins;
 use nova_pages::others::Login;
-use nova_pages::signins::{Named, No, Person, SignIns, Took, Why};
+use nova_pages::signins::{Cookie, Named, No, Person, SignIns, Took, Why, site_at};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::brings::{self, count};
 use super::set_up::{self, End, Keys, by_file, its, mine, row};
-use super::{seen, signed, start, web};
-use crate::nova::Nova;
+#[cfg(test)]
+use super::web;
+use super::{seen, signed, start};
+use crate::nova::{Nova, Post};
 use crate::press::press;
 use crate::rove;
 use crate::signs::boxed::{Of, boxed};
@@ -30,31 +36,64 @@ pub(super) enum Is {
     Wrong(String),
 }
 
+/// What the other browser and Nova's own engine say, in a test. No test reaches the keychain.
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct SignsIn {
-    /// What came, without a value of it.
-    came: Option<Came>,
-    /// What the other browser and Nova's own engine say, in a test. No test reaches the keychain.
-    #[cfg(test)]
     pub theirs: Option<Box<dyn FnOnce() -> Result<SignIns, Why> + Send>>,
-    #[cfg(test)]
     pub took: Option<Took>,
     /// The engine takes its time: what comes then lies here until the test says it.
-    #[cfg(test)]
     pub slow: Option<Box<dyn FnOnce() + Send>>,
-    #[cfg(test)]
     pub is_slow: bool,
     /// Whose were asked for.
-    #[cfg(test)]
     pub whose: Vec<String>,
+    /// What was to go out again, and what did not go.
+    pub out: Vec<Named>,
+    pub stuck: Vec<Named>,
 }
 
+/// What came, without a value that came.
+#[derive(Default)]
 struct Came {
-    from: &'static str,
+    from: Vec<&'static str>,
     cookies: Vec<Named>,
+    /// What stood in the place of some of them.
+    before: Vec<Cookie>,
     sites: Vec<String>,
-    /// Where and for whom a password is new.
-    kept: Vec<(String, String)>,
+    /// The windows that have these sites in their list.
+    lists: Vec<Post>,
+}
+
+thread_local! {
+    /// One for all windows, until Nova closes.
+    static CAME: RefCell<Came> = RefCell::default();
+}
+
+impl Came {
+    /// Something can still be undone.
+    fn is_left(&self) -> bool {
+        !self.cookies.is_empty() || !Logins::came_at().is_empty()
+    }
+}
+
+/// The person signed in or out at this site themself, in any window. What is there now is theirs, and no Undo takes it.
+pub(super) fn is_theirs(site: &str) {
+    let others = |host: &str| site_at(host).as_deref() != Some(site);
+    CAME.with_borrow_mut(|came| {
+        came.cookies.retain(|it| others(&it[0]));
+        came.before.retain(|it| others(&it.host));
+        came.sites.retain(|it| it != site);
+    });
+}
+
+/// Turned off in another window meanwhile. A yes to what is off brings nothing.
+fn is_off(nova: &mut Nova) -> bool {
+    let off = !set_up::straight(nova);
+    if off {
+        let all = mine(nova);
+        (all.keys, all.waits) = (Keys::Rests, None);
+    }
+    off
 }
 
 /// The line opens with the question of Nova.
@@ -88,9 +127,8 @@ fn asks_whose(nova: &mut Nova, at: usize) {
 
 /// Beside the window: the system waits there for the person.
 fn opens(nova: &mut Nova) {
-    // Turned off in another window while the question stood here.
-    if !set_up::straight(nova) {
-        return set_up::shuts(nova);
+    if is_off(nova) {
+        return;
     }
     let all = mine(nova);
     let Keys::Straight(Is::Asks(people, which)) = &all.keys else { return };
@@ -110,7 +148,7 @@ fn opens(nova: &mut Nova) {
     std::thread::spawn(move || {
         let it = get();
         post.send(move |n: &mut Nova| match it {
-            _ if still.strong_count() == 0 => {}
+            _ if still.strong_count() == 0 || is_off(n) => {}
             Ok(it) => comes(n, name, it),
             Err(why) => ends(n, Is::Wrong(says(name, why))),
         });
@@ -140,6 +178,7 @@ fn comes(nova: &mut Nova, from: &'static str, it: SignIns) {
         return goes_in(nova, from, it);
     }
     signed::seals(nova, move |n, opened| match opened {
+        Ok(()) if is_off(n) => {}
         Ok(()) => goes_in(n, from, it),
         Err(why) => ends(n, Is::Wrong(why)),
     });
@@ -174,29 +213,35 @@ fn goes_in(nova: &mut Nova, from: &'static str, it: SignIns) {
 
 /// `left`: so many did not open.
 fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, left: usize) {
-    let its = signed::logins(nova);
-    let is_new = |it: &&Login| !its.names(&it.origin).is_ok_and(|names| names.contains(&it.name));
-    let new: Vec<_> = logins.iter().filter(is_new).map(|it| (it.origin.clone(), it.name.clone())).collect();
-    let (kept, passwords, lost) = match its.keep_all(logins) {
-        _ if new.is_empty() => (vec![], 0, None),
-        Ok((doors, many)) => {
-            signed::doors(nova, doors);
-            (new, many, None)
-        }
-        Err(why) => (vec![], 0, Some(why)),
-    };
+    let kept = if logins.is_empty() { Ok(vec![]) } else { signed::logins(nova).keep_all(logins) };
+    let (new, lost) = kept.map_or_else(|why| (vec![], Some(why)), |new| (new, None));
+    if !new.is_empty() {
+        signed::doors(nova, &new);
+    }
+    let passwords = new.len();
     // Of the others nothing says whether one is signed in there. They came all the same.
     let (signs, others): (Vec<_>, Vec<_>) = took.sites.into_iter().partition(|it| !it.marks.is_empty());
     let sites: Vec<_> = signs.iter().map(|it| it.site.clone()).collect();
     signed::all_came(nova, signs);
-    let any = !took.cookies.is_empty() || !sites.is_empty() || !kept.is_empty();
+    let any = !took.cookies.is_empty() || passwords > 0;
     if any {
-        // What was brought before can still be undone with this.
-        let empty = || Came { from, cookies: vec![], sites: vec![], kept: vec![] };
-        let all = web(nova).brings.signs.came.get_or_insert_with(empty);
-        all.cookies.extend(took.cookies);
-        all.sites.extend(sites.iter().cloned());
-        all.kept.extend(kept);
+        let list = nova.post();
+        CAME.with_borrow_mut(|all| {
+            // What was brought before can still be undone with this.
+            if !all.is_left() {
+                *all = Came::default();
+            }
+            // Of one that comes once more, what was there before the first one is what comes back.
+            let again: HashSet<_> = all.cookies.iter().cloned().collect();
+            all.before.extend(took.before.into_iter().filter(|it| !again.contains(&it.named())));
+            all.cookies.extend(took.cookies.into_iter().filter(|it| !again.contains(it)));
+            all.sites.extend(sites.iter().cloned());
+            all.lists.push(list);
+            if !all.from.contains(&from) {
+                all.from.push(from);
+            }
+        });
+        Logins::came(new);
     }
     let all = [(sites.len(), "sites"), (passwords, "passwords")];
     let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
@@ -228,12 +273,53 @@ fn came(nova: &mut Nova, from: &'static str, took: Took, logins: Vec<Login>, lef
     ends(nova, Is::Came(says + &more));
 }
 
+/// But for what the person made theirs since then. What does not go now can be pressed again.
 fn undoes(nova: &mut Nova) {
-    let Some(it) = web(nova).brings.signs.came.take() else { return };
-    signed::all_go(nova, &it.sites, &it.kept);
-    seen(nova).pages.iter().for_each(|pages| pages.takes_out(it.cookies.clone()));
-    if matches!(its(nova).keys, Keys::Straight(Is::Came(_))) {
-        mine(nova).keys = Keys::Rests;
+    let doors = Logins::came_at();
+    let why = signed::logins(nova).takes_back().err();
+    let (cookies, before, sites, lists) =
+        CAME.with_borrow_mut(|it| (take(&mut it.cookies), take(&mut it.before), it.sites.clone(), it.lists.clone()));
+    for list in lists {
+        let (sites, doors) = (sites.clone(), doors.clone());
+        list.send(move |n: &mut Nova| {
+            signed::all_go(n, &sites, &doors);
+            if matches!(its(n).keys, Keys::Straight(Is::Came(_))) {
+                mine(n).keys = Keys::Rests;
+            }
+        });
+    }
+    takes_out(nova, cookies, before);
+    why.into_iter().for_each(|why| nova.tell(why));
+}
+
+/// Out of the engine, which says what is still there.
+fn takes_out(nova: &mut Nova, cookies: Vec<Named>, before: Vec<Cookie>) {
+    if cookies.is_empty() {
+        return;
+    }
+    let post = nova.post();
+    let then = move |left: Vec<Named>| {
+        if !left.is_empty() {
+            post.send(move |n: &mut Nova| {
+                CAME.with_borrow_mut(|it| it.cookies.extend(left));
+                n.tell_undo("Some sign-ins are still there", undoes);
+            });
+        }
+    };
+    #[cfg(test)]
+    {
+        let signs = &mut web(nova).brings.signs;
+        signs.out.extend(cookies);
+        drop(before);
+        then(take(&mut signs.stuck));
+    }
+    #[cfg(not(test))]
+    {
+        start(nova);
+        match &seen(nova).pages {
+            Some(pages) => pages.takes_out(cookies, before, then),
+            None => then(cookies),
+        }
     }
 }
 
@@ -284,12 +370,12 @@ pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> Option<NodeId
     ))
 }
 
-/// In the settings, as long as it can be undone.
-pub(super) fn undo(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let came = seen(nova).brings.signs.came.as_ref();
+/// In the settings, as long as something of it can be undone.
+pub(super) fn undo(doc: &mut Document, at: NodeId) -> NodeId {
+    let from = CAME.with_borrow(|it| it.is_left().then(|| it.from.join(" and ")));
     ui!(retain doc, at =>
-        <div>if let Some(it) = came {
-            <div class="settings-line"><span>{format!("Sign-ins from {}", it.from)}</span>
+        <div>if let Some(from) = from {
+            <div class="settings-line"><span>{format!("What came from {from} can be undone until you close Nova")}</span>
                 <button id="undo-sign-ins" class="act" aria-label="Undo, Sign-ins from another browser" on:click={press(undoes)}>{nova_desk::words::UNDO}</button>
             </div>
         }</div>

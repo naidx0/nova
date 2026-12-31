@@ -6,7 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 
 use nova_pages::Secret;
 use nova_pages::others::Login;
-use nova_pages::signins::{Came, No, SignIns, Took, Why};
+use nova_pages::signins::{Came, Named, No, SignIns, Took, Why};
 use serde_json::json;
 use stencil_ui::Key;
 
@@ -49,10 +49,29 @@ fn has(s: &mut Screen, sites: &[&str], logins: &[(&str, &str)]) {
     };
     // One that was only visited is no sign-in.
     let seen = Came { site: "seen.example".into(), address: "https://seen.example".into(), marks: vec![] };
+    let cookies = sites.iter().map(|site| cookie(site)).collect();
     let sites = sites.iter().map(came).chain([seen]).collect();
     let signs = &mut web(&mut s.window.nova).brings.signs;
     signs.theirs = Some(Box::new(|| Ok(theirs)));
-    signs.took = Some(Took { sites, ..Took::default() });
+    signs.took = Some(Took { sites, cookies, ..Took::default() });
+}
+
+fn cookie(host: &str) -> Named {
+    [host, "/", "auth_token"].map(String::from)
+}
+
+/// Where the engine was asked to take one out again.
+fn went_out(s: &Screen) -> Vec<&str> {
+    seen(&s.window.nova).brings.signs.out.iter().map(|it| &*it[0]).collect()
+}
+
+/// In the settings.
+fn undone(s: &mut Screen) {
+    let line = s.one("#undo-sign-ins");
+    s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    s.press("#undo-sign-ins");
+    s.run(300.0);
 }
 
 fn says_no(s: &mut Screen, no: No) {
@@ -121,6 +140,124 @@ fn my_passwords_and_sign_ins_come_with_one_yes_and_go_with_undo() {
     assert!(!s.text().contains("made-up-word"));
 }
 
+/// Another word for the same name, one that I forgot and kept again, and a site where I signed in myself: all of it came after
+/// that, and Undo took it too.
+#[test]
+fn what_i_kept_or_signed_in_to_since_then_is_mine_and_stays() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    let logins = signed::logins(&mut s.window.nova);
+    has(&mut s, &["bread.example", "shop.example"], &[(DOOR, "ada"), (DOOR, "bob"), ("https://news.example", "ada")]);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    assert_eq!(logins.names(DOOR).unwrap().len(), 2);
+    logins.keep(DOOR, "bob", Secret::new("newer-word".into())).unwrap();
+    logins.forget("https://news.example", "ada").unwrap();
+    logins.keep("https://news.example", "ada", Secret::new("own-word".into())).unwrap();
+    let door = "https://shop.example";
+    signed::came(&mut s.window.nova, &format!("{door}/home"), Some(door.into()), vec!["auth_token".into()]);
+    s.press("#note-undo");
+    s.run(300.0);
+    assert_eq!(logins.names(DOOR).unwrap(), ["bob"], "the one that I changed");
+    assert_eq!(logins.names("https://news.example").unwrap(), ["ada"], "the one that I kept again");
+    assert_eq!(signed_at(&s), ["shop.example"], "where I signed in myself");
+    assert_eq!(went_out(&s), ["bread.example"]);
+}
+
+/// Another window has its own list of sites. What I did there is mine as well, and there it can be undone too.
+#[test]
+fn what_i_do_in_another_window_counts_too() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["bread.example", "shop.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
+    let keys = std::rc::Rc::new(signed::Memory::default());
+    web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    let mut other = s.second();
+    other.run(300.0);
+    let logins = nova_pages::Logins::new(keys);
+    web(&mut other.window.nova).signed.logins = Some(logins.clone());
+    logins.keep(DOOR, "bob", Secret::new("newer-word".into())).unwrap();
+    let door = "https://shop.example";
+    signed::came(&mut other.window.nova, &format!("{door}/home"), Some(door.into()), vec!["auth_token".into()]);
+    other.press("#settings");
+    other.run(300.0);
+    assert!(other.text().contains("What came from Chrome can be undone until you close Nova"), "{}", other.text());
+    undone(&mut other);
+    s.run(300.0);
+    assert_eq!((signed_at(&s), went_out(&other)), (vec!["shop.example".to_owned()], vec!["bread.example"]));
+    assert_eq!(logins.names(DOOR).unwrap(), ["bob"]);
+    assert!(other.all("#undo-sign-ins").is_empty() && s.all("#set-passwords .set-tick").is_empty());
+}
+
+/// The engine kept one of them. It lay there for good, and nobody said so.
+#[test]
+fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["bread.example", "shop.example"], &[]);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    web(&mut s.window.nova).brings.signs.stuck = vec![cookie("shop.example")];
+    s.press("#note-undo");
+    s.run(300.0);
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Some sign-ins are still there")), "{}", s.text());
+    s.press("#note-undo");
+    s.run(300.0);
+    assert_eq!(went_out(&s), ["bread.example", "shop.example", "shop.example"]);
+    s.key(Key::Escape, PLAIN);
+    s.run(600.0);
+    s.press("#settings");
+    s.run(300.0);
+    assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");
+}
+
+/// A key store that says no for a while.
+#[derive(Default)]
+struct Shut(signed::Memory, std::cell::Cell<bool>);
+impl nova_pages::Keys for Shut {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
+    }
+}
+
+/// What came lay there for good after that, and the button was gone.
+#[test]
+fn an_undo_that_did_not_work_can_be_pressed_again() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    let keys = std::rc::Rc::new(Shut::default());
+    web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
+    has(&mut s, &["shop.example"], &[(DOOR, "ada"), ("https://news.example", "ada")]);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the tick", |s| !s.all("#set-passwords .set-tick").is_empty());
+    s.key(Key::Escape, PLAIN);
+    s.run(600.0);
+    s.press("#settings");
+    s.run(300.0);
+    keys.1.set(true);
+    undone(&mut s);
+    let logins = signed::logins(&mut s.window.nova);
+    let there = |of: &str| logins.names(of).unwrap().len();
+    assert_eq!((there(DOOR), there("https://news.example")), (1, 1));
+    assert!(s.text().contains("The keychain is locked."), "{}", s.text());
+    keys.1.set(false);
+    undone(&mut s);
+    assert_eq!((there(DOOR), there("https://news.example")), (0, 0));
+    assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");
+}
+
 /// The note goes after a while. In the settings it can be undone until Nova closes.
 #[test]
 fn what_came_can_be_undone_in_the_settings_too() {
@@ -138,11 +275,7 @@ fn what_came_can_be_undone_in_the_settings_too() {
     s.run(600.0);
     s.press("#settings");
     s.run(300.0);
-    let line = s.one("#undo-sign-ins");
-    s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
-    s.run(300.0);
-    s.press("#undo-sign-ins");
-    s.run(300.0);
+    undone(&mut s);
     assert!(signed_at(&s).is_empty() && s.all("#undo-sign-ins").is_empty());
 }
 
@@ -240,6 +373,27 @@ fn turned_off_meanwhile_the_system_is_not_asked() {
     s.run(300.0);
     assert!(whose(&s).is_empty() && signed_at(&s).is_empty());
     assert_eq!(s.says("#set-passwords .set-name"), "Passwords");
+}
+
+/// The window of the system stood there already. My yes in it was for what I had turned off meanwhile.
+#[test]
+fn turned_off_while_the_system_asks_nothing_comes() {
+    let (mut s, _) = begins_with(&["Ada"]);
+    has(&mut s, &["shop.example"], &[(DOOR, "ada")]);
+    let go = system_waits(&mut s);
+    opened(&mut s);
+    asked(&mut s);
+    s.press("#set-signs");
+    s.until("the line says so", |s| s.says("#set-passwords").contains("macOS asks you"));
+    s.window.nova.act(|d| _ = d.set("brings", "off"));
+    s.run(100.0);
+    go.send(()).unwrap();
+    s.until("the line is as without it", |s| s.says("#set-passwords .set-name") == "Passwords");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    s.run(300.0);
+    assert!(web(&mut s.window.nova).brings.signs.took.is_some(), "the engine was not even asked");
+    assert!(signed_at(&s).is_empty() && s.window.nova.note().is_none());
+    assert!(signed::logins(&mut s.window.nova).names(DOOR).unwrap().is_empty());
 }
 
 /// What Nova does not know as a sign-in came all the same, and what did not come is not kept from me.
