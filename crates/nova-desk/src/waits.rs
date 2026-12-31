@@ -69,8 +69,10 @@ fn is_same(it: &Waits, words: &Words) -> bool {
 /// So long after the last letter its computer hears the draft, and at least so often that the person is still there.
 const TELLS: Ms = 700;
 const AGAIN: Ms = SILENT / 3;
-/// So long one that goes into the work stands there as sent before its agent has it. Then it waits, and says so.
+/// An engine that has a message hands it over right behind that. So long after it one that still waits says so.
 const GOES: Ms = 1_000;
+/// The same when nothing at all came back from its engine.
+const SILENT_LINE: Ms = 10_000;
 
 impl Desk {
     /// In the order in which they go.
@@ -86,7 +88,17 @@ impl Desk {
     /// It goes into the turn that runs, so it stands there as sent from now on. One whose agent takes nothing meanwhile waits.
     pub(crate) fn goes_in(&mut self, thing: ThingId, item: ItemId) {
         if self.thing(thing).is_some_and(nova_model::Thing::busy) && self.takes_at_work(thing) {
-            self.goes_in.push((thing, item, self.now + GOES));
+            // One that its engine has already is only handed over.
+            let has = self.chat(thing).is_some_and(|it| it.item(item).is_some());
+            self.goes_in.push((thing, item, self.now + if has { GOES } else { SILENT_LINE }));
+        }
+    }
+
+    /// Its engine has these. From then on it says soon whether they wait.
+    pub(crate) fn goes_in_heard(&mut self, items: &[Item]) {
+        let until = self.now + GOES;
+        for it in self.goes_in.iter_mut().filter(|it| items.iter().any(|item| item.id == it.1)) {
+            it.2 = it.2.min(until);
         }
     }
 

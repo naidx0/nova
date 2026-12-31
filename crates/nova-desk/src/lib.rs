@@ -1202,6 +1202,7 @@ impl Desk {
                 self.told = true;
                 // Since when it asks is in there.
                 self.stale |= self.list.asks().any(|t| t == thing);
+                self.goes_in_heard(&items);
                 let start = self.hosts[h].start;
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
                 if older.is_none() && !chat.loaded() {
