@@ -4117,7 +4117,6 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
         model: Some("Sonnet 5.6".into()),
         newest: true,
         folded: false,
-        pages: None,
         end: Some(Close { is: End::Done, says: "Done in 42 s".into(), tests: String::new() }),
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);

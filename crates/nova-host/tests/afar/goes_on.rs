@@ -574,9 +574,17 @@ async fn a_number_in_a_finished_part_still_means_its_own_page() {
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
     quiet(&mut near).await;
     let text = came(&near, it.boss).join("\n");
-    let ends = near.items().into_iter().filter(|item| item.thing == it.boss);
-    let reads: Vec<_> = ends.filter_map(|it| if let Body::Ended(end) = it.body { end.read } else { None }).collect();
-    let island = reads.iter().flat_map(|it| &it.pages).find(|it| it.address.contains("island")).map(|it| it.n);
+    let mark =
+        text.split("One costs 1 euro ").nth(1).and_then(|it| it.split_inclusive(']').next()).expect("its number");
+    // Whoever asked names it in an answer, and behind it stands the page of the finished part.
+    asks(&mut near, it.boss, &format!("say It costs 1 euro {mark}.")).await;
+    let read = |s: &Seat| {
+        let ends = s.items().into_iter().filter(|item| item.thing == it.boss);
+        ends.filter_map(|it| if let Body::Ended(end) = it.body { end.read } else { None }).last()
+    };
+    until(&mut near, "what was read for it", |s| read(s).is_some()).await;
+    let read = read(&near).unwrap();
+    let island = read.pages.iter().find(|it| it.address.contains("island")).map(|it| it.n);
     let island = island.expect("its page came along");
-    assert!(text.contains(&format!("[s{island}]")), "{text}");
+    assert_eq!(mark, format!("[s{island}]"), "{text}");
 }
