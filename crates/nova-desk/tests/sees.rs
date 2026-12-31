@@ -8802,7 +8802,11 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
+    assert!(
+        matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."),
+        "{:?}",
+        w.rows(t)
+    );
     assert_eq!(w.app.desk.due(), None);
 }
 

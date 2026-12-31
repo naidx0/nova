@@ -481,9 +481,8 @@ fn a_plan_says_that_it_is_new_and_not_only_a_day() {
     assert!(until.len() == 3 && until.iter().all(|it| it.starts_with("new ")), "{until:?}");
 }
 
-/// "We actually show in the footer just blank text": each plan is one ring of its fullest stretch, and so are the processor,
-/// the memory and the disk. A number stands there only where one is nearly used up. All of them are heard, and on the card.
-/// The network counts to no end, so it has no ring, and is there only for who asks for it.
+/// The owner drew it anew on 23 December: each plan with all of its stretches, and the computer first at the right. The
+/// network only for who asks for it.
 #[test]
 fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_wants_to_see() {
     let mut w = World::new();
@@ -496,29 +495,26 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
         Load { busy: 0.124, cores: 10, used: 9.26, all: 24.0, net: [61_000.0, 3_000.0], disk: Some([38.4, 494.0]) };
     let says = |w: &World| {
         let all = w.app.desk.numbers(Some(&load)).into_iter();
-        all.filter(|it| it.fact != Fact::Computers)
-            .map(|it| (it.words, it.parts, it.part, it.heard))
-            .collect::<Vec<_>>()
+        all.filter(|it| it.fact != Fact::Computers).map(|it| (it.words, it.parts, it.heard)).collect::<Vec<_>>()
     };
-    let one = |words: &str, part, heard: &str| (words.to_owned(), vec![], part, heard.to_owned());
+    let one = |words: &str, heard: &str| (words.to_owned(), vec![], heard.to_owned());
     let part = |name: &str, says: &str| (name.to_owned(), says.to_owned());
     let all = [
         (
             String::new(),
-            vec![part("Week", "91%")],
-            Some(91),
+            vec![part("5 h", "34%"), part("Week", "91%")],
             // No computer has it, so its id stands there as a name does: with a large first letter.
             "Made-up, 34% of 5 hours used, 91% of week used".to_owned(),
         ),
-        one("", Some(12), "Processor 12%"),
-        one("", Some(39), "9.3 GB of memory in use"),
-        one("38 GB free", Some(92), "38 GB free on the disk"),
+        one("12%", "Processor 12%"),
+        one("9.3 GB", "9.3 GB of memory in use"),
+        one("38 GB free", "38 GB free on the disk"),
     ];
     assert_eq!(says(&w), all);
     assert!(w.app.desk.numbers(None)[0].nearly);
     w.app.desk.say_or_not(Fact::Processor);
     w.app.desk.say_or_not(Fact::Network);
-    assert_eq!(says(&w), [all[0].clone(), all[2].clone(), all[3].clone(), one("60 KB/s", None, "Network 60 KB/s")]);
+    assert_eq!(says(&w), [all[0].clone(), all[2].clone(), all[3].clone(), one("60 KB/s", "Network 60 KB/s")]);
 
     w.app.desk.say_or_not(Fact::Disk);
     assert!(!w.app.desk.says(Fact::Disk));
@@ -530,10 +526,10 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
             .numbers(Some(&Load { disk, ..load }))
             .iter()
             .find(|it| it.fact == Fact::Disk)
-            .map(|it| (it.words.clone(), it.part, it.nearly))
+            .map(|it| (it.words.clone(), it.nearly))
     };
-    assert_eq!(loud(Some([97.2, 926.0])), Some((String::new(), Some(90), false)));
-    assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), Some(99), true)));
+    assert_eq!(loud(Some([97.2, 926.0])), Some(("97 GB free".into(), false)));
+    assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), true)));
     assert_eq!(loud(None), None, "a computer from before this says nothing");
     let disk = &load_meters(&load, Fact::Disk)[0];
     assert_eq!((&*disk.name, &*disk.words), ("Free on the disk", "38 GB of 494 GB"));
@@ -554,20 +550,15 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
     let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
     w.rest();
     let (shop, site) = (w.all[0].space("Shop"), w.all[1].space("Site"));
-    let one = w.all[0].thread(shop, "Pay twice");
+    let (one, other) = (w.all[0].thread(shop, "Pay twice"), w.all[1].thread(site, "New page"));
     w.all[0].change(one, |it| it.branch = Some("fix/pay".into()));
     w.rest();
-    let says =
-        |w: &World, thing| w.app.desk.numbers_of(thing).into_iter().map(|it| (it.words, it.heard)).collect::<Vec<_>>();
-    let one_is = |words: &str, heard: &str| (words.to_owned(), heard.to_owned());
-    let [shop, branch] = [one_is("Shop", "Works in Shop"), one_is("fix/pay", "On the branch fix/pay")];
-    assert_eq!(says(&w, one), [shop.clone(), branch.clone()], "all work is where the person sits");
-    // From the first session on another one on, each says where it is. These two look the same, so the names stay.
-    let other = w.all[1].thread(site, "New page");
-    w.rest();
-    let pc = one_is("PC", "Runs on PC");
-    assert_eq!(says(&w, one), [pc.clone(), shop.clone(), branch]);
-    assert_eq!(says(&w, other), [one_is("Tower", "Runs on Tower"), one_is("Site", "Works in Site")]);
+    let says = |w: &World, thing| {
+        let all = w.app.desk.numbers_of(thing).into_iter();
+        all.map(|it| if it.words.is_empty() { it.parts[0].1.clone() } else { it.words }).collect::<Vec<_>>()
+    };
+    assert_eq!(says(&w, one), ["PC", "Shop", "fix/pay"]);
+    assert_eq!(says(&w, other), ["Tower", "Site"]);
     // It is drawn anew when one part of it changes, though nothing else does.
     let changes: [fn(&mut Thing); 2] = [
         |it| it.branch = Some("main".into()),
@@ -579,114 +570,9 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
         w.rest();
         assert!(w.app.shows.contains(&Show::Thing(one)), "{:?}", w.app.shows);
     }
-    let rest = [one_is("main", "On the branch main"), one_is("", "Context 16%, 32k of 200k")];
-    assert_eq!(says(&w, one), [vec![pc.clone(), shop], rest.to_vec()].concat());
+    assert_eq!(says(&w, one), ["PC", "Shop", "main", "16%"]);
     w.app.desk.say_or_not(Fact::Folder);
-    assert_eq!(says(&w, one), [vec![pc], rest.to_vec()].concat());
-}
-
-/// "Context becomes a small ring that fills, with its number under the pointer, and says it by itself from 70 % on."
-#[test]
-fn how_full_the_context_is_says_its_number_by_itself_from_seventy_percent_on() {
-    let mut w = World::new();
-    let shop = w.all[0].space("Shop");
-    let one = w.all[0].thread(shop, "Pay twice");
-    let mut says = |used| {
-        w.all[0].change(one, |it| it.fill = Some(Fill { used, all: 200_000, ..Fill::default() }));
-        w.rest();
-        let all = w.app.desk.numbers_of(one);
-        let it = all.iter().find(|it| it.fact == Fact::Talk).unwrap();
-        (it.part, it.words.clone(), it.nearly)
-    };
-    assert_eq!(says(1_000), (Some(1), String::new(), false), "a little is not nothing");
-    assert_eq!(says(138_000), (Some(69), String::new(), false));
-    assert_eq!(says(140_000), (Some(70), "70%".into(), false));
-    assert_eq!(says(180_000), (Some(90), "90%".into(), true));
-}
-
-/// These computers, each with its own Nova.
-fn computers(names: &[&str]) -> World {
-    let mut all: Vec<_> = names.iter().zip(7..).map(|(name, seed)| Engine::new(name, seed)).collect();
-    for (it, n) in all.iter_mut().zip(1..) {
-        it.me.id = HostId(uuid::Uuid::from_u128(n));
-        it.make_nova();
-    }
-    let mut w = World { app: App::new(names.len(), 1), all, rng: Rng(1) };
-    w.rest();
-    w
-}
-
-/// Each of these computers with one session: what stands beside its sign, and whether it has one.
-fn beside(names: &[&str]) -> (World, Vec<ThingId>, Vec<Option<String>>) {
-    let mut w = computers(names);
-    let begins = |it: &mut Engine| {
-        let space = it.space("Shop");
-        it.thread(space, "Pay twice")
-    };
-    let threads: Vec<_> = w.all.iter_mut().map(begins).collect();
-    w.rest();
-    let says = threads.iter().map(|it| w.app.desk.machine_of(*it).map(|it| it.beside)).collect();
-    (w, threads, says)
-}
-
-/// A computer is its sign. A name stands beside it only where two look the same, and then the part of it that differs.
-#[test]
-fn a_name_stands_beside_the_sign_of_a_computer_only_where_two_look_the_same() {
-    let says = |names: &[&str]| beside(names).2.into_iter().map(Option::unwrap).collect::<Vec<_>>();
-    assert_eq!(beside(&["MacBook Pro"]).2, [None], "with one there is nothing to tell");
-    assert_eq!(says(&["PC", "Mac mini", "Mac Studio"]), ["", "", ""]);
-    assert_eq!(says(&["PC", "Mac mini", "Mac Studio", "Mac mini"]), ["", "Mini", "", "Mini 2"]);
-    assert_eq!(says(&["MacBook Pro", "MacBook Air"]), ["Pro", "Air"]);
-    assert_eq!(says(&["MacBook Pro", "MacBook Pro of Ada"]), ["MacBook", "of Ada"]);
-    assert_eq!(says(&["Ada's MacBook Pro", "Bob's MacBook Pro"]), ["Ada's", "Bob's"]);
-    assert_eq!(says(&["Cellar", "Attic"]), ["Cellar", "Attic"]);
-    assert_eq!(says(&["DESKTOP-4F6G7H8", "DESKTOP-9K2L3M4"]), ["Desktop", "Desktop 2"]);
-    // What the person says goes before all of that.
-    let (mut w, all, _) = beside(&["MacBook Pro", "MacBook Air"]);
-    let at = w.app.desk.host_of(all[1].0).unwrap();
-    w.app.desk.call(at, "Train");
-    w.rest();
-    let says: Vec<_> = all.iter().map(|it| w.app.desk.machine_of(*it).unwrap().beside).collect();
-    assert_eq!(says, ["Pro", "Train"]);
-}
-
-/// Its own Nova is on each of them from the first moment, and is no work of the person there.
-#[test]
-fn a_second_computer_on_which_nothing_works_changes_nothing() {
-    let mut w = computers(&["PC", "Mac mini"]);
-    let shop = w.all[0].space("Shop");
-    let one = w.all[0].thread(shop, "Pay twice");
-    w.rest();
-    assert_eq!((w.app.desk.own_computers().len(), w.app.desk.own_novas().count()), (2, 2));
-    assert_eq!(w.app.desk.machine_of(one), None);
-}
-
-/// A talk that is open draws the line under its box anew with the first session elsewhere.
-#[test]
-fn the_first_session_on_another_computer_is_news_for_what_is_open() {
-    let mut w = computers(&["PC", "Mac mini"]);
-    let [shop, site] = [0, 1].map(|at| w.all[at].space("Shop"));
-    let one = w.all[0].thread(shop, "Pay twice");
-    w.rest();
-    let news = |w: &mut World| std::mem::take(&mut w.app.shows).contains(&Show::Computers);
-    news(&mut w);
-    w.all[1].thread(site, "New page");
-    w.rest();
-    assert!(news(&mut w) && w.app.desk.machine_of(one).is_some(), "the first one");
-    w.all[1].thread(site, "Another page");
-    w.rest();
-    assert!(!news(&mut w), "a second one changes nothing");
-}
-
-/// One that is away has the same sign with its mark, and the same name beside it or none.
-#[test]
-fn a_computer_that_is_away_has_no_other_name_than_before() {
-    let (mut w, all, _) = beside(&["PC", "Mac mini"]);
-    w.app.cut(&mut w.all, 1);
-    let it = w.app.desk.machine_of(all[1]).unwrap();
-    assert_eq!((&*it.name, &*it.beside, it.made), ("Mac mini", "", computer::Kind::Mini));
-    let gone = it.absent.expect("it is away");
-    assert_eq!((&*gone.beside, &*gone.says()), ("", "Mini is away"));
+    assert_eq!(says(&w, one), ["PC", "main", "16%"]);
 }
 
 /// Limits were thirty hours old until somebody pressed Refresh.
@@ -1718,23 +1604,13 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     let mixed = vec![span("", 300, 5), span("Opus", 10_080, 70)];
     w.app.desk.hear(&road(0), Down::Plans(vec![spans("antigravity", all), spans("claude", mixed)]));
     let numbers = w.app.desk.numbers(None);
-    let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).map(|it| (it.part, it.parts.len())).unwrap();
-    assert_eq!(of("antigravity"), (Some(61), 0));
-    assert_eq!(of("claude"), (Some(5), 0), "beside a stretch for all a single model waits on the page");
-    // Nearly empty and bright, with no word why: the light goes with what the ring shows.
-    let opus = vec![span("", 300, 5), span("Opus", 10_080, 95)];
-    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", opus)]));
-    let it = w.app.desk.numbers(None).into_iter().find(|it| it.agent == "claude").unwrap();
-    assert_eq!((it.part, it.nearly), (Some(5), false));
-    // So its card is where one learns it, and says it first. On any other day the card keeps its order.
-    let first = |w: &World| w.app.desk.plan_card("claude").unwrap().1.remove(0).name;
-    assert_eq!(first(&w), "Opus");
-    let calm = vec![span("", 300, 5), span("Opus", 10_080, 70)];
-    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", calm)]));
-    assert_eq!(first(&w), "5 hours");
-    let both = vec![span("", 300, 97), span("Opus", 10_080, 95)];
-    w.app.desk.hear(&road(0), Down::Plans(vec![spans("claude", both)]));
-    assert_eq!(first(&w), "5 hours");
+    let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).unwrap().parts.clone();
+    assert_eq!(of("antigravity"), [("Week".to_owned(), "61%".to_owned())]);
+    assert_eq!(
+        of("claude"),
+        [("5 h".to_owned(), "5%".to_owned())],
+        "beside a stretch for all a single model waits on the page"
+    );
 }
 
 /// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of

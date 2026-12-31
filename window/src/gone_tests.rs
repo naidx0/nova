@@ -85,25 +85,33 @@ impl Lacks {
         }
     }
 
-    /// So many signs stand in `place`: each is its drawing alone, is heard whole, and has its drawing and its mark.
+    /// So many signs stand in `place`: each says "Studio" and nothing else, is heard whole, and has its drawing and its mark.
     /// `card`: since when stands under the pointer on it. In the list the card of the session says it.
     fn signs(&mut self, s: &Screen, place: &str, many: usize, card: bool) {
         let all = s.all(&format!("{place} .gone"));
         self.so(place, all.len() == many, s.each(place));
         for it in all {
             let (words, icons) = (s.window.ui.text_content(it), s.window.ui.query_all_in(it, ".ico").unwrap().len());
-            self.so(place, words.trim().is_empty() && icons == 2, (words, icons));
+            self.so(place, words.trim() == "Studio" && icons == 2, (words, icons));
             self.so(&format!("{place} is heard"), heard(s, it).contains(SAYS), heard(s, it));
-            // Its mark is half of its drawing wherever it stands, and nothing stands behind that.
+            // Its mark is half of its drawing wherever it stands, and its name ends where the sign does.
+            let ui = &s.window.ui;
             let [icon, mark] = [".gone-is > .ico:first-child", ".gone-mark"].map(|what| s.seen(s.part(it, what)));
             self.so(
                 &format!("the mark in {place}"),
                 mark[2] <= 8.0 && icon[2] >= 13.0 && icon[2] <= 17.0,
                 (icon, mark),
             );
+            let name = s.part(it, ".gone-in > :last-child");
             let end = |it: NodeId| s.seen(it)[0] + s.seen(it)[2];
-            let is = s.part(it, ".gone-is");
-            self.so(&format!("the end of the sign in {place}"), (end(is) - end(it)).abs() < 2.0, (end(is), end(it)));
+            let style = &ui.node(name).style().computed;
+            let air = style.length(stencil_ui::css::Property::PaddingRight);
+            let past = air.map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
+            self.so(
+                &format!("the end of the name in {place}"),
+                (end(name) - past - end(it)).abs() < 1.0,
+                (end(name), end(it)),
+            );
             let title = title(s, it);
             self.so(&format!("the pointer on {place}"), if card { title == SAYS } else { title.is_empty() }, title);
         }
@@ -114,7 +122,8 @@ impl Lacks {
     }
 }
 
-/// The line at the bottom, the box and the two that help: each has the sign, and none a sentence.
+/// The box and the two that help: each has the sign, and none a sentence. The line at the bottom and the one under the box say
+/// it in words, as in 0.0.10 (decided 50 and 51).
 #[test]
 fn a_computer_that_is_away_is_one_sign_at_every_place() {
     let (mut s, _, rests) = studio(5 * 60_000 + 20_000);
@@ -122,18 +131,23 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
     s.watch();
     s.until("those who help", |s| s.all(".helps").len() == 2);
     s.run(400.0);
-    lacks.signs(&s, ".foot", 1, true);
     lacks.signs(&s, ".talk-gone", 1, true);
     lacks.signs(&s, ".helps", 2, true);
-    lacks.signs(&s, ".says-computers", 1, true);
+    let under = s.says(".says-computers");
+    lacks.so("under the box its whole name", under == "Mac Studio" && s.all(".says-computers .gone").is_empty(), under);
     // Nothing of this talk came before it went.
     let later = s.each(".talk-later").iter().any(|it| it.contains("The conversation shows when it is back"));
     lacks.signs(&s, ".talk-later", 1, true);
     lacks.so("a talk that is not here says when", later, s.each(".talk-later"));
-    lacks.so("only the sign at the bottom", s.says(".foot-away").trim().is_empty(), s.says(".foot-away"));
+    let words = "Mac Studio is away. Your words wait here";
+    lacks.so(
+        "words at the bottom",
+        s.each(".foot-away") == [words] && s.all(".foot .gone").is_empty(),
+        s.each(".foot-away"),
+    );
     let waits = |s: &Screen| s.each(".talk-gone").iter().any(|it| it.contains("Your words wait here"));
     lacks.so("at the box it is about what one sends now", waits(&s), s.each(".talk-gone"));
-    lacks.so("no sentence is left", !s.text().contains("is away"), s.text());
+    lacks.so("no other sentence is left", s.text().matches("is away").count() == 1, s.text());
     lacks.so("nothing goes on there", s.all(".edge-light, .send.stops, .talk-gone .shines").is_empty(), "a light");
 
     s.window.nova.act(|d| d.go(View::Thing(rests)));
@@ -194,9 +208,6 @@ fn the_pages_have_that_sign_too() {
     s.run(300.0);
     s.press("#new-tab");
     s.run(500.0);
-    let (away, next) =
-        (s.seen(s.one(".foot-away .gone")), s.seen(s.all(".foot-says .foot-number .ico, #foot .foot-number .ico")[0]));
-    lacks.so("air before the numbers", next[0] - away[0] - away[2] > 14.0, (away, next));
     let ends = s.each(".goes-when");
     lacks.so("a new tab", !s.all(".goes-when .gone").is_empty() && !ends.contains(&"Away".into()), ends);
     let thing = s.window.nova.desk.front().thing().unwrap();
@@ -235,8 +246,8 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
     });
     s.run(500.0);
     let says = "Mini is away, last seen 5 min ago";
-    assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), [""], "{}", s.text());
-    assert_eq!((s.each(".talk-gone"), s.each(".talk-gone .gone")), (vec![String::new()], vec![String::new()]));
+    assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), ["Mini"], "{}", s.text());
+    assert_eq!((s.each(".talk-gone"), s.each(".talk-gone .gone")), (vec!["Mini".into()], vec!["Mini".into()]));
     assert_eq!(title(&s, s.one(".talk-gone .gone")), says);
     let line = heard(&s, s.one(&format!("#side-{works}")));
     assert!(line.contains(says) && !line.contains("waits here"), "{line}");
