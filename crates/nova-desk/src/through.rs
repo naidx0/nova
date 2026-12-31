@@ -25,7 +25,7 @@ use std::{
 };
 
 /// How long a row says what was chosen, when that can be taken back and when not.
-const UNDO: Ms = 5_000;
+const UNDO: Ms = crate::came::JUST;
 const SAYS: Ms = 900;
 /// So long nobody can have read what just came under the keys.
 const BLINK: Ms = 250;
