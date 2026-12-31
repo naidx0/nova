@@ -3005,6 +3005,41 @@ fn a_skill_says_where_it_counts_and_goes_and_comes_back_in_the_same_place_with_o
     s.until("and the one before", |s| skill_names(s).len() == 3 && s.all(".need-just").is_empty());
 }
 
+/// The key is for what one sees: in Connections it brings back the skill that just went, and leaves the letters alone that
+/// were cleared before, in the Inbox.
+#[test]
+fn the_key_in_connections_brings_back_the_skill_and_not_the_letters_cleared_before() {
+    let mut s = Screen::with(|data| {
+        cookbook::open(data);
+        cookbook::put(data, "notes", "Take notes in one list.");
+        super::came::tests::letters(data, &[("Ada", "Paper", true), ("Bo", "Plums", true)]);
+    });
+    let work = s.folder().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    s.window.nova.act(|d| d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned())));
+    s.press("#control");
+    s.until("the letters", |s| s.all(".mail-list .mail-one").len() == 2);
+    let line = s.all(".mail-list .mail-one")[0];
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+    letter(&mut s, 'e');
+    s.until("one is cleared", |s| s.all(".mail-list .mail-one").len() == 1 && s.window.nova.desk.may_undo_came());
+    settings(&mut s, "connected");
+    s.until("the skill", |s| skill_names(s) == ["notes"]);
+    opened(&mut s, "notes");
+    s.until("what one can do", |s| s.all(REMOVES).len() == 1);
+    s.press(REMOVES);
+    s.until("it is gone", |s| s.each(".need-chose").iter().any(|it| it == "Removed"));
+    assert!(s.window.nova.desk.may_undo_came(), "the letters could still come back");
+    letter(&mut s, 'z');
+    s.until("the skill is back", |s| skill_names(s) == ["notes"]);
+    assert!(s.window.nova.desk.may_undo_came(), "and the letter stays where it is");
+    key(&mut s, Key::Escape);
+    s.until("the Inbox", |s| s.all(".mail-list .mail-one").len() == 1);
+    letter(&mut s, 'z');
+    s.until("there it is for the letters", |s| s.all(".mail-list .mail-one").len() == 2);
+}
+
 /// Only its state is another one: the name of it stays in its column. It has no sign.
 #[test]
 fn a_skill_that_is_gone_keeps_the_place_of_its_name() {

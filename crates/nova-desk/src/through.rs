@@ -912,6 +912,8 @@ impl Through {
         let (title, undo) = (q.text.to_owned(), q.wants.is_none() && q.window.is_none() && (q.free || !own));
         self.ticks.remove(&ask);
         self.writes = None;
+        // It was answered here, whatever own words one had begun to it.
+        self.owns.take_if(|it| it.1 == ask);
         self.answered(d, At::Need(Need::Asks(thing)), title, chose, undo, Of::Ask(thing, ask, answer));
         Then::Nothing
     }

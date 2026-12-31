@@ -442,6 +442,37 @@ fn own_words_to_something_that_wants_a_yes_are_a_no_and_then_a_message() {
     assert_eq!((&*just.chose, just.undo), ("Only on Monday", false), "what was said is said");
 }
 
+/// An agent asked two things at once. One began own words to the first and then pressed one of its answers: that is no
+/// answer from elsewhere, and the pane goes on to the other question.
+#[test]
+fn an_answer_given_here_is_not_from_elsewhere_also_when_own_words_were_begun() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Refunds");
+    let options = || ["Nine", "All 14"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+    let kind = || AskKind::Choice { options: options(), many: false, free: true };
+    let one = w.asks(thread, kind(), |_| {});
+    let two = w.asks(thread, kind(), |it| it.text = "From when on?".into());
+    let begun = |it: &Press| *it == Press::Own(thread, one);
+    let mut t = Through::default();
+    w.wait(&mut t, 300);
+    t.owns(&w.app.desk, begun);
+    t.press(&mut w.app.desk, &Press::Answer(thread, one, Answer::Picked(vec![1])));
+    // Before each view.
+    t.owns(&w.app.desk, begun);
+    t.turn(&w.app.desk);
+    assert_eq!(w.app.desk.questions(thread).iter().map(|it| it.id).collect::<Vec<_>>(), [two]);
+    assert_eq!(t.own_too_late(&w.app.desk), None, "it was answered here");
+    assert_eq!(t.card(&w.app.desk, At::Need(Need::Asks(thread))).map(|it| it.title), Some("From when on?".into()));
+
+    // Answered elsewhere while one writes, it says so as before.
+    t.owns(&w.app.desk, |it| *it == Press::Own(thread, two));
+    w.app.desk.answer(thread, two, Answer::Words("From May on".into()));
+    t.owns(&w.app.desk, |it| *it == Press::Own(thread, two));
+    t.turn(&w.app.desk);
+    assert_eq!(t.own_too_late(&w.app.desk), Some(thread));
+}
+
 /// What it is for, and the one that helps. To open it is a press on its name, and all else is behind the dots and says what
 /// happens.
 #[test]
