@@ -17,7 +17,7 @@ use crate::start::Icon;
 use crate::{clock, marks};
 
 pub const NAME: &str = "Bring sessions over";
-pub const MINE: u64 = 1 << 47;
+pub const MINE: u64 = 1 << 48;
 const SEARCH: &str = "bring-search";
 const ELSEWHERE: &str = "Open Nova on that computer to bring its sessions over.";
 /// How high a line is, as in the style.

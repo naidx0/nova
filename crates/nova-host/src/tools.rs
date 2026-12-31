@@ -1245,9 +1245,10 @@ impl Host {
             let first: Vec<_> = found.iter().take(3 * FEW).map(|(_, hit)| *hit).collect();
             let first = finder.show(&words, &first)?;
             // In a room its agent sees only what is in there.
-            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 3 * FEW)? };
+            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 6 * FEW)? };
             drop(finder);
-            made.retain(|it| !hidden.contains(&it.thing) && library::lies(it));
+            // An agent finds a program in its folder, and these are few places.
+            made.retain(|it| !hidden.contains(&it.thing) && !library::is_code(it) && library::lies(it));
             // Those of its own project first.
             made.sort_by_key(|it| it.project != Some(me.thing.workspace));
             made.truncate(MADE);

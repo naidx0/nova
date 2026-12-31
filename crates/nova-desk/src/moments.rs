@@ -1,8 +1,13 @@
 //! When something came into what is remembered, or changed there: of the folders that somebody looks at, the newest first.
 
 use crate::{Asked, Desk};
-use nova_model::{Act, AskMoments, Get, Memory, Moment, Ms, Rev};
-use std::cmp::Reverse;
+use nova_model::{Act, AskMoments, Get, Memory, MemoryId, Moment, MomentBy, MomentChange, MomentLine, Ms, Rev};
+use std::{
+    borrow::Cow,
+    cmp::Reverse,
+    collections::HashMap,
+    mem::{Discriminant, discriminant},
+};
 
 /// So many come at once.
 const PART: u32 = 30;
@@ -24,6 +29,11 @@ pub(crate) struct Of {
     of: (usize, Rev),
     older: bool,
     count: u32,
+}
+
+/// What a line says, for finding the same one on another computer. One of a newer Nova is like no other.
+fn what(it: &MomentChange) -> Option<(Discriminant<MomentChange>, MemoryId, &str)> {
+    it.about().map(|(id, text)| (discriminant(it), id, text))
 }
 
 impl Desk {
@@ -116,13 +126,38 @@ impl Desk {
         self.own_here().into_iter().all(all)
     }
 
-    /// Of all computers of the person, each with which one it is of.
-    pub fn moments(&self, folders: &[Folder]) -> Vec<(usize, &Moment)> {
+    /// Of all computers of the person, each with which one it is of. What is about everything is on each of them, and each
+    /// can have noted the same of it: that stands here once, from the computer where it was said when that is known.
+    pub fn moments(&self, folders: &[Folder]) -> Vec<(usize, Cow<'_, Moment>)> {
         let heard = self
             .moments
             .iter()
             .filter(|((h, folder), _)| self.counts(*h) && self.folders_at(*h, folders).contains(folder));
         let mut all: Vec<_> = heard.flat_map(|((h, _), it)| it.all.iter().map(|it| (*h, it))).collect();
+        let here = |h: usize, it: &Moment| match it.by {
+            MomentBy::Session(id) => self.host_of(id.0) == Some(h),
+            _ => false,
+        };
+        all.sort_by_key(|(h, it)| (!here(*h, it), self.away(*h), *h));
+        // From which computer each line of what is about everything is.
+        let mut from = HashMap::new();
+        for (h, it) in all.iter().filter(|(_, it)| it.folder.is_none()) {
+            for what in it.did.iter().filter_map(|line| what(&line.change)) {
+                from.entry(what).or_insert(*h);
+            }
+        }
+        let twice =
+            |h: usize, it: &MomentLine| what(&it.change).and_then(|it| from.get(&it)).is_some_and(|at| *at != h);
+        let mut all: Vec<_> = all
+            .into_iter()
+            .filter_map(|(h, it)| {
+                if it.folder.is_some() || !it.did.iter().any(|line| twice(h, line)) {
+                    return Some((h, Cow::Borrowed(it)));
+                }
+                let did: Vec<_> = it.did.iter().filter(|line| !twice(h, line)).cloned().collect();
+                (!did.is_empty()).then(|| (h, Cow::Owned(Moment { did, ..it.clone() })))
+            })
+            .collect();
         all.sort_by_key(|(_, it)| Reverse((it.at, it.id)));
         all
     }
