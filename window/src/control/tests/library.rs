@@ -9,7 +9,12 @@ use nova_model::{
 };
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, ScrollPhase};
 
-use crate::tests::Screen;
+use crate::tests::{BUILT, Screen};
+
+thread_local! {
+    /// Every card that asked for what is in it.
+    pub static PICTURED: std::cell::RefCell<HashSet<String>> = Default::default();
+}
 
 /// So many things of one session, the newest first. Of their files a few lie there, each many times.
 fn things(s: &mut Screen, many: usize) -> Vec<Piece> {
@@ -1044,9 +1049,8 @@ fn what_is_in_the_cards_comes_a_few_at_a_time() {
     s.until("those in sight, a moment later", all_full);
 }
 
-/// What it takes to scroll through so many, a few cards and many cards at a time: the half and the 95th of a hundred pictures,
-/// and how many cards are made at the most.
-fn scrolls(many: usize) -> (f64, f64, usize, f64) {
+/// Down and up again through so many, some lines at a time and then as fast as it goes, so that a hundred are enough for it.
+fn scrolls(many: usize, mut each: impl FnMut(&mut Screen, InputEvent)) {
     let (mut s, _) = talk();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let few = things(&mut s, 99);
@@ -1062,35 +1066,54 @@ fn scrolls(many: usize) -> (f64, f64, usize, f64) {
     s.run(1_000.0);
     let list = s.one(".centre-scroll");
     let (x, y) = s.middle(list);
-    let (mut took, mut lays, mut made) = (vec![], vec![], 0);
+    BUILT.set(0);
+    PICTURED.take();
     for n in 0..240 {
         let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
-        // Down and up again, so that a hundred things are enough for it.
-        let dy = if n % 20 < 10 { 1.0 } else { -1.0 } * if n < 120 { 24.0 } else { 400.0 };
-        let it = s.moment_of(|s| {
-            s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods })
-        });
-        took.push(it.works);
-        lays.push(it.lays);
-        made = made.max(s.all(".piece").len());
+        let dy = if n % 20 < 10 { 1.0 } else { -1.0 } * if n < 120 { 24.0 } else { 280.0 };
+        each(&mut s, InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
     }
-    took.sort_by(f64::total_cmp);
-    lays.sort_by(f64::total_cmp);
-    (took[120], took[227], made, lays[227])
 }
 
-/// Beside a hundred in the same run: what is out of sight costs nothing. The numbers are of the window without the card.
+/// The lead: "how many rows are built and how many pictures are asked for while ten thousand scroll by, the same as with a
+/// hundred". No slow computer changes these.
 #[test]
 fn ten_thousand_scroll_like_a_hundred() {
-    let (few, many) = (scrolls(100), scrolls(10_000));
-    let says = format!(
-        "a hundred: p50 {:.2} ms, p95 {:.2} ms, of it style and layout {:.2} ms, {} made; ten thousand: p50 {:.2} ms, p95 {:.2} ms, of it {:.2} ms, {} made",
-        few.0, few.1, few.3, few.2, many.0, many.1, many.3, many.2
-    );
+    let counts = |many: usize| {
+        let mut there = 0;
+        scrolls(many, |s, wheel| {
+            s.does(wheel);
+            s.frame_at(s.now + 1000.0 / 120.0);
+            there = there.max(s.all(".piece").len());
+        });
+        (there, BUILT.get(), PICTURED.take().len())
+    };
+    let (few, many) = (counts(100), counts(10_000));
+    println!("there at once, built, pictures: a hundred {few:?}, ten thousand {many:?}");
+    assert_eq!((few.0, few.1), (many.0, many.1), "there at once, and built");
+    assert!(many.0 <= 60, "{} cards at once", many.0);
+    // Which ones get theirs hangs on how soon a file is read. None that never came near is among them.
+    assert!((1..=many.0 * 3).contains(&many.2), "{} pictures, and {} with a hundred", many.2, few.2);
+}
+
+/// What one picture takes, the half and the 95th of 240, of the window without the card.
+#[test]
+#[ignore = "measures, and draws each picture"]
+fn how_long_ten_thousand_take_to_scroll() {
+    let takes = |many: usize| {
+        let (mut took, mut lays) = (vec![], vec![]);
+        scrolls(many, |s, wheel| {
+            let it = s.moment_of(|s| s.does(wheel));
+            took.push(it.works);
+            lays.push(it.lays);
+        });
+        took.sort_by(f64::total_cmp);
+        lays.sort_by(f64::total_cmp);
+        format!("p50 {:.2} ms, p95 {:.2} ms, of it style and layout {:.2} ms", took[120], took[227], lays[227])
+    };
+    let says = format!("a hundred: {}; ten thousand: {}", takes(100), takes(10_000));
     println!("{says}");
     crate::tests::notes("library-ten-thousand", &says);
-    assert!(many.2 <= few.2 + 12, "{says}");
-    assert!(many.1 < (few.1 * 2.0).max(8.0), "{says}");
 }
 
 /// `NOVA_LIBRARY=<file> cargo test --release -- --ignored --exact control::tests::library::how_long_the_library_takes`

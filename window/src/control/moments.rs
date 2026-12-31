@@ -9,7 +9,7 @@ use super::row;
 use super::{Mine, Page, change, visit, wall};
 use crate::clock;
 use crate::nova::Nova;
-use crate::press::press;
+use crate::press::{self, press};
 use crate::start::Icon;
 
 /// So many lie behind the first one.
@@ -159,7 +159,7 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
         <div class="moment-in">
             <div class="moment-head">
                 if let Some(of) = of {
-                    <button class="act bare moment-from" title="Show me where" on:click={crate::press::opens(move |n| visit(n, of, None))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
+                    <button class="act bare moment-from" title="Show me where" on:click={press::opens(move |n| visit(n, of, None))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
                 } else { {|doc: &mut Document, at| head(doc, at, d, it)} }
                 if front > 0 { <button id="moment-newer" class="icon small" title="Newer" aria-label="Newer" on:click={press(|n| goes(n, -1))}><i:arrow-down/></button> }
             </div>

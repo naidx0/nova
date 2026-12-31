@@ -768,6 +768,8 @@ type Empty<'a> = (&'a RefCell<Vec<(NodeId, usize)>>, usize);
 /// A card: what it looks like, what it is called, and from which session and when. Beside the talk are only a few, and
 /// nothing waits.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits: Option<Empty>) -> NodeId {
+    #[cfg(test)]
+    crate::tests::BUILT.set(crate::tests::BUILT.get() + 1);
     let side = waits.is_none();
     let d = &nova.desk;
     let ((name, kind), here) = (name(it), d.is_here(it.thing) && it.on.is_none());
@@ -808,6 +810,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
 
 /// What it looks like, in its room.
 fn pictured(doc: &mut Document, room: NodeId, nova: &Nova, it: &Piece, id: String) {
+    #[cfg(test)]
+    super::tests::library::PICTURED.with_borrow_mut(|all| all.insert(id.clone()));
     let (d, thing, item) = (&nova.desk, it.thing, it.item);
     match &it.is {
         Made::File(url) => shown::small_in(doc, room, nova, d.is_here(thing) && it.on.is_none(), id, url),

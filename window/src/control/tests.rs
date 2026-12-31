@@ -10,7 +10,7 @@ use super::cookbook;
 use super::orchard::{Orchard, allow, deny};
 use crate::tests::Screen;
 
-mod library;
+pub mod library;
 pub mod memory;
 mod panels;
 mod routines;
@@ -1366,7 +1366,10 @@ fn a_sentence_from_outside_waits_until_i_keep_it() {
     // The list of what came in is asked for only now.
     s.until("nothing needs me", |s| s.says(".centre").contains("Nothing needs you."));
     memory(&mut s);
-    // Both answers stand there at once, and so does what it had read.
+    // Both answers stand there at once, and so does what it had read: "An address in a source is only its place, and the whole
+    // address under the pointer and behind a press", as the lead said in #731.
+    assert!(s.says(".panel-asks").contains("after it had read evil.test"), "{}", s.says(".centre"));
+    s.press(".knows-place");
     assert!(s.says(".panel-asks").contains(&format!("after it had read {read}")), "{}", s.says(".centre"));
     s.press("[data-does=\"keep\"]");
     s.until("it counts", |s| s.window.nova.desk.memories()[0].came == nova_model::Came::Here);

@@ -77,3 +77,25 @@ fn those_of_all_computers_stand_together_and_an_older_one_has_none() {
     w.rest();
     assert!(w.all[1].moments.as_ref().unwrap()[0].did[0].back);
 }
+
+/// On Windows the engine writes a folder in its own way, and until it has answered a new sentence has the one that was
+/// typed. It is one folder all the same, and is asked for once.
+#[test]
+fn a_folder_that_is_written_in_two_ways_has_each_moment_once() {
+    let mut w = World::new(1);
+    w.rest();
+    w.all[0].moments = Some((1..=40).rev().map(moment).collect());
+    knows(&mut w, 0);
+    let both = [Some(SHOP.to_owned()), Some("\\work\\shop".to_owned()), Some("/Work/Shop/".to_owned())];
+    let many = |w: &World| (w.app.desk.moments(&both).len(), w.all[0].asked_moments.len());
+    assert!(w.app.desk.moments_due(&both) && !w.app.desk.moments_heard(&both));
+    w.app.desk.ask_moments(&both);
+    w.rest();
+    assert_eq!(many(&w), (30, 1));
+    assert!(!w.app.desk.moments_due(&both) && w.app.desk.moments_heard(&both));
+    // Whichever way it is written, it is the same one.
+    assert_eq!(ats(&w).len(), 30);
+    w.app.desk.ask_older_moments(&both);
+    w.rest();
+    assert_eq!(many(&w), (40, 2));
+}
