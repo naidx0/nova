@@ -300,7 +300,7 @@ fn how_a_long_page_scrolls() {
     let version = unsafe { NSBundle::bundleForClass(WKWebView::class()) }.infoDictionary();
     let version = version.and_then(|it| it.objectForKey(&NSString::from_str("CFBundleVersion")));
     all.push_str(&format!("WebKit {version:?}\n"));
-    for path in ["/chat?still&alone", "/chat?alone"] {
+    for path in ["/chat?still&alone", "/chat?alone", "/chat?alone&itself"] {
         for (hand, by, every, many) in [("wheel", 100, 100, 50), ("touchpad", 12, 8, 500)] {
             for whose in ["Nova", "bare", "held"] {
                 let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);

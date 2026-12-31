@@ -1,6 +1,6 @@
 <!doctype html><meta charset=utf-8><title>Long chat</title>
 <!-- A talk as long chats on the web make it: only what is near is in it, heights are guessed until they are seen, pictures and
-films get their height late, and it grows at its end. `?still` is the same with every height known and nothing that comes late.
+films get their height late, and it grows at its end. `?itself`: it holds the place itself, as some do. `?still` is the same with every height known and nothing that comes late.
 It writes down each picture it makes, and where the lines in it stand: `scrolls_windows.py`, `scrolls.rs` of `nova-pages`. -->
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; font: 16px/24px Arial, sans-serif; color: #222; background: #fff }
@@ -34,7 +34,18 @@ function make(i) {
   if (it.has == 'code') div.appendChild(document.createElement('pre')).textContent = Array.from({ length: 22 }, (_, n) => '  '.repeat(n % 4) + 'let ' + WORDS[n % WORDS.length] + ' = ' + n + ';').join('\n')
   return div
 }
-const sizes = new ResizeObserver(all => { for (const it of all) if (it.target.isConnected) turns[it.target.dataset.i].high = it.borderBoxSize[0].blockSize })
+const ITSELF = location.search.includes('itself')
+if (ITSELF) box.style.overflowAnchor = 'none'
+const sizes = new ResizeObserver(all => {
+  let more = 0
+  for (const it of all) if (it.target.isConnected) {
+    const i = it.target.dataset.i, high = it.borderBoxSize[0].blockSize
+    // What stands above the first line in sight turned out higher or lower.
+    if (ITSELF && it.target.getBoundingClientRect().top < 0) more += high - at(i)
+    turns[i].high = high
+  }
+  if (more) box.scrollTop += more
+})
 function fit() {
   // Where one is, by what is known of the heights.
   const high = box.clientHeight, from = box.scrollTop - high, to = box.scrollTop + 2 * high
