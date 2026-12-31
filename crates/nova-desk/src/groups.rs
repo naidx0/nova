@@ -105,6 +105,41 @@ pub(crate) struct Groups {
     pub(crate) opens: Option<Ms>,
 }
 
+/// What was begun while the list stood. A clock elsewhere can be ahead or behind, so the time that a session has says neither
+/// that it is new nor where it stands (decided 88).
+#[derive(Default)]
+pub(crate) struct Newer {
+    /// When this list first heard of it. Only of those: what was there before stands where the time says that it was made.
+    at: HashMap<ThingId, Ms>,
+    /// The last of these times. The clock of this computer can be set back.
+    last: Ms,
+    /// Nobody has looked yet who has a place beside it.
+    begun: HashSet<ThingId>,
+}
+
+impl Newer {
+    /// `begun`: just now, and not in a list that is read as a whole.
+    pub(crate) fn hears(&mut self, it: &Thing, now: Ms, begun: bool) {
+        if !it.is_thread() || !begun && it.made <= now || self.at.contains_key(&it.id) {
+            return;
+        }
+        self.last = self.last.max(now);
+        self.at.insert(it.id, self.last);
+        if begun {
+            self.begun.insert(it.id);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, id: ThingId) {
+        self.at.remove(&id);
+        self.begun.remove(&id);
+    }
+
+    fn place(&self, it: &Thing) -> (Ms, Ms, ThingId) {
+        (self.at.get(&it.id).copied().unwrap_or(it.made), it.made, it.id)
+    }
+}
+
 /// So many that work show at once. Whoever has more of them at work sees the rest with "12 more".
 const AT_WORK: usize = 20;
 /// So many results that nobody has read stand over what works. Older ones come behind it, or they would hide it.
@@ -492,13 +527,13 @@ impl Desk {
             Sign::Limit => 7,
             _ if results.contains(&thing.id) => 3,
             Sign::New => 5,
-            _ if tabs && open.contains(&thing.id) => 5,
+            _ if tabs && (open.contains(&thing.id) || self.newer.begun.contains(&thing.id)) => 5,
             _ => 8,
         };
         // While the pointer is over it, everything stays where it is.
         let hold = self.stands_still();
         let stood: HashSet<Left> = self.groups.lines.iter().copied().collect();
-        let place = |t: &Thing| Reverse((t.made, t.id));
+        let place = |t: &Thing| Reverse(self.newer.place(t));
         // Who comes first to a place there. Of those the newer session at equal times, even before it has a tab.
         let needs_it = |(t, sign): &Stands<'_>, tabs: bool| (rank(t, *sign, tabs), Reverse((t.touched, t.id)));
         all.sort_unstable_by_key(|it| needs_it(it, false));
@@ -531,10 +566,15 @@ impl Desk {
         // was begun since, or the person shows less, is it looked at anew who has one: "rows keep their place, a new one on
         // top" (decided 88), and a list that grows all day is not that.
         let had = &self.groups.shown;
-        let last = loose.iter().filter(|(t, _)| had.contains(&t.id)).map(|(t, _)| (t.made, t.id)).max();
-        let begun = !hold && loose.iter().take(few).any(|(t, _)| last.is_some_and(|last| (t.made, t.id) > last));
+        // The newest has a place also before it has a tab, unless so many need theirs more.
+        let mut begun: Vec<_> = if hold || self.newer.begun.is_empty() { vec![] } else { loose.iter().collect() };
+        begun.sort_unstable_by_key(|it| needs_it(it, true));
+        begun.truncate(few);
+        begun.retain(|(t, _)| {
+            self.newer.begun.contains(&t.id) && self.places.in_folder.get(&t.id).is_none_or(|folder| !folder)
+        });
         let put = &self.groups.put;
-        let stays_there = |t: &Thing| !begun && had.contains(&t.id);
+        let stays_there = |t: &Thing| begun.is_empty() && had.contains(&t.id) || begun.iter().any(|it| it.0.id == t.id);
         // Count everyone before keeping an open session on its previous side of the cut.
         let (mut loose, rest): (Vec<Stands<'_>>, Vec<Stands<'_>>) = loose.iter().partition(|(t, _)| {
             n += 1;
@@ -567,6 +607,11 @@ impl Desk {
         }
         there.sort_unstable_by_key(|t| place(t));
         new.shown = there.iter().map(|t| t.id).collect();
+        // One that was put away, pinned or put into a group had a place too, and has it again when that is taken back.
+        if begun.is_empty() {
+            let here: HashSet<_> = loose.iter().map(|(t, _)| t.id).collect();
+            new.shown.extend(had.iter().filter(|id| !here.contains(id) && self.thing(**id).is_some()));
+        }
         new.default = loose.len() as u32;
         if !all.is_empty() || !pins.is_empty() {
             let works = loose.iter().filter(works).count();
@@ -648,6 +693,9 @@ impl Desk {
         }
         self.groups.shown.clone_from(&new.shown);
         self.groups.pressed = false;
+        if !hold {
+            self.newer.begun.clear();
+        }
         new.put = std::mem::take(&mut self.groups.put);
         if !hold {
             new.put.clear();

@@ -656,6 +656,7 @@ pub struct Desk {
     taste: Taste,
     taste_was: taste::Was,
     groups: groups::Groups,
+    newer: groups::Newer,
     kept_places: Vec<u8>,
     /// What was read at the start was compared with what is so now.
     wrote_places: bool,
@@ -1650,6 +1651,8 @@ impl Desk {
                     self.show(Show::Control);
                 }
                 if let Some(Said::Thing(t)) = &new {
+                    let host = &self.hosts[h];
+                    self.newer.hears(t, self.now, host.listed() && host.named.is_none());
                     // Its tab can be from before it was made.
                     self.places.begun(t.id, None);
                     self.show(Show::Thing(thing));
@@ -1664,6 +1667,7 @@ impl Desk {
 
     /// A thing is gone, with everything that showed it. What was typed for it stays, and Control says so.
     fn forget(&mut self, thing: ThingId, h: usize) {
+        self.newer.forget(thing);
         let (was, was_here) = (self.places.now, self.in_sight().iter().any(|v| v.thing() == Some(thing)));
         self.places.take_out(&[thing], true);
         self.begin_anew(was);
