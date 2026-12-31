@@ -50,6 +50,12 @@ fn of(text: &str, nova: ThingId) -> Afar {
 
 impl Afar {
     fn says(&mut self, text: &str) {
+        self.comes(text);
+        self.s.run(400.0);
+    }
+
+    /// It is in the talk, and nobody has seen it yet.
+    fn comes(&mut self, text: &str) {
         let run = RunId::new();
         let ended = Ended { why: Why::Done, took: 34_000, ..Ended::default() };
         for body in [Body::Words { text: text.into(), done: true }, Body::Ended(ended)] {
@@ -63,7 +69,6 @@ impl Afar {
             d.hear(ROAD, Down::Items { thing, rev: 5, items, older: Some(false), anew: true });
             d.stand(thing, u64::MAX);
         });
-        self.s.run(400.0);
     }
 
     /// What was asked for and has no answer yet.
@@ -202,9 +207,9 @@ fn of_forty_pictures_only_those_in_sight_come_two_at_a_time() {
 #[test]
 fn one_whose_computer_is_away_says_where_it_lies_and_comes_by_itself() {
     let mut a = afar("Good");
+    a.comes("```pictures\n/shop/one.png | Night\n```\n");
     goes_away(&mut a.s);
-    a.says("```pictures\n/shop/one.png | Night\n```\n");
-    a.s.run(300.0);
+    a.s.run(400.0);
     assert_eq!((a.says_why(), a.gone(), a.asks().len()), (vec![AWAY.to_owned()], 0, 0));
     a.s.shots("pictures-afar-away", &[(1440.0, 900.0), (480.0, 900.0)], 500.0);
     comes_back(&mut a.s, a.host);
