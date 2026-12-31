@@ -2832,9 +2832,10 @@ fn the_persons_wheel_moves_an_agents_page_and_takes_nothing() {
     assert!(back.is_some_and(|at| at < 200), "what it presses stands at the top, so it goes back there: {back:?}");
 }
 
-/// Up through a long talk in which heights are guessed until they are seen. Before Safari 27 the engine leaves off what holds
-/// the place, and one was thrown down by up to 790 points with one turn of the wheel. A site that holds it itself is not
-/// pushed twice.
+/// Up through a long talk in which heights are guessed until they are seen. From Safari 27 on the engine holds the place, and a
+/// site that does it itself is not pushed twice. An older one leaves that off, for good reason: switched on in WebKit 20621 it
+/// moved such a site by 280 points too few, threw the other by 793 points there and back, and did nothing under two fingers.
+/// `how_a_long_page_scrolls` has the numbers.
 fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
     let (_data, w) = world();
     w.draws();
@@ -2844,6 +2845,7 @@ fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
         let page = w.open(path);
         w.pages.place(page, room.place());
         w.wait(Duration::from_millis(1500));
+        let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')") == "true";
         w.js(&room, "(begins(), 1)");
         for _ in 0..50 {
             w.wheel(&room, (500.0, 400.0), 100);
@@ -2855,8 +2857,9 @@ fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
         let n = |it: &serde_json::Value| it.as_f64().expect("a number");
         // On a slow computer two turns come in one picture.
         let (asked, went, step) = (n(&is["asked"]), n(&is["went"]), n(&is["step"][2]));
-        println!("{path}: {told}");
-        if asked != 5000.0 || (went - asked).abs() > 60.0 || step > most {
+        println!("{path}, knows {knows}: {told}");
+        let holds = knows || path.contains("itself");
+        if asked != 5000.0 || holds && ((went - asked).abs() > 60.0 || step > most) {
             faults.push(format!("{path}: asked {asked:.0}, went {went:.0}, {step:.0} in one picture"));
         }
         w.pages.close(page);
