@@ -633,11 +633,16 @@ impl Screen {
         self.all(what).into_iter().map(|it| self.window.ui.text_content(it)).collect()
     }
 
+    /// What is heard of the first of these: its label. Nothing while it is not there.
+    pub fn heard(&self, what: &str) -> String {
+        let label = self.all(what).first().and_then(|it| self.window.ui.attr(*it, "aria-label")?.text());
+        label.map(|it| it.into_owned()).unwrap_or_default()
+    }
+
     /// How full the context is that this ring shows, as it is heard: "16%". Nothing while it is not there.
     pub fn context(&self, ring: &str) -> String {
-        let label = self.all(ring).first().and_then(|it| self.window.ui.attr(*it, "aria-label")?.text());
-        let says = label.as_deref().and_then(|it| it.strip_prefix("Context ")?.split(',').next()).unwrap_or_default();
-        says.to_owned()
+        let label = self.heard(ring);
+        label.strip_prefix("Context ").and_then(|it| it.split(',').next()).unwrap_or_default().to_owned()
     }
 
     /// A second computer of the person, there and with one session on it.

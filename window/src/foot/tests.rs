@@ -58,11 +58,10 @@ fn another_computer_says_how_busy_it_is_at_most_every_two_seconds_and_nothing_to
     assert!((2..=3).contains(&times), "{times} times in 5 seconds");
     let says = load_words(b.window.nova.see::<Busy>().of(&road).unwrap());
     assert_eq!(
-        [b.says("#says-processor"), b.says("#says-memory")].each_ref().map(|it| it.trim()),
-        [&*says[0], &*says[1]]
+        [b.heard("#says-processor"), b.heard("#says-memory")],
+        [format!("Processor {}", says[0]), format!("{} of memory in use", says[1])]
     );
-    let label = b.window.ui.attr(b.one(".says-computers"), "aria-label").and_then(|it| it.text());
-    assert_eq!(label.as_deref(), Some("Runs on Desk"));
+    assert_eq!(b.heard(".says-computers"), "Runs on Desk");
     b.window.rate.covered = Some(|_| true);
     stops(&mut b, 10, "others lie over the window");
     b.window.rate.covered = Some(|_| false);
@@ -158,7 +157,7 @@ fn a_look_without_a_number_is_made_again_soon_and_not_for_ever() {
 fn the_line_says_how_busy_the_computer_is_and_a_press_says_more() {
     let mut s = Screen::new();
     s.until("the computer was looked at twice", |s| !s.all("#says-memory").is_empty());
-    assert!(s.says("#says-memory").trim().ends_with("GB"), "{}", s.says(".foot"));
+    assert_eq!((&*s.says("#says-memory"), &*s.heard("#says-memory")), ("", "8.0 GB of memory in use"));
     s.press("#says-memory");
     assert!(s.says(".foot-more").contains("8.0 GB of 16 GB"), "{}", s.says(".foot-more"));
     assert!(s.all("[id^=shows-]").is_empty(), "what the line shows is chosen in one place");
@@ -1409,8 +1408,35 @@ fn the_foot_says_the_plans_and_how_busy_the_computer_is_and_nothing_of_a_session
     // What is seen of a number ends 8 inside it.
     let wide = s.window.ui.viewport.w;
     assert_eq!(disk[0] + disk[2] - 8.0, wide - 20.0);
-    assert_eq!(s.says("#says-disk").trim(), "212 GB free");
-    assert!(s.says("#says-plan-pretend").contains("5 h34%"), "{}", s.says("#says-plan-pretend"));
+    // Each is its sign and a ring, and is heard whole.
+    for (what, heard) in [
+        ("plan-pretend", "34% of 5 hours used"),
+        ("processor", "Processor 20%"),
+        ("memory", "8.0 GB of memory in use"),
+        ("disk", "212 GB free on the disk"),
+    ] {
+        let number = format!("#says-{what}");
+        let has = [".ico", ".full-ring"].map(|it| s.all(&format!("{number} {it}")).len());
+        assert_eq!((has, &*s.says(&number)), ([1, 1], ""), "{what}");
+        assert!(s.heard(&number).ends_with(heard), "{}", s.heard(&number));
+    }
+}
+
+/// What is nearly used up says its number by itself. The processor and the memory go up and down all day, so their number
+/// stays on the card and nothing beside them moves.
+#[test]
+fn in_the_foot_a_number_stands_only_where_something_is_nearly_used_up() {
+    let mut s = Screen::new();
+    s.say("used 300 93 108\nsay There");
+    s.until("its plan", |s| !s.all("#says-plan-pretend").is_empty() && s.window.nova.desk.running().is_empty());
+    let mut looks = |disk: f32| {
+        let load = Load { busy: 0.99, cores: 8, used: 63.0, all: 64.0, net: [0.0; 2], disk: Some([disk, 494.0]) };
+        s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
+        s.run(32.0);
+        ["plan-pretend", "processor", "memory", "disk"].map(|it| s.says(&format!("#says-{it}")).trim().to_owned())
+    };
+    assert_eq!(looks(212.0), ["5 h93%", "", "", ""]);
+    assert_eq!(looks(20.0), ["5 h93%", "", "", "20 GB free"]);
 }
 
 /// The detailed breakdown belongs to Usage. A press on a plan stays with its provider.
@@ -1748,15 +1774,8 @@ fn another_number_moves_nothing() {
         let load = Load { busy, cores: 8, used, all: 96.0, net: [net, 0.0], disk: None };
         s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
         s.run(16.0);
-        assert!(
-            s.says("#says-memory").contains(&if used < 10.0 {
-                format!("{used:.1} GB")
-            } else {
-                format!("{used:.0} GB")
-            }),
-            "{}",
-            s.says(".foot")
-        );
+        let says = if used < 10.0 { format!("{used:.1} GB") } else { format!("{used:.0} GB") };
+        assert!(s.heard("#says-memory").starts_with(&says), "{}", s.heard("#says-memory"));
         ["#says-processor", "#says-memory", "#says-network"].map(|it| s.rect(s.one(it))[0])
     };
     let first = stand(0.09, 9.1, 0.0);
@@ -1769,24 +1788,25 @@ fn another_number_moves_nothing() {
 #[test]
 fn a_number_rolls_for_somebody_and_changes_in_one_picture_when_nobody_touched_nova_for_long() {
     let mut s = Screen::new();
-    s.until("the computer was looked at twice", |s| !s.all("#says-memory").is_empty());
-    let rolls = |s: &mut Screen, busy: f32| {
-        let load = Load { busy, cores: 8, used: 8.0, all: 16.0, net: [0.0; 2], disk: None };
+    s.window.nova.desk.say_or_not(Fact::Network);
+    s.until("the computer was looked at twice", |s| !s.all("#says-network").is_empty());
+    let rolls = |s: &mut Screen, down: f32| {
+        let load = Load { busy: 0.2, cores: 8, used: 8.0, all: 16.0, net: [down * 1e3, 0.0], disk: None };
         // The window's own look may fall into the same picture, and then the next one has this number.
         let said = (0..2).any(|_| {
             s.window.nova.my::<Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
             s.run(16.0);
-            s.says("#says-processor").contains(&format!("{:.0}%", busy * 100.0))
+            s.says("#says-network").contains(&format!("{down:.0} KB/s"))
         });
         assert!(said, "{}", s.says(".foot"));
-        s.all("#says-processor .rolling-value").iter().any(|it| s.window.ui.glyph_effects_active(*it))
+        s.all("#says-network .rolling-value").iter().any(|it| s.window.ui.glyph_effects_active(*it))
     };
     s.does(InputEvent::PointerMove { x: 400.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
-    assert!(rolls(&mut s, 0.41), "somebody is there");
+    assert!(rolls(&mut s, 40.0), "somebody is there");
     s.run(31_000.0);
-    assert!(!rolls(&mut s, 0.52), "nobody is there");
+    assert!(!rolls(&mut s, 50.0), "nobody is there");
     s.does(InputEvent::PointerMove { x: 420.0, y: 300.0, pointer: Pointer::MOUSE, mods: Modifiers::default() });
-    assert!(rolls(&mut s, 0.63), "somebody is there again");
+    assert!(rolls(&mut s, 60.0), "somebody is there again");
 }
 
 /// Each look wakes the window and draws.
@@ -1907,9 +1927,9 @@ fn the_last_number_ends_where_the_panes_do_their_words() {
     let mut s = Screen::new();
     s.until("the computer was looked at", |s| !s.all("#says-disk").is_empty());
     s.run(100.0);
-    let it = s.one("#says-disk .fades");
+    let it = s.one("#says-disk .full-ring");
     let [x, _, w, _] = s.rect(it);
-    assert_eq!(x + w - 14.0, s.window.ui.viewport.w - 20.0);
+    assert_eq!(x + w, s.window.ui.viewport.w - 20.0);
     let sign = s.one("#says-disk .ico");
     let [sign, _, wide, _] = s.rect(sign);
     assert_eq!(x - sign - wide, 6.0, "its sign stands beside it");

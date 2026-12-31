@@ -481,8 +481,9 @@ fn a_plan_says_that_it_is_new_and_not_only_a_day() {
     assert!(until.len() == 3 && until.iter().all(|it| it.starts_with("new ")), "{until:?}");
 }
 
-/// The owner drew it anew on 23 December: each plan with all of its stretches, and the computer first at the right. The
-/// network only for who asks for it.
+/// "We actually show in the footer just blank text": each plan is one ring of its fullest stretch, and so are the processor,
+/// the memory and the disk. A number stands there only where one is nearly used up. All of them are heard, and on the card.
+/// The network counts to no end, so it has no ring, and is there only for who asks for it.
 #[test]
 fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_wants_to_see() {
     let mut w = World::new();
@@ -495,26 +496,27 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
         Load { busy: 0.124, cores: 10, used: 9.26, all: 24.0, net: [61_000.0, 3_000.0], disk: Some([38.4, 494.0]) };
     let says = |w: &World| {
         let all = w.app.desk.numbers(Some(&load)).into_iter();
-        all.filter(|it| it.fact != Fact::Computers).map(|it| (it.words, it.parts, it.heard)).collect::<Vec<_>>()
+        all.filter(|it| it.fact != Fact::Computers).map(|it| (it.words, it.parts, it.part, it.heard)).collect::<Vec<_>>()
     };
-    let one = |words: &str, heard: &str| (words.to_owned(), vec![], heard.to_owned());
+    let one = |words: &str, part, heard: &str| (words.to_owned(), vec![], part, heard.to_owned());
     let part = |name: &str, says: &str| (name.to_owned(), says.to_owned());
     let all = [
         (
             String::new(),
-            vec![part("5 h", "34%"), part("Week", "91%")],
+            vec![part("Week", "91%")],
+            Some(91),
             // No computer has it, so its id stands there as a name does: with a large first letter.
             "Made-up, 34% of 5 hours used, 91% of week used".to_owned(),
         ),
-        one("12%", "Processor 12%"),
-        one("9.3 GB", "9.3 GB of memory in use"),
-        one("38 GB free", "38 GB free on the disk"),
+        one("", Some(12), "Processor 12%"),
+        one("", Some(39), "9.3 GB of memory in use"),
+        one("38 GB free", Some(92), "38 GB free on the disk"),
     ];
     assert_eq!(says(&w), all);
     assert!(w.app.desk.numbers(None)[0].nearly);
     w.app.desk.say_or_not(Fact::Processor);
     w.app.desk.say_or_not(Fact::Network);
-    assert_eq!(says(&w), [all[0].clone(), all[2].clone(), all[3].clone(), one("60 KB/s", "Network 60 KB/s")]);
+    assert_eq!(says(&w), [all[0].clone(), all[2].clone(), all[3].clone(), one("60 KB/s", None, "Network 60 KB/s")]);
 
     w.app.desk.say_or_not(Fact::Disk);
     assert!(!w.app.desk.says(Fact::Disk));
@@ -526,10 +528,10 @@ fn the_bottom_line_says_each_plan_and_the_computer_and_only_what_the_person_want
             .numbers(Some(&Load { disk, ..load }))
             .iter()
             .find(|it| it.fact == Fact::Disk)
-            .map(|it| (it.words.clone(), it.nearly))
+            .map(|it| (it.words.clone(), it.part, it.nearly))
     };
-    assert_eq!(loud(Some([97.2, 926.0])), Some(("97 GB free".into(), false)));
-    assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), true)));
+    assert_eq!(loud(Some([97.2, 926.0])), Some((String::new(), Some(90), false)));
+    assert_eq!(loud(Some([9.44, 926.0])), Some(("9.4 GB free".into(), Some(99), true)));
     assert_eq!(loud(None), None, "a computer from before this says nothing");
     let disk = &load_meters(&load, Fact::Disk)[0];
     assert_eq!((&*disk.name, &*disk.words), ("Free on the disk", "38 GB of 494 GB"));
@@ -1705,11 +1707,11 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     let mixed = vec![span("", 300, 5), span("Opus", 10_080, 70)];
     w.app.desk.hear(&road(0), Down::Plans(vec![spans("antigravity", all), spans("claude", mixed)]));
     let numbers = w.app.desk.numbers(None);
-    let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).unwrap().parts.clone();
-    assert_eq!(of("antigravity"), [("Week".to_owned(), "61%".to_owned())]);
+    let of = |agent: &str| numbers.iter().find(|it| it.agent == agent).map(|it| (it.part, it.parts.len())).unwrap();
+    assert_eq!(of("antigravity"), (Some(61), 0));
     assert_eq!(
         of("claude"),
-        [("5 h".to_owned(), "5%".to_owned())],
+        (Some(5), 0),
         "beside a stretch for all a single model waits on the page"
     );
 }
