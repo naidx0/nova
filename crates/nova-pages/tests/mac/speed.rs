@@ -285,8 +285,8 @@ fn by_hand() {
 }
 
 #[cfg(target_os = "macos")]
-/// Up through a long talk on the web, with a wheel and with a touchpad: in Nova's page, in a bare one of the same engine, and
-/// in a bare one that is told to hold its place. What it finds also goes into the folder `NOVA_PICTURES`.
+/// Up through a long talk on the web, with a wheel and with a touchpad: in a bare page of the engine and
+/// in one that is told to hold its place. What it finds also goes into the folder `NOVA_PICTURES`.
 fn how_a_long_page_scrolls() {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -301,15 +301,17 @@ fn how_a_long_page_scrolls() {
     let version =
         version.and_then(|it| it.objectForKey(&NSString::from_str("CFBundleVersion"))?.downcast::<NSString>().ok());
     all.push_str(&format!("WebKit {}\n", version.map(|it| it.to_string()).unwrap_or_default()));
-    for path in ["/chat?still&alone", "/chat?alone", "/chat?alone&itself"] {
+    // `NOVA_PATHS`: others, with a blank between them.
+    let paths = std::env::var("NOVA_PATHS").unwrap_or_else(|_| {
+        ["", "&itself", "&older", "&sizeless", "&older&itself", "&older&itself&says=nothing"]
+            .map(|it| format!("/chat?alone{it}"))
+            .join(" ")
+    });
+    for path in paths.split(' ') {
         for (hand, by, every, many) in [("wheel", 100, 100, 50), ("two fingers", 12, 8, 500)] {
-            for whose in ["Nova", "bare", "held"] {
+            for whose in ["bare", "held"] {
                 let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
-                let page = if whose == "Nova" {
-                    let page = w.pages.open(Profile::Mine, &w.site.at(path));
-                    w.pages.place(page, room.place());
-                    Some(page)
-                } else {
+                {
                     // SAFETY: made on the main thread, with a store that keeps nothing. The engine says what it knows.
                     let view = unsafe {
                         let how = WKWebViewConfiguration::new(main);
@@ -330,8 +332,7 @@ fn how_a_long_page_scrolls() {
                     let url = NSURL::URLWithString(&NSString::from_str(&w.site.at(path))).expect("an address");
                     // SAFETY: a live view on its own thread.
                     unsafe { view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
-                    None
-                };
+                }
                 w.wait(Duration::from_secs(4));
                 w.js(&room, "(begins(), 1)");
                 let begins = Instant::now();
@@ -349,10 +350,7 @@ fn how_a_long_page_scrolls() {
                 w.wait(Duration::from_millis(500));
                 let knows = w.js(&room, "CSS.supports('overflow-anchor', 'auto')");
                 all.push_str(&format!("{hand}, {whose}, {path}, knows {knows}: {}\n", w.js(&room, "ends()")));
-                match page {
-                    Some(page) => w.pages.close(page),
-                    None => room.0.subviews().iter().for_each(|view| view.removeFromSuperview()),
-                }
+                room.0.subviews().iter().for_each(|view| view.removeFromSuperview());
                 room.0.removeFromSuperview();
             }
         }

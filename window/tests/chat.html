@@ -1,6 +1,9 @@
 <!doctype html><meta charset=utf-8><title>Long chat</title>
 <!-- A talk as long chats on the web make it: only what is near is in it, heights are guessed until they are seen, pictures and
 films get their height late, and it grows at its end. `?itself`: it holds the place itself, as some do. `?still` is the same with every height known and nothing that comes late.
+Two that keep all they have in the page: `?older` loads older ones above when one comes near to its beginning, `?sizeless` has
+pictures of which nobody knows the size before they come. With `&itself` the first holds its place itself, and says so with
+`overflow-anchor`; with `&itself&says=nothing` it does it and does not say so.
 It writes down each picture it makes, and where the lines in it stand: `scrolls_windows.py`, `scrolls.rs` of `nova-pages`. -->
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; font: 16px/24px Arial, sans-serif; color: #222; background: #fff }
@@ -23,25 +26,30 @@ const turns = Array.from({ length: 400 }, (_, i) => ({
   mine: i % 2 == 0, say: Array.from({ length: i % 2 ? 1 + next() * 5 | 0 : 1 }, () => words(8 + next() * 70 | 0)),
   has: i % 5 ? '' : ['picture', 'table', 'film', 'code'][(i / 5) % 4], high: 0 }))
 const shown = new Map
+const OLDER = location.search.includes('older'), SIZELESS = location.search.includes('sizeless')
+let begun = OLDER ? turns.length - 20 : 0
+// A picture that is asked for once it is near, as `loading=lazy` does.
+const comes = new IntersectionObserver(all => { for (const it of all) if (it.isIntersecting) { comes.unobserve(it.target); it.target.src = '/pic.svg?late&' + it.target.parentNode.dataset.i } }, { root: box, rootMargin: '100px' })
 const at = i => { const it = turns[i]; return it.high || GUESS }
 function make(i) {
   const it = turns[i], div = document.createElement('div')
   div.className = it.mine ? 'turn mine' : 'turn'; div.dataset.i = i
   for (const say of it.say) div.appendChild(document.createElement('p')).textContent = say
-  if (it.has == 'picture') { const img = div.appendChild(new Image); if (STILL) img.height = 300; img.src = STILL ? '/pic.svg?' + i : '/pic.svg?late&' + i }
-  if (it.has == 'film') { const film = div.appendChild(document.createElement('div')); film.className = 'film'; const high = () => film.style.height = '360px'; film.style.height = '150px'; STILL || it.high ? high() : setTimeout(high, 250) }
+  if (SIZELESS && i % 2) { const img = div.insertBefore(new Image, div.firstChild); comes.observe(img); return div }
+  if (it.has == 'picture') { const img = div.appendChild(new Image); if (STILL || OLDER) img.height = 300; img.src = STILL || OLDER ? '/pic.svg?' + i : '/pic.svg?late&' + i }
+  if (it.has == 'film') { const film = div.appendChild(document.createElement('div')); film.className = 'film'; const high = () => film.style.height = '360px'; film.style.height = '150px'; STILL || OLDER || it.high ? high() : setTimeout(high, 250) }
   if (it.has == 'table') { const t = div.appendChild(document.createElement('table')); for (let r = 0; r < 9; r++) { const tr = t.insertRow(); for (let c = 0; c < 4; c++) tr.insertCell().textContent = WORDS[(r * c + i) % WORDS.length] } }
   if (it.has == 'code') div.appendChild(document.createElement('pre')).textContent = Array.from({ length: 22 }, (_, n) => '  '.repeat(n % 4) + 'let ' + WORDS[n % WORDS.length] + ' = ' + n + ';').join('\n')
   return div
 }
 const ITSELF = location.search.includes('itself')
-if (ITSELF) box.style.overflowAnchor = 'none'
+if (ITSELF && !location.search.includes('says=nothing')) box.style.overflowAnchor = 'none'
 const sizes = new ResizeObserver(all => {
   let more = 0
   for (const it of all) if (it.target.isConnected) {
     const i = it.target.dataset.i, high = it.borderBoxSize[0].blockSize
     // What stands above the first line in sight turned out higher or lower.
-    if (ITSELF && it.target.getBoundingClientRect().top < 0) more += high - at(i)
+    if (ITSELF && !OLDER && it.target.getBoundingClientRect().top < 0) more += high - at(i)
     turns[i].high = high
   }
   if (more) box.scrollTop += more
@@ -52,7 +60,7 @@ function fit() {
   let y = 0, first = turns.length, last = -1, up = 0, down = 0
   for (let i = 0; i < turns.length; i++) {
     const h = at(i)
-    if (STILL || y + h > from && y < to) { first = Math.min(first, i); last = i } else if (last < 0) up += h; else down += h
+    if (OLDER || SIZELESS ? i >= begun : STILL || y + h > from && y < to) { first = Math.min(first, i); last = i } else if (last < 0) up += h; else down += h
     y += h
   }
   for (const [i, div] of shown) if (i < first || i > last) { sizes.unobserve(div); div.remove(); shown.delete(i) }
@@ -61,10 +69,15 @@ function fit() {
     if (!shown.has(i)) { const div = make(i); shown.set(i, div); near.insertBefore(div, before); sizes.observe(div) }
     before = shown.get(i)
   }
-  above.style.height = up + 'px'; below.style.height = down + 'px'
+  above.style.height = (OLDER ? 0 : up) + 'px'; below.style.height = down + 'px'
 }
-let waits = false
-box.addEventListener('scroll', () => { if (waits || STILL) return; waits = true; requestAnimationFrame(() => { waits = false; fit() }) }, { passive: true })
+let waits = false, loads = false
+if (OLDER) box.addEventListener('scroll', () => {
+  if (loads || !begun || box.scrollTop > 1200) return
+  loads = true
+  setTimeout(() => { const high = box.scrollHeight; begun = Math.max(0, begun - 20); fit(); if (ITSELF) box.scrollTop += box.scrollHeight - high; loads = false }, 200)
+}, { passive: true })
+box.addEventListener('scroll', () => { if (waits || STILL || OLDER || SIZELESS) return; waits = true; requestAnimationFrame(() => { waits = false; fit() }) }, { passive: true })
 fit()
 if (STILL) for (const [i, div] of shown) turns[i].high = div.offsetHeight
 box.scrollTop = 1e9; fit()
@@ -99,7 +112,8 @@ after.port1.onmessage = () => {
 }
 const draws = t => { when = t; after.port2.postMessage(0); requestAnimationFrame(draws) }
 requestAnimationFrame(draws)
-const begins = () => { frames = []; wheels = []; tasks = [] }
+// The picture that stood before the first turn is where one began.
+const begins = () => { frames = frames.slice(-1); wheels = []; tasks = [] }
 // Middle, 19 of 20, worst.
 const of = all => { all = all.slice().sort((a, b) => a - b); const n = all.length; return n ? [all[n >> 1], all[Math.floor(n * 19 / 20)], all[n - 1]] : [0, 0, 0] }
 const apart = all => all.slice(1).map((it, n) => it - all[n])
