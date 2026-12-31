@@ -96,6 +96,15 @@ struct Grab {
     pulls: bool,
 }
 
+/// On the row of an answer that is whole while it is drawn: its numbers are live a moment later, so nothing is drawn before that
+/// as words.
+struct Soon;
+
+/// The row of an answer is about to be drawn.
+pub fn comes_whole(doc: &mut Document, row: NodeId) {
+    doc.set_state(row, Soon);
+}
+
 /// One figure of it.
 pub struct Figure {
     n: usize,
@@ -300,7 +309,7 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
     let doc = builder.doc();
     doc.add_class(figure, "sums");
     doc.set_state(figure, Figure { n, kind, sheet: sheet.into(), whole: !fence.partial, live: false, foot: false });
-    shows(doc, root, &[figure]);
+    first(doc, root, figure);
     Some(figure)
 }
 
@@ -313,7 +322,13 @@ pub fn tells(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>, 
     doc.add_class(figure, "sums");
     let whole = !fence.partial;
     doc.set_state(figure, Figure { n, kind: Kind::Choice, sheet: sheet.into(), whole, live: false, foot: false });
-    shows(doc, root, &[figure]);
+    first(doc, root, figure);
+}
+
+fn first(doc: &mut Document, root: NodeId, figure: NodeId) {
+    if doc.closest(root, ".row-answer").is_none_or(|it| doc.state::<Soon>(it).is_none()) {
+        shows(doc, root, &[figure]);
+    }
 }
 
 /// So many lines has the last chart above it, when they are lines: what one takes has their colours then.
@@ -942,6 +957,7 @@ fn sends(doc: &mut Document, from: NodeId) {
 /// The row of an answer was drawn. Its numbers can be changed from when each part that is there is whole, and then they stay so
 /// while more comes. `over`: nothing more of it comes.
 pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over: bool) {
+    let soon = doc.take_state::<Soon>(row).is_some();
     let all = within(doc, row, FIGURE);
     let is_whole = |doc: &Document, it: NodeId| doc.state::<Figure>(it).is_some_and(|it| it.whole);
     let whole = all.iter().all(|it| is_whole(doc, *it));
@@ -952,11 +968,17 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
     let Some(tries) = doc.state_mut::<Tries>(root) else { return };
     let stood = tries.place == Some(place);
     if !whole && !stood {
+        if soon {
+            shows(doc, root, &all);
+        }
         return;
     }
     tries.asks = asks;
     tries.sums.keeps(last + 1);
     if tries.sums.free().next().is_none() {
+        if soon {
+            shows(doc, root, &all);
+        }
         return;
     }
     let sums = &tries.sums;
@@ -1012,7 +1034,7 @@ pub fn stands(doc: &mut Document, row: NodeId, place: Place, heard: Heard, over:
             (figure.live, figure.foot) = (true, Some(*at) == foot);
         }
     }
-    shows(doc, root, &moves);
+    shows(doc, root, if soon { &all } else { &moves });
     if lost {
         notes(doc, root);
     }

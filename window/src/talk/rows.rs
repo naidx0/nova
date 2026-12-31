@@ -812,6 +812,9 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-proves", kind(&row.is) == "row-files" && nova.desk.proof(thing, i).is_some());
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     doc.toggle_class(node, "row-lists", shown.lists);
+    if whole && sums.is_some() {
+        shown::sums::comes_whole(doc, node);
+    }
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below, pages)));
     swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
