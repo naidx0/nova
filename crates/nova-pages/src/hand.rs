@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use nova_model::{
     files,
-    harmless::{Sees, has_key, only_opens},
-    origin_of, site_of,
+    harmless::{Sees, carries, has_key, only_opens},
+    house_of, origin_of, site_of,
 };
 use serde_json::{Value, json};
 
@@ -337,14 +337,43 @@ impl Hand {
         let (from, read, reaches) = {
             let board = self.line.shared.board();
             let read = board.nobody.as_ref().is_some_and(|it| it.only.is_some());
-            (board.address.clone(), read, board.reaches(&address))
+            (board.address.clone(), read, board.may_take(&address))
         };
-        // It can have the address from a letter that it read there, or before.
-        let read = read && site_of(&from) != site_of(&address) || self.leads_away(&address, &from);
-        if !only_opens(&address) || !reaches || read && has_key(&address) {
+        if !reaches {
+            // What it read can stand in the rest, and whoever opened that would send it.
+            return self.leaves("Open", &house_of(&address), "");
+        }
+        let away = self.leads_away(&address, &from);
+        if read {
+            self.keeps_links()?;
+        }
+        let linked = read && self.line.shared.board().links.contains(&address);
+        // It can have the address from a letter that it read there, or before. And at the same site somebody else can have a form.
+        let strange = away || read && (site_of(&from) != site_of(&address) || !linked);
+        if read && !linked && carries(&address) {
+            return self.leaves("Open", &house_of(&address), "");
+        }
+        if !only_opens(&address) || strange && has_key(&address) {
             return self.leaves("Open", &address, "");
         }
+        self.line.record(|board| board.goes(&address));
         self.goes_to(address, None)
+    }
+
+    /// The links of this page, for as long as the run is here: it reads a list, and opens one after the other.
+    fn keeps_links(&self) -> Step<()> {
+        const MOST: usize = 5_000;
+        let frames = frames(&self.line)?;
+        let Some(main) = frames.first() else { return Ok(()) };
+        let all = match evaluate(&self.line, &main.session, main.context, "nova.links()") {
+            Err(No::Why(_)) => return Ok(()),
+            all => all?,
+        };
+        self.line.record(|board| {
+            let room = MOST.saturating_sub(board.links.len());
+            board.links.extend(all_of(&all).into_iter().take(room));
+        });
+        Ok(())
     }
 
     fn goes_to(&self, address: String, sought: Option<String>) -> Step<Value> {
@@ -372,6 +401,7 @@ impl Hand {
         }
         let to = it["to"].as_str().filter(|_| plain).map(str::to_owned);
         let away = to.as_ref().is_some_and(|to| self.leads_away(to, &at));
+        self.keeps_links()?;
         let sees = Sees { role: "link".into(), name: name.clone(), also: all_of(&it["says"]), to: to.clone(), away };
         match to {
             Some(to) if sees.is_harmless() && self.line.shared.board().reaches(&to) => self.goes_to(to, None),
@@ -386,7 +416,7 @@ impl Hand {
         let held = self.find(what)?;
         let (at, words) = (self.site_at(&held), one_line(words));
         let it = self.ask(&held, "function(words) { return nova.finds(this, words) }", json!([words]))?;
-        let to = it["to"].as_str().filter(|to| !add && self.line.shared.board().reaches(to)).map(str::to_owned);
+        let to = it["to"].as_str().filter(|to| !add && self.line.shared.board().may_take(to)).map(str::to_owned);
         // With the words of the run in it, its address could say anything.
         let bare = it["bare"].as_str().map(str::to_owned);
         let sees =

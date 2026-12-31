@@ -18,6 +18,8 @@ pub struct Sees {
 
 /// So many words are what somebody wrote, and no longer the word on a button.
 const LONG: usize = 5;
+/// A value of so many letters in an address holds more than a word or two.
+const VALUE: usize = 20;
 /// With fewer words than this a name can be a command in a language that nobody here knows.
 const FEW: usize = 3;
 
@@ -68,7 +70,8 @@ fn is_mark(it: char) -> bool {
 }
 
 fn words(name: &str) -> Vec<String> {
-    let low: String = name.chars().filter(|it| !is_unseen(*it)).flat_map(char::to_lowercase).collect();
+    let seen = |it: &char| !is_unseen(*it) && !is_mark(*it);
+    let low: String = name.chars().filter(seen).flat_map(char::to_lowercase).collect();
     low.split(|it: char| !it.is_alphanumeric()).filter(|it| !it.is_empty()).map(Into::into).collect()
 }
 
@@ -76,12 +79,50 @@ fn is(all: &str, word: &str) -> bool {
     all.split_whitespace().any(|it| it == word)
 }
 
-/// Delete, pay, buy, send, cancel and unsubscribe, and what else goes further than reading.
+/// The same word without its accents, for no site writes them into an address, and few people into a name. `german`: with an
+/// `e` behind the letter instead.
+fn bare(word: &str, german: bool) -> String {
+    let mut all = String::with_capacity(word.len() + 2);
+    for it in word.chars() {
+        let plain = match it {
+            'ä' | 'æ' if german || it == 'æ' => "ae",
+            'ö' | 'œ' if german || it == 'œ' => "oe",
+            'ü' if german => "ue",
+            'ß' => "ss",
+            'à'..='å' => "a",
+            'ç' => "c",
+            'è'..='ë' => "e",
+            'ì'..='ï' => "i",
+            'ñ' => "n",
+            'ò'..='ö' | 'ø' => "o",
+            'ù'..='ü' => "u",
+            'ý' | 'ÿ' => "y",
+            _ => {
+                all.push(it);
+                continue;
+            }
+        };
+        all.push_str(plain);
+    }
+    all
+}
+
+/// One of these words, however somebody writes it.
+fn says(all: &str, word: &str) -> bool {
+    let word = bare(word, false);
+    all.split_whitespace().any(|it| bare(it, false) == word || !it.is_ascii() && bare(it, true) == word)
+}
+
+/// Delete, pay, buy, send, cancel and unsubscribe, and what else goes further than reading. On a button, on a link and in an
+/// address the same.
 const DOES: &str = "delete remove send pay buy publish cancel unsubscribe submit confirm accept approve decline reject \
                     purchase checkout donate subscribe invite unfollow apply logout logoff verify activate authorize \
-                    authorise yes allow agree grant deny refuse save merge retweet repost mute unmute rsvp bid";
+                    authorise yes allow agree grant deny refuse save merge retweet repost mute unmute rsvp bid \
+                    signout signoff deactivate disable transfer revoke add optout vote formresponse exec";
 /// These too when they begin. Behind another word they are what one has: "Your order".
-const DOES_FIRST: &str = "order transfer post reply share follow connect block report leave archive move forward place";
+const DOES_FIRST: &str = "order post reply share follow connect block report leave archive move forward place";
+/// And these in an address, where it ends with them: `/session/end`.
+const DOES_LAST: &str = "end close reset empty clear";
 /// The first of them in German, French, Spanish and Portuguese, Italian, and Dutch.
 const ELSEWHERE: &str = "löschen entfernen bezahlen zahlen kaufen bestellen senden absenden abschicken stornieren kündigen \
                          abbestellen abmelden \
@@ -106,18 +147,21 @@ const CONFIRMS: &str = "bestätigen bestätige genehmigen freigeben aktivieren z
                         accetta accettare accetto rifiuta rifiutare consenti consentire autorizza autorizzare \
                         accepteren accepteer weigeren weiger toestaan";
 
+/// Some of these words do something.
+fn does(those: &[String]) -> bool {
+    let two = |a: &str, b: &str| those.windows(2).any(|it| it[0] == a && bare(&it[1], false) == b);
+    those.iter().any(|it| says(DOES, it) || says(CONFIRMS, it) || says(ELSEWHERE, it))
+        || ["log", "sign", "opt"].iter().any(|it| two(it, "out") || two(it, "off"))
+        || two("end", "session")
+        || two("form", "response")
+        || two("cerrar", "sesion")
+        || ["terminar", "encerrar"].iter().any(|it| two(it, "sessao"))
+        || (two("close", "account") || two("my", "account") && is("close", &those[0]))
+}
+
 /// It is told to do what goes further than reading. A long name is somebody's words, where only the first one can tell that.
 fn commands(words: &[String]) -> bool {
-    let those = if words.len() < LONG { words } else { &words[..1] };
-    let two = |a: &str, b: &str| those.windows(2).any(|it| it[0] == a && it[1] == b);
-    those.iter().any(|it| is(DOES, it) || is(CONFIRMS, it) || is(ELSEWHERE, it))
-        || those.first().is_some_and(|it| is(DOES_FIRST, it))
-        || ["out", "off"].iter().any(|it| two("log", it) || two("sign", it))
-        || two("end", "session")
-        || two("cerrar", "sesión")
-        || ["terminar", "encerrar"].iter().any(|it| two(it, "sessão"))
-        || two("opt", "out")
-        || (two("close", "account") || two("my", "account") && is("close", &those[0]))
+    does(if words.len() < LONG { words } else { &words[..1] }) || words.first().is_some_and(|it| is(DOES_FIRST, it))
 }
 
 /// The end of a letter asks for this, in however many words: "Please approve this sign-in now". To open it is to say yes.
@@ -132,7 +176,7 @@ fn asks(words: &[String]) -> bool {
         || two("me", "in")
         || two("log", "in")
         || two("sign", "in")
-        || words.iter().any(|it| is(ASKS, it) || is(CONFIRMS, it) || is(ELSEWHERE, it))
+        || words.iter().any(|it| is(ASKS, it) || says(CONFIRMS, it) || says(ELSEWHERE, it))
 }
 
 const SHOWS: &str = "search find next previous prev back open close show hide view see more less expand collapse \
@@ -148,18 +192,21 @@ fn shown(words: &[String]) -> bool {
 }
 
 /// To open an address is free, but for one that says itself that it does something: the link at the end of a letter. Each of its
-/// parts is read as a name is, so an article about how to pay is one to read.
+/// parts is read as a name is, so an article about how to pay is one to read, unless something in the address is one person's.
 pub fn only_opens(address: &str) -> bool {
-    const DOES: &str = "delete remove unsubscribe logout logoff signout signoff deactivate disable confirm accept approve decline \
-                        reject cancel pay buy purchase send transfer subscribe revoke add verify activate authorize authorise \
-                        yes allow agree grant deny refuse rsvp donate optout vote";
-    let does = |part: &str| {
-        let words = words(&apart(part));
-        let those = if words.len() < LONG { &words[..] } else { &words[..1] };
-        those.iter().any(|it| is(DOES, it) || is(CONFIRMS, it) || is(ELSEWHERE, it))
-            || those.windows(2).any(|it| matches!((&*it[0], &*it[1]), ("log" | "sign" | "opt", "out" | "off")))
-    };
-    is_web(address) && !plainly(within(address)).split(['/', '?', '#', '&', '=', ';']).any(does)
+    let plain = plainly(within(address));
+    let parts: Vec<_> = plain.split(['/', '?', '#', '&', '=', ';']).map(|it| words(&apart(it))).collect();
+    let number = |it: &String| it.chars().all(|it| it.is_ascii_digit());
+    let own = plain.contains('?') || parts.iter().flatten().any(number) || has_key(address);
+    let told = |words: &Vec<String>| does(if words.len() < LONG || own { words } else { &words[..1] });
+    // `/ada/follow` is no page of its own, and `/archive` is.
+    let path: Vec<_> =
+        plain.split(['?', '#']).next().unwrap_or_default().split('/').filter(|it| !it.is_empty()).collect();
+    let end = path.last().map(|it| words(&apart(it))).unwrap_or_default();
+    let ends = (path.len() > 1 || plain.contains('?'))
+        && end.len() < LONG
+        && end.first().is_some_and(|it| is(DOES_FIRST, it) || is(DOES_LAST, it));
+    is_web(address) && !ends && !parts.iter().any(told)
 }
 
 /// An address of the web, without a name and a password before its house, and written as a browser reads it.
@@ -233,6 +280,15 @@ pub fn has_key(address: &str) -> bool {
     let called = parts.iter().any(title);
     parts.iter().any(|it| mail(it) || is_split(it))
         || plain.split(|it: char| !it.is_alphanumeric()).any(|it| is_key(it, called))
+}
+
+/// There is room in it for what somebody read: a long value, a long key, or a name longer than any story has.
+pub fn carries(address: &str) -> bool {
+    let within = within(address);
+    let (path, rest) = within.split_at(within.find(['?', '#']).unwrap_or(within.len()));
+    let long = |all: &str, by: &[char], most: usize| plainly(all).split(by).any(|it| it.chars().count() >= most);
+    let key = |it: &str| it.len() >= VALUE && has_key(&format!("https://a.example/{it}"));
+    long(rest, &['?', '#', '&', '=', ';'], VALUE) || long(path, &['/'], 80) || plainly(path).split('/').any(key)
 }
 
 /// A key that was cut into short pieces: `8f-K2-Lq-9Z`.

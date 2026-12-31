@@ -568,6 +568,8 @@
     return [];
   };
   let seeks = null;
+  // What a form hands over beside the words. A page hears it when a `FormData` is made of its form, so this reads the fields.
+  const goesAlong = (it) => it.name && /^(input|select|textarea)$/.test(it.localName) && !/^(button|submit|reset|image|file)$/.test(it.type) && !it.matches(":disabled");
 
   const FIELDS = "input:not([type=hidden], [type=button], [type=submit], [type=reset], [type=image]), textarea, select";
   const titled = (el) => {
@@ -1016,13 +1018,15 @@
         /^(q|s|p|wd|query|search|keywords?|terms?)$/i.test(el.name ?? "") || /search|find|such|recherch|busc|cerc|zoek|pesquis/i.test(label);
       if (!form || fields.length !== 1 || fields[0] !== el || el.localName !== "input" || !/^(text|search)$/.test(el.type) || !el.name || !looks) return {};
       if ((form.getAttribute("method") ?? "get").trim().toLowerCase() !== "get") return {};
-      const to = new URL(form.getAttribute("action") || location.href, document.baseURI), kept = [...new FormData(form)].filter(([name]) => name !== el.name);
+      const to = new URL(form.getAttribute("action") || location.href, document.baseURI), kept = [...form.elements].filter((it) => goesAlong(it) && it.name !== el.name).map((it) => [it.name, it.value]);
       if (to.origin !== location.origin) return {};
       const by = (more) => { to.search = new URLSearchParams([...kept, ...more]); to.hash = ""; return to.href; };
       const says = [label, ...[...form.elements].filter(isSend).flatMap(besides)].filter((it) => it.trim());
       seeks = { form };
       return { bare: by([]), to: by([[el.name, wanted]]), says };
     },
+    // Of the whole page, for a run that reads a list and opens one after the other.
+    links: () => [...new Set([...document.links].map(address).filter(Boolean))].slice(0, 5000),
     rolls(x, y, way) {
       scrolls(document.elementFromPoint(x, y)).scrollBy({ top: way, behavior: "instant" });
       return true;

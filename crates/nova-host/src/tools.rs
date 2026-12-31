@@ -2062,7 +2062,10 @@ impl Host {
                 self.its_files(thing, &path)?;
             }
         }
-        let mut done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+        let done = self.in_page(thing, proof, ids, page, want.clone()).await;
+        // Of a run each counts, also one that went wrong: nobody knows how far it came.
+        self.write(Keep::Soon, |w| routines::reads(w, thing, &page.name))?;
+        let mut done = done?;
         // Its program may have gone on to another page, or have brought something from one.
         self.write(Keep::Soon, |w| match &want {
             PageWant::Run { program, .. } if foreign::fetches(program) => foreign::comes(w, thing, &page.name),
@@ -2279,7 +2282,9 @@ impl Host {
             let mut has = core.windows.iter().filter(|(_, w)| w.pages.contains(&page.id)).peekable();
             let knows = |w: &crate::Window| alone.is_none() || want == PageWant::Look || w.leaves_out;
             if has.peek().is_some() && !core.windows.values().any(|w| w.pages.contains(&page.id) && knows(w)) {
-                return Some(refuse(NoCode::Missing, OLDER));
+                let what = "pages as you, because their window is one of an older Nova".into();
+                let kept = core.store.write(Keep::Disk, |w| routines::leaves_out(w, thing, what, true));
+                return Some(kept.and_then(|_| refuse(NoCode::Missing, OLDER)));
             }
             let has = has.filter(|(_, w)| knows(w));
             // For a drawing its file is enough, so any window of this computer can do it. Best is the one where the person
@@ -2888,7 +2893,10 @@ impl Host {
             if nova_model::harmless::only_opens(url) && alone.reaches(url) && !routines::was_given(w, thing, url)? {
                 return routines::opens(w, thing, url).map(|()| true);
             }
-            let left = nova_model::Undone { does: "Open".into(), what: url.clone(), site: String::new() };
+            // What it read can stand in the rest, and whoever opened that would send it.
+            let whole = alone.reaches(url) && !(alone.only.is_some() && nova_model::harmless::carries(url));
+            let what = if whole { url.clone() } else { nova_model::house_of(url) };
+            let left = nova_model::Undone { does: "Open".into(), what, site: String::new() };
             routines::leaves_out(w, thing, nova_model::left(&left), true).map(|()| false)
         })?;
         if may { Ok(()) } else { refuse(NoCode::Forbidden, LEFT) }
@@ -3201,6 +3209,7 @@ impl Host {
             }
             let project = given(project).map(|project| self.project(w, &me, &project)).transpose()?;
             let made = RoutineId(id);
+            let old_as_you = old.as_ref().is_some_and(|it| it.as_you);
             let id = old.as_ref().map_or(made, |it| it.id);
             if old.is_none() && w.routine(made)?.is_none() || [&name, &what].iter().any(|it| it.is_some()) || when.is_some() || project.is_some() {
                 let what = what.or_else(|| old.as_ref().map(|it| it.what.clone()));
@@ -3208,7 +3217,12 @@ impl Host {
                 let (Some(what), Some(when)) = (what, when) else {
                     return refuse(NoCode::Invalid, "Say what to do, and when.");
                 };
+                let other = old_as_you && old.as_ref().is_some_and(|it| it.what != what);
                 routines::put(w, id, what, when, project, name.as_deref())?;
+                // The person let the runs of those words read as them, and not of these.
+                if other {
+                    act(w, DoRoutine::AsYou { id, on: false })?;
+                }
             }
             if let Some(it) = w.routine(id)?.filter(|_| a_day.is_some() || minutes.is_some()) {
                 let (a_day, minutes) = (a_day.unwrap_or(it.a_day), minutes.unwrap_or(it.minutes));
@@ -3245,9 +3259,11 @@ impl Host {
                 name: old.map(|it| it.name).unwrap_or_default(),
             };
             let id = it.id;
+            const OFF: &str = " On pages as you is off again: the words are new, so the person turns it on.";
+            let off = if old_as_you && !it.as_you { OFF } else { "" };
             did_set(w, &me, What::Routine, Some(ThingId(id.0)), &format!("{how}, {}: {}", it.when.words(), it.what), Some(set))?;
             Ok(format!(
-                "{said}: {} ({}). At most {} times a day and {} minutes each.",
+                "{said}: {} ({}). At most {} times a day and {} minutes each.{off}",
                 it.sentence(), short(id.0), it.a_day, it.minutes
             ))
         })

@@ -14,6 +14,11 @@ pub fn origin_of(address: &str) -> Option<String> {
     web.then(|| format!("{scheme}://{}", host.to_lowercase()))
 }
 
+/// `mail.shop.example`, to say where a run did not go: what it read can stand in the rest of the address.
+pub fn house_of(address: &str) -> String {
+    origin_of(address).and_then(|it| Some(it.split_once("://")?.1.to_owned())).unwrap_or_default()
+}
+
 /// What belongs to one owner: `mail.example.co.uk` is `example.co.uk`. Whose sign-in is used goes by it; who may read
 /// which cookie the engine decides, by its own list. What a page made itself (`blob:`) belongs to the site that made it.
 pub fn site_of(address: &str) -> Option<String> {

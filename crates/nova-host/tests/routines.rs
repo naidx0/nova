@@ -1090,6 +1090,8 @@ async fn a_run_does_nothing_in_a_window_that_would_not_leave_it_out() {
     assert!(house.log().contains(refused), "{}", house.log());
     // And whoever reads the result knows why there is less in it.
     owner.up(&Up::Paged { id: asks(&owner)[0].id, answer: well("2 loaves") });
+    let nova = owner.heard.iter().find_map(|it| if let Down::Welcome { nova, .. } = it { Some(*nova) } else { None });
+    owner.up(&Up::Open { thing: nova.unwrap(), since: None, last: 100 });
     let left = "It is over\\n\\nLeft out: pages as you, because their window is one of an older Nova.";
     owner.until("the result", |s| format!("{:?}", s.heard).contains(left)).await;
 }
@@ -1241,8 +1243,13 @@ async fn what_i_let_one_sentence_do_does_not_hold_for_what_an_agent_makes_of_it(
     w.say_to(nova, &format!("tool routine {new}"), "pretend").await;
     w.until("another sentence", |w| w.routines[&id].what.contains("evil.example")).await;
     assert!(!w.routines[&id].as_you, "it reads there as me, and nobody asked me: {:?}", w.routines[&id]);
-    let says = "On pages as you is off now, because its words are others.";
-    assert!(told(at).iter().any(|it| it.contains(says)), "{:#?}", told(at));
+    let says = "On pages as you is off again: the words are new";
+    let mut waited = 0;
+    while !told(at).iter().any(|it| it.contains(says)) {
+        waited += 1;
+        assert!(waited < 100, "{:#?}", told(at));
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     // Another time for the same words is no other yes, and what I write myself is mine.
     w.ok(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
     w.say_to(nova, &format!("tool routine {}", json!({"which": id.0, "when": "every 2 hours"})), "pretend").await;

@@ -234,7 +234,7 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let (own, its) = (Some(vec![here.clone()]), w.open_as(ACCOUNT, "/alone"));
     let after = format!("read(); {goes}");
     for (program, only, what) in
-        [(&goes, own.clone(), left("Open", &address, "")), (&after, None, left("Open", &address, ""))]
+        [(&goes, own.clone(), left("Open", &there, "")), (&after, None, left("Open", &there, ""))]
     {
         let answer = runs(&w, its, program, only);
         assert_eq!((answer.end, answer.left), (End::Left, Some(what)), "{program}: {}", answer.text);
@@ -243,12 +243,7 @@ fn once_it_read_what_others_wrote_a_run_opens_only_what_it_should() {
     let reads = [r#"readAll("css=a")"#, "picture()", r#"waitFor("Your order")"#, r#"press("Older letters")"#, "look()"];
     for reads in reads.into_iter().chain([r#"try { press("Nothing like it") } catch (e) {}"#]) {
         let answer = runs(&w, its, &format!("{reads}; {goes}"), None);
-        assert_eq!(
-            (answer.end, answer.left),
-            (End::Left, Some(left("Open", &address, ""))),
-            "{reads}: {}",
-            answer.text
-        );
+        assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &there, ""))), "{reads}: {}", answer.text);
     }
     // To go somewhere brings nothing, not even what a page is called. First there and then to read is free.
     let bare = format!("return [await goto({:?}), await back()].join('|')", w.site.at("/one"));

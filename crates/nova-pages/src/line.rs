@@ -3,12 +3,12 @@
 //! Everything both know stands on one board per page. The program's thread asks for a DevTools call and sleeps until
 //! the board says something; the window's thread, or the person's key, writes on it and rings.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nova_model::{harmless, site_of, sources::Seen};
+use nova_model::{harmless, house_of, site_of, sources::Seen};
 use serde_json::Value;
 
 use crate::log::Log;
@@ -154,6 +154,10 @@ pub struct Board {
     pub paced: bool,
     /// Nobody sits at the agent whose program runs now.
     pub nobody: Option<Alone>,
+    /// The sites that it opened here by their address before it read anything. Where such a page led it is none of them.
+    pub went: Vec<String>,
+    /// The links on the pages that it read, as they stand there. To go along one carries out nothing of its own.
+    pub links: HashSet<String>,
     /// Before this it ended.
     pub left: Option<Undone>,
     /// The words that it looks for: in an address they are its own, and no order of the page.
@@ -202,6 +206,8 @@ impl Board {
         if fresh {
             self.log.is_given();
             self.known = None;
+            self.went.clear();
+            self.links.clear();
         }
         (self.run, self.cut, self.holder) = (run, None, holder);
         self.answers.clear();
@@ -231,7 +237,22 @@ impl Board {
     /// Whether a run may be there: where it is already, and where its routine lets it.
     pub fn reaches(&self, to: &str) -> bool {
         let here = site_of(&self.address).is_some_and(|here| site_of(to) == Some(here));
-        here || self.nobody.as_ref().is_none_or(|it| it.reaches(to))
+        here || self.may_take(to)
+    }
+
+    /// Whether a run may go to an address there that it made up itself: where it wanted to go, and not where a page led it.
+    pub fn may_take(&self, to: &str) -> bool {
+        let went = || site_of(to).is_some_and(|site| self.went.contains(&site));
+        self.nobody.as_ref().is_none_or(|it| it.reaches(to)) || went()
+    }
+
+    /// It opens this by its address.
+    pub fn goes(&mut self, to: &str) {
+        if self.nobody.as_ref().is_some_and(|it| it.only.is_none())
+            && let Some(site) = site_of(to).filter(|it| !self.went.contains(it))
+        {
+            self.went.push(site);
+        }
     }
 
     /// Whether the whole page is kept from there. One that a run of a routine has goes nowhere, by a redirect or by itself,
@@ -252,7 +273,8 @@ impl Board {
         self.log.blocks(to, "nobody sits at this routine, and it only reads");
         // Between two programs too: the next one hears of it.
         if self.left.is_none() {
-            self.leaves("Open", to, "");
+            let whole = to.starts_with("about:") || self.reaches(to);
+            self.leaves("Open", &if whole { to.to_owned() } else { house_of(to) }, "");
         }
         false
     }

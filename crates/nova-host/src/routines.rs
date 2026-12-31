@@ -305,16 +305,22 @@ pub fn where_to(w: &Write, thing: ThingId, person: bool) -> Result<nova_model::A
     Ok(nova_model::Alone { person, only, then })
 }
 
-/// It read something, and this address has a key in it, so it can be out of a letter: to open it can be to say yes. One that the
-/// routine itself names is the person's.
+/// It read something, and this address has a key in it, so it can be out of a letter: to open it can be to say yes. Or it has room
+/// for what was read. One that the routine itself names is the person's.
 pub fn was_given(w: &Write, thing: ThingId, address: &str) -> Result<bool> {
-    if foreign::first(w, thing)?.is_none() || !nova_model::harmless::has_key(address) {
+    use nova_model::harmless::{carries, has_key};
+    if foreign::first(w, thing)?.is_none() || !has_key(address) && !carries(address) {
         return Ok(false);
     }
     let names = routine_of(w, thing)?.is_some_and(|it| it.what.contains(address.trim_end_matches('/')));
     let happened = run_of(w, thing)?.map_or(Ok(None), |run| w.kept::<Behind>(BEHIND, run.0))?;
     let happened = happened.is_some_and(|it| it.brought.contains(address));
     Ok(!names && !(happened && nova_model::site_of(address).as_deref() == Some("github.com")))
+}
+
+/// It reads a page of its run, or works on one. Whatever came of that, and wherever that page has gone meanwhile, this counts.
+pub fn reads(w: &mut Write, thing: ThingId, page: &str) -> Result<()> {
+    if alone(w, thing)? { foreign::comes(w, thing, page) } else { Ok(()) }
 }
 
 /// It opens this by itself.
@@ -755,7 +761,7 @@ impl Look<'_, '_> {
                     return self.leaves(thing.id);
                 }
                 if behind.again >= AGAIN {
-                    self.wrong(it, "It was cut off again and again in the middle.".into(), None)?;
+                    self.wrong(it, with("It was cut off again and again in the middle.", 200), None)?;
                     return self.leaves(id);
                 }
                 let item = ItemId::new();
