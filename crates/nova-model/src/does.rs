@@ -34,7 +34,7 @@ pub const NOT_FOR: [(&str, &[&str]); 4] = [
             "settings",
         ],
     ),
-    (ALONE, &["run", "draw", "borrow", "app", "open", "remember", "settings"]),
+    (ALONE, &["draw", "borrow", "app", "remember", "settings"]),
     (READS, &["run", "draw", "borrow"]),
     (PROGRAM, &["inbox", "find_tool", "use_tool"]),
 ];
@@ -50,6 +50,13 @@ pub struct Does {
     pub about: &'static str,
     /// Who does not get this tool is not offered it.
     pub tool: &'static str,
+}
+
+impl Does {
+    /// One tool opens pages and commands, and with nobody there it opens only pages.
+    pub fn is_for(&self, who: &[&str]) -> bool {
+        !refused(who, self.tool) && !(self.key == "terminal" && who.contains(&ALONE))
+    }
 }
 
 const fn it(key: &'static str, name: &'static str, about: &'static str, tool: &'static str) -> Does {

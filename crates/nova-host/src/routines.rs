@@ -3,7 +3,8 @@
 //! does not matter when the host dies: the next look goes on from what is there.
 //!
 //! A run may read. What goes further is asked of the person first, by the agent's own program (`guarded`) and here, by
-//! the tools that a run and its helpers do not have. See `alone`.
+//! the tools that a run and its helpers do not have. See `alone`. On a page of the web it works as they do, and leaves out
+//! what is not known to be harmless: its result names that, whatever its agent says. See `leaves_out`.
 
 mod clock;
 
@@ -39,6 +40,12 @@ use uuid::Uuid;
 /// Under these names the store keeps what no window sees: what lies behind a run, what is to be begun beside its time,
 /// and what happened that a routine has heard of.
 const BEHIND: &str = "run";
+/// What a run did not do on a page, by the thread of the run, and the sites that it opened before it read anything.
+const LEFT: &str = "run-left";
+const SITES: &str = "run-sites";
+/// A run that came to nothing without a window, by its routine.
+const NEEDS: &str = "routine-needs-window";
+const OPEN_NOVA: &str = "Open Nova, and it runs.";
 const SOON: &str = "soon";
 const MET: &str = "met";
 /// So many runs a routine shows.
@@ -213,16 +220,111 @@ fn soonest(it: &Routine, now: Ms, from: Ms) -> Option<Ms> {
 
 /// A thread in which nobody sits: a run of a routine, or a helper that one started.
 pub fn alone(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(run_of(w, thing)?.is_some())
+}
+
+/// The run that this thread is, or that it helps.
+fn run_of(w: &Write, thing: ThingId) -> Result<Option<ThingId>> {
     let mut at = thing;
     for _ in 0..8 {
         if w.thing(at)?.is_some_and(|thing| thing.routine.is_some()) {
-            return Ok(true);
+            return Ok(Some(at));
         }
-        let Some(by) = w.chain(at)?.by else { return Ok(false) };
+        let Some(by) = w.chain(at)?.by else { return Ok(None) };
         at = by;
     }
     // Nobody knows where it comes from, so it may less.
-    Ok(true)
+    Ok(Some(at))
+}
+
+/// Whether the page is of the same run.
+pub fn of_one(w: &Write, thing: ThingId, from: Option<ThingId>) -> Result<bool> {
+    let its = from.map_or(Ok(None), |from| run_of(w, from))?;
+    Ok(its.is_some() && its == run_of(w, thing)?)
+}
+
+fn routine_of(w: &Write, thing: ThingId) -> Result<Option<Routine>> {
+    let run = run_of(w, thing)?.map_or(Ok(None), |run| w.thing(run))?;
+    run.and_then(|run| run.routine).map_or(Ok(None), |id| w.routine(id))
+}
+
+/// Something that a run did not do on a page. `said`: worth a word also when there is nothing new.
+#[derive(PartialEq, Serialize, Deserialize)]
+struct LeftOut {
+    what: String,
+    said: bool,
+}
+
+pub fn leaves_out(w: &mut Write, thing: ThingId, what: String, said: bool) -> Result<()> {
+    let Some(run) = run_of(w, thing)? else { return Ok(()) };
+    let mut all = w.kept::<Vec<LeftOut>>(LEFT, run.0)?.unwrap_or_default();
+    let new = LeftOut { what, said };
+    if all.contains(&new) || all.len() >= 100 {
+        return Ok(());
+    }
+    all.push(new);
+    w.keep(LEFT, run.0, Some(&all))
+}
+
+/// One line for the end of its result, and whether that alone is worth a word.
+fn all_left(w: &Write, run: ThingId) -> Result<Option<(String, bool)>> {
+    const FEW: usize = 5;
+    let mut all = w.kept::<Vec<LeftOut>>(LEFT, run.0)?.unwrap_or_default();
+    if all.is_empty() {
+        return Ok(None);
+    }
+    all.sort_by_key(|it| !it.said);
+    let more = all.len().saturating_sub(FEW);
+    let more = if more > 0 { format!("; and {more} more") } else { String::new() };
+    let few: Vec<_> = all.iter().take(FEW).map(|it| &*it.what).collect();
+    Ok(Some((format!("Left out: {}{more}.", few.join("; ")), all[0].said)))
+}
+
+/// Where a run opens addresses that it wrote itself, and writes. Anywhere, until something from outside came into its talk:
+/// from then on that could have told it what to carry where. A site where it is signed in as the person counts too, and that
+/// only the window knows.
+pub fn only(w: &Write, thing: ThingId) -> Result<Option<Vec<String>>> {
+    let Some(run) = run_of(w, thing)? else { return Ok(None) };
+    if foreign::first(w, thing)?.is_none() {
+        return Ok(None);
+    }
+    let mut all = w.kept::<Vec<String>>(SITES, run.0)?.unwrap_or_default();
+    all.extend(routine_of(w, thing)?.map(|it| nova_model::sites_in(&it.what)).unwrap_or_default());
+    // What happened came from there.
+    if w.kept::<Behind>(BEHIND, run.0)?.is_some_and(|it| !it.brought.is_empty()) {
+        all.push("github.com".into());
+    }
+    all.sort();
+    all.dedup();
+    Ok(Some(all))
+}
+
+/// It read something, and this address has a key in it, so it can be out of a letter: to open it can be to say yes. One that the
+/// routine itself names is the person's.
+pub fn was_given(w: &Write, thing: ThingId, address: &str) -> Result<bool> {
+    if foreign::first(w, thing)?.is_none() || !nova_model::harmless::has_key(address) {
+        return Ok(false);
+    }
+    let names = routine_of(w, thing)?.is_some_and(|it| it.what.contains(address.trim_end_matches('/')));
+    let happened = run_of(w, thing)?.map_or(Ok(None), |run| w.kept::<Behind>(BEHIND, run.0))?;
+    let happened = happened.is_some_and(|it| it.brought.contains(address));
+    Ok(!names && !(happened && nova_model::site_of(address).as_deref() == Some("github.com")))
+}
+
+/// It opens this by itself.
+pub fn opens(w: &mut Write, thing: ThingId, address: &str) -> Result<()> {
+    let Some((run, site)) = run_of(w, thing)?.zip(nova_model::site_of(address)) else { return Ok(()) };
+    let mut all = w.kept::<Vec<String>>(SITES, run.0)?.unwrap_or_default();
+    if all.contains(&site) || foreign::first(w, thing)?.is_some() {
+        return Ok(());
+    }
+    all.push(site);
+    w.keep(SITES, run.0, Some(&all))
+}
+
+/// Its page needs a window, and there is none. The run is begun again when there is one.
+pub fn needs_window(w: &mut Write, thing: ThingId) -> Result<()> {
+    routine_of(w, thing)?.map_or(Ok(()), |it| w.keep(NEEDS, it.id.0, Some(&true)))
 }
 
 /// What the person does with a routine, and what Nova does for them.
@@ -266,6 +368,7 @@ pub fn perform(w: &mut Write, act: &DoRoutine, nova: ThingId) -> Result<Then> {
         DoRoutine::Drop { id } => {
             let it = found(w, *id)?;
             w.delete_routine(*id)?;
+            w.keep::<bool>(NEEDS, id.0, None)?;
             decisions::helps(w, *id)?;
             if let Some(thing) = runs(&it)
                 && w.thing(thing)?.is_some_and(|thing| thing.busy())
@@ -419,6 +522,8 @@ struct Look<'a, 'b> {
     price: &'a dyn Fn(&str, &str) -> Option<Price>,
     /// For so long nobody looked.
     slept: Ms,
+    /// One is open on this computer.
+    window: bool,
     orders: Vec<(ThingId, Order)>,
     /// When there is something to do next.
     next: Option<Ms>,
@@ -442,11 +547,12 @@ impl Host {
         let Some(asks) = asks else { return Ok((now(), again)) };
         let who = if asks { Some(self.who_works_alone().await) } else { None };
         let price = self.price();
+        let window = self.core().has_window();
         let done = self.change(|w| {
             // By the clock that this look goes by, or one that jumps on the way to it is not noticed.
             let slept = Some(w.now - last).filter(|it| *it > SLEPT).unwrap_or(0);
             let (orders, nova) = (vec![], self.nova);
-            let mut look = Look { w, nova, who, can, price: &price, slept, orders, next: again };
+            let mut look = Look { w, nova, who, can, price: &price, slept, window, orders, next: again };
             look.all()?;
             Ok(((look.w.now, look.next), look.orders))
         });
@@ -516,6 +622,16 @@ impl Look<'_, '_> {
                 self.due(it)?;
             }
         }
+        for it in all.iter_mut().filter(|it| self.window && runs(it).is_none()) {
+            if self.needs(it)? {
+                self.w.keep::<bool>(NEEDS, it.id.0, None)?;
+                let brought =
+                    self.w.kept::<Behind>(BEHIND, it.runs.iter().find_map(|run| run.thing).unwrap_or(self.nova).0)?;
+                if it.paused.is_none() {
+                    soon(self.w, it.id, brought.map(|it| it.brought).unwrap_or_default())?;
+                }
+            }
+        }
         for (id, soon) in self.w.all_kept::<Soon>(SOON)? {
             let it = all.iter_mut().find(|it| it.id == soon.routine);
             // One thing after the other: what happened is not forgotten because it is at the last one.
@@ -542,6 +658,10 @@ impl Look<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn needs(&self, it: &Routine) -> Result<bool> {
+        Ok(self.w.kept::<bool>(NEEDS, it.id.0)?.is_some())
     }
 
     fn waits_until(&mut self, at: Ms) {
@@ -583,10 +703,20 @@ impl Look<'_, '_> {
                 _ => None,
             })
         };
+        let left = all_left(self.w, id)?;
+        // Whatever becomes of it, what it left out stands behind that.
+        let with = |says: &str, most: usize| match &left {
+            Some((left, _)) => format!("{}\n\n{left}", words::clip(says, most)),
+            None => says.to_owned(),
+        };
+        let needs = self.needs(it)?;
+        if needs && !matches!(end, Some((Why::Done | Why::CutOff, _))) {
+            self.w.keep::<bool>(NEEDS, it.id.0, None)?;
+        }
         match end {
             _ if behind.over => {
                 let long = if it.minutes == 1 { "a minute".into() } else { format!("{} minutes", it.minutes) };
-                self.wrong(it, format!("It took longer than {long}, so Nova stopped it."), None)?;
+                self.wrong(it, with(&format!("It took longer than {long}, so Nova stopped it."), 200), None)?;
             }
             Some((Why::CutOff, _)) => {
                 if let Some(id) = behind.continuation
@@ -610,13 +740,19 @@ impl Look<'_, '_> {
                 self.waits_until(self.w.now + Ms::from(it.minutes) * 60_000);
                 return Ok(());
             }
-            Some((Why::Failed(words), _)) => self.wrong(it, words.clone(), Some(&behind))?,
-            Some((Why::Limit { .. }, _)) => self.wrong(it, "The plan's limit is reached.".into(), None)?,
+            Some((Why::Failed(words), _)) => self.wrong(it, with(words, 200), Some(&behind))?,
+            Some((Why::Limit { .. }, _)) => self.wrong(it, with("The plan's limit is reached.", 200), None)?,
             Some((Why::Stopped, _)) | None => self.came(it, Came::Stopped),
+            // Its agent may call that done or not. Nothing was, and it does not count for how often it may run.
+            Some((Why::Done, _)) if needs => {
+                it.today.1 = it.today.1.saturating_sub(1);
+                self.came(it, Came::LeftOut { why: OPEN_NOVA.into(), times: 1 });
+                self.tell(it, Some(id), OPEN_NOVA)?;
+            }
             Some((Why::Done, run)) => {
                 let says = last(run).unwrap_or_else(|| "Done.".into());
                 if says.to_lowercase().starts_with(CANNOT) {
-                    self.wrong(it, says, Some(&behind))?;
+                    self.wrong(it, with(&says, 200), Some(&behind))?;
                     return self.leaves(id);
                 }
                 if behind.larger && !it.chosen {
@@ -626,14 +762,17 @@ impl Look<'_, '_> {
                 if std::mem::take(&mut it.wrong) > 0 {
                     decisions::helps(self.w, it.id)?;
                 }
-                self.came(it, Came::Done(words::line(&says)));
-                if says.trim_end_matches('.').to_lowercase() != QUIET {
+                let quiet = says.trim_end_matches('.').to_lowercase() == QUIET;
+                let (left, loud) = left.unwrap_or_default();
+                self.came(it, Came::Done(words::line(if quiet && loud { &left } else { &says })));
+                if !quiet || loud {
                     let late = it.runs[0].late.map(|at| {
                         format!("\n\nLate: it was due {}, and the computer slept or was off.", said(at, self.w.now))
                     });
                     let more = if says.len() > SAYS { "\n\nThe rest is in the session." } else { "" };
                     let says = words::clip(&says, SAYS);
-                    self.tell(it, Some(id), &format!("{says}{more}{}", late.unwrap_or_default()))?;
+                    let left = if left.is_empty() { left } else { format!("\n\n{left}") };
+                    self.tell(it, Some(id), &format!("{says}{more}{}{left}", late.unwrap_or_default()))?;
                 }
             }
         }
@@ -771,6 +910,8 @@ impl Look<'_, '_> {
         }
         if runs(it).is_some() {
             left_out(it, now, day, "It was still at the one before.".into());
+        } else if self.needs(it)? {
+            left_out(it, now, day, OPEN_NOVA.into());
         } else if now - due > DAY {
             left_out(it, now, day, format!("It was due {}, more than a day ago.", said(due, now)));
             let words = format!("This was due {}, and the computer was off. I did not do it so late.", said(due, now));

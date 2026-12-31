@@ -508,6 +508,8 @@ struct Window {
     short_times: bool,
     /// It gets only what changed in a row: see `Core::told`.
     changes: bool,
+    /// On a page it leaves out what goes further than reading, for a run of a routine.
+    leaves_out: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
@@ -989,7 +991,7 @@ async fn first(
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    nova_link::Greeting::Hello { protocol, window: name, short_times, changes, .. }: nova_link::Greeting,
+    nova_link::Greeting::Hello { protocol, window: name, short_times, changes, leaves_out }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,
@@ -1027,6 +1029,7 @@ async fn listen(
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
         changes: changes && device.is_some() && person.is_none(),
+        leaves_out,
         open: HashSet::new(),
         pages: vec![],
         rests: vec![],
@@ -1387,6 +1390,8 @@ impl Host {
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
                     core.says_unheard();
+                    // A routine can wait for a window.
+                    self.routine.notify_one();
                 }
             }
             Up::Open { thing, since, last } => {

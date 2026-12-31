@@ -62,6 +62,7 @@ fn works(nova: &Nova, thread: ThingId) -> bool {
 /// read where it was when they named it, and it does not keep it.
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
     let PageAsk { id, page, by, limit, want, given, person, alone } = ask;
+    let person = person || alone.as_ref().is_some_and(|it| it.person);
     signed::follows(nova);
     #[cfg(test)]
     if let Some(site) = super::page(nova, page).and_then(|it| site_of(&it.address))

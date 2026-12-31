@@ -345,11 +345,11 @@ impl Desk {
     fn tools(&self, thing: ThingId, plain: &str) -> Vec<(usize, Offer)> {
         let Some(who) = self.stands_as(thing) else { return vec![] };
         let may = |tool: &str| !does::refused(&who, tool);
-        let lent = self.lent.iter().filter(|it| it.to == thing && may("run")).map(|it| {
+        let lent = self.lent.iter().filter(|it| it.to == thing && may("borrow")).map(|it| {
             let name: String = it.name.chars().take(TITLE).collect();
             (does::one(does::WINDOW, &it.id.0.to_string(), name.trim()), "Lent to this session")
         });
-        let own = does::ALL.iter().filter(|it| may(it.tool)).map(|it| (format!("{TOOL}{}", it.key), it.about));
+        let own = does::ALL.iter().filter(|it| it.is_for(&who)).map(|it| (format!("{TOOL}{}", it.key), it.about));
         lent.chain(own).filter_map(|(what, about)| tool(OURS[0], what, about, plain)).collect()
     }
 

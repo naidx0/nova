@@ -3,7 +3,7 @@
 //! the provider reads the whole talk anew. What changed since goes once with the next message.
 
 use crate::{Host, browser, door, health, lock, rooms, routines, servers, tools::plain};
-use nova_mcp::{PROGRAM, refused};
+use nova_mcp::{ALONE, PROGRAM, refused};
 use nova_model::{
     Ms, Pick, Rights, ThingId, of_account,
     servers::Works,
@@ -164,7 +164,8 @@ fn begins(computer: &str, system: &str, who: &[&str], it: &Facts) -> String {
     }
     if !refused(who, "open") {
         text += &format!("\n{}", if it.web.is_empty() { BROWSER } else { &it.web });
-        if it.rights != FREE && !who.contains(&PROGRAM) {
+        // Who runs alone asks nobody.
+        if it.rights != FREE && !who.contains(&PROGRAM) && !who.contains(&ALONE) {
             text += &format!(" {SIGNED_IN}");
         }
     }

@@ -97,6 +97,15 @@ const APPEARS: Duration = Duration::from_secs(5);
 pub const MORE_TIME: Duration = Duration::from_secs(2);
 const SLOW: &str = "It did not answer in time. Read it before you go on.";
 const NO_WINDOW: &str = "No window of Nova is open";
+const NO_WINDOW_YET: &str = "No window of Nova is open, and a page needs one. End your turn now: Nova tells the person, and begins this \
+                             again by itself when there is one.";
+const OLDER: &str = "The window with this page is one of an older Nova, where nobody would leave out a press for you. So nothing \
+                     was done. Read is free. Say at the end that Nova has to be updated there.";
+const NOBODY: &str =
+    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.";
+const LEFT: &str = "Nobody sits here, so this address was left out, and Nova tells the person so by itself. Once you read what \
+                    others wrote, you open by yourself only sites that the routine names, or that you opened before. Where the \
+                    person is signed in, go there with goto on a page that you have. Links on a page you can press.";
 /// How to work on a page, told once to each run that reads one.
 pub const GUIDE: &str = include_str!("page.md");
 /// How to draw on a canvas, once.
@@ -880,21 +889,16 @@ impl Host {
                 )
             }
             // These go further than reading, and none of them asks the person first.
-            Want::Run { .. }
-            | Want::Draw { .. }
+            Want::Draw { .. }
             | Want::Borrow { .. }
             | Want::App { .. }
-            | Want::Open { .. }
             | Want::Remember { .. }
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
                 if alone =>
             {
-                refuse(
-                    NoCode::Forbidden,
-                    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.",
-                )
+                refuse(NoCode::Forbidden, NOBODY)
             }
             // Its own program knows nothing of what these do.
             Want::Run { .. }
@@ -962,6 +966,12 @@ impl Host {
                 done => done.map(only),
             },
             Want::Borrow { window, why } => self.borrow_window(active_call()?, &window, &why).await.map(only),
+            // A yes to that would change nothing: the page leaves out what goes further all the same.
+            Want::Run { ask: Some(_), .. } if alone => refuse(
+                NoCode::Forbidden,
+                "Nobody sits here, so nobody is asked before a program. Run it without ask: what goes further than reading and \
+                 filling in is left out by itself, and Nova tells the person.",
+            ),
             Want::Run { page, ask: Some(ask), .. }
                 if let Some(no) = self.lets(thing, it.id, &page, ask.clone()).await.transpose() =>
             {
@@ -1581,7 +1591,8 @@ impl Host {
         page: &str,
         program: String,
     ) -> Result<(String, Vec<String>)> {
-        if let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
+        let alone = self.write(Keep::Soon, |w| routines::alone(w, thing))?;
+        if !alone && let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
             return Ok(drew);
         }
         let (page, folder, again) = self.write_open(|w, needed| {
@@ -1593,6 +1604,15 @@ impl Host {
                      use `draw`.",
                 );
             };
+            if me.alone {
+                if !is_web(&page.kind) {
+                    return refuse(NoCode::Forbidden, NOBODY);
+                }
+                if !routines::of_one(w, thing, page.from)? {
+                    let why = "This page is another session's, and nobody sits here. Open the address yourself.";
+                    return refuse(NoCode::Forbidden, why);
+                }
+            }
             self.uses(w, needed, thing, &mut page)?;
             let again = w.item(ItemId(id))?.is_some();
             if !again {
@@ -2114,9 +2134,9 @@ impl Host {
     }
 
     /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
-    /// be one for them too, not where nobody sits, and not where another program would read what is there.
+    /// be one for them too, and not where another program would read what is there.
     fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
-        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)? && door::behind(w, thing)?.is_none())
+        Ok(rooms::table(w, thing)?.is_none() && door::behind(w, thing)?.is_none())
     }
 
     /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows
@@ -2136,6 +2156,12 @@ impl Host {
         let it = Signs { thing, page, site: site.to_owned() };
         let asks = self.write(Keep::Soon, |w| {
             if !Self::has_person(w, thing)? {
+                return Ok(None);
+            }
+            if routines::alone(w, thing)? {
+                // Nobody sits there to say yes, so this one is a no.
+                let what = format!("your sign-in at {}, because agents ask first there", nova_model::clip(site, 80));
+                routines::leaves_out(w, thing, what, false)?;
                 return Ok(None);
             }
             for (id, was) in w.all_kept::<Signs>(SIGNS)? {
@@ -2208,7 +2234,7 @@ impl Host {
                 && !t.settled
                 && t.from.or(t.with) == Some(thing)
         };
-        let (turn, wake, person) = self.write(Keep::Soon, |w| {
+        let (turn, wake, person, alone) = self.write(Keep::Soon, |w| {
             let wake = own(page) && w.thing(thing)?.is_some_and(|t| t.busy());
             let Some(turn) = w.turn(thing)? else {
                 return refuse(NoCode::Failed, "Your turn has ended.");
@@ -2216,7 +2242,10 @@ impl Host {
             if w.item(ItemId(id))?.and_then(|it| it.run) != Some(turn.run) {
                 return refuse(NoCode::Failed, "Your turn has ended.");
             }
-            Ok((turn, wake, Self::has_person(w, thing)?))
+            let person = Self::has_person(w, thing)?;
+            let alone = routines::alone(w, thing)?;
+            let alone = if alone { Some(nova_model::Alone { person, only: routines::only(w, thing)? }) } else { None };
+            Ok((turn, wake, person && alone.is_none(), alone))
         })?;
         let limit = self.limits.page.min(self.patience(&turn.agent));
         let started = turn.run;
@@ -2229,13 +2258,22 @@ impl Host {
             if !core.store.write(Keep::Soon, |w| self.wanted(w, who)).is_ok_and(|(wanted, _)| wanted) {
                 return Some(refuse(NoCode::Failed, "Your turn has ended."));
             }
+            if !core.has_window() && alone.is_some() {
+                let kept = core.store.write(Keep::Disk, |w| routines::needs_window(w, thing));
+                return Some(kept.and_then(|_| refuse(NoCode::Missing, NO_WINDOW_YET)));
+            }
             if !core.has_window() {
                 return Some(refuse(
                     NoCode::Missing,
                     format!("{NO_WINDOW}, so nobody can work on this page. Say so to the person."),
                 ));
             }
-            let has = core.windows.iter().filter(|(_, w)| w.pages.contains(&page.id));
+            let mut has = core.windows.iter().filter(|(_, w)| w.pages.contains(&page.id)).peekable();
+            let knows = |w: &crate::Window| alone.is_none() || want == PageWant::Look || w.leaves_out;
+            if has.peek().is_some() && !core.windows.values().any(|w| w.pages.contains(&page.id) && knows(w)) {
+                return Some(refuse(NoCode::Missing, OLDER));
+            }
+            let has = has.filter(|(_, w)| knows(w));
             // For a drawing its file is enough, so any window of this computer can do it. Best is the one where the person
             // sees it, or will: the small one over other programs has nothing but Nova's own talk.
             let sees = |w: &crate::Window| {
@@ -2269,7 +2307,7 @@ impl Host {
                 want: want.clone(),
                 given: given.clone().unwrap_or_default(),
                 person,
-                alone: None,
+                alone: alone.clone(),
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))
@@ -2277,7 +2315,13 @@ impl Host {
         let (window, line, answer) =
             timeout_at(there, come).await.unwrap_or_else(|_| refuse(NoCode::Missing, nobody))?;
         let words = "The window with this page was closed in the middle. Read the page before you go on.";
-        self.by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), limit + MORE_TIME, words).await
+        let answer = (window, &line, answer);
+        let done = self.by_hand((thing, proof, id), Some((call, started)), answer, limit + MORE_TIME, words).await?;
+        if let Some(left) = &done.left {
+            let left = nova_model::left(left);
+            self.write(Keep::Disk, |w| routines::leaves_out(w, thing, left, true))?;
+        }
+        Ok(done)
     }
 
     /// The turn and pass stay locked until the lending window has the request.
@@ -2805,6 +2849,28 @@ impl Host {
         tokio::spawn(async move { host.used(Use { proof, id, want }).await });
     }
 
+    /// Whether one may open this while nobody sits there: a page of the web, at an address that does nothing by itself and
+    /// carries nothing out.
+    fn opens_alone(self: &Arc<Self>, thing: ThingId, kind: &Kind) -> Result<()> {
+        let Kind::Page { url, .. } = kind else { return refuse(NoCode::Forbidden, NOBODY) };
+        if !is_web(kind) {
+            return refuse(NoCode::Forbidden, NOBODY);
+        }
+        if !self.core().has_window() {
+            self.write(Keep::Disk, |w| routines::needs_window(w, thing))?;
+            return refuse(NoCode::Missing, NO_WINDOW_YET);
+        }
+        let may = self.write(Keep::Disk, |w| {
+            let alone = nova_model::Alone { person: true, only: routines::only(w, thing)? };
+            if nova_model::harmless::only_opens(url) && alone.reaches(url) && !routines::was_given(w, thing, url)? {
+                return routines::opens(w, thing, url).map(|()| true);
+            }
+            let left = nova_model::Undone { does: "Open".into(), what: url.clone(), site: String::new() };
+            routines::leaves_out(w, thing, nova_model::left(&left), true).map(|()| false)
+        })?;
+        if may { Ok(()) } else { refuse(NoCode::Forbidden, LEFT) }
+    }
+
     /// `reads`: it is to be worked on, and not shown. `asked`: the person wants to see it.
     pub(crate) async fn open(
         self: &Arc<Self>,
@@ -2815,13 +2881,16 @@ impl Host {
         (reads, asked, wake): (bool, bool, bool),
     ) -> Result<(ThingId, String)> {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
-        let what = what.trim().to_owned();
+        let (alone, what) = (me.alone, what.trim().to_owned());
         let look = move || place(&me, &what);
         let (kind, name) =
             spawn_blocking(look).await.unwrap_or_else(|_| refuse(NoCode::Failed, "This could not be opened."))?;
         self.core().ends_free();
+        if alone {
+            self.opens_alone(thing, &kind)?;
+        }
         let command = matches!(kind, Kind::Terminal { .. });
-        let behind = reads && matches!(kind, Kind::Page { .. }) && kind.file().is_none();
+        let behind = (reads || alone) && is_web(&kind);
         let loads = matches!(kind, Kind::Page { .. }) && !self.core().has_window();
         let loads = if loads { format!(" {NO_WINDOW}, so it loads when there is one.") } else { String::new() };
         let (it, again, gone) = self.write_open(|w, needed| {
@@ -3540,6 +3609,11 @@ struct Signs {
     site: String,
 }
 
+/// A page of the web, and no file or command.
+fn is_web(kind: &Kind) -> bool {
+    matches!(kind, Kind::Page { .. }) && kind.file().is_none()
+}
+
 fn site_said(answer: &Answer) -> SiteMay {
     match answer {
         Answer::Picked(it) if *it == [0] => SiteMay::Everywhere,
@@ -3547,6 +3621,12 @@ fn site_said(answer: &Answer) -> SiteMay {
         Answer::Words(it) if it == nova_model::JUST_THIS => SiteMay::Once,
         _ => SiteMay::No,
     }
+}
+
+/// With Bypass agents have the sign-ins without a question. So has a run, which leaves out what goes further by itself.
+fn signs_freely(w: &mut Write, thing: ThingId) -> Result<bool> {
+    let run = routines::alone(w, thing)? && rooms::table(w, thing)?.is_none();
+    Ok(crate::turn::is_free(w, thing, None)? || run && health::rights_of(w, thing)? == Rights::All)
 }
 
 impl Core {
@@ -3565,7 +3645,7 @@ impl Core {
     /// Whether this thread has the sign-in there without a question. The windows hear it before they are asked for the page
     /// again.
     fn frees(&mut self, thing: ThingId, site: &str) -> Result<bool> {
-        if !self.store.write(Keep::Soon, |w| crate::turn::is_free(w, thing, None))?.0 {
+        if !self.store.write(Keep::Soon, |w| signs_freely(w, thing))?.0 {
             return Ok(false);
         }
         let one = (thing, site.to_owned());
@@ -3585,7 +3665,7 @@ impl Core {
         let still = self.store.write(Keep::Soon, |w| {
             let mut still = vec![];
             for it in &all {
-                if w.thing(it.0)?.is_some() && crate::turn::is_free(w, it.0, None)? {
+                if w.thing(it.0)?.is_some() && signs_freely(w, it.0)? {
                     still.push(it.clone());
                 }
             }
