@@ -1042,6 +1042,8 @@ pub const SENT: &str = "Sent";
 pub const STEERED: &str = "Steered";
 /// What that is.
 pub const WHAT_STEERED: &str = "It read this and went on";
+/// In the "+" of the box, while one works that would take it at once.
+pub const SEND_LATER: &str = "Send when it is done";
 /// What "Send now" does.
 pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.

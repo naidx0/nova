@@ -466,9 +466,9 @@ fn a_session_that_is_settled_goes_from_its_place_and_the_others_follow() {
     assert_eq!(line(&mut s, "One")[1], goes[1]);
 }
 
-/// Whoever settles something, or closes a terminal that runs on, has to see where it went before they need it.
+/// Whoever settles something has to see where it went before they need it. A closed tab is no session and is not there.
 #[test]
-fn settled_appears_at_the_foot_with_the_first_item_and_has_the_closed_tabs_too() {
+fn settled_appears_at_the_foot_with_the_first_item_and_has_no_closed_tab() {
     let mut s = Screen::new();
     // The first item brings the heading with it. Before that there is nothing to open.
     assert!(s.all("#settled").is_empty());
@@ -480,8 +480,10 @@ fn settled_appears_at_the_foot_with_the_first_item_and_has_the_closed_tabs_too()
     let shell = crate::terminal::tests::shell(&mut s);
     assert!(s.all("#settled").is_empty(), "what has a tab is not put away");
     s.window.nova.act(|d| d.close_tab(d.tab().unwrap().id));
+    s.run(400.0);
+    assert!(s.all("#settled").is_empty(), "a terminal that runs on without its tab is no session");
     s.window.nova.act(|d| d.settle(thread, true));
-    s.until("both are there", |s| !s.all("#settled").is_empty() && s.says("#settled") == "Settled2");
+    s.until("it is there", |s| !s.all("#settled").is_empty() && s.says("#settled") == "Settled1");
     let [list, foot] = [".list", "#settled"].map(|it| {
         let node = s.one(it);
         s.rect(node)
@@ -497,7 +499,7 @@ fn settled_appears_at_the_foot_with_the_first_item_and_has_the_closed_tabs_too()
     let first = at(&mut s, ".rest")[3];
     let mut tops: Vec<_> = (0..40).map(|_| (s.frame(), at(&mut s, "#settled")[1]).1).collect();
     tops.dedup();
-    assert_eq!(s.all(".rest .session").len(), 2);
+    assert_eq!(s.all(".rest .session").len(), 1);
     assert!(
         tops.len() > 3 && tops.is_sorted_by(|a, b| a > b),
         "its head goes up with what comes, it does not jump: {tops:?}"
@@ -511,13 +513,16 @@ fn settled_appears_at_the_foot_with_the_first_item_and_has_the_closed_tabs_too()
     assert_eq!((at(&mut s, "#settled"), s.all(".rest").len()), (foot, 0));
     s.press("#settled");
     s.run(400.0);
-    assert_eq!(s.all(".rest .session").len(), 2);
+    assert_eq!(s.all(".rest .session").len(), 1);
     // One that is open to be read stays there, and is the chosen line.
     s.press(&format!("#side-{thread}"));
     s.until("it is open", |s| s.says(".answer").contains("Done with it"));
-    assert_eq!((s.says("#settled").as_str(), s.all(".rest .session.on").len()), ("Settled2", 1));
-    let line = s.window.ui.get_element_by_id(&format!("side-{shell}")).unwrap();
-    s.press_with(line, PointerButton::Primary);
+    assert_eq!((s.says("#settled").as_str(), s.all(".rest .session.on").len()), ("Settled1", 1));
+    // What was closed is at the small arrow, and one press has it again.
+    s.press("#closed-tabs");
+    s.run(300.0);
+    s.press(".all-tabs > .all-go");
+    s.run(100.0);
     assert!(s.window.nova.desk.tab().unwrap().pane_of(View::Thing(shell)).is_some(), "it has its tab again");
     assert_eq!(s.says("#settled"), "Settled1");
 }
@@ -556,6 +561,17 @@ fn page(s: &mut Screen, name: &str) -> u64 {
     s.window.nova.desk.tab().unwrap().id
 }
 
+/// A session beside the others that is done and put away.
+fn settled_one(s: &mut Screen) {
+    s.press("#new-tab");
+    s.say("say Done with it");
+    s.until("an answer", |s| s.says(".pane.on .answer").contains("Done with it"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+    let done = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.settle(done, true));
+    s.until("it is put away", |s| !s.all("#settled").is_empty());
+}
+
 /// A list that shows what is inside a session as well is one in which nobody finds the session.
 #[test]
 fn the_list_has_sessions_and_under_the_line_the_open_pages_and_nothing_that_is_inside_a_session() {
@@ -570,9 +586,8 @@ fn the_list_has_sessions_and_under_the_line_the_open_pages_and_nothing_that_is_i
     assert_eq!((s.all(".list .session").len(), s.all(".opened-all, .pages-part").len()), (1, 0));
     assert!(!s.says(".left").contains("Terminal") && !s.says(".left").contains("Changes"), "{}", s.says(".left"));
 
-    // A closed terminal keeps the heading present while pages come and go.
-    crate::terminal::tests::shell(&mut s);
-    s.window.nova.act(|d| d.close_tab(d.tab().unwrap().id));
+    // One that is settled keeps the heading present while pages come and go.
+    settled_one(&mut s);
     s.until("put away", |s| !s.all("#settled").is_empty());
     let docs = page(&mut s, "Stripe docs");
     let shop = page(&mut s, "shop.local");
@@ -698,8 +713,7 @@ fn many_pages_take_the_room_the_sessions_leave_and_the_one_in_front_is_in_sight(
 fn a_group_begins_at_20_what_is_in_it_at_36_and_every_end_stops_20_before_the_right() {
     let mut s = Screen::new();
     two(&mut s);
-    crate::terminal::tests::shell(&mut s);
-    s.window.nova.act(|d| d.close_tab(d.tab().unwrap().id));
+    settled_one(&mut s);
     page(&mut s, "Stripe docs");
     let first = s
         .window
