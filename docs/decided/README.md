@@ -3,6 +3,84 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 91. A way of working that Nova holds
+
+**Asked for**, 30 December 2026. A post about OMP, with the picture of a state machine
+
+> I saw on Twitter someone say, "I love OMP because you can make a state machine for how you prefer it to work and put it all under a profile to run a few tasks and get rid of it if it's bad."
+
+**So:** One says once how one likes to work (look first, ask me before you build, tests pass, another agent reads it). Nova holds the steps for every agent, one tries it on a few pieces of work and throws it away with one press.
+
+**Where it stands:** Four ways are drawn; the choice is open.
+
+## 90. The name of a session says what it is about
+
+**Not like this**, 30 December 2026. The list, with a picture of many sessions with one name
+
+> A lot of lanes are getting the name "Initialized Nova session," which is kind of annoying. Why would it be "Initialized Nova session"? See we can do with that to fix it.
+
+**So:** A name made of Nova's own words (what an agent is told at the start) is never taken. Then Nova names it by what the person wrote.
+
+**Where it stands:** Mended: naid/named-for-the-person, a6a65648bc, for 0.0.11.
+
+## 89. The sign of Chrome, and of every program
+
+**Not like this**, 30 December 2026. Four ways for the first start and the settings
+
+> The Chrome logo looks bad by the way.
+
+**So:** The white tile of the Mac with a tiny logo in it is not it. The round sign as everybody knows it, sharp, without a square, as large as its neighbours; the same for every program that has a round one. It comes from the program itself, no copy in the repository.
+
+**Where it stands:** With 85 and 86, and at every other place where a program is shown.
+
+## 88. The list: one, two or three lines, each in its best way
+
+**Decided**, 30 December 2026. Four lists, second round: Rows that breathe, By computer, One line and a card, Signs that stay
+
+> I don't like this yes-or-no thing when it expands. Rows that breathe is actually not bad either. Definitely expand part ... One line and a card looks good for when there is one line because remember, 1, 2, 3 lines, be able to choose ... I think you have to choose for me on that one. Rows that breathe probably is good just because of how the thing floats ... That's a two-line version. One-line version is the one line and the card. Simple as that. For three lines the one with the card is also good.
+
+**So:** One chooses one, two or three lines; two is what one begins with. One line: a quiet row, and a card beside it when the pointer rests. Two: rows that breathe, what rests is small, what asks opens for its whole question. Three: three lines and the same card. No Yes and No in the list, neither in a row (red) nor on the card: one answers where one sees what it is about. Rows keep their place, a new one comes on top.
+
+**Where it stands:** #738. The last drawing with every measure is made on the Mac tonight, then it is built. "Signs that stay" is not chosen.
+
+![The list: one, two or three lines, each in its best way](pictures/88-list.png)
+
+## 87. The ribbon: all four hands, by the class of a thing
+
+**Liked**, 30 December 2026. Four grounds: Silk, Stroke, Lines, Light
+
+> Love the ribbons here ... We could do more, maybe like brush strokes almost, but we don't need a whole card for everybody. I like that we're looking under this, kind of like web, files, password. The icon should definitely be a little bit bigger in that circle but this is good actually ... Silk: I love the floating icon on the keystroke stuff. That looks good ... Line, light, stroke is really nice. Silk is nice too. Lines are also good. Find a way to mix it in depending on the class of thing.
+
+**So:** Each class of thing has its own hand (silk, stroke, lines or light) and keeps it everywhere. More like the pull of a brush. A ribbon lies in a head, in the one card that invites, and behind a large sign that floats over it; never behind a row, a table or many cards at once. The signs a little larger. Small signs stand alone, without a ground.
+
+**Where it stands:** New. The classes and their numbers are drawn on the Mac tonight, then built in the kit.
+
+![The ribbon: all four hands, by the class of a thing](pictures/87-ribbon.png)
+
+## 86. The settings are cards, and what was found is shown in the same cards
+
+**Decided**, 30 December 2026. Four ways for the first start and the settings
+
+> In settings the cards look good, so I love the cards in settings ... one at a time for onboarding, then cards. For the rest of it see if we can present the cards the same way we can present "Found here" and that'd be pretty nice. That looks good, the settings and stuff.
+
+**So:** The settings open with the cards: the one whose turn it is wide and with the ribbon, the others small, what is done in one quiet line. What each computer has, with the button where something is missing, comes in the same cards and no table. On a second computer: what was found, everything ticked, one button for all.
+
+**Where it stands:** #740, together with 84 (Connections and skills), so that both are one page and not two looks.
+
+![The settings are cards, and what was found is shown in the same cards](pictures/86-settings-cards.png)
+
+## 85. The first start asks one thing at a time
+
+**Decided**, 30 December 2026. Four ways for the first start and the settings: Cards, Found here, Just begin, One at a time
+
+> First time should probably be one at a time ... Sign in, add a plan, stuff like that, right away, would be the best way to do it. Number, just click stuff like that. One at a time is pretty good and you'll be able to re-reference stuff like the "What shall I do first?" ... because you can put Escape in the one at a time and then in settings ... Down here there's research that could be pretty fun to present as well.
+
+**So:** The whole window asks one thing. The plan and its sign-in come first, one press each, also by the number on the keyboard. The last question is the first piece of work, with a few ideas that are a joy to look at, research among them. Esc leaves at any moment and loses nothing: what is open stands in the settings, the first question of work too.
+
+**Where it stands:** #740. The last drawing with every measure is made on the Mac tonight, then it is built.
+
+![The first start asks one thing at a time](pictures/85-one-at-a-time.png)
+
 ## 84. Connections and settings: a clean page
 
 **Not like this**, 30 December 2026. Review of 0.0.11, "A password manager without its program"
