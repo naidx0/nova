@@ -2956,3 +2956,48 @@ fn the_tick_takes_a_press_also_while_its_line_changes() {
     s.run(600.0);
     assert_eq!(s.all(".session").len(), 1, "it was settled: {}", s.says(".left"));
 }
+
+/// Over Remote Desktop the pointer goes elsewhere and nothing says so. The list stood as it was for as long as nobody came
+/// back, and who had spoken last stood at the bottom.
+#[test]
+fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
+    use stencil_ui::InputEvent;
+    let mut s = Screen::new();
+    two(&mut s);
+    let rows = |s: &Screen| s.each(".session .name");
+    let id = |s: &Screen, at: usize| {
+        let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
+        s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
+    };
+    let (second, first) = (id(&s, 0), id(&s, 1));
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let (x, y) = s.middle(s.all(".session")[1]);
+    let moves = |s: &mut Screen, x: f32| {
+        s.does(InputEvent::PointerMove { x, y, pointer: stencil_ui::Pointer::default(), mods: Modifiers::default() });
+        s.frame();
+    };
+    moves(&mut s, x);
+    s.window.nova.act(|d| d.say(first, "say Once more"));
+    for n in 0..400 {
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(s.window.nova.desk.running().is_empty(), "it answered");
+    assert_eq!(rows(&s), ["Say The second", "Say The first"], "nothing moves away from a pointer that moves");
+    s.run(1_800.0);
+    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    s.run(400.0);
+    assert_eq!(rows(&s), ["Say The first", "Say The second"], "it lies there and means nothing");
+    // It stands still again for one that moves on it, though what was read stands below and the other one spoke later.
+    moves(&mut s, x);
+    s.window.nova.act(|d| d.say(second, "say Once more"));
+    s.window.nova.act(|d| d.go(View::Thing(first)));
+    for n in 0..400 {
+        moves(&mut s, x + (n % 2) as f32);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(rows(&s), ["Say The first", "Say The second"]);
+    s.over_nothing();
+    s.frame();
+    assert_eq!(rows(&s), ["Say The second", "Say The first"], "it left");
+}
