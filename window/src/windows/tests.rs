@@ -225,6 +225,52 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     assert!(s.all(".lent-program").is_empty());
 }
 
+/// A second document, or a question of the program itself in a window of its own. What was open before stays where it is.
+#[test]
+fn a_new_window_of_a_program_that_is_lent_comes_along_and_one_of_another_program_does_not() {
+    let (mut s, _) = start();
+    borrows(&mut s, "Stock list");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    rests(&mut s);
+    let mut all = seen(&s.window.nova).pretend.clone();
+    all.push(window(4, "Save changes?", None));
+    all.push(Open {
+        of: Some(Program { process: 9, since: 1 }),
+        program: "Paper".into(),
+        ..window(5, "Letters", None)
+    });
+    // One that is lent window by window, as a terminal is, also when the lent one started it.
+    all.push(Open { of: None, program: "Terminal".into(), ..window(9, "Prompt", None) });
+    lies_open(&mut s, all.clone());
+    did(&mut s);
+    s.say("tool read {\"what\":\"Stock list\"}");
+    s.until("it came along", |s| told(s).contains("opened while you worked"));
+    assert_eq!(names(&s), ["Stock list", "Save changes?"]);
+    assert!(did(&mut s).contains(&"warns"), "nobody chose this one by hand");
+
+    // At most three are lent, and the others wait until they are asked for.
+    rests(&mut s);
+    all.extend([window(6, "Till one", None), window(7, "Till two", None)]);
+    lies_open(&mut s, all);
+    s.say("tool read {\"what\":\"Stock list\"}");
+    s.until("one more came", |s| names(s).len() == 3);
+    rests(&mut s);
+    assert_eq!(names(&s), ["Stock list", "Save changes?", "Till one"]);
+}
+
+/// It opened after the yes and the agent asked for it by its name, before Nova saw that it is new.
+#[test]
+fn a_new_window_that_an_agent_borrows_by_name_is_lent_once() {
+    let (mut s, _) = start();
+    borrows(&mut s, "Stock list");
+    s.press(".question .pill:nth-child(2)");
+    s.until("it has it", |s| told(s).contains("lends it to you"));
+    lies_open(&mut s, vec![window(3, "Stock list", None), window(4, "Prices", None)]);
+    borrows_unasked(&mut s, "Prices");
+    assert_eq!(names(&s), ["Stock list", "Prices"]);
+}
+
 /// What stood on the button is lent and nothing else: the window that fits became one of another program meanwhile.
 #[test]
 fn a_press_lends_no_program_that_came_into_the_question_just_now() {
