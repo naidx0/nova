@@ -112,9 +112,13 @@ fn a_first_message_on_an_older_page_is_not_queued_while_the_agent_starts() {
     let (mut w, t) = at_work(&[]);
     let run = w.all[0].file.items[&t][0].run;
     let end = w.all[0].item(t, run, Body::Ended(Ended::default()));
-    w.all[0].write(vec![], vec![end]);
+    // Include the preceding end so the window does not fetch the older page.
+    let next = Some(RunId(w.all[0].id()));
+    let word = w.all[0].item(t, next, Body::Words { text: "Done.".into(), done: true });
+    let done = w.all[0].item(t, next, Body::Ended(Ended::default()));
+    w.all[0].write(vec![], vec![end, word, done]);
     w.all[0].change(t, |it| it.mark = Mark::Idle);
-    w.all[0].page = 1;
+    w.all[0].page = 3;
     w.app.die();
     w.app.desk.go(View::Thing(t));
     w.act();
