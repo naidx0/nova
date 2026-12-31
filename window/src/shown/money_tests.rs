@@ -221,8 +221,9 @@ fn another_window_shows_what_was_taken_with_the_numbers() {
 #[test]
 fn a_card_that_is_taken_back_can_be_taken_again() {
     let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
-    s.say(&format!("say {}\nhold", MONEY.replace('\n', "\\n")));
-    s.until("it answers and works", |s| s.all(TAKE).len() == 2 && !s.all("[role=slider]").is_empty());
+    // It says nothing more, and works on.
+    s.say(&format!("say {}\nread src/part.ts\nhold", MONEY.replace('\n', "\\n")));
+    s.until("it answers and works", |s| s.all(&format!("{TAKE}:not([disabled])")).len() == 2);
     s.run(300.0);
     let seen = |s: &mut Screen, what: &str| {
         let all = s.all(what);
@@ -252,13 +253,32 @@ fn a_card_that_is_taken_back_can_be_taken_again() {
     }
 }
 
+/// While more of the answer comes nothing in it is taken: it may ask something else too.
+#[test]
+fn a_card_waits_until_its_answer_is_whole() {
+    let mut s = Screen::new();
+    s.say(&format!("say {}\nhold", MONEY.replace('\n', "\\n")));
+    s.until("the cards", |s| s.all(".pick-card").len() == 2 && s.all(".pick-line").len() == 1);
+    s.run(300.0);
+    assert!(!s.all(".still-comes").is_empty());
+    for n in 0..2 {
+        s.press_with(s.all(TAKE)[n], PointerButton::Primary);
+        s.window.ui.focus(s.all(TAKE)[n]);
+        s.key(Key::Enter, PLAIN);
+    }
+    s.press(".pick-line");
+    s.run(300.0);
+    assert!(s.all(".pick-card.on, .pick-line.on, .waits-line").is_empty());
+    assert_eq!(told(&s).len(), 1);
+}
+
 /// The same for a list, which has its own button: taken back it is open again, with what was chosen.
 #[test]
 fn a_choice_that_is_taken_back_can_be_sent_again() {
     let send = "[data-does=send-picks]";
     let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
-    s.say("say ```choice\\ntitle When?\\nThis week\\nNext week\\n```\\n\nhold");
-    s.until("it answers and works", |s| s.all(".part-pick").len() == 2);
+    s.say("say ```choice\\ntitle When?\\nThis week\\nNext week\\n```\\n\nread src/part.ts\nhold");
+    s.until("it answers and works", |s| s.all(".part-pick").len() == 2 && s.all(".still-comes").is_empty());
     s.run(300.0);
     for _ in 0..2 {
         s.press_with(s.all(".part-pick")[1], PointerButton::Primary);
