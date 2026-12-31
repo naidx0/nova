@@ -346,7 +346,7 @@ fn lines(doc: &mut Document, list: NodeId, it: &Bring) {
                     let shift = ev.mods.shift;
                     hand(doc, move |n| n.my::<Bring>().tick(at, shift));
                 }}>
-                <span class="yes-box">if on { <i:{Icon::Check}/> }</span>
+                <span class="yes-box bring-box">if on { <i:{Icon::Check}/> }</span>
                 <span class="room-who">
                     <span class="bring-line">
                         <span class="room-called fades">{&row.name}</span>
@@ -380,7 +380,7 @@ impl Area for Sheet {
         let mut list = None;
         ui!(retain doc, self.0 =>
             <div class="bring-sheet room-in" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
-                <h2 class="room-head">{NAME}</h2>
+                <h2 class="room-head bring-head">{NAME}</h2>
                 if let Some(report) = &it.report {
                     <p class="room-words bring-result">{match (report.all - report.missed.len(), report.all) {
                         (0, 1) => "It did not come.".into(),
@@ -389,7 +389,7 @@ impl Area for Sheet {
                     }}</p>
                     <div class="bring-missed scrolls soft-end">
                         for (i, (name, why)) in report.missed.iter().enumerate(), key = i {
-                            <div class="room-who"><span class="room-called fades">{name}</span><span class="room-more">{why}</span></div>
+                            <div class="room-who bring-one"><span class="room-called fades">{name}</span><span class="room-more">{why}</span></div>
                         }
                     </div>
                     <div class="room-ends bring-ends">
@@ -411,7 +411,7 @@ impl Area for Sheet {
                     </div>
                 } else {
                     <div class="bring-find">
-                        <input id={SEARCH} class="types room-field" type="text" autocomplete="off" placeholder="Find a session" aria-label="Find a session"
+                        <input id={SEARCH} class="types room-field bring-types" type="text" autocomplete="off" placeholder="Find a session" aria-label="Find a session"
                             on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |n, text| n.my::<Bring>().search(text))}/>
                         if !all { <button id="bring-all" class="act bare" on:click={press(|n| n.my::<Bring>().all())}>"Choose all"</button> }
                         if count > 0 {
