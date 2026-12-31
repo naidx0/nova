@@ -363,7 +363,15 @@ fn memory_is_a_page_to_read_with_one_measure_and_three_sizes() {
             let node = s.one(it);
             s.rect(node)
         });
-        assert!(((left - from) - (from + all - left - w)).abs() < 1.0 && left > from, "{left} {w} in {from} {all}");
+        // The owner since: "beside them the cards of its moments", so in a wide window these end it.
+        let end = if wide > 1000.0 {
+            let node = s.one(".moments");
+            let [x, _, w, _] = s.rect(node);
+            x + w
+        } else {
+            left + w
+        };
+        assert!(((left - from) - (from + all - end)).abs() < 1.0 && left > from, "{left} {end} in {from} {all}");
     }
     let mut sizes: Vec<String> = [HEADS, SAYS, FROM, ".knows-lead", "#remember"]
         .into_iter()

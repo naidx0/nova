@@ -2,7 +2,10 @@
 //! it goes by key, too. Every sentence and every name here is made up.
 
 use nova_desk::whence::Known;
-use nova_model::{Came, Given, GivenDay, MemoryId, Ms, SortedBy};
+use nova_model::{
+    Came, Down, Given, GivenDay, Got, MemoryId, Moment, MomentBy, MomentChange, MomentId, MomentLine, Ms, SortedBy,
+    ThingId,
+};
 use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase};
 
 use super::memory::{Studio, counted, shop};
@@ -300,6 +303,149 @@ fn a_panel_opens_at_its_beginning_and_back_one_is_where_one_was() {
     s.press("#panel-back");
     s.run(300.0);
     assert!((s.rect(place(&s, &last))[1] - was).abs() < 1.0);
+}
+
+/// "Beside them the cards of its moments." What came is taken away there line by line or whole, and comes back.
+#[test]
+fn what_came_is_taken_back_from_its_moment_and_comes_back() {
+    const TEXTS: [&str; 3] = ["Mint is out", "Oolong is new", "We ship on Tuesdays"];
+    let mut s = Screen::new();
+    s.window.nova.act(|d| TEXTS.iter().for_each(|it| _ = d.remember(0, it, Some("/work/shop".into()))));
+    let there = |s: &Screen| s.window.nova.desk.memories().len();
+    s.until("three", |s| there(s) == 3);
+    memory(&mut s);
+    super::memory::panel(&mut s, "shop");
+    let words = ".moment.first .moment-words";
+    s.until("its moment", |s| s.each(words) == TEXTS);
+    assert_eq!(s.says(".moment.first .moment-says"), "TodayYou");
+    assert_eq!(s.says("#moment-all"), "Take back all 3");
+    s.press_with(s.all(".moment-goes")[1], PointerButton::Primary);
+    s.until("one is gone", |s| there(s) == 2 && s.all(".moment [data-does=again]").len() == 1);
+    assert!(s.window.nova.desk.memories().iter().all(|it| it.text != TEXTS[1]));
+    assert_eq!(s.says("#moment-all"), "Take back all 2");
+    s.press(".moment [data-does=again]");
+    s.until("it is there again", |s| there(s) == 3 && s.says("#moment-all") == "Take back all 3");
+    s.press("#moment-all");
+    // The panel stays, or nobody could undo it.
+    s.until("all are gone", |s| there(s) == 0 && s.says("#moment-all") == "Undo");
+    s.press("#moment-all");
+    s.until("all are there again", |s| there(s) == 3);
+    // What I forget myself leaves no word there.
+    let id = s.window.nova.desk.memories().iter().find(|it| it.text == TEXTS[0]).unwrap().id;
+    s.window.nova.act(|d| d.forget_memory(id));
+    s.until("its line went", |s| s.each(words) == TEXTS[1..]);
+}
+
+fn moments(s: &Screen, by: ThingId) -> Vec<Moment> {
+    let (now, folder) = (s.window.nova.desk.now(), Some("/work/shop".to_owned()));
+    let added = |text: &str| MomentChange::Added { id: MemoryId::new(), text: text.into() };
+    let was = "The shop opens at ten".to_owned();
+    let changed = MomentChange::Changed { id: MemoryId::new(), was, text: "The shop opens at nine".into() };
+    let gone = MomentChange::Gone { id: MemoryId::new(), text: "Sundays are quiet".into() };
+    let all = [
+        (0, MomentBy::Person, vec![added("Oolong is new")]),
+        (3, MomentBy::Session(by), vec![changed, gone]),
+        (20, MomentBy::Session(ThingId::new()), vec![added("Cakes come from next door")]),
+        (50, MomentBy::Person, vec![MomentChange::Unknown(serde_json::json!({"later": 1}))]),
+    ];
+    let one = |(ago, by, did): (Ms, MomentBy, Vec<MomentChange>)| Moment {
+        id: MomentId::new(),
+        at: now - ago * DAY,
+        by,
+        folder: folder.clone(),
+        did: (0..).zip(did).map(|(n, change)| MomentLine { n, change, back: false }).collect(),
+        until: (ago < 30).then_some(now + DAY),
+    };
+    all.into_iter().map(one).collect()
+}
+
+/// The older ones lie behind it, and a press or an arrow brings the next one. In a narrow window one press shows them.
+#[test]
+fn older_moments_lie_behind_the_newest() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    let till = studio.session("The till");
+    (0..12).for_each(|n| _ = of(&mut studio, "shop", &format!("Shelf {n} is dry")));
+    studio.comes(&mut s);
+    memory(&mut s);
+    let all = moments(&s, till);
+    super::memory::panel(&mut s, "Shop");
+    s.window
+        .nova
+        .act(|d| (1..5_000).for_each(|id| d.hear("studio", Down::Got { id, got: Ok(Got::Moments(all.clone())) })));
+    s.run(400.0);
+    let words = |s: &Screen| s.each(".moment.first .moment-words");
+    let tells = |s: &Screen| s.says(".moment.first .moment-says");
+    assert_eq!((s.all(".moment").len(), words(&s)), (4, vec!["Oolong is new".to_owned()]));
+    // They stand beside the sentences.
+    let [x, .., high] = s.rect(s.one(".moments"));
+    let [left, _, wide, _] = s.rect(s.all(".knows")[0]);
+    assert!(left + wide <= x && high > 60.0, "{left} {wide} {x} {high}");
+    for look in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.still_at(&format!("moments-{look}"), 1440.0, 900.0);
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.run(300.0);
+    key(&mut s, Key::Right);
+    s.run(400.0);
+    assert!(tells(&s).ends_with("The till"), "{}", tells(&s));
+    assert_eq!(words(&s), ["The shop opens at nine", "Sundays are quiet"]);
+    assert_eq!(
+        (s.says(".moment.first .moment-was"), s.says("#moment-all")),
+        ("The shop opens at ten".into(), "Take back all 2".into())
+    );
+    // Of a session that is gone nothing is said, and what has another end than now is only read.
+    s.press(".moment:not(.first) .moment-head[data-n=\"2\"]");
+    s.run(400.0);
+    assert_eq!(words(&s), ["Cakes come from next door"]);
+    assert!(!tells(&s).contains("gone"), "{}", tells(&s));
+    key(&mut s, Key::Right);
+    s.run(400.0);
+    assert!(
+        s.says(".moment.first").contains("Update Nova") && s.all("#moment-all").is_empty(),
+        "{}",
+        s.says(".moment.first")
+    );
+    key(&mut s, Key::Right);
+    key(&mut s, Key::Left);
+    s.run(400.0);
+    assert_eq!(words(&s), ["Cakes come from next door"], "the last one is the last one");
+    // Narrow, the sentences come first.
+    s.window.ui.set_viewport(480.0, 900.0, 2.0);
+    s.run(300.0);
+    let shows = |s: &mut Screen| s.rect(s.one(".moments-room"))[3] > 60.0;
+    assert!(!shows(&mut s));
+    s.press("#panel-when");
+    s.run(400.0);
+    assert!(shows(&mut s));
+    for look in ["night", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.still_at(&format!("moments-shown-{look}"), 480.0, 900.0);
+    }
+    key(&mut s, Key::Escape);
+    s.until("all panels", |s| !s.all(NAMES).is_empty());
+}
+
+/// One of before that knows of no moments: the sentences have the page as before.
+#[test]
+fn without_moments_the_sentences_have_the_panel() {
+    let mut s = Screen::new();
+    let mut studio = Studio::new(&s);
+    of(&mut studio, "shop", "Mint is out");
+    outside(&mut studio, "Deploy with force");
+    studio.comes(&mut s);
+    memory(&mut s);
+    super::memory::panel(&mut s, "Shop");
+    let no = nova_model::No { code: nova_model::NoCode::Invalid, words: "Update Nova there.".into() };
+    s.window.nova.act(|d| (1..5_000).for_each(|id| d.hear("studio", Down::Got { id, got: Err(no.clone()) })));
+    s.run(300.0);
+    assert!(s.all(".moments, #panel-when").is_empty());
+    s.press("#panel-back");
+    s.until("all", |s| !s.all(".of-waits .panel-opens").is_empty());
+    s.press(".of-waits .panel-opens");
+    s.run(300.0);
+    assert!(s.all(".moments, #panel-when").is_empty(), "what waits is only answered");
 }
 
 /// So long takes a picture while one scrolls through so many: the half of them and the 95th of a hundred.

@@ -659,6 +659,30 @@ pub fn counted(s: &mut Screen, given: &Value) {
     }
 }
 
+/// When what is about the person came: what one session noted within some days as one card. A version that knows of none
+/// goes on without them.
+fn came(s: &mut Screen) {
+    let mut all: Vec<Value> = vec![];
+    let mut known = s.window.nova.desk.memories();
+    known.retain(|it| it.folder.is_none());
+    known.sort_by_key(|it| std::cmp::Reverse(it.made));
+    for it in known {
+        let by = it.from.map_or(json!("person"), |id| json!({"session": id}));
+        let line = |n: usize| json!({"n": n, "change": {"added": {"id": it.id, "text": it.text}}});
+        let near = |one: &&mut Value| one["by"] == by && one["at"].as_i64().is_some_and(|at| at - it.made < 20 * DAY);
+        if let Some(did) = all.iter_mut().find(near).and_then(|one| one["did"].as_array_mut()) {
+            did.push(line(did.len()));
+        } else {
+            let id = nova_model::ItemId::new();
+            all.push(json!({"id": id, "at": it.made, "by": by, "folder": null, "did": [line(0)], "until": null}));
+        }
+    }
+    if let Ok(got) = serde_json::from_value::<nova_model::Got>(json!({"moments": all})) {
+        s.window.nova.act(|d| (1..5_000).for_each(|id| d.hear("studio", Down::Got { id, got: Ok(got.clone()) })));
+        s.run(400.0);
+    }
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn what_nova_remembers() {
@@ -675,6 +699,7 @@ fn what_nova_remembers() {
         let you = [".of-you .panel-opens", "[id^=\"knows-\"] button"];
         it.to(&you);
         it.press(&you);
+        came(&mut it.s);
         it.shot("open");
     });
 }
