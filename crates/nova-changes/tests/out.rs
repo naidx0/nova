@@ -57,6 +57,59 @@ fn from_main_a_new_branch_goes_out_and_nothing_moves_here() {
     assert_eq!(w.look(Span::Folder).out.unwrap().url.as_deref(), Some("https://example.com/shop/pull/7"));
 }
 
+/// Nothing in the folder is another, and still a person reads something else. What stays the same keeps its name.
+#[test]
+fn a_remote_that_was_just_added_shows_at_the_next_look() {
+    let w = World::new();
+    let far = far(&w);
+    w.git(&["remote", "remove", "origin"]);
+    w.write("a.txt", "one\n");
+    let mut last = w.look(Span::Folder);
+    assert_eq!(last.out.as_ref().unwrap().remote, "");
+    let far = far.to_string_lossy();
+    for (line, remote, branch) in [
+        (&["remote", "add", "origin", &far][..], "origin", "main"),
+        (&["remote", "add", "fork", &far], "origin", "main"),
+        (&["config", "remote.pushDefault", "fork"], "fork", "main"),
+        (&["config", "branch.main.pushRemote", "origin"], "origin", "main"),
+        (&["switch", "-qc", "other"], "fork", "other"),
+        (&["remote", "rename", "fork", "mine"], "mine", "other"),
+        (&["remote", "remove", "mine"], "origin", "other"),
+    ] {
+        w.git(line);
+        let look = w.look(Span::Folder);
+        let out = look.out.as_ref().unwrap();
+        assert_eq!((&*out.remote, look.branch.as_deref()), (remote, Some(branch)), "{line:?}");
+        let same = (&look.out, &look.branch) == (&last.out, &last.branch);
+        assert_eq!(look.id == last.id, same, "{line:?}");
+        assert_eq!(w.look(Span::Folder).id, look.id, "{line:?}, looked at twice");
+        last = look;
+    }
+    // Something in the settings that no look tells of.
+    w.git(&["config", "gc.auto", "0"]);
+    assert_eq!(w.look(Span::Folder).id, last.id);
+}
+
+/// The same for what a look says of commits.
+#[test]
+fn a_name_that_was_just_set_and_a_merge_that_just_began_show_at_the_next_look() {
+    let w = World::new();
+    w.git(&["config", "user.useConfigOnly", "true"]);
+    w.git(&["config", "--unset", "user.name"]);
+    w.git(&["config", "--unset", "user.email"]);
+    w.write("a.txt", "one\n");
+    assert_eq!(w.look(Span::Folder).commit.needs, Needs::Name);
+    w.git(&["config", "user.name", "Kim"]);
+    w.git(&["config", "user.email", "kim@example.com"]);
+    assert_eq!(w.look(Span::Folder).commit.needs, Needs::Nothing);
+    w.git(&["branch", "other", &w.git(&["commit-tree", "-p", "HEAD", "-m", "Beside", "HEAD^{tree}"]).trim()]);
+    w.git(&["merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "other"]);
+    let look = w.look(Span::Folder);
+    assert!(look.notes.iter().any(|it| it.contains("merge")) && look.commit.no.is_some(), "{look:#?}");
+    fs::remove_file(w.root.join(".git/MERGE_HEAD")).unwrap();
+    assert_eq!(w.look(Span::Folder).notes, Vec::<String>::new());
+}
+
 /// What there is to send is only looked up. Whoever made the folder can name a program that says who signed a commit, or one
 /// that brings a piece that is missing, and git starts both by itself.
 #[cfg(unix)]

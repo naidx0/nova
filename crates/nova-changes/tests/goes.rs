@@ -116,8 +116,6 @@ fn slug(words: Option<&String>) -> String {
 
 /// Both ways, and what a person reads.
 fn same(w: &World, what: &str) {
-    // With another file it is another look, made from nothing but what Nova remembers.
-    w.write("n.txt", nova_model::RunId::new().to_string());
     let (asks, look) = (Asks(w), w.look(Span::Folder));
     assert_eq!(look.branch, asks.branch(), "{what}");
     assert_eq!(look.out, asks.goes_out(), "{what}");
@@ -126,7 +124,7 @@ fn same(w: &World, what: &str) {
     if let (Ok(look), Some(left)) = (branch, left) {
         let theirs = asks.word(&["diff", "--name-only", "--no-renames", "-z", &left]).unwrap();
         let mut theirs: Vec<_> = theirs.split_terminator('\0').collect();
-        let mut mine: Vec<_> = look.files.iter().map(|it| &*it.path).filter(|it| *it != "n.txt").collect();
+        let mut mine: Vec<_> = look.files.iter().map(|it| &*it.path).collect();
         theirs.sort_unstable();
         mine.sort_unstable();
         assert_eq!(mine, theirs, "{what}");
