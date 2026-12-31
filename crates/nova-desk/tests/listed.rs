@@ -72,16 +72,24 @@ impl Seat {
 
     fn act(&mut self) {
         loop {
-            let mut opened = vec![];
+            let (mut opened, mut lists) = (vec![], vec![]);
             for out in self.desk.take() {
                 match out {
                     Out::Show(show) => self.shows.push(show),
                     Out::Say { road, up: Up::Open { thing, .. } } => opened.push((road, thing)),
+                    // It asks for nothing, to hear when all of the list is there.
+                    Out::Say { road, up: Up::Get { id, get: Get::Older { thing, .. } } } if thing.0.is_nil() => {
+                        lists.push((road, id));
+                    }
                     _ => {}
                 }
             }
-            if opened.is_empty() {
+            if opened.is_empty() && lists.is_empty() {
                 return;
+            }
+            for (road, id) in lists {
+                let got = Err(No { code: NoCode::Failed, words: String::new() });
+                self.desk.hear(&road, Down::Got { id, got });
             }
             for (road, thing) in opened {
                 // The person said something there at the beginning.
@@ -335,6 +343,20 @@ fn says(d: &Desk, all: &[ThingId]) -> Vec<String> {
     says
 }
 
+/// What the heads count, all of them together and in each group of the person. Which folder one is in nobody else can know.
+fn counts(d: &Desk) -> Vec<String> {
+    let groups: Vec<_> = (0..).map_while(|at| d.group(at)).collect();
+    let (mut asks, mut works, mut all) = (0, 0, d.in_default() as usize);
+    for line in d.left() {
+        if let Left::Default { asks: a, works: w, .. } = line {
+            (asks, works) = (asks + a, works + w);
+        }
+    }
+    groups.iter().for_each(|it| (asks, works, all) = (asks + it.asks, works + it.works, all + it.count));
+    let own = groups.iter().filter(|it| it.own).map(|it| format!("{} {} {} {}", it.name, it.count, it.asks, it.works));
+    own.chain([format!("{asks} ask, {works} work, {all} are there")]).collect()
+}
+
 /// What the engines know.
 struct World {
     rows: [BTreeMap<Uuid, Row>; 2],
@@ -351,6 +373,12 @@ impl World {
                 .filter_map(move |it| if let Row::Thing(it) = it { Some((on, it.clone())) } else { None })
         };
         of(0).chain(of(1)).collect()
+    }
+
+    /// Which sessions there are, and where the person has put them. Nothing else moves a row (decided 88).
+    fn stand(&self) -> Vec<String> {
+        let is = |it: Thing| format!("{} {} {} {:?} {:?}", it.id, it.settled, it.pinned, it.group, it.from);
+        self.things().into_iter().map(|it| is(it.1)).collect()
     }
 
     fn put(&mut self, on: usize, mut it: Thing) -> (usize, Row) {
@@ -497,16 +525,26 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
             it.id = nova(on);
             world.put(on, it);
         }
-        (0..6 + rng.to(8)).for_each(|_| drop(world.new_one(&mut rng)));
-        let mut seats = [Seat::new(2), Seat::new(2)];
-        for seat in &mut seats {
-            (0..2).for_each(|on| seat.rows(on, 1, world.rows[on].values().cloned().collect(), true));
+        // More than have a place in Default, in some of them.
+        let many = 6 + rng.to(8) + if rng.one_in(4) { 24 } else { 0 };
+        for _ in 0..many {
+            world.now += 1_000;
+            // The newest is not always the one that was used last.
+            let (on, Row::Thing(mut it)) = world.new_one(&mut rng) else { unreachable!() };
+            it.touched -= rng.to(40_000) as Ms;
+            world.put(on, it);
         }
+        let mut seats = [Seat::new(2), Seat::new(2)];
         let (alone, mut hold) = (seed.is_multiple_of(2), false);
-        // What was said in a talk only a window knows that has read it.
-        seats.iter_mut().for_each(|it| it.silent = alone);
+        for seat in &mut seats {
+            // What was said in a talk only a window knows that has read it.
+            seat.silent = alone;
+            (0..2).for_each(|on| seat.rows(on, 1, world.rows[on].values().cloned().collect(), true));
+            seat.act();
+        }
         for step in 0..60 {
             world.now += rng.to(20_000) as Ms;
+            let (stood, rows) = (world.stand(), seats[0].desk.left().to_vec());
             let what = if !alone && rng.one_in(4) {
                 let all: Vec<_> = world.things().into_iter().map(|it| it.1.id).collect();
                 person(&mut rng, &mut seats, &all, &mut hold);
@@ -537,6 +575,18 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
             for (is, new) in is.iter().zip(&says(&twin.desk, &all)) {
                 assert_eq!(is, new, "NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
             }
+            if alone && stood == world.stand() {
+                // One that is settled, or helps one that is, stands there only as long as it needs the person, and a Nova while it works.
+                let comes = |it: &Thing| it.settled || it.from.is_some() || [nova(0), nova(1)].contains(&it.id);
+                let passes = |id: &ThingId| lives.desk.thing(*id).is_none_or(comes);
+                let ones = |all: &[Left]| -> Vec<ThingId> {
+                    let id = |it: &Left| if let Left::One(id) = it { Some(*id) } else { None };
+                    all.iter().filter_map(id).filter(|it| !passes(it)).collect()
+                };
+                let (was, mut is) = (ones(&rows), ones(lives.desk.left()));
+                is.retain(|it| was.contains(it));
+                assert_eq!(is, was, "nobody moved one, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
+            }
             if alone {
                 let mut fresh = Seat { silent: true, ..Seat::new(2) };
                 fresh.desk.time(world.now);
@@ -553,9 +603,15 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
                 let shown = |d: &Desk| -> Vec<_> {
                     d.left().iter().filter_map(|l| if let Left::One(id) = l { Some(*id) } else { None }).collect()
                 };
-                let (mut is, new) = (shown(&lives.desk), shown(&fresh.desk));
+                let (mut is, mut new) = (shown(&lives.desk), shown(&fresh.desk));
                 is.retain(|it| new.contains(it));
+                new.retain(|it| is.contains(it));
                 assert_eq!(is, new, "shown by a new window, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
+                let (is, new) = (counts(&lives.desk), counts(&fresh.desk));
+                assert_eq!(
+                    is, new,
+                    "counted by a new window, NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}"
+                );
             }
         }
         made += seats[0].desk.lists_made();
