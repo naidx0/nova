@@ -90,6 +90,8 @@ pub struct Own {
 
 /// After a load that was given up another one begins within this time, or none.
 const NOTHING_COMES: Duration = Duration::from_millis(500);
+/// So many milliseconds a page may take to be as large again as it was in the window, before what it drew is kept.
+const LAYS_OUT: u32 = 100;
 
 /// A file on its way, and how much of it was told.
 pub type File = (Retained<WKDownload>, u8, PathBuf);
@@ -270,6 +272,10 @@ impl Page {
     pub fn place(self: &Rc<Self>, place: Option<Place>) {
         if self.place.replace(place) == place {
             return;
+        }
+        if let Some(view) = self.view().filter(|_| place.is_none()) {
+            let size = view.seat().frame().size;
+            self.sat.set(Some((size.width, size.height, 1.0)));
         }
         self.shared.note(|board| board.seen = place.is_some());
         if place.is_some() {
@@ -769,7 +775,16 @@ impl Page {
             how
         };
         // For Nova it sleeps on.
-        self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
+        let (Some(view), Some((width, height, _))) = (self.resumed(), self.sat.get()) else {
+            return self.shot_of(self.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
+        };
+        view.setFrame(CGRect { origin: CGPoint::ZERO, size: CGSize { width, height } });
+        let (page, done) = (self.same_profile(), Cell::new(Some(done)));
+        self.says_after(&view, LAYS_OUT, "0", move |_| {
+            if let (Some(page), Some(done)) = (page(), done.take()) {
+                page.shot_of(page.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
+            }
+        });
     }
 
     pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {

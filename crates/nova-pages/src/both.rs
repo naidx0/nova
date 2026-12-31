@@ -123,6 +123,9 @@ pub enum Timer {
     /// Whether it is loaded, and the engine did not say so.
     #[cfg(windows)]
     There,
+    /// The window has drawn itself with room for it, so its program may start.
+    #[cfg(windows)]
+    Back,
     /// Whether it is still to be put away.
     Away,
 }
@@ -1016,6 +1019,10 @@ impl Inner {
             Timer::Gone => page.has_answered(),
             #[cfg(windows)]
             Timer::There => page.asks_whether_there(),
+            #[cfg(windows)]
+            Timer::Back if page.placed() && page.away.get() => page.wake(),
+            #[cfg(windows)]
+            Timer::Back => {}
             Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
             Timer::Away => page.put_away(),
         }
@@ -1094,6 +1101,8 @@ pub struct Page {
     /// What one saw of it last, and whether it was asked for since somebody was there.
     last: RefCell<Option<Vec<u8>>>,
     looked: Cell<bool>,
+    /// How large it was when the person had it in the window last, wide and high, and by how much things are drawn larger there.
+    pub sat: Cell<Option<(f64, f64, f64)>>,
     /// It loads again after it was put away, and has not drawn itself yet.
     draws_again: Cell<bool>,
     /// Where one stood on it, in the words of Nova's corner.
@@ -1156,6 +1165,7 @@ impl Page {
             older: Default::default(),
             last: Default::default(),
             looked: Default::default(),
+            sat: Default::default(),
             draws_again: Default::default(),
             stood: Default::default(),
             storage: Default::default(),

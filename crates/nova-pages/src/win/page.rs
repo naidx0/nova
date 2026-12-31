@@ -448,13 +448,18 @@ impl Page {
         if was == place {
             return;
         }
+        if let Some(Place { room: [.., wide, high], scale, .. }) = place.filter(|place| !place.small) {
+            self.sat.set(Some((wide.into(), high.into(), scale)));
+        }
         // It only lies elsewhere: it is awake, and who listens is the same.
         if was.is_some() && place.is_some() && !self.away.get() {
             return self.sit();
         }
         self.shared.note(|board| board.seen = place.is_some() || self.watch.get().is_some());
         if place.is_some() && self.away.get() {
-            return self.wake();
+            // A start holds the window up. First it shows what one saw here last.
+            self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Back, Duration::ZERO));
+            return;
         }
         let Some(control) = self.control() else { return };
         self.sit();
@@ -1097,8 +1102,17 @@ impl Page {
     /// As large as it is in the window, and packed well: it is kept for a while.
     pub fn last_look(self: &Rc<Self>, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
         // The engine draws nothing for one that nobody sees, and never says so. It is out of every window.
-        // SAFETY: a live controller on its own thread.
-        let _ = self.control().map(|control| unsafe { control.controller.SetIsVisible(true) });
+        self.with(|control| {
+            // SAFETY: a live controller on its own thread.
+            unsafe {
+                if let Some((wide, high, scale)) = self.sat.get() {
+                    let _ = control.controller.SetRasterizationScale(scale);
+                    let room = RECT { left: 0, top: 0, right: wide as i32, bottom: high as i32 };
+                    let _ = control.controller.SetBounds(room);
+                }
+                let _ = control.controller.SetIsVisible(true);
+            }
+        });
         self.call(
             "",
             "Page.captureScreenshot",
