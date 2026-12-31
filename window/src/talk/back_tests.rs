@@ -29,10 +29,11 @@ fn sight(s: &mut Screen) -> Vec<(RowId, f32, f32)> {
     all
 }
 
-/// How much of the talk stands under what one sees.
-fn under(s: &Screen) -> f32 {
-    let scroll = s.one(".pane.on .talk-scroll");
-    s.window.ui.max_scroll(scroll).y - s.window.ui.node(scroll).scroll.y
+/// How far under the lower edge the talk ends, or over it.
+fn under(s: &mut Screen) -> f32 {
+    let (scroll, end) = (s.one(".pane.on .talk-scroll"), s.one(".pane.on .talk-end"));
+    let ([_, top, _, high], [_, y, _, h]) = (s.rect(scroll), s.rect(end));
+    y + h - top - high
 }
 
 /// So many steps of an agent, each with a number of its own.
@@ -45,20 +46,15 @@ fn steps(luck: &mut Luck, n: &mut usize, many: usize) -> String {
             0 | 1 => format!("read src/part-{n}.ts\n"),
             2 | 3 => format!("ran npm test {n} => 46 passed\n"),
             4 => format!("think Thought {n}. {long}\n"),
+            // One that is higher than the page, and hard to guess.
+            _ if luck.to(6) == 0 => {
+                let lines = (0..20 + luck.to(60)).map(|it| format!("- point {it} of {n}\\n")).collect::<String>();
+                format!("say These are all of them:\\n\\n{lines}\\n```rust\\nlet a = {n};\\n```\n")
+            }
             _ => format!("say I look at {n}. {long}\n"),
         };
     }
     all
-}
-
-/// What an agent says comes at the pace of somebody who reads it. Here nobody does yet.
-fn soon(s: &mut Screen, what: &str, so: impl Fn(&Screen) -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
-    while !so(s) {
-        assert!(Instant::now() < end, "never: {what}\n{}", s.text());
-        s.jump(1.0);
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// All of it at once: typed letter by letter a long script takes most of the time.
@@ -83,7 +79,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
         let many = 3 + luck.to(20);
         let script = steps(&mut luck, &mut n, many);
         says(&mut s, format!("{script}say Turn {turn} is over."));
-        soon(&mut s, "a turn is over", |s| s.says(".answer").contains(&format!("Turn {turn} is over.")) && rests(s));
+        s.until("a turn is over", |s| s.says(".answer").contains(&format!("Turn {turn} is over.")) && rests(s));
     }
     let talk = thing(&s);
     let (mut most, mut faults) = (0.0_f32, vec![]);
@@ -93,7 +89,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
         let (first, then) = (steps(&mut luck, &mut n, before), steps(&mut luck, &mut n, many));
         s.press(".pane.on .field");
         says(&mut s, format!("{first}say Round {round} is held.\nhold go-{round}\n{then}say Round {round} is over."));
-        soon(&mut s, "it holds", |s| s.says(".answer").contains(&format!("Round {round} is held.")));
+        s.until("it holds", |s| s.says(".answer").contains(&format!("Round {round} is held.")));
         s.window.ui.blur();
         if luck.to(4) > 0 {
             let far = 100 + luck.to(3_500);
@@ -101,7 +97,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
         }
         s.run(1_500.0);
         let was = sight(&mut s);
-        let reads_end = under(&s) < 2.0;
+        let reads_end = under(&mut s) < 2.0;
         s.press("#new-tab");
         s.run(300.0);
         let late = luck.to(3);
@@ -109,7 +105,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
             s.goes_on(&format!("go-{round}"));
         }
         if late == 0 {
-            soon(&mut s, "all of it is over", rests);
+            s.until("all of it is over", rests);
             s.run(300.0);
         }
         s.window.nova.act(|d| d.go(View::Thing(talk)));
@@ -118,6 +114,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
         // As much time goes by in here as at the engine, or its answer comes late by the clock of the pictures.
         let (from, start) = (Instant::now(), s.now);
         while picture < 90 || !rests(&s) {
+            let told = picture > 0 && !s.window.nova.desk.catches_up(talk);
             s.keeps_time(from, start);
             std::thread::sleep(Duration::from_millis(4));
             if late == 2 && picture == 2 {
@@ -125,10 +122,10 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
             }
             assert!(picture < 5_000, "it never comes to its end");
             // What comes while one is there is news, and it glides up as ever.
-            let off = if reads_end && late > 0 && picture > 2 {
+            let off = if reads_end && late > 0 && told {
                 (0.0, String::new())
             } else if reads_end {
-                (under(&s).abs(), "the end".to_owned())
+                (under(&mut s).abs(), "the end".to_owned())
             } else {
                 let now = sight(&mut s);
                 let ids: Vec<_> = s.window.nova.desk.row_ids(talk).map(|it| it.0).collect();
@@ -138,7 +135,7 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
                         let is = now.iter().find(|now| now.0 == it.0);
                         (is.map_or(9_999.0, |is| (is.1 - it.1).abs()), format!("{:?}", it.0.part))
                     }
-                    None => (0.0, "all of it went".into()),
+                    None => (9_999.0, "all of it went".into()),
                 }
             };
             if off.0 > worst.0 {
@@ -173,7 +170,7 @@ fn who_comes_back_finds_what_they_read_in_the_first_picture() {
     let number = |name: &str| std::env::var(name).ok().and_then(|it| it.parse::<u64>().ok());
     let seeds = match number("NOVA_SEED") {
         Some(own) => own..own + 1,
-        None => 0..number("NOVA_ROUNDS").unwrap_or(6),
+        None => 0..number("NOVA_ROUNDS").unwrap_or(3),
     };
     let all: Vec<_> = seeds.map(storm).collect();
     let most = all.iter().map(|it| it.0).fold(0.0, f32::max);

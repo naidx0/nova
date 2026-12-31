@@ -3332,6 +3332,11 @@ impl Desk {
         }
     }
 
+    /// What its computer has to tell of this talk is still on its way.
+    pub fn catches_up(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::lacks)
+    }
+
     pub fn around(&self, thing: ThingId) -> Around {
         let h = self.rows.get(&thing.0).map(|r| r.h);
         let away = h.is_some_and(|h| self.hosts[h].reach != Reach::Here);
