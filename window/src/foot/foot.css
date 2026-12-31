@@ -16,11 +16,15 @@
 .foot-space { flex: 1; }
 /* As far from the numbers as they are from each other. */
 .foot-away { flex: 0 1 auto; margin-right: 8px; }
+.foot-away:not(.fades) { display: flex; align-items: center; }
 /* Each is a pill with 8 at both ends, and 6 stand between two of them, here and under the box. */
 .foot-numbers { flex: none; display: flex; column-gap: 6px; }
 /* Where there is no room for all, they go one by one, the last
    first. */
 #foot-says { flex: 0 1000 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; height: 28px; overflow: hidden; }
+/* What lies between two numbers belongs to the first, so a card stays on the way from one to the next. */
+#foot-says .foot-number { position: relative; }
+#foot-says .foot-number::after { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 6px; }
 .foot-number:focus-visible { outline-offset: -2px; }
 /* Under the box its signs begin where those in the box do. The room below the box is there with it and without. A long name
    gives way, and how full the context is does not. */
@@ -30,10 +34,14 @@
 /* The computer is the first to give way: its name is there whole or not at all, and then its sign says it. After it the branch
    gets shorter, and the folder stays as it is. */
 .foot-under-box > div:has(.says-computers) { flex-shrink: 1000; min-width: 28px; }
-.foot-under-box .says-computers { flex-wrap: wrap; align-content: flex-start; width: 100%; height: 28px; padding-block: 0; overflow: hidden; }
-.foot-under-box .says-computers > :not(.ico) { height: 28px; line-height: 28px; }
+.foot-under-box .says-computers { width: 100%; padding-block: 0; overflow: hidden; }
+.foot-under-box .says-computers .machine { flex-wrap: wrap; align-content: flex-start; width: 100%; height: 28px; overflow: hidden; }
+.foot-under-box .says-computers .fades { height: 28px; line-height: 28px; }
 /* Also when it stands there alone: 16 and twice 6 are the line. */
-.foot-under-box .says-computers > .ico { width: 16px; height: 16px; margin-block: 6px; }
+.foot-under-box .machine > .ico { width: 16px; height: 16px; margin-block: 6px; }
+/* What a sign means, for whoever goes by keys and rests no pointer on it. */
+.foot-under-box .foot-number[data-keys]:focus-visible::after { content: attr(data-keys); flex: none; color: var(--words2); }
+.foot-under-box .foot-number[data-keys]:focus-visible .fades { display: none; }
 .foot-under-box > div:has(.says-folder) { flex-shrink: 0; max-width: 45%; }
 .foot-under-box .fades { color: var(--words2); }
 /* `nova/main`: one thing in two parts, and the folder is the one that is read. */
@@ -52,12 +60,10 @@
 .foot-part { display: flex; gap: 6px; }
 .foot-part + .foot-part { margin-left: 6px; }
 .foot-part em { font-style: normal; color: var(--words2); }
-/* As wide as what it nearly always says: from "9%" to "99%" and from "8.0 GB" to "48 GB" no other one moves. What is left
+/* As wide as what it nearly always says: from "9 KB/s" to "44 MB/s" no other one moves. What is left
    stands half before it and half behind it, and is less than anybody sees. The last one ends 20 before the edge. */
-:is(.says-processor, .says-memory, .says-network) { --most: 2.1em; --count-room: 0; justify-content: center; min-width: calc(var(--most) + 36px); }
-.says-memory { --most: 3.2em; }
-.says-network { --most: 5.4em; }
-.foot-number.nearly em { color: var(--words); }
+.says-network { --most: 5.4em; --count-room: 0; justify-content: center; min-width: calc(var(--most) + 36px); }
+.foot-number.nearly :is(em, .full-ring) { color: var(--words); }
 
 .foot-cards { position: absolute; }
 .foot-card { --count-room: 0; position: fixed; width: 256px; color: var(--on-glass); font: var(--second); pointer-events: none; }

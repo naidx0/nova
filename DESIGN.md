@@ -97,6 +97,10 @@ With one computer, Connections has a head for each kind of thing. With more it h
 
 Center drawings in the answer column. A drawing wider than the column scrolls from its first item. Keep the controls beside the drawing and inside the column.
 
+A computer is its sign: what it is, 16 wide, and with a small moon when it is away. While all work is on the one where the person sits, nothing says so. From the first session on another one on both have their sign. A name stands beside it only where two look the same, and then what the person calls it, or the part of the name that differs. The whole name is under the pointer, comes beside the sign with the keys, and is what one hears. `Desk::machine_of` decides all of that, and `signs::computer` draws it.
+
+How full something is is a ring of 14 with a line of 2, clockwise from its top. The sign of what it counts stands before it, as a ring by itself says nothing. Its number is under the pointer and stands behind it only when it matters: that of the context from 70 % on. At the foot stand each plan, with the ring of its fullest stretch, the processor, the memory and the disk. A plan says its number from 90 % on, the disk when less than a tenth of it is free. The processor and the memory never do, because they go up and down all day and would push what stands beside them. The network has no end to be full of, so it stays a number.
+
 ## Pages in an answer
 
 A page that an agent writes into its answer looks like Nova without a word about it. [kit.css](crates/nova-pages/src/kit/kit.css) dresses bare elements and a few classes: `group`, `row`, `sign`, `card`, `two`, `three`, `numbers`, `number`, `chip`, `time`, `tabs`. All of it has no weight, so a rule of the page itself always counts. [measures.css](crates/nova-pages/src/kit/measures.css) has what such a page and the tables, cards and charts of `show` share. Change it there and both change. Colors come from the window by name, and change in a page that is open.

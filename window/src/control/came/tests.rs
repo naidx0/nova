@@ -2520,7 +2520,13 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert!(s.says(".mail-open").contains("Keys for the shed"), "{}", s.says(".mail-open"));
     plain(&mut s, Key::Escape);
     Beside::goes(&mut s);
-    assert!(s.each(".mail-on .gone").iter().any(|it| it == "Studio"), "{:?}", s.each(".mail-on"));
+    // A sign alone, as no other computer looks like it. Its name is what one hears.
+    let says: Vec<_> = s
+        .all(".mail-on .gone-in")
+        .into_iter()
+        .filter_map(|it| s.window.ui.attr(it, "aria-label")?.text().map(|it| it.into_owned()))
+        .collect();
+    assert!(!says.is_empty() && says.iter().all(|it| it.starts_with("Studio is away")), "{says:?}");
     assert!(s.says(&one).contains("Keys for the shed"), "it is still to be read");
     let marked = s.all(".mail-row").len() - s.all(".mail-on").len();
     assert!(marked > 0, "those of this computer have no mark");
@@ -2676,8 +2682,10 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
     assert!(s.all(".mail-rest").is_empty() && judged(&mut s));
     assert!(s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
-    assert_eq!(s.says(".mail-rest .gone"), "Studio");
-    assert_eq!(s.says(".mail-rest"), "StudioThis is not all of this letter");
+    let rest = s.one(".mail-rest .gone-in");
+    let heard = s.window.ui.attr(rest, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
+    assert!(heard.as_deref().is_some_and(|it| it.starts_with("Studio is away")), "{heard:?}");
+    assert_eq!(s.says(".mail-rest"), "This is not all of this letter");
     assert_eq!(s.says(".mail-line"), "Can you bring them on Friday?");
     assert!(!s.says(".mail-open").contains("Let agents read") && !judged(&mut s));
     assert_eq!(

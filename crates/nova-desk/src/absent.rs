@@ -10,6 +10,8 @@ use crate::{Desk, HERE, Reach, words};
 pub struct Absent {
     /// What it is called for short.
     pub nick: String,
+    /// What of that stands beside its sign.
+    pub beside: String,
     pub made: computer::Kind,
     /// When it was here last. 0: it never was.
     pub seen: Ms,
@@ -47,6 +49,7 @@ impl Desk {
         let why = if [nova_model::AWAY, words::AWAY].contains(&trouble) { "" } else { trouble };
         Some(Absent {
             nick: self.nick(h),
+            beside: self.beside(h),
             made: self.computer(h).made,
             seen: it.seen,
             engine: it.road.as_deref() == Some(HERE),
@@ -64,6 +67,7 @@ impl Desk {
             let it = self.thing(thing)?;
             let (seen, on) = it.on.as_ref()?.away.zip(self.works_on(it))?;
             return Some(Absent {
+                beside: on.beside,
                 nick: on.nick,
                 made: on.made,
                 seen,

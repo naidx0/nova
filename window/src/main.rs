@@ -20,6 +20,8 @@ mod brought;
 #[cfg(test)]
 mod busy;
 mod calls;
+#[cfg(test)]
+mod calm_tests;
 mod canvas;
 #[cfg(windows)]
 mod card;

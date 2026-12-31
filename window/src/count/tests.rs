@@ -189,11 +189,11 @@ fn the_context_count_rolls_in_the_box() {
         let mut s = crate::tests::Screen::new();
         s.window.ui.set_viewport(width as f32, height as f32, 2.0);
         s.run(300.0);
-        s.say("full 16\nsay Done");
-        s.until("first count", |s| s.says(".says-context") == "Context16%" && s.all(".talk-does").is_empty());
+        s.say("full 76\nsay Done");
+        s.until("first count", |s| s.says(".says-context") == "76%" && s.all(".talk-does").is_empty());
         s.run(300.0);
-        s.say("full 18\nwait");
-        s.until("second count", |s| s.says(".says-context") == "Context18%");
+        s.say("full 78\nwait");
+        s.until("second count", |s| s.says(".says-context") == "78%");
         let place = s.one(".says-context .rolling-value");
         assert!(s.window.ui.glyph_effects_active(place));
         let rect = s.rect(place);
@@ -253,7 +253,7 @@ fn a_count_of_two_numbers_rolls_only_the_one_that_changed() {
     assert_eq!(c.doc.text_content(c.doc.body()), "4 of 7x");
 }
 
-/// The processor under the window, 120 pictures a second, one under the other in one file.
+/// The network under the window, 120 pictures a second, one under the other in one file.
 /// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact count::tests::a_film_of_the_numbers`
 #[test]
 #[ignore = "pictures"]
@@ -261,18 +261,19 @@ fn a_film_of_the_numbers() {
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
     let mut s = crate::tests::Screen::new();
     s.window.ui.set_viewport(1100.0, 700.0, 2.0);
-    s.until("the computer was looked at", |s| !s.all("#says-processor").is_empty());
+    s.window.nova.desk.say_or_not(nova_desk::Fact::Network);
+    s.until("the computer was looked at", |s| !s.all("#says-network").is_empty());
     s.over_nothing();
     s.run(400.0);
     let (from, wide, mut strip, mut seen, mut high) = (s.now, 90, vec![], 0, 0);
     for n in 1..=90 {
         // In each picture, as its engine says how much this computer has to do.
         let load = nova_model::health::Load {
-            busy: if n < 60 { 0.41 } else { 0.58 },
+            busy: 0.2,
             cores: 8,
             used: 8.0,
             all: 16.0,
-            net: [0.0; 2],
+            net: [if n < 60 { 40e3 } else { 60e3 }, 0.0],
             disk: None,
         };
         s.window.nova.my::<crate::foot::Busy>().all.insert(nova_desk::HERE.into(), (0.0, load));
@@ -281,7 +282,7 @@ fn a_film_of_the_numbers() {
         // What goes out has to have been painted.
         let image = s.image();
         if n >= 59 && seen < 28 {
-            let [x, y, _, h] = s.rect(s.one("#says-processor")).map(|it| (it * 2.0) as usize);
+            let [x, y, _, h] = s.rect(s.one("#says-network")).map(|it| (it * 2.0) as usize);
             (seen, high) = (seen + 1, high + h);
             for row in y..y + h {
                 let at = row * image.width as usize + x;
