@@ -71,9 +71,6 @@
 .left:is(.glass, .over) { --lifts: var(--raised); }
 .line.holds { --high: calc(var(--tall) * 1px); --gap: 0px; height: calc(var(--high) + var(--gap)); padding-top: var(--gap); overflow: hidden; }
 .holds + .line.holds { --gap: 2px; }
-/* With one line for each, the one that asks or failed says that in a second. */
-.line.holds.two-lines { --high: 54px; }
-.two-lines .what { gap: 3px; }
 .line.bye { height: 0; overflow: visible; opacity: 0; transition: opacity var(--row) var(--lands); }
 .line.bye .session { background: none; }
 .line.holds.bye { height: 0; padding-top: 0; overflow: visible; }
@@ -157,18 +154,10 @@
 /* Which computer it is on, in one column with how it stands. It ends where the time does, and alone it begins the line. */
 .far { flex: none; display: flex; align-items: center; gap: 5px; }
 .works-in .grows { margin-right: 0; }
-.where-it-works { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.where-it-works { display: flex; gap: 6px; min-width: 0; }
 /* It has faded away before what stands behind it. */
 .where-it-works > .fades { margin-right: 0; }
 .how-many { flex: none; }
-/* Who helps, as beside the box. Where the next one lies over it a sign is cut, so its rim is whatever lies behind. */
-.crew-signs { flex: none; display: flex; align-items: center; height: 14px; }
-.crew-one { flex: none; width: 14px; height: 14px; }
-.crew-one + .crew-one { margin-left: -5px; }
-.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
-.crew-one :is(.who, .needs, .sign-shape), .crew-one .ico { width: 14px; height: 14px; }
-.crew-more { margin-left: 5px; }
-.first .end:has(.crew-signs) { gap: 8px; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask); }
 .wrong .wants { color: var(--stopped); }
@@ -176,13 +165,9 @@
 @container sessions (max-width: 255px) { .where-it-works:has(.how-many) .wants { display: none; } }
 /* And the computer has what the count leaves: its sign is whole and its name fades away. */
 @container sessions (max-width: 255px) {
-  .session:not(.sleeps) .works-in:has(.how-many) .where-it-works { flex: none; }
-  .session:not(.sleeps) .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+  .works-in:has(.how-many) .where-it-works { flex: none; }
+  .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 }
-/* A list that opens over a small window is as narrow, and what asks for its width does not hear of it there. */
-.tight .where-it-works:has(.how-many) .wants { display: none; }
-.tight .session:not(.sleeps) .works-in:has(.how-many) .where-it-works { flex: none; }
-.tight .session:not(.sleeps) .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 
 /* Under the pointer what one can do comes over the end of a session, and all its lines have faded away before that. */
 .session .can { position: absolute; right: 6px; top: calc(var(--high) / 2 - 14px); display: flex; opacity: 0; }
@@ -190,16 +175,11 @@
 .session:hover .can, .can:has(:focus-visible) { opacity: 1; }
 .session:hover:has(.can) :is(.first, .works-in), .session:has(.can :focus-visible) :is(.first, .works-in) { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
 /* A sign without its name says nothing, so the computer goes whole. */
-.session:not(.sleeps):hover:has(.can) .far:not(.alone), .session:not(.sleeps):has(.can :focus-visible) .far:not(.alone) { opacity: 0; }
+.session:hover:has(.can) .far:not(.alone), .session:has(.can :focus-visible) .far:not(.alone) { opacity: 0; }
 /* The one that begins its line stays, in a list as wide as it comes, where the longest name ends before the line fades. In a
    narrower one that would be cut. */
 .session:hover:has(.can) .works-in:has(.alone), .session:has(.can :focus-visible) .works-in:has(.alone) { mask-image: linear-gradient(to right, #000 calc(100% - 68px), transparent calc(100% - 58px)); }
-@container sessions (max-width: 255px) { .session:not(.sleeps):hover:has(.can) .far, .session:not(.sleeps):has(.can :focus-visible) .far { opacity: 0; } }
-/* That a computer is away stays in sight, whatever else gives way: under the pointer its sign stands before what one can do. */
-.sleeps .far { flex: 0 1 auto; min-width: 16px; }
-/* There, with one line and on a tile is no room for the name that it has where two look the same. The card says it. */
-:is(.first, .slim .far) .gone .fades, .sleeps:hover:has(.can) .far:not(.alone) .fades, .sleeps:has(.can :focus-visible) .far:not(.alone) .fades { display: none; }
-.sleeps:hover:has(.can) :is(.first, .works-in):has(.gone), .sleeps:has(.can :focus-visible) :is(.first, .works-in):has(.gone) { mask-image: none; padding-right: 58px; }
+@container sessions (max-width: 255px) { .session:hover:has(.can) .far, .session:has(.can :focus-visible) .far { opacity: 0; } }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }
@@ -231,8 +211,6 @@
 .slim .letters, .slim .read .letters { font: var(--name); }
 .slim .session .end { position: absolute; right: -2px; bottom: -2px; top: auto; display: grid; padding: 1px; border-radius: 50%; background: var(--ground); }
 .slim .session .end :is(.ico, .glyph) { width: 12px; height: 12px; }
-/* And across from that its computer, while that is away. */
-.slim .session .far { color: var(--step); position: absolute; right: -2px; top: -2px; min-width: 0; padding: 1px 3px 1px 1px; border-radius: 5px; background: var(--ground); }
 .slim .head { width: 36px; height: 36px; margin: 0 auto; padding: 0; justify-content: center; border-radius: var(--r-row); }
 .slim .head { position: relative; }
 .slim .head > .grows { display: none; }

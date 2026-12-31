@@ -160,7 +160,7 @@ fn fade(s: &Screen, what: &str) -> usize {
 }
 
 /// The last point of a line that is drawn, when it fades away at its end.
-pub(super) fn ends(s: &mut Screen, line: NodeId) -> f32 {
+fn ends(s: &mut Screen, line: NodeId) -> f32 {
     let r = s.window.ui.rect(line).raw();
     let style = &s.window.ui.node(line).style().computed;
     let Value::Images(all) = style.get(Property::MaskImage) else { return r.x + r.w };
@@ -825,22 +825,15 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
                 !s.window.ui.query_all_in(*it, &format!(".stands {sign}")).unwrap().is_empty()
             };
             let row = s.all(&format!(".session.{light}")).into_iter().find(|it| has(&s, it)).unwrap();
-            let (stands, name) = (s.part(row, ".stands"), s.part(row, ".name"));
-            let [icon] = s.window.ui.query_all_in(stands, ".ico, .glyph").unwrap()[..] else { panic!("{light}") };
-            let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(icon), s.rect(row));
-            let [nx, ny, nw, nh] = s.rect(name);
-            assert_eq!((w, h, x + w + 7.0), (14.0, 14.0, nx), "{light}");
-            assert!((y + h / 2.0 - ry - rh / 2.0).abs() <= 0.5, "{light} in the middle");
-            // Since 31 December one line has no time: its card says it.
-            if lines == Lines::One {
-                assert!(s.window.ui.query_all_in(row, ".end, .clock").unwrap().is_empty(), "{light}");
-                continue;
-            }
-            let end = s.part(row, ".end");
+            let (stands, end, name) = (s.part(row, ".stands"), s.part(row, ".end"), s.part(row, ".name"));
             let time = s.window.ui.text_content(end);
             assert!(time.starts_with(says) && !time.is_empty() && time != "Waiting", "{light}: {time}");
             assert!(s.window.ui.query_all_in(end, ".ico, .glyph").unwrap().is_empty(), "{light}: the time alone");
-            let [ex, ey, ew, _] = s.rect(end);
+            let [icon] = s.window.ui.query_all_in(stands, ".ico, .glyph").unwrap()[..] else { panic!("{light}") };
+            let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(icon), s.rect(row));
+            let ([ex, ey, ew, _], [nx, ny, nw, nh]) = (s.rect(end), s.rect(name));
+            assert_eq!((w, h, x + w + 7.0), (14.0, 14.0, nx), "{light}");
+            assert!((y + h / 2.0 - ry - rh / 2.0).abs() <= 0.5, "{light} in the middle");
             if lines == Lines::Three {
                 assert!((ny + nh / 2.0 - ry - rh / 2.0).abs() <= 0.5 && ey > ny, "the title is in the middle");
             } else {

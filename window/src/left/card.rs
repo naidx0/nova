@@ -106,9 +106,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let wants = waits.map_or("", |it| it.wants);
                         let maker = nova.desk.pick_of(it.id).map_or(Icon::MessageSquare, |it| marks::agent(&it.agent));
                         // Its sign says what a fact is, so none has a word for that. What the line beside it says is not said twice; letters say none of it.
-                        let short = nova.desk.lines() == Lines::One;
-                        let rests = nova.desk.thing(it.id).filter(|it| it.settled).map_or(it.touched, |it| it.put_away());
-                        let (project, on) = if nova.slim() || short { (it.project, it.on) } else { ("", "") };
+                        let (project, on) = if nova.slim() || nova.desk.lines() == Lines::One { (it.project, it.on) } else { ("", "") };
                         let facts = [(Icon::Asks, wants), (Icon::Folder, project), (marks::computer(it.made), on), (maker, &*model), (Icon::Users, &*helpers), (Icon::Diff, &*wrote)];
                         let on = if gone.is_some() { "" } else { on };
                         let facts = facts.map(|(sign, says)| if says == it.on { (sign, on) } else { (sign, says) });
@@ -121,9 +119,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
-                                    // One line has no time. Of one that worked on a computer that is away the next line says it.
-                                    if let Some(says) = it.limit.as_ref().filter(|_| short) { <p><span class="about-sign"><i:clock/></span><span class="about-says">{says}</span></p> }
-                                    else if short && it.seen.is_none() { <p><span class="about-sign"><i:clock/></span><span class="about-says">{|doc: &mut Document, at| match it.since { Some(since) => clock::short(doc, at, since), None => clock::brief(doc, at, rests) }}</span></p> }
                                     if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
                                 </div>
                             </div>

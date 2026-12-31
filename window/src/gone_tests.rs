@@ -102,17 +102,14 @@ impl Lacks {
                 mark[2] <= 8.0 && icon[2] >= 13.0 && icon[2] <= 17.0,
                 (icon, mark),
             );
-            // One line of the list has only the sign, as there the name of the session needs the room.
-            let (name, one) = (s.part(it, ".gone-in > :last-child"), place.ends_with(".end"));
-            self.so(&format!("the name in {place}"), (s.seen(name)[2] > 0.0) != one, s.seen(name));
-            let name = if one { s.part(it, ".gone-is") } else { name };
+            let name = s.part(it, ".gone-in > :last-child");
             let end = |it: NodeId| s.seen(it)[0] + s.seen(it)[2];
             let style = &ui.node(name).style().computed;
             let air = style.length(stencil_ui::css::Property::PaddingRight);
             let past = air.map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
             self.so(
                 &format!("the end of the name in {place}"),
-                (end(name) - past - end(it)).abs() < if one { 2.0 } else { 1.0 },
+                (end(name) - past - end(it)).abs() < 1.0,
                 (end(name), end(it)),
             );
             let title = title(s, it);
@@ -163,7 +160,7 @@ fn a_computer_that_is_away_is_one_sign_at_every_place() {
 }
 
 /// In the list the computer below a session is that sign, so its end says when something came last. With one line there is no
-/// computer below, and the sign stands at the end, also of one that rests: since 31 December nothing pushes it out.
+/// computer below, and the sign of one that was at work stands at the end, where "Away" was.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
@@ -183,7 +180,7 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
     lacks.signs(&s, &part(works, ".end"), 1, false);
-    lacks.signs(&s, &part(rests, ".end"), 1, false);
+    lacks.signs(&s, &part(rests, ".end"), 0, false);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");

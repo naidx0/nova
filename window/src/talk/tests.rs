@@ -6013,7 +6013,7 @@ fn the_stop_of_a_line_stands_beside_its_time() {
     assert!(now[0] + now[2] <= stop[0] + 9.0, "{now:?} under {stop:?}");
 }
 
-/// Two parts of one work are a line each with a count of its own, and the list has their signs. A press opens one of
+/// Two parts of one work are a line each with a count of its own, and the list says how many help. A press opens one of
 /// them, and the other stays as it is.
 #[test]
 fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
@@ -6036,7 +6036,7 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
     assert_eq!(s.each(".crew-glass .helper-name"), ["Check the shops", "Write the letters"]);
     assert!(s.says(".crew-glass").contains("0 of 2 done"));
     s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Two));
-    s.until("the list shows them", |s| s.all(".works-in .crew-signs .who").len() == 4 && s.says(".crew-signs") == "+1");
+    s.until("the list says how many", |s| s.says(".works-in").contains("5 helpers"));
     s.press_with(s.all(".crew-glass .helper")[1], PointerButton::Primary);
     s.until("who writes", |s| s.all(".crew-glass .helps").len() == 4);
     assert_eq!(s.each(".crew-glass .helper-name .fades"), ["Check the shops", "Write the letters", "Four", "Five"]);

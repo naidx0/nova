@@ -7,7 +7,7 @@ use crate::{
     Absent, Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
-    held::{is_awake, put_away},
+    held::put_away,
     places::{Strip, Tab, TabId, View},
     short, words,
 };
@@ -746,26 +746,6 @@ impl Desk {
         self.list.helpers.keys().copied()
     }
 
-    /// The same one by one, for their signs: who needs the person, who failed, and who works, each as they were sent.
-    pub fn crew(&self, thing: ThingId) -> Vec<(ThingId, Fares)> {
-        if self.helpers(thing) == 0 && !self.list.trouble.contains_key(&thing) {
-            return vec![];
-        }
-        let fares = |it: &Thing| match self.troubles(it, thing) {
-            Some(0) => Some(Fares::Needs),
-            Some(_) => Some(Fares::Stopped { failed: true }),
-            None => (is_awake(it) && self.works(it)).then_some(Fares::Works),
-        };
-        let its = self.rows.kin(thing).filter(|it| it.from == Some(thing));
-        let mut all: Vec<_> = its.filter_map(|it| Some((fares(it)?, it.made, it.id))).collect();
-        all.sort_unstable();
-        all.into_iter().map(|(fares, _, id)| (id, fares)).collect()
-    }
-
-    fn works(&self, it: &Thing) -> bool {
-        matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits
-    }
-
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.
     pub fn who_helps(&self, thing: ThingId) -> String {
         match (self.list.trouble.get(&thing).copied().unwrap_or_default(), self.helpers(thing) as usize) {
@@ -828,7 +808,7 @@ impl Desk {
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
             if let Some(from) = it.from
-                && self.works(it)
+                && (matches!(it.mark, Mark::Working { .. }) || it.fares(self.now) == Fares::Waits)
             {
                 *self.list.helpers.entry(from).or_default() += 1;
             }
@@ -878,30 +858,19 @@ impl Desk {
         }
     }
 
-    /// Who needs the person is 0, who failed is 1. One that failed counts until the person decided about it or began something
-    /// new there.
-    fn troubles(&self, it: &Thing, from: ThingId) -> Option<usize> {
-        if self.is_nova(it.id) || self.is_nova(from) {
-            return None;
-        }
-        let new = || {
-            let began = || self.thing(from).and_then(|it| it.times.last.last()).map(|it| it.from);
-            it.made >= self.chat(from).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
-        };
-        match it.fares(Ms::MIN) {
-            Fares::Needs if it.mark == Mark::Asks => Some(0),
-            Fares::Stopped { failed: true } if it.undecided() && new() => Some(1),
-            _ => None,
-        }
-    }
-
+    /// One that failed counts until the person decided about it or began something new there.
     fn trouble(&self) -> HashMap<ThingId, [u32; 2]> {
         let mut all: HashMap<ThingId, [u32; 2]> = HashMap::new();
-        for it in self.rows.troubled() {
-            if let Some(from) = it.from
-                && let Some(is) = self.troubles(it, from)
-            {
-                all.entry(from).or_default()[is] += 1;
+        for it in self.rows.troubled().filter(|it| !self.is_nova(it.id)) {
+            let Some(from) = it.from.filter(|from| !self.is_nova(*from)) else { continue };
+            let new = || {
+                let began = || self.thing(from).and_then(|it| it.times.last.last()).map(|it| it.from);
+                it.made >= self.chat(from).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
+            };
+            match it.fares(Ms::MIN) {
+                Fares::Needs if it.mark == Mark::Asks => all.entry(from).or_default()[0] += 1,
+                Fares::Stopped { failed: true } if it.undecided() && new() => all.entry(from).or_default()[1] += 1,
+                _ => {}
             }
         }
         all

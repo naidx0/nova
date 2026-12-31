@@ -89,7 +89,7 @@ fn kin(it: &Thing) -> Kin {
     (it.from, it.with, it.inside, it.is_thread(), it.routine.is_some(), it.made)
 }
 
-pub(crate) fn is_awake(it: &Thing) -> bool {
+fn is_awake(it: &Thing) -> bool {
     !it.settled || it.busy()
 }
 
