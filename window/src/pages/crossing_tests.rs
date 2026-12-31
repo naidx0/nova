@@ -583,6 +583,80 @@ fn every_window_asks_for_all_that_any_window_kept() {
     assert_eq!(one.says("#yes"), "Give 4", "also after Nova was closed");
 }
 
+/// Two large windows of this computer over one key store.
+fn windows() -> (Screen, Screen, Rc<Shut>) {
+    let mut one = alone(Screen::new());
+    let mut other = alone(one.second());
+    crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
+    let keys = Rc::new(Shut::default());
+    let all = Logins::new(keys.clone());
+    for s in [&mut one, &mut other] {
+        web(&mut s.window.nova).signed.logins = Some(all.clone());
+    }
+    (one, other, keys)
+}
+
+fn hear_each_other(one: &mut Screen, other: &mut Screen) {
+    for _ in 0..4 {
+        one.run(64.0);
+        other.run(64.0);
+    }
+}
+
+/// What one forgets is gone, also as a name in a list and in a file, whichever window did it and whatever the other one kept
+/// in that very moment. Where the key store does not answer nobody says that it is gone.
+#[test]
+fn the_name_of_a_site_goes_with_the_last_password_there() {
+    const BREAD: &str = ALL[0].0;
+    let (mut one, mut other, keys) = windows();
+    saves(&mut one, &[ALL[0], ALL[1], ALL[3]]);
+    hear_each_other(&mut one, &mut other);
+    signed::forget(&mut one.window.nova, BREAD, "ada");
+    hear_each_other(&mut one, &mut other);
+    for s in [&one, &other] {
+        assert_eq!(signed::kept_doors(&s.window.nova), [BREAD, ALL[3].0], "one more signs in there");
+    }
+    // Both at once: neither heard of the other so far.
+    signed::forget(&mut one.window.nova, BREAD, "bob");
+    saves(&mut other, &ALL[2..3]);
+    hear_each_other(&mut one, &mut other);
+    for s in [&one, &other] {
+        assert_eq!(signed::kept_doors(&s.window.nova), [ALL[2].0, ALL[3].0]);
+        assert!(signed::sites(&s.window.nova).iter().all(|it| it.site != "bread.example"));
+    }
+    // The other way round: the one that forgets is not the one that kept it.
+    signed::forget(&mut other.window.nova, ALL[3].0, "ada");
+    hear_each_other(&mut one, &mut other);
+    // It cannot be read, so it may be there.
+    *keys.1.borrow_mut() = Some(vec![ALL[2].0]);
+    signed::kept_too(&mut other.window.nova, b"[false,[]]");
+    for s in [&one, &other] {
+        assert_eq!(signed::kept_doors(&s.window.nova), [ALL[2].0]);
+    }
+    let file = one.window.nova.data.join("window").join(nova_desk::DOORS);
+    drop(other);
+    let one = one.again();
+    let says = std::fs::read_to_string(file).unwrap();
+    assert!(says.contains("bank.example") && !says.contains("bread") && !says.contains("mail"), "{says}");
+    assert_eq!(signed::kept_doors(&one.window.nova), [ALL[2].0]);
+}
+
+/// While nothing could seal, one window kept something. The first yes to Windows Hello seals it, whichever window asks.
+#[test]
+fn hello_seals_what_any_window_kept() {
+    let (mut one, mut other, keys) = windows();
+    saves(&mut one, &ALL[..1]);
+    hear_each_other(&mut one, &mut other);
+    let open = || {
+        let bytes = keys.read(ALL[0].0).unwrap().unwrap();
+        bytes.windows(8).any(|it| it == b"made-up-")
+    };
+    assert!(open(), "nobody was asked so far");
+    hello(&mut other, [opens()]);
+    signed::sealing(&mut other.window.nova, |_| ());
+    assert!(!open());
+}
+
 /// Where the passwords come to: whether they can be sealed here is a question to the system. No answer to it is no "there is
 /// none", or they would lie open on a computer that has one. It does not matter who asked before and heard nothing.
 #[test]

@@ -921,7 +921,7 @@ pub(super) fn asks_never(nova: &mut Nova, site: &str, never: bool) {
     sets(nova, site, |it| it.never = never);
 }
 
-fn forget(nova: &mut Nova, door: &str, name: &str) {
+pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     let all = logins(nova);
     if let Err(why) = all.forget(door, name) {
         return nova.tell(why);

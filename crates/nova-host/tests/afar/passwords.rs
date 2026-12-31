@@ -250,6 +250,8 @@ async fn passwords_that_could_not_be_read_are_not_none() {
 async fn how_many_there_are_comes_also_when_one_window_stays_silent() {
     let (it, mut near, mut far) = Two::new().await;
     let mut silent = it.seat(1).await;
+    // The one that is asked begins to count when it hears the question, and that is later than the one that asks.
+    it.wire.slow.store(500, SeqCst);
     let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
     let ask = question(&mut far, 0).await;
     question(&mut silent, 0).await;
