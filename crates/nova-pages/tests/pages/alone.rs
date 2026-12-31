@@ -12,6 +12,10 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_run_leaves_out_whatever_is_more_than_reading", a_run_leaves_out_whatever_is_more_than_reading),
     ("a_page_that_goes_on_takes_no_run_along", a_page_that_goes_on_takes_no_run_along),
     (
+        "a_page_of_a_run_that_was_put_away_comes_back_under_the_same_rule",
+        a_page_of_a_run_that_was_put_away_comes_back_under_the_same_rule,
+    ),
+    (
         "once_it_read_what_others_wrote_a_run_opens_only_what_it_should",
         once_it_read_what_others_wrote_a_run_opens_only_what_it_should,
     ),
@@ -194,6 +198,24 @@ fn a_page_that_goes_on_takes_no_run_along() {
     let mine = w.open_as(Profile::Mine, "/goes-away");
     w.until("it goes on", || acted(&w));
     w.pages.close(mine);
+}
+
+/// Its engine is a new one then, and that has to hear the rule before the first address.
+#[cfg_attr(windows, test)]
+fn a_page_of_a_run_that_was_put_away_comes_back_under_the_same_rule() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    let its = w.open_as(ACCOUNT, "/one");
+    assert_eq!(runs(&w, its, "return 1", None).end, End::Done);
+    w.until("its sleep", || w.pages.loses_nothing(its));
+    w.pages.put_away(its);
+    w.until("the end of its program", || w.pages.is_away(its));
+    let answer = runs(&w, its, &format!("goto({:?}); pause(2)", w.site.at("/goes-away")), None);
+    let held = w.site.at("/acted?do=unsubscribe");
+    assert_eq!((answer.end, answer.left), (End::Left, Some(left("Open", &held, ""))), "{}", answer.text);
+    w.pages.close(its);
+    w.wait(Duration::from_millis(400));
+    assert!(!acted(&w), "{:?}", w.site.asked());
 }
 
 /// Words can be carried out in an address, and a page can say where to. What a program reads counts from there on.
