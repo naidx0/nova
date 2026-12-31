@@ -476,15 +476,7 @@ fn setting_up_this_computer() {
 fn the_signs_where_they_stand() {
     each(
         "08-signs",
-        || {
-            starts(|data| {
-                letters(data);
-                let at = data.join(".agents/skills/notes");
-                std::fs::create_dir_all(&at).unwrap();
-                std::fs::write(at.join("SKILL.md"), "---\nname: notes\ndescription: Take notes in one list.\n---\n")
-                    .unwrap();
-            })
-        },
+        || starts(letters),
         |it| {
             let id = it.s.window.nova.here().unwrap();
             assert!(it.press(&[&format!("#plus-{id}")]));
@@ -494,11 +486,6 @@ fn the_signs_where_they_stand() {
             it.shot("2-connections");
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
-            it.s.until("the skill", |s| s.all(".skill .entry").len() == 1);
-            it.to(&[".skill .entry"]);
-            assert!(it.press(&[".skill .entry"]));
-            it.s.over_nothing();
-            it.shot("7-skill");
             it.escape();
             it.opens(List::General);
             it.shot("4-settings");
@@ -509,6 +496,31 @@ fn the_signs_where_they_stand() {
             it.shot("6-inbox");
         },
     );
+}
+
+/// 8: a skill in the list, and open.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_skill_that_is_open() {
+    let makes = || {
+        let mut s = Screen::with(|data| {
+            let at = data.join(".agents/skills/notes");
+            std::fs::create_dir_all(&at).unwrap();
+            let says = "---\nname: notes\ndescription: Take notes in one list.\n---\nOnly the agent needs this.\n";
+            std::fs::write(at.join("SKILL.md"), says).unwrap();
+        });
+        let work = s.folder().join("shop");
+        std::fs::create_dir_all(&work).unwrap();
+        s.window.nova.act(|d| d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned())));
+        s
+    };
+    each("08-skill", makes, |it| {
+        it.opens(List::Connected);
+        it.s.until("the skill", |s| s.all(".skill .entry").len() == 1);
+        assert!(it.press(&[".skill .entry"]));
+        it.s.over_nothing();
+        it.shot("open");
+    });
 }
 
 /// 13: two sessions on another computer, one at work. Then it goes.
