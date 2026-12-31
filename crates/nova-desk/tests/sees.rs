@@ -8803,7 +8803,11 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     w.act();
     let one = Show::Rows { thing: t, splice: Splice { at: 0, gone: 1, new: 1 } };
     assert!(w.app.shows.contains(&one), "it is drawn again: {:?}", w.app.shows);
-    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."), "{:?}", w.rows(t));
+    assert!(
+        matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says == "The plan's limit was reached."),
+        "{:?}",
+        w.rows(t)
+    );
     assert_eq!(w.app.desk.due(), None);
 }
 
@@ -15200,6 +15204,27 @@ fn a_file_for_another_computer_arrives_as_it_was_and_goes_with_the_message() {
     assert_eq!((desk.astray(far, "/there/prices.txt"), desk.astray(far, "/home/x")), (None, Some("/home/x")));
     assert_eq!((desk.astray(near, "/there/prices.txt"), desk.astray(near, "/home/x")), (Some(from), None));
     assert!(desk.is_far(far) && !desk.is_far(near));
+}
+
+/// What was said went with files that lie where the agent works, and their names are all that comes back to the box.
+#[test]
+fn a_file_that_lies_there_still_does_when_the_words_are_taken_back() {
+    let mut w = World::new(2);
+    let far = w.thread(1, "There");
+    w.away(1);
+    let desk = &mut w.app.desk;
+    desk.attach(far, vec!["/shop/prices.txt".into()]);
+    desk.typed(far, "What is in it?");
+    desk.send(far, None);
+    assert!(desk.paper(far).files.is_empty());
+    let item = desk.row(far, desk.rows(far) - 1).unwrap().id.item;
+    desk.take_back(far, item);
+    assert_eq!((desk.paper(far).text, desk.paper(far).files), ("What is in it?", &["/shop/prices.txt".to_owned()][..]));
+    assert_eq!(desk.astray(far, "/shop/prices.txt"), None);
+    // Taken away and put there anew it is one of this computer.
+    desk.attach(far, vec![]);
+    desk.attach(far, vec!["/shop/prices.txt".into()]);
+    assert_eq!(desk.astray(far, "/shop/prices.txt"), Some("/shop/prices.txt"));
 }
 
 /// One pastes in the first second. It was refused then, though the computer was about to be there.
