@@ -583,7 +583,9 @@ async fn one_that_was_started_past_the_line_begins_after_a_kill_too() {
         let mut p = programs.next().await;
         there.push((does(&mut p).await.0, p));
     }
-    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some()).await;
+    // Also its order is confirmed: one of which nobody knows whether it arrived is never told a second time.
+    let has_it = |w: &Window| w.all(now).any(|it| matches!(&it.body, Body::Said(it) if it.sent == Sent::Taken));
+    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some() && has_it(w)).await;
     // Those that were at work go on before them.
     w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
     drop((host, there));

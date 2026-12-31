@@ -342,3 +342,39 @@ async fn after_a_night_nobody_is_set_going_by_a_helper_that_was_cut_off() {
     })
     .await;
 }
+
+/// The person writes something else than an answer. That is the end of what stood there: no answer sets it going any more,
+/// and what waited behind the question is not sent.
+#[tokio::test]
+async fn new_words_at_its_question_end_what_was_cut_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    let ask = w.asks(thing)[0].id;
+    w.say(thing, "What is the time?").await;
+    let mut p = programs.next().await;
+    let (key, text) = begins(&mut p).await;
+    assert!(text.contains("What is the time?") && !text.contains("go on"), "{text}");
+    p.end(key, Why::Done).await;
+    w.until("it is done", |w| w.ends(thing) == [Why::CutOff, Why::Done] && !w.busy(thing)).await;
+    assert_eq!(w.asks(thing)[0].state, AskState::Over);
+    assert_eq!(w.no(Act::Answer { ask, answer: Answer::Allow }).await, NoCode::Late, "a late yes counts");
+    w.wait(300).await;
+    assert!(!w.busy(thing) && w.ends(thing).len() == 2, "what waited went all the same");
+}
+
+/// The person puts it away as it stands at its question, and brings it back another day.
+#[tokio::test]
+async fn a_session_that_is_put_away_at_its_question_does_not_go_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
+    w.until("nothing stands there", |w| w.asks(thing)[0].state == AskState::Over && !w.busy(thing)).await;
+    assert!(w.thing(thing).mark != Mark::Asks, "its row still asks");
+    w.ok(Act::Settle { id: thing, settled: false, at: None }).await;
+    w.say(thing, "What is the time?").await;
+    let mut p = programs.next().await;
+    let (_, text) = begins(&mut p).await;
+    assert!(!text.contains("go on") && !text.contains("the roof"), "{text}");
+}
