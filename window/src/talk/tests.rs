@@ -5460,9 +5460,15 @@ pub fn never_moves(s: &mut Screen, node: NodeId) {
     );
     // This one comes before any is laid out the other way.
     draws_long(s, "Step");
-    let (mut had, mut still, begun) = (Vec::<(String, f32)>::new(), 0, std::time::Instant::now());
+    let (mut had, mut still) = (Vec::<(String, f32)>::new(), 0);
+    // A full computer draws slowly, but it goes on drawing.
+    let (mut waits, mut since) = (usize::MAX, std::time::Instant::now());
     while still < 5 {
-        assert!(begun.elapsed().as_secs() < 20, "never drawn");
+        let now = s.all(".mmd-wait").len();
+        if now != waits {
+            (waits, since) = (now, std::time::Instant::now());
+        }
+        assert!(since.elapsed().as_secs() < 20, "never drawn, {waits} wait");
         // How long they wait at the most is another test.
         s.stands();
         // The first one is too wide, so it stands as it stays when it goes from top to bottom.

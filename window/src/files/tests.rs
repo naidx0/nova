@@ -61,11 +61,27 @@ fn opened(name: &str, bytes: &[u8], there: &str) -> (Screen, PathBuf) {
 #[test]
 fn words_under_a_diagram_in_a_file_never_move() {
     let text = include_str!("../talk/answers/21-a-diagram.md");
-    let (mut s, _) = talk("I made [plan.md](plan.md).", &[("plan.md", text.as_bytes())]);
+    let (mut s, work) = talk("I made [plan.md](plan.md).", &[("plan.md", b"Soon.")]);
     s.window.ui.set_viewport(1100.0, 900.0, 1.0);
-    ["One", "Two", "Three"].iter().for_each(|it| crate::talk::tests::draws_long(&mut s, it));
+    // The kit draws one after the other and keeps what it drew, and the card in the answer shows the file too. So the diagram
+    // comes into the file only when the kit has much to do before it, and that stays so until the file is open.
+    let mut long = 0;
+    let mut works = |s: &mut Screen| {
+        while s.all(".mmd-wait").len() < 3 {
+            long += 1;
+            crate::talk::tests::draws_long(s, &format!("Part {long}"));
+        }
+    };
+    works(&mut s);
+    writes(&work.join("plan.md"), text);
     s.press(".row-answer a");
-    s.until("the file", |s| !s.all(".file-column .mmd-wait").is_empty());
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while s.all(".file-column .mmd-wait").is_empty() {
+        assert!(std::time::Instant::now() < end, "never: the file\n{}", s.text());
+        works(&mut s);
+        s.frame();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let page = s.one(".file-column");
     crate::talk::tests::never_moves(&mut s, page);
 }
