@@ -535,7 +535,8 @@ fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
         app.now = pressed + 30_000;
         app.act(&mut hosts);
         assert_eq!(app.notes, [words::no_start(words::COMPUTER_SILENT)], "{how}, it left: {left}");
-        assert!(can(&app), "{how}: the press is there again");
+        // Only its computer knows where else there is room, so that press is there again as soon as this one is back.
+        assert_eq!(can(&app), how != 1, "{how}: the press is there again");
         if !left {
             app.now += 2 * 60 * 60_000;
             app.settle(&mut hosts, &mut rng);
