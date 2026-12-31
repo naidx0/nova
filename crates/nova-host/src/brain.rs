@@ -708,8 +708,6 @@ impl Host {
         let cursor = format!("{of}{}", core.store.rev());
         drop(core);
         crate::loops::held(self, "inbox", || "cards".into());
-        // A letter waits as long as its card stands open, also when its server does not count now.
-        let open: Vec<_> = mails.iter().filter(|it| it.state == Decided::Open).map(|it| it.id.to_string()).collect();
         let mut mails: Vec<_> = mails.iter().zip(from).collect();
         mails.retain(|(_, from)| from.as_ref().map_or(!mailbox, |it| others.contains(&it.0)));
         // No letter is known to be from these servers. What is here from others stays as it is.
@@ -740,14 +738,21 @@ impl Host {
             .with(|b| {
                 // Another look was first, or the source was taken away. The next look brings what is missing.
                 if b.cursor(MAIL)? != had {
-                    return Ok(());
+                    return Ok(Ok(()));
                 }
+                // A letter waits as long as its card stands open, also when its server does not count now. That is asked in this
+                // moment: what was taken back since the cards were read would be done again here, and stay so.
+                let open = match self.standing(&self.core()) {
+                    Ok(all) => all.iter().map(|it| it.id.to_string()).collect::<Vec<_>>(),
+                    Err(e) => return Ok(Err(e)),
+                };
                 b.feed(MAIL, Kind::Mail, "Mail", "")?;
                 b.put(MAIL, &came, Some(&cursor), now())?;
                 b.over(MAIL, &open)?;
-                b.looked(MAIL, now(), "")
+                b.looked(MAIL, now(), "").map(Ok)
             })
-            .map_err(why)
+            .map_err(why)?
+            .map_err(lost)
     }
 
     fn from_meetings(&self) -> Result<(), String> {
