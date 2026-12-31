@@ -66,6 +66,21 @@ impl Turn {
         self.put(Body::Call(Call { tool, target, state, result, out, proven, took: Some(1_200), ..Call::default() }))
     }
 
+    /// Tests that ran so long, behind the turn or in front of it.
+    pub fn long(&mut self, target: &str, out: &str, took: i64, behind: bool) -> &mut Self {
+        let (tool, target, result, state) = (Tool::Run, target.into(), nova_agents::ran(out, Some(0)), CallState::Done);
+        self.put(Body::Call(Call {
+            tool,
+            target,
+            out: out.into(),
+            state,
+            result,
+            behind,
+            took: Some(took),
+            ..Call::default()
+        }))
+    }
+
     pub fn wrote(&mut self, target: &str, added: u32, removed: u32, out: &str) -> &mut Self {
         let changes = Some(Changes { files: 1, added, removed });
         let (tool, target, out, state) = (Tool::Write, target.into(), out.into(), CallState::Done);
