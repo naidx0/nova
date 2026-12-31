@@ -72,7 +72,7 @@ use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
 use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
 use stencil_ui::input::selection_text;
-use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 use uuid::Uuid;
 
 use table::Is as InTable;
@@ -776,7 +776,7 @@ fn write(nova: &mut Nova, field: Field) {
             (page.at, page.open) = (Some(At::Agent(id)), Some(At::Agent(id)));
         }
     });
-    nova.focus_on(row::WORDS, None);
+    nova.focus_on(if let Field::Routine(_) = field { itself::WHEN } else { row::WORDS }, None);
 }
 
 /// Enter in the field.
@@ -1731,6 +1731,18 @@ impl Area for Control {
     }
 }
 
+/// The head stands still over the page, and in a low window it is a third of the sheet. The wheel moves the page also there.
+fn over_head(doc: &mut Document, ev: &mut Event) {
+    let page = doc
+        .closest(ev.target, ".set-page")
+        .and_then(|it| doc.query_all_in(it, ".centre-scroll").ok()?.first().copied());
+    let Some(page) = page.filter(|_| !ev.mods.primary && ev.delta.y != 0.0) else { return };
+    let at = doc.scroll_target(page).unwrap_or_else(|| doc.node(page).scroll);
+    let how = if ev.precise || crate::pace::at_once(doc) { ScrollBehavior::Instant } else { ScrollBehavior::Smooth };
+    doc.scroll_to(page, at.x, at.y + ev.delta.y, how);
+    ev.prevent();
+}
+
 /// Its lists at the left, and at the right the one that shows.
 fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let (now, _, name) = SETTINGS.iter().copied().find(|it| it.0 == page.list).unwrap_or(SETTINGS[0]);
@@ -1749,7 +1761,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                 <button id="to-connections" class="row set-list" on:click={press(|n| open(n, List::Connected))}>"Connections"<i:arrow-right/></button>
             </div>
             <div class="set-page">
-                <div class="set-head"><h2>{if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={now == List::General} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if now == List::General { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| crate::ribbon::lies(doc, at, "looks")}</div> }<h2>{if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
                     <button id="settings-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:x/></button>
                 </div>
                 for list in [now], key = name {

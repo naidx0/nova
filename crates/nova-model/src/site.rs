@@ -9,7 +9,9 @@ use crate::files::file_path;
 pub fn origin_of(address: &str) -> Option<String> {
     let (scheme, rest) = address.split_once("://")?;
     let host = rest.split(['/', '\\', '?', '#']).next()?.rsplit('@').next()?;
-    (matches!(scheme, "http" | "https") && !host.is_empty()).then(|| format!("{scheme}://{}", host.to_lowercase()))
+    // On Windows a page of another computer has one that looks like a site.
+    let web = matches!(scheme, "http" | "https") && !host.is_empty() && !crate::far_page::is(address);
+    web.then(|| format!("{scheme}://{}", host.to_lowercase()))
 }
 
 /// What belongs to one owner: `mail.example.co.uk` is `example.co.uk`. Whose sign-in is used goes by it; who may read
