@@ -155,6 +155,29 @@ fn the_page_keys_go_through_a_talk() {
     assert!(at(&s) > was + high * 0.5, "with less motion it is there at once");
 }
 
+/// `NOVA_PICTURES=<folder>`: Page Up, then Page Down and End, every second picture of a screen of 60.
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_the_page_keys() {
+    let folder = std::path::PathBuf::from(std::env::var_os("NOVA_PICTURES").expect("a folder")).join("page-keys");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut s = long(3, 0);
+    s.run(1000.0);
+    let (mut n, talk) = (0, s.one(".pane.on .talk-scroll"));
+    let mut told = String::new();
+    for key in [Key::PageUp, Key::PageUp, Key::PageDown, Key::End] {
+        s.key(key, Modifiers::default());
+        for _ in 0..24 {
+            s.picture(&folder.join(format!("{n:03}.png")));
+            told.push_str(&format!("{n:03} {key:?}: {:.0}\n", s.window.ui.node(talk).scroll.y));
+            s.frame();
+            s.frame();
+            n += 1;
+        }
+    }
+    std::fs::write(folder.join("where.txt"), told).unwrap();
+}
+
 /// `NOVA_PICTURES=<folder> cargo nextest run --run-ignored all -E 'test(how_a_long_talk_scrolls)'` writes the table there.
 /// Each hand goes as before that and as it is now. `NOVA_TURNS=16`: of 50 steps each. `NOVA_OTHERS=4`, `NOVA_SECONDS=8`, `NOVA_ONLY=wheel`.
 #[test]
