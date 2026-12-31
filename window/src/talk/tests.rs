@@ -7658,6 +7658,42 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
     assert!(wrong.is_empty(), "it came down: {wrong:#?}");
 }
 
+/// The turn is over while its end is still on its way. The line over the box goes, and the talk gets the room of it in that same
+/// picture. That was reckoned from the part of a pixel on which it stood, and what one read came down by one.
+#[test]
+fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
+    let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
+    let (mut wrong, mut parts) = (vec![], 0);
+    for (step, many) in [(12.0, 6), (14.0, 9), (17.0, 4), (17.0, 12)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1000.0, 520.0, 1.0);
+        s.say(&format!("{long}hold\nran npm test => 12 passed\nran npm run lint => 0 errors\nhold over"));
+        s.until("the last words", |s| s.says(".talk-rows").contains("Five."));
+        s.run(1500.0);
+        let row = s.all(".told-does")[3];
+        s.goes_on("go");
+        s.comes("the last steps", |s| s.all(".told-now").len() == 6);
+        for _ in 0..many {
+            s.frame_at(s.now + step);
+        }
+        let mut way = vec![s.rect(row)[1]];
+        let y = s.window.ui.node(s.one(".talk-scroll")).scroll.y;
+        parts += usize::from(y.fract() > 0.02 && y.fract() < 0.98);
+        s.goes_on("over");
+        s.comes("it is over", |s| s.window.nova.desk.running().is_empty());
+        way.push(s.rect(row)[1]);
+        for _ in 0..60 {
+            s.frame_at(s.now + step);
+            way.push(s.rect(row)[1]);
+        }
+        if way.windows(2).any(|it| it[1] > it[0] + 0.6) {
+            wrong.push(format!("{many} pictures of {step} ms: {way:?}"));
+        }
+    }
+    assert!(parts >= 2, "only {parts} of four stood on a part of a pixel, and that is what this is about");
+    assert!(wrong.is_empty(), "it came down: {wrong:#?}");
+}
+
 /// A long turn that thinks, reads, runs, asks helpers and writes. In every picture of it one line at the most says what goes
 /// on, and nothing that this line says stands in the talk as well. Pictures of five moments with `NOVA_PICTURES`.
 #[test]
