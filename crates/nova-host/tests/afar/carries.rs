@@ -159,6 +159,11 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
     let from = skill(there, "team/notes", "Take notes");
     fs::create_dir(from.join("scripts")).unwrap();
     fs::write(from.join("scripts/go.sh"), "#!/bin/sh\necho yes\n").unwrap();
+    // Two files are seldom written in the same moment, and a skill is as old as the newest of them.
+    let newest = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_060);
+    for (file, at) in [("SKILL.md", newest - Duration::from_secs(60)), ("scripts/go.sh", newest)] {
+        fs::File::options().write(true).open(from.join(file)).unwrap().set_modified(at).unwrap();
+    }
     skill(there, "other", "Not wanted");
     let tea = tempfile::tempdir().unwrap();
     plugs(&mut far, tea.path(), "tea", nova).await;
@@ -212,8 +217,7 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
     }
     let times =
         |home: &Path| fs::metadata(home.join(".agents/skills/team/notes/SKILL.md")).unwrap().modified().unwrap();
-    let ms = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
-    assert_eq!(ms(times(home)), ms(times(there)), "it is as old here as there");
+    assert_eq!(times(home), newest, "it is as old here as what was changed last there");
 
     // With the store that is there already it goes away again whole.
     let (id, skill) = (SkillGoneId::new(), SkillId::Home("team/notes".into()));
