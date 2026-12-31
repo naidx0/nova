@@ -1,0 +1,111 @@
+/* The page of who helps. Every colour, size of letters and time is a name of Nova's tokens.css; a check looks. */
+/* What Nova has already (look.css): */
+b { font-weight: 500; }
+:focus-visible { outline: 2px solid var(--words3); outline-offset: -2px; }
+.digits { font-variant-numeric: tabular-nums; }
+.ico { flex: none; display: block; width: 16px; height: 16px; }
+.fades { min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; margin-right: -8px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+.grow { flex: 1; min-width: 0; }
+.act { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border-radius: var(--r-pill); background: var(--soft); font: var(--name); color: var(--words); white-space: nowrap; }
+.act:hover { background: var(--soft-on); }
+.act.main { background: var(--words); color: var(--on-white); } .act.main:hover { background: var(--row-light); }
+.act.bare { padding: 0 10px; border-radius: var(--r-row); background: none; font: var(--interface); color: var(--words2); } .act.bare:hover { background: var(--under); }
+.icon { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-row); color: var(--words2); }
+.icon:hover { background: var(--under); color: var(--words); }
+.icon.mid { width: 28px; height: 28px; }
+.icon.small { width: 24px; height: 24px; border-radius: var(--r-strip); color: var(--words3); } .icon.small .ico { width: 14px; height: 14px; }
+.several { position: relative; flex: none; display: flex; gap: 2px; height: 32px; padding: 2px; border-radius: var(--r-pane); background: var(--soft); }
+.several > button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
+.several > button:is(:hover, .on) { color: var(--words); }
+.several > .plate { position: absolute; top: 2px; height: 28px; border-radius: var(--r-pill); background: var(--picked); }
+.shines { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 260% 100%; background-clip: text; -webkit-background-clip: text; animation: shines var(--shines); }
+@keyframes shines { from { background-position: 100% 0; } to { background-position: -60% 0; } }
+.sign { flex: none; position: relative; display: grid; place-items: center; width: 16px; height: 16px; } .sign > * { grid-area: 1 / 1; }
+.s-asks { color: var(--ask); } .s-fail { color: var(--stopped); } .s-new { color: var(--good); } .s-done, .s-stop, .s-aside { color: var(--at-rest); } .s-done .ico { width: 13px; height: 13px; }
+.who .whole { color: var(--who); } .who .drawn { color: var(--page); } .who.rests .whole { color: color-mix(in srgb, var(--who) 30%, var(--page)); } .who.rests .drawn { color: var(--who); }
+
+/* 1. The switch in the head of the page. */
+.shows-as { margin: 0 6px 0 4px; } .shows-as > button { width: 32px; padding: 0; } .shows-as > .plate { width: 32px; }
+
+/* 2. What both ways have. */
+.page { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.fits { position: absolute; inset: 0; } .fits.beside-talk { right: 500px; }
+.scrolls { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 10px 24px; } .wide .scrolls { padding: 4px 16px 28px; }
+.none { padding: 8px 10px; color: var(--words3); }
+.into { position: absolute; z-index: 1; inset: 0; border-radius: inherit; }
+.model, .where { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--words3); font: var(--interface); white-space: nowrap; }
+.model .ico { width: 14px; height: 14px; } .where .ico { width: 17px; height: 17px; margin: -1px 0; }
+.time { text-align: right; font: var(--second); color: var(--words3); white-space: nowrap; }
+.calls { color: var(--ask-words); } .broke { color: var(--stopped); }
+.acts { position: relative; z-index: 2; display: flex; align-items: center; gap: 6px; pointer-events: none; } .acts > * { pointer-events: auto; }
+.ring { flex: none; width: 14px; height: 14px; transform: rotate(-90deg); } .ring circle { fill: none; stroke-width: 2; stroke: var(--soft-on); } .ring .part { stroke: var(--words2); stroke-linecap: round; }
+.counts { display: flex; align-items: center; gap: 8px; color: var(--words3); white-space: nowrap; }
+.more { display: flex; align-items: center; height: 38px; width: 100%; padding: 0 10px 0 36px; border-radius: var(--r-row); color: var(--words3); } .more:hover { background: var(--soft); color: var(--words2); }
+
+/* 3. The list: what needs the person. */
+.needs { position: relative; margin: 0 0 14px; padding: 4px; }
+.needs > .ground { position: absolute; left: 0; right: 0; top: 0; height: 100%; border-radius: var(--r-pane); background: var(--raised); }
+.need { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 8px 10px; border-radius: 12px; }
+.need:hover { background: var(--under); }
+.need > .sign { grid-row: 1; } .need > .acts { grid-column: 3; grid-row: 1 / 3; }
+.need .name { font: var(--name); color: var(--words); } .need .name small { margin-left: 8px; font: var(--second); color: var(--words3); } .need .name small.calls { color: var(--ask-words); }
+.need .why { grid-column: 2; color: var(--words3); } .need.st-asks { padding: 12px 10px; } .need.st-asks .why { font: var(--talk); color: var(--words); white-space: normal; mask-image: none; }
+.need .bits { display: flex; gap: 14px; margin-right: 14px; } .middle .need .bits { margin-right: 8px; } .middle .need .bits span span, .narrow .need .bits { display: none; }
+.narrow .need .name small:not(.calls) { display: none; } .narrow .need .why { white-space: normal; mask-image: none; }
+.narrow .need.st-asks > .acts { grid-column: 2; grid-row: 3; margin-top: 10px; }
+
+/* 4. The list: a batch at work. */
+.batch-title { position: relative; display: flex; align-items: center; gap: 12px; padding: 4px 0 10px 10px; } .batch-title h2 { flex: 1; font: var(--finds); color: var(--words); }
+.narrow .batch-title { flex-wrap: wrap; gap: 2px 12px; padding-bottom: 8px; } .narrow .batch-title h2 { flex: 1 0 100%; } .narrow .batch-title .counts { flex: 1; min-height: 28px; }
+section + .batch { margin-top: 18px; }
+.cards { display: grid; gap: 10px; margin-bottom: 8px; grid-template-columns: repeat(var(--across), minmax(0, 1fr)); } .narrow .cards { gap: 8px; } .cards:empty { display: none; }
+.card { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 14px 12px 16px; border-radius: var(--r-pane); background: var(--kind); }
+:is(.card, .ticket):hover { background: var(--raised); }
+.first { display: flex; align-items: flex-start; gap: 9px; padding-right: 18px; } .first .sign { margin-top: 1px; } .first .name { flex: 1; min-width: 0; font: var(--name); color: var(--words); }
+.card .says { margin-right: 0; padding-left: 25px; color: var(--words3); }
+.last { display: flex; align-items: center; gap: 10px; } .last .time { margin-left: auto; } .card .last { padding: 4px 0 6px 25px; } .card .last .time { font: var(--interface); color: var(--words); }
+:is(.card, .ticket) > .stop { position: absolute; z-index: 2; right: 8px; top: 8px; }
+.middle .card .where span { display: none; }
+.then { position: relative; z-index: 2; display: flex; align-items: center; gap: 9px; margin: auto -6px -4px -8px; padding: 7px 8px; border-radius: var(--r-row); background: var(--under); color: var(--words3); } .then:hover { background: var(--soft-on); } .then .fades { flex: 1; } .then b { font-weight: 400; color: var(--words2); }
+.card.dense { padding: 10px 14px; gap: 2px; } .card.dense .last { position: absolute; right: 12px; bottom: 11px; padding: 0; gap: 8px; } .card.dense .last .time, .card.dense .last span span { display: none; } .card.dense .says { margin-right: 50px; }
+.card.dense > .stop { top: 7px; } .card.dense .first .time { padding: 0 4px 0 6px; font: var(--interface); color: var(--words); }
+
+/* 5. The list: a row of one helper. Sign, name, what came of it, model, computer, time. */
+.line { position: relative; display: grid; align-items: center; gap: 12px; width: 100%; height: 38px; padding: 0 10px; border-radius: var(--r-row); color: var(--words3); }
+.line:hover { background: var(--soft); }
+.line .name { font: var(--name); color: var(--words); } .line.over .name { font: var(--interface); color: var(--words2); }
+.wide .line { grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1.25fr) 124px 112px 56px; } .middle .line { grid-template-columns: 16px minmax(0, 1fr) minmax(0, 1.15fr) 118px 16px 52px; } .narrow .line { gap: 10px; grid-template-columns: 16px minmax(0, 1fr) 14px 16px 66px 44px; }
+.narrow .line :is(.says, .model span), :is(.narrow, .middle) .line .where span, :is(.middle, .wide) .line .word { display: none; }
+.line > .stop { position: absolute; z-index: 2; right: 6px; top: 7px; opacity: 0; } .line:hover > .stop, .line > .stop:focus-visible { opacity: 1; } .line:hover:has(> .stop) > .time { visibility: hidden; }
+
+/* 6. The list: batches that are over, one line each. */
+.day { padding: 22px 10px 6px; color: var(--words3); }
+.batch-line { position: relative; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: 12px; } .batch-line:hover { background: var(--soft); }
+.batch-line > :not(.into, .acts) { pointer-events: none; } .batch-line .fades { font: var(--name); color: var(--words2); }
+.turns { display: grid; place-items: center; width: 16px; color: var(--words3); } .turns .ico { width: 10px; height: 10px; transition: transform var(--unrolls) var(--lands); }
+.when { width: 40px; text-align: right; font: var(--second); color: var(--words3); }
+.past { position: relative; } .past.open { margin: 4px 0 8px; padding: 6px; } .past.open > :is(.line, .batch-line) { padding: 0 4px; }
+.past > .ground { position: absolute; inset: 0; border-radius: var(--r-pane); background: var(--kind); }
+.past.open .turns .ico { transform: rotate(90deg); } .past.open .batch-line .fades { font: var(--asked); color: var(--words); }
+.put { display: flex; align-items: center; gap: 4px; margin: 14px 0 0 10px; color: var(--words3); }
+
+/* 7. The board. */
+.columns { position: absolute; inset: 4px 10px 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; } .wide .columns { inset: 4px 16px 0; gap: 16px; }
+.column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.column h3 { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 0 6px 10px; font: var(--name); color: var(--words2); } .column h3 .digits { flex: 1; font-weight: 400; color: var(--words3); }
+.in { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; scrollbar-width: none; padding-bottom: 24px; } .in > * { flex: none; } .is-done { gap: 0; }
+.ticket { position: relative; flex: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; border-radius: var(--r-pane); background: var(--kind); }
+.ticket .says { color: var(--words3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .ticket.st-asks .says { color: var(--words); }
+.ticket .from { margin-top: -3px; font: var(--second); color: var(--words3); }
+.ticket .acts { margin-bottom: 3px; } .wide .ticket .acts { gap: 0; } .wide .ticket .acts .main { margin-right: 6px; } .middle .ticket :is(.model, .where) span, .wide .ticket .where span { display: none; }
+.of { display: flex; gap: 8px; flex: none; padding: 12px 10px 6px; font: var(--second); color: var(--words3); } .of:first-child { padding-top: 4px; } .of .fades { flex: 1; margin-right: 0; }
+.mini { position: relative; flex: none; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border-radius: var(--r-row); color: var(--words2); } .mini:hover { background: var(--soft); } .mini .fades { flex: 1; margin-right: 0; }
+.is-done > .more { flex: none; height: 32px; padding-left: 35px; }
+.narrow .columns { inset: 44px 10px 0; grid-template-columns: minmax(0, 1fr); }
+.queue { position: absolute; left: 10px; right: 10px; top: 4px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; } .queue > button { padding: 0 4px; } .queue > .plate { width: calc(25% - 1px); } .queue .digits { color: var(--words3); }
+.in > .act { align-self: flex-start; }
+
+/* 8. What is on its way is painted here, over the columns that would cut it. */
+.fly { position: absolute; z-index: 10; inset: 0; pointer-events: none; } .fly .fits { inset: 0; } .fly [data-f] { position: absolute; margin: 0; } .fly :is(.card, .ticket) { z-index: 1; } .fly .then { z-index: 2; }
+@media (prefers-reduced-motion: reduce) { .shines { animation: none; background: none; color: inherit; } }
+.still .shines { animation: none; background-position: 40% 0; }

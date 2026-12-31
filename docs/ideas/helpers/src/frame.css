@@ -1,0 +1,46 @@
+/* The drawing around the page: its switches, and the window as far as one needs it. Nothing here is to be built. */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; background: #000; color: var(--words); font: var(--interface); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: default; }
+.bar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 20px 20px; background: #000; color: #a6a6a6; }
+.bar .one-of { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: #1c1c1c; }
+.bar button { height: 28px; padding: 0 13px; border-radius: 999px; white-space: nowrap; }
+.bar button:hover { color: #f5f5f5; }
+.bar .on, .bar .does { background: #3a3a3a; color: #f5f5f5; }
+.stage { display: flex; justify-content: center; padding: 0 20px 28px; }
+.nova { position: relative; flex: none; display: grid; grid-template: 48px minmax(0, 1fr) 34px / minmax(0, 1fr); height: 900px; border-radius: 12px; overflow: hidden; background: var(--window); }
+.w480 { width: 480px; } .w860 { width: 860px; } .w1440 { width: 1440px; grid-template-columns: 272px minmax(0, 1fr); }
+.top { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; }
+.place { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--nav-raised); color: var(--words2); }
+.w1440 .place { width: 125px; } .w1440 .place + .place { margin-right: 2px; }
+.tab { display: flex; align-items: center; gap: 9px; width: 200px; height: 34px; padding: 0 10px 0 12px; border-radius: 10px; background: var(--nav-chosen); }
+.w480 .tab { width: 156px; } .tab .fades { flex: 1; } .tab .cross { width: 13px; height: 13px; color: var(--words3); }
+.left { padding: 14px 8px; }
+.tile { display: flex; align-items: center; gap: 9px; height: 48px; padding: 0 8px; margin-bottom: 22px; }
+.tile b { display: block; font: var(--nova); } .tile span span { color: var(--nav-quiet); }
+.group { display: flex; justify-content: space-between; padding: 0 12px 10px; color: var(--nav-quiet); }
+.session { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 2px 8px; align-content: center; height: 56px; padding: 0 12px 0 8px; border-radius: 10px; color: var(--nav-name); font: var(--row-name); }
+.session.front { background: var(--nav-chosen); color: var(--words); }
+.session .sign { grid-row: 1 / 3; align-self: center; }
+.session small { font: var(--row-second); color: var(--nav-quiet); } .session small.calls { color: var(--ask-words); }
+.dot { width: 7px; height: 7px; margin: auto; border-radius: 50%; background: var(--at-rest); }
+.pane { position: relative; margin: 8px 8px 4px; border-radius: 16px; overflow: hidden; background: var(--page); display: flex; flex-direction: column; }
+.pane::after { content: ''; position: absolute; inset: 0; z-index: 30; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--pane-rim); pointer-events: none; }
+.w1440 .pane { margin-left: 0; }
+.head { flex: none; display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 8px 0 12px; color: var(--words3); }
+.head > .act { padding: 0 6px; gap: 7px; color: var(--words3); }
+.tool { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 9px 0 10px; border-radius: 8px; background: var(--chosen); color: var(--words); }
+.tool .cross { margin-left: 8px; width: 14px; height: 14px; color: var(--words2); }
+.foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px; padding: 0 8px 4px; color: var(--words2); }
+.foot .icon { width: 28px; height: 28px; }
+/* The talk of one helper, as it is in Nova. */
+.its { position: absolute; z-index: 20; inset: 0; display: flex; flex-direction: column; background: var(--page); }
+.w1440 .its { left: auto; width: 500px; border-left: 8px solid var(--window); }
+.its-head { flex: none; display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 12px 0 10px; } .its-head b { flex: 1; font: var(--name); }
+.how { display: flex; align-items: center; gap: 14px; padding: 0 16px 10px 47px; } .how .time { margin-left: auto; }
+.talk { flex: 1; min-height: 0; overflow: auto; padding: 10px 20px; font: var(--talk); color: var(--answer); }
+.bubble { width: max-content; max-width: 86%; margin: 6px 0 16px auto; padding: 9px 14px; border-radius: 18px; background: var(--raised); color: var(--words); }
+.talk .steps { font: var(--interface); color: var(--words3); margin-bottom: 14px; } .talk .acts { margin-top: 14px; }
+.say { flex: none; display: flex; align-items: flex-end; justify-content: space-between; height: 84px; margin: 0 12px 14px; padding: 12px 10px 10px 16px; border-radius: 22px; background: var(--box-ground); color: var(--words3); font: var(--talk); }
+.say span:first-child { align-self: flex-start; }
+.send { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--words); color: var(--on-white); }
