@@ -1,11 +1,21 @@
 """Tests of the tools in this folder, without a network: `python3 tools/cloud/test_cloud.py`. git is real, in a folder of its own, and GitHub is a pretended `gh`."""
-import concurrent.futures, json, os, pathlib, stat, subprocess, sys, tempfile, unittest
+import concurrent.futures, json, os, pathlib, re, shutil, stat, subprocess, sys, tempfile, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import asks
 
 WHOLE = ["linux:engine", "linux:window", "windows:engine", "windows:window"]
+CLOUD = (HERE.parents[1] / ".github/workflows/cloud.yml").read_text()
+# A Mac has no `timeout`: this does as it does there, a stop to the whole group and then the hard one.
+TIMEOUT = f"""#!{sys.executable}
+import os, signal, subprocess, sys
+it = subprocess.Popen(sys.argv[4:], start_new_session=True)
+for wait, how in ((int(sys.argv[3]), signal.SIGTERM), (int(sys.argv[2]), signal.SIGKILL)):
+    try: sys.exit(it.wait(wait))
+    except subprocess.TimeoutExpired: os.killpg(it.pid, how)
+it.wait(); sys.exit(124)
+"""
 
 
 class Asks(unittest.TestCase):
@@ -72,6 +82,39 @@ class Tells(unittest.TestCase):
         self.assertIn("nova::talk::the reason stays", self.says(panic)); self.assertNotIn("made-up", self.says(panic)); self.assertNotIn("::add-mask", self.says(panic))
         start = "middle, ms from the start\n" + told + "first picture 300\n"
         said = self.says(start, what="start"); self.assertIn("first picture 300", said); self.assertNotIn("made-up", said)
+
+
+    def test_a_job_that_never_came_to_its_tests_says_the_machine_and_not_the_piece(self):
+        """cloud.yml writes this line first, and what is built and tested writes over it."""
+        first = re.search(r'echo "(.*?)" > "\$RUNNER_TEMP/log.txt"', CLOUD)[1]
+        for what in ("", "start"): said = self.says(first + "\n", what=what); self.assertRegex(said, r"linux engine 1 `all\(\)`: \*\*the machine\*\*, not the piece.*gh run rerun 1 -R a/b --failed"); self.assertNotIn("no test ran", said)
+        self.assertNotIn("the machine", self.says(LOG)); self.assertNotIn("the machine", self.says("error: could not compile `nova-a`\n")); self.assertIn("no test ran", self.says("error: could not compile `nova-a`\n"))
+
+    def test_the_log_of_one_job_is_not_told_as_that_of_another(self):
+        with tempfile.TemporaryDirectory() as at:
+            folder = pathlib.Path(at, "logs"); folder.mkdir(); (folder / "log.txt").write_text(LOG)
+            env = {**os.environ, "GITHUB_REPOSITORY": "a/b", "GITHUB_RUN_ID": "1", "GITHUB_SHA": "0123456789", "GITHUB_REF_NAME": "x", "RESULT": "failure"}; one = {"name": "linux engine 1", "what": "", "only": "all()"}
+            says = lambda *jobs: subprocess.run([sys.executable, HERE / "tells.py"], cwd=at, env={**env, "JOBS": json.dumps(jobs)}, capture_output=True, text=True, check=True).stdout
+            self.assertIn("real_red", says(one)); two = says(one, {**one, "name": "linux window 2"}); self.assertNotIn("real_red", two); self.assertEqual(two.count("its log did not come"), 2)
+
+
+class Packages(unittest.TestCase):
+    """The step of cloud.yml that installs, as it stands there, with a pretended apt-get and seconds for minutes."""
+    def installs(self, *tries):
+        """How it ends when apt-get does this at its first, second and third try, and how often it was asked."""
+        step = re.search(r"- name: packages\n.*?run: \|\n(.*?)\n      - ", CLOUD, re.S)[1]
+        self.assertRegex(step, r"timeout -k 10 300 "); step = step.replace("-k 10 300", "-k 1 1").replace("sleep $((n * 10))", "sleep 0")
+        with tempfile.TemporaryDirectory() as at:
+            at = pathlib.Path(at); count = at / "count"; count.write_text("")
+            does = "\n".join(f"  {n}) {it} ;;" for n, it in enumerate(tries, 1))
+            for name, words in {"sudo": 'exec "$@"', "dpkg": "exit 0", "apt-get": f'[ "$1" = update ] || exit 0\necho >> "{count}"\ncase $(($(wc -l < "{count}"))) in\n{does}\nesac', **({} if shutil.which("timeout") else {"timeout": TIMEOUT})}.items():
+                (at / name).write_text(f"#!/bin/bash\n{words}\n" if not words.startswith("#!") else words); (at / name).chmod(0o755)
+            done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step], env={**os.environ, "PATH": f"{at}{os.pathsep}{os.environ['PATH']}"}, capture_output=True, text=True, timeout=30)
+            return done.returncode, len(count.read_text())
+
+    def test_a_mirror_that_stands_still_is_given_up_and_asked_again(self): self.assertEqual(self.installs("sleep 60", "exit 0"), (0, 2))
+    def test_one_that_goes_well_is_asked_once(self): self.assertEqual(self.installs("exit 0"), (0, 1))
+    def test_after_three_it_is_red(self): self.assertEqual(self.installs("sleep 60", "exit 100", "trap '' TERM; sleep 60"), (1, 3))
 
 
 def git(at, *a, ok=True):
@@ -198,6 +241,11 @@ class Land(unittest.TestCase):
         code, said = self.land("join", "--again", "1", "--without", "naid/b", "--push", ready=self.ready); self.assertEqual(code, 0, said); self.assertEqual(git(self.far, "show", "naid/land-2:a.txt") + git(self.far, "show", "naid/land-2:b.txt"), "xb")
     def test_a_red_of_the_base_is_nobodys_fault(self):
         code, said = self.asked(0, 1, 2); self.assertIn("red on the base", said); self.assertNotIn("--without", said)
+    def test_a_test_that_a_piece_brought_is_not_there_on_the_base_and_blames_no_machine(self):
+        """The real round found it: nextest ends red where no test has that name."""
+        self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure"}, {"linux engine 1": self.RED}); self.pretend(whole); self.land("look", "1", "--push")
+        for n in range(3): whole |= self.ran(f"naid/land-1-{n}", "failure", None, {"linux engine 1": self.RED if n == 2 else self.NONE})
+        self.pretend(whole); said = self.land("look", "1")[1]; self.assertNotIn("broke off", said); self.assertNotIn("naid/a is red", said); self.assertRegex(said, "naid/b is red alone"); self.assertRegex(said.splitlines()[-1], "--without naid/b --push")
     def test_when_none_is_red_alone_they_are_halved(self):
         code, said = self.asked(); self.assertIn("none is red alone", said); self.assertRegex(said.splitlines()[-1], "^NEXT: .*join --ready <file> --again 1 --without naid/b --push")
     def test_what_does_not_build_is_asked_again_whole_for_each(self):
@@ -230,6 +278,12 @@ class Land(unittest.TestCase):
         self.assertRegex(self.land("join", ready=ok)[1], "would join naid/b"); self.assertRegex(self.land("join", "--without", "naid/a", ready=ok)[1], "left out naid/b: .*naid/a")
 
     BROKE = "no net\n"
+    NONE = "    Starting 0 tests across 107 binaries (3998 tests skipped)\n     Summary [   0.008s] 0 tests run: 0 passed, 3998 skipped\nerror: no tests to run\n"
+    def test_it_says_the_machine_where_the_tests_never_began(self):
+        self.up(("a", {"a.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux window 3": "failure", "linux engine 1": "failure"}, {"linux window 3": self.BROKE, "linux engine 1": self.BROKE}); jobs = whole[next(k for k in whole if k.endswith("/jobs"))]["jobs"]
+        for j in jobs: j["steps"] = [{"name": "packages", "conclusion": "failure"}, {"name": "build and test", "conclusion": "skipped" if j["name"] == "linux window 3" else "failure"}]
+        self.pretend(whole); said = self.land("look", "1")[1]; self.assertRegex(said, "linux window 3 broke off: the machine, not the piece"); self.assertNotRegex(said, "linux engine 1 broke off: the machine"); self.assertRegex(said, "linux engine 1 broke off"); self.assertRegex(said.splitlines()[-1], "^NEXT: gh run rerun .* --failed")
+
     BUILD = "error[E0425]: cannot find\nerror: could not compile `nova-a` (lib) due to 1 previous error\n"
     def test_a_job_that_broke_off_is_run_again_before_anybody_is_asked(self):
         self.up(("a", {"a.txt": "x\n"}), ("b", {"b.txt": "x\n"})); whole = self.ran("naid/land-1", "failure", {"linux engine 1": "failure", "linux engine 2": "failure"}, {"linux engine 1": self.RED, "linux engine 2": self.BROKE})
