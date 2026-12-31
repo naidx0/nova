@@ -95,7 +95,7 @@ impl Pipe {
         })
     }
 
-    pub(crate) async fn open(peer: &Computer) -> Came<Self> {
+    async fn open(peer: &Computer) -> Came<Self> {
         let stream = peer.road.dial().await.map_err(|_| failed(AWAY))?;
         let (ear, line, send) = nova_link::open(stream);
         Ok(Self { ear, line, send: Box::pin(send) })

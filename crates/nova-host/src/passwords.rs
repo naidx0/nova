@@ -5,12 +5,7 @@
 //! Only a window at this very computer says yes. A window on another one, a guest and the program of an agent do not even
 //! hear that somebody asks.
 
-use crate::{
-    Host, Window,
-    decisions::clean,
-    lock,
-    servers::across::{AWAY, Pipe},
-};
+use crate::{Host, Window, decisions::clean, lock, servers::across::Pipe};
 use nova_link::{Ear, Line, Out};
 use nova_model::{
     Down, No, NoCode,
@@ -173,11 +168,9 @@ impl Host {
     }
 
     async fn passwords_there(&self, road: &str, what: &Passwords, long: Duration) -> Came<Gives> {
-        let goes = async {
-            let mut pipe = Pipe::open(&self.peer(road).await?).await?;
-            pipe.asks::<Gives>(what, SILENT).await
-        };
-        timeout(long, goes).await.map_err(|_| failed(AWAY))?
+        // The way there has a time of its own. Whoever did not answer yet is not away for that.
+        let mut pipe = Pipe::opens(&self.peer(road).await?).await?;
+        timeout(long, pipe.asks::<Gives>(what, SILENT)).await.map_err(|_| failed(SILENT))?
     }
 
     fn passwords_said(&self, window: u64, id: Uuid, gives: Option<Gives>) -> Came<GotPasswords> {
