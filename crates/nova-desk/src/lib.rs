@@ -458,6 +458,8 @@ pub(crate) struct Host {
     /// How many had not said how they are the last time, and how often that was so with nothing new.
     silent: (usize, u8),
     changed: bool,
+    /// Another plan is put away than its list on the disk says.
+    off: bool,
     looked: Looked,
     /// The last word about each sentence sent since this computer was reached.
     told: HashMap<MemoryId, (Ms, String)>,
@@ -1205,6 +1207,7 @@ impl Desk {
                 self.told = true;
                 let off = |it: &Thing| self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off);
                 let off = rows.iter().any(|row| matches!(row, Said::Thing(it) if off(it)));
+                self.hosts[h].off |= off;
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
                 self.list_heard(h);
                 // Whoever kills the window has read that it is put away: the next one does not ask about it again.
@@ -4183,7 +4186,9 @@ impl Desk {
             && std::mem::take(&mut host.changed)
             && let Some((name, bytes)) = self.list(h)
         {
-            self.outs.push(Out::Keep { name, bytes: Some(bytes), now: false });
+            // The press goes from the disk with the answer, and at once. What came of it has to be there before that.
+            let now = std::mem::take(&mut self.hosts[h].off);
+            self.outs.push(Out::Keep { name, bytes: Some(bytes), now });
         }
     }
 
