@@ -347,7 +347,7 @@ async fn the_time_of_a_limit_can_move() {
     assert!(programs.none());
 }
 
-/// The engine was started again meanwhile, and refused a second time it is for the person to decide.
+/// The engine was started again meanwhile, and refused a second time it waits for the time that is said then.
 #[tokio::test]
 async fn what_waits_at_a_limit_waits_on_after_a_start_and_goes_once() {
     let folder = tempfile::tempdir().unwrap();
@@ -371,10 +371,9 @@ async fn what_waits_at_a_limit_waits_on_after_a_start_and_goes_once() {
     assert!(text.ends_with("I am back"), "{text}");
     p.tell(Event::Began(Some(key.clone()))).await;
     p.end(key, Why::Limit { until: Some(until + 9 * HOUR) }).await;
-    w.until("the card", |w| w.decisions.len() == 1).await;
-    assert_eq!((w.thing(thing).mark, w.thing(thing).waits), (Mark::Stopped, false));
-    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Taken), Some(Sent::NotSent)]);
-    assert!(programs.none() && no_message(&mut p));
+    w.until("the other time", |w| stands_until(w, thing, until + 9 * HOUR)).await;
+    assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting); 2]);
+    assert!(w.decisions.is_empty() && programs.none() && no_message(&mut p));
 }
 
 /// Another model has a plan of its own, and the person can say that it goes all the same.
@@ -560,6 +559,225 @@ async fn a_limit_ends_when_that_very_one_is_over() {
         w.until("it goes", |w| w.busy(thing) && !w.thing(thing).waits).await;
         drop(host);
     }
+}
+
+const MINUTE: Ms = 60_000;
+
+/// How the row of one stands whose plan was to be open by now.
+fn stands_soon(w: &Window, thing: ThingId, until: Ms) -> bool {
+    until - nova_store::now() < MINUTE && stands_until(w, thing, until)
+}
+
+/// So many minutes later the message goes out, and the maker refuses it. Gives the program that had it.
+async fn refused_again(
+    w: &mut Window,
+    programs: &mut Programs,
+    thing: ThingId,
+    minutes: Ms,
+    until: Option<Ms>,
+) -> Program {
+    let ends = w.ends(thing).len();
+    // Its program slept as well.
+    nova_store::AHEAD.fetch_add(minutes * MINUTE + 1_500, Relaxed);
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.end(key, Why::Limit { until }).await;
+    w.until("refused", |w| w.ends(thing).len() > ends).await;
+    p
+}
+
+/// The lines of the talk that say that a limit was reached.
+fn limits_said(w: &Window, thing: ThingId) -> usize {
+    let is = |it: &&Item| matches!(&it.body, Body::Ended(end) if matches!(end.why, Why::Limit { .. }) && end.goes_on.is_none());
+    w.all(thing).filter(is).count()
+}
+
+/// The clock here is two minutes ahead, or the maker opens ten minutes late: refused at the said time it is tried again
+/// after 1, 3 and 10 minutes. Whoever went to bed has the answer in the morning.
+#[tokio::test]
+async fn a_plan_that_opens_late_is_tried_again_until_it_is_open() {
+    for late in [2, 10] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        let until = nova_store::now() + HOUR;
+        let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+        let (mut passed, mut wait) = (0, 60);
+        for next in [1, 3, 10, 30] {
+            let _p = refused_again(&mut w, &mut programs, thing, wait, Some(until)).await;
+            w.until("it waits on", |w| stands_soon(w, thing, until)).await;
+            assert_eq!((w.sent(item), limits_said(&w, thing)), (Some(Sent::Waiting), 1), "{next}");
+            assert!(w.decisions.is_empty());
+            // Not before.
+            nova_store::AHEAD.fetch_add(MINUTE / 2, Relaxed);
+            w.wait(5_500).await;
+            assert!(programs.none(), "before {next} minutes");
+            nova_store::AHEAD.fetch_sub(MINUTE / 2, Relaxed);
+            (passed, wait) = (passed + next, next);
+            if passed >= late {
+                break;
+            }
+        }
+        nova_store::AHEAD.fetch_add(wait * MINUTE, Relaxed);
+        assert!(answers(&mut programs.next().await).await.ends_with("I am back"));
+        w.until("it is taken", |w| w.sent(item) == Some(Sent::Taken) && !w.thing(thing).waits).await;
+        assert!(w.decisions.is_empty() && w.thing(thing).limit.is_none());
+    }
+}
+
+/// A limit by the minute that somebody else uses up: its maker says each time that it opens in a few minutes. Nova asks less
+/// and less often, and after three hours the person decides.
+async fn opens_in_a_moment_each_time(said: Ms, pauses: &[Ms]) {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + said * MINUTE;
+    let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let mut wait = said;
+    for next in pauses {
+        let until = nova_store::now() + (wait + said) * MINUTE;
+        let _p = refused_again(&mut w, &mut programs, thing, wait, Some(until)).await;
+        w.until("it waits on", |w| stands_until(w, thing, until)).await;
+        assert_eq!((w.sent(item), limits_said(&w, thing)), (Some(Sent::Waiting), 1), "{next}");
+        if *next > said {
+            // The said time is over, and it still waits.
+            nova_store::AHEAD.fetch_add(next * MINUTE - MINUTE / 2, Relaxed);
+            w.wait(5_500).await;
+            assert!(programs.none(), "before {next} minutes");
+            nova_store::AHEAD.fetch_sub(next * MINUTE - MINUTE / 2, Relaxed);
+        }
+        wait = *next;
+    }
+    let until = nova_store::now() + (wait + said) * MINUTE;
+    let _p = refused_again(&mut w, &mut programs, thing, wait, Some(until)).await;
+    w.until("the card", |w| w.decisions.len() == 1).await;
+    assert_eq!((w.sent(item), w.thing(thing).waits, limits_said(&w, thing)), (Some(Sent::NotSent), false, 1));
+    assert!(programs.none());
+}
+
+#[tokio::test]
+async fn a_plan_that_opens_in_two_minutes_each_time_is_not_asked_for_ever() {
+    opens_in_a_moment_each_time(2, &[2, 3, 10, 30, 30, 30, 30, 30]).await;
+}
+
+#[tokio::test]
+async fn a_plan_that_opens_in_twenty_minutes_each_time_is_not_asked_for_ever() {
+    opens_in_a_moment_each_time(20, &[20, 20, 20, 30, 30, 30]).await;
+}
+
+/// The five hours are over, and the week is used up: it waits for that as it did the first time, also for days.
+#[tokio::test]
+async fn after_five_hours_comes_the_week_and_the_message_waits_for_that_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + 5 * HOUR;
+    let item = refused(&mut w, &mut p, thing, "I am back", until).await;
+    let week = until + 100 * HOUR;
+    let _p = refused_again(&mut w, &mut programs, thing, 5 * 60, Some(week)).await;
+    w.until("the other time", |w| stands_until(w, thing, week)).await;
+    nova_store::AHEAD.fetch_add(90 * HOUR, Relaxed);
+    w.wait(5_500).await;
+    assert!(programs.none() && w.decisions.is_empty() && w.sent(item) == Some(Sent::Waiting));
+    nova_store::AHEAD.fetch_add(10 * HOUR, Relaxed);
+    assert!(answers(&mut programs.next().await).await.ends_with("I am back"));
+    w.until("it is taken", |w| w.sent(item) == Some(Sent::Taken) && !w.thing(thing).waits).await;
+}
+
+/// Refused twice the first one still goes first, also over a new start of the engine.
+#[tokio::test]
+async fn nothing_goes_past_a_message_that_was_refused_twice() {
+    for again in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let mut host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        let until = nova_store::now() + HOUR;
+        let one = refused(&mut w, &mut p, thing, "I am back", until).await;
+        let two = w.say(thing, "and this").await;
+        let mut old = refused_again(&mut w, &mut programs, thing, 60, Some(until)).await;
+        w.until("both wait", |w| stands_soon(w, thing, until)).await;
+        if again {
+            let starts = w.starts.len();
+            drop((host, old));
+            host = Here::start(folder.path(), &[&a]);
+            w.until("the host again", |w| w.starts.len() > starts).await;
+        } else {
+            assert!(no_message(&mut old));
+        }
+        w.wait(1_000).await;
+        assert!(programs.none() && stands_soon(&w, thing, until));
+        assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::Waiting); 2]);
+        nova_store::AHEAD.fetch_add(MINUTE + 1_500, Relaxed);
+        let mut p = programs.next().await;
+        for text in ["I am back", "and this"] {
+            assert!(answers(&mut p).await.ends_with(text));
+        }
+        w.until("both are taken", |w| [one, two].iter().all(|it| w.sent(*it) == Some(Sent::Taken))).await;
+        assert!(w.decisions.is_empty());
+        drop(host);
+    }
+}
+
+/// After three hours, or when nobody says a time any more, the person decides. Each message says in its place that it did not
+/// go, and one press sends all of them, in their order.
+#[tokio::test]
+async fn a_message_for_which_nobody_waits_any_more_says_that_it_was_not_sent() {
+    for time in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+        let until = nova_store::now() + HOUR;
+        let one = refused(&mut w, &mut p, thing, "I am back", until).await;
+        let two = w.say(thing, "and this").await;
+        let mut p = if time {
+            let _p = refused_again(&mut w, &mut programs, thing, 60, Some(until)).await;
+            w.until("it waits on", |w| stands_soon(w, thing, until)).await;
+            refused_again(&mut w, &mut programs, thing, 3 * 60, Some(until)).await
+        } else {
+            refused_again(&mut w, &mut programs, thing, 60, None).await
+        };
+        w.until("the card", |w| w.decisions.len() == 1).await;
+        assert_eq!([one, two].map(|it| w.sent(it)), [Some(Sent::NotSent); 2]);
+        assert_eq!((w.thing(thing).mark, w.thing(thing).waits, limits_said(&w, thing)), (Mark::Stopped, false, 1));
+        assert!(programs.none());
+        let card = &w.decisions[0];
+        assert_eq!((card.choices[0].label.as_str(), card.until), ("Try again", None));
+        let press = card.press(0).unwrap();
+        w.ok(press).await;
+        for text in ["I am back", "and this"] {
+            assert!(answers(&mut p).await.ends_with(text));
+        }
+        w.until("both are taken", |w| [one, two].iter().all(|it| w.sent(*it) == Some(Sent::Taken))).await;
+    }
+}
+
+/// Nobody knows better than a try whether it is open. So what a person writes elsewhere meanwhile goes at once, and when that
+/// is answered nobody waits any longer.
+#[tokio::test]
+async fn while_a_plan_opens_late_a_new_message_tries_it_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let (thing, mut p) = talked(&mut w, &mut programs, "a").await;
+    let until = nova_store::now() + HOUR;
+    refused(&mut w, &mut p, thing, "I am back", until).await;
+    let mut p = refused_again(&mut w, &mut programs, thing, 60, Some(until)).await;
+    w.until("it waits on", |w| stands_soon(w, thing, until)).await;
+    let other = w.thread_with(pick_of("a")).await;
+    w.say(other, "are you there").await;
+    assert!(answers(&mut programs.next().await).await.ends_with("are you there"));
+    assert!(answers(&mut p).await.ends_with("I am back"));
 }
 
 /// Then nobody knows when, or something was done already that would be done twice: the person decides, as before.

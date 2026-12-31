@@ -918,6 +918,11 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     // It is 20:00 there, two hours ahead.
     let (now, ahead) = (18 * HOUR, 2 * HOUR);
     let all = [now, now + HOUR + 420_000, now + 5 * HOUR, now + 76 * HOUR];
+    // It was to be open by now, or is in less than a minute.
+    let soon = [now - HOUR, now, now + 59_000, now + 60_000].map(|until| plan_opens(until, now, ahead));
+    assert_eq!(soon, ["Plan opens soon", "Plan opens soon", "Plan opens soon", "Plan opens at 20:01"]);
+    let was = nova_desk::words::end(&nova_model::Why::Limit { until: Some(now) }, now, ahead);
+    assert_eq!(was.as_deref(), Some("The plan's limit was reached."), "nobody knows more than that");
     let says = all.map(|until| opens(until, now, ahead));
     assert_eq!(
         says,
@@ -930,10 +935,7 @@ fn a_plan_says_the_hour_it_opens_and_of_a_later_day_the_days() {
     );
     // Over a message that waits for it.
     let says = all.map(|until| plan_opens(until, now, ahead));
-    assert_eq!(
-        says,
-        ["Plan is open again", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]
-    );
+    assert_eq!(says, ["Plan opens soon", "Plan opens at 21:07", "Plan opens tomorrow at 1:00", "Plan opens in 4 days"]);
 }
 
 /// Every setting there is, so that a new one is tried here by itself: an agent sets it, and the person takes it back.

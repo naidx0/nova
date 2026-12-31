@@ -11,7 +11,9 @@ use crate::{
     inside::Inside,
     jobs, library, made, memory, own,
     pieces::Pieces,
-    place, rooms, routines, skills, sources, tools, waiting, whereabouts, windows, words,
+    place, rooms, routines, skills, sources,
+    swarm::{self, Tries},
+    tools, waiting, whereabouts, windows, words,
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
@@ -22,6 +24,7 @@ use nova_model::{
     tools::{NAMED, is_for},
 };
 use nova_store::{Error, Keep, News, Result, Turn, Write, now};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io,
@@ -848,39 +851,92 @@ fn can_wait(w: &Write, item: &Item) -> Result<bool> {
         && rooms::table(w, thing)?.is_none())
 }
 
-/// Messages that the limit of a plan sent back once.
-const REFUSED: &str = "refused-at-limit";
+/// Messages that the limit of a plan sent back, and nobody has answered yet.
+const REFUSED: &str = "refused-by-plan";
+/// So long after its plan was to be open a message is tried again.
+const TRIED: Ms = 3 * 60 * 60_000;
+
+#[derive(Serialize, Deserialize)]
+struct Refused {
+    run: RunId,
+    agent: String,
+    /// Since when it is refused though the first time that was said is over, whatever short time is said then.
+    since: Option<Ms>,
+    /// See `Swarm::limit`.
+    tries: Tries,
+}
+
+/// What becomes of a message whose turn met the limit of a plan.
+#[derive(PartialEq)]
+enum AtPlan {
+    Waits,
+    /// It did, and nobody waits for it any more.
+    GivenUp,
+    /// Something came of it, or it is none that waits.
+    Ends,
+}
 
 /// The person sends it by hand, so it counts as new.
 pub fn refused_no_more(w: &mut Write, item: ItemId) -> Result<()> {
-    w.keep::<bool>(REFUSED, item.0, None)
+    w.keep::<Refused>(REFUSED, item.0, None)
+}
+
+/// When the plan of this one is tried again, if that refused this message.
+pub fn tried(w: &Write, item: ItemId, agent: &str) -> Result<Option<Tries>> {
+    Ok(w.kept::<Refused>(REFUSED, item.0)?.filter(|it| it.agent == agent).map(|it| it.tries))
 }
 
 /// The turn of this message met the limit of a plan before anything came of it, so it waits for that like one that is written
-/// later. Once: whoever is refused again after the time that was said decides on a card.
-fn waits_again(w: &mut Write, item: ItemId, run: RunId, why: &Why) -> Result<bool> {
-    let before = w.kept::<bool>(REFUSED, item.0)?.is_some();
-    if before {
-        refused_no_more(w, item)?;
-    }
-    if before || !matches!(why, Why::Limit { until: Some(until) } if *until > w.now) {
-        return Ok(false);
-    }
-    let Some(mut item) = w.item(item)?.filter(|it| it.run == Some(run)) else { return Ok(false) };
+/// later. Refused again after that it is tried for three hours more, and then the person decides on a card. `tries`: when
+/// that plan is tried next.
+fn waits_again(
+    w: &mut Write,
+    item: ItemId,
+    run: RunId,
+    agent: &str,
+    until: Option<Ms>,
+    tries: Option<Tries>,
+) -> Result<AtPlan> {
+    let before = w.kept::<Refused>(REFUSED, item.0)?;
+    refused_no_more(w, item)?;
+    let Some(mut item) = w.item(item)?.filter(|it| it.run == Some(run)) else { return Ok(AtPlan::Ends) };
+    let newest = w.newest(item.thing, 0, 100)?;
     let came = |it: &Item| {
         it.run == Some(run) && it.id != item.id && !matches!(it.body, Body::Note(_) | Body::Speaks(_) | Body::Ended(_))
     };
-    if !can_wait(w, &item)? || w.newest(item.thing, 0, 100)?.iter().any(came) {
-        return Ok(false);
+    if !can_wait(w, &item)? || newest.iter().any(came) {
+        return Ok(AtPlan::Ends);
     }
-    let Body::Said(said) = &mut item.body else { return Ok(false) };
+    let Body::Said(said) = &mut item.body else { return Ok(AtPlan::Ends) };
     if !matches!(said.sent, Sent::Starting | Sent::Taken | Sent::Waiting) || said.left_out {
-        return Ok(false);
+        return Ok(AtPlan::Ends);
     }
-    said.sent = Sent::Waiting;
-    w.keep(REFUSED, item.id.0, Some(&true))?;
+    // One line in the talk says that its plan is used up, and not one for each time that it was tried.
+    let old = |it: &Item| before.as_ref().is_some_and(|before| it.run == Some(before.run));
+    for mut end in newest.into_iter().filter(old) {
+        if let Body::Ended(ended) = &mut end.body {
+            ended.goes_on = Some(item.id);
+            w.put_item(end)?;
+        }
+    }
+    let here = before.as_ref().filter(|it| it.agent == agent);
+    let since = match until {
+        // This is another limit.
+        Some(until) if until - w.now >= swarm::LATER => None,
+        _ if here.is_some() || tries.is_some_and(|it| it.1 > 0) => here.and_then(|it| it.since).or(Some(w.now)),
+        _ => None,
+    };
+    let tries = tries.filter(|it| until.is_some() && since.is_none_or(|since| it.0 <= since + TRIED));
+    said.sent = match tries {
+        Some(_) => Sent::Waiting,
+        None if before.is_some() => Sent::NotSent,
+        None => return Ok(AtPlan::Ends),
+    };
+    if let Some(tries) = tries {
+        w.keep(REFUSED, item.id.0, Some(&Refused { run, agent: agent.into(), since, tries }))?;
+    }
     w.put_item(item)?;
-    Ok(true)
+    Ok(if tries.is_some() { AtPlan::Waits } else { AtPlan::GivenUp })
 }
 
 /// Who spoke last in a thread. Kept there.
@@ -1593,10 +1649,10 @@ impl Worker {
         let now = self.wants.now.take().is_some_and(|it| it.id == item.id);
         let stood = self.host.write(Keep::Soon, |w| {
             let stood = w.thing(self.thing)?.is_some_and(|it| it.waits);
-            Ok((stood, can_wait(w, item)?))
+            Ok((stood, can_wait(w, item)?, tried(w, item.id, &pick.agent)?.is_some()))
         });
-        let (stood, can) = stood.unwrap_or_default();
-        if can && self.host.waits_for_plan(self.thing, pick, stood, now) {
+        let (stood, can, refused) = stood.unwrap_or_default();
+        if can && self.host.waits_for_plan(self.thing, pick, stood, now, refused) {
             return false;
         }
         self.stood = stood;
@@ -2953,12 +3009,13 @@ impl Worker {
                 health::paced(w, self.thing, (of_account(&t.agent).0, t.model.take()), tokens, ms)
             });
         }
+        let mut tries = None;
         match ended.why {
             Why::Limit { until: Some(until) } => {
                 let plans = host.core().plans.clone();
-                host.swarm.limit(&t.agent, chosen, until, &plans);
+                tries = Some(host.swarm.limit(&t.agent, chosen.clone(), until, t.at, &plans));
             }
-            Why::Done => host.swarm.went_well(&t.agent, chosen, t.at),
+            Why::Done => host.swarm.went_well(&t.agent, chosen.clone(), t.at),
             _ => {}
         }
         let stood = std::mem::take(&mut self.stood) && ended.why != Why::Done && t.stopped.is_none();
@@ -2983,25 +3040,39 @@ impl Worker {
             {
                 take(w, Some(id), Sent::NotSent)?;
             }
-            let next = match prompt {
-                Some((id, run, _)) if run == t.run && back.is_none() && t.stopped.is_none() => {
-                    waits_again(w, id, run, &ended.why)?.then_some(id)
+            let (at_plan, next) = match (prompt, &ended.why) {
+                (Some((id, run, _)), Why::Limit { until }) if run == t.run && back.is_none() && t.stopped.is_none() => {
+                    (waits_again(w, id, run, &t.agent, *until, tries)?, Some(id))
                 }
-                _ => None,
+                (Some((id, ..)), _) if w.kept::<Refused>(REFUSED, id.0)?.is_some() => {
+                    refused_no_more(w, id)?;
+                    (AtPlan::Ends, None)
+                }
+                _ => (AtPlan::Ends, None),
             };
-            let next = match next {
-                None if stood => waiting::in_order(w, self.thing)?.into_iter().find(by_person).map(|it| it.id),
-                next => next,
+            let next = match at_plan {
+                AtPlan::Waits => next,
+                // What was written behind it does not go past it.
+                AtPlan::GivenUp => None,
+                AtPlan::Ends if stood => waiting::in_order(w, self.thing)?.into_iter().find(by_person).map(|it| it.id),
+                AtPlan::Ends => None,
             };
             end_turn(w, self.thing, ended, next, t.stopped, prompt, rows.as_ref())?;
             if let Some(((pick, (item, _)), before)) = back {
                 falls_back(w, item, pick, before, &why)?;
             }
-            library::ends(w, self.thing, t.run, &seen)
+            library::ends(w, self.thing, t.run, &seen)?;
+            Ok(at_plan == AtPlan::GivenUp)
         };
-        while let Err(e) = host.write(Keep::Disk, ends) {
-            self.says(&e);
+        let given_up = loop {
+            match host.write(Keep::Disk, ends) {
+                Ok(given_up) => break given_up,
+                Err(e) => self.says(&e),
+            }
             sleep(Duration::from_secs(2)).await;
+        };
+        if given_up {
+            host.swarm.gives_up(&t.agent, chosen);
         }
         if let Some((knows, _)) = missed {
             // The message was one of its commands, or it never read it: it hears that with the next one.

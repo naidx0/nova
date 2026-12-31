@@ -453,6 +453,8 @@ pub(crate) struct Chat {
     pub(crate) kept: crate::kept::Kept,
     /// What failed, and nothing in its turn put right.
     pub(crate) wrong: HashSet<ItemId>,
+    /// The lines that name the hour at which a plan opens, until then.
+    hours: Vec<(Ms, ItemId)>,
     tick: u32,
     /// Another one for each talk that was ever opened here, also for the same one.
     pub(crate) born: u32,
@@ -859,6 +861,11 @@ impl Chat {
                 // A hole. The newest counts; the rest is there when someone scrolls up to it.
                 self.below.extend(self.items.drain(..).map(|i| (i.n, i)));
                 self.forgets();
+            }
+            if let Body::Ended(Ended { why: Why::Limit { until: Some(until) }, .. }) = &item.body
+                && !self.hours.contains(&(*until, item.id))
+            {
+                self.hours.push((*until, item.id));
             }
             if n == self.end() || self.items.is_empty() {
                 self.items.push_back(item);
@@ -1900,7 +1907,9 @@ impl Chat {
             // What sessions say to each other stays where it came.
             if matches!(i.body, Body::Said(_)) && !self.is_told(i) && !self.is_letter(i) {
                 let after = || (i.n + 1..self.end()).filter_map(|n| self.at(n));
-                let begins = i.run.and_then(|_| after().find(|it| it.run == i.run)).map(|it| it.n);
+                let first = i.run.and_then(|_| after().find(|it| it.run == i.run));
+                let begins = first.map(|it| it.n);
+                let not_sent = matches!(&i.body, Body::Said(it) if it.sent == Sent::NotSent);
                 // Where it was read. A message that came meanwhile stands behind it.
                 let read = |place: u64| {
                     let works = |n: &u64| self.at(*n).is_some_and(|it| !matches!(it.body, Body::Said(_)));
@@ -1909,6 +1918,8 @@ impl Chat {
                 let behind = match i.run {
                     _ if waits(i) => wait.then_some(u64::MAX),
                     _ if i.stands.is_some() => i.stands.and_then(read),
+                    // It began nothing, so it stays before what was written behind it.
+                    _ if not_sent && first.is_some_and(is_end) => None,
                     Some(_) => {
                         let end =
                             after().take_while(|it| it.run != i.run).filter(|it| is_end(it)).last().map(|it| it.n);
@@ -2352,6 +2363,17 @@ impl Chat {
             }
         }
         dirty.into_iter().for_each(|n| self.refresh(n, n, &[n], &[]));
+    }
+
+    /// When the first of its lines says something else.
+    pub(crate) fn next_hour(&self) -> Option<Ms> {
+        self.hours.iter().map(|it| it.0).min()
+    }
+
+    /// The time went on, so a line that names an hour that is over is written again.
+    pub(crate) fn time(&mut self, now: Ms) {
+        let over: Vec<_> = self.hours.extract_if(.., |it| it.0 <= now).collect();
+        over.into_iter().for_each(|(_, id)| self.touch(id));
     }
 
     /// What waits says who answers it or what it waits for, and that is another one now.
@@ -3754,6 +3776,25 @@ mod tests {
         chat.take(vec![read, item(2, 1, Some(1), call(Tool::Agent, CallState::Done)), item(3, 1, Some(1), words)]);
         let shows: Vec<_> = chat.slots.iter().map(|s| (s.id.item, s.id.part)).collect();
         assert_eq!(shows, [2, 1, 3].map(|n| (ItemId(id(n)), Part::Item)));
+    }
+
+    /// The plan of its agent did not open, so the first was given up, and with it the one that waited behind it.
+    #[test]
+    fn messages_that_were_not_sent_stand_in_the_order_in_which_they_were_written() {
+        let mut chat = Chat::new(ThingId(id(0)), false);
+        let refused = |n, goes_on| {
+            let why = Why::Limit { until: Some(1) };
+            item(n, n, Some(n), Body::Ended(Ended { why, goes_on, ..Ended::default() }))
+        };
+        // Refused at the limit, once more when it was to be open, and then given up: only the last turn is still its own.
+        let one = Some(ItemId(id(1)));
+        chat.take(vec![item(1, 2, Some(2), said(Sent::Waiting)), refused(2, one)]);
+        chat.take(vec![item(3, 3, None, said(Sent::Waiting))]);
+        chat.take(vec![item(1, 4, Some(4), said(Sent::Waiting)), refused(4, one)]);
+        let gone = [(1, Some(5)), (3, None)].map(|(n, run)| item(n, 5, run, said(Sent::NotSent)));
+        chat.take(gone.into_iter().chain([refused(5, None)]).collect());
+        let shows: Vec<_> = chat.slots.iter().map(|s| s.id.item).collect();
+        assert_eq!(shows[..2], [1, 3].map(|n| ItemId(id(n))));
     }
 
     #[test]
