@@ -589,6 +589,7 @@ fn with_browsers(s: &mut Screen) {
 }
 
 const JARS: &str = "How many jars are left in the stock list?";
+const CLOSE: &str = "Is the stock list closed for this year?";
 const ORDERS: &str = "Put this month's orders into the stock list.";
 
 /// A session about the shop, and two windows of one program beside Nova.
@@ -599,6 +600,7 @@ fn two_windows() -> Screen {
         (hello, "say It is. All nine fields work on a phone, too.".to_owned()),
         (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
         (ORDERS, borrow("Order form") + "\nwait"),
+        (CLOSE, "call read {\"what\":\"Stock list\"}\nwait".to_owned()),
     ];
     let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
     let mut s = Screen::with(|data| std::fs::write(data.join("plays.json"), Value::Object(does).to_string()).unwrap());
@@ -629,6 +631,24 @@ fn two_windows_of_one_program() {
             !s.all(".question .pill").is_empty() || s.text().contains("Took \"Order form\" of Shop")
         });
         it.shot("3-another");
+    });
+}
+
+/// 35, second step: a program that is lent whole opens a window of its own while the agent works in it.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_window_that_a_lent_program_opens() {
+    each("35-opens", two_windows, |it| {
+        it.s.say(JARS);
+        it.s.until("it asks", |s| !s.all(".question .pill").is_empty() && !s.all(".meant").is_empty());
+        assert!(it.press(&[".question .pill:nth-child(2)"]));
+        it.s.until("it has it", |s| s.text().contains("412 jars left"));
+        it.s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".question").is_empty());
+        lies_open(&mut it.s, vec![window(3, "Stock list", None), window(4, "Save changes?", None)]);
+        it.s.run(1100.0);
+        it.s.say(CLOSE);
+        it.s.until("it worked there", |s| s.log().contains("tool read"));
+        it.shot("1-opened");
     });
 }
 
