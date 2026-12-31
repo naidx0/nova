@@ -35,6 +35,10 @@ pub enum Part {
     /// A chapter of a turn that is over, by its first item, and steps of a kind that stand together in it.
     Chapter,
     Kind,
+    /// Whether steps that are one row stand open under it, by the first of them. No row is called so.
+    Bunch,
+    /// One of the steps in such a row.
+    Step,
     Item,
     /// What came out of a turn to be looked at, right under its last words.
     Made,
@@ -63,6 +67,8 @@ pub(crate) struct Slot {
     pub version: u32,
     /// How deep it stands in a turn that was opened.
     pub inside: u8,
+    /// It stands under a head: what its agent said before it began.
+    pub headed: bool,
 }
 
 impl Slot {
@@ -71,7 +77,7 @@ impl Slot {
     }
 
     fn same(&self, other: &Self) -> bool {
-        self.id == other.id && self.version == other.version && self.inside == other.inside
+        (self.id, self.version, self.inside, self.headed) == (other.id, other.version, other.inside, other.headed)
     }
 }
 
@@ -270,6 +276,17 @@ pub(crate) enum Made {
         changes: Option<Changes>,
         open: bool,
     },
+    /// What it said before it began, over what it does then.
+    Head {
+        says: String,
+        works: bool,
+        wrong: bool,
+        figure: String,
+        changes: Option<Changes>,
+        open: bool,
+    },
+    /// So much of what it said stands over its last sentence, which is a head.
+    Before(usize),
     /// What it said beside the name of a chapter.
     Says(String),
     /// What it thought in a chapter.
@@ -579,6 +596,11 @@ pub(crate) fn is_blank(item: &Item) -> bool {
         Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
         _ => false,
     }
+}
+
+/// A person says something, and what is done from here on is for that.
+fn is_said_by_a_person(item: &Item) -> bool {
+    matches!(&item.body, Body::Said(it) if !matches!(it.by, Who::Agent(_)))
 }
 
 /// It goes on, and the line above the box says so.
@@ -944,7 +966,11 @@ impl Chat {
         match self.made(id) {
             Some(Made::Again(places, _)) => places.clone(),
             Some(Made::Change { places, .. }) => places.clone(),
-            _ if matches!(id.part, Part::Item | Part::Live) => self.item(id.item).map(|i| i.n).into_iter().collect(),
+            // It opens into its steps, and each of them has its words.
+            Some(Made::Live(it)) if it.many > 1 => vec![],
+            _ if matches!(id.part, Part::Item | Part::Live | Part::Step) => {
+                self.item(id.item).map(|i| i.n).into_iter().collect()
+            }
             _ => vec![],
         }
     }
@@ -1065,6 +1091,11 @@ impl Chat {
             return self.refresh(u64::MAX, u64::MAX, &[], &[id.item]);
         }
         let Some(n) = self.item(id.item).map(|i| i.n) else { return };
+        // What several steps say in one row opens into those steps, and each of them as a row of its own does.
+        let id = match self.made(id) {
+            Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
+            _ => id,
+        };
         let (first, last) = match id.part {
             Part::Fold => self.away(n).map_or((n, n), |it| (it.first, it.last)),
             Part::Rest
@@ -1076,6 +1107,8 @@ impl Chat {
             | Part::Live
             | Part::Chapter
             | Part::Kind
+            | Part::Bunch
+            | Part::Step
             | Part::Item
             | Part::Made
             | Part::Saw
@@ -2013,6 +2046,8 @@ impl Chat {
         let (from, to) = (self.turn_of(first), self.turn_of(last));
         let first = from.map_or_else(|| self.reach(first).0, |it| it.0);
         let last = to.map_or_else(|| self.reach(last).1, |it| it.1.max(last));
+        // What it said before it began says what came of all that stands under it.
+        let (first, last) = self.under_head(first, last);
 
         let from = self.slots.partition_point(|s| s.n < first);
         let to = self.slots.partition_point(|s| s.n <= last);
@@ -2039,7 +2074,7 @@ impl Chat {
                 old.binary_search_by_key(&(n, order), Slot::key).ok().map(|at| &old[at]).filter(|s| s.id == id)
             };
             let version = was.filter(|_| same).map_or(version, |s| s.version);
-            Slot { n, order, id, version, inside: 0 }
+            Slot { n, order, id, version, inside: 0, headed: false }
         };
         let same = |n: u64| dirty.binary_search(&n).is_err();
         let mut now_made = vec![];
@@ -2240,6 +2275,14 @@ impl Chat {
             before.get(&id).filter(|_| stays).copied().unwrap_or(version)
         });
         now_made.extend(rests);
+        let heads = self.heads(&mut new, |id, is| {
+            let stays = made.get(&id) == Some(is) && self.item(id.item).is_some_and(|i| same(i.n));
+            before.get(&id).filter(|_| stays).copied().unwrap_or(version)
+        });
+        // Its last sentence is no head any more, and stands with the others again.
+        let cut = |id: &RowId| matches!(made.get(id), Some(Made::Before(_))) && heads.iter().all(|it| it.0 != *id);
+        new.iter_mut().filter(|it| cut(&it.id)).for_each(|it| it.version = version);
+        now_made.extend(heads);
         if last == u64::MAX {
             come(&mut new, last);
             let typed = (END..).zip(self.typed.iter().filter(|it| !self.listed.contains(&it.item.id)));
@@ -2506,6 +2549,82 @@ impl Chat {
         rests
     }
 
+    /// From the words before these places up to the next ones: one head, and what stands under it.
+    fn under_head(&self, first: u64, last: u64) -> (u64, u64) {
+        if self.nova {
+            return (first, last);
+        }
+        let from = (self.from()..first.min(self.end())).rev().map_while(|n| self.at(n));
+        let from = from.take_while(|i| !is_end(i)).find(|i| self.parts_heads(i)).map_or(first, |i| i.n);
+        let to = (last.saturating_add(1)..self.end()).map_while(|n| self.at(n));
+        let to = to.take_while(|i| !self.parts_heads(i)).last().map_or(last, |i| i.n);
+        (from, to)
+    }
+
+    /// What stands under a head ends here, or begins.
+    fn parts_heads(&self, i: &Item) -> bool {
+        is_end(i) || !self.hides(i) && (matches!(i.body, Body::Words { .. }) || is_said_by_a_person(i))
+    }
+
+    /// What the agent says before it begins with something stands over it as its head, and says what came of it. Nova never makes
+    /// one up: where nothing was said the steps stand by themselves.
+    fn heads(&self, slots: &mut Vec<Slot>, version: impl Fn(RowId, &Made) -> u32) -> Vec<(RowId, Made)> {
+        let mut heads = vec![];
+        if self.nova {
+            return heads;
+        }
+        let its = |slot: &Slot| self.at(slot.n).filter(|i| i.id == slot.id.item && slot.id.part == Part::Item);
+        let words = |slot: &Slot| {
+            let item = its(slot).filter(|_| slot.inside == 0)?;
+            if let Body::Words { text, .. } = &item.body { Some((item, &**text)) } else { None }
+        };
+        // Who helps stands in it, too, as a line of theirs or all of them in one.
+        let helps = |slot: &Slot| {
+            matches!(slot.id.part, Part::Rest | Part::Job)
+                || its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent))
+        };
+        let mut at = 0;
+        while at < slots.len() {
+            let Some((item, text)) = words(&slots[at]).filter(|it| self.away(it.0.n).is_none()) else {
+                at += 1;
+                continue;
+            };
+            let mut behind = (item.n + 1..self.end()).map_while(|n| self.at(n));
+            let until = behind.find(|i| self.parts_heads(i)).map_or(u64::MAX, |i| i.n);
+            let to = slots.iter().skip(at + 1).position(|it| it.n >= until).map_or(slots.len(), |more| at + 1 + more);
+            let in_it = |it: &Slot| it.inside > 0 || helps(it);
+            let Some(cut) = nova_model::last_sentence(text).filter(|_| slots[at + 1..to].iter().any(in_it)) else {
+                at = to;
+                continue;
+            };
+            let next = (item.n + 1..until.min(self.end())).filter_map(|n| self.at(n));
+            let steps: Vec<_> = next.filter(|i| self.is_step(i) || has_picture(i)).collect();
+            let works = steps.iter().any(|i| self.is_running(i.n));
+            let id = RowId { item: item.id, part: Part::Chapter };
+            let open = !self.unfolded.contains(&id);
+            let (wrong, figure, changes) = crate::story::came_of(&steps, &self.wrong);
+            let says = text[cut..].trim_end().to_owned();
+            let head = Made::Head { says, works, wrong, figure, changes, open };
+            let slot = Slot { order: slots[at].order + 1, id, version: version(id, &head), ..slots[at] };
+            heads.push((id, head));
+            let mut new = vec![];
+            if !text[..cut].trim().is_empty() {
+                let made = Made::Before(cut);
+                new.push(Slot { version: version(slots[at].id, &made), ..slots[at] });
+                heads.push((slots[at].id, made));
+            }
+            new.push(slot);
+            let under = slots[at + 1..to].iter().filter(|it| open || !in_it(it));
+            // What others wrote meanwhile stands between the steps, at their edge.
+            let passed = |it: &Slot| self.item(it.id.item).is_some_and(|i| self.talks.has(i.n));
+            new.extend(under.map(|it| Slot { headed: in_it(it) || open && passed(it), ..*it }));
+            let len = new.len();
+            slots.splice(at..to, new);
+            at += len;
+        }
+        heads
+    }
+
     /// Steps that stand together, where the `first` of them stood, as they stand in a turn that is over.
     fn activity(
         &self,
@@ -2520,7 +2639,7 @@ impl Chat {
         told.sort_by_key(|it| (it.n, it.order));
         let slot = |(order, it): (u32, &Told)| {
             let version = version(it.id, it.made.as_ref());
-            Slot { n: first.n, order, id: it.id, version, inside: it.inside }
+            Slot { n: first.n, order, id: it.id, version, inside: it.inside, headed: false }
         };
         let new = (HEAD..).zip(&told).map(slot).collect();
         (new, told.into_iter().filter_map(|it| Some((it.id, it.made?))).collect())
@@ -2699,7 +2818,23 @@ impl Chat {
     /// How the turn ended that ends here, with what the last run of its tests said.
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };
-        let tests = self.before(end.n).find_map(|i| crate::deeds::tested(i, &self.kept));
+        let mut runs = self.before(end.n).filter_map(|i| Some((i, crate::deeds::tested(i, &self.kept)?)));
+        let of = |i: &Item| if let Body::Call(call) = &i.body { call.target.trim().to_owned() } else { String::new() };
+        let last = runs.next();
+        // One that failed before that counts as well, unless the same went well since, or all of them did.
+        let mut good: Vec<_> = last.iter().filter(|it| !it.1.0).map(|it| of(it.0)).collect();
+        let bad = runs.find(|(i, (fails, _))| {
+            let target = of(i);
+            if !fails {
+                good.push(target);
+                return false;
+            }
+            self.wrong.contains(&i.id) && !good.iter().any(|it| target.starts_with(&**it))
+        });
+        let tests = match last {
+            Some((_, last)) if !last.0 => Some(bad.map_or(last, |it| it.1)),
+            last => last.map(|it| it.1),
+        };
         let (fails, tests) = tests.unwrap_or_default();
         let (is, says) = words::outcome(&ended.why, self.took(end), fails)?;
         Some(Close { is, says, tests })
@@ -2854,6 +2989,21 @@ impl Chat {
         let mine = |i: &&Item| matches!(&i.body, Body::Said(it) if it.by == Who::Me && nova_model::to_helpers(&it.text).is_none());
         let begins = |i: &&Item| self.before(i.n).all(|it| matches!(it.body, Body::Said(_)));
         self.items.iter().rev().filter(mine).find(begins)
+    }
+
+    /// What came of the turn that goes on, until now.
+    pub fn tally(&self) -> crate::story::Tally {
+        crate::story::tally(self.turn())
+    }
+
+    /// What the agent said before it began with what it does now, without its full stop.
+    pub fn sets_out(&self) -> Option<String> {
+        self.slots.iter().rev().find_map(|it| match self.made.get(&it.id) {
+            Some(Made::Head { says, works: true, .. }) => {
+                Some(nova_model::plain_line(says).trim_end_matches(['.', ':', '\u{2026}']).to_owned())
+            }
+            _ => None,
+        })
     }
 
     pub fn began(&self) -> Option<Ms> {

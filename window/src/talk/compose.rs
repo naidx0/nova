@@ -56,6 +56,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let answers = own_words.map(|it| it.0);
     let hint = own_words.map_or(paper.hint, |it| it.1);
     let new = nova.desk.thing(thing).is_none();
+    let seen = doc.state::<StepSeen>(dock).is_some_and(|it| it.0);
     let over = rooms::shut(nova, thing);
     let reads = over || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
     let hint = if over { rooms::ENDED } else { hint };
@@ -110,7 +111,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         if !asked.open() { <div>{|doc: &mut Document, at| super::retired::draw(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| crate::over::rights::line(doc, at, nova, thing)}</div> }
         if !asked.open() { <div>{|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}</div> }
-        {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
+        {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| waits::draw(doc, at, nova, thing)}
@@ -372,9 +373,28 @@ pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
     (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
+/// What it does now stands in the talk where one sees it.
+pub(super) struct StepSeen(pub bool);
+
+/// What came of its turn until now, a number and a word each: "6 read", "2 changed", "+19 \u{2212}10", "3 commands", "46 passed".
+fn tallied(it: nova_desk::Tally) -> Vec<(&'static str, String, String)> {
+    let one = |is, n: usize, what: &str| (n > 0).then(|| (is, n.to_string(), what.to_owned()));
+    let lines = Some(it.lines).filter(|it| it.0 + it.1 > 0);
+    [
+        one("came-read", it.read, "read"),
+        one("came-files", it.changed, "changed"),
+        lines.map(|it| ("came-lines", words::lines(it.0, it.1).replace('-', "\u{2212}"), String::new())),
+        one("came-ran", it.commands, if it.commands == 1 { "command" } else { "commands" }),
+        one("came-tests", it.passed, "passed"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
-fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
+fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked, seen: bool) -> NodeId {
     // The Inbox, unless something else was opened in the same place meanwhile.
     let inbox = beside::is_over(nova, thing) && !nova.is_open_in_box(thing);
     let asks = asked.open() || plans::stands(nova, thing).is_some();
@@ -432,6 +452,21 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     } else {
         now
     };
+    // How many run at once no row says, and "Could not stop it" is about the command that this line names.
+    // Nor that it waits for those who help.
+    let own = runs.len() > 1 || one.is_some_and(|it| it.3) || !nova.desk.waits_for_help(thing).is_empty();
+    // What one sees in the talk is not said a second time under it: there stands what all of it is for, and how long that takes.
+    let now = now.map(|(since, says)| {
+        let quiet =
+            [words::WRITES, words::WAITS, words::LOOKS, words::STOPS_NEXT].contains(&&*says) || words::tries(&says);
+        let seen = seen && !quiet && !own;
+        match nova.desk.chapter(thing).filter(|_| seen) {
+            Some((Some(name), began)) => (began, name),
+            Some((None, began)) if says != words::THINKING => (began, words::AT_WORK.into()),
+            _ => (since, says),
+        }
+    });
+    let came = nova.desk.tally(thing).filter(|_| now.is_some()).map(tallied).unwrap_or_default();
     let away = nova.desk.gone_from(thing).filter(|_| nova.desk.thing(thing).is_some_and(|it| it.busy()));
     let leads = leads(nova, thing);
     let there = leads.is_some()
@@ -494,6 +529,11 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                         </div>
                     }
                     <span class="with-grows"></span>
+                    if !came.is_empty() {
+                        <span class="talk-came digits" aria-label={came.iter().map(|it| format!("{} {}", it.1, it.2)).collect::<Vec<_>>().join(", ")}>
+                            for (is, n, what) in came, key = is { <span class={is}>if !n.is_empty() { {|doc: &mut Document, at| crate::count::bare(doc, at, &n)} }<span>{what}</span></span> }
+                        </span>
+                    }
                     if let Some(it) = goal { {|doc: &mut Document, at| goal::line(doc, at, thing, it)} }
                     if let Some(it) = &doing {
                         <button id={line.clone()} class="step-now" aria-label={it.heard()} on:click={press({

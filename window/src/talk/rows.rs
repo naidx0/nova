@@ -79,8 +79,8 @@ struct Shown {
     works: bool,
     /// The talk begins with it, and nothing of it is still on its computer.
     first: bool,
-    /// One sentence that says what it sets out to do, with its work under it: once the turn is over it is the name of that.
-    sets_out: bool,
+    /// A step of the chapter whose head stands over it.
+    headed: bool,
     /// The person says something under words of the agent.
     turns: bool,
     /// Nova goes on in the bubble of the row above, and in that below.
@@ -697,17 +697,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
         first: i == 0 && !nova.desk.around(thing).older,
-        sets_out: matches!(&row.is, Is::Words { text, .. }
-            if row.inside == 0 && told.is_none() && !around.messenger
-                // Whom it asked stands alone once that is done, and its words stay as they are.
-                // What others wrote meanwhile stands between the two.
-                && (i + 1..)
-                    .map_while(|i| nova.desk.row(thing, i))
-                    .find(|it| !matches!(it.is, Is::Passed { .. }))
-                    .is_some_and(|it| {
-                        (it.inside > 0 || matches!(&it.is, Is::Work(it) if it.tool == Some(&Tool::Agent))) && !it.over
-                    })
-                && nova_model::step_name(text).is_some_and(|it| it.rest.is_empty())),
+        headed: row.headed,
         turns: kind(&row.is) == "row-mine"
             && i.checked_sub(1).and_then(|i| nova.desk.row(thing, i)).is_some_and(|it| kind(&it.is) != "row-mine"),
         joins: [
@@ -755,7 +745,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "inside-2", shown.inside == 2);
     doc.toggle_class(node, "inside-3", shown.inside > 2);
     doc.toggle_class(node, "row-turns", shown.turns);
-    doc.toggle_class(node, "sets-out", shown.sets_out);
+    doc.toggle_class(node, "told-under", shown.headed);
     doc.toggle_class(node, "in-line", in_line);
     doc.toggle_class(node, "joins-above", shown.joins[0]);
     doc.toggle_class(node, "joins-below", shown.joins[1]);
@@ -843,7 +833,7 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             some(&[&it.who, it.words(), &changes, &it.came, &it.wrong])
         }
-        Is::Chapter { name, figure, changes, .. } => {
+        Is::Head { says: name, figure, changes, .. } | Is::Chapter { name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
         Is::Thinks { text, .. } => text.to_string(),
@@ -895,6 +885,7 @@ pub fn says_all(nova: &Nova, thing: ThingId) -> String {
                     | Is::Passed { .. }
                     | Is::Job { .. }
                     | Is::Chapter { .. }
+                    | Is::Live { .. }
                     | Is::Service { .. }
                     | Is::Quiet { .. }
             ),
@@ -923,6 +914,7 @@ fn kind(is: &Is) -> &'static str {
         Is::Rest { .. } => "row-rest",
         Is::Live { .. } => "row-live",
         Is::Chapter { .. } => "row-chapter",
+        Is::Head { .. } => "row-heads",
         Is::Thinks { .. } => "row-thinks",
         Is::Service { .. } => "row-service",
         Is::Change { .. } => "row-change",
@@ -1027,7 +1019,11 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
-        Is::Live { it, .. } => opened::live(doc, node, thing, it),
+        Is::Live { it, .. } => opened::live(doc, node, (thing, id), it),
+        Is::Head { says, works, wrong, figure, changes, open } => {
+            let says = nova.desk.by_name(thing, &words::citations(says, false)).into_owned();
+            _ = opened::head(doc, node, nova, (thing, id), &says, [works, wrong, open], (figure, changes))
+        }
         Is::Made(it) => {
             _ = with(doc, node, thing, id, told, shown.worked, |doc, at| {
                 crate::files::card(doc, at, nova, thing, id.item, it)
@@ -1698,6 +1694,24 @@ fn of_address(what: &str) -> Icon {
     }
 }
 
+/// To where a step leads. What it drew is lit there, beside the talk.
+pub fn leads(doc: &mut Document, thing: ThingId, to: nova_desk::WayTo) {
+    use nova_desk::WayTo;
+    open(doc, move |n| match to {
+        WayTo::Words(words) => {
+            let on = n.desk.is_on(thing);
+            crate::control::leads(n, on, &words);
+        }
+        WayTo::To(to, Some(shapes)) => {
+            if let View::Thing(it) = to {
+                crate::plugs::lights(n, it, shapes);
+            }
+            n.act_then_type(|d| d.view_beside(thing, to));
+        }
+        WayTo::To(to, None) => n.act_then_type(|d| goes(d, to)),
+    });
+}
+
 /// To what it opened, also when that was put away since.
 fn goes(desk: &mut nova_desk::Desk, to: View) {
     if let Some(thing) = to.thing().and_then(|it| desk.thing(it)).filter(|it| it.settled && !it.is_thread()) {
@@ -1728,8 +1742,8 @@ fn work(
     story: bool,
 ) -> NodeId {
     let (to, helps) = (it.to, it.tool == Some(&Tool::Agent));
-    let drawn = it.drew.map(|it| it.shapes.clone());
-    let leads = it.leads.map(|words| (nova.desk.is_on(thing), words.to_owned()));
+    let to_shapes = |to| nova_desk::WayTo::To(to, it.drew.map(|it| it.shapes.clone()));
+    let goes = to.map(to_shapes).or_else(|| it.leads.map(|words| nova_desk::WayTo::Words(words.to_owned())));
     if helps {
         return helped(doc, node, nova, thing, id, it);
     }
@@ -1749,7 +1763,7 @@ fn work(
         .filter(|it| !it.path.is_empty() && sees::is_there(nova, thing, it))
         .map(|it| it.kept.to_owned());
     let is_shot = shot.is_some();
-    let opens = to.is_none() && leads.is_none() && !is_shot && !bare;
+    let opens = goes.is_none() && !is_shot && !bare;
     let undo = it.sorted.and_then(|it| it.1).filter(|_| nova.desk.may_undo_sorted(thing));
     // What it was told is for the agent, and small. The line says it for the person.
     let told = it.did.is_some() && (it.wrong.is_some() || it.result == words::MISSING);
@@ -1766,18 +1780,10 @@ fn work(
         <div class="work">
             <div class="work-head">
                 <button class="work-line" disabled={bare && !is_shot} data-tab-file={file} class:wrong={story && it.wrong.is_some()} data-more={(!more.is_empty()).then(|| more.join("\n"))} aria-expanded={opens.then(|| it.open.to_string())}
-                    on:click={move |doc: &mut Document, ev: &mut Event| match to {
-                        None if let Some((on, words)) = leads.clone() => open(doc, move |n| crate::control::leads(n, on, &words)),
+                    on:click={move |doc: &mut Document, ev: &mut Event| match goes.clone() {
+                        Some(to) => leads(doc, thing, to),
                         None if let Some(kept) = shot.clone() => open(doc, move |n| crate::files::looks_at(n, thing, &kept)),
                         None => unfold(doc, ev, thing, id),
-                        // Beside the talk, with what it drew lit.
-                        Some(to) if let Some(shapes) = drawn.clone() => open(doc, move |n| {
-                            if let View::Thing(it) = to {
-                                crate::plugs::lights(n, it, shapes);
-                            }
-                            n.act_then_type(|d| d.view_beside(thing, to));
-                        }),
-                        Some(to) => open(doc, move |n| n.act_then_type(|d| goes(d, to))),
                     }}>
                     if site.is_some() { <i ref={&mut own} class="link-pic"/> } else if let Some(picture) = picture { <i:{picture}/> }
                     if verb { <span class="verb">{it.verb}</span> }

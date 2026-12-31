@@ -23,6 +23,8 @@ pub struct Row<'a> {
     /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way. A row of
     /// messages says so also when the turn is shut.
     pub over: bool,
+    /// It stands under what its agent said before it began.
+    pub headed: bool,
     /// Something that it stands for failed, and nothing in its turn put that right. Also while the turn goes on.
     pub wrong: bool,
     pub is: Is<'a>,
@@ -69,6 +71,18 @@ pub enum Is<'a> {
     Live {
         it: &'a crate::deeds::Now,
         reads: Vec<Shot<'a>>,
+    },
+    /// What it said before it began, over what it does then, as Markdown. A press puts all of that away, and brings it back.
+    Head {
+        says: &'a str,
+        /// It is at it.
+        works: bool,
+        /// Something in it failed, and nothing put that right yet.
+        wrong: bool,
+        /// "46 passed", "6 files read". Empty where the lines say more, or nothing does.
+        figure: &'a str,
+        changes: Option<Changes>,
+        open: bool,
     },
     /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
     Chapter {
@@ -687,6 +701,13 @@ impl Chat {
                 Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
             }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
+            Some(Made::Head { says, works, wrong, figure, changes, open }) => {
+                Is::Head { says, works: *works, wrong: *wrong, figure, changes: *changes, open: *open }
+            }
+            Some(Made::Before(cut)) => match &item.body {
+                Body::Words { text, .. } => Is::Words { text: text[..*cut].trim_end(), live: false },
+                _ => is(item, self.thing, false, wall),
+            },
             Some(Made::Says(text)) => Is::Words { text, live: false },
             Some(Made::Thinks { text, open }) => Is::Thinks { text: text.into(), open: *open, live: false },
             Some(Made::Thought { open, live }) => {
@@ -772,6 +793,6 @@ impl Chat {
             }
             _ => {}
         }
-        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, wrong, is })
+        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, headed: slot.headed, wrong, is })
     }
 }

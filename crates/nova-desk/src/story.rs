@@ -360,46 +360,84 @@ impl Chat {
         } else {
             vec![]
         };
-        let mut seen: Vec<&Item> = vec![];
+        let step = |item: &Item, open| {
+            let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
+            crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open)
+        };
+        // What somebody opened they read, and it stays a line of its own.
+        let stands_alone = |i: &Item| {
+            self.wrong.contains(&i.id) || is_not_let(i) || self.is_open(RowId { item: i.id, part: Part::Live })
+        };
+        let (mut seen, mut steps): (Vec<&Item>, Vec<(&Item, Option<crate::deeds::Kind>)>) = (vec![], vec![]);
+        let bunches = |steps: &mut Vec<(&Item, Option<crate::deeds::Kind>)>, told: &mut Vec<Told>| {
+            for all in crate::deeds::bunches(&std::mem::take(steps)) {
+                let first = all[0];
+                let row = |item: &Item, part, inside, it| Told {
+                    n: item.n,
+                    order: ITEM,
+                    id: RowId { item: item.id, part },
+                    inside,
+                    made: Some(Made::Live(it)),
+                    of: vec![item.n],
+                };
+                if let [one] = all[..] {
+                    let open = self.is_open(RowId { item: one.id, part: Part::Live });
+                    told.push(step(one, open).map_or_else(|| alone(one), |it| row(one, Part::Live, 2, it)));
+                    continue;
+                }
+                let has = |yes: bool| {
+                    let is = |it: &OpenPlace| if yes { *it == OpenPlace::Yes } else { *it != OpenPlace::No };
+                    places.iter().filter(|it| is(&it.1)).find_map(|it| all.iter().find(|i| i.id == it.0))
+                };
+                let newest = has(true).or_else(|| has(false)).unwrap_or(&all[all.len() - 1]);
+                let Some(newest) = step(newest, false) else { continue };
+                let shows = self.is_open(RowId { item: first.id, part: Part::Bunch });
+                told.push(row(first, Part::Live, 2, crate::deeds::bunch(&all, newest, shows)));
+                // They stand under it, wherever their own places are.
+                for (item, order) in all.iter().zip(ITEM + 1..).filter(|_| shows) {
+                    let open = self.is_open(RowId { item: item.id, part: Part::Step });
+                    let took = call(item).and_then(|it| it.took).and_then(words::took).unwrap_or_default();
+                    let it = crate::deeds::step(item, &self.kept, false, OpenPlace::No, open);
+                    let it = it.map(|it| crate::deeds::Now { took, ..it });
+                    told.extend(it.map(|it| Told { n: first.n, order, ..row(item, Part::Step, 3, it) }));
+                }
+            }
+        };
         for item in items.iter().copied() {
             // One whose picture is still to come has its place, too: there one sees what it does now. Those that follow each
             // other stand side by side.
             if has_picture(item) || is_looking(item) {
+                bunches(&mut steps, told);
                 seen.push(item);
                 continue;
             }
-            let row = |part, made| Told {
-                n: item.n,
-                order: ITEM,
-                id: RowId { item: item.id, part },
-                inside: 2,
-                made: Some(made),
-                of: vec![item.n],
-            };
             let row = match &item.body {
                 Body::Thought { .. } => {
-                    let open = self.is_open(RowId { item: item.id, part: Part::Item });
+                    let id = RowId { item: item.id, part: Part::Item };
                     let live = matches!(item.body, Body::Thought { took: None, .. }) && self.turn_of(item.n).is_none();
-                    row(Part::Item, Made::Thought { open, live })
+                    let made = Some(Made::Thought { open: self.is_open(id), live });
+                    Told { n: item.n, order: ITEM, id, inside: 2, made, of: vec![item.n] }
                 }
                 _ if is_not_let(item) => alone(item),
                 Body::Call(call) if call.is_refused() && !call.is_in_nova() => {
+                    bunches(&mut steps, told);
                     strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
                     self.quiet(&[item], true, (item.id, item.n), told);
                     continue;
                 }
                 Body::Call(call) if call.is_in_nova() && !failed(item) => continue,
                 _ if small(&&item) => {
-                    let open = self.is_open(RowId { item: item.id, part: Part::Live });
-                    let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
-                    let step = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open);
-                    step.map_or_else(|| alone(item), |it| row(Part::Live, Made::Live(it)))
+                    strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
+                    steps.push((item, crate::deeds::kind(item).filter(|_| !stands_alone(item))));
+                    continue;
                 }
                 _ => alone(item),
             };
+            bunches(&mut steps, told);
             strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
             told.push(row);
         }
+        bunches(&mut steps, told);
         strip(&seen, |n| self.turn_began(n), told);
     }
 
@@ -520,6 +558,60 @@ pub(crate) const ITEM: u32 = 1 << 30;
 pub(crate) fn changes<'a>(items: impl Iterator<Item = &'a Item>) -> Option<Changes> {
     let sum = |a: Changes, b: Changes| Changes { added: a.added + b.added, removed: a.removed + b.removed, ..a };
     items.filter_map(|i| crate::words::lines_of(call(i)?)).reduce(sum)
+}
+
+/// What came of the turn that goes on, until now. Nothing of what is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub read: usize,
+    pub changed: usize,
+    pub lines: (u32, u32),
+    pub commands: usize,
+    /// How many tests passed in the last run of them, when that went well.
+    pub passed: usize,
+}
+
+/// The steps of a turn, the newest first.
+pub(crate) fn tally<'a>(steps: impl Iterator<Item = &'a Item>) -> Tally {
+    let (mut it, mut read, mut changed) = (Tally::default(), HashSet::new(), HashSet::new());
+    let mut tests = None;
+    for item in steps {
+        let Some(call) = call(item).filter(|it| !matches!(it.state, CallState::Running | CallState::Refused)) else {
+            continue;
+        };
+        match call.tool {
+            Tool::Read if !failed(item) => _ = read.insert(&*call.target),
+            Tool::Write if let Some(lines) = crate::words::lines_of(call).filter(|_| !failed(item)) => {
+                changed.insert(&*call.target);
+                it.lines = (it.lines.0 + lines.added, it.lines.1 + lines.removed);
+            }
+            Tool::Run => {
+                it.commands += 1;
+                let of = |what| counted(&call.result, what)?.split(' ').next()?.parse::<usize>().ok();
+                if tests.is_none() && (of("passed").is_some() || of(words::FAILED).is_some()) {
+                    tests = Some(of("passed").filter(|_| !failed(item)).unwrap_or(0));
+                }
+            }
+            _ => {}
+        }
+    }
+    Tally { read: read.len(), changed: changed.len(), passed: tests.unwrap_or(0), ..it }
+}
+
+/// What came of these steps, for their head: what failed and nothing put right, else the tests, else the lines, else what was read.
+pub(crate) fn came_of(steps: &[&Item], wrong: &HashSet<ItemId>) -> (bool, String, Option<Changes>) {
+    let Says { wrong, figure, changes, .. } = says(steps, Some(""), wrong);
+    if wrong || changes.is_some() || figure.ends_with(" passed") {
+        return (wrong, figure, changes);
+    }
+    let reads = steps.iter().filter(|i| !failed(i)).filter_map(|i| call(i));
+    let read = reads
+        .filter(|it| it.tool == Tool::Read && it.state == CallState::Done)
+        .map(|it| &*it.target)
+        .collect::<HashSet<_>>()
+        .len();
+    let figure = if read > 0 { format!("{} read", words::many(read, "file", "files")) } else { String::new() };
+    (false, figure, None)
 }
 
 /// One figure, and what counts most of it: what failed, else the tests, else the lines, else how much it did.

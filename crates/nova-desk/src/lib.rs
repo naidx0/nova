@@ -72,8 +72,8 @@ pub mod skills;
 pub mod sorts;
 mod steers;
 mod story;
-pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses};
-pub use story::BLOCK;
+pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
+pub use story::{BLOCK, Tally};
 mod swap;
 pub mod table;
 mod takes;
@@ -3446,6 +3446,17 @@ impl Desk {
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
+    }
+
+    /// What came of the turn that goes on, until now.
+    pub fn tally(&self, thing: ThingId) -> Option<Tally> {
+        self.chat(thing).map(Chat::tally)
+    }
+
+    /// What it set out to do, in its own words, and since when its turn goes on.
+    pub fn chapter(&self, thing: ThingId) -> Option<(Option<String>, Ms)> {
+        let chat = self.chat(thing)?;
+        Some((chat.sets_out(), chat.began()?))
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

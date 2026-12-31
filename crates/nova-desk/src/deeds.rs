@@ -2,6 +2,7 @@
 //! sure, and else only how many they were.
 
 use crate::{
+    View,
     command::{self, For},
     kept::{Kept, Known, came_wrong},
     words,
@@ -51,6 +52,31 @@ pub struct Now {
     pub more: usize,
     /// Somebody opened it, and sees all of it.
     pub open: Option<Opened>,
+    /// How many steps this line says, and whether they stand under it.
+    pub many: usize,
+    pub shows: bool,
+    /// How long it took. Said of a step in a line that says several.
+    pub took: String,
+    /// A press goes there instead of opening it.
+    pub leads: Option<WayTo>,
+}
+
+/// Where the line of a step leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WayTo {
+    /// What it opened, made or changed, and there the shapes that it drew.
+    To(View, Option<Vec<String>>),
+    /// In the words of a `Lead`.
+    Words(String),
+}
+
+/// As the row of a step that is over does.
+fn leads(item: &Item) -> Option<WayTo> {
+    let Body::Did(did) = &item.body else { return None };
+    let to = did.thing.filter(|_| did.what != What::Removed);
+    let to = to.map(if did.what == What::Plan { View::Plan } else { View::Thing });
+    let shapes = did.drew.as_ref().map(|it| it.shapes.clone());
+    to.map(|to| WayTo::To(to, shapes)).or_else(|| did.leads.clone().map(WayTo::Words))
 }
 
 /// There is one open place in the work: under the newest step that has something to show.
@@ -211,6 +237,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
     let (wrong, last) = (String::new(), vec![]);
     let (broken, under, more, open) = (false, OpenPlace::No, 0, None);
+    let (many, shows, took) = (1, false, String::new());
     Some(Now {
         id: item.id,
         sign,
@@ -227,6 +254,10 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         last,
         more,
         open,
+        many,
+        shows,
+        took,
+        leads: leads(item),
     })
 }
 
@@ -280,6 +311,142 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, ope
     it.open =
         all.filter(|_| open).map(|(whole, out)| Opened { whole: whole.trim().into(), out: out.trim_end().into() });
     Some(it)
+}
+
+/// What steps have in common that follow each other, so that one line says them all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind<'a> {
+    Reads,
+    Searches,
+    Pages,
+    /// Lines of this file.
+    Changes(&'a str),
+    /// This command.
+    Runs(&'a str),
+}
+
+/// So many different commands in a row have a line of their own.
+const COMMANDS: usize = 3;
+/// A command of at most so many letters is a name.
+const NAMED: usize = 40;
+
+/// Nothing: it stands for itself. So does all that runs, that failed or that says nothing of what it was about.
+pub(crate) fn kind(item: &Item) -> Option<Kind<'_>> {
+    let Body::Call(call) = &item.body else { return None };
+    let alone = call.state != CallState::Done
+        || crate::story::failed(item)
+        || call.is_in_nova()
+        || call.picture.is_some()
+        || call.target.trim().is_empty()
+        || crate::kept::is_a_number_of_files(call);
+    if alone {
+        return None;
+    }
+    Some(match call.tool {
+        Tool::Read => Kind::Reads,
+        Tool::Search => Kind::Searches,
+        Tool::Web => Kind::Pages,
+        Tool::Write => Kind::Changes(&call.target),
+        Tool::Run => Kind::Runs(&call.target),
+        Tool::Agent | Tool::Other(_) => return None,
+    })
+}
+
+/// These steps, each with those before it that one line says as well. Nothing for one that stands for itself.
+pub(crate) fn bunches<'a>(steps: &[(&'a Item, Option<Kind<'a>>)]) -> Vec<Vec<&'a Item>> {
+    let mut all: Vec<(Option<Kind>, Vec<&Item>)> = vec![];
+    for (item, kind) in steps {
+        match all.last_mut().filter(|it| kind.is_some() && it.0 == *kind) {
+            Some(it) => it.1.push(item),
+            None => all.push((*kind, vec![item])),
+        }
+    }
+    let runs = |it: &(Option<Kind>, Vec<&Item>)| matches!(it.0, Some(Kind::Runs(_)));
+    let mut rows = vec![];
+    let mut at = 0;
+    while at < all.len() {
+        let many = all[at..].iter().take_while(|it| runs(it)).count();
+        if many > COMMANDS {
+            rows.push(all[at..at + many].iter().flat_map(|it| it.1.iter().copied()).collect());
+        } else {
+            rows.extend(all[at..at + many.max(1)].iter().map(|it| it.1.clone()));
+        }
+        at += many.max(1);
+    }
+    rows
+}
+
+/// "pay.rs, order.rs and 3 more": the first two of them.
+fn names(all: impl Iterator<Item = String>) -> String {
+    let mut names: Vec<String> = vec![];
+    for name in all {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.len() > 2 {
+        let more = names.split_off(2).len();
+        names.push(format!("{more} more"));
+    }
+    words::and(names)
+}
+
+/// One line for all of these. `newest` is that of the one whose words stand under it, else of the last.
+pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
+    let calls = || items.iter().filter_map(|i| if let Body::Call(call) = &i.body { Some(call) } else { None });
+    let (Some(first), Some(last)) = (items.first(), calls().last()) else { return newest };
+    let short = |call: &Call| words::short(&call.tool, &call.target);
+    let same = calls().all(|it| it.target == last.target);
+    let n = items.len();
+    let did = match last.tool {
+        Tool::Read => format!("Read {}", names(calls().map(short))),
+        Tool::Search if same => format!("{}, {n} times", newest.did),
+        Tool::Search => {
+            // A pattern that only a program reads is one more, and has no name.
+            let plain = |it: &&Call| words::searched_in("", &it.target).starts_with(" for ");
+            let (named, other): (Vec<_>, Vec<_>) = calls().partition(plain);
+            let all = named.iter().chain(&other).map(|it| it.target.trim().to_owned());
+            match named.len() {
+                0 => format!("Searched the project, {n} times"),
+                1 => format!("Searched the project for {} and {} more", named[0].target.trim(), n - 1),
+                _ => format!("Searched the project for {}", names(all)),
+            }
+        }
+        Tool::Web if same => format!("{}, {n} times", newest.did),
+        Tool::Web => format!("{} {}", words::verb(&last.tool, CallState::Done), names(calls().map(short))),
+        Tool::Write => newest.did.clone(),
+        _ if same => format!("{}, {n} times", words_of(last, &newest)),
+        _ => {
+            // Several in one line of a shell have no name that a person reads.
+            let plain = |it: &String| !it.contains(['|', '&', ';', '>', '<', '$', '`']) && it.chars().count() <= NAMED;
+            match words::purpose(last).map(Into::into).or_else(|| Some(short(last)).filter(plain)) {
+                Some(named) => format!("Ran {n} commands, last {named}"),
+                None => format!("Ran {n} commands"),
+            }
+        }
+    };
+    let changes = crate::story::changes(items.iter().copied()).filter(|it| it.added + it.removed > 0);
+    let came = if matches!(last.tool, Tool::Run) { came(items[n - 1]) } else { String::new() };
+    let last_at = items[n - 1].at;
+    let since = if newest.under == OpenPlace::No { last_at } else { newest.since };
+    Now {
+        id: first.id,
+        says: did.clone(),
+        did,
+        came,
+        changes,
+        since,
+        open: None,
+        many: n,
+        shows,
+        leads: None,
+        ..newest
+    }
+}
+
+/// What the last run of a command did, in the words of its line.
+fn words_of(last: &Call, newest: &Now) -> String {
+    says(last).map_or_else(|| newest.did.clone(), |it| it[1].clone())
 }
 
 /// So many lines of what a step says stand under it.

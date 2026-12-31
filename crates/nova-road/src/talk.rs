@@ -37,7 +37,7 @@ fn stays(row: &Row) -> bool {
     match &row.is {
         Is::Said(m) => *m.by == Who::Me && m.files.is_empty(),
         // Six signs could be a helper, also one that only comes.
-        Is::Words { text, live: false } => {
+        Is::Words { text, live: false } | Is::Head { says: text, .. } => {
             let names = Cell::new(false);
             words::helpers_by_name(&words::citations(text, false), |_| {
                 names.set(true);
@@ -149,6 +149,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
+        // Its words, as they stood there before they were the head of anything. The phone folds no chapter yet.
+        Is::Head { says, .. } => {
+            json!({"text":desk.by_name(thread, &words::citations(says, false)), "md":true, "live":false})
+        }
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
@@ -166,6 +170,10 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         }
         Is::Live { it, .. } if it.runs => {
             json!({"now":[{"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong}]})
+        }
+        // Several steps in one line, which opens into them.
+        Is::Live { it, .. } if it.many > 1 => {
+            json!({"line":it.words(), "result":it.came, "lines":it.changes.map(|it| (it.added, it.removed)), "folds":true, "open":it.shows})
         }
         // Over, it opens as each other step does.
         Is::Live { it, .. } => {

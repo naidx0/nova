@@ -371,6 +371,22 @@ pub fn step_name(text: &str) -> Option<StepName> {
     Some(StepName { name, rest: rest.join(gap), next: *next })
 }
 
+/// Where the last sentence of a text begins, when that is one in plain words and nothing stands behind it: no line of a list,
+/// of a table or of code, and no title.
+pub fn last_sentence(text: &str) -> Option<usize> {
+    let text = text.trim_end();
+    let at = sentences(text).pop().filter(|at| at.end == text.len())?;
+    let line = &text[text[..at.start].rfind('\n').map_or(0, |at| at + 1)..];
+    let number = line.trim_start().trim_start_matches(|c: char| c.is_ascii_digit());
+    let marks = ['-', '*', '+', '#', '|', '>', '<', '$'];
+    let bold = line.trim_start().starts_with("**");
+    let listed = number.len() < line.trim_start().len() && number.starts_with(['.', ')']);
+    if listed || line.starts_with("    ") || !bold && line.trim_start().starts_with(marks) {
+        return None;
+    }
+    Some(at.start + text[at.start..].len() - text[at.start..].trim_start().len())
+}
+
 /// The first sentence of a text, without its marks, and what stands behind it.
 pub fn first_sentence(text: &str) -> Option<(String, &str)> {
     let first = sentences(text).into_iter().next()?;
