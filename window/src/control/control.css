@@ -277,10 +277,13 @@
 #skills-all { margin-left: 24px; }
 /* As high as the row that stood there, so nothing under it moves. */
 .plugs .need-just { min-height: 52px; }
-/* Inside its row it is one line of several, and the name stands above. */
-.skill .need-just { min-height: 32px; }
-.skill .need-was { display: none; }
-.skill-on + .skill-on { margin-top: 10px; }
+/* One computer that has it. What one can do there stands at the end, in one place for all of them. */
+.skill-on { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+.skill-on > .ico, .skill-on > .gone-is { flex: none; color: var(--words3); }
+.skill-on > .act { flex: none; margin: 0 -10px 0 auto; color: var(--words); }
+.skill-on > .skill-git { flex: 1; min-width: 0; }
+.skill-on > .skill-why { font: var(--second); color: var(--words3); }
+.skill-on > .fades + .skill-why { margin-left: auto; text-align: right; }
 .skill-away { display: flex; align-items: center; white-space: pre; }
 .skills-ends > .centre-ways { margin: 4px 0 0 -10px; }
 .skills-gone > p { padding: 10px 0 0; font: var(--second); color: var(--words3); }

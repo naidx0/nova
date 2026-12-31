@@ -3057,12 +3057,12 @@ fn one_in_the_git_of_its_project_says_whom_else_it_is_taken_from() {
     let says = opened(&mut s, "notes");
     s.until("what one can do", |s| s.all(REMOVES).len() == 1);
     // One computer has no name there, and where it lies stands under the pointer.
-    let says = says.replace("Remove", "");
-    assert!(says.ends_with("In Shop"), "no words but the switch and the button: {says}");
-    assert_eq!(s.each(ON_EACH), ["Remove"]);
-    let line = s.one(ON_EACH);
+    assert!(!says.contains("folder") && !says.contains("all your projects"), "{says}");
+    assert_eq!(s.each(".skill.open .plug-more .connected-line"), ["In ShopRemove"], "at the end of the last line");
+    assert!(s.all(ON_EACH).is_empty(), "and none for the computer");
+    let line = s.one(".skill.open .plug-more .connected-line");
     assert_eq!(attribute(&s, line, "title"), "In .agents/skills/notes of your home folder");
-    let heard = attribute(&s, line, "aria-label");
+    let heard = attribute(&s, s.one(REMOVES), "aria-label");
     assert!(heard.contains("your home folder") && heard.contains("It goes for all your projects"), "{heard}");
 }
 
@@ -3172,10 +3172,11 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
 
     // The last one: now its line stands in place of the row, and both can come back.
     removes(&mut b, "Desk");
-    b.until("no row", |s| s.all(".skill").is_empty() && s.each(".need-chose").len() == 2);
-    let mut went = b.each(".need-chose");
-    went.sort();
-    assert_eq!(went, ["Removed from Desk", "Removed from this computer"]);
+    b.until("no row, and a line for each", |s| {
+        let mut went = s.each(".need-just .need-chose");
+        went.sort();
+        s.all(".skill").is_empty() && went == ["Removed from Desk", "Removed from this computer"]
+    });
     letter(&mut b, 'z');
     b.until("the last one is back, and the other one in its row", |s| {
         skill_names(s) == ["notes"] && s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]
