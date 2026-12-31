@@ -1128,8 +1128,22 @@ impl Desk {
         }
     }
 
+    /// The line broke, and nobody knows yet whether it is away. What is asked meanwhile waits, and nothing is refused.
+    fn comes_again(&mut self, h: usize) {
+        let host = &mut self.hosts[h];
+        if host.reach == Reach::Here {
+            (host.reach, host.seen) = (Reach::Coming, self.now);
+            self.keep_host(h);
+            self.came_lost(h);
+            self.reached(h);
+        }
+    }
+
     /// Its link ended, or never came about.
     fn bye(&mut self, h: usize, words: String) {
+        if words == nova_model::COMING {
+            return self.comes_again(h);
+        }
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
