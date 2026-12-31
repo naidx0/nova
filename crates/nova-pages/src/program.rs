@@ -16,6 +16,7 @@ const HELPERS: &str = "goto back look press drag hover type key choose waitFor r
 /// Does what an agent wants, on a thread of its own. The board and a last job say how it ended. False: there is no thread.
 pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
     let until = Instant::now() + ask.limit;
+    shared.note(|board| board.alone.clone_from(&ask.alone));
     let work = move || {
         let folder = match &ask.want {
             Want::Run { folder, .. } => folder.clone(),
@@ -25,6 +26,7 @@ pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
             line: Line::new(shared.clone(), run, until, folder),
             fresh: fresh.into(),
             told: Default::default(),
+            acts: Default::default(),
         });
         let (end, words) = work(&hand, &ask.want);
         if !words.is_empty() {
@@ -103,6 +105,10 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             now: board.now.take(),
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
+            accounts: std::mem::take(&mut board.accounts),
+            grave: std::mem::take(&mut board.grave),
+            stopped: board.stopped.take().filter(|_| end == End::Asks),
+            pressed: std::mem::take(&mut board.pressed),
             sign_in: board.sign_in.take(),
             read: std::mem::take(&mut board.read).into_iter().map(|it| it.1).collect(),
         }
@@ -121,6 +127,7 @@ fn why(end: End) -> Option<&'static str> {
             "Stopped here: the person was asked to go on. End your turn: you hear when they give the page back. Then look again."
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
+        End::Asks => "Stopped here before the next step, which was not done.",
         End::Maker => crate::signs::MAKER_IS_THEIRS,
         End::Cut => "Stopped here.",
         End::Gone => "Stopped here: the page is gone. If it comes back, look again.",
@@ -232,7 +239,7 @@ fn taking_back_during_a_pause_prevents_the_next_save_from_reaching_the_page() {
         page.note(|b| (b.open, b.run) = (true, 1));
         let program = "say('ready'); pause(1); press('Save')".into();
         let want = Want::Run { program, folder: None };
-        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit }, false));
+        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit, alone: None }, false));
         let deadline = Instant::now() + limit;
         while page.board().lines.is_empty() {
             assert!(Instant::now() < deadline);

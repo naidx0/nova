@@ -65,6 +65,14 @@ impl Page {
     pub fn loads(&self, name: &str, what: &Value) {
         let words = |it: &Value| it.as_str().unwrap_or_default().to_owned();
         let id = BuildHasherDefault::<DefaultHasher>::default().hash_one(words(&what["requestId"]));
+        // A site that only sends one on can keep something too, and no page ever stands there.
+        let from = &what["redirectResponse"]["url"];
+        if from.is_string() && what["type"] == "Document" {
+            let mut ways = self.ways.borrow_mut();
+            ways.push(words(from));
+            let most = ways.len().saturating_sub(20);
+            ways.drain(..most);
+        }
         let mut board = self.shared.board();
         match name {
             "Network.requestWillBeSent" => {

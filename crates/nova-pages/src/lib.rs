@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "only a lent tab is there"))]
 
+mod alone;
 pub mod chrome;
 pub mod extension;
 mod hand;
@@ -43,9 +44,17 @@ pub use log::Doing;
 #[cfg(target_os = "macos")]
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
+<<<<<<< the-base
 pub use nova_model::{origin_of, site_of};
 pub use rests::{Free, Memory};
 pub use shut::{Shut, Small, Told, shut_in};
+||||||| 912dc0e7d5
+pub use nova_model::{origin_of, site_of};
+pub use shut::{Shut, shut_in};
+=======
+pub use nova_model::{Alone, PagePress, origin_of, site_of};
+pub use shut::{Shut, shut_in};
+>>>>>>> as-it-was
 pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
@@ -335,6 +344,8 @@ pub enum News {
     WantsClose,
     /// It is of an agent and works with its own sign-ins, and the person's store has something of this site, or nothing.
     HasMine(bool),
+    /// What the person signed in to on pages of agents is theirs now. Of no page.
+    OneSet,
     /// An extension brings it to the front, on a key of the person's.
     WantsFront,
     /// A chord the window keeps for itself, pressed while the page had the keyboard. A Windows key code.
@@ -418,6 +429,8 @@ pub struct Ask {
     pub by: Uuid,
     pub want: Want,
     pub limit: Duration,
+    /// Nobody sits at this agent: it ends with `End::Asks` before a press that is not known to be harmless.
+    pub alone: Option<Alone>,
 }
 
 /// What stands on the page where one makes a password for a program.
@@ -443,6 +456,8 @@ pub enum End {
     /// The person is signed in where the page is, and did not say yet whether this agent may use that: `Pages::may_use`.
     /// Without a text nothing was done at all.
     Signed,
+    /// Nobody sits at this agent, and what it was about to press the person says first: `Answer::stopped`.
+    Asks,
     /// Passwords for programs are made there, and that is the person's alone.
     Maker,
     /// Whoever asked wanted it to end.
@@ -462,6 +477,14 @@ pub struct Answer {
     pub pictures: Vec<String>,
     /// What the page looked like for the talk, not for the model: a small JPEG in base64.
     pub seen: Option<String>,
+    /// The sites where it was in the person's own account.
+    pub accounts: Vec<String>,
+    /// What it pressed that nobody takes back, by our words for it, and the site where that was.
+    pub grave: Vec<(String, String)>,
+    /// With `End::Asks`: before what.
+    pub stopped: Option<PagePress>,
+    /// It used the one press of `Alone::once`.
+    pub pressed: bool,
     /// Whether one signs in on what a picture shows.
     pub sign_in: Option<bool>,
     /// The pages of the web that it read, in their order.

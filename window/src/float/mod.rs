@@ -591,11 +591,14 @@ impl Area for Float {
                 <div class="notes" role="status">
                     for words in nova.note().into_iter(), key = words.to_owned() {
                         <p class="glass note" class:stays={!nova.note_goes() || nova.way().is_some()} exit={ExitTransition::class("bye")}>
-                            <span>{words}</span>
+                            <span>{words}if let Some(it) = nova.offers() { <i>{it.about}</i> }</span>
                             if let Some((says, does)) = nova.way() {
                                 <button id="note-undo" class="act page-way" on:click={press(move |n| { n.untell(); does(n); })}>{says}</button>
                             }
-                            if !nova.note_goes() {
+                            if let Some(it) = nova.offers() {
+                                <button id="note-yes" class="act page-way" on:click={press(it.yes)}>{it.says}</button>
+                                <button class="icon" title="Keep asking" aria-label="Keep asking" on:click={press(it.no)}><i:x/></button>
+                            } else if !nova.note_goes() {
                                 if nova.warns_of_a_connection() { <button class="act page-way" on:click={press(|n| control::open(n, List::Connected))}>"Connections"</button> }
                                 <button class="icon" title="Close" aria-label="Close" on:click={press(Nova::heeds)}><i:x/></button>
                             }

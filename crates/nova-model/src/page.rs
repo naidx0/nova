@@ -21,6 +21,29 @@ pub struct PageAsk {
     /// whatever the person lets agents do. An older engine does not say it, and then nobody has them.
     #[serde(default)]
     pub person: bool,
+    /// Nobody sits at this thread, a run of a routine, and the page may have the sign-ins of the person all the same. It stops
+    /// before a press that is not known to be harmless. Beside this `person` is false, so an older window gives it none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alone: Option<Alone>,
+}
+
+/// What the person allowed to one that works by itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alone {
+    /// The sites where it presses anything.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always: Vec<String>,
+    /// This one press, one time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<PagePress>,
+}
+
+/// A press before which it stopped.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PagePress {
+    pub site: String,
+    /// As the person reads it: `Press "Send"`. Its name is the page's, so it is no word of Nova's.
+    pub what: String,
 }
 
 /// To an agent that wants to read on where the person went after they gave it the page.
@@ -57,6 +80,18 @@ pub struct PageAnswer {
     /// that. Without a text nothing was done at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signed: Option<String>,
+    /// The sites where it was in the person's own account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<String>,
+    /// What it pressed that nobody takes back, by Nova's own words for it, `delete` or `pay`, and the site where that was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grave: Vec<(String, String)>,
+    /// Nobody sits there, so it stopped before this, which was not done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<PagePress>,
+    /// It used `Alone::once`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pressed: bool,
     /// The person's extensions are on in every page with their sign-ins, so they would be there too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub extended: bool,
@@ -91,6 +126,9 @@ pub const SITE_MAY: [&str; 3] = ["Everywhere", "This site", "No"];
 /// The person pressed for this agent at its page, while it asked: neither for all agents nor for good. No answer in the talk
 /// says this.
 pub const JUST_THIS: &str = "This agent, this time";
+
+/// To a press before which a run of a routine stopped.
+pub const PRESS_MAY: [&str; 3] = ["Once", "Always on this site", "No"];
 
 /// The line under it. `extended`: their extensions would be there, too.
 pub fn site_may(site: &str, extended: bool) -> String {

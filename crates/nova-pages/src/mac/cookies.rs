@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use super::Inner;
 use super::both::{Page, Timer};
-use crate::signs::LASTS;
-use crate::{PageId, Profile, site_of};
+use crate::signs::{Agents, LASTS, ONE_SET, is_from_before, moves};
+use crate::{News, PageId, Profile, site_of};
 
 /// Stands for the store itself among the pages.
 const NOBODY: PageId = PageId(0);
@@ -81,11 +81,54 @@ impl Inner {
         }
     }
 
-    /// Takes away everything that the site of this address keeps for the person.
+    /// Once: what the person signed in to on the page of an agent is theirs.
+    pub fn moves_over(&self, mine: &Retained<WKWebsiteDataStore>) {
+        let mark = self.data.join(ONE_SET);
+        // Who lets agents ask, or keeps them out, keeps both apart.
+        if self.sites.borrow().rest != Agents::May || self.moved.replace(true) || mark.exists() {
+            return;
+        }
+        // Where nobody can say, the next start looks again.
+        let Some(stores) = self.from_before() else { return };
+        if stores.is_empty() {
+            _ = nova_first::whole(&mark, b"1");
+            return;
+        }
+        let left = Rc::new(Cell::new(stores.len()));
+        for store in stores {
+            let (left, mark, inner) = (left.clone(), mark.clone(), self.me.clone());
+            brings_over(&store, mine, move |some| {
+                if some {
+                    inner.upgrade().iter().for_each(|it| it.tell(NOBODY, News::OneSet));
+                }
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    _ = nova_first::whole(&mark, b"1");
+                }
+            });
+        }
+    }
+
+    /// The places of agents in which a sign-in of the person can lie. None where that cannot be said now.
+    fn from_before(&self) -> Option<Vec<Retained<WKWebsiteDataStore>>> {
+        let names = match std::fs::read_to_string(self.data.join("pages.txt")) {
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+            names => names.ok()?,
+        };
+        let agents = names.lines().filter_map(|it| it.split_once(' ')?.0.parse().ok());
+        agents.filter(|it| is_from_before(*it)).map(|it| self.store(Profile::Account(it)).ok()).collect()
+    }
+
+    /// Takes away everything that the site of this address keeps for the person, also what lies of it with the agents.
     pub fn forgets(&self, address: &str) {
-        let (Ok(store), Some(site)) = (self.store(Profile::Mine), site_of(address)) else { return };
+        let Some(site) = site_of(address) else { return };
         // The engine calls it by its name alone.
-        let site = site.split(':').next().unwrap_or_default().to_owned();
+        let site = site.split(':').next().unwrap_or_default();
+        let all = self.store(Profile::Mine).into_iter().chain(self.from_before().unwrap_or_default());
+        all.for_each(|it| self.forgets_in(&it, site.to_owned()));
+    }
+
+    fn forgets_in(&self, store: &Retained<WKWebsiteDataStore>, site: String) {
         // SAFETY: on the main thread, where the answers come too; the engine hands over a live list.
         unsafe {
             let (kinds, from) = (WKWebsiteDataStore::allWebsiteDataTypes(self.main), store.clone());
@@ -97,6 +140,43 @@ impl Inner {
             });
             store.fetchDataRecordsOfTypes_completionHandler(&kinds, &there);
         }
+    }
+}
+
+/// They are taken from the agents only when the person has them.
+fn brings_over(from: &WKWebsiteDataStore, to: &WKWebsiteDataStore, done: impl Fn(bool) + 'static) {
+    // SAFETY: live stores on the main thread, where each answer comes too; the engine hands over live lists.
+    unsafe {
+        let (from, to, done) = (from.httpCookieStore(), to.httpCookieStore(), Rc::new(done));
+        let (its, mine) = (from.clone(), to.clone());
+        let there = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+            let theirs = all.as_ref().to_vec();
+            let (from, to, done) = (its.clone(), to.clone(), done.clone());
+            let there = RcBlock::new(move |had: NonNull<NSArray<NSHTTPCookie>>| {
+                let list = |all: Vec<Value>| json!({ "cookies": all });
+                let had = list(had.as_ref().iter().map(|it| told(&it)).collect());
+                let moves = moves(&list(theirs.iter().map(|it| told(it)).collect()), &had);
+                let moves: Vec<_> =
+                    moves.iter().filter_map(|it| theirs.iter().find(|c| told(c) == *it).cloned()).collect();
+                if moves.is_empty() {
+                    return done(false);
+                }
+                let left = Rc::new(Cell::new(moves.len()));
+                for cookie in &moves {
+                    let (left, all, from, done) = (left.clone(), moves.clone(), from.clone(), done.clone());
+                    let took = RcBlock::new(move || {
+                        left.set(left.get() - 1);
+                        if left.get() == 0 {
+                            all.iter().for_each(|it| from.deleteCookie_completionHandler(it, None));
+                            done(true);
+                        }
+                    });
+                    to.setCookie_completionHandler(cookie, Some(&took));
+                }
+            });
+            mine.getAllCookies(&there);
+        });
+        from.getAllCookies(&there);
     }
 }
 
@@ -153,6 +233,8 @@ fn told(cookie: &NSHTTPCookie) -> Value {
     json!({
         "name": cookie.name().to_string(),
         "value": cookie.value().to_string(),
+        "domain": cookie.domain().to_string(),
+        "path": cookie.path().to_string(),
         "httpOnly": cookie.isHTTPOnly(),
         "session": cookie.isSessionOnly(),
         "expires": cookie.expiresDate().map(|ends| ends.timeIntervalSince1970()),

@@ -13,7 +13,7 @@ impl World {
     pub fn start(&self, id: PageId, want: Want, limit: Duration) -> Rc<RefCell<Option<(Instant, Answer)>>> {
         let slot = Rc::new(RefCell::new(None));
         let into = slot.clone();
-        self.pages.ask(id, Ask { by: self.agent, want, limit }, move |answer| {
+        self.pages.ask(id, Ask { by: self.agent, want, limit, alone: None }, move |answer| {
             assert!(into.borrow_mut().replace((Instant::now(), answer)).is_none(), "answered twice");
         });
         slot

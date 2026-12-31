@@ -226,6 +226,11 @@ impl Pages {
         let page = self.0.add(profile, Some(address.into()));
         page.by.set(Some(by));
         page.person.set(person);
+        // Else it would load twice.
+        if self.0.sites.borrow().open(address, page.who()) {
+            page.as_person.set(true);
+            page.tell(News::AsPerson(true));
+        }
         let went = safely(|| {
             page.is_sent();
             self.0.start(&page);
@@ -581,6 +586,10 @@ impl Pages {
                 now: None,
                 pictures: Vec::new(),
                 seen: None,
+                accounts: vec![],
+                grave: vec![],
+                stopped: None,
+                pressed: false,
                 sign_in: None,
                 read: Vec::new(),
             });
@@ -646,7 +655,6 @@ impl Inner {
         let new = self.add(page.profile, None);
         new.as_person.set(page.as_person.get());
         new.theirs.set(page.theirs.get());
-        new.shared.note(|board| board.paced = new.as_person.get());
         new.by.set(page.by.get());
         new.person.set(page.person.get());
         new.opener_is.set(Some(page.id));
@@ -687,6 +695,10 @@ impl Inner {
             now: None,
             pictures: Vec::new(),
             seen: None,
+            accounts: vec![],
+            grave: vec![],
+            stopped: None,
+            pressed: false,
             sign_in: None,
             read: Vec::new(),
         };
@@ -1163,9 +1175,16 @@ impl Page {
             board.whose = whose;
             board.clean(&address)
         });
+<<<<<<< the-base
         // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
         let known = address.is_empty() && self.is_small()
             || self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+||||||| 912dc0e7d5
+        let known = self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+=======
+        let known = self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+        self.knows_account();
+>>>>>>> as-it-was
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {

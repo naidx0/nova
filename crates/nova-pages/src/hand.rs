@@ -9,14 +9,27 @@ use std::time::{Duration, Instant};
 use nova_model::files;
 use serde_json::{Value, json};
 
+<<<<<<< the-base
 use crate::line::{Extensions, Job, Line, No, Session, Step, asks};
+||||||| 912dc0e7d5
+use crate::line::{Job, Line, No, Session, Step, asks};
+=======
+use crate::alone::{self, At, Sees, quoted};
+use crate::line::{Job, Line, No, Session, Step, asks};
+>>>>>>> as-it-was
 use crate::log::Log;
+<<<<<<< the-base
 use crate::look::{
     Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, shown_by_extensions, thing,
 };
 use crate::reads::{did_not_come, reads};
+||||||| 912dc0e7d5
+use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short};
+=======
+use crate::look::{Frame, Thing, all_frames, evaluate, frames, is_captcha, look, number, one_line, short, thing};
+>>>>>>> as-it-was
 use crate::signs::is_door;
-use crate::{Holder, News, Turn};
+use crate::{End, Holder, News, PagePress, Turn, site_of};
 
 /// How long a step waits for a thing to be there and ready.
 const READY: Duration = Duration::from_secs(5);
@@ -43,6 +56,8 @@ pub struct Hand {
     /// The page was with somebody else before. What a person wrote there for a password goes first.
     pub fresh: std::cell::Cell<bool>,
     pub told: std::cell::RefCell<Told>,
+    /// What it presses now is meant to do something, and not only to take the keyboard or to open a list.
+    pub acts: std::cell::Cell<bool>,
 }
 
 /// What whoever watches was told: the word for a step whose thing is not found yet, when the next picture may come, and
@@ -96,7 +111,12 @@ impl Hand {
         let changes =
             matches!(name, "goto" | "back" | "press" | "drag" | "type" | "key" | "choose" | "upload" | "answer");
         if changes {
-            self.line.record(|board| board.did.begins(name, args));
+            // A program that catches the end goes on for a moment, and none of that begins.
+            self.line.record(|board| {
+                if board.cut.is_none() {
+                    board.did.begins(name, args);
+                }
+            });
         }
         match name {
             "press" => self.told.borrow_mut().verb = Some("Presses"),
@@ -359,14 +379,21 @@ impl Hand {
         let rolled = || self.line.shared.board().rolled;
         // One was sent and nothing said that it was felt. What the page does from then on can be the work of that.
         let mut sent = false;
+        let mut from = None;
+        let mut free = None;
         loop {
             let before = rolled();
-            match self.press_held(&held, button, times, settles) {
+            let there = self.theirs();
+            let may = self.before(&held, self.may_press(&held, &mut free));
+            match may.and_then(|()| self.press_held(&held, button, times, settles)) {
                 Err(No::Why(why)) if why.contains(NOTHING) && (rolled() != before || Instant::now() < until) => {
-                    sent |= why.contains(UNFELT);
+                    if why.contains(UNFELT) {
+                        (sent, from) = (true, there);
+                    }
                 }
                 Err(No::Why(why)) if why.contains(ELSEWHERE) && sent => {
                     self.may_be_done(&held);
+                    self.warns(&held, from);
                     if settles {
                         self.loaded()?;
                     }
@@ -380,6 +407,76 @@ impl Hand {
                 done => return done.map(|()| held),
             }
         }
+    }
+
+    /// Nobody sits at this agent: it ends here, unless the person allowed this one.
+    fn asks_first(&self, what: String) -> Step<()> {
+        // What the person sees beside the question. A page that asks something itself draws nothing.
+        let looks = self.is_alone() && self.line.shared.board().dialog.is_none();
+        let shot = looks.then(|| self.small().ok()).flatten().map(|it| it.0);
+        let mut board = self.line.owned()?;
+        let it = PagePress { site: here(&board.address), what: board.clean(&what) };
+        let Some(alone) = board.alone.as_mut().filter(|alone| !alone.always.contains(&it.site)) else { return Ok(()) };
+        if alone.once.as_ref() == Some(&it) {
+            alone.once = None;
+            board.pressed = true;
+            return Ok(());
+        }
+        board.did.ends(false);
+        board.shot = shot;
+        (board.stopped, board.cut) = (Some(it), Some(End::Asks));
+        Err(No::Over)
+    }
+
+    fn is_alone(&self) -> bool {
+        self.line.shared.board().alone.is_some()
+    }
+
+    /// Before each press on something. `free`: the site where this very press was found to be free, for it can take several
+    /// tries, and another site can come between two.
+    fn may_press(&self, held: &Held, free: &mut Option<String>) -> Step<()> {
+        if !self.is_alone() {
+            return Ok(());
+        }
+        let site = here(&self.line.shared.board().address);
+        if free.as_ref() == Some(&site) {
+            return Ok(());
+        }
+        let ask = |what: &str| self.ask(held, &format!("function() {{ return nova.{what}(this) }}"), json!([]));
+        if ask("what")?["field"] != true {
+            let does = ask("does")?;
+            let (role, name) = match held.whole.split_once(' ') {
+                // Of two words.
+                _ if held.whole.starts_with("menu item ") => {
+                    ("menu item".into(), held.whole["menu item ".len()..].into())
+                }
+                _ if held.whole.starts_with("tree item ") => {
+                    ("tree item".into(), held.whole["tree item ".len()..].into())
+                }
+                Some((role, name)) => (role.to_owned(), name.to_owned()),
+                None => self.is_called(held, does["words"].as_str().unwrap_or_default())?,
+            };
+            let to = does["to"].as_str().map(Into::into);
+            let sees = Sees { role, name, to, opens: does["opens"] == true, row: does["row"] == true };
+            if !sees.harmless() {
+                // It comes into sight, for the picture.
+                if let Err(No::Over) = self.ready(held, true) {
+                    return Err(No::Over);
+                }
+                self.asks_first(sees.says())?;
+            }
+        }
+        *free = Some(site);
+        Ok(())
+    }
+
+    /// What a path or plain words led to.
+    fn is_called(&self, held: &Held, words: &str) -> Step<(String, String)> {
+        let params = json!({ "objectId": held.object, "fetchRelatives": false });
+        let tree = self.line.call(&held.frame().session, "Accessibility.getPartialAXTree", params)?;
+        let of = |what: &str| tree["nodes"][0][what]["value"].as_str().unwrap_or_default().to_owned();
+        let name = Some(of("name")).filter(|it| !it.trim().is_empty()).unwrap_or_else(|| words.into());
+        Ok((thing(&of("role")).unwrap_or("pressable").into(), one_line(&name)))
     }
 
     /// The same thing on the page that came in the place of the one where it was found.
@@ -793,7 +890,10 @@ impl Hand {
         if !matches!(button, "left" | "right" | "middle") {
             return Err("button is \"left\", \"right\" or \"middle\".".into());
         }
-        let held = self.touch(what, held, button, how["times"].as_u64().unwrap_or(1).clamp(1, 3), true)?;
+        self.acts.set(true);
+        let held = self.touch(what, held, button, how["times"].as_u64().unwrap_or(1).clamp(1, 3), true);
+        self.acts.set(false);
+        let held = held?;
         if self.line.shared.board().dialog.is_some() {
             return Ok(Value::Null);
         }
@@ -831,6 +931,7 @@ impl Hand {
             }
         }
         self.before(held, self.arms(held, &spot))?;
+        let there = self.theirs();
         let begun = self.line.shared.board().begun;
         // Another page is on its way since it was found, and could stand there when the press comes. That one is waited for.
         if held.begun.replace(begun) != begun {
@@ -846,13 +947,32 @@ impl Hand {
                 }
             }
             last
-        })?;
-        match landed {
-            Landed::Right => {}
+        });
+        // It was sent, whoever has the page now.
+        if matches!(landed, Err(No::Over)) {
+            self.warns(held, there.clone());
+        }
+        match landed? {
+            Landed::Right => self.warns(held, there),
             Landed::Wrong => return Err(moved()),
             Landed::Unfelt => return Err(No::Why(format!("{NOTHING}: {} {UNFELT}. Look again.", held.words))),
         }
         if settles && self.line.shared.board().dialog.is_none() { self.settle(begun).map(drop) } else { Ok(()) }
+    }
+
+    /// The site on which it works as the person now.
+    fn theirs(&self) -> Option<String> {
+        self.line.shared.board().theirs.as_ref().map(|it| it.0.clone())
+    }
+
+    /// Nothing is stopped: whoever presses hears what that was, and where it was in the person's place.
+    fn warns(&self, held: &Held, there: Option<String>) {
+        let what = grave(&held.whole).or_else(|| grave(&held.words)).filter(|_| self.acts.get());
+        let Some(it) = what.map(str::to_owned).zip(there) else { return };
+        let mut board = self.line.shared.board();
+        if !board.grave.contains(&it) {
+            board.grave.push(it);
+        }
     }
 
     /// From here on everything on the way of a press watches where it lands.
@@ -915,6 +1035,7 @@ impl Hand {
             _ => self.find(it),
         };
         let (held, to) = (find(what)?, find(to)?);
+        self.asks_first(format!("Move {}", quoted(split_role(&held.words).1)))?;
         self.pace()?;
         let begun = self.line.shared.board().begun;
         if held.frame().loader == to.frame().loader {
@@ -1087,6 +1208,7 @@ impl Hand {
             let why = "What is copied on this computer is the person's. Use read(what) and type(what, \"words\").";
             return Err(why.into());
         }
+<<<<<<< the-base
         for frame in frames(&self.line)? {
             // Without what an extension shows it can only be a part of the site's own.
             if evaluate(&self.line, &frame.session, frame.context, "nova.keysElsewhere()")? == true
@@ -1095,9 +1217,28 @@ impl Hand {
                 return Err("No key was pressed: the keyboard is in what an extension of the person shows.".into());
             }
         }
+||||||| 912dc0e7d5
+=======
+        if self.is_alone() && !alone::key(name, self.keys_at()?) {
+            self.asks_first(format!("Press the key {}", quoted(name)))?;
+        }
+>>>>>>> as-it-was
         let begun = self.line.shared.board().begun;
         self.keys(&[(name, None)])?;
         self.settle(begun)
+    }
+
+    /// The frame that holds the one with the keyboard says nothing of it.
+    fn keys_at(&self) -> Step<At> {
+        for frame in &frames(&self.line)? {
+            match evaluate(&self.line, &frame.session, frame.context, "nova.keys()")?.as_str() {
+                Some("search") => return Ok(At::Search),
+                Some("field") => return Ok(At::Field),
+                Some("other") => return Ok(At::Elsewhere),
+                _ => {}
+            }
+        }
+        Ok(At::Elsewhere)
     }
 
     fn keys(&self, names: &[(&str, Option<&str>)]) -> Step<()> {
@@ -1146,7 +1287,11 @@ impl Hand {
             let writes = format!(" To write into {}, use type.", held.words);
             let writes = if kind["field"] == true { &*writes } else { "" };
             let option = or(option, |why| Err(No::Why(why + writes)))?;
-            self.press_held(&option, "left", 1, true)?;
+            self.may_press(&option, &mut None)?;
+            self.acts.set(true);
+            let done = self.press_held(&option, "left", 1, true);
+            self.acts.set(false);
+            done?;
         }
         Ok(Value::Null)
     }
@@ -1154,7 +1299,11 @@ impl Hand {
     // Waiting and reading.
 
     fn goto(&self, address: &str) -> Step<Value> {
-        self.load(Some(address_of(address)?))
+        let address = address_of(address)?;
+        if self.is_alone() && !alone::opens(&address) {
+            self.asks_first(format!("Open {}", quoted(&address)))?;
+        }
+        self.load(Some(address))
     }
 
     fn load(&self, address: Option<String>) -> Step<Value> {
@@ -1363,6 +1512,7 @@ impl Hand {
         if paths.len() > 1 && kind["many"] != true {
             return Err(No::Why(format!("{} takes only one file.", capital(&held.words))));
         }
+        self.asks_first(format!("Hand over {}", quoted(&names.join(", "))))?;
         let begun = self.line.shared.board().begun;
         let params = json!({ "files": paths, "objectId": held.object });
         self.line.call(&held.frame().session, "DOM.setFileInputFiles", params)?;
@@ -1468,6 +1618,11 @@ impl Hand {
     }
 
     fn answer(&self, yes: bool, text: Option<String>) -> Step<Value> {
+        // One without a "no" only waits to be read.
+        let asks = self.line.shared.board().dialog.as_ref().filter(|it| yes && it.choice).map(|it| it.words.clone());
+        if let Some(words) = asks {
+            self.asks_first(format!("Say yes to {}", quoted(&words)))?;
+        }
         let begun = {
             let board = self.line.shared.board();
             if board.dialog.is_none() {
@@ -1479,6 +1634,11 @@ impl Hand {
         self.line.wait(READY, |b| b.dialog.is_none().then_some(()))?;
         self.settle(begun)
     }
+}
+
+/// One that has no site, a file or what a page made itself, is one of its own.
+fn here(address: &str) -> String {
+    site_of(address).unwrap_or_else(|| address.into())
 }
 
 const SAY_WHAT: &str = "Say what: a number from look(), the name of a thing, { name: \"Delete\", beside: \"words in its row\" }, or \"css=...\".";
@@ -1502,6 +1662,27 @@ fn elsewhere(held: &Held) -> No {
 /// quotes do not say what they lead to.
 fn same(was: &Held, now: Held) -> Step<Held> {
     if now.whole == was.whole && !was.whole.is_empty() { Ok(now) } else { Err(elsewhere(was)) }
+}
+
+/// The word in a name that says that nobody takes it back.
+pub fn grave(name: &str) -> Option<&'static str> {
+    const WORDS: [&str; 11] = [
+        "delete",
+        "remove",
+        "send",
+        "pay",
+        "buy",
+        "publish",
+        "transfer",
+        "cancel",
+        "order",
+        "unsubscribe",
+        "close account",
+    ];
+    let low = name.to_lowercase();
+    let words: Vec<_> = low.split(|it: char| !it.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+    let low = format!(" {} ", words.join(" ")).replace(" close my account ", " close account ");
+    WORDS.into_iter().find(|it| low.contains(&format!(" {it} ")))
 }
 
 fn whole(thing: &Thing) -> String {

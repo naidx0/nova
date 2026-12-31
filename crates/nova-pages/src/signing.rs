@@ -25,7 +25,7 @@ const FETCHED: Duration = Duration::from_millis(4200);
 /// so long, with the password still in it, took it.
 const DECIDED: Duration = Duration::from_secs(10);
 
-fn now() -> f64 {
+pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |t| t.as_secs_f64())
 }
 
@@ -40,8 +40,28 @@ impl Pages {
     pub fn sites(&self, sites: Vec<(String, impl Into<Agents>)>) {
         self.0.sites.borrow_mut().are(sites.into_iter().map(|(site, may)| (site, may.into())).collect());
         for page in self.0.pages.borrow().clone() {
+            page.knows_account();
             self.0.turns(&page);
             self.0.at_the_door(&page);
+        }
+    }
+
+    /// What agents do on every other site. With `May` the pages of the person's own agents are as the person's from the
+    /// start. Never of one that works beside others: see `person`. `closed`: the sites that they closed to agents, also where
+    /// nobody knows of a sign-in.
+    pub fn rest(&self, may: Agents, closed: Vec<String>) {
+        let pages: Vec<_> = self.0.pages.borrow().iter().map(|page| (page.clone(), page.lies_in())).collect();
+        {
+            let mut sites = self.0.sites.borrow_mut();
+            (sites.rest, sites.closed) = (may, closed);
+        }
+        for (page, was) in pages {
+            let person = page.as_person.get();
+            self.0.turns(&page);
+            // What was left with the agents is not there for one that may not have the person's.
+            if !person && !page.as_person.get() && !page.away.get() && page.lies_in() != was {
+                self.0.starts_again(&page);
+            }
         }
     }
 
@@ -161,9 +181,11 @@ impl Pages {
 }
 
 impl Inner {
-    /// Any page with the person's own sign-ins, to ask the engine about them.
+    /// Any page with the person's own sign-ins, to ask the engine about them. One that sleeps may answer nobody.
     pub fn mine(&self) -> Option<Rc<Page>> {
-        self.pages.borrow().iter().find(|p| p.uses() == Profile::Mine && p.shared.board().open).cloned()
+        let pages = self.pages.borrow();
+        let its = pages.iter().filter(|p| p.uses() == Profile::Mine && p.shared.board().open);
+        its.min_by_key(|p| p.asleep.get().is_some()).cloned()
     }
 
     /// A window that a page opened was at a door to sign in. The answer goes to that page, often without another load.
@@ -208,10 +230,15 @@ impl Inner {
             if page.as_person.get() && !was_theirs {
                 self.finish(page, End::Cut);
             }
-            // A paper that a page made (`blob:`, `data:`) is as much the person's as that page was.
-            let web = origin_of(&address).is_some();
-            self.elsewhere(page, if web { address } else { "about:blank".into() });
+            self.starts_again(page);
         }
+    }
+
+    /// Where it is, with the sign-ins that it is to have now.
+    fn starts_again(self: &Rc<Self>, page: &Rc<Page>) {
+        // A paper that a page made (`blob:`, `data:`) is as much the person's as that page was.
+        let address = Some(page.at()).filter(|it| origin_of(it).is_some());
+        self.elsewhere(page, address.unwrap_or_else(|| "about:blank".into()));
     }
 
     /// It came to a site and nobody said yet whether its agent may use the person's sign-in there: the program ends here.
@@ -285,7 +312,6 @@ impl Inner {
         page.shared.note(|board| {
             board.begun += 1;
             board.address.clone_from(&address);
-            board.paced = page.as_person.get();
             // Nobody answers these any more. What only touched the page did its work.
             for (call, touches) in std::mem::take(&mut board.waits) {
                 let answer = if touches { Ok(Value::Null) } else { Err("The page went on.".into()) };
@@ -295,6 +321,7 @@ impl Inner {
         *page.address.borrow_mut() = Some(address);
         page.away.set(false);
         page.asleep.set(None);
+        page.knows_account();
         page.tell(News::AsPerson(page.as_person.get()));
         self.start(page);
         if self.keyboard.get() == Some(page.id) && page.placed() {
@@ -335,6 +362,19 @@ impl Page {
         }
     }
 
+    /// Whether an agent is in the person's own account here. There it goes at a person's pace.
+    pub fn knows_account(&self) {
+        let Some(inner) = self.up.upgrade() else { return };
+        let address = self.at();
+        let its = self.profile != Profile::Mine && self.as_person.get();
+        let known = its && inner.sites.borrow().at(&address).is_some();
+        self.shared.note(|board| {
+            board.paced = known;
+            board.theirs = site_of(&address).filter(|_| its).map(|site| (site, known));
+            board.notes_account();
+        });
+    }
+
     /// The agent that has it, where that one may have the sign-ins of the person at all.
     pub fn who(&self) -> Option<Uuid> {
         self.by.get().filter(|_| self.person.get())
@@ -343,6 +383,18 @@ impl Page {
     /// Whose sign-ins it works with now.
     pub fn uses(&self) -> Profile {
         if self.as_person.get() { Profile::Mine } else { self.profile }
+    }
+
+    /// Where its sign-ins lie. Where agents have the person's own, whoever may not gets a place in which the person never
+    /// signed in: in the one from before there can be one of theirs, beside another that they had themselves.
+    pub fn lies_in(&self) -> Profile {
+        let apart = self.up.upgrade().is_some_and(|inner| inner.sites.borrow().rest == Agents::May);
+        #[cfg(windows)]
+        let apart = apart && !self.is_from_before.get();
+        match self.uses() {
+            Profile::Account(it) if apart => crate::signs::apart(it),
+            it => it,
+        }
     }
 
     /// The pages of the engine and of extensions are the person's alone, whatever leads an agent to them.
@@ -380,7 +432,7 @@ impl Page {
             return true;
         };
         let sites = inner.sites.borrow();
-        sites.at(address).is_none() || sites.open(address, self.who())
+        sites.at(address).is_none() && !sites.is_closed(address) || sites.open(address, self.who())
     }
 
     /// What an agent hears of whose sign-in it has here.
@@ -581,16 +633,22 @@ impl Page {
     pub fn lasts_now(self: &Rc<Self>, address: &str, open: Rc<Cell<usize>>) {
         let (page, address) = (Rc::downgrade(self), address.to_owned());
         open.set(open.get() + 1);
-        self.cookies(&address.clone(), move |all| {
-            let last = lasting(&all, &address, now());
-            let done = move || open.set(open.get() - 1);
-            match page.upgrade().filter(|_| !last.is_empty()) {
-                Some(page) => {
-                    page.call("", "Network.setCookies", &json!({ "cookies": last }), Box::new(move |_| done()));
-                }
-                None => done(),
-            }
+        let mut all = self.ways.take();
+        all.push(address.clone());
+        self.cookies_of(&all, move |all| match page.upgrade() {
+            Some(page) => page.make_last(&all, &address, open),
+            None => open.set(open.get() - 1),
         });
+    }
+
+    #[cfg(windows)]
+    pub fn make_last(&self, all: &Value, address: &str, open: Rc<Cell<usize>>) {
+        let last = lasting(all, address, now());
+        let done = move || open.set(open.get() - 1);
+        if last.is_empty() {
+            return done();
+        }
+        self.call("", "Network.setCookies", &json!({ "cookies": last }), Box::new(move |_| done()));
     }
 
     /// It stands at a site where nobody knows of a sign-in, and may have come there by a door elsewhere: then what the site

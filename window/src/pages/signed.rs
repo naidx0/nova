@@ -15,8 +15,14 @@ use stencil_ui::{Document, NodeId, ui};
 
 use super::{brings, fills, known, page, page_mut, seen, web, wishes};
 use crate::control::{Entry, can, switch};
+<<<<<<< the-base
 use crate::float::Under;
 use crate::nova::Nova;
+||||||| 912dc0e7d5
+use crate::nova::Nova;
+=======
+use crate::nova::{Nova, Question};
+>>>>>>> as-it-was
 use crate::press::press;
 use crate::start::Icon;
 
@@ -24,6 +30,14 @@ pub const PIECE: &str = "signed-in";
 /// So many with only a password stand among the others.
 const FEW: usize = 8;
 const ANEW: &str = "site-password";
+/// To whoever had a Nova that asked. Only their yes opens what they are signed in to.
+const MAY_THEY: Question = Question {
+    words: "Let agents use your sign-ins?",
+    about: "They work as you, everywhere",
+    says: "Allow",
+    yes: |n| says(n, "everywhere"),
+    no: |n| says(n, "ask"),
+};
 const NOT_FILLED: &str = concat!(hello!(), " did not open, so nothing was filled in.");
 const NOT_KEPT: &str = concat!(hello!(), " did not open, so nothing was kept.");
 const ANOTHER: &str = concat!(
@@ -378,16 +392,27 @@ fn agents_at(nova: &Nova, site: &str) -> Agents {
     match (nova.desk.signed().get(site).copied().or_else(before), nova.desk.sign_ins()) {
         (Some(true), _) | (None, SignIns::Everywhere) => Agents::May,
         (_, SignIns::Ask) => Agents::Ask,
-        (_, SignIns::Everywhere | SignIns::Never) => Agents::Never,
+        (_, _) => Agents::Never,
     }
 }
 
-fn tells(nova: &mut Nova) {
+/// Also when the engine is new: it knows nothing yet.
+pub(super) fn tells(nova: &mut Nova) {
     let sites = open_to(nova);
     // Where every agent may, or nobody is signed in any more, nothing is left to say of one.
     let says = |site: &str| sites.iter().any(|it| it.0 == site && it.1 != Agents::May);
     web(nova).signed.once.retain(|(_, site)| says(site));
-    seen(nova).pages.iter().for_each(|pages| pages.sites(sites.clone()));
+    let (rest, closed) = elsewhere(nova);
+    seen(nova).pages.iter().for_each(|pages| {
+        pages.rest(rest, closed.clone());
+        pages.sites(sites.clone());
+    });
+}
+
+/// What agents do on every site where nobody knows of a sign-in, and which of all sites the person closed to them.
+pub fn elsewhere(nova: &Nova) -> (Agents, Vec<String>) {
+    let rest = if nova.desk.sign_ins() == SignIns::Everywhere { Agents::May } else { Agents::Ask };
+    (rest, nova.desk.signed().iter().filter(|it| !it.1).map(|it| it.0.clone()).collect())
 }
 
 fn changed(nova: &mut Nova) {
@@ -396,8 +421,17 @@ fn changed(nova: &mut Nova) {
     nova.keep(PIECE, bytes);
 }
 
+fn says(nova: &mut Nova, to: &str) {
+    nova.act(|d| d.set(nova_desk::SIGN_INS, to));
+    follows(nova);
+}
+
 /// The setting and what counts for one site can change in any window.
 pub fn follows(nova: &mut Nova) {
+    // An agent that waits for an answer goes before it, and may ask the same.
+    let waits = |nova: &Nova| nova.here().is_some_and(|it| !nova.desk.questions(it).is_empty());
+    let wonders = !nova.small && nova.desk.wonders_about_sign_ins() && !waits(nova);
+    nova.asks_whether(wonders.then_some(MAY_THEY));
     let was = seen(nova).signed.uses.as_ref();
     let same = was.map(|it| (it.0 == nova.desk.sign_ins(), it.1 == *nova.desk.signed()));
     if same == Some((true, true)) {

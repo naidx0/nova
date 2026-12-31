@@ -66,7 +66,7 @@ fn browser(
 
 fn ask(tab: &Tab, by: Uuid, want: Want) -> (u64, Receiver<Answer>) {
     let (done, answer) = channel();
-    let run = tab.ask_run(Ask { by, want, limit: LIMIT }, move |a| done.send(a).expect("answer receiver"));
+    let run = tab.ask_run(Ask { by, want, limit: LIMIT, alone: None }, move |a| done.send(a).expect("answer receiver"));
     (run.expect("admitted"), answer)
 }
 

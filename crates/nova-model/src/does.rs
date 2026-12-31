@@ -34,7 +34,7 @@ pub const NOT_FOR: [(&str, &[&str]); 4] = [
             "settings",
         ],
     ),
-    (ALONE, &["run", "draw", "borrow", "app", "open", "remember", "settings"]),
+    (ALONE, &["draw", "borrow", "app", "remember", "settings"]),
     (READS, &["run", "draw", "borrow"]),
     (PROGRAM, &["inbox", "find_tool", "use_tool"]),
 ];

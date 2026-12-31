@@ -22,13 +22,18 @@ pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits:
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignIns {
-    /// They work there as the person.
+    /// They work there as the person. The owner's decision of 29 December 2026: agents have the pages that people have, and a
+    /// strong word in place of a question.
+    #[default]
     Everywhere,
+    /// What every older Nova wrote, for who chose to be asked and for who never said anything. Nobody can tell the two apart,
+    /// and sign-ins are given by a yes: they ask, and the person hears once that there is another way.
+    #[serde(rename = "ask")]
+    Untold,
     /// They stay out and do not ask.
     Never,
     /// Also for what a later Nova wrote: it opens nothing.
-    #[default]
-    #[serde(other)]
+    #[serde(rename = "ask_first", other)]
     Ask,
 }
 
@@ -175,11 +180,12 @@ pub(crate) struct Was {
 
 impl Was {
     fn on_disk(&self) -> Taste {
-        serde_json::from_slice(&self.kept).unwrap_or_default()
+        Taste::read(&self.kept).unwrap_or_default()
     }
 }
 
 impl Taste {
+<<<<<<< the-base
     pub fn set_group(&mut self, name: &str, present: bool, now: Ms) {
         let when = self.group_times.get(name).map_or(now, |at| now.max(at.saturating_add(1)));
         self.group_times.insert(name.into(), when);
@@ -190,6 +196,18 @@ impl Taste {
         }
     }
 
+||||||| 912dc0e7d5
+=======
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let mut it: Self = serde_json::from_slice(bytes).ok()?;
+        // From before there was this setting at all.
+        if serde_json::from_slice::<Map<_, _>>(bytes).is_ok_and(|it| !it.contains_key("sign_ins")) {
+            it.sign_ins = SignIns::Untold;
+        }
+        Some(it)
+    }
+
+>>>>>>> as-it-was
     fn parts(&self) -> Map<String, Value> {
         if let Ok(Value::Object(all)) = serde_json::to_value(self) { all } else { Map::new() }
     }
@@ -230,8 +248,14 @@ impl Desk {
     pub(crate) fn read_taste(&mut self, own: Option<Vec<u8>>, places: Option<&[u8]>) -> bool {
         self.taste_was.moves = own.is_none() && places.is_some();
         let Some(bytes) = own.as_deref().or(places) else { return true };
-        let Ok(taste) = serde_json::from_slice(bytes) else { return own.is_none() };
+        let Some(taste) = Taste::read(bytes) else {
+            // Perhaps they said Never, or closed a site. What nobody can read is the strictest that it can have been.
+            self.taste.sign_ins = SignIns::Never;
+            return own.is_none();
+        };
         self.taste = taste;
+        // Else a window that shows nothing else than a new one would never write what they answered.
+        self.taste_was.shown.sign_ins = self.taste.sign_ins;
         self.taste_was.kept = own.unwrap_or_default();
         true
     }
@@ -390,6 +414,7 @@ mod tests {
         }
     }
 
+<<<<<<< the-base
     /// Two looks changed their names after 0.0.7. What is kept did not: whoever had one of them has the same colours, also beside
     /// a computer that still has the old names.
     #[test]
@@ -431,6 +456,47 @@ mod tests {
         }
     }
 
+||||||| 912dc0e7d5
+=======
+    /// Sign-ins are given by a yes and not by an update. The owner took back on 29 December 2026 that an old "ask" becomes
+    /// Everywhere: somebody may have chosen it.
+    #[test]
+    fn an_old_nova_gives_no_sign_ins_and_is_asked_about_until_the_person_said_something() {
+        let of = |says: Value| open([(PIECE.to_owned(), serde_json::to_vec(&says).unwrap())]);
+        let after = |desk: &mut Desk| open(kept(desk).into_iter().map(|it| (it.0, it.1)));
+        for old in [json!({"sign_ins": "ask"}), json!({"no_disk": true})] {
+            let desk = of(old.clone());
+            assert_eq!((desk.sign_ins(), desk.wonders_about_sign_ins()), (SignIns::Ask, true));
+            for (says, is) in [("everywhere", SignIns::Everywhere), ("ask", SignIns::Ask), ("never", SignIns::Never)] {
+                let mut desk = of(old.clone());
+                assert!(desk.set(crate::SIGN_INS, says));
+                assert_eq!((desk.sign_ins(), desk.wonders_about_sign_ins()), (is, false));
+                let again = after(&mut desk);
+                assert_eq!((again.sign_ins(), again.wonders_about_sign_ins()), (is, false), "{says}, after a start");
+            }
+        }
+        // Another thing that they set says nothing of this.
+        let mut desk = of(json!({"sign_ins": "ask"}));
+        assert!(desk.set("lines", "3"));
+        assert!(after(&mut desk).wonders_about_sign_ins());
+        let mut new = open([]);
+        assert_eq!((new.sign_ins(), new.wonders_about_sign_ins()), (SignIns::Everywhere, false));
+        // Its file is not taken for one of an older Nova.
+        assert!(new.set("lines", "3"));
+        let again = after(&mut new);
+        assert_eq!((again.sign_ins(), again.wonders_about_sign_ins()), (SignIns::Everywhere, false));
+        let never = of(json!({"sign_ins": "never"}));
+        assert_eq!((never.sign_ins(), never.wonders_about_sign_ins()), (SignIns::Never, false));
+        assert_eq!(of(json!({"sign_ins": "of a later Nova"})).sign_ins(), SignIns::Ask);
+        // What nobody can read is Never, whatever it said.
+        for says in ["never", "ask", "everywhere"] {
+            let desk = of(json!({"sign_ins": says, "quiet": ["of a later Nova"]}));
+            assert_eq!((desk.sign_ins(), desk.wonders_about_sign_ins()), (SignIns::Never, false), "{says}");
+        }
+        assert_eq!(open([(PIECE.to_owned(), b"{ torn".to_vec())]).sign_ins(), SignIns::Never);
+    }
+
+>>>>>>> as-it-was
     #[test]
     fn each_ground_is_kept_and_an_older_nova_knows_which_of_its_two_that_is() {
         let of = |taste: Value| {

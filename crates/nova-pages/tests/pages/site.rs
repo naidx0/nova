@@ -43,13 +43,16 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = listener.local_addr().expect("an address").port();
         let asked = Asked::default();
-        let all = asked.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let all = all.clone();
-                std::thread::spawn(move || serve(stream, port, &all));
-            }
-        });
+        // By this address it is a third site.
+        for listener in [Some(listener), TcpListener::bind(("::1", port)).ok()].into_iter().flatten() {
+            let all = asked.clone();
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let all = all.clone();
+                    std::thread::spawn(move || serve(stream, port, &all));
+                }
+            });
+        }
         Self { port, asked }
     }
 
@@ -143,6 +146,11 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
 
 fn sid(cookie: &str) -> &str {
     cookie.split("; ").find_map(|c| c.strip_prefix("sid=")).unwrap_or("nobody")
+}
+
+/// For how long the mail keeps a sign-in: as long as the browser is open, or a month.
+fn lasts(query: &str) -> &'static str {
+    if query.ends_with("&lasts") { "; Max-Age=2592000" } else { "" }
 }
 
 fn field(form: &str, name: &str) -> String {
@@ -454,6 +462,34 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // It goes over another site on its way, which keeps something too.
         "/by-way" => (format!("Cache-Control: no-store\r\nSet-Cookie: way=5; Path=/; HttpOnly\r\nLocation: http://127.0.0.1:{port}/one\r\n"), String::new()),
         "/out" => ("Set-Cookie: sid=; Max-Age=0; Path=/; HttpOnly\r\nLocation: /door\r\n".into(), String::new()),
+        "/grave" => page(&format!("<button onclick=\"out.textContent+='Delete all '\">Delete all</button><button onclick=\"out.textContent+='Look'\">Look</button><label>Order number <input></label><a href='http://localhost:{port}/one'>Pay</a><p id=out></p>")),
+        "/alone" => page("<script>const does=(it)=>{out.textContent+=(out.textContent&&' ')+it}</script>
+            <label>Words <input id=words></label><label>Size <select><option>Small<option>Large</select></label>
+            <input type=search aria-label=Search onkeydown=\"if(event.key==='Enter')does('searched')\">
+            <button onclick=\"does('more')\">Show more</button><button aria-expanded=false onclick=\"does('ada')\">Ada Lovelace</button>
+            <button id=send onclick=\"does('sent')\">Send</button><button onclick=\"does('sent')\">Senden</button>
+            <button id=bare onclick=\"does('bare')\"><svg width=9 height=9></svg></button><button onclick=\"does('paid')\">Pay now</button><p id=out></p>"),
+        // Mail whose sign-in goes over three sites, as Microsoft's does: each keeps something of its own for as long as the
+        // browser is open, and the first lets in only whom it sent away itself.
+        "/post" | "/post/login" => match cookie.split("; ").find_map(|c| c.strip_prefix("RPSSecAuth=")) {
+            Some(who) => ("Cache-Control: no-store\r\n".into(), format!("<title>mail of {who}</title><h1 id=who>{who}</h1>")),
+            None => (format!("Set-Cookie: nonce=n7; Path=/; HttpOnly\r\nCache-Control: no-store\r\nLocation: http://[::1]:{port}/post-asks?state=n7\r\n"), String::new()),
+        },
+        "/post-asks" => (format!("Cache-Control: no-store\r\nLocation: http://localhost:{port}/post-door?{query}\r\n"), String::new()),
+        "/post-door" if cookie.contains("MSPAuth=") => {
+            (format!("Cache-Control: no-store\r\nLocation: http://[::1]:{port}/post-back?{query}\r\n"), String::new())
+        }
+        "/post-door" => ("Cache-Control: no-store\r\n".into(), format!("<title>post-door</title><form novalidate method=post action='/post-enter?{query}'><label>Mail <input id=n type=email name=user autocomplete=username autofocus onfocus=\"document.title='name'\"></label><button id=next>Next</button></form><script>
+            next.onclick=e=>{{if(window.p)return;e.preventDefault();n.hidden=true;const l=document.createElement('label');l.innerHTML='Password <input id=p name=pass type=password>';n.form.prepend(l);p.focus();document.title='word'}}</script>")),
+        "/post-enter" => {
+            let form = if body.is_empty() { query } else { body };
+            let (user, pass) = (field(form, "user"), field(form, "pass"));
+            let more = if pass == format!("{user}-word") { format!("Set-Cookie: MSPAuth={user}; Path=/; HttpOnly{}\r\nLocation: http://[::1]:{port}/post-back?{query}\r\n", lasts(query)) } else { "Location: /post-door?wrong\r\n".into() };
+            (format!("Cache-Control: no-store\r\n{more}"), String::new())
+        }
+        "/post-back" => (format!("Set-Cookie: ESTSAUTH=ada; Path=/; HttpOnly{}\r\nCache-Control: no-store\r\nLocation: http://127.0.0.1:{port}/post-in?{query}\r\n", lasts(query)), String::new()),
+        "/post-in" if cookie.contains(&format!("nonce={}", field(query, "state"))) => (format!("Set-Cookie: RPSSecAuth=ada; Path=/; HttpOnly{}\r\nCache-Control: no-store\r\nLocation: /post\r\n", lasts(query)), String::new()),
+        "/post-in" => ("Cache-Control: no-store\r\n".into(), "<title>nobody sent you</title>".into()),
         // Two sites, one of which only lets in who signs in at the other. Nothing in its cookies says that.
         "/shop" => ("Set-Cookie: cf_clearance=1; Max-Age=2592000; Path=/; HttpOnly\r\nSet-Cookie: cookie_consent=all; Max-Age=2592000; Path=/; HttpOnly\r\n".to_owned()
             // To who comes back from the door as they went.

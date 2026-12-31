@@ -570,17 +570,29 @@ fn start(nova: &mut Nova) -> bool {
     let post = nova.post();
     let hear = Rc::new(move |id, says| post.send(move |n: &mut Nova| hear(n, id, says)));
     let made = Pages::new(window, &nova.data.join("pages"), hear, keys::ours);
+<<<<<<< the-base
     let (logins, sites, free) = (signed::logins(nova), signed::open_to(nova), signed::free_now(nova));
+||||||| 912dc0e7d5
+    let (logins, sites) = (signed::logins(nova), signed::open_to(nova));
+=======
+    let logins = signed::logins(nova);
+>>>>>>> as-it-was
     let own_downloads = nova.pretend.then(|| nova.data.join("downloads"));
     let web = web(nova);
     match made {
         Ok(pages) => {
             pages.logins_in(logins);
+<<<<<<< the-base
             pages.sites(sites);
             pages.freely(free);
             pages.in_front(web.front);
+||||||| 912dc0e7d5
+            pages.sites(sites);
+=======
+>>>>>>> as-it-was
             own_downloads.iter().for_each(|folder| pages.downloads_into(folder));
             web.pages = Some(Rc::new(pages));
+            signed::tells(nova);
             extensions::tells(nova);
             extensions::reads_signs(nova);
         }
@@ -1054,6 +1066,13 @@ fn keeps_icon(nova: &mut Nova, thing: ThingId) {
 }
 
 fn hear(nova: &mut Nova, id: PageId, says: Says) {
+    if says == Says::OneSet {
+        // Not over a line that has something to press.
+        if nova.way().is_none() {
+            nova.tell("Your sign-ins are in one place now");
+        }
+        return;
+    }
     if tiny::hear(nova, id, &says) || allow::hear(nova, id, &says) {
         return;
     }

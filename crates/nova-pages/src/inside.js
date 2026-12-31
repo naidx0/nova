@@ -756,6 +756,27 @@
       return { kind, field, set: /^(date|time|month|week|datetime-local|color|range)$/.test(kind), many: !!el.multiple };
     },
     focused: (el) => owns(el, active()),
+    // What a press on it does, as far as that can be seen without one.
+    does(el) {
+      el = now(el);
+      el = el.nodeType === 1 ? el : el.parentElement;
+      const link = el?.closest("a[href]"), on = (address) => address.split("#")[0];
+      const leads = link && /^https?:$/.test(link.protocol) && on(link.href) !== on(location.href) && !link.matches("[data-method], [data-confirm]");
+      return {
+        to: leads ? link.href : null,
+        opens: !!el?.closest("summary, [aria-expanded], [aria-haspopup]:not([aria-haspopup=false])"),
+        row: !!el?.closest("li, tr, [role=row], [role=listitem], [role=option], [role=article]"),
+        words: words(el),
+      };
+    },
+    // Where a key goes: into a field, into one for a search, or to something else.
+    keys() {
+      const el = active();
+      if (!el || el === document.body || /^i?frame$/.test(el.localName)) return "";
+      if (!nova.what(el).field) return "other";
+      const called = `${el.getAttribute("aria-label") ?? ""} ${el.placeholder ?? ""}`;
+      return el.type === "search" || el.closest("[role=searchbox], [role=search]") || /^(q|query|search)$/i.test(el.name ?? "") || /^\s*search\b/i.test(called) ? "search" : "field";
+    },
     value(el) {
       if (isSecret(el)) return el.value ? "(hidden)" : "";
       if (el.localName === "select") return [...el.selectedOptions].map((o) => o.label).join(", ");

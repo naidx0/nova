@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED, COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
     COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Environment,
@@ -155,7 +156,18 @@ struct Inner {
     spare: Cell<Option<PageId>>,
     /// The sites that the person signed out of while there was no page to do it with.
     leaves: RefCell<Vec<String>>,
+<<<<<<< the-base
     memory: Cell<fn() -> crate::Memory>,
+||||||| 912dc0e7d5
+    room: Cell<fn() -> bool>,
+=======
+    /// See `moves_over`.
+    moved: Cell<bool>,
+    movers: RefCell<Vec<PageId>>,
+    /// The pages that nobody sees and what each is to take away in its place.
+    errands: RefCell<Vec<(PageId, String)>>,
+    room: Cell<fn() -> bool>,
+>>>>>>> as-it-was
     /// The place of the pages that are shut in was made ready for the engine.
     shut_began: Cell<bool>,
     /// Where names and passwords of the person lie.
@@ -312,6 +324,9 @@ impl Pages {
             covered: Cell::new(false),
             front: Cell::new(false),
             leaves: RefCell::default(),
+            moved: Cell::new(false),
+            movers: RefCell::default(),
+            errands: RefCell::default(),
             pages: RefCell::default(),
             runs: Cell::new(1),
             jobs: Arc::new(Jobs::of_a_window(wake)),
@@ -446,7 +461,12 @@ thread_local! {
 impl Inner {
     /// Takes away everything that the site of this address keeps for the person. The engine does it only through a page:
     /// false when there is none, and then the next one does it first.
-    pub fn forgets(&self, address: &str) -> bool {
+    pub fn forgets(self: &Rc<Self>, address: &str) -> bool {
+        // What lies of it with the agents too.
+        for page in self.from_before().unwrap_or_default() {
+            self.errands.borrow_mut().push((page.id, address.into()));
+            self.start(&page);
+        }
         let page = self.mine();
         match &page {
             Some(page) => page.forgets(address),
@@ -455,14 +475,118 @@ impl Inner {
         page.is_some()
     }
 
+    /// A page that nobody sees for each place of agents in which a sign-in of the person can lie, not started yet. None where
+    /// the folder cannot be read now.
+    fn from_before(self: &Rc<Self>) -> Option<Vec<Rc<Page>>> {
+        let all = match std::fs::read_dir(self.data.join("EBWebView")) {
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(vec![]),
+            all => all.ok()?.collect::<std::io::Result<Vec<_>>>().ok()?,
+        };
+        let name = |it: std::fs::DirEntry| it.file_name().to_string_lossy().to_lowercase();
+        let of = |name: String| name.strip_prefix("wv2profile_agent-")?.parse().ok();
+        let all = all.into_iter().map(name).filter_map(of).filter(|it| crate::signs::is_from_before(*it));
+        // It looks there, whoever gets which place now.
+        Some(all.map(|it| self.add(Profile::Account(it), None)).inspect(|page| page.is_from_before.set(true)).collect())
+    }
+
+    /// Once: what the person signed in to on the page of an agent is theirs. Only a page of each can say what it has, so one
+    /// of the person's asks for one of each that agents had, which nobody sees.
+    pub fn moves_over(self: &Rc<Self>, begun: &Rc<Page>) {
+        let mark = self.data.join(crate::signs::ONE_SET);
+        let errand = self.errands.borrow().iter().position(|it| it.0 == begun.id);
+        if let Some((id, address)) = errand.map(|at| self.errands.borrow_mut().remove(at)) {
+            begun.forgets(&address);
+            let (inner, page) = (Rc::downgrade(self), begun.clone());
+            // Calls are answered in order: the first says what to take away, and when the next one is answered that is done.
+            return begun.all_cookies(move |_| {
+                page.all_cookies(move |_| inner.upgrade().iter().for_each(|it| it.closes_soon(id)));
+            });
+        }
+        if self.movers.borrow().contains(&begun.id) {
+            return self.brings_over(begun.clone(), mark);
+        }
+        // Who lets agents ask, or keeps them out, keeps both apart.
+        let one = self.sites.borrow().rest == crate::Agents::May;
+        if self.moved.get() || !one || begun.uses() != Profile::Mine {
+            return;
+        }
+        self.moved.set(true);
+        if mark.exists() {
+            return;
+        }
+        // Where the folder cannot be read, the next start looks again.
+        let Some(pages) = self.from_before() else { return };
+        if pages.is_empty() {
+            _ = nova_first::whole(&mark, b"1");
+        }
+        self.movers.borrow_mut().extend(pages.iter().map(|it| it.id));
+        pages.iter().for_each(|it| self.start(it));
+    }
+
+    /// A page that is closed while the engine still tells it something takes the engine's view away under it.
+    fn closes_soon(&self, id: PageId) {
+        if let Some(page) = self.page(id) {
+            page.closed.set(true);
+            self.timer(id, Timer::Rest, Duration::ZERO);
+        }
+    }
+
+    /// An engine that does not say or take it is asked again the next time.
+    fn brings_over(self: &Rc<Self>, theirs: Rc<Page>, mark: PathBuf) {
+        let Some(mine) = self.mine() else { return self.closes_soon(theirs.id) };
+        let inner = Rc::downgrade(self);
+        let closes = move |page: &Page, whole: bool| {
+            let Some(inner) = inner.upgrade() else { return };
+            if whole {
+                inner.movers.borrow_mut().retain(|it| *it != page.id);
+                if inner.movers.borrow().is_empty() {
+                    _ = nova_first::whole(&mark, b"1");
+                }
+            }
+            inner.closes_soon(page.id);
+        };
+        theirs.clone().all_cookies(move |all| {
+            mine.clone().all_cookies(move |had| {
+                if !(all["cookies"].is_array() && had["cookies"].is_array()) {
+                    return closes(&theirs, false);
+                }
+                let moves = crate::signs::moves(&all, &had);
+                if moves.is_empty() {
+                    return closes(&theirs, true);
+                }
+                let took = json!({ "cookies": crate::signs::taken_over(&moves, signs::now()) });
+                let done = move |took: std::result::Result<Value, String>| {
+                    if took.is_err() {
+                        return closes(&theirs, false);
+                    }
+                    for it in &moves {
+                        let which = json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
+                        theirs.fire("", "Network.deleteCookies", &which);
+                    }
+                    theirs.up.upgrade().iter().for_each(|it| it.tell(PageId(0), News::OneSet));
+                    // Calls are answered in order: when this one is, they are gone there.
+                    let page = theirs.clone();
+                    theirs.all_cookies(move |_| closes(&page, true));
+                };
+                mine.call("", "Network.setCookies", &took, Box::new(done));
+            });
+        });
+    }
+
     /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never. A page
     /// that sleeps renewed nothing since, and answers nobody.
     fn makes_last_now(&self) -> Option<i32> {
         let mut quit = None;
         let (open, end) = (Rc::new(Cell::new(0)), Instant::now() + Duration::from_secs(1));
-        for page in self.pages.borrow().iter().filter(|it| it.uses() == Profile::Mine && it.asleep.get().is_none()) {
-            page.lasts_now(&page.shared.board().address.clone(), open.clone());
+        let pages = self.pages.borrow();
+        let mine = |it: &&Rc<Page>| it.uses() == Profile::Mine && it.asleep.get().is_none() && it.shared.board().open;
+        // One can say it for all.
+        if let Some(page) = pages.iter().find(mine).cloned() {
+            open.set(1);
+            let done = open.clone();
+            page.clone().all_cookies(move |all| page.make_last(&all, "", done));
         }
+        drop(pages);
         while open.get() > 0 && Instant::now() < end {
             // SAFETY: the plain message loop of this thread. The window itself hears nothing any more: it is about to go.
             unsafe {

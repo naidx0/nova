@@ -7,7 +7,13 @@
 use crate::{
     Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
+<<<<<<< the-base
     library, memory, opened, own, picks, plans, rooms, routines,
+||||||| 912dc0e7d5
+    library, memory, opened, own, plans, rooms, routines,
+=======
+    library, memory, opened, own, plans, presses, rooms, routines,
+>>>>>>> as-it-was
     show::show,
     turn::{self, Order},
     visits,
@@ -96,6 +102,10 @@ const APPEARS: Duration = Duration::from_secs(5);
 pub const MORE_TIME: Duration = Duration::from_secs(2);
 const SLOW: &str = "It did not answer in time. Read it before you go on.";
 const NO_WINDOW: &str = "No window of Nova is open";
+const NO_WINDOW_YET: &str = "No window of Nova is open, and a page needs one. End your turn now: Nova tells the person, and begins this \
+                     again by itself when there is one.";
+const NOBODY: &str =
+    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.";
 /// How to work on a page, told once to each run that reads one.
 pub const GUIDE: &str = include_str!("page.md");
 /// How to draw on a canvas, once.
@@ -873,21 +883,16 @@ impl Host {
                 )
             }
             // These go further than reading, and none of them asks the person first.
-            Want::Run { .. }
-            | Want::Draw { .. }
+            Want::Draw { .. }
             | Want::Borrow { .. }
             | Want::App { .. }
-            | Want::Open { .. }
             | Want::Remember { .. }
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
                 if alone =>
             {
-                refuse(
-                    NoCode::Forbidden,
-                    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.",
-                )
+                refuse(NoCode::Forbidden, NOBODY)
             }
             // Its own program knows nothing of what these do.
             Want::Run { .. }
@@ -1434,8 +1439,14 @@ impl Host {
                     } else {
                         look.await?
                     };
+<<<<<<< the-base
                     let words = data(&format!("page {}", title(&other)), &seen.text);
                     self.read_there(thing, &seen.read);
+||||||| 912dc0e7d5
+                    let words = data(&format!("page {}", title(&other)), &seen.text);
+=======
+                    let words = self.careful(thing, &seen)? + &data(&format!("page {}", title(&other)), &seen.text);
+>>>>>>> as-it-was
                     Ok(self.passes.guided(proof, words, GUIDE))
                 }
                 Kind::Terminal { .. } => {
@@ -1567,7 +1578,8 @@ impl Host {
         page: &str,
         program: String,
     ) -> Result<(String, Vec<String>)> {
-        if let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
+        let alone = self.write(Keep::Soon, |w| routines::alone(w, thing))?;
+        if !alone && let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
             return Ok(drew);
         }
         let (page, folder, again) = self.write_open(|w, needed| {
@@ -1579,6 +1591,9 @@ impl Host {
                      use `draw`.",
                 );
             };
+            if me.alone && !is_web(&page.kind) {
+                return refuse(NoCode::Forbidden, NOBODY);
+            }
             self.uses(w, needed, thing, &mut page)?;
             let again = w.item(ItemId(id))?.is_some();
             if !again {
@@ -1591,9 +1606,22 @@ impl Host {
         if again {
             return refuse(NoCode::Failed, "Nova was started again meanwhile. Read the page to see how far this got.");
         }
+<<<<<<< the-base
         let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
         self.read_there(thing, &done.read);
         Ok(ran(&format!("page {}", title(&page)), done))
+||||||| 912dc0e7d5
+        let done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
+        Ok(ran(&format!("page {}", title(&page)), done))
+=======
+        let mut done = self.on_page(thing, proof, (id, id), &page, PageWant::Run { program, folder }).await?;
+        let mut careful = self.careful(thing, &done)?;
+        if let Some(press) = done.stopped.take() {
+            careful += &(self.asks_before(thing, press).await? + "\n");
+        }
+        let (words, pictures) = ran(&format!("page {}", title(&page)), done);
+        Ok((careful + &words, pictures))
+>>>>>>> as-it-was
     }
 
     /// The steps of an agent on the drawing that it names, or on the one of its session.
@@ -2064,6 +2092,38 @@ impl Host {
         Ok(PageAnswer { text: format!("{}\n{words}", done.text), signed: None, ..done })
     }
 
+    /// What an agent hears above what a page of the person's own account says. Outside of its mark, for in there nothing is an
+    /// order, and with no word of the page in it.
+    fn careful(self: &Arc<Self>, thing: ThingId, done: &PageAnswer) -> Result<String> {
+        let mut words = String::new();
+        let alone = self.write(Keep::Soon, |w| routines::alone(w, thing))?;
+        for site in &done.accounts {
+            if self.is_new_there(thing, site)? {
+                words += &(nova_model::tools::in_account(site, alone) + "\n");
+            }
+        }
+        // Where nobody sits they said yes to it before.
+        for (what, site) in done.grave.iter().filter(|_| !alone) {
+            words += &(nova_model::tools::pressed_there(what, site) + "\n");
+        }
+        Ok(words)
+    }
+
+    /// Whether this is the first time in its turn that the agent stands in the person's account there.
+    fn is_new_there(self: &Arc<Self>, thing: ThingId, site: &str) -> Result<bool> {
+        let Some(turn) = self.write(Keep::Soon, |w| w.turn(thing))? else { return Ok(false) };
+        let mut warned = crate::lock(&self.warned);
+        let (run, sites) = warned.entry(thing).or_insert_with(|| (turn.run, vec![]));
+        if *run != turn.run {
+            (*run, *sites) = (turn.run, vec![]);
+        }
+        let new = !sites.iter().any(|it| it == site);
+        if new {
+            sites.push(site.into());
+        }
+        Ok(new)
+    }
+
     /// The person answered a question about their sign-ins. It counts now and once: also when its call waits no more, and never
     /// again when they changed their mind since. Whoever else asks the same has the answer too, but that says nothing of the
     /// site of the other one, which can be closed.
@@ -2100,9 +2160,21 @@ impl Host {
     }
 
     /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
+<<<<<<< the-base
     /// be one for them too, not where nobody sits, and not where another program would read what is there.
+||||||| 912dc0e7d5
+    /// be one for them too, and not where nobody sits.
+=======
+    /// be one for them too. Where nobody sits it stops before it presses: see `presses`.
+>>>>>>> as-it-was
     fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
+<<<<<<< the-base
         Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)? && door::behind(w, thing)?.is_none())
+||||||| 912dc0e7d5
+        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)?)
+=======
+        Ok(rooms::table(w, thing)?.is_none())
+>>>>>>> as-it-was
     }
 
     /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows
@@ -2121,7 +2193,7 @@ impl Host {
         let id = Uuid::now_v7();
         let it = Signs { thing, page, site: site.to_owned() };
         let asks = self.write(Keep::Soon, |w| {
-            if !Self::has_person(w, thing)? {
+            if !Self::has_person(w, thing)? || routines::alone(w, thing)? {
                 return Ok(None);
             }
             for (id, was) in w.all_kept::<Signs>(SIGNS)? {
@@ -2194,7 +2266,7 @@ impl Host {
                 && !t.settled
                 && t.from.or(t.with) == Some(thing)
         };
-        let (turn, wake, person) = self.write(Keep::Soon, |w| {
+        let (turn, wake, person, alone, yes) = self.write(Keep::Soon, |w| {
             let wake = own(page) && w.thing(thing)?.is_some_and(|t| t.busy());
             let Some(turn) = w.turn(thing)? else {
                 return refuse(NoCode::Failed, "Your turn has ended.");
@@ -2202,7 +2274,10 @@ impl Host {
             if w.item(ItemId(id))?.and_then(|it| it.run) != Some(turn.run) {
                 return refuse(NoCode::Failed, "Your turn has ended.");
             }
-            Ok((turn, wake, Self::has_person(w, thing)?))
+            let person = Self::has_person(w, thing)?;
+            let alone = if person { presses::of(w, thing)? } else { None };
+            let yes = if alone.is_some() { presses::goes(w, thing)? } else { None };
+            Ok((turn, wake, person && alone.is_none(), alone, yes))
         })?;
         let limit = self.limits.page.min(self.patience(&turn.agent));
         let started = turn.run;
@@ -2214,6 +2289,10 @@ impl Host {
             let who = WindowCall { thing, proof, call, started };
             if !core.store.write(Keep::Soon, |w| self.wanted(w, who)).is_ok_and(|(wanted, _)| wanted) {
                 return Some(refuse(NoCode::Failed, "Your turn has ended."));
+            }
+            if alone.is_some() && !core.has_window() {
+                let kept = core.store.write(Keep::Disk, |w| routines::needs_window(w, thing));
+                return Some(kept.map(|it| it.0).and_then(|()| refuse(NoCode::Missing, NO_WINDOW_YET)));
             }
             if !core.has_window() {
                 return Some(refuse(
@@ -2255,14 +2334,29 @@ impl Host {
                 want: want.clone(),
                 given: given.clone().unwrap_or_default(),
                 person,
+                alone: alone.clone(),
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))
         });
-        let (window, line, answer) =
-            timeout_at(there, come).await.unwrap_or_else(|_| refuse(NoCode::Missing, nobody))?;
+        // A yes to one press that no page has had is still one.
+        let unused = || match yes {
+            Some(yes) => self.write(Keep::Disk, |w| presses::stays(w, yes)),
+            None => Ok(()),
+        };
+        let come = timeout_at(there, come).await.unwrap_or_else(|_| refuse(NoCode::Missing, nobody));
+        if come.is_err() {
+            unused()?;
+        }
+        let (window, line, answer) = come?;
         let words = "The window with this page was closed in the middle. Read the page before you go on.";
-        self.by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), limit + MORE_TIME, words).await
+        let done = self
+            .by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), limit + MORE_TIME, words)
+            .await?;
+        if !done.pressed {
+            unused()?;
+        }
+        Ok(done)
     }
 
     /// The turn and pass stay locked until the lending window has the request.
@@ -2787,13 +2881,21 @@ impl Host {
         (reads, asked, wake): (bool, bool, bool),
     ) -> Result<(ThingId, String)> {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
+        let alone = me.alone;
         let what = what.trim().to_owned();
         let look = move || place(&me, &what);
         let (kind, name) =
             spawn_blocking(look).await.unwrap_or_else(|_| refuse(NoCode::Failed, "This could not be opened."))?;
+<<<<<<< the-base
         self.core().ends_free();
+||||||| 912dc0e7d5
+=======
+        if alone && !is_web(&kind) {
+            return refuse(NoCode::Forbidden, NOBODY);
+        }
+>>>>>>> as-it-was
         let command = matches!(kind, Kind::Terminal { .. });
-        let behind = reads && matches!(kind, Kind::Page { .. }) && kind.file().is_none();
+        let behind = (reads || alone) && is_web(&kind);
         let loads = matches!(kind, Kind::Page { .. }) && !self.core().has_window();
         let loads = if loads { format!(" {NO_WINDOW}, so it loads when there is one.") } else { String::new() };
         let (it, again, gone) = self.write_open(|w, needed| {
@@ -3511,6 +3613,11 @@ struct Signs {
     thing: ThingId,
     page: ThingId,
     site: String,
+}
+
+/// A page of the web, and no file or command.
+fn is_web(kind: &Kind) -> bool {
+    matches!(kind, Kind::Page { .. }) && kind.file().is_none()
 }
 
 fn site_said(answer: &Answer) -> SiteMay {

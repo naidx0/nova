@@ -795,3 +795,197 @@ async fn matrix_the_routine_falls_due_while_both_ends_are_down() {
     assert_eq!(next(&next_window, id), first + HOUR);
     assert_eq!(heard(at), 1);
 }
+
+/// A page of the web that the run has open, and what its routine says to do there.
+const OPENS: &str = r#"tool open {"what": "https://shop.example/home"}"#;
+const SENDS: &str = r#"tool run {"page": "$opened", "program": "press(\"Send\")"}"#;
+
+fn send() -> PagePress {
+    PagePress { site: "shop.example".into(), what: "Press \"Send\"".into() }
+}
+
+/// The run that is at it now has its page in this window.
+async fn shows_its_page(w: &mut Window, id: RoutineId, count: usize) -> ThingId {
+    w.until("the run", |w| begun(w, id).len() == count).await;
+    let run = begun(w, id)[0].thing.unwrap();
+    let is = |t: &Thing| t.from == Some(run) && matches!(t.kind, Kind::Page { .. });
+    w.until("its page", |w| w.things.values().any(is)).await;
+    let page = w.things.values().find(|t| is(t)).unwrap().id;
+    w.send(Up::Pages(vec![page]));
+    w.look_at(run).await;
+    run
+}
+
+/// The page hears its next ask, and answers this.
+async fn answers(w: &mut Window, count: usize, answer: PageAnswer) -> PageAsk {
+    w.until("an ask", |w| w.pages.len() == count).await;
+    let ask = w.pages[count - 1].clone();
+    w.send(Up::Paged { id: ask.id, answer });
+    ask
+}
+
+fn stops() -> PageAnswer {
+    PageAnswer { text: "Stopped here".into(), stopped: Some(send()), ..Default::default() }
+}
+
+fn went() -> PageAnswer {
+    PageAnswer { ok: true, text: "Sent".into(), pressed: true, ..Default::default() }
+}
+
+async fn says_of_the_press(w: &mut Window, run: ThingId, count: usize, to: u32) {
+    w.until("it asks", |w| w.asks(run).len() == count).await;
+    let ask = w.asks(run)[count - 1].clone();
+    let AskKind::Choice { options, many: false, free: false } = &ask.kind else { panic!("{ask:?}") };
+    let labels: Vec<_> = options.iter().map(|it| &*it.label).collect();
+    assert_eq!((&*ask.text, &labels[..]), ("Press \"Send\" at shop.example?", &PRESS_MAY[..]));
+    w.until("it waits for me", |w| w.thing(run).mark == Mark::Asks).await;
+    w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![to]) }).await;
+}
+
+fn heard_in(w: &Window, run: ThingId, words: &str) -> usize {
+    w.words(run).iter().filter(|it| it.trim_start_matches("No: ").starts_with(words)).count()
+}
+
+const SAID_YES: &str = "The person said yes to that step.";
+const SAID_NO: &str = "The person said no to that step.";
+
+/// A run opens and reads as the person, and is asked for no site. What it presses waits, and one yes is one press.
+#[tokio::test]
+async fn a_run_works_in_my_pages_and_once_is_one_press() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let reads = r#"tool read {"what": "$opened"}"#;
+    let id = routine(&mut w, &format!("Every hour: {OPENS}\n{SENDS}\n{reads}\n{SENDS}\n{SENDS}\nsay Over")).await;
+    clock.is(next(&w, id) + 1);
+    let run = shows_its_page(&mut w, id, 1).await;
+    let ask = answers(&mut w, 1, stops()).await;
+    // An older window knows nothing of a stop, and gives it no sign-ins.
+    assert_eq!((ask.person, ask.alone), (false, Some(Alone::default())));
+    says_of_the_press(&mut w, run, 1, 0).await;
+    // To look needs no yes, and uses none up.
+    let once = |ask: PageAsk| ask.alone.unwrap().once;
+    let good = PageAnswer { ok: true, text: "2 loaves".into(), ..Default::default() };
+    assert_eq!(once(answers(&mut w, 2, good).await), Some(send()));
+    assert_eq!(once(answers(&mut w, 3, went()).await), Some(send()));
+    assert_eq!(once(answers(&mut w, 4, stops()).await), None, "it counted twice");
+    // What it hears stands above the words of the page, and a no ends nothing.
+    says_of_the_press(&mut w, run, 2, 2).await;
+    done(&mut w, id, 1).await;
+    assert_eq!((heard_in(&w, run, SAID_YES), heard_in(&w, run, SAID_NO)), (1, 1), "{:#?}", w.words(run));
+    assert_eq!((begun(&w, id)[0].came.clone(), w.asks(run).len()), (Came::Done("Over".into()), 2));
+}
+
+/// Said no to, the same is not asked again in that run.
+#[tokio::test]
+async fn a_press_that_i_said_no_to_is_left_out_and_not_asked_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let id = routine(&mut w, &format!("Every hour: {OPENS}\n{SENDS}\n{SENDS}\nsay Over")).await;
+    clock.is(next(&w, id) + 1);
+    let run = shows_its_page(&mut w, id, 1).await;
+    answers(&mut w, 1, stops()).await;
+    says_of_the_press(&mut w, run, 1, 2).await;
+    answers(&mut w, 2, stops()).await;
+    done(&mut w, id, 1).await;
+    assert_eq!((w.asks(run).len(), heard_in(&w, run, SAID_NO)), (1, 2));
+}
+
+/// Always is for this routine at this site, for as long as it is told the same.
+#[tokio::test]
+async fn always_on_a_site_is_for_one_routine_and_ends_with_its_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let does = format!("{OPENS}\n{SENDS}\nsay Over");
+    let one = routine(&mut w, &format!("Every hour: {does}")).await;
+    let other = routine(&mut w, &format!("Every hour: {does} here")).await;
+    let put = |id, text: String| Act::Routine(DoRoutine::Put { id, text, project: None, name: None });
+    let always = |ask: PageAsk| ask.alone.unwrap().always;
+    w.ok(Act::Routine(DoRoutine::Now { id: one })).await;
+    let run = shows_its_page(&mut w, one, 1).await;
+    assert!(always(answers(&mut w, 1, stops()).await).is_empty());
+    says_of_the_press(&mut w, run, 1, 1).await;
+    done(&mut w, one, 1).await;
+    let here = vec!["shop.example".to_owned()];
+    let all = [
+        (one, 2, None, here.clone()),
+        (other, 1, None, vec![]),
+        // Another time is not another routine.
+        (one, 3, Some(format!("Every 2 hours: {does}")), here),
+        (one, 4, Some(format!("Every 2 hours: {does} and more")), vec![]),
+    ];
+    for (n, (id, count, text, is)) in all.into_iter().enumerate() {
+        if let Some(text) = text {
+            w.ok(put(id, text)).await;
+        }
+        w.ok(Act::Routine(DoRoutine::Now { id })).await;
+        shows_its_page(&mut w, id, count).await;
+        assert_eq!(always(answers(&mut w, n + 2, went()).await), is, "{n}");
+        done(&mut w, id, count).await;
+    }
+}
+
+/// A page of the web is all that it opens: no command and no file.
+#[tokio::test]
+async fn a_run_opens_pages_and_nothing_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let notes = at.join("notes.html").to_string_lossy().into_owned();
+    std::fs::write(&notes, "<p>Mine</p>").unwrap();
+    let all = ["$ rm -r x", &notes, "https://shop.example"].map(|it| format!("tool open {}", json!({"what": it})));
+    let id = routine(&mut w, &format!("Every hour: {}\nsay Over", all.join("\n"))).await;
+    clock.is(next(&w, id) + 1);
+    done(&mut w, id, 1).await;
+    let log = told(at);
+    let opened = |how: &str| log.iter().filter(|it| it.starts_with(&format!("tool open{how}"))).count();
+    assert_eq!((opened(" refused"), opened(" Opened")), (2, 1), "{log:#?}");
+}
+
+/// Pages live in a window. Without one the run is not wrong: it says so once, and runs when there is one.
+#[tokio::test]
+async fn without_a_window_it_says_open_nova_and_runs_when_there_is_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut clock = Clock(at, 0);
+    let mut w = Window::open(at);
+    let nova = nova(&mut w).await;
+    let reads = r#"tool read {"what": "$opened"}"#;
+    let id = routine(&mut w, &format!("Every hour: {OPENS}\n{reads}\nsay Over")).await;
+    let due = next(&w, id) + 1;
+    drop(w);
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(100));
+    clock.is(due);
+    for _ in 0..200 {
+        if told(at).iter().any(|it| it.starts_with("tool read refused No window of Nova is open")) {
+            break;
+        }
+        pause().await;
+    }
+    for _ in 0..10 {
+        pause().await;
+    }
+    clock.later(HOUR);
+    for _ in 0..10 {
+        pause().await;
+    }
+    assert_eq!(heard(at), 1, "nobody begins for nothing: {:#?}", told(at));
+    let mut w = Window::open(at);
+    w.until("it runs", |w| w.routines.get(&id).is_some_and(|it| it.runs[0].came == Came::Runs)).await;
+    w.look_at(nova).await;
+    let left = Came::LeftOut { why: "Open Nova, and it runs.".into(), times: 2 };
+    assert_eq!((&w.routines[&id].runs[1].came, says(&w, nova, "Open Nova")), (&left, 1), "it is said once");
+    shows_its_page(&mut w, id, 1).await;
+    answers(&mut w, 1, PageAnswer { ok: true, text: "2 loaves".into(), ..Default::default() }).await;
+    w.until("it is over", |w| w.routines[&id].runs[0].came == Came::Done("Over".into())).await;
+}

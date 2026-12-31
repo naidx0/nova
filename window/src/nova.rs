@@ -71,6 +71,17 @@ impl Post {
     }
 }
 
+/// One with a yes. What `no` does puts it away for good.
+#[derive(Clone, Copy)]
+pub struct Question {
+    pub words: &'static str,
+    /// What the yes means.
+    pub about: &'static str,
+    pub says: &'static str,
+    pub yes: fn(&mut Nova),
+    pub no: fn(&mut Nova),
+}
+
 pub struct Nova {
     /// Read it freely. To change it, use `act`.
     pub desk: Desk,
@@ -125,6 +136,8 @@ pub struct Nova {
     /// What can be done about what the note says, and its word.
     way: Option<(&'static str, Way)>,
     warning: Option<(&'static str, bool)>,
+    /// One question to the person, where a note stands and nothing else is said. It stays until they answer.
+    offer: Option<Question>,
     /// For the disk and the engines, in the order the desk said it.
     todo: VecDeque<Out>,
     /// What the desk said before the first turn, besides what went to the engine at once.
@@ -290,6 +303,7 @@ impl Nova {
             note_at: None,
             way: None,
             warning: None,
+            offer: None,
             todo: VecDeque::new(),
             early: vec![],
             writing: None,
@@ -569,7 +583,20 @@ impl Nova {
     }
 
     pub fn note(&self) -> Option<&str> {
-        self.note.as_ref().map(|(words, _)| &**words).or(self.warning.map(|it| it.0))
+        self.note.as_ref().map(|(words, _)| &**words).or(self.warning.map(|it| it.0)).or(self.offer.map(|it| it.words))
+    }
+
+    /// The question, while nothing else is said there.
+    pub fn offers(&self) -> Option<Question> {
+        self.offer.filter(|_| self.note.is_none() && self.warning.is_none())
+    }
+
+    pub fn asks_whether(&mut self, offer: Option<Question>) {
+        if self.offer.is_some() == offer.is_some() {
+            return;
+        }
+        self.offer = offer;
+        self.news.add(Show::Note(String::new()));
     }
 
     pub fn warns_of_a_connection(&self) -> bool {

@@ -576,7 +576,8 @@ fn a_tool_that_its_agent_may_not_use_is_not_offered() {
     w.all[0].change(talk, |it| it.routine = Some(RoutineId::new()));
     w.rest();
     let all = w.rows("@");
-    assert_eq!(tools(&all), ["Library", "Inbox", "Plan", "Helper"], "nobody sits in the run of a routine");
+    // Nobody sits in the run of a routine. The pages the person is signed in to are for it, too.
+    assert_eq!(tools(&all), ["Browser", "Library", "Inbox", "Plan", "Helper"]);
 }
 
 #[test]

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::log::Log;
 use crate::look::Numbers;
-use crate::{Dialog, End, Holder, News, PageId, Turn};
+use crate::{Alone, Dialog, End, Holder, News, PageId, PagePress, Turn};
 
 /// A DevTools conversation with one program that draws a part of the page. Empty is the page itself, the others are
 /// frames from other sites.
@@ -152,6 +152,15 @@ pub struct Board {
     pub whose: Option<String>,
     /// It works here as the person, so no faster than one.
     pub paced: bool,
+    /// The site where an agent has the person's sign-ins now, and whether they are known to be signed in there.
+    pub theirs: Option<(String, bool)>,
+    /// For the answer of the running program, wherever it goes on to. See `Answer`.
+    pub accounts: Vec<String>,
+    pub grave: Vec<(String, String)>,
+    /// Nobody sits at the agent of this run.
+    pub alone: Option<Alone>,
+    pub stopped: Option<PagePress>,
+    pub pressed: bool,
     /// When it last did something there, or something loaded.
     pub acted: Option<Instant>,
     /// What the agent saw last, and of which document.
@@ -203,9 +212,25 @@ impl Board {
         self.lines.clear();
         self.did = Default::default();
         self.pictures.clear();
+<<<<<<< the-base
         self.read.clear();
+||||||| 912dc0e7d5
+=======
+        self.accounts.clear();
+        self.grave.clear();
+        (self.alone, self.stopped, self.pressed) = (None, None, false);
+        self.notes_account();
+>>>>>>> as-it-was
         self.sign_in = None;
         fresh
+    }
+
+    pub fn notes_account(&mut self) {
+        if let Some((site, true)) = &self.theirs
+            && !self.accounts.contains(site)
+        {
+            self.accounts.push(site.clone());
+        }
     }
 
     pub fn say(&mut self, words: String) {

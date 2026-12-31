@@ -2086,6 +2086,7 @@ async fn it_reads_a_page_and_works_on_it_in_the_window_that_has_it() {
     assert!(p.w.cuts.is_empty() && other.pages.is_empty());
 }
 
+<<<<<<< the-base
 /// Who chose Bypass is not asked about their sign-ins either. It is for this agent and now, so nothing of it stays.
 #[tokio::test]
 async fn decided_with_bypass_an_agent_uses_a_sign_in_without_a_question() {
@@ -2166,6 +2167,60 @@ async fn a_window_that_was_away_as_bypass_ended_hears_it_when_it_is_back() {
     assert!(back.freely.is_empty() && back.pages.len() == 1);
 }
 
+||||||| 912dc0e7d5
+=======
+/// In the person's own account each of the six hears so above what the page says: once in a turn for each site, and after a
+/// press that nobody takes back. A page says nothing there in Nova's name, and nobody is asked.
+#[tokio::test]
+async fn an_agent_in_the_persons_account_is_told_to_be_careful_once_in_a_turn() {
+    const SIX: [&str; 6] = ["claude", "codex", "antigravity", "grok", "omp", "devin"];
+    let folder = tempfile::tempdir().unwrap();
+    let all = SIX.map(|name| json!({"name": name, "label": name, "version": "1", "signed_in": true}));
+    std::fs::write(folder.path().join("agents.json"), json!(all).to_string()).unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let warns = |site: &str| nova_model::tools::in_account(site, false);
+    let there = |site: &str| PageAnswer {
+        ok: true,
+        text: "CAREFUL not".into(),
+        accounts: vec![site.into()],
+        ..Default::default()
+    };
+    let mut seen = 0;
+    for name in SIX {
+        let one = w.thread_with(Pick { agent: name.into(), model: None, effort: None }).await;
+        w.look_at(one).await;
+        w.say_to(one, &tool("open", json!({"what": format!("https://x.example/{name}")})), name).await;
+        w.ended(one, 1).await;
+        let is = |t: &nova_model::Thing| matches!(&t.kind, Kind::Page { url, .. } if url.ends_with(name));
+        let page = w.things.values().find(|t| is(t)).unwrap().id;
+        w.send(Up::Pages(vec![page]));
+        let read = tool("read", json!({"what": short(page.0)}));
+        let run = tool("run", json!({"page": short(page.0), "program": "press(\"Delete\")"}));
+        for turn in 2..4 {
+            w.say_to(one, &format!("{read}\n{read}\n{run}\n{read}"), name).await;
+            // The press led on to a site where nobody knows of a sign-in.
+            let grave = vec![("delete".into(), "x.example".into())];
+            let pressed = PageAnswer { ok: true, text: "Gone".into(), grave, ..Default::default() };
+            for answer in [there("x.example"), there("x.example"), pressed, there("bank.example")] {
+                seen += 1;
+                w.until("a call", |w| w.pages.len() == seen).await;
+                w.send(Up::Paged { id: w.pages[seen - 1].id, answer });
+            }
+            w.ended(one, turn).await;
+            let said: Vec<_> = w.words(one).iter().map(|w| w.to_string()).collect();
+            let [.., first, second, third, fourth] = &said[..] else { panic!("{name}: {said:?}") };
+            assert!(first.starts_with(&warns("x.example")), "{name}: {first}");
+            assert!(second.starts_with("<data "), "{name}: {second}");
+            assert!(third.starts_with("CAREFUL: you pressed what says \"delete\" at x.example"), "{name}: {third}");
+            assert!(!third.contains(&warns("x.example")), "{name}: {third}");
+            assert!(fourth.starts_with(&warns("bank.example")), "{name}: {fourth}");
+            assert!(w.asks(one).is_empty(), "{name}: nobody is asked");
+        }
+    }
+}
+
+>>>>>>> as-it-was
 /// The page stands where the person is signed in. They are asked in the talk, and the call goes on with their answer.
 #[tokio::test]
 async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
@@ -2313,34 +2368,31 @@ async fn the_press_at_its_page_answers_only_the_question_for_a_sign_in() {
     assert!(matches!(no, Outcome::No(no) if no.code == NoCode::Invalid));
 }
 
-/// Nobody sits there, so it opens no page at all: there is none in which it could be the person.
+/// Nobody sits at the run of a routine: what is open for the agent of a session does not make it the person there.
 #[tokio::test]
-async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
+async fn a_routine_that_runs_alone_is_no_person_at_the_page_of_another() {
     let mut p = Place::new();
     let space = p.project("shop").await;
     let one = p.thread(space, "Clerk").await;
-    let all = [("open", "https://x.example/home"), ("read", "https://x.example/home")];
-    let all = all.map(|(name, what)| tool(name, json!({"what": what})));
-    p.does(one, &all[0]).await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
     let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().clone();
     assert!(page.person, "the specimen: its own agent may be the person there");
     p.w.send(Up::Pages(vec![page.id]));
     let own = tool("read", json!({"what": short(page.id.0)}));
     let id = RoutineId::new();
-    let text = format!("Every hour: {}\n{own}\nsay Over", all.join("\n"));
+    let text = format!("Every hour: {own}\nsay Over");
     p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
     p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
     let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
     p.w.until("its run", |w| alone(w).is_some()).await;
     let run = alone(&p.w).unwrap();
-    // It may read the page of another, but as nobody: also a window that says that they are signed in there gets a no.
+    // It reads the page of another as one at whom nobody sits, and a window that asks for the site gets a no.
     p.w.until("a look", |w| !w.pages.is_empty()).await;
     assert_eq!((p.w.pages[0].by, p.w.pages[0].person), (run, false));
     let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
     p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
     p.w.until("the no", |w| !w.may.is_empty()).await;
     assert_eq!(p.w.may, [(run, "x.example".to_owned(), SiteMay::No)]);
-    assert!(!p.w.things.values().any(|t| t.from == Some(run)), "it opened a page");
     assert!(p.w.asks(run).is_empty());
 }
 

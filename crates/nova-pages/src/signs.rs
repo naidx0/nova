@@ -336,6 +336,10 @@ impl From<bool> for Agents {
 #[derive(Default)]
 pub struct Sites {
     all: Vec<(String, Agents)>,
+    /// What holds where nobody knows of a sign-in: with `May` agents have the pages that the person has.
+    pub rest: Agents,
+    /// The sites that the person closed to agents, signed in there or not.
+    pub closed: Vec<String>,
     /// What the person answered to one agent, until Nova is closed.
     said: Vec<(Uuid, String, bool)>,
     /// The agents that go to a site as the person because they may do all. It fills only the place of an answer.
@@ -382,7 +386,12 @@ impl Sites {
     /// Whether this agent goes there with the person's sign-in. Nobody does of whom nothing is known (`Page::who`).
     pub fn open(&self, address: &str, by: Option<Uuid>) -> bool {
         let may = |all| all == Agents::May || self.answer(address, by) == Some(true);
-        by.is_some() && self.at(address).is_some_and(may)
+        let rest = if self.is_closed(address) { Agents::Never } else { self.rest };
+        by.is_some() && site_of(address).is_some() && may(self.at(address).unwrap_or(rest))
+    }
+
+    pub fn is_closed(&self, address: &str) -> bool {
+        site_of(address).is_some_and(|site| self.closed.contains(&site))
     }
 
     /// The person is signed in there and did not say yet whether this agent may use that.
@@ -710,24 +719,109 @@ fn only_words_of_signing_in_mean_it() {
     }
 }
 
+fn host_of(address: &str) -> &str {
+    let host = address.split_once("://").map_or("", |it| it.1).split(['/', '?', '#']).next().unwrap_or_default();
+    host.strip_prefix('[')
+        .and_then(|it| it.split_once(']'))
+        .map_or(host.split(':').next().unwrap_or_default(), |it| it.0)
+}
+
+/// An address for which a cookie counts.
+fn counts_at(cookie: &Value, domain: &str) -> String {
+    let sealed = cookie["secure"] == true || cookie["sourceScheme"] == "Secure";
+    let host = domain.trim_start_matches(['.', '[']).trim_end_matches(']');
+    let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
+    let port = cookie["sourcePort"].as_u64().map_or_else(String::new, |port| format!(":{port}"));
+    format!("{}://{host}{port}{}", if sealed { "https" } else { "http" }, cookie["path"].as_str().unwrap_or("/"))
+}
+
+/// The same cookie as the engine takes it.
+#[cfg_attr(not(windows), allow(dead_code, reason = "the engine of a Mac takes the cookie itself"))]
+fn anew(c: &Value, address: &str) -> Option<Value> {
+    let mut new = c.clone();
+    let it = new.as_object_mut()?;
+    for gone in ["size", "session", "sameParty"] {
+        it.remove(gone);
+    }
+    if c["session"] == true {
+        it.remove("expires");
+    }
+    // Without a dot it belongs to this one host, and the engine takes that only from an address.
+    let domain = c["domain"].as_str()?;
+    if !domain.starts_with('.') {
+        it.remove("domain");
+        it.insert("url".into(), json!(if host_of(address) == domain { address.into() } else { counts_at(c, domain) }));
+    }
+    Some(new)
+}
+
 /// The same cookies, those that would go with the engine made to last.
 #[cfg_attr(not(windows), allow(dead_code, reason = "the engine of a Mac says when a site keeps something"))]
 pub fn lasting(all: &Value, address: &str, now: f64) -> Vec<Value> {
     let last = |c: &Value| {
-        let mut new = c.clone();
-        let it = new.as_object_mut()?;
-        for gone in ["size", "session", "sameParty"] {
-            it.remove(gone);
-        }
-        // Without a dot it belongs to this one host, and the engine takes that only from an address.
-        if !c["domain"].as_str()?.starts_with('.') {
-            it.remove("domain");
-            it.insert("url".into(), json!(address));
-        }
-        it.insert("expires".into(), json!((now + LASTS).round()));
+        let mut new = anew(c, address)?;
+        new["expires"] = json!((now + LASTS).round());
         Some(new)
     };
     list_of(all).filter(|c| c["session"] == true).filter_map(last).collect()
+}
+
+/// Marks the place of agents that may not have the person's sign-ins, where the others do. See `Page::lies_in`.
+const APART: u128 = 1 << 64;
+
+pub fn apart(account: Uuid) -> crate::Profile {
+    crate::Profile::Account(Uuid::from_u128(account.as_u128() | APART))
+}
+
+/// Where a sign-in of the person can lie from before.
+pub fn is_from_before(account: Uuid) -> bool {
+    account.as_u128() & APART == 0
+}
+
+/// Written once the sign-ins of the person that lay with those of the agents are theirs.
+pub const ONE_SET: &str = "one-set.txt";
+
+/// What the person signed in to on the page of an agent, before Nova took that for theirs: the cookies of each site that
+/// knows somebody there and nobody with the person. What they have themselves stays as it is. The ones that say who it is
+/// come last, so that a half way there is gone all over again.
+///
+/// Nothing there says who signed in. So one that an agent made for itself, or somebody at a table with others, comes along
+/// where the person has none of their own on that site.
+pub fn moves(theirs: &Value, mine: &Value) -> Vec<Value> {
+    let site = |c: &Value| site_of(&counts_at(&json!({ "path": "/" }), c["domain"].as_str()?));
+    let of = |all: &Value, at: &str| {
+        let its: Vec<_> = list_of(all).filter(|c| site(c).as_deref() == Some(at)).cloned().collect();
+        json!({ "cookies": its })
+    };
+    let is = |a: &Value, b: &Value| ["name", "domain", "path"].iter().all(|it| a[*it] == b[*it]);
+    let mut sites: Vec<_> = list_of(theirs).filter_map(site).collect();
+    sites.sort();
+    sites.dedup();
+    let mut moves = vec![];
+    for at in sites {
+        let (its, had) = (of(theirs, &at), of(mine, &at));
+        let marks = signed_in(&its);
+        if marks.is_empty() || !signed_in(&had).is_empty() {
+            continue;
+        }
+        let mut new: Vec<_> = list_of(&its).filter(|c| !list_of(&had).any(|it| is(c, it))).cloned().collect();
+        new.sort_by_key(|c| marks.contains(&name(c)));
+        moves.append(&mut new);
+    }
+    moves
+}
+
+/// What the engine is told to take, for each of these.
+#[cfg(windows)]
+pub fn taken_over(all: &[Value], now: f64) -> Vec<Value> {
+    let takes = |c: &Value| {
+        let mut new = anew(c, "")?;
+        if c["session"] == true {
+            new["expires"] = json!((now + LASTS).round());
+        }
+        Some(new)
+    };
+    all.iter().filter_map(takes).collect()
 }
 
 /// Where Google makes a password for a program. It opens the whole mailbox, so agents see and do nothing there, and what was
@@ -1098,5 +1192,24 @@ mod tests {
             (&last[0]["url"], &last[0]["domain"], &last[0]["expires"]),
             (&json!("https://a.example/x"), &Value::Null, &json!(100.0 + LASTS))
         );
+    }
+
+    #[test]
+    fn what_lies_only_with_the_agents_moves_over_and_nothing_of_theirs_is_touched() {
+        let cookie = |name: &str, value: &str, domain: &str| json!({ "name": name, "value": value, "domain": domain, "path": "/", "httpOnly": true, "session": true });
+        let theirs = json!({ "cookies": [
+            cookie("MSPAuth", "ada", ".live.example"), cookie("uaid", "7", ".live.example"), cookie("lang", "en", "mail.live.example"),
+            cookie("auth_token", "agent", "shop.example"), cookie("seen", "1", "news.example"),
+        ] });
+        let mine = json!({ "cookies": [cookie("lang", "de", "mail.live.example"), cookie("auth_token", "mine", "shop.example")] });
+        let names: Vec<_> = moves(&theirs, &mine).iter().map(name).collect();
+        assert_eq!(names, ["uaid", "MSPAuth"]);
+        let host = cookie("sid", "x", "a.example");
+        assert_eq!(anew(&host, "").unwrap()["url"], "http://a.example/");
+        assert_eq!(
+            counts_at(&json!({ "path": "/in", "secure": true, "sourcePort": 8443 }), "[::1]"),
+            "https://[::1]:8443/in"
+        );
+        assert_eq!((host_of("http://[::1]:80/a"), host_of("https://a.example:1/x")), ("::1", "a.example"));
     }
 }

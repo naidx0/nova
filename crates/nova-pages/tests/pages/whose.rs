@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use nova_pages::*;
 
-use crate::site::Site;
+use crate::site::{Site, Touch};
 use crate::world;
 use crate::world::{ACCOUNT, World};
 
@@ -28,6 +28,22 @@ pub const ALL: &[(&str, fn())] = &[
         "who_signs_in_on_a_page_of_an_agent_is_signed_in_everywhere",
         who_signs_in_on_a_page_of_an_agent_is_signed_in_everywhere,
     ),
+    (
+        "who_signs_in_where_an_agent_is_done_is_signed_in_everywhere",
+        who_signs_in_where_an_agent_is_done_is_signed_in_everywhere,
+    ),
+    (
+        "an_agent_has_the_pages_that_i_have_and_hears_whose_they_are",
+        an_agent_has_the_pages_that_i_have_and_hears_whose_they_are,
+    ),
+    ("a_sign_in_over_three_sites_is_there_after_a_restart", a_sign_in_over_three_sites_is_there_after_a_restart),
+    (
+        "a_page_beside_others_leaves_what_agents_had_as_soon_as_they_have_mine",
+        a_page_beside_others_leaves_what_agents_had_as_soon_as_they_have_mine,
+    ),
+    ("who_signs_out_is_signed_out_where_agents_were_too", who_signs_out_is_signed_out_where_agents_were_too),
+    ("who_lets_agents_in_while_one_works_stays_who_they_are", who_lets_agents_in_while_one_works_stays_who_they_are),
+    ("a_sign_in_that_lies_with_the_agents_becomes_mine_once", a_sign_in_that_lies_with_the_agents_becomes_mine_once),
     (
         "an_agent_that_gets_the_page_back_asks_before_it_goes_on_as_me",
         an_agent_that_gets_the_page_back_asks_before_it_goes_on_as_me,
@@ -156,6 +172,213 @@ fn who_signs_in_on_a_page_of_an_agent_is_signed_in_everywhere() {
     assert_eq!(w.does(page, r#"return read("css=#who")"#), "auth_token=8c1");
 }
 
+fn title(w: &World, page: nova_pages::PageId, is: &str) {
+    w.until(is, || w.heard(page, |n| matches!(n, News::Title(t) if t == is)));
+}
+
+/// Name and password, by the person's own hand, on the way to their mail.
+fn signs_in_to_mail(w: &World, page: nova_pages::PageId) {
+    for (at, words) in [("name", "ada"), ("word", "ada-word")] {
+        title(w, page, at);
+        w.wait(Duration::from_millis(300));
+        w.touch(page, Touch::Words(words.into()));
+        w.touch(page, Touch::Key("Enter".into()));
+    }
+    title(w, page, "mail of ada");
+}
+
+/// What each of its three sites keeps for whoever has this profile.
+fn kept_by_mail(w: &World, profile: Profile) -> Vec<String> {
+    let sites = ["127.0.0.1", "localhost", "[::1]"];
+    let says = |host: &str| {
+        let page = w.pages.open(profile, &format!("http://{host}:{}/me", w.site.port));
+        w.until("what it keeps", || w.heard(page, |n| matches!(n, News::Loaded { .. })));
+        let said = w.does(page, r#"return read("css=#who")"#);
+        w.pages.close(page);
+        said
+    };
+    sites.map(says).into()
+}
+
+/// An agent opened my mail and was done. I sign in there, in the page beside the talk, and later open it in a tab. The next
+/// agent is in there too (the owner's decision of 29 December 2026), and one that works beside others is not.
+#[cfg_attr(windows, test)]
+fn who_signs_in_where_an_agent_is_done_is_signed_in_everywhere() {
+    let (_data, w) = world();
+    w.pages.rest(Agents::May, vec![]);
+    let mail = w.site.at("/post");
+    let its = w.pages.open_for(w.agent, true, ACCOUNT, &mail);
+    title(&w, its, "post-door");
+    assert_eq!(w.run(its, "return 1").end, End::Done);
+    w.pages.leave(its, w.agent);
+    w.looks(its);
+    signs_in_to_mail(&w, its);
+    let tab = w.open_as(Profile::Mine, "/post");
+    title(&w, tab, "mail of ada");
+    let other = w.pages.open_for(w.agent, true, ACCOUNT, &mail);
+    title(&w, other, "mail of ada");
+    let guest = w.pages.open_for(w.agent, false, ACCOUNT, &mail);
+    title(&w, guest, "post-door");
+}
+
+/// The owner's decision of 29 December 2026: agents have the same pages as people, with a strong word in place of a question.
+/// Not one that works beside others.
+#[cfg_attr(windows, test)]
+fn an_agent_has_the_pages_that_i_have_and_hears_whose_they_are() {
+    let (_data, w) = world();
+    w.pages.rest(Agents::May, vec![]);
+    let mine = w.open_as(Profile::Mine, "/single");
+    w.until("signed in", || w.heard(mine, |n| matches!(n, News::Signed { .. })));
+    // Before anybody knows that I am signed in there it has the same page, and no word that would be a guess.
+    let its = w.pages.open_for(w.agent, true, ACCOUNT, &w.site.at("/session-check"));
+    title(&w, its, "ada");
+    assert_eq!(w.run(its, "return 1").accounts, [""; 0]);
+    let grave = format!("goto({:?}); press(\"Delete all\"); press(\"Look\")", w.site.at("/grave"));
+    let what = |what: &str| (what.to_owned(), site(&w));
+    let answer = w.run(its, &grave);
+    assert_eq!((answer.end, answer.accounts, answer.grave), (End::Done, vec![], vec![what("delete")]));
+    w.pages.sites(vec![(site(&w), Agents::May)]);
+    let answer = w.run(its, &grave);
+    assert_eq!((answer.end, answer.accounts, answer.grave), (End::Done, vec![site(&w)], vec![what("delete")]));
+    assert_eq!(w.does(its, r#"return read("css=#out")"#), "Delete all Look", "nothing was stopped");
+    // To write into a field is no press. Where a press leads elsewhere, it is told with the site where it was.
+    let answer = w.run(its, r#"type("Order number", "12")"#);
+    assert_eq!((answer.end, answer.grave), (End::Done, vec![]));
+    let answer = w.run(its, r#"press("Pay"); waitFor({ address: "localhost" })"#);
+    assert_eq!((answer.end, answer.accounts, answer.grave), (End::Done, vec![site(&w)], vec![what("pay")]));
+    // What I sign in to on its page is mine at once, with no other load.
+    w.pages.leave(its, w.agent);
+    w.does(its, &format!("goto({:?})", w.site.at("/session")));
+    let tab = w.open_as(Profile::Mine, "/me");
+    assert!(w.does(tab, r#"return read("css=#who")"#).contains("auth_token=8c1"));
+    let guest = w.pages.open_for(w.agent, false, ACCOUNT, &w.site.at("/session-check"));
+    title(&w, guest, "nobody");
+    // What I closed is closed, also where nobody knows that I am signed in.
+    w.pages.rest(Agents::May, vec![site(&w)]);
+    w.pages.sites(Vec::<(String, Agents)>::new());
+    let shut = w.pages.open_for(w.agent, true, ACCOUNT, &w.site.at("/session-check"));
+    title(&w, shut, "nobody");
+}
+
+/// No site of the three keeps anything for longer than the browser is open. Nova opens its tabs again.
+#[cfg_attr(windows, test)]
+fn a_sign_in_over_three_sites_is_there_after_a_restart() {
+    let (data, w) = world();
+    let tab = w.open_as(Profile::Mine, "/post");
+    w.looks(tab);
+    signs_in_to_mail(&w, tab);
+    w.wait(Duration::from_secs(2));
+    drop(w);
+    let w = World::new(data.path());
+    let kept = kept_by_mail(&w, Profile::Mine);
+    for (at, mark) in kept.iter().zip(["RPSSecAuth=ada", "MSPAuth=ada", "ESTSAUTH=ada"]) {
+        assert!(at.contains(mark), "{mark}: {kept:?}");
+    }
+}
+
+/// Before that the sign-in stayed with the agents. It becomes mine once, and what is mine already stays as it is.
+#[cfg_attr(windows, test)]
+fn a_sign_in_that_lies_with_the_agents_becomes_mine_once() {
+    let (data, w) = world();
+    let third = format!("http://[::1]:{}/session", w.site.port);
+    let mine = w.pages.open(Profile::Mine, &third);
+    w.until("my own there", || w.heard(mine, |n| matches!(n, News::Loaded { .. })));
+    let its = w.open_as(ACCOUNT, "/post");
+    title(&w, its, "post-door");
+    // The engine of Windows forgets what ends with the browser as soon as the last page of a place is closed. What is still
+    // there after an update is what lasts.
+    let lasts = if cfg!(windows) { "&lasts" } else { "" };
+    w.pages.go(its, &format!("http://localhost:{}/post-enter?state=n7&user=ada&pass=ada-word{lasts}", w.site.port));
+    title(&w, its, "mail of ada");
+    w.wait(Duration::from_secs(5));
+    assert!(!data.path().join("one-set.txt").exists(), "who lets agents ask keeps both apart");
+    // Else it goes on as mine, and its site signs in anew where I was, whatever moves.
+    w.pages.close(its);
+    w.pages.rest(Agents::May, vec![]);
+    let next = w.open_as(Profile::Mine, "/one");
+    w.until("the next page of mine", || w.heard(next, |n| matches!(n, News::Loaded { .. })));
+    w.until("the move", || data.path().join("one-set.txt").exists());
+    w.pages.rest(Agents::Ask, vec![]);
+    let before = kept_by_mail(&w, ACCOUNT);
+    assert!(before[1] == "nobody" && before[2].contains("ESTSAUTH=ada"), "it is in one place: {before:?}");
+    // Whoever may not have mine gets neither that nor what was left there.
+    w.pages.rest(Agents::May, vec![]);
+    assert_eq!(kept_by_mail(&w, ACCOUNT), ["nobody"; 3]);
+    // It is there after a restart too, though I never went there since.
+    drop(w);
+    let w = World::new(data.path());
+    let kept = kept_by_mail(&w, Profile::Mine);
+    assert!(kept[0].contains("RPSSecAuth=ada") && kept[1].contains("MSPAuth=ada"), "{kept:?}");
+    assert_eq!(kept[2], "auth_token=8c1", "mine stays as it was");
+}
+
+/// I say yes while an agent has a page open, on which somebody else is signed in. I stay who I am there, and so I am on its
+/// page, whatever its sites add by themselves.
+#[cfg_attr(windows, test)]
+fn who_lets_agents_in_while_one_works_stays_who_they_are() {
+    let (data, w) = world();
+    let enter = |who: &str| format!("http://localhost:{}/post-enter?state=n7&user={who}&pass={who}-word", w.site.port);
+    let [mine, its] = [(Profile::Mine, "bob"), (ACCOUNT, "ada")].map(|(profile, who)| {
+        let page = w.open_as(profile, "/post");
+        title(&w, page, "post-door");
+        w.pages.go(page, &enter(who));
+        title(&w, page, "mail of ada");
+        page
+    });
+    // One more, on the site that signs in anew by itself.
+    w.pages.go(mine, &format!("http://[::1]:{}/session", w.site.port));
+    w.wait(Duration::from_secs(1));
+    let signed = |of: &[String]| of[1].contains("MSPAuth=bob") && of[2].contains("auth_token=8c1");
+    assert!(signed(&kept_by_mail(&w, Profile::Mine)), "the specimen");
+    assert!(kept_by_mail(&w, ACCOUNT)[1].contains("MSPAuth=ada"), "the specimen");
+    w.clear();
+    w.pages.rest(Agents::May, vec![]);
+    w.until("its page to begin anew", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+    w.open_as(Profile::Mine, "/one");
+    w.until("the move", || data.path().join("one-set.txt").exists());
+    w.wait(Duration::from_secs(1));
+    let kept = kept_by_mail(&w, Profile::Mine);
+    assert!(signed(&kept) && !kept[1].contains("ada"), "{kept:?}");
+    let who = format!(r#"goto("http://localhost:{}/me"); return read("css=#who")"#, w.site.port);
+    let sent = w.does(its, &who);
+    assert!(sent.contains("MSPAuth=bob") && !sent.contains("ada"), "{sent}");
+}
+
+/// In the place that agents had there can be a sign-in of mine. Whoever works beside others is out of it at once, and not
+/// only with the next page.
+#[cfg_attr(windows, test)]
+fn a_page_beside_others_leaves_what_agents_had_as_soon_as_they_have_mine() {
+    let (_data, w) = world();
+    let guest = w.pages.open_for(w.agent, false, ACCOUNT, &w.site.at("/session"));
+    w.until("signed in", || w.heard(guest, |n| matches!(n, News::Loaded { .. })));
+    let who = format!(r#"goto({:?}); return read("css=#who")"#, w.site.at("/me"));
+    assert!(w.does(guest, &who).contains("auth_token=8c1"), "the specimen");
+    w.clear();
+    w.pages.rest(Agents::May, vec![]);
+    w.until("it loads again", || w.heard(guest, |n| matches!(n, News::Loaded { .. })));
+    assert_eq!(w.does(guest, r#"return read("css=#who")"#), "nobody");
+}
+
+/// What lies of a site with the agents from before goes with it, else it could come back.
+#[cfg_attr(windows, test)]
+fn who_signs_out_is_signed_out_where_agents_were_too() {
+    let (_data, w) = world();
+    let me = |profile| {
+        let page = w.open_as(profile, "/me");
+        let said = w.does(page, r#"return read("css=#who")"#);
+        w.pages.close(page);
+        said
+    };
+    for profile in [ACCOUNT, Profile::Mine] {
+        let page = w.open_as(profile, "/session");
+        w.until("signed in", || w.heard(page, |n| matches!(n, News::Loaded { .. })));
+        assert!(me(profile).contains("auth_token=8c1"));
+    }
+    w.pages.sign_out(&w.site.at("/home"));
+    w.wait(Duration::from_secs(3));
+    assert_eq!([me(Profile::Mine), me(ACCOUNT)], ["nobody", "nobody"]);
+}
+
 /// What the page asks for says it in every language, and what an agent says beside that may be about anything.
 #[cfg_attr(windows, test)]
 fn a_page_i_am_handed_is_loaded_anew_only_when_it_is_for_signing_in() {
@@ -249,6 +472,7 @@ fn a_site_says_by_its_own_cookie_that_i_am_signed_in() {
         by: w.agent,
         want: Want::Run { program: "pause(8)".into(), folder: None },
         limit: Duration::from_secs(20),
+        alone: None,
     };
     let ended: Rc<RefCell<Option<End>>> = Rc::default();
     let into = ended.clone();
@@ -405,8 +629,12 @@ fn an_agent_has_my_sign_in_only_where_i_let_it_and_only_there() {
     // It comes there in the middle of its work: it stops at the door, and says how far it came.
     let theirs = |id| w.pages.leave(id, w.agent);
     theirs(its);
-    let asks =
-        |by, program: String| Ask { by, want: Want::Run { program, folder: None }, limit: Duration::from_secs(20) };
+    let asks = |by, program: String| Ask {
+        by,
+        want: Want::Run { program, folder: None },
+        limit: Duration::from_secs(20),
+        alone: None,
+    };
     let page = w.opens(ACCOUNT, &other);
     let second = Uuid::from_u128(77);
     let said: Rc<RefCell<Option<Answer>>> = Rc::default();
@@ -484,6 +712,10 @@ fn an_agent_that_is_not_for_my_sign_ins_is_nobody_also_where_all_may() {
     // Closed without a question, also for one that may.
     w.pages.sites(vec![(site(&w), Agents::Never)]);
     let answer = w.run(its, WHO);
+    assert_eq!((answer.end, &*answer.text), (End::Done, "nobody"));
+    // Nor for a run of a routine, whatever it may press there.
+    let always = Alone { always: vec![site(&w)], once: None };
+    let answer = crate::alone::runs(&w, its, WHO, always);
     assert_eq!((answer.end, &*answer.text), (End::Done, "nobody"));
 }
 

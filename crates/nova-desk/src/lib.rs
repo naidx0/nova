@@ -2821,6 +2821,18 @@ impl Desk {
         all.map(|(_, ask)| row::question(ask, false)).collect()
     }
 
+    /// The page before whose press a run of a routine stopped, as it stood then.
+    pub fn press_seen(&self, thing: ThingId) -> Option<Shot<'_>> {
+        let (_, ask) = self.open_asks(thing).filter(|_| !self.stopping(thing)).next()?;
+        let nova_model::AskKind::Choice { options, .. } = &ask.kind else { return None };
+        let is = options.iter().map(|it| &*it.label).eq(nova_model::PRESS_MAY);
+        let chat = self.chat(thing).filter(|_| is)?;
+        let n = chat.items().find(|it| it.id.0 == ask.id.0)?.n;
+        let ran =
+            |it: &&nova_model::Item| matches!(&it.body, Body::Did(did) if did.what == nova_model::tools::What::Ran);
+        chat.items().filter(|it| it.n < n).filter(ran).max_by_key(|it| it.n).and_then(row::seen)
+    }
+
     /// The person has answered all it asked, and its computer has not said yet that it knows.
     pub fn is_answered(&self, need: Need) -> bool {
         let Need::Asks(thing) = need else { return false };

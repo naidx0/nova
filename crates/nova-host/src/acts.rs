@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
-    servers,
+    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, presses, rooms,
+    routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     waiting, windows, words,
@@ -585,6 +585,7 @@ pub fn perform(
             let own = item.run.is_none().then(|| asked.clone());
             let thing = item.thing;
             w.put_item(item)?;
+            presses::heard(w, *ask)?;
             let said = match own {
                 Some(own) => tools::answered(w, thing, ItemId(ask.0), &own, answer, by)?,
                 None => None,

@@ -349,7 +349,9 @@ impl Desk {
             let name: String = it.name.chars().take(TITLE).collect();
             (does::one(does::WINDOW, &it.id.0.to_string(), name.trim()), "Lent to this session")
         });
-        let own = does::ALL.iter().filter(|it| may(it.tool)).map(|it| (format!("{TOOL}{}", it.key), it.about));
+        // A run opens pages, and no command.
+        let may = |it: &does::Does| may(it.tool) && !(it.key == "terminal" && who.contains(&ALONE));
+        let own = does::ALL.iter().filter(|it| may(it)).map(|it| (format!("{TOOL}{}", it.key), it.about));
         lent.chain(own).filter_map(|(what, about)| tool(OURS[0], what, about, plain)).collect()
     }
 

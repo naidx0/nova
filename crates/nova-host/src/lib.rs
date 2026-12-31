@@ -40,6 +40,7 @@ mod picks;
 mod pieces;
 mod place;
 mod plans;
+mod presses;
 #[cfg(feature = "pretend")]
 mod pretend;
 #[cfg(feature = "pretend")]
@@ -339,6 +340,8 @@ struct Host {
     tools: Option<(PathBuf, Vec<String>)>,
     passes: tools::Passes,
     hands: tools::Hands,
+    /// Where agents heard in this turn that they are in an account of the person.
+    warned: Mutex<HashMap<ThingId, (nova_model::RunId, Vec<String>)>>,
     /// The agents with another sign-in than their first, once each: one of them asks for all what is used of the plan.
     accounts: Mutex<HashMap<String, Arc<dyn Agent>>>,
     lends: windows::Lends,
@@ -599,6 +602,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         deleted: Notify::new(),
         tools,
         passes: tools::Passes::default(),
+        warned: Mutex::default(),
         hands: tools::Hands::default(),
         logs: Mutex::default(),
         prices: Mutex::default(),
@@ -1307,6 +1311,8 @@ impl Host {
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
                     core.says_unheard();
+                    // A routine can wait for a window.
+                    self.routine.notify_one();
                 }
             }
             Up::Open { thing, since, last } => {

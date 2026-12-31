@@ -2488,7 +2488,13 @@ async fn what_it_is_started_with_reaches_the_program() {
 async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
     const START: &str = include_str!("../../nova-host/tests/start.md");
     let web = "For the web use Nova's browser: `open` an address, then `read` and `run`";
+<<<<<<< the-base
     let signed_in = "You have their sign-ins";
+||||||| 912dc0e7d5
+    let signed_in = "It has their sign-ins";
+=======
+    let signed_in = "Signed in as they allow";
+>>>>>>> as-it-was
     let done = "What they said to do is done, without a question";
     let sentences: [(&str, &[&str]); 20] = [
         ("Open the browser and look at my orders", &[web, signed_in]),

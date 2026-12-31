@@ -38,9 +38,23 @@ pub fn goes(
 ) -> Result<Goes> {
     let set = w.thing(nova)?.map_or(Browser::Nova, |it| it.browser);
     let who = if away.who.is_empty() { tool.clone() } else { Tool::Other(away.who.clone()) };
+<<<<<<< the-base
     let rights = health::rights_with(w, thing, Some(agent))?;
     if rights == Rights::Reads || routines::alone(w, thing)? || rooms::table(w, thing)?.is_some() {
         return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks });
+||||||| 912dc0e7d5
+    if health::rights_of(w, thing)? == Rights::Reads || routines::alone(w, thing)? || rooms::table(w, thing)?.is_some()
+    {
+        return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks(None) });
+=======
+    let room = rooms::table(w, thing)?.is_some();
+    if !room && routines::alone(w, thing)? {
+        // Nobody sits there to say yes to another one, whatever they set for themselves.
+        return Ok(Goes::Here);
+    }
+    if room || health::rights_of(w, thing)? == Rights::Reads {
+        return Ok(if is_command(tool) { Goes::Never } else { Goes::Asks(None) });
+>>>>>>> as-it-was
     }
     Ok(match set {
         // With Bypass nobody is asked, and who is asked before each step is so by the program itself.

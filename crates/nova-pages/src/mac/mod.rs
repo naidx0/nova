@@ -112,6 +112,8 @@ struct Inner {
     extensions: OnceCell<Option<Rc<extensions::Extensions>>>,
     /// The cookies of the person's own pages, once one was there.
     cookies: OnceCell<Retained<WKHTTPCookieStore>>,
+    /// See `moves_over`.
+    moved: Cell<bool>,
     /// The sites the person opened though they proved nothing, each with what it showed. Until Nova ends.
     anyway: RefCell<HashMap<String, Retained<NSArray>>>,
     /// The sites that may know where the person is, until Nova ends.
@@ -175,6 +177,7 @@ impl Pages {
             maker: RefCell::new(crate::signs::MAKER.into()),
             extensions: OnceCell::new(),
             cookies: OnceCell::new(),
+            moved: Cell::new(false),
             anyway: RefCell::default(),
         })))
     }
@@ -339,6 +342,9 @@ impl Inner {
     /// How a page of this profile is made.
     fn how(&self, profile: Profile) -> Result<Retained<WKWebViewConfiguration>, String> {
         let store = self.store(profile)?;
+        if profile == Profile::Mine {
+            self.moves_over(&store);
+        }
         // SAFETY: made on the main thread before any page knows it.
         unsafe {
             let how = WKWebViewConfiguration::new(self.main);

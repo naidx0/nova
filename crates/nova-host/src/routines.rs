@@ -39,6 +39,9 @@ use uuid::Uuid;
 /// Under these names the store keeps what no window sees: what lies behind a run, what is to be begun beside its time,
 /// and what happened that a routine has heard of.
 const BEHIND: &str = "run";
+/// A run that came to nothing without a window, by its routine.
+const NEEDS: &str = "routine-needs-window";
+const OPEN_NOVA: &str = "Open Nova, and it runs.";
 const SOON: &str = "soon";
 const MET: &str = "met";
 /// So many runs a routine shows.
@@ -222,6 +225,24 @@ pub fn alone(w: &Write, thing: ThingId) -> Result<bool> {
     }
     // Nobody knows where it comes from, so it may less.
     Ok(true)
+}
+
+/// Whose run this is, or whose helper, and what that one is told to do.
+pub fn of(w: &Write, thing: ThingId) -> Result<Option<(RoutineId, String)>> {
+    let mut at = thing;
+    for _ in 0..8 {
+        if let Some(id) = w.thing(at)?.and_then(|thing| thing.routine) {
+            return Ok(w.routine(id)?.map(|it| (id, it.what)));
+        }
+        let Some(by) = w.chain(at)?.by else { return Ok(None) };
+        at = by;
+    }
+    Ok(None)
+}
+
+/// Its page needs a window, and there is none. It is begun again when there is one.
+pub fn needs_window(w: &mut Write, thing: ThingId) -> Result<()> {
+    of(w, thing)?.map_or(Ok(()), |(id, _)| w.keep(NEEDS, id.0, Some(&true)))
 }
 
 /// What the person does with a routine, and what Nova does for them.
@@ -418,6 +439,8 @@ struct Look<'a, 'b> {
     price: &'a dyn Fn(&str, &str) -> Option<Price>,
     /// For so long nobody looked.
     slept: Ms,
+    /// One is open on this computer.
+    window: bool,
     orders: Vec<(ThingId, Order)>,
     /// When there is something to do next.
     next: Option<Ms>,
@@ -441,11 +464,12 @@ impl Host {
         let Some(asks) = asks else { return Ok((now(), again)) };
         let who = if asks { Some(self.who_works_alone().await) } else { None };
         let price = self.price();
+        let window = self.core().has_window();
         let done = self.change(|w| {
             // By the clock that this look goes by, or one that jumps on the way to it is not noticed.
             let slept = Some(w.now - last).filter(|it| *it > SLEPT).unwrap_or(0);
             let (orders, nova) = (vec![], self.nova);
-            let mut look = Look { w, nova, who, can, price: &price, slept, orders, next: again };
+            let mut look = Look { w, nova, who, can, price: &price, slept, window, orders, next: again };
             look.all()?;
             Ok(((look.w.now, look.next), look.orders))
         });
@@ -515,6 +539,14 @@ impl Look<'_, '_> {
                 self.due(it)?;
             }
         }
+        for it in all.iter().filter(|it| self.window && runs(it).is_none()) {
+            if self.needs(it)? {
+                self.w.keep::<bool>(NEEDS, it.id.0, None)?;
+                if it.paused.is_none() {
+                    again(self.w, it.id)?;
+                }
+            }
+        }
         for (id, soon) in self.w.all_kept::<Soon>(SOON)? {
             let it = all.iter_mut().find(|it| it.id == soon.routine);
             // One thing after the other: what happened is not forgotten because it is at the last one.
@@ -541,6 +573,10 @@ impl Look<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn needs(&self, it: &Routine) -> Result<bool> {
+        Ok(self.w.kept::<bool>(NEEDS, it.id.0)?.is_some())
     }
 
     fn waits_until(&mut self, at: Ms) {
@@ -612,6 +648,11 @@ impl Look<'_, '_> {
             Some((Why::Failed(words), _)) => self.wrong(it, words.clone(), Some(&behind))?,
             Some((Why::Limit { .. }, _)) => self.wrong(it, "The plan's limit is reached.".into(), None)?,
             Some((Why::Stopped, _)) | None => self.came(it, Came::Stopped),
+            Some((Why::Done, _)) if self.needs(it)? => {
+                it.today.1 = it.today.1.saturating_sub(1);
+                self.came(it, Came::LeftOut { why: OPEN_NOVA.into(), times: 1 });
+                self.tell(it, Some(id), OPEN_NOVA)?;
+            }
             Some((Why::Done, run)) => {
                 let says = last(run).unwrap_or_else(|| "Done.".into());
                 if says.to_lowercase().starts_with(CANNOT) {
@@ -770,6 +811,8 @@ impl Look<'_, '_> {
         }
         if runs(it).is_some() {
             left_out(it, now, day, "It was still at the one before.".into());
+        } else if self.needs(it)? {
+            left_out(it, now, day, OPEN_NOVA.into());
         } else if now - due > DAY {
             left_out(it, now, day, format!("It was due {}, more than a day ago.", said(due, now)));
             let words = format!("This was due {}, and the computer was off. I did not do it so late.", said(due, now));

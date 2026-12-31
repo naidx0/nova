@@ -198,7 +198,7 @@ impl Inner {
         let them = self.extended().filter(|_| page.extended());
         let own = them.and_then(|_| self.own(page.address.borrow().as_deref()?));
         page.own.set(own.is_some());
-        let how = own.map_or_else(|| self.how(page.uses()), Ok)?;
+        let how = own.map_or_else(|| self.how(page.lies_in()), Ok)?;
         // SAFETY: made on the main thread before any page knows it.
         them.iter().for_each(|them| unsafe { how.setWebExtensionController(Some(&them.controller)) });
         Ok(how)

@@ -1311,6 +1311,61 @@ fn a_question_without_choices_has_its_field_in_the_inbox() {
     s.until("it is answered", |s| !waits(s, one));
 }
 
+/// Before a press a run of a routine stops, and what it had in front of it stands with the question. No other question has it.
+#[test]
+fn the_question_before_a_press_shows_the_page() {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Did, Down, Item, ItemId, Wants, tools::What};
+    for (all, shown) in [(nova_model::PRESS_MAY, 1), (["Red", "Green", "Blue"], 0)] {
+        let mut s = Screen::new();
+        let one = asks(&mut s, "tool ask {\"question\": \"Which one?\"}\nwait");
+        let picture = crate::talk::tests::page_png(&s, "stopped.png", [246, 246, 248, 255]);
+        let options = all.map(|label| Choice { label: label.into(), note: String::new() }).into();
+        let ask = Ask {
+            id: AskId::new(),
+            kind: AskKind::Choice { options, many: false, free: false },
+            text: "Press \"Send\" at shop.example?".into(),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: Wants::Leave,
+            state: AskState::Open,
+        };
+        let ran = Did {
+            drew: None,
+            sorted: None,
+            what: What::Ran,
+            thing: None,
+            name: "Orders".into(),
+            no: None,
+            picture: Some(picture),
+            sign_in: Some(false),
+            set: None,
+            said: None,
+            leads: None,
+            shown: false,
+        };
+        let (rev, at) = (900, crate::nova::now());
+        let items = [(ItemId::new(), Body::Did(ran)), (ItemId(ask.id.0), Body::Ask(ask))].into_iter().zip(1..);
+        let items = items.map(|((id, body), n)| Item { id, thing: one, n, rev, at, run: None, stands: None, body });
+        let down = Down::Items { thing: one, rev, items: items.collect(), older: Some(false), anew: true };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+        inbox(&mut s);
+        s.until("the question", |s| s.says(".centre").contains("Press \"Send\" at shop.example?"));
+        s.run(400.0);
+        assert_eq!(s.all(".need-shot .seen-shot").len(), shown, "{}", s.says(".centre"));
+        if shown > 0 {
+            for look in ["night", "black", "dusk"] {
+                s.window.nova.act(|d| _ = d.set("frame", look));
+                s.still(&format!("press-{look}"));
+            }
+            s.press(".need-shot .seen-shot");
+            s.until("the picture whole", |s| !s.window.nova.desk.tools_of(one).is_empty());
+        }
+    }
+}
+
 /// Both times go on by themselves, and the second stood where the first belongs.
 #[test]
 fn a_sentence_that_an_agent_used_says_where_it_came_from_too() {

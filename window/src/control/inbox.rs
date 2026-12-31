@@ -241,6 +241,13 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             }
             for (i, words) in card.speaks.iter().enumerate(), key = i { <p class="need-why">{words}</p> }
             <div class="need-shows">{|doc: &mut Document, host| shows(doc, host, nova, through, at, card, reply.is_some())}</div>
+            if let At::Need(Need::Asks(thing)) = at && let Some(shot) = nova.desk.press_seen(thing) {
+                <div class="need-shot">{|doc: &mut Document, host| {
+                    let node = ui!(retain doc, host => <div></div>);
+                    crate::talk::sees::read_stands(doc, node, nova, thing, (vec![shot.clone()], 0, true));
+                    node
+                }}</div>
+            }
             if let Some((head, lines)) = card.checked.split_first() {
                 <div class="need-checked" role="status">
                     <p class="need-would">if reads { {|doc: &mut Document, at| signs::work(doc, at, Shape::Read)} }<span>{&head.1}</span></p>

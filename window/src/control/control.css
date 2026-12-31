@@ -123,6 +123,8 @@
 .need-bright { color: var(--words); }
 .need-small, .need-came { font: var(--second); color: var(--words3); }
 .need-command { margin-top: 4px; padding: 11px 16px; border-radius: var(--r-pane); background: var(--kind); font: var(--code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+/* The picture of a page has the place that it has in a talk, and here nothing stands left of it. */
+.need-shot { margin-left: -26px; }
 .need-by { margin: 14px 0 6px; font: var(--end); color: var(--words3); }
 .need-paper, .need-editor textarea { width: 100%; padding: 12px 16px; border-radius: var(--r-pane); background: var(--surface); font: var(--talk); color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
 .need-editor textarea { display: block; margin-bottom: 20px; field-sizing: content; min-height: 98px; max-height: 420px; }

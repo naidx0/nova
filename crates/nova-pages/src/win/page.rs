@@ -64,6 +64,10 @@ pub struct Own {
     pub refused: RefCell<Vec<(String, May)>>,
     /// The engine's name of the page's own frame.
     pub main: RefCell<String>,
+    /// It looks into the place that agents had before.
+    pub is_from_before: Cell<bool>,
+    /// The addresses that sent it on since it was last looked at what sites keep.
+    pub ways: RefCell<Vec<String>>,
     /// What it was let do since this document came, each site in it with its own.
     pub given: RefCell<Vec<(String, May)>>,
     /// The person silenced it.
@@ -150,7 +154,7 @@ impl Page {
         if shut && !shuts(&inner.data, &inner.shut_began) {
             return self.tell(News::Failed(NOT_SHUT.into()));
         }
-        let profile = if shut { SHUT.into() } else { profile_name(self.uses()) };
+        let profile = if shut { SHUT.into() } else { profile_name(self.lies_in()) };
         self.starting.set(true);
         let (page, made_by) = (self.same_profile(), engine.clone());
         let done = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, by| {
@@ -268,6 +272,7 @@ impl Page {
             }
         }
         self.shared.note(|board| board.open = true);
+        self.up.upgrade().iter().for_each(|inner| inner.moves_over(self));
         self.cast();
         if !self.awake() {
             self.rest();
@@ -1016,7 +1021,16 @@ impl Page {
 
     /// The cookies that go to this address.
     pub fn cookies(&self, address: &str, done: impl FnOnce(Value) + 'static) {
-        let ask = json!({ "urls": [address] });
+        self.cookies_of(&[address.to_owned()], done);
+    }
+
+    /// All that is kept for whoever this page works as.
+    pub fn all_cookies(&self, done: impl FnOnce(Value) + 'static) {
+        self.call("", "Network.getAllCookies", &json!({}), Box::new(move |all| done(all.unwrap_or_default())));
+    }
+
+    pub fn cookies_of(&self, addresses: &[String], done: impl FnOnce(Value) + 'static) {
+        let ask = json!({ "urls": addresses });
         self.call("", "Network.getCookies", &ask, Box::new(move |all| done(all.unwrap_or_default())));
     }
 

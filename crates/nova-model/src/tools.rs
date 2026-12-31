@@ -877,7 +877,32 @@ pub const COMPUTER: &str = "nova:computer/";
 pub const BROWSER: &str = "For the web use Nova's browser: `open` an address, then `read` and `run`. No other one, and no curl where a \
                            sign-in is needed, unless they name one or this one cannot do it.";
 /// Whether that is for each site, for all or for none they say themselves.
-pub const SIGNED_IN: &str = "It has their sign-ins once they say yes.";
+pub const SIGNED_IN: &str = "Signed in as they allow.";
+
+/// The top line of an answer when an agent first stands in an account of the person in a turn. `alone`: nobody sits there.
+pub fn in_account(site: &str, alone: bool) -> String {
+    if alone {
+        return format!(
+            "CAREFUL: you are in the person's own account at {site}. Read, search and fill in freely. Before you press what \
+             sends, buys, deletes or cannot be told, Nova stops and asks them itself, so never ask for that with `ask`. Do not \
+             fill in what the site takes at once, as a setting or a note that saves itself: Nova cannot see that."
+        );
+    }
+    format!(
+        "CAREFUL: you are in the person's own account at {site}. What you do here is real, and Nova cannot take it back. Read \
+         freely. Do not delete, send, buy, publish, or change settings, passwords or members unless they asked for exactly \
+         that. Else ask them first with `ask`."
+    )
+}
+
+/// The same after a press whose name says that nobody takes it back. Also where nobody knows whether they are signed in.
+pub fn pressed_there(what: &str, site: &str) -> String {
+    format!(
+        "CAREFUL: you pressed what says \"{what}\" at {site}, where you have the person's own sign-ins. If they did not ask for \
+         exactly this, stop and tell them now."
+    )
+}
+
 /// Among the files of a message about who helps: the id of each that it is for, because two can have one name.
 pub const HELPER: &str = "nova:helper/";
 

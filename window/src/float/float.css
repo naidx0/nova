@@ -57,3 +57,4 @@ body > .pop.closing .mi.chosen { animation: none; }
 .note { grid-row: 1; grid-column: 1; max-width: min(560px, 100% - 32px); padding: 7px 16px; border-radius: var(--r-pane); font: var(--interface); }
 .note.stays { display: flex; align-items: center; gap: 6px; padding-top: 10px; padding-bottom: 10px; padding-right: 8px; pointer-events: auto; }
 .note.stays span { flex: 1; min-width: 0; padding-right: 10px; overflow-wrap: anywhere; }
+.note.stays span i { display: block; font-style: normal; color: var(--on-glass); }

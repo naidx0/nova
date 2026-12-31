@@ -121,7 +121,12 @@ impl Desk {
 
     /// Whether agents work with the sign-ins of the person. A site that they answered for keeps its own.
     pub fn sign_ins(&self) -> SignIns {
-        self.taste.sign_ins
+        if self.taste.sign_ins == SignIns::Untold { SignIns::Ask } else { self.taste.sign_ins }
+    }
+
+    /// They had an older Nova and did not say yet whether agents may have their sign-ins.
+    pub fn wonders_about_sign_ins(&self) -> bool {
+        self.taste.sign_ins == SignIns::Untold
     }
 
     pub fn signed(&self) -> &std::collections::BTreeMap<String, bool> {
@@ -288,7 +293,8 @@ impl Desk {
         let choice = it.all.iter().find(|it| it.0 == to).or_else(|| it.all.iter().find(same)).map(|it| it.0.clone());
         let (at, known) = (here(self), choice.is_some());
         let to = choice.unwrap_or_else(|| to.to_owned());
-        if known && to == it.now {
+        // Who was not asked yet answers also with what is so now.
+        if known && to == it.now && !(key == SIGN_INS && self.wonders_about_sign_ins()) {
             return true;
         }
         match key {
