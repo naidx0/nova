@@ -264,7 +264,9 @@ impl Over {
     fn held_in(&self, doc: &Document) -> Option<Held> {
         let kept = doc.state::<Kept>(doc.root());
         let Some(asks) = &self.asks else {
-            return with(kept.and_then(|it| it.all.get(&self.place)).cloned(), self.held.clone().map(|it| it.1));
+            let held = with(kept.and_then(|it| it.all.get(&self.place)).cloned(), self.held.clone().map(|it| it.1));
+            // It stands here because its agent waits for it: a "Not now" of before was never heard.
+            return held.map(|it| Held { away: None, ..it });
         };
         let (ids, held) = kept.and_then(|it| it.asks.get(&asks.thing)).cloned().unzip();
         let known = self.held.clone().or(ids.zip(held.clone()));
@@ -901,6 +903,8 @@ fn opens(doc: &mut Document, at: NodeId, to: usize) {
         return;
     }
     fits(doc, at);
+    // Asked for where it stands it is laid out first.
+    doc.rect(list);
     for (node, was) in stood {
         if !doc.contains(node) {
             continue;
@@ -919,7 +923,9 @@ pub fn fits(doc: &mut Document, at: NodeId) {
         return;
     }
     let (Some(list), Some(body)) = (drawn_in(doc, at, ".ask-list"), drawn_in(doc, at, OPEN)) else { return };
-    let own = doc.box_size(body).h / doc.current_zoom(body);
+    // Asked for its zoom it is laid out first.
+    let zoom = doc.current_zoom(body);
+    let own = doc.box_size(body).h / zoom;
     if doc.state_mut::<Card>(at).is_some_and(|it| (std::mem::replace(&mut it.own, own) - own).abs() > 0.1) {
         doc.style(list).var("--own", &format!("{own}px"));
     }

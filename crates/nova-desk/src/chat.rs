@@ -853,10 +853,16 @@ impl Chat {
         let (mut works, mut spoke, mut waits, mut back) = (false, false, false, None);
         for item in self.newest() {
             match &item.body {
-                Body::Said(_) if back.is_none() && !spoke && !waits && was_taken_back(item) => back = self.card_of(item),
+                Body::Said(_) if back.is_none() && !spoke && !waits && was_taken_back(item) => {
+                    back = self.card_of(item)
+                }
                 Body::Said(said) if said.left_out || said.sent == Sent::TakenBack => {}
                 Body::Said(said) if matches!(said.by, Who::Me | Who::Person(_)) => {
-                    if is_unread(item) { waits = true } else { spoke = true }
+                    if is_unread(item) {
+                        waits = true
+                    } else {
+                        spoke = true
+                    }
                 }
                 // What was said into a turn begins none, and at a limit it waits for hours before it does.
                 Body::Ended(it) if spoke || waits && !matches!(it.why, Why::Limit { .. }) => return back,
