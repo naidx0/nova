@@ -172,10 +172,10 @@ fn what_twenty_tabs_hold() {
 }
 
 /// All that one sees of the talk in front, but how long ago it was: what it says, where it stands and whether a picture is
-/// there.
-fn sees(s: &Screen) -> Vec<String> {
+/// there, and how many of those are tiny.
+fn sees(s: &Screen) -> (Vec<String>, usize) {
     let ui = &s.window.ui;
-    let (mut all, mut open) = (vec![], vec![s.one(".talk")]);
+    let (mut all, mut tiny, mut open) = (vec![], 0, vec![s.one(".talk")]);
     while let Some(node) = open.pop() {
         let it = ui.node(node);
         if it.is_text() || ui.has_class(node, "told") {
@@ -185,22 +185,25 @@ fn sees(s: &Screen) -> Vec<String> {
         if r.y < 900.0 && r.y + r.h > 0.0 && !ui.has_class(node, "talk-rows") {
             let words = it.children.iter().filter(|it| ui.node(**it).is_text()).map(|it| ui.text_content(*it));
             let stage = ui.painted::<Stage>(node);
+            tiny += usize::from(stage.as_ref().is_some_and(|it| it.is_tiny));
             let look = crate::talk::sees::drawn(ui, node);
+            tiny += usize::from(look.as_ref().is_some_and(|it| it.starts_with("a tiny ")));
             let picture = stage.is_some() || look.is_some();
             let [x, y, w, h] = [r.x, r.y, r.w, r.h].map(f32::round);
             all.push(format!("{} at {x} {y}, {w} by {h}, a picture: {picture}", words.collect::<String>()));
         }
         open.extend(it.children.iter().rev());
     }
-    all
+    (all, tiny)
 }
 
-/// However long it lay behind another tab: nothing of a talk comes later than its first picture, and nothing moves.
+/// However long it lay behind another tab: nothing of a talk comes later than its first picture, and nothing moves. Only its
+/// pictures have fewer dots for a moment when that was more than five minutes.
 #[test]
 fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
     let (mut s, _engine) = apart();
     let all = tabs(&mut s, 0, 2, 3);
-    s.until("its pictures", |s| sees(s).iter().any(|it| it.ends_with("true")));
+    s.until("its pictures", |s| sees(s).0.iter().any(|it| it.ends_with("true")));
     let comes_back = |s: &mut Screen, after: f64| {
         s.window.nova.act(|d| d.go(View::Thing(all[0])));
         s.run(300.0);
@@ -209,14 +212,17 @@ fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
         s.frame();
     };
     comes_back(&mut s, 1.0);
-    let was = sees(&s);
+    let (was, tiny) = sees(&s);
     let pictures = was.iter().filter(|it| it.ends_with("true")).count();
-    assert!(was.len() > 100 && pictures > 0, "{} parts, {pictures} pictures", was.len());
-    for after in [61.0, 301.0, 3_600.0] {
+    assert!(was.len() > 100 && pictures > 0 && tiny == 0, "{} parts, {pictures} pictures, {tiny} tiny", was.len());
+    for (after, all_tiny) in [(61.0, false), (301.0, true), (3_600.0, true)] {
         comes_back(&mut s, after);
-        let is = sees(&s);
+        let (is, tiny) = sees(&s);
         let other: Vec<_> = is.iter().filter(|it| !was.contains(it)).collect();
         assert!(other.is_empty() && is.len() == was.len(), "after {after} s: {other:#?}");
+        assert_eq!(tiny, if all_tiny { pictures } else { 0 }, "after {after} s");
+        s.until("they are whole again", |s| sees(s).1 == 0);
+        assert_eq!(sees(&s).0, was, "after {after} s, and a moment later");
     }
 }
 
