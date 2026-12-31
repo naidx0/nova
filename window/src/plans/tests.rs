@@ -9,6 +9,7 @@ use nova_model::{
 };
 use serde_json::{Value, json};
 use stencil_ui::a11y::audit::audit;
+use stencil_ui::css::Property;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::{Field, Plans, field_id};
@@ -903,6 +904,28 @@ fn a_plan_that_its_agent_removed_is_a_line_with_undo_in_the_talk() {
 
 fn offer() -> Shop {
     Shop::unopened(json!({"title":"Do you want a PR?", "steps":[{"words":"say A pull request"}]}))
+}
+
+/// It was dark on dark. 4.5 to 1 is for what is read (WCAG 2, 1.4.3), and here as it is drawn: the ground can be glass.
+#[test]
+fn start_on_a_new_plan_can_be_read_in_every_look() {
+    let mut shop = offer();
+    shop.s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let start = shop.s.one(&format!("#start-{}", shop.home));
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        shop.s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        shop.s.over_nothing();
+        shop.s.run(400.0);
+        let [x, y, _, h] = shop.s.rect(start);
+        let ground = shop.s.image().pixel(x as u32 + 10, (y + h / 2.0) as u32).rgb();
+        let ink = shop.s.window.ui.node(start).style().computed.color(Property::Color).to_rgba8().rgb();
+        let is = ink.contrast(ground);
+        if is < 4.5 {
+            wrong.push(format!("{}: {ink:?} on {ground:?} has {is:.2}", look.name()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

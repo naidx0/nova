@@ -214,6 +214,12 @@ fn pictures_of_a_plan_that_is_put_away() {
         two.a.run(300.0);
         two.a.shot("4-under-the-pointer-1440");
     }
+    // The other way to say it, only to choose between the two.
+    if let Some(words) = two.a.all(".plan-off .fades").first().copied() {
+        two.a.window.ui.set_text(words, "Live bench");
+        shot(&mut two.a, "6-with-its-name");
+        two.a.window.ui.set_text(words, "Plan");
+    }
     two.a.window.nova.act(|d| d.go(View::Thing(home)));
     two.a.say("run npm run build\nwait");
     two.a.until("it works", |s| s.says(".told-now:not(.bye)").contains("Building it"));
