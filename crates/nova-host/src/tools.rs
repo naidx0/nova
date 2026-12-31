@@ -18,10 +18,10 @@ use crate::{
 use nova_agents::Tools;
 use nova_model::{
     Act, Along, Answer, Answered, Ask, AskId, AskKind, AskState, Body, CallState, CallerId, Choice, Copied, Copying,
-    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, How, Item, ItemId, Kind, Made, Mark, Memory,
-    ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Rights, Routine, RoutineId, Row,
-    Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants, Way, What, Who,
-    Why, Work, Workspace, WorkspaceId, does,
+    Decision, DecisionId, Did, Does, Down, Errand, ErrandId, Fares, Got, HostId, How, Item, ItemId, Kind, Lies, Made,
+    Mark, Memory, ModelInfo, Ms, No, NoCode, PageAnswer, PageAsk, PageWant, Pick, Piece, Profile, Ran, Rights, Routine,
+    RoutineId, Row, Said, Sending, Sent, ServerId, SiteMay, Stands, Thing, ThingId, Tool, Use, WENT_ON, Want, Wants,
+    Way, What, Who, Why, Work, Workspace, WorkspaceId, does,
     files::{self, FileKind, file_url},
     given_name, place_of,
     plugs::{self, sets},
@@ -364,6 +364,41 @@ pub fn works_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
         return Ok(copy.folder.clone().into());
     }
     project_in(host, w, thing)
+}
+
+/// What the folder is in which it works.
+pub fn lies(w: &Write, thing: &Thing) -> Result<Lies> {
+    Ok(match () {
+        () if thing.copy.is_some() => Lies::Copy,
+        () if w.kept::<String>(WORKTREE, thing.id.0)?.is_some() => Lies::Worktree,
+        () => Lies::Project,
+    })
+}
+
+/// The name of what a helper only watches, in one line.
+fn watches(follows: Option<String>) -> Option<String> {
+    given(follows).map(|it| words::clip(&it.split_whitespace().collect::<Vec<_>>().join(" "), 40))
+}
+
+/// How it ran, for an agent that checks it: a line for each time that something of it was another one. The engine wrote it down.
+fn how_it_ran(thing: &Thing, here: HostId, paired: &HashSet<HostId>) -> Vec<String> {
+    let line = |it: &Ran| {
+        let model = it.model.as_ref().filter(|it| !it.is_empty()).or(it.pick.model.as_ref()).cloned();
+        let pick = picks::called(&Pick { model, ..it.pick.clone() });
+        let mut line = format!("{}: {pick} on {} ({})", ago(it.at), plain(&it.host.name), it.host.system);
+        if it.host.id != here && !paired.contains(&it.host.id) {
+            line += ", not paired any more";
+        }
+        if !it.folder.is_empty() {
+            line += &format!(", {} {}", it.lies.unwrap_or(Lies::Unknown).says(), plain(&it.folder));
+        }
+        line + &it.rights.map(|it| format!(", {}", it.says())).unwrap_or_default()
+    };
+    match thing.ran.is_empty() {
+        true if thing.busy() => vec![],
+        true => vec!["Not known".into()],
+        false => thing.ran.iter().map(line).collect(),
+    }
 }
 
 pub(crate) fn project_in(host: &Host, w: &Write, thing: &Thing) -> Result<PathBuf> {
@@ -1045,7 +1080,7 @@ impl Host {
             })?;
             return Ok(said);
         }
-        let (me, memories, by_itself, at, how) = self.write(Keep::Soon, |w| {
+        let (me, memories, by_itself, at, how, paired) = self.write(Keep::Soon, |w| {
             let me = self.me(w, thing)?;
             let (what, name) =
                 if words.is_empty() { (What::Looked, "what is going on") } else { (What::Found, &*words) };
@@ -1059,7 +1094,7 @@ impl Host {
                 false => vec![],
             };
             let how = can::how(&words, &self.who(w, thing)?);
-            Ok((me, memories, by_itself, at, how))
+            Ok((me, memories, by_itself, at, how, afar::paired(w)?))
         })?;
         let host = self.clone();
         let all: Vec<String> = words.split(' ').map(str::to_lowercase).collect();
@@ -1123,7 +1158,7 @@ impl Host {
                     line += &format!(" | from {}", short(from.0));
                     line += &works_with(thing).map(|it| format!(" | {it}")).unwrap_or_default();
                 }
-                line += &afar::stands_on(thing);
+                line += &afar::stands_on(thing, host.me.id, &paired);
                 if let Some(space) = space_of(thing).filter(|_| me.nova) {
                     line += &format!(" | in {}", plain(&space.name));
                 }
@@ -1212,6 +1247,10 @@ impl Host {
                 t.is_thread() && t.id != me.thing.id && all.iter().all(|word| name.contains(word.as_str()))
             };
             if let [one] = &near.iter().filter(is_it).collect::<Vec<_>>()[..] {
+                // Of a helper one wants to check it. A folder of the person is nothing for a room, and a program sees only its own.
+                if one.from.is_some() && !me.room {
+                    part(&format!("How {} ran", title(one)), how_it_ran(one, host.me.id, &paired), "");
+                }
                 let items = host.write(Keep::Soon, |w| w.newest(one.id, 0, 40))?;
                 let last = items
                     .into_iter()
@@ -2593,6 +2632,7 @@ impl Host {
             alone,
             copy,
             part,
+            follows,
             computer: _,
             bring: _,
         } = want
@@ -2649,6 +2689,7 @@ impl Host {
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
                 part: given(part).map(|it| words::clip(&it, 60)),
+                follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
                 ..Thing::new(new, workspace, Kind::Thread { pick: Some(pick) }, name, w.now)
             };

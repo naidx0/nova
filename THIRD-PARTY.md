@@ -26,7 +26,7 @@ The [licenses](licenses/) directory contains the Apache 2.0 terms and the MIT no
 | Private folders for one run | [tempfile](https://github.com/Stebalien/tempfile) | Apache-2.0 or MIT | `crates/nova-agents/src/claude.rs` |
 | Add a folder without replacing one already there | [rustix](https://github.com/bytecodealliance/rustix) | MIT | `crates/nova-host/src/skills.rs` |
 | Read a public skill folder | [reqwest](https://github.com/seanmonstar/reqwest) and [percent-encoding](https://github.com/servo/rust-url) | Apache-2.0 or MIT | `crates/nova-host/src/skills/link.rs` |
-| Check a file against its Git object id | [sha1_smol](https://github.com/mitsuhiko/sha1-smol), [notices](https://github.com/mitsuhiko/sha1-smol/blob/master/LICENSE) | BSD-3-Clause, MIT for the SIMD code | `crates/nova-host/src/skills/link.rs` |
+| Check a file against its Git object id | [sha1_smol](https://github.com/mitsuhiko/sha1-smol), [notices](https://github.com/mitsuhiko/sha1-smol/blob/master/LICENSE) | BSD-3-Clause, MIT for the SIMD code | `crates/nova-host/src/skills/link.rs`, `crates/nova-changes/src/index.rs` |
 | The kit that draws the new window (StencilKit: layout, text, pictures, menus, Markdown, windows of the system) | Tern, Stencil Labs, Inc., github.com/stencil-hq/tern, commit b95936d41 | MIT | crates that `window` uses |
 | Its text crate once more, with one change: the outline of an emoji comes from the system and not from a copy of the whole font (`lib/text`) | Tern, Stencil Labs, Inc., commit b95936d41 | MIT, its text lies beside it | `window/vendor/stencil-text` |
 | Its crate that draws once more (`lib/gfx`), with changes of ours that its README names | Tern, Stencil Labs, Inc., commit b95936d41 | MIT, its text lies beside it | `window/vendor/stencil-gfx` |

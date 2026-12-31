@@ -14,7 +14,10 @@ use std::{
     io::Write,
     path::Path,
     process::Command,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
@@ -186,6 +189,11 @@ async fn a_session_that_codex_compressed_counts_and_counts_once() {
 /// Claude Code deletes what is older than a month, whether somebody looked at it in Nova or not.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_used_is_read_while_nobody_looks_and_stays_when_the_program_deletes_it() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    fn never(_: f32) -> bool {
+        ASKED.fetch_add(1, SeqCst);
+        false
+    }
     let folder = tempfile::tempdir().unwrap();
     let home = folder.path().join("claude");
     let file = home.join("projects/shop/one.jsonl");
@@ -198,8 +206,13 @@ async fn what_was_used_is_read_while_nobody_looks_and_stays_when_the_program_del
         db.query_row("SELECT count(*) FROM files", [], |r| r.get::<_, u64>(0)).ok()
     };
     let limits = |calm| Limits { logs: Duration::from_millis(50), calm, ..Limits::default() };
-    let host = starts(folder.path(), agents(), limits(|_| false));
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    let host = starts(folder.path(), agents(), limits(never));
+    // It asks again only when all is done that it did after the first answer.
+    let began = std::time::Instant::now();
+    while ASKED.load(SeqCst) < 2 {
+        assert!(began.elapsed() < Duration::from_secs(60), "it did not ask");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert_eq!(read().unwrap_or(0), 0, "the person works hard");
     drop(host);
     let _host = starts(folder.path(), agents(), limits(|_| true));

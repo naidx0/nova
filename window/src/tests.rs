@@ -431,9 +431,11 @@ impl Screen {
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
     fn opens_first(&mut self, node: NodeId) {
         for _ in 0..40 {
-            let Some(place) = self.window.ui.closest(node, ".rolls.opens") else { return };
+            let Some(place) = self.window.ui.closest(node, ".rolls.opens, .question") else { return };
             let ([_, y, _, h], [_, top, _, high]) = (self.rect(node), self.rect(place));
-            if y + h <= top + high + 0.5 {
+            // A question comes from below, out of the box.
+            let hidden = self.window.ui.matches(place, ".question") && y < top - 0.5;
+            if !hidden && y + h <= top + high + 0.5 {
                 return;
             }
             self.frame();

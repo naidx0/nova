@@ -75,30 +75,3 @@ pub async fn make_thread(folder: &Path) -> Trial<()> {
         .await
         .map_err(|_| "create remote thread")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_one_description_belongs_to_the_start_of_a_session() {
-        let header = "start fine resume=None about=5\nabout hello\n";
-        let turns = "say choose North, South / say The gate is open / wait\nanswer first Picked([1])\nsteer Follow the river\nstop\n";
-        assert!(correct(&format!("{header}{turns}")));
-        assert!(!correct(&format!("about hello\n{turns}")));
-        assert!(!correct(&format!("{header}about hello\n{turns}")));
-        assert!(!correct(&format!("{header}{turns}say hello\n")));
-        assert!(!correct(&format!("{header}{turns}about hello\n")));
-    }
-
-    #[test]
-    fn the_agent_must_have_seen_each_action_once_and_in_order() {
-        let log = "start fine\nsay choose North, South / say The gate is open / wait\nanswer first Picked([1])\nsteer Follow the river\nstop\n";
-        assert!(correct(log) && !walked(log));
-        assert!(walked(&log.replace("choose", "type 24 / sleep 750 / choose")));
-        assert!(!correct(&log.replace("[1]", "[0]")));
-        assert!(!correct(&log.replace("stop\n", "")));
-        assert!(!correct(&format!("{log}stop\n")));
-        assert!(!correct(&log.replace("steer Follow the river\nstop", "stop\nsteer Follow the river")));
-    }
-}

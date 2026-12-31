@@ -111,6 +111,12 @@ pub struct Thing {
     pub role: String,
     #[serde(default, skip_serializing_if = "nothing")]
     pub steps: u32,
+    /// Such a helper works at the maker of its agent, and that program said so. On no computer that Nova knows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
+    /// Whoever started it said that it only watches work somewhere else, and where. It never ran there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// Its agent opened this page to work on it by itself, and not to show it: nobody has to look at it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub behind: bool,
@@ -292,6 +298,40 @@ pub struct Ran {
     pub model: Option<String>,
     #[serde(default)]
     pub folder: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lies: Option<Lies>,
+    /// What its program may do, as it was started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::Rights>,
+    /// Its sign-in, as `account_key` writes it. Nothing while its agent has only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// What the folder of a turn is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lies {
+    /// That of its project, where others work too.
+    Project,
+    /// Nova made it for this session alone.
+    Copy,
+    /// The person has it beside their project.
+    Worktree,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Lies {
+    /// In the middle of a line.
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::Project => "in the folder of the project",
+            Self::Copy => "in its own copy",
+            Self::Worktree => "in a worktree",
+            Self::Unknown => "in",
+        }
+    }
 }
 
 /// Which browser an agent uses.
@@ -351,7 +391,8 @@ fn name<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 impl Thing {
     /// A turn begins like this. Of what was before the first one stays, whatever comes later.
     pub fn runs(&mut self, it: Ran) {
-        let same = |last: &Ran| (last.host.id, &last.pick, &last.folder) == (it.host.id, &it.pick, &it.folder);
+        let how = |it: &Ran| (it.host.id, it.pick.clone(), it.folder.clone(), it.lies, it.rights, it.account.clone());
+        let same = |last: &Ran| how(last) == how(&it);
         if self.ran.last().is_some_and(same) {
             return;
         }
@@ -400,6 +441,8 @@ impl Thing {
             without: false,
             role: String::new(),
             steps: 0,
+            cloud: false,
+            follows: None,
             behind: false,
             extra: false,
             wanted: false,

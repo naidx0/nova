@@ -126,8 +126,8 @@ pub struct Helper {
     pub who: usize,
     /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
     pub on: Option<(nova_model::computer::Kind, String)>,
-    /// Its computer is away: how one says that, and when it was last heard.
-    pub away: Option<(String, Ms)>,
+    /// Its computer is away.
+    pub away: Option<crate::Absent>,
     /// Another one can go on with its work on another computer: what the press says, and which one when there is only one.
     pub elsewhere: Option<(String, Option<nova_model::HostId>)>,
 }

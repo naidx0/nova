@@ -10,6 +10,7 @@ mod extensions;
 mod files;
 mod hello;
 mod icon;
+mod idle;
 mod keys;
 #[path = "../loading.rs"]
 mod loading;
@@ -157,7 +158,7 @@ impl Pages {
             ours,
             pages: RefCell::default(),
             runs: Cell::new(1),
-            jobs: Arc::new(Jobs::new(work::bell(inner.clone(), main))),
+            jobs: Arc::new(Jobs::of_a_window(work::bell(inner.clone(), main))),
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
             spare: Cell::new(None),

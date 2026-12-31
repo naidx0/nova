@@ -182,7 +182,11 @@ fn a_helper_elsewhere_has_the_sign_of_that_computer() {
     assert!(it.away && it.seen == Some(5) && !matches!(it.sign, nova_desk::Sign::Works(_)), "{it:?}");
     assert_eq!(app.desk.computer_for(far).unwrap().reach, nova_desk::Reach::Away);
     let it = app.desk.helper(far).unwrap();
-    assert_eq!(it.away, Some(("Mac mini is away".into(), 5)));
+    let gone = it.away.unwrap();
+    assert_eq!((gone.says(), gone.made, gone.seen), ("Mini is away".into(), computer::Kind::Mini, 5));
+    // What one says there is refused until it is back, so nobody hears that it waits.
+    assert_eq!((gone.waits, gone.tells(5 * 60_000)), (false, "Mini is away, last seen 5 min ago".into()));
+    assert_eq!(Some(gone), app.desk.absent_from(far));
 }
 
 /// What it writes about lies on that computer, also when the one that has the copy is the one a person sits at.
@@ -273,7 +277,7 @@ fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
     let stops = |it: &mut Thing| (it.mark, it.line) = (Mark::Seen, STOPPED.into());
     assert_eq!(line(&mut hosts, near, &stops), None);
     let it = line(&mut hosts, far, &|it| it.on.as_mut().unwrap().away = Some(5));
-    assert_eq!(it, Some(("Mac mini is away | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
+    assert_eq!(it, Some(("Mini is away | 4 of 6 done, next: Five".into(), Next::Elsewhere)));
     let it = line(&mut hosts, far, &|it| {
         it.on.as_mut().unwrap().away = None;
         stops(it);

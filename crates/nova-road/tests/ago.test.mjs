@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {lasts, says} from "../web/ago.mjs"
+import {gone, lasts, says} from "../web/ago.mjs"
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 
@@ -23,4 +23,10 @@ test("it sleeps for as long as the words are right, and no longer", () => {
     assert.equal(says.between(-3 * HOUR + lasts(-3 * HOUR)), "2 h")
     assert.equal(lasts(3 * HOUR), HOUR)
     assert.equal(lasts(5 * DAY), DAY)
+})
+
+test("a computer that is away is one whole sentence for who hears it", () => {
+    assert.equal(gone("Studio", 0, "What you send waits here"), "Studio is away. What you send waits here")
+    assert.equal(gone("Studio", 5 * MIN + 20_000, "What you send waits here"), "Studio is away, last seen 5 min ago. What you send waits here")
+    assert.equal(gone("Studio", 3 * HOUR, ""), "Studio is away, last seen 3 h ago")
 })

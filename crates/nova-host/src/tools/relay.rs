@@ -154,13 +154,15 @@ pub fn goes_on(
     // Of two that write in one folder neither has a copy, unless the first one had.
     let apart = old.copy.is_some() || afar::copy_there(w, thing)?.is_some();
     if let Some(to) = &to {
-        let begin = afar::Begin { new, name: name.clone(), pick, named: false, part: old.part.clone(), copy: apart };
+        let (part, follows) = (old.part.clone(), old.follows.clone());
+        let begin = afar::Begin { new, name: name.clone(), pick, named: false, part, follows, copy: apart };
         afar::goes_on(w, &me, old.workspace, to, needs, begin)?;
     } else {
         let copy = apart && host.no_copy(w, old.workspace)?.is_none();
         w.put_thing(Thing {
             from: Some(me.id),
             part: old.part.clone(),
+            follows: old.follows.clone(),
             copy: copy.then(|| host.copied(w, new, old.workspace)).transpose()?,
             ..Thing::new(new, old.workspace, Kind::Thread { pick: Some(pick) }, name.clone(), w.now)
         })?;

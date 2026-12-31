@@ -23,7 +23,7 @@ use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
 use crate::start::Icon;
-use crate::{all, changes, clock, control, marks, reach, rooms, shown};
+use crate::{all, changes, clock, control, marks, reach, rooms, shown, signs};
 
 /// What all rows of a talk have around them.
 pub struct Around {
@@ -1955,7 +1955,9 @@ pub fn now(nova: &Nova, thing: ThingId) -> Option<String> {
 
 /// What stands behind the last row: what Nova does now, that it does not stop, or why there is nothing to see.
 pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
-    let trouble = nova.desk.around(thing).trouble.filter(|_| nova.desk.rows(thing) == 0);
+    let around = nova.desk.around(thing);
+    let trouble = around.trouble.filter(|_| nova.desk.rows(thing) == 0);
+    let gone = nova.desk.absent_from(thing).filter(|it| !it.engine && !around.loaded && trouble.is_some());
     let left = nova.desk.stops_in(thing);
     if let Some(left) = left.filter(|left| *left > 0) {
         doc.debounce(at, left as f64 + 20.0, move |doc| {
@@ -1990,7 +1992,8 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
                 <button class="act bare" on:click={press(move |n| n.act(|d| d.end_now(thing)))}>{words::END_NOW}</button>
             </p></div>
         }
-        if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
+        if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{|doc: &mut Document, at| signs::gone(doc, at, &it, true)}<span>{words::SHOWS_LATER}</span></p></div> }
+        else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
         if !ways.is_empty() { <div class="talk-row goes-on">
             if let Some((at, agent)) = no_plan { <button id={format!("another-account-{thing}")} class="act" on:click={{
                 let agent = agent.clone();

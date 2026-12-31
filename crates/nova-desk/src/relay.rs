@@ -119,7 +119,7 @@ impl Desk {
             let stands = if it.stands(Ms::MIN) == (Fares::Stopped { failed: true }) { "Failed" } else { "Stopped" };
             let gone = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
             let gone = gone.then(|| format!("{} is away", self.works_at(id)));
-            let head = self.gone_from(id).map(|it| it.0).or(gone).unwrap_or_else(|| stands.into());
+            let head = self.absent_from(id).map(|it| it.says()).or(gone).unwrap_or_else(|| stands.into());
             let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
             // There is no press then, so the line says why.
             let says = match &self.places_for(id)[..] {
