@@ -3335,6 +3335,9 @@ async fn a_program_on_a_page_is_not_done_again_after_the_engine_was_killed() {
     p.w.send(Up::Pages(vec![page]));
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(1)"}))).await;
     p.w.until("the program", |w| w.pages.len() == 1).await;
+    // The program goes another way than the line that names the step, and may be there first.
+    let runs = |i: &Item| matches!(&i.body, Body::Call(it) if it.state == CallState::Running);
+    p.w.until("the step", |w| w.all(one).any(runs)).await;
     p.kill().await;
     p.w.send(Up::Pages(vec![page]));
     // It goes on by itself, and hears that nobody knows what came of this step.
