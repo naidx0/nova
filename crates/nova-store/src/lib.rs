@@ -139,6 +139,12 @@ struct Growing {
     saved: usize,
 }
 
+/// What SQLite holds for every file that this program has open. In bytes.
+pub fn sqlite_holds() -> usize {
+    // SAFETY: it only gives a number.
+    usize::try_from(unsafe { rusqlite::ffi::sqlite3_memory_used() }).unwrap_or(0)
+}
+
 pub struct Store {
     db: Connection,
     file: PathBuf,
@@ -328,6 +334,23 @@ impl Store {
 
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// What it holds in memory: which kind, how many and how many bytes.
+    pub fn holds(&self) -> [(&'static str, usize, usize); 3] {
+        let of = |what| {
+            let (mut now, mut most) = (0, 0);
+            // SAFETY: the connection is open as long as this is, and it only fills in two numbers.
+            unsafe { rusqlite::ffi::sqlite3_db_status(self.db.handle(), what, &raw mut now, &raw mut most, 0) };
+            usize::try_from(now).unwrap_or(0)
+        };
+        let ready = of(rusqlite::ffi::SQLITE_DBSTATUS_STMT_USED) + of(rusqlite::ffi::SQLITE_DBSTATUS_SCHEMA_USED);
+        let words = self.growing.values().map(|it| size_of::<Growing>() + streams(&it.item.body).map_or(0, str::len));
+        [
+            ("pages of the file of all work", 1, of(rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED)),
+            ("questions to that file that stay ready", 1, ready),
+            ("words that stream now", self.growing.len(), words.sum()),
+        ]
     }
 
     /// What it has read of its file goes out of memory. The system has it still, so the next question reads it from there.

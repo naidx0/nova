@@ -121,6 +121,16 @@ impl Terminals {
             && running.values().all(|(shell, waits)| shell.plain && waits.load(Relaxed) == 0)
     }
 
+    /// How many there are, and how many bytes they have in memory. One that is at something else for so long does not count.
+    pub fn holds(&self) -> (usize, usize) {
+        let (give, says) = channel();
+        let many = crate::lock(&self.all).values().filter(|it| it.send(Order::Holds(give.clone())).is_ok()).count();
+        drop(give);
+        let until = Instant::now() + LAST;
+        let next = || says.recv_timeout(until.saturating_duration_since(Instant::now())).ok();
+        (many, std::iter::from_fn(next).sum())
+    }
+
     pub fn close(&self, window: u64, thing: ThingId) {
         if let Some(tx) = crate::lock(&self.all).get(&thing) {
             let _ = tx.send(Order::Left(window));
@@ -165,6 +175,8 @@ enum Order {
     Stops,
     /// Runs this, in that folder when it is new: its own command once more, or what is typed into a shell.
     Starts(Option<PathBuf>, String),
+    /// How many bytes it has in memory.
+    Holds(Sender<usize>),
     /// An agent wants the last words of it, or only that it runs.
     Read(Sender<Words>),
     /// The thing was deleted, or else the host ends.
@@ -605,6 +617,10 @@ impl Terminal {
                 self.stale = true;
             }
             Order::Runs(line, id, command) => self.asked(line, id, command),
+            Order::Holds(give) => {
+                // Nobody waits for it any more, or it hears it.
+                let _ = give.send(self.screen.holds());
+            }
             Order::Left(window) => {
                 if self.viewers.remove(&window).is_some() {
                     self.fit();

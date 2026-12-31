@@ -32,6 +32,8 @@ use std::os::windows::io::OwnedHandle as Pipe;
 const LINE: usize = 32 << 20;
 /// So much room it keeps for the next one, twice, as long as its agent is there. Thirty of them wait for a message all day.
 const ROOM: usize = 8 << 10;
+/// That is so much for each.
+pub(crate) const HOLDS: usize = 2 * ROOM;
 const ERRORS: usize = 4 << 10;
 /// For a program to say what it is and what it can do.
 pub const LOOK: Duration = Duration::from_secs(15);

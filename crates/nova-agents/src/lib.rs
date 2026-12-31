@@ -40,6 +40,7 @@ use std::{
     sync::Arc,
 };
 pub use straight::Straight;
+pub use talk::holds;
 use tokio::sync::mpsc;
 pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
 

@@ -43,6 +43,36 @@ pub fn gives_back() {
     }
 }
 
+/// How much of the heap is in use, and how much was let go of and is still with this program. In bytes.
+#[cfg(target_os = "macos")]
+pub fn heap() -> Option<(usize, usize)> {
+    // SAFETY: it only counts.
+    let all = unsafe { libc::mstats() };
+    Some((all.bytes_used, all.bytes_free))
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn heap() -> Option<(usize, usize)> {
+    // SAFETY: it only counts.
+    let all = unsafe { libc::mallinfo2() };
+    Some((all.uordblks + all.hblkhd, all.fordblks))
+}
+
+#[cfg(windows)]
+pub fn heap() -> Option<(usize, usize)> {
+    use windows_sys::Win32::System::Memory::{GetProcessHeap, HEAP_SUMMARY, HeapSummary};
+    let mut all = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, ..HEAP_SUMMARY::default() };
+    // SAFETY: the heap of this program lives as long as it does, and the summary is as large as it says.
+    let told = unsafe { HeapSummary(GetProcessHeap(), 0, &raw mut all) } != 0;
+    told.then(|| (all.cbAllocated, all.cbCommitted.saturating_sub(all.cbAllocated)))
+}
+
+/// The allocator of musl tells nothing.
+#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+pub fn heap() -> Option<(usize, usize)> {
+    None
+}
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     /// All that every zone can give, when it is asked for none and for no size.

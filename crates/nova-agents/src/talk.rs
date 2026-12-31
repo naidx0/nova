@@ -18,7 +18,10 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
@@ -945,13 +948,24 @@ pub(crate) fn refuse(words: String) -> Session {
     Session { tell, events, straight: Straight::default() }
 }
 
+/// What stays in memory for one program that only waits: itself, its lines, and the room for what is on its way in and out.
+static HOLDS: AtomicUsize = AtomicUsize::new(0);
+/// The queues make room for so many at once.
+const QUEUED: usize = 32;
+
+/// How many programs of agents are here, and how many bytes stay in memory for them, whatever they do.
+pub fn holds() -> (usize, usize) {
+    let many = runs::many();
+    (many, many * (HOLDS.load(Relaxed) + QUEUED * (size_of::<Event>() + size_of::<Tell>())))
+}
+
 /// Starts the program and keeps it for one thread.
 pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<String>, start: Start) -> Session {
     let (tell, tells) = mpsc::channel(64);
     let (into, events) = mpsc::channel(256);
     let straight = Straight::default();
     let short = speak.pieces().map(|reads| straight.source(reads));
-    tokio::spawn(async move {
+    let speaks = async move {
         let label = speak.label().to_owned();
         let begin = |args: &[String]| match &program {
             None => Err(format!("{label} is not installed on this computer.")),
@@ -974,7 +988,9 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
             }
             Err(words) => _ = into.send(Event::Gone(Why::Failed(words))).await,
         }
-    });
+    };
+    HOLDS.store(size_of_val(&speaks) + crate::process::HOLDS, Relaxed);
+    tokio::spawn(speaks);
     Session { tell, events, straight }
 }
 

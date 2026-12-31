@@ -131,6 +131,11 @@ fn trees() -> Vec<(Option<Uuid>, Arc<Tree>)> {
     all.iter().filter_map(|it| Some((it.session, it.tree.upgrade()?))).collect()
 }
 
+/// How many programs are here that Nova started for agents, also those that it only asks something.
+pub(crate) fn many() -> usize {
+    trees().len()
+}
+
 /// The program of each agent by its number, and on Windows all that it started.
 pub fn programs() -> Vec<(Uuid, Vec<u32>)> {
     let one = |(session, tree): (Option<Uuid>, Arc<Tree>)| {

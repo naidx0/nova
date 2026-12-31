@@ -298,6 +298,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetSpent => return send(get(Get::Spent { since: 0 }), None),
         GetLogged => return send(get(Get::Logged { since: 0 }), None),
         GetTakes => return send(get(Get::Takes { disk: false }), None),
+        GetHeld => return send(get(Get::Held), None),
         GetLibrary => return send(get(Get::Library), None),
         GetMade => return send(get(Get::Made("bread".into())), None),
         GetMadeSince => return send(get(Get::MadeSince(0)), None),

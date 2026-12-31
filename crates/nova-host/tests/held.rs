@@ -4,7 +4,7 @@
 use crate::{HELD, desk, now, straight};
 use desk::{puppet::*, *};
 use nova_agents::Event;
-use nova_model::*;
+use nova_model::{terminal::TerminalUp, *};
 use std::{path::Path, time::Duration};
 
 /// So many new sessions of one project work at once, each with ten commands and a long answer. Then nobody looks at them any
@@ -187,4 +187,35 @@ async fn what_work_took_goes_back_when_it_is_over() {
     println!("the system: {first}, at most {most}, at rest {}; SQLite: {before}, {read}, {}", rest.0, rest.1);
     assert!(rest.1 < before + 300_000, "SQLite still holds {} bytes, after {before} and {read}", rest.1);
     assert!(rest.0 < first + 5_000_000, "the system still counts {} bytes, after {first} and {most}", rest.0);
+}
+
+/// Whoever wonders why the engine takes so much asks it. It names kinds, how many and how large, and nothing of a person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_engine_says_by_owner_what_it_holds() {
+    let mut it = straight::with("claude", nova_host::Limits::default()).await;
+    it.w.say(it.thing, "Tell Kim of the secret payments").await;
+    it.w.ended(it.thing, 1).await;
+    let terminal = it.w.make(Kind::Terminal { shell: None }).await;
+    let size = terminal::Size { cols: 80, rows: 24 };
+    it.w.send(Up::Terminal { thing: terminal, up: TerminalUp::Open { size, front: true, pen: None } });
+    it.w.until("it stands there", |w| w.screens > 0).await;
+    it.w.send(Up::Get { id: 7, get: Get::Held });
+    it.w.until("it says so", |w| w.got.iter().any(|it| matches!(it, Got::Held(_)))).await;
+    let held = it.w.got.iter().find_map(|it| if let Got::Held(held) = it { Some(held.clone()) } else { None }).unwrap();
+    println!("{held:#?}");
+    let of = |what: &str| held.owners.iter().find(|it| it.what == what).unwrap_or_else(|| panic!("nobody says {what}"));
+    for (what, many) in
+        [("sessions with a worker", 1), ("programs of agents", 1), ("windows and phones", 1), ("terminals", 1)]
+    {
+        assert_eq!(of(what).many, many, "{what}");
+        assert!(of(what).bytes > 0, "{what}");
+    }
+    assert!(of("pages of the file of all work").bytes > 100_000);
+    assert!(held.owners.is_sorted_by(|a, b| a.bytes >= b.bytes), "the largest first");
+    let known: u64 = held.owners.iter().map(|it| it.bytes).sum();
+    assert!(held.used.is_some_and(|used| used > known) && held.free.is_some(), "{held:?}, {known} known");
+    let words = serde_json::to_string(&held).unwrap();
+    for word in ["Kim", "secret", "claude", it.home.path().file_name().unwrap().to_str().unwrap()] {
+        assert!(!words.contains(word), "{word} is in {words}");
+    }
 }

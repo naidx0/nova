@@ -142,6 +142,15 @@ impl Looks {
         self.all().retain(|it| it.root != root);
     }
 
+    /// How many are here, and how many bytes they have.
+    pub fn holds(&self) -> (usize, usize) {
+        let all = self.all();
+        let here = all.iter().filter_map(|it| it.shown.as_ref());
+        here.fold((0, 0), |(many, bytes), it| {
+            (many + 1, bytes + it.patch.holds() + it.files.capacity() * size_of::<FileChange>())
+        })
+    }
+
     /// Lets go of those in which nobody read for so long. Whether others are still here.
     pub fn rests(&self, after: Duration) -> bool {
         let mut all = self.all();

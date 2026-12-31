@@ -1582,6 +1582,7 @@ impl Host {
             | Get::Spent { .. }
             | Get::Logged { .. }
             | Get::Takes { .. }
+            | Get::Held
             | Get::Library
             | Get::Made(_) => true,
             _ => false,
@@ -1601,6 +1602,7 @@ impl Host {
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
+                | Get::Held
                 | Get::Library
                 | Get::Made(_)
                 | Get::MadeSince(_)
@@ -1741,6 +1743,9 @@ impl Host {
             }
             Get::Logged { since } => {
                 tokio::task::spawn_blocking(move || give(host.logged(since).map(Got::Logged).map_err(failed)));
+            }
+            Get::Held => {
+                tokio::task::spawn_blocking(move || give(Ok(Got::Held(host.held()))));
             }
             Get::Takes { disk } => {
                 let here = self.core().windows.get(&window).is_some_and(|w| w.device.is_none());
@@ -2040,7 +2045,9 @@ impl Host {
         let (orders, worker) = Worker::new(self.clone(), thing);
         let _ = orders.send(order);
         core.workers.insert(thing, orders);
-        self.spawn(self.clone().runs_worker(thing, worker));
+        let works = self.clone().runs_worker(thing, worker);
+        holds::WORKER.store(size_of_val(&works), std::sync::atomic::Ordering::Relaxed);
+        self.spawn(works);
         // Whoever gives the order may not have told yet what they kept before.
         if let Ok(((), news)) = over {
             core.late.push(news);
