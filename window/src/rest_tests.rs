@@ -496,6 +496,9 @@ fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
             std::thread::sleep(Duration::from_millis(50));
             draws(s);
         }
+        // Words that were set in letters are kept for the whole window, up to 2 MB, and of those half go at once when it is
+        // full. Counted here that was up to 200,000 bytes for a talk, now more and now less.
+        s.window.ui.fonts.forget_shapes();
         holds()
     };
     let mut rests = |from: usize, many: usize| {

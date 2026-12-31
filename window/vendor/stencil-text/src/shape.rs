@@ -230,6 +230,14 @@ impl ShapeCache {
 }
 
 impl FontSystem {
+	/// Nova: lets go of all words that were set in letters once. What is on the
+	/// screen has its own copy.
+	pub fn forget_shapes(&mut self) {
+		let cache = &mut self.shaping;
+		(cache.entries, cache.previous) = Default::default();
+		(cache.len, cache.bytes, cache.previous_bytes) = (0, 0, 0);
+	}
+
 	/// Appends the glyphs of `text` shaped with instance `font` at `size` CSS
 	/// px; clusters are byte offsets into `text`.
 	pub(crate) fn shape(
