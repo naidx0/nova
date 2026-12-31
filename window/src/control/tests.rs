@@ -4522,48 +4522,42 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     }
 }
 
-/// The kinds of what is in small boxes. Nothing: it is somebody else's.
-fn kinds(s: &Screen, all: &str) -> Vec<String> {
-    let kind = |it| s.window.ui.attr(it, "data-of").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-    s.all(all).into_iter().map(kind).collect()
-}
-
+/// "These colored icon things look horrid": every sign stands by itself, 18 wide, and that of a computer 16.
 #[test]
-fn every_row_of_the_connections_has_its_sign_in_a_box_before_its_words() {
-    let mut s = Screen::new();
-    connected(&mut s);
+fn no_sign_of_a_service_a_skill_an_agent_or_a_computer_stands_in_a_box() {
+    let (mut s, _) = shop(1);
+    s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+    s.until("both skills", |s| s.all(".skill").len() == 2);
+    s.over_nothing();
     s.run(600.0);
-    let rows = s.all(".set .plug-row .plug-entry");
-    assert!(rows.len() > 1, "{}", s.text());
-    let head = s.one(".set-head h2");
-    let edge = s.rect(head)[0];
+    let edge = s.one(".set-head h2");
+    let edge = s.rect(edge)[0];
+    let mut rows = s.all(".set .plug-row .plug-entry");
+    assert!(rows.len() > 3, "{}", s.text());
+    let one = s.all(".skill .entry")[0];
+    s.press_with(one, PointerButton::Primary);
+    s.over_nothing();
+    s.run(600.0);
+    rows.extend(s.all(".skill.open .plug-entry"));
     for row in rows {
-        let [sign, words] = [".boxed", ".plug-what"].map(|it| {
-            let it = s.part(row, it);
-            s.rect(it)
-        });
-        assert_eq!([sign[2], sign[3]], [28.0, 28.0]);
-        assert_eq!((sign[0] + 40.0, words[0]), (edge, edge), "{}", s.window.ui.text_content(row));
+        let (sign, words) = (s.bare_sign(row), s.part(row, ".plug-what"));
+        let side = if s.window.ui.closest(row, ".skill").is_none() && sign[2] < 18.0 { 16.0 } else { 18.0 };
+        let says = s.window.ui.text_content(row);
+        assert_eq!([sign[2], sign[3]], [side, side], "{says}");
+        assert_eq!((sign[0] + 28.0 - (18.0 - side) / 2.0, s.rect(words)[0]), (edge, edge), "{says}");
     }
-    assert_eq!(kinds(&s, "[id^=\"program-\"] .boxed")[0], "", "an agent has the sign of its maker");
-    assert!(kinds(&s, ".set .plug-row .boxed").contains(&"computers".to_owned()), "{}", s.text());
 }
 
+/// The head of a group is a word, as it was.
 #[test]
-fn each_group_of_the_settings_has_one_box_at_its_head_and_none_at_its_lines() {
+fn no_group_of_the_settings_has_a_sign_at_its_head() {
     let mut s = Screen::new();
     settings(&mut s, "general");
     s.run(300.0);
     let heads = s.all(".set .centre-head");
     assert!(heads.len() > 4, "{}", s.text());
-    assert_eq!(s.all(".set .centre-head > .boxed").len(), heads.len());
-    assert!(s.all(".set .settings-line .boxed").is_empty());
-    let kinds = heads.iter().map(|it| s.window.ui.text_content(*it)).zip(kinds(&s, ".set .centre-head > .boxed"));
-    let kinds: std::collections::BTreeMap<_, _> = kinds.collect();
-    for (head, kind) in
-        [("Look", "looks"), ("Pages", "web"), ("Notifications", "letters"), ("While you write", "memory")]
-    {
-        assert_eq!(kinds[head], kind, "{kinds:?}");
+    for head in heads {
+        assert!(s.window.ui.query_all_in(head, ".ico, i").unwrap().is_empty(), "{}", s.window.ui.text_content(head));
     }
 }
 

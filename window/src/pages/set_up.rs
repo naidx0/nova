@@ -39,7 +39,7 @@ const SIDE: u32 = 48;
 /// Between it and what was pressed, the edge of the window, and its own line on both sides.
 const AROUND: f32 = 14.0;
 /// A line, and what is around all of them. As in pages.css.
-const LINE: f32 = 40.0;
+const LINE: f32 = 32.0;
 const REST: f32 = 21.0;
 /// As `.set-up` in pages.css.
 const WIDE: f32 = 380.0;
@@ -554,7 +554,7 @@ impl Area for Glass {
                     }
                     <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-computer", |doc, at| boxed(doc, at, Of::Computers, marks::computer(Default::default())), "Another computer", End::Says(String::new()), |n| leaves(n, devices::join))}</div>
                     <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-service", |doc, at| boxed(doc, at, Of::Web, Icon::Plug), "A service", End::Says(String::new()), |n| leaves(n, connect::begin))}</div>
-                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-plugin", |doc, at| boxed(doc, at, Of::Agents, Icon::Puzzle), "A plugin", End::Says("From a folder".into()), |n| leaves(n, connect::plugin_folder))}</div>
+                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-plugin", |doc, at| boxed(doc, at, Of::Agents, Icon::Folder), "A plugin", End::Says("From a folder".into()), |n| leaves(n, connect::plugin_folder))}</div>
                 }
             </div>
         );
@@ -603,7 +603,7 @@ fn row(
     };
     ui!(retain doc, at =>
         <button id={id} class="row set-line" class:tall={!under.is_empty()} aria-busy={works.to_string()} on:click={press(does)}>
-            {|doc: &mut Document, at| sign(doc, at)}
+            <i class="set-sign">{|doc: &mut Document, at| sign(doc, at)}</i>
             <span class="set-words"><span class="set-name fades">{name}</span>for (n, it) in under.iter().enumerate(), key = n { <span class="set-under">{it}</span> }</span>
             <span class="set-says" aria-live="polite">{says}</span>
             if let Some(next) = next { <span class="act set-next">{next}</span> }
@@ -649,11 +649,15 @@ fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> 
     })
 }
 
+/// The one that its program has. Nothing stands in for one that is not there or cannot be read.
 fn sign(doc: &mut Document, at: NodeId, it: &Browser) -> NodeId {
-    match &it.sign {
-        Some(sign) => icon::boxes(doc, at, sign.as_ref()),
-        None => theirs(doc, at, |doc, at| ui!(retain doc, at => <i class="site-mark"></i>)),
-    }
+    theirs(doc, at, |doc, at| {
+        let node = ui!(retain doc, at => <i class:site-mark={matches!(it.sign, Some(Some(_)))}></i>);
+        if let Some(Some(sign)) = &it.sign {
+            icon::shows(doc, node, sign);
+        }
+        node
+    })
 }
 
 /// `together`: the line over them says what the next press does.

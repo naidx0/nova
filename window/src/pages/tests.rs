@@ -4290,6 +4290,32 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     assert!(note[1] >= set[1] + set[3], "{note:?} lies over {set:?}");
 }
 
+#[test]
+fn an_extension_and_a_site_have_their_plain_signs_and_no_boxes() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 1400.0, 1.0);
+    page(&mut s);
+    let own = tempfile::tempdir().unwrap();
+    let file = hat(own.path());
+    extends(&mut s);
+    from_file(&mut s, &file);
+    s.over_nothing();
+    s.run(600.0);
+    let asks = s.all(&format!("{PART} .plug-offer"))[0];
+    s.window.ui.scroll_into_view(asks, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    let [_, _, w, h] = s.bare_sign(asks);
+    assert_eq!([w, h], [18.0, 18.0], "before it is added");
+    s.press("[aria-label='Add it, Paper Hat']");
+    s.over_nothing();
+    s.run(600.0);
+    let row = s.one(&format!("{HAT} .plug-entry"));
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, ".plug-what"));
+    assert_eq!(([w, h], s.rect(words)[0]), ([18.0, 18.0], x + 28.0));
+}
+
 /// What the page said of a sign-in comes to the engine as it was said, also when nobody knows it.
 #[test]
 fn whether_one_signs_in_goes_on_as_the_page_said_it() {
