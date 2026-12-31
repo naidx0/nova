@@ -13,7 +13,7 @@ filter = 'package(nova-pages) | package(nova-chrome) | binary(all) & test(/^(ter
 test-group = "programs"
 
 [[profile.default.overrides]]
-filter = 'test(big_work_stays_quick) | test(the_list_opens_however_big_its_rows_are) | test(a_stuck_window_holds_up_nobody_and_can_catch_up)'
+filter = 'test(a_storm_of_broken_answers_ends_nothing) | test(big_work_stays_quick) | test(the_list_opens_however_big_its_rows_are) | test(a_stuck_window_holds_up_nobody_and_can_catch_up)'
 # Run these before the browser queue. Each needs every test slot at once.
 threads-required = "num-test-threads"
 priority = 100

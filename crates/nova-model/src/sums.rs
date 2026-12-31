@@ -18,8 +18,14 @@ const ROWS: usize = 60;
 const COLUMNS: usize = 8;
 /// Nor does a small line show more than so many numbers.
 const MOST_BEFORE: usize = 400;
-/// Nor calls one by its name that stands so far above.
+/// Nor calls one by its name that stands so far above, or so far behind in the same sentence.
 const FAR: usize = 1_000;
+/// Nor has one part more numbers in its sentences, or an answer more of them and more parts. What is beyond that is words.
+const MANY: usize = 200;
+const MOST_OF_ALL: usize = 2_000;
+const PARTS: usize = 100;
+/// So many words on each side say which number in a sentence is meant.
+const BESIDE: usize = 4;
 /// So many free numbers are tried out at both ends together.
 const CORNERS: usize = 6;
 /// Larger than that is no number of a person's.
@@ -48,8 +54,10 @@ impl Kind {
 
 /// Quick, and never no when it could be: something in this answer can be changed by the person.
 pub fn may_change(text: &str) -> bool {
-    text.contains(" to ")
-        && fences(text).any(|(lang, it)| Kind::of(lang).is_some() && it.contains(" to ") && it.contains('*'))
+    // Two ends, and behind them the number to begin with.
+    let is_free =
+        |it: &str| it.split_once(" to ").is_some_and(|it| it.1.contains([',', ';', '，', '、', '،', '；', '؛']));
+    text.contains(" to ") && fences(text).any(|(lang, it)| Kind::of(lang).is_some() && it.lines().any(is_free))
 }
 
 /// One part of an answer.
@@ -329,7 +337,7 @@ impl Rule {
 }
 
 /// As one learns it: a half goes up, also one that the machine holds a hair too small.
-fn rounded(is: f64, behind: i32) -> f64 {
+pub(crate) fn rounded(is: f64, behind: i32) -> f64 {
     let by = 10_f64.powi(behind);
     (is * by * (1.0 + 1e-12)).round() / by
 }
@@ -341,6 +349,9 @@ fn is_whole(is: f64) -> bool {
 /// A number as it stands written: `€1,240`, `19.3k`, `12 %`, and `(50)` is less than nothing. `point`: which sign that is in
 /// the rest of the answer.
 fn amount(words: &str, point: char) -> Option<(f64, Unit)> {
+    if words.len() > LONG {
+        return None;
+    }
     let words = words.replace(['\u{2212}', '\u{2013}'], "-");
     let less = words.strip_prefix('(').and_then(|it| it.strip_suffix(')'));
     let words = less.unwrap_or(&words).trim_start_matches(['~', '≈', '+', '±', '<', '>', ' ']);
@@ -365,12 +376,16 @@ fn goes_on(words: &str) -> Option<&str> {
 fn is_told(words: &str) -> bool {
     goes_on(words).is_none_or(|behind| {
         let close = !words[..words.len() - behind.len()].ends_with(char::is_whitespace);
-        behind.starts_with('(') || close && behind[1..].starts_with(char::is_alphabetic) && behind.starts_with('/')
+        let over = behind.strip_prefix('/').is_some_and(|it| it.starts_with(char::is_alphabetic));
+        behind.starts_with('(') || close && over
     })
 }
 
 /// `10 to 60 by 2, *24`. Without a number to begin with it is none, and one that begins beyond its ends reaches that far.
 fn free(words: &str, point: char) -> Option<Number> {
+    if words.len() > LONG {
+        return None;
+    }
     match Field::read(words) {
         Field::Number(it) => it.guess.is_some().then_some(it),
         Field::Words { hint, guess } if !hint.is_empty() => {
@@ -378,6 +393,8 @@ fn free(words: &str, point: char) -> Option<Number> {
             let (is, unit) = amount(&guess, point)?;
             let like = unit.is_none() || unit.is_like(&Unit::new(&it.before, &it.after, false));
             (it.low, it.high, it.guess) = (it.low.min(is), it.high.max(is), Some(is));
+            // It shows what is reckoned with.
+            it.behind = (it.behind..6).find(|behind| rounded(is, *behind as i32) == is).unwrap_or(6);
             like.then_some(it)
         }
         _ => None,
@@ -463,6 +480,17 @@ pub fn is_sentence(line: &str) -> bool {
     !is_row(line) && pieces(line).iter().any(|it| it.0)
 }
 
+/// The words beside a number, with a sign where it stands: `We are … people for`. Empty when there are none.
+fn around(before: &str, after: &str) -> String {
+    let before: Vec<_> = before.split_whitespace().collect();
+    let before = &before[before.len().saturating_sub(BESIDE)..];
+    let after: Vec<_> = after.split_whitespace().take(BESIDE).collect();
+    if before.is_empty() && after.is_empty() {
+        return String::new();
+    }
+    [before, &["\u{2026}"], &after].concat().join(" ")
+}
+
 /// A sign or a very short word, and nothing else: `%`, `€`, `kr`, `km`.
 fn is_unit(words: &str) -> bool {
     (1..4).contains(&words.chars().count()) && !words.contains(|it: char| it.is_whitespace() || it.is_ascii_digit())
@@ -490,25 +518,28 @@ enum Named {
     Row,
 }
 
-/// The names that are known, by the letter that they begin with, and of those the longest one first.
+/// The names that are known, and how long those are that begin with a letter, the longest first.
 #[derive(Default)]
-struct Names(HashMap<char, Vec<(Vec<char>, Named)>>);
+struct Names(HashMap<Vec<char>, Named>, HashMap<char, Vec<usize>>);
 
 impl Names {
     /// Of two that are called the same the first one stays.
     fn add(&mut self, name: &[char], is: Named) {
         let Some(first) = name.first() else { return };
-        let all = self.0.entry(*first).or_default();
-        let at = all.partition_point(|it| it.0.len() > name.len());
-        if !all[at..].iter().take_while(|it| it.0.len() == name.len()).any(|it| it.0 == name) {
-            all.insert(at, (name.to_vec(), is));
+        self.0.entry(name.to_vec()).or_insert(is);
+        let long = self.1.entry(*first).or_default();
+        if let Err(at) = long.binary_search_by(|it| name.len().cmp(it)) {
+            long.insert(at, name.len());
         }
     }
 
     /// The one that begins here, and how long it is.
     fn at(&self, text: &[char]) -> Option<(usize, Named)> {
-        let all = self.0.get(text.first()?)?;
-        all.iter().find(|it| begins(text, &it.0)).map(|it| (it.0.len(), it.1))
+        let long = self.1.get(text.first()?)?;
+        long.iter().find_map(|long| {
+            let name = text.get(..*long)?;
+            self.0.get(name).filter(|_| begins(text, name)).map(|it| (*long, *it))
+        })
     }
 }
 
@@ -836,6 +867,9 @@ impl Sums {
     }
 
     fn sheet(&mut self, kind: Kind, text: &str, whole: bool, written: Written) -> Option<(Sheet, Written)> {
+        if self.parts.len() >= PARTS || self.all.len() >= MOST_OF_ALL {
+            return None;
+        }
         let (title, from, lines) = opens(text, whole)?;
         if lines.is_empty() || lines.len() > MOST {
             return None;
@@ -1041,11 +1075,17 @@ impl Sums {
         }
     }
 
-    /// What the part is called that these numbers stand in: the first one with a title and with something that moves.
-    fn title(&self) -> &str {
-        let ends = self.parts.iter().skip(1).map(|it| it.from.0).chain([self.all.len()]);
+    /// Behind which number each part ends.
+    fn part_ends(&self) -> impl Iterator<Item = usize> {
+        self.parts.iter().skip(1).map(|it| it.from.0).chain([self.all.len()])
+    }
+
+    /// What the part is called that these numbers stand in: of the first so many the first one with a title and with something
+    /// that moves.
+    fn title(&self, parts: usize) -> &str {
         let moves = |(part, end): &(&Part, usize)| self.all[part.from.0..*end].iter().any(|it| it.moves);
-        let mut all = self.parts.iter().zip(ends).filter(moves).filter_map(|it| it.0.sheet.as_ref());
+        let all = self.parts.iter().zip(self.part_ends()).take(parts);
+        let mut all = all.filter(moves).filter_map(|it| it.0.sheet.as_ref());
         all.find(|it| !it.title.is_empty()).map_or("", |it| &it.title)
     }
 
@@ -1069,14 +1109,19 @@ impl Sums {
             is: self.says(id, now),
             how: How::Follows,
         }));
-        Back { title: self.title().into(), not_now: false, lines }
+        Back { title: self.title(self.parts.len()).into(), not_now: false, lines }
     }
 
-    /// The numbers in what was sent, when that was sent from here.
+    /// The numbers in what was sent, when that was sent from here: from all of it, or from its first parts while the others
+    /// were still to come.
     pub fn hears(&self, back: &Back) -> Option<Vec<(usize, f64)>> {
         let told: Vec<_> = back.lines.iter().filter(|it| !matches!(it.how, How::Follows | How::Given)).collect();
         let free: Vec<_> = self.free().collect();
-        if back.not_now || uncalled(self.title()) != back.title || told.is_empty() || told.len() != free.len() {
+        let mut ends = self.part_ends().enumerate();
+        let sent = |(n, end): (usize, usize)| {
+            free.partition_point(|it| it.0 < end) == told.len() && uncalled(self.title(n + 1)) == back.title
+        };
+        if back.not_now || told.is_empty() || !ends.any(sent) {
             return None;
         }
         let of = |((id, name, it), told): (&(usize, &str, &Number), &Told)| {
@@ -1125,7 +1170,7 @@ impl<'a> Makes<'a> {
             pieces(line).into_iter().flat_map(|(braces, it)| cells(it).into_iter().skip(usize::from(!braces)))
         });
         let shows = |it: &String| amount(it, '.').is_some() || free(it, '.').is_some();
-        let written = words.filter(shows).fold(written, |all, it| all.and(&it));
+        let written = words.take(ROWS * COLUMNS).filter(shows).fold(written, |all, it| all.and(&it));
         Self { sums, from, written, asks: vec![], rows: vec![], columns: vec![] }
     }
 
@@ -1194,9 +1239,13 @@ impl<'a> Makes<'a> {
     /// `For {guests} guests it is {Together | guests * a seat}.`
     fn says(&mut self, line: &str) -> Vec<Piece> {
         let line = star(line).1;
-        let mut all = vec![];
-        for (braces, words) in pieces(&line) {
-            let parts = if braces { cells(words) } else { vec![] };
+        let mut all: Vec<Piece> = vec![];
+        let them = pieces(&line);
+        let seen: String = them.iter().filter(|it| !it.0).flat_map(|it| [it.1, " "]).collect();
+        let seen = small(&seen.chars().take(FAR).collect::<String>());
+        for (n, (braces, words)) in them.iter().copied().enumerate() {
+            let braced = braces && self.sums.all.len() < self.from.0 + MANY;
+            let parts = if braced { cells(words) } else { vec![] };
             let (name, is, unit) = match &parts[..] {
                 [is] => ("", is, ""),
                 [is, unit] if is_unit(unit) && !self.is_number(unit) && !self.is_number(is) => ("", is, &**unit),
@@ -1204,12 +1253,23 @@ impl<'a> Makes<'a> {
                 [name, is, unit] => (&**name, is, &**unit),
                 _ => {
                     let words = if braces { format!("{{{words}}}") } else { words.to_owned() };
-                    all.extend((!words.is_empty()).then_some(Piece::Words(words)));
+                    match all.last_mut() {
+                        Some(Piece::Words(it)) => *it += &words,
+                        _ => all.extend((!words.is_empty()).then_some(Piece::Words(words))),
+                    }
                     continue;
                 }
             };
             let (star, name) = star(name);
-            all.push(Piece::Number(self.takes((&name, !name.is_empty(), star), (words, is), unit, Stands::Braces)));
+            let (next, called) = (self.sums.all.len(), small(&name));
+            let id = self.takes((&name, !name.is_empty(), star), (words, is), unit, Stands::Braces);
+            // Its name is for the rules. Where that stands nowhere in sight it is called by what one sees around it.
+            let same = |it: &Known| it.called.as_ref() == Some(&called) && small(&it.name) == called;
+            if id == next && !called.is_empty() && !has(&seen, &called) && !self.sums.all[..next].iter().any(same) {
+                let side = |n: Option<usize>| n.and_then(|n| them.get(n)).map_or("", |it| it.1);
+                self.sums.all[id].name = around(side(n.checked_sub(1)), side(Some(n + 1)));
+            }
+            all.push(Piece::Number(id));
         }
         all
     }
@@ -1398,7 +1458,8 @@ impl<'a> Makes<'a> {
     /// How many digits a result has: as many as one reads of a number that large, and the same at each step. In a chart all
     /// that stand below each other are written alike.
     fn show(&mut self) {
-        let ids = self.sums.order[self.from.1..].to_vec();
+        let mut ids = self.sums.order[self.from.1..].to_vec();
+        ids.sort_unstable();
         if ids.is_empty() {
             return;
         }
@@ -1412,19 +1473,24 @@ impl<'a> Makes<'a> {
             }
         }
         let order: Vec<_> = self.sums.order.iter().copied().filter(|id| hangs[*id]).collect();
-        let mut states = vec![self.sums.reckons(&order, |_| None)];
+        // Of each state only these are kept: with many that one can change there are three times as many states.
+        let reckons = |given: &dyn Fn(usize) -> Option<f64>| {
+            let now = self.sums.reckons(&order, given);
+            ids.iter().map(|id| now[*id]).collect::<Vec<_>>()
+        };
+        let mut states = vec![reckons(&|_| None)];
         for (id, _, it) in self.sums.free().filter(|it| hangs[it.0]) {
             let next = it.step(it.guess.unwrap_or(it.low), 1);
-            let to = |to: f64| self.sums.reckons(&order, |one| (one == id).then_some(to));
+            let to = |to: f64| reckons(&|one| (one == id).then_some(to));
             states.extend([it.low, it.high, next].map(to));
         }
         for id in ids.iter().copied() {
             let alone = [id];
             let column = self.columns.iter().find(|it| it.contains(&id)).map_or(&alone[..], |it| it);
-            let same: Vec<_> = column.iter().copied().filter(|it| ids.contains(it)).collect();
+            let same: Vec<_> = column.iter().filter_map(|it| ids.binary_search(it).ok()).collect();
             let largest =
-                |now: &Vec<f64>| same.iter().map(|id| now[*id].abs()).filter(|it| it.is_finite()).fold(0.0, f64::max);
-            let whole = states.iter().all(|now| same.iter().all(|id| is_whole(now[*id])));
+                |now: &Vec<f64>| same.iter().map(|at| now[*at].abs()).filter(|it| it.is_finite()).fold(0.0, f64::max);
+            let whole = states.iter().all(|now| same.iter().all(|at| is_whole(now[*at])));
             let most = states.iter().map(largest).fold(0.0, f64::max);
             let unit = &self.sums.all[id].unit;
             let money = unit.is_money();

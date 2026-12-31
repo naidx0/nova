@@ -5,6 +5,7 @@
 //! stands there, in whatever language, is words, and none of them is ever lost: what is not understood is shown as it is.
 
 use crate::rooms::AGENT;
+use crate::sums::rounded;
 
 /// More lines than that nobody answers. What comes after them stands there as words.
 pub(crate) const MOST: usize = 40;
@@ -309,8 +310,13 @@ impl Number {
         format!("{sign}{}{digits}{}{}", self.before, if apart { " " } else { "" }, self.after)
     }
 
-    /// What a person typed, within its ends. Nothing: that is none of its numbers.
+    /// What a person typed, within its ends and with no more digits than it shows. Nothing: that is none of its numbers.
     pub fn of(&self, words: &str) -> Option<f64> {
+        Some(rounded(self.typed(words)?, self.behind as i32).clamp(self.low, self.high))
+    }
+
+    /// The same as it stands there, also beyond its ends.
+    pub fn typed(&self, words: &str) -> Option<f64> {
         let it = numbers(&[words])?.0.remove(0);
         let same = |one: &str, other: &str| one.is_empty() || one == other;
         if !same(&it.before, &self.before) || !same(&it.after, &self.after) {
@@ -320,8 +326,7 @@ impl Number {
         // `1.125` is more than a thousand, and where that is too much it is a little more than one.
         let digits: String = words.chars().filter(|it| it.is_ascii_digit() || ",.-".contains(*it)).collect();
         let point = || digits.replace(',', ".").parse().ok().filter(fits);
-        let is = Some(it.is).filter(fits).or_else(point).unwrap_or(it.is);
-        Some(is.clamp(self.low, self.high))
+        Some(Some(it.is).filter(fits).or_else(point).unwrap_or(it.is))
     }
 
     /// So many steps further, and never past its ends. From between two steps it goes to the next one.
@@ -606,7 +611,7 @@ pub fn several(part: &str) -> Vec<String> {
     let commas = [',', '，', '、', '،'];
     let ends = [';', '；', '؛'];
     let split = |by: &[char]| {
-        let (mut all, mut from, mut at) = (vec![], 0, 0);
+        let (mut all, mut from, mut at, mut open) = (vec![], 0, 0, String::new());
         while let Some(sign) = part[at..].chars().next() {
             let next = at + sign.len_utf8();
             let digit = |it: Option<char>| it.is_some_and(|it| it.is_ascii_digit());
@@ -617,8 +622,22 @@ pub fn several(part: &str) -> Vec<String> {
                 from = next;
             }
             // What stands in brackets or quotes belongs together.
-            let closes = ["()", "[]", "（）", "\"\"", "“”", "„“", "«»"].iter().find(|it| it.starts_with(sign));
-            let past = closes.and_then(|it| part[next..].find(it.chars().last()?).map(|it| next + it));
+            let closes = match sign {
+                '(' => Some(')'),
+                '[' => Some(']'),
+                '（' => Some('）'),
+                '"' => Some('"'),
+                '“' => Some('”'),
+                '„' => Some('“'),
+                '«' => Some('»'),
+                _ => None,
+            };
+            // What nothing closes here nothing closes further on.
+            let past = closes.filter(|it| !open.contains(*it)).and_then(|it| {
+                let past = part[next..].find(it).map(|it| next + it);
+                open.extend(past.is_none().then_some(it));
+                past
+            });
             at = past.unwrap_or(next);
             at += past.and_then(|it| part[it..].chars().next()).map_or(0, char::len_utf8);
         }
@@ -718,8 +737,14 @@ pub(crate) fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
         if digits.len() > DIGITS && digits.bytes().filter(u8::is_ascii_digit).count() > DIGITS {
             return None;
         }
+        // All three stand for less than nothing. One that is left is no unit, and would read as that.
+        let minus = ['-', '\u{2212}', '\u{2013}'];
+        let before = before.trim();
         let (less, before) =
-            before.strip_suffix('-').or(before.strip_prefix('-')).map_or((false, before), |it| (true, it));
+            before.strip_suffix(minus).or(before.strip_prefix(minus)).map_or((false, before), |it| (true, it));
+        if before.contains(minus) {
+            return None;
+        }
         let unit = (before.trim(), after.trim());
         // A sign or a short name before it, and a few words without another number behind it.
         if unit.0.chars().count() > 3
@@ -772,17 +797,22 @@ pub(crate) fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
 
 /// `1 240` and `1'240` without what parts the thousands there, and what that is.
 pub(crate) fn joined(words: &str) -> (String, Option<char>) {
+    let gap = |it: char| matches!(it, ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' | '\'' | '\u{2019}');
+    if !words.contains(gap) {
+        return (words.into(), None);
+    }
     let all: Vec<char> = words.chars().collect();
-    let digits = |it: &mut dyn Iterator<Item = &char>| it.take_while(|it| it.is_ascii_digit()).count();
+    // More than three beside it are no thousand, however many there are.
+    let digits = |it: &mut dyn Iterator<Item = &char>| it.take(4).take_while(|it| it.is_ascii_digit()).count();
     let mut sign = None;
     let mut parts = |at: usize| {
+        if !gap(all[at]) {
+            return false;
+        }
         let before = digits(&mut all[..at].iter().rev());
         // `030 123` is somebody's number, and no number.
         let first = all[at - before] == '0' && (sign.is_none() || all[..at - before].last().copied() != sign);
-        let is = matches!(all[at], ' ' | '\u{a0}' | '\u{202f}' | '\u{2009}' | '\'' | '\u{2019}')
-            && (1..4).contains(&before)
-            && !first
-            && digits(&mut all[at + 1..].iter()) == 3;
+        let is = (1..4).contains(&before) && !first && digits(&mut all[at + 1..].iter()) == 3;
         sign = sign.or(is.then_some(all[at]));
         is
     };
