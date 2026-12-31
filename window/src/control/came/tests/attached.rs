@@ -101,8 +101,12 @@ fn is_read_elsewhere(writes: bool) -> Screen {
     reads(&mut s, "Which of the two");
     s.until("its files", |s| s.all(".came-file").len() == 2);
     if writes {
-        let reply = s.all(".need-ways button, .need button").into_iter();
-        let reply = reply.filter(|it| s.window.ui.text_content(*it).contains("Reply")).last().unwrap();
+        let reply = |s: &Screen| {
+            let all = s.all(".need-ways button, .need button").into_iter();
+            all.filter(|it| s.window.ui.text_content(*it).contains("Reply")).last()
+        };
+        s.until("it can be answered", |s| reply(s).is_some());
+        let reply = reply(&s).unwrap();
         s.press_with(reply, PointerButton::Primary);
         s.until("the field", |s| !s.all(".need-reply textarea").is_empty());
         s.types("The first, please");
