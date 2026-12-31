@@ -11,6 +11,7 @@ use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
 use crate::press::{focus, opens, press};
+use crate::shown::card::{self, Over};
 use crate::start::Icon;
 use crate::{helpers, plans, windows};
 
@@ -36,6 +37,11 @@ pub struct Asked {
     own: Option<Give>,
     /// When the last one went.
     gone: Option<f64>,
+    /// The card over the box: of several questions at once, or while its agent stands still for nothing the one that it asked
+    /// with and went on.
+    over: Option<Over>,
+    /// It is that of several questions.
+    several: bool,
 }
 
 /// Whose questions stand at this box, and which. A helper within the program of its session asks through that.
@@ -53,13 +59,47 @@ fn asked(nova: &Nova, to: ThingId) -> (ThingId, Vec<Question<'_>>) {
     }
 }
 
+/// Several of them that stand on one card. In Nova's own talk each is a bubble.
+fn several<'a>(nova: &'a Nova, to: ThingId, of: ThingId, all: &[Question]) -> Vec<(Question<'a>, Option<usize>)> {
+    let mut some = if nova.desk.nova() == Some(to) { vec![] } else { nova.desk.several(of) };
+    some.retain(|(q, _)| all.iter().any(|it| it.id == q.id));
+    if some.len() > 1 { some } else { vec![] }
+}
+
 impl Asked {
     pub fn open(&self) -> bool {
         self.shown.is_some()
     }
 
+    /// One question stands on the edge of the box, and is one piece with it.
+    pub fn is_one(&self) -> bool {
+        self.open() && !self.several
+    }
+
+    /// A card waits there while its agent works on.
+    pub fn is_loose(&self) -> bool {
+        self.over.is_some() && !self.several
+    }
+
     pub fn id(&self) -> Option<AskId> {
         self.shown.map(|it| it.id)
+    }
+
+    /// The button of a card is the white one now. None: no card stands over the box.
+    pub fn card_is_next(&self) -> Option<bool> {
+        self.over.as_ref().map(Over::is_next)
+    }
+
+    /// That card, in its place over the box.
+    pub fn card(&self, doc: &mut Document, at: NodeId) -> NodeId {
+        let seen = self.over.as_ref().is_some_and(|it| it.was_seen(doc));
+        ui!(retain doc, at =>
+            <div class="over-cards">
+                for it in self.over.iter(), key = it.key() {
+                    <div class="over-card" class:was-seen={seen} exit={ExitTransition::class("card-goes")}>{|doc: &mut Document, at| it.draw(doc, at)}</div>
+                }
+            </div>
+        )
     }
 
     /// What is typed in the box answers this one, and what the box says of it.
@@ -72,7 +112,8 @@ impl Asked {
         let give = self.own.filter(|it| self.shown.map(Give::key) == Some(it.key()))?;
         let (of, all) = asked(nova, thing);
         let q = all.first().filter(|q| q.id == give.id)?;
-        let own = !nova.desk.paper(thing).text.trim().is_empty() && typed(nova, of, thing, q).is_none();
+        let own =
+            !nova.desk.paper(thing).text.trim().is_empty() && (self.several || typed(nova, of, thing, q).is_none());
         own.then_some(if give.free { words::YOUR_ANSWER } else { words::DO_THIS })
     }
 
@@ -83,6 +124,13 @@ impl Asked {
             return;
         }
         let (of, all) = asked(nova, thing);
+        let some = several(nova, thing, of, &all);
+        self.several = !some.is_empty();
+        self.over = match () {
+            () if self.several => Over::several(nova, thing, of, &some, all.len()),
+            () if !all.is_empty() || plans::stands(nova, thing).is_some() => None,
+            () => Over::of(nova, thing),
+        };
         if self.shown.map(Give::key) != all.first().map(|q| (of, q.id)) {
             if self.open() {
                 self.gone = Some(nova.clock);
@@ -99,7 +147,7 @@ impl Asked {
     /// Its place, which is empty while nothing is asked.
     pub fn draw(&self, doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
         let (to, thing) = (thing, self.shown.map_or(thing, |it| it.thing));
-        let all = if self.open() { asked(nova, to).1 } else { vec![] };
+        let all = if self.is_one() { asked(nova, to).1 } else { vec![] };
         // One within the program of the session asks through it.
         let by = self.shown.and_then(|it| nova.desk.asker(it.thing, it.id)).unwrap_or(thing);
         let who = nova.desk.thing(by).filter(|_| to != by).map(|it| &*it.name);
@@ -122,7 +170,7 @@ impl Asked {
                         {|doc: &mut Document, at| answers(doc, at, nova, give, q, own)}
                     </div></div>
                 }
-                if all.is_empty() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
+                if !self.open() && let Some(it) = plan { {|doc: &mut Document, at| plans::comes(doc, at, nova, it)} }
             </div>
         )
     }
@@ -213,6 +261,13 @@ impl Give {
         let Some(q) = all.first().filter(|q| (of, q.id) == self.key()) else {
             return nova.tell("The question changed. Clear the box to start again.");
         };
+        if let Answer::Words(words) = &answer
+            && !several(nova, self.to, of, &all).is_empty()
+        {
+            card::answers_in_words(nova, (of, q.id), words.clone());
+            nova.act(|d| d.typed(self.to, ""));
+            return super::compose::sent(nova, self.to);
+        }
         let answer = if let Answer::Words(words) = answer {
             let choice = typed(nova, of, self.to, q);
             nova.act(|d| d.typed(self.to, ""));

@@ -3018,11 +3018,39 @@ impl Desk {
         })
     }
 
+    /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
+    /// that answer. Whether it was answered stands `below` it.
+    pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
+        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+    }
+
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
     /// its computer has not said it yet, or is away and never did.
     pub fn questions(&self, thing: ThingId) -> Vec<Question<'_>> {
         let all = self.asks_here(thing).filter(|_| !self.stopping(thing));
         all.map(|(_, ask)| row::question(ask, false)).collect()
+    }
+
+    /// Several things that an agent wants to know at once, in the order in which it asked, each with the place of the answer that
+    /// it would take itself. They stand on one card, so none of them gives a right: that has one of its own. Empty when one
+    /// stands there alone, or when one of another kind comes first.
+    pub fn several(&self, thing: ThingId) -> Vec<(Question<'_>, Option<usize>)> {
+        let plain = |ask: &nova_model::Ask| {
+            ask.is_for_a_room() && !ask.is_given_there() && self.begins(thing, ask.id).is_none()
+        };
+        let all: Vec<_> = self.asks_here(thing).map(|it| it.1).collect();
+        let first = all.first().filter(|it| plain(it) && !self.stopping(thing) && !self.is_nova(thing));
+        let Some(by) = first.map(|it| it.helper) else { return vec![] };
+        let all = all.into_iter().filter(|it| it.helper == by && plain(it));
+        let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
+        if all.len() > 1 { all } else { vec![] }
+    }
+
+    /// The answer that it says it would take. With Nova's own tool, whose questions belong to no turn, that is the first.
+    fn would_take(&self, thing: ThingId, ask: &nova_model::Ask) -> Option<usize> {
+        let nova_model::AskKind::Choice { options, .. } = &ask.kind else { return None };
+        let own = self.chat(thing)?.item(ItemId(ask.id.0))?.run.is_none() && !options.is_empty();
+        options.iter().position(|it| words::advised(&it.label).is_some()).or(own.then_some(0))
     }
 
     /// The person has answered all it asked, and its computer has not said yet that it knows.

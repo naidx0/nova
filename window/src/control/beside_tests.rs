@@ -72,7 +72,8 @@ fn asked(what: &str) -> (Screen, ThingId, ThingId) {
     let mut s = Screen::with(|data| letters(data, &FOUR));
     sized(&mut s, 1440.0);
     s.say(what);
-    s.until("a question", |s| !s.all(".question").is_empty());
+    // Several at once stand on a card.
+    s.until("a question", |s| [".question", ".over-card"].iter().any(|it| !s.all(it).is_empty()));
     let one = s.window.nova.here().unwrap();
     s.press("#new-tab");
     let other = says(&mut s);

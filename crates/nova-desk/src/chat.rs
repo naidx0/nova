@@ -19,7 +19,7 @@ pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
     Ask, AskKind, AskState, Body, Call, CallState, Can, Changes, Copied, Ended, Fares, Fill, Item, ItemId, Ms,
-    NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, plain_line,
+    NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, parts, plain_line,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -843,6 +843,30 @@ impl Chat {
     /// Far enough for any turn, and never a walk through a very long thread.
     pub fn newest(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().rev().take(2_000)
+    }
+
+    /// The newest card with questions, when its agent went on with work behind it and the person has begun nothing else since:
+    /// in which answer it is, which card of that, and the words of that. It is read from the talk alone, so every window and
+    /// every new start sees the same. A thought is no work: who only waits for the answer thinks first.
+    pub(crate) fn loose(&self) -> Option<(ItemId, usize, &str)> {
+        let (mut works, mut spoke) = (false, false);
+        for item in self.newest() {
+            match &item.body {
+                Body::Said(said) if said.left_out || said.sent == Sent::TakenBack => {}
+                Body::Said(said) => spoke |= matches!(said.by, Who::Me | Who::Person(_)),
+                // What was said into a turn begins none.
+                Body::Ended(_) if spoke => return None,
+                Body::Words { text, done: true } => {
+                    if let Some(nth) = parts::forms(text).count().checked_sub(1) {
+                        return works.then_some((item.id, nth, text));
+                    }
+                }
+                Body::Call(_) => works = true,
+                Body::Did(did) => works |= did.what != What::Showed && self.is_step(item),
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Everything that stands under this one, also what is beyond a hole or on its way to its computer. What was said into the

@@ -158,6 +158,13 @@ pub const UNDO: &str = "Undo";
 pub const TAKEN_BACK: &str = "taken back";
 /// Of a drawing.
 pub const UNSEEN: &str = "new since you closed it";
+/// Agents write behind an answer that they would take it. What it is called without that.
+pub fn advised(label: &str) -> Option<&str> {
+    const SAYS: &str = "(recommended)";
+    let at = label.len().checked_sub(SAYS.len()).filter(|at| label.is_char_boundary(*at))?;
+    label[at..].eq_ignore_ascii_case(SAYS).then(|| label[..at].trim_end())
+}
+
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
