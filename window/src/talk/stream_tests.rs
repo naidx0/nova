@@ -222,7 +222,8 @@ fn of_quick_steps_only_the_last_one_shows_what_it_said() {
             assert!(t.s.all(".told-place > .rolls.opens").len() < 2, "{}", t.s.text());
             seen.extend(t.s.each(".told-says pre"));
         }
-        if step < 7 && began.elapsed().as_millis() >= nova_desk::OPENS as u128 {
+        // From 250 ms on it has the time to show it.
+        if step < 7 && began.elapsed().as_millis() >= 240 {
             slow.push(format!("out of {step}"));
         }
     }

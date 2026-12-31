@@ -6984,6 +6984,11 @@ fn who_helps_is_watched_in_the_session_where_the_person_chose_it() {
         s.rect(it)
     };
     s.run(500.0);
+    // The talk goes to its end in its own time, and the last pixel of that is no jump.
+    s.until("it stands", |s| {
+        let at = s.one(".talk-scroll");
+        s.window.ui.node(at).scroll.y == s.window.ui.max_scroll(at).y
+    });
     let words = last(&mut s);
     assert_eq!((s.all(".helps").len(), s.rect(s.one(".box-above"))[3]), (0, 28.0), "one line");
     s.watch();

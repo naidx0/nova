@@ -1540,8 +1540,9 @@ fn what_is_given_goes_to_a_session_in_the_list_of_another_window_too() {
     assert_eq!(all[1].window.nova.desk.paper(song).files.len(), 0);
     all[0].carries(from, (x, y));
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    both_until(&mut all, "it lies there", |all| !all[1].window.nova.desk.paper(song).files.is_empty());
     both_run(&mut all);
-    assert_eq!(all[1].window.nova.desk.paper(song).files.len(), 1, "it lies there, and nothing is sent");
+    assert_eq!(all[1].window.nova.desk.paper(song).files.len(), 1, "and nothing is sent");
     all.iter_mut().for_each(|it| it.run(400.0));
     assert_eq!((shows(&all[0]), shows(&all[1])), ((0, 0), (0, 0)));
 
@@ -1550,7 +1551,7 @@ fn what_is_given_goes_to_a_session_in_the_list_of_another_window_too() {
     all[0].carries(from, (x, y));
     both_run(&mut all);
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
-    both_run(&mut all);
+    both_until(&mut all, "it is in the other one", |all| names(&all[0]).len() == 1 && names(&all[1]).len() == 3);
     assert_eq!([names(&all[0]), names(&all[1])], [vec!["Garden"], vec!["Week", "Song", "Bread"]]);
 }
 

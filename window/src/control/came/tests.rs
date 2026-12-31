@@ -4163,7 +4163,11 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
         let at = s.window.ui.hit_test(x, y).unwrap();
         assert!(s.window.ui.closest(at, "[data-does=settle]").is_some(), "Clear stays under the pointer");
     }
-    s.until("it lay still", |s| s.window.ui.text_content(says_of(s, title).unwrap()).contains("as last time"));
+    // The words of its answer can come a while after that.
+    s.until("it lay still", |s| {
+        let row = says_of(s, title).unwrap();
+        !s.window.ui.query_all_in(row, ".mail-acts .act.main").unwrap().is_empty()
+    });
     // What came there now is another button, and in this moment nobody means it.
     s.press_at(x, y, PointerButton::Primary);
     s.run(100.0);

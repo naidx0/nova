@@ -1437,6 +1437,15 @@ fn a_page_that_an_agent_has_stays_in_its_window() {
     assert!(w.pages.hands(page, &other.pages));
 }
 
+/// Whether the engine's own words for the way back say that one stands so far down: across and down, as it writes both.
+fn stands_at(room: &Room, down: i32) -> bool {
+    let view = room.page().expect("it is there");
+    // SAFETY: a live view, on its own thread.
+    let state = unsafe { view.interactionState() }.and_then(|it| it.downcast::<NSData>().ok()).expect("its way back");
+    let place = [0i32.to_le_bytes(), down.to_le_bytes()].concat();
+    state.to_vec().windows(8).any(|it| it == place)
+}
+
 fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     let (_data, w) = world();
     let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
@@ -1446,7 +1455,8 @@ fn a_tab_that_was_closed_by_mistake_has_its_way_back() {
     w.pages.go(page, &w.site.at("/keeps"));
     w.hears(page, &News::Loaded { ok: true });
     w.js(&room, "scrollTo(0, 1200)");
-    w.wait(Duration::from_millis(300));
+    // The page says where it stands a moment later, and on a computer that is full that takes its time.
+    w.until("the engine knows where one reads", || stands_at(&room, 1200));
     let was = w.pages.was(page).expect("it is there");
     w.pages.close(page);
     let page = w.pages.open_again(Profile::Mine, &w.site.at("/keeps"), was);
