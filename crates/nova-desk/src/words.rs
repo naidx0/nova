@@ -537,7 +537,6 @@ pub fn short(tool: &Tool, target: &str) -> String {
             let it = target.lines().next().unwrap_or("").trim();
             without_scheme(it).unwrap_or(it).into()
         }
-        _ => by_name(target.lines().next().unwrap_or("").trim()),
     }
 }
 
