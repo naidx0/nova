@@ -25,7 +25,7 @@ For decided 80: "you can actually do that here as well ... Just a very very flui
 | 15 | Put it off until tomorrow | 2, 2 | 1, 1 (`L`) | the same | |
 | 16 | Give it to an agent | not there | 1, 1 (`S`), or drag it | the same | |
 | 17 | Have an answer written, and send it as it is | 2 | 2 | 2 | It lies in the box, only the person sends it |
-| 18 | Open or keep a file that came with a letter | 1 | not here, "Open in Gmail" leads there | not yet | The next gap. It needs a place for the files and a look at what is dangerous to open |
+| 18 | Open or keep a file that came with a letter | 1 | not here, "Open in Gmail" leads there | not yet | Another piece of the same number is on it |
 | 19 | See pictures and the look of a letter | 0 | words only | not yet | Pictures from outside tell the sender that one read it. That wants a decision |
 | 20 | Send it tomorrow at eight | 3 | not here | not yet | A computer that sleeps then does not send, and it has to say so |
 | 21 | A signature | 0 | not here | not yet | Small, after these |
