@@ -108,9 +108,9 @@ use turn::{Order, Worker};
 use uuid::Uuid;
 
 pub use awake::{Here as ThisComputer, Power};
-pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use brain::BEFORE_SAID;
+pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 pub use nova_model::CLOSED;

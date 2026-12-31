@@ -9769,8 +9769,7 @@ fn a_helper_waits_for_no_room_and_for_no_computer_that_lets_nobody_in() {
 fn an_open_helper_stands_in_the_list_by_itself_only_once_its_session_is_gone() {
     let mut w = World::new(2);
     let boss = w.thread(0, "boss");
-    let [helper, deep, asks, pinned, own] =
-        ["helper", "deep", "asks", "pinned", "own"].map(|it| w.thread(1, it));
+    let [helper, deep, asks, pinned, own] = ["helper", "deep", "asks", "pinned", "own"].map(|it| w.thread(1, it));
     for (id, from) in [(helper, boss), (deep, helper), (asks, boss), (pinned, boss)] {
         w.all[1].change(id, |it| {
             (it.from, it.mark, it.pinned) = (Some(from), Mark::Working { work: Work::Think }, id == pinned);
