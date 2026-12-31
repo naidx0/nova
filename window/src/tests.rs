@@ -4031,7 +4031,7 @@ fn pictures_of_the_rest() {
     });
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.window.nova.act(|d| d.run(nova_desk::Command::Nova));
-    s.until("its place", |s| !s.all(".nova-does").is_empty());
+    s.until("its field", |s| !s.all("#new-routine").is_empty());
     shot(&mut s, "nova-empty", &|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);

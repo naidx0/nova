@@ -253,14 +253,7 @@ fn every_day_things_are_two_presses_away() {
             },
             |d| d.front() == View::Thing(d.old),
         ),
-        (
-            "the routines",
-            |d| {
-                d.press("#nova-tile");
-                d.press("#routines-look");
-            },
-            |d| d.has("[id^=itself-]"),
-        ),
+        ("the routines", |d| d.press("#nova-tile"), |d| d.has("[id^=itself-]")),
         ("what needs me", |d| d.press("#control"), asks),
     ]);
 }

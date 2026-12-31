@@ -323,7 +323,7 @@ fn pictures_of_nothing() {
         shot(&mut s, &format!("no-{name}"));
     }
     s.window.nova.act(|d| d.run(Command::Nova));
-    s.until("its place", |s| !s.all(".nova-does").is_empty());
+    s.until("its field", |s| !s.all("#new-routine").is_empty());
     shot(&mut s, "no-nova");
     s.press("#new-tab");
     s.window.nova.act(|d| d.make_project(0, "Shop", None));

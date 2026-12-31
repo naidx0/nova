@@ -242,7 +242,6 @@ pub struct Page {
     typed: bool,
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
-    still: itself::Still,
     /// Of what Nova knows this has the page.
     panel: Option<Known>,
     moments: moments::Moments,
@@ -455,8 +454,8 @@ impl Page {
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
         let library = self.library.leave();
-        let Self { list, through, gone, count, connected, drops, begun, still, .. } = std::mem::take(self);
-        let kept = Self { list, through, gone, count, connected, drops, begun, still, ..Self::default() };
+        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
+        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
         *self = Self { plugs, skills, own, library, left: true, ..kept };
     }
 
@@ -479,8 +478,7 @@ impl Page {
         }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {
-            let all = d.routines().into_iter().filter(|_| self.still.looks);
-            return all.map(|it| At::Routine(it.id)).collect();
+            return d.routines().into_iter().map(|it| At::Routine(it.id)).collect();
         }
         if self.only != Some(Only::Memory) {
             return rows.collect();

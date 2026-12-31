@@ -434,6 +434,10 @@ pub fn acts(nova: &mut Nova, thing: ThingId) -> bool {
     };
     if wish == Wish::Words {
         nova.tell(format!("Write it behind {text}"));
+    } else if let Wish::Routine(words) = wish {
+        control::itself::begins(nova);
+        nova.act(|d| d.typed(thing, &words));
+        return words.is_empty();
     } else if does(nova, thing, wish) {
         nova.act(|d| d.typed(thing, ""));
     }
@@ -456,6 +460,7 @@ fn does(nova: &mut Nova, thing: ThingId, wish: Wish) -> bool {
         Wish::Go(view) => nova.act(|d| d.go(view)),
         Wish::Run(command) => nova.act_then_type(|d| d.run(command)),
         Wish::Shorten => nova.act(|d| d.shorten(thing)),
+        Wish::Routine(_) => control::itself::begins(nova),
         Wish::Words => {}
     }
     true

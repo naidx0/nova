@@ -13,7 +13,6 @@ use crate::tests::Screen;
 pub mod library;
 pub mod memory;
 mod panels;
-mod routines;
 mod zero;
 
 fn letter(s: &mut Screen, letter: char) {
@@ -2498,8 +2497,6 @@ fn removing_a_routine_or_a_server_can_be_undone_and_else_drops_it() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
-    super::itself::looks(&mut s.window.nova);
-    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     s.press(&format!("#itself-{rid} [data-does=\"more\"]"));
@@ -2542,8 +2539,6 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     s.window.nova.act(|d| d.add_routine("Every day at 9 fail The shop did not answer"));
     s.run(200.0);
     s.until("routine", |s| !s.window.nova.desk.routines().is_empty());
-    super::itself::looks(&mut s.window.nova);
-    s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{rid} .entry"));
     assert_eq!(
@@ -2607,8 +2602,6 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     // Only the engine knows when it comes.
     s.until("routine", |s| s.window.nova.desk.routines().iter().any(|it| it.next.is_some()));
-    super::itself::looks(&mut s.window.nova);
-    s.run(200.0);
     s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     let about = s.says(&format!("#itself-{rid} .entry-about"));
@@ -3532,9 +3525,6 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     // The same one on the ground of a page, beside the talk with Nova.
     s.window.nova.act(|d| d.add_routine("every Friday at 16: say what was done"));
     s.press("#nova-tile");
-    // "Routines go out of sight" (#731): the list stands behind Look.
-    s.until("the line", |s| !s.all("#routines-look").is_empty());
-    s.press("#routines-look");
     s.until("the routine", |s| !s.all(".nova-does .centre-switch").is_empty());
     s.press(".nova-does .centre-switch");
     s.until("it is off", |s| s.all(".nova-does .centre-switch.on").is_empty());
@@ -4972,8 +4962,6 @@ fn a_stranger_goes_through() {
     s.window.nova.act(|d| d.add_routine("Every day at 8 say Two orders came"));
     s.run(200.0);
     s.until("the routine", |s| !s.window.nova.desk.routines().is_empty());
-    super::itself::looks(&mut s.window.nova);
-    s.run(200.0);
     let id = s.window.nova.desk.routines()[0].id;
     s.press(&format!("#itself-{id} .entry"));
     shot(&mut s, "05-routine");
