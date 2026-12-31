@@ -51,13 +51,30 @@ pub fn opens(program: &Path, address: &str) -> std::io::Result<()> {
 /// The picture without a ground that a browser brings along for its own pages, the largest that lies there. Only the program's
 /// own part is asked: another one brings the sign of what it was made from.
 #[cfg(any(test, target_os = "macos"))]
-pub fn logo(_program: &Path) -> Option<PathBuf> {
-    None
+pub fn logo(program: &Path) -> Option<PathBuf> {
+    let part = format!("{} Framework.framework", program.file_stem()?.to_str()?);
+    let its = std::fs::read_dir(program.join("Contents/Frameworks").join(part).join("Resources")).ok()?;
+    let wide = |it: &PathBuf| -> Option<u32> {
+        it.file_name()?.to_str()?.strip_prefix("product_logo_")?.strip_suffix(".png")?.parse().ok()
+    };
+    its.flatten().map(|it| it.path()).filter_map(|it| Some((wide(&it)?, it))).max().map(|it| it.1)
 }
 
 /// A square with round corners, as a Mac draws its programs.
-fn is_tile(_of: &Sign) -> bool {
-    false
+fn is_tile(of: &Sign) -> bool {
+    let side = of.side as usize;
+    let covers = |x: usize, y: usize| of.dots.get((y * side + x) * 4 + 3).is_some_and(|it| *it > 127);
+    let ends = |has: &dyn Fn(usize) -> bool| Some(((0..side).find(|it| has(*it))?, (0..side).rfind(|it| has(*it))?));
+    let (Some((left, right)), Some((top, bottom))) =
+        (ends(&|x| (0..side).any(|y| covers(x, y))), ends(&|y| (0..side).any(|x| covers(x, y))))
+    else {
+        return false;
+    };
+    // A round one begins at 15 of 100 from both sides of a corner, a tile at 8 at most.
+    let (x, y) = ((right - left + 1) * 11 / 100, (bottom - top + 1) * 11 / 100);
+    [(left + x, top + y), (right - x, top + y), (left + x, bottom - y), (right - x, bottom - y)]
+        .into_iter()
+        .all(|(x, y)| covers(x, y))
 }
 
 #[cfg(windows)]

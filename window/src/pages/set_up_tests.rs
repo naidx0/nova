@@ -480,6 +480,32 @@ fn with_much() -> (Screen, PathBuf) {
     })
 }
 
+/// The browsers of the computer that this runs on, with the signs that come out of their programs: `NOVA_PICTURES=<folder>`.
+/// The signs are only in the pictures.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_real_signs_of_the_browsers_here() {
+    let folder = PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
+    let (mut s, _) = begins(|home| {
+        for name in ["Chrome", "Edge", "Brave"] {
+            let Some(program) = nova_pages::programs::place(name) else { continue };
+            let sign = nova_pages::programs::sign(&program, 48);
+            println!("{name}: {:?}", sign.as_ref().map(|it| it.side));
+            browser(home, name, &["Default"], &["https://bread.example/"], &[]);
+            std::fs::write(home.join("programs").join(name), sign.map(|it| it.dots).unwrap_or_default()).unwrap();
+        }
+    });
+    for (scale, size) in [(1.0, "1"), (1.5, "1.5"), (2.0, "2"), (6.0, "large")] {
+        s.window.ui.set_viewport(720.0, 640.0, scale);
+        opened(&mut s);
+        s.run(1500.0);
+        s.over_nothing();
+        s.picture(&folder.join(format!("signs-{size}.png")));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(500.0);
+    }
+}
+
 /// What Chrome saves, where one downloads.
 fn saves_187(home: &Path) {
     let words: String = (0..187).map(|n| format!("s,https://site{n}.example/,ada,word-{n},\n")).collect();

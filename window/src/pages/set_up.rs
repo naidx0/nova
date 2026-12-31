@@ -205,10 +205,11 @@ fn program(_nova: &Nova, name: &str) -> Option<PathBuf> {
 
 fn sign_of(program: &std::path::Path) -> Option<Pixels> {
     #[cfg(test)]
-    let dots = std::fs::read(program).ok().filter(|it| it.len() == (SIDE * SIDE * 4) as usize)?;
+    let (side, bytes) =
+        std::fs::read(program).ok().map(|it| ((it.len() as u32 / 4).isqrt(), it)).filter(|it| it.0 > 0)?;
     #[cfg(not(test))]
-    let dots = nova_pages::programs::sign(program, SIDE)?.dots;
-    Some(Pixels(Arc::new(ImageData { width: SIDE, height: SIDE, format: ImageFormat::Rgba8Premul, bytes: dots })))
+    let nova_pages::programs::Sign { side, dots: bytes } = nova_pages::programs::sign(program, SIDE)?;
+    Some(Pixels(Arc::new(ImageData { width: side, height: side, format: ImageFormat::Rgba8Premul, bytes })))
 }
 
 /// It takes a moment to read one out of a program.
@@ -635,7 +636,7 @@ fn sign(doc: &mut Document, at: NodeId, it: &Browser) -> NodeId {
     theirs(doc, at, |doc, at| {
         let node = ui!(retain doc, at => <i class:site-mark={matches!(it.sign, Some(Some(_)))}></i>);
         if let Some(Some(sign)) = &it.sign {
-            icon::shows(doc, node, sign);
+            icon::shows_free(doc, node, sign);
         }
         node
     })
