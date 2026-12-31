@@ -15,6 +15,7 @@ use crate::nova::{Start, box_id};
 use crate::start::{THEME, Window};
 
 mod at_work;
+mod feel;
 mod flows;
 #[cfg(windows)]
 mod real;
