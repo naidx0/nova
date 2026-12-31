@@ -11,6 +11,7 @@ use nova_model::{CallerId, DoDoor, Rights};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::row::switch_line;
+use super::settings;
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -21,7 +22,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all = nova.desk.doors();
     ui!(retain doc, at =>
         <div class="programs">
-            if !all.is_empty() { <h3 class="head centre-head">{PROGRAMS}</h3> }
+            if !all.is_empty() { {|doc: &mut Document, at| settings::head(doc, at, PROGRAMS)} }
             for it in all.iter(), key = it.at {
                 <div>{|doc: &mut Document, at| one_computer(doc, at, it, all.len() > 1, asks_with(&nova.data))}</div>
             }

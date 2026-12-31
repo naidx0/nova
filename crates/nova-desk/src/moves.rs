@@ -138,6 +138,7 @@ impl Desk {
                 let words = [slip.text.trim_end(), came.text.trim()].into_iter().filter(|it| !it.is_empty());
                 slip.text = words.collect::<Vec<_>>().join("\n\n");
                 slip.files.extend(came.files);
+                slip.there.extend(came.there);
                 slip.named.extend(came.named);
                 slip.notes.extend(came.notes);
             }

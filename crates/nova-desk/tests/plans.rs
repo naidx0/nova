@@ -290,7 +290,7 @@ fn the_agents_own_list_can_be_taken() {
     let mut w = World::new(&[]);
     assert_eq!((w.app.desk.plan(w.home), w.app.desk.own_list(w.home)), (None, None));
     let list = |text: &str| {
-        let steps = vec![nova_model::Step { text: text.into(), state: StepState::Now }];
+        let steps = vec![nova_model::Step { text: text.into(), state: StepState::Now, at: None }];
         Body::Plan(nova_model::Plan { phases: vec![Phase { name: String::new(), steps }] })
     };
     w.all[0].add(w.home, list("Old"));

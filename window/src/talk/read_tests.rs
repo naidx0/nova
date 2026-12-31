@@ -126,25 +126,27 @@ fn works() -> (Screen, Told) {
     (s, told)
 }
 
-/// The newest things it does are only words, in a place that is as high from the first one on. Once it speaks what it read is
-/// one line, with the pictures small under it.
+/// "Every step stays, and everything that happens streams. What runs shows live under its line: a page or a picture a small
+/// picture" (LEAD, 30 December, #730). Each that it read stands in its line with its own under it, also once it speaks. Until then
+/// there were only words while it worked, and one line with all of them once it spoke.
 #[test]
-fn what_it_reads_while_it_works_is_words_and_no_picture() {
+fn what_it_reads_has_its_line_and_its_small_picture_and_keeps_both() {
     let (mut s, mut told) = works();
-    let words = ["Reading notes.md", "Reading im_3.2_outline.png", "Reading im_3.3_section.png"];
-    assert_eq!(s.each(".told-now:not(.bye) .told-what"), words);
-    let place = s.one(".told-live");
-    let at = s.rect(place);
+    let words = ["Read im_3.1_ground.png", "Read notes.md", "Read im_3.2_outline.png", "Read im_3.3_section.png"];
+    s.until("all four", |s| s.each(".told-now:not(.bye) .told-what") == words);
+    let first = s.all(".told-now")[0];
     told.read(&s, "im_3.4_roof.png");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!(s.each(".told-now:not(.bye) .told-what")[2], "Reading im_3.4_roof.png");
-    assert!(s.one(".told-live") == place && s.rect(place) == at, "in the same place");
-    assert!(s.all(".row-live :is(.seen-stage, .read-tiny)").is_empty());
+    assert_eq!(s.each(".told-now:not(.bye) .told-what")[4], "Read im_3.4_roof.png");
+    assert_eq!(s.all(".told-now")[0], first, "in the same place");
+    s.until("the small ones", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 4);
+    let stood = s.rect(first);
     told.says(&s, "All of them have the same outline.");
     told.hears(&mut s);
-    s.until("the small ones", |s| drawn(s, ".row-quiet .read-tiny .seen-stage") == 4);
-    assert_eq!(s.says(".told-quiet"), "Read 5 files");
+    s.run(600.0);
+    assert_eq!((s.each(".told-now:not(.bye)").len(), drawn(&s, ".row-live .read-tiny .seen-stage")), (5, 4));
+    assert_eq!(s.rect(first)[0], stood[0]);
 }
 
 #[test]

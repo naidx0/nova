@@ -409,6 +409,74 @@ fn with_less_motion_a_session_at_work_only_gets_brighter_and_darker() {
     }
 }
 
+/// "All states in one 16 px black-and-white picture, each another shape" (#730). One that waits was the Comb that stands still, and in
+/// a glance that is one at work.
+#[test]
+fn each_state_has_a_shape_of_its_own_at_16_px_without_colour() {
+    use nova_desk::Sign;
+    const SIDE: f32 = 16.0;
+    let all = [
+        ("works", Sign::Works(Shape::Read)),
+        ("asks", Sign::NeedsYou),
+        ("waits", Sign::Waits),
+        ("limit", Sign::Limit),
+        ("done", Sign::New),
+        ("failed", Sign::Stopped),
+        ("rests", Sign::Seen),
+    ];
+    let mut s = Screen::new();
+    s.run(300.0);
+    let wide = SIDE * all.len() as f32;
+    s.window.ui.set_viewport(wide, SIDE, 1.0);
+    let doc = &mut s.window.ui;
+    let (body, row) = (doc.body(), doc.create(stencil_ui::Tag::Div));
+    doc.set_style(
+        row,
+        "position: fixed; inset: 0; z-index: 999; display: flex; background: #fff; color: #000; --words: #000",
+    );
+    doc.append(body, row);
+    for (_, sign) in all {
+        let at = doc.create(stencil_ui::Tag::Div);
+        doc.set_style(at, "flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: #000");
+        doc.append(row, at);
+        match crate::marks::looks(sign).1 {
+            Some(it) => _ = crate::marks::picture(doc, at, it),
+            None => _ = ui!(retain doc, at => <i:rests style="width: 7px; height: 7px"/>),
+        }
+    }
+    s.shot("states-16");
+    // What works moves: it is another shape in each of its pictures.
+    let from = s.now;
+    let mut least = (f64::MAX, "", "");
+    for n in 0..30 {
+        s.frame_at(from + f64::from(n) * 100.0);
+        let image = s.image();
+        assert_eq!((image.width, image.height), (wide as u32, SIDE as u32));
+        let ink = |of: usize| {
+            let side = SIDE as usize;
+            (0..side * side)
+                .map(|it| {
+                    let [r, g, b, _] = image.pixels[(it / side) * image.width as usize + of * side + it % side].0;
+                    assert!(r.abs_diff(g) < 3 && g.abs_diff(b) < 3, "{}: a colour", all[of].0);
+                    1.0 - f64::from(g) / 255.0
+                })
+                .collect::<Vec<_>>()
+        };
+        let inks: Vec<_> = (0..all.len()).map(ink).collect();
+        for a in 0..all.len() {
+            assert!(inks[a].iter().sum::<f64>() > 8.0, "{} is to be seen", all[a].0);
+            for b in 0..a {
+                // So many whole dots differ.
+                let off: f64 = inks[a].iter().zip(&inks[b]).map(|(a, b)| (a - b).abs()).sum();
+                if off < least.0 {
+                    least = (off, all[b].0, all[a].0);
+                }
+            }
+        }
+    }
+    assert!(least.0 >= 14.0, "{least:?} look alike");
+}
+
 /// The system of a Mac shows these pictures in the place of ours, and nobody can tell the two apart.
 #[test]
 fn what_the_system_plays_looks_as_what_we_paint() {
@@ -947,7 +1015,8 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         let root = s.window.ui.root();
         s.window.ui.set_state(root, May(true));
         let does = if long {
-            format!("run {}\nwait", "check the till and what was paid back, ".repeat(5))
+            // What it says before it begins is what this line says while the step is in sight.
+            format!("say {}\nrun npm test\nwait", "Good, I check the till and what was paid back, ".repeat(5))
         } else {
             "wait".into()
         };
@@ -958,11 +1027,6 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
             whole && s.says(".answer").contains("Good") && !s.all(".talk-says").is_empty()
         });
         let (words, mut lends) = (s.one(".talk-says"), Lends::default());
-        if long {
-            // At the end of the talk this line says only since when, in few words. Further up it says the whole command.
-            s.window.ui.set_text(words, &"Running check the till and what was paid back, ".repeat(5));
-            s.window.ui.toggle_class(words, "brief", false);
-        }
         s.run(600.0);
         let bare = lends_words(&mut s, &mut lends, words);
         let looks = lends.out[&words];

@@ -121,6 +121,11 @@ impl Terminals {
             && running.values().all(|(shell, waits)| shell.plain && waits.load(Relaxed) == 0)
     }
 
+    /// Those that something was sent to and has not come there yet.
+    pub fn waited_for(&self) -> Vec<ThingId> {
+        crate::lock(&self.running).iter().filter(|(_, (_, waits))| waits.load(Relaxed) > 0).map(|it| *it.0).collect()
+    }
+
     pub fn close(&self, window: u64, thing: ThingId) {
         if let Some(tx) = crate::lock(&self.all).get(&thing) {
             let _ = tx.send(Order::Left(window));

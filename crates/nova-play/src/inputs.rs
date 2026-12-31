@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting, DraftId,
-    Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, NoCode, PageAnswer, PersonId, RoutineId, RuleId, RunId,
-    ServerId, Soon, ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, AskMoments, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting,
+    DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer, PersonId, RoutineId,
+    RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -22,7 +22,7 @@ use nova_model::{
     routines::DoRoutine,
     servers::{self, AskServer, DoServer},
     terminal::{Size, Spot, TerminalUp},
-    tools::{Deed, Shape, When},
+    tools::{Deed, PartKind, Shape, When},
     waiting::Words,
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
@@ -151,6 +151,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let pick = fine();
             return send(Up::Soon(Some(Soon { thing: ThingId::new(), workspace: work.project, pick })), None);
         }
+        LinkUses => {
+            let used = nova_model::Uses { window: Uuid::now_v7(), things: vec![(thing, 0)], only_here: vec![] };
+            return send(Up::Uses(used), None);
+        }
+        LinkRests => return send(Up::Rests(vec![work.page]), None),
         LinkYours => return send(Up::Yours(vec![Yours { page: work.page, by: work.thread, turn: None }]), None),
         LinkPaged => {
             return send(
@@ -172,7 +177,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Rename => desk.rename(work.thread, &name),
         Group => desk.put_in_group(thread(), Some(&name)),
         Nick => desk.call(home, &format!("N{}", index % 1000)),
+        // With one panel there is nothing to put before another, and an order can always be another one.
+        Panels => {
+            let now = desk.sorted().map_or(SortedBy::Used, |it| it.by);
+            desk.sort_panels(if now == SortedBy::Name { SortedBy::Newest } else { SortedBy::Name });
+        }
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
+        Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
@@ -244,6 +255,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Waiting { thing: thread(), does }), no);
         }
         Stop => desk.stop(thread()),
+        // No session sent it, so nobody goes on with its work.
+        GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
@@ -279,6 +292,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::Control(look)), missing);
         }
         Forget => desk.forget_memory(slot.note.expect("note")),
+        TakeBackMoment => {
+            let act = act(Act::TakeBackMoment { moment: MomentId::new(), line: None, again: false });
+            return send(act, missing);
+        }
         // What another computer of the person knows since long ago, said again after a reconnect.
         Know => {
             let it = Memory::new(MemoryId::new(), "The shop is shut on Mondays".into(), None, None, 1);
@@ -291,6 +308,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetPlans => return send(get(Get::Plans), None),
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
+        GetRunning => return send(get(Get::Running), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
             return send(get(Get::Bring { id, name, at: 0, piece, last: true }), None);
@@ -318,7 +336,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailWhole => AskBrain::Whole(1),
                 MailPlace => AskBrain::Place(1),
                 MailCopy => AskBrain::Copy { had: 0 },
-                MailTells => AskBrain::Tells { on: nova_model::HostId::new(), idle: 0 },
+                MailTells => AskBrain::Tells { on: nova_model::HostId::new(), idle: 0, front: false },
                 MailMoved => AskBrain::Moved { since: 0, back: 0 },
                 MailBack => AskBrain::Back(Uuid::from_u128(1)),
                 MailUndo => AskBrain::Undo(1),
@@ -348,6 +366,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailFromMeetings => {
             let does = DoFeed::Meetings(String::new());
             return send(get(Get::Inbox(AskBrain::Feed { key: "meetings".into(), does })), invalid);
+        }
+        GetPlaces => return send(get(Get::Places(work.thread)), None),
+        GetShow => {
+            let what = nova_model::InFront::Page(nova_model::ThingId::new());
+            return send(get(Get::Show { thing: work.thread, what }), missing);
         }
         GetFolders => {
             let at = world.hosts[0].dir.path().display().to_string();
@@ -400,6 +423,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let it = nova_model::Lasting { agent, tool, target: String::new() };
             return send(act(Act::DropLasting(it)), None);
         }
+        GetLibraryAfter => return send(get(Get::LibraryAfter(0, nova_model::PieceId::new())), None),
+        GetGiven => return send(get(Get::Given), None),
+        GetMoments => return send(get(Get::Moments(AskMoments { count: 9, ..AskMoments::default() })), None),
+        GetShowed => return send(get(Get::Showed { thing, id: ItemId::new() }), missing),
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
@@ -527,6 +554,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         ToolShow => {
             let show = Want::Show { shape: Shape::Table, title: name, columns: vec![], rows: vec![] };
             return send(tool(show), ended);
+        }
+        ToolPart => {
+            let part = Want::Part { kind: PartKind::Form, title: name, columns: vec![], rows: vec![] };
+            return send(tool(part), ended);
         }
         ToolTellPerson => return send(tool(Want::TellPerson { words: name }), ended),
         ToolQuery => return send(tool(Want::Query { sql: "SELECT * FROM talks".into(), words: String::new() }), ended),
@@ -707,7 +738,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let ask = AskServer::Install { folder: String::new(), id: Uuid::now_v7(), selected: vec![] };
             return send(get(Get::Server(ask)), Some(NoCode::Forbidden));
         }
-        AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), Some(NoCode::Forbidden)),
+        // Which plugins are here another computer of the person hears, and nothing of what they run (#727).
+        AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), None),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));
         }

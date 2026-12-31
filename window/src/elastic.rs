@@ -79,7 +79,7 @@ fn paints(doc: &mut Document, node: NodeId, axis: usize, over: f32) {
 
 fn wheel(doc: &mut Document, ev: &mut Event) {
     let (fingers, throw) = (ev.phase != ScrollPhase::None, ev.momentum != ScrollPhase::None);
-    if ev.is_prevented() || !ev.precise || !fingers && !throw || ev.mods.primary || doc.reduced_motion {
+    if ev.is_prevented() || !ev.precise || !fingers && !throw || ev.mods.primary || crate::pace::at_once(doc) {
         return;
     }
     let (root, now) = (doc.root(), doc.now);
@@ -172,7 +172,7 @@ impl Area for Back {
         let pull = doc.state_mut::<Elastic>(root)?.pull.take_if(|it| it.back.is_some())?;
         if doc.is_attached(pull.node) {
             let (at, moves) = stands(doc, &pull);
-            let moves = moves && !doc.reduced_motion;
+            let moves = moves && !crate::pace::at_once(doc);
             paints(doc, pull.node, pull.axis, if moves { at } else { 0.0 });
             if moves {
                 doc.state_mut::<Elastic>(root)?.pull = Some(pull);

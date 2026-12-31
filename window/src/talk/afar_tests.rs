@@ -464,17 +464,20 @@ fn as_a_tab_it_goes_on_through_the_turn() {
     assert_eq!(a.s.window.nova.desk.tabs().len(), tabs);
 }
 
-/// While it works what it reads is only words, so nobody asks for a picture. They are asked for once it is said.
+/// "What runs shows live under its line: a page or a picture a small picture" (LEAD, 30 December, #730). So each that it reads is
+/// asked for while it works, once, and not again when the turn is over.
 #[test]
-fn nothing_is_asked_for_until_the_pictures_have_a_place() {
+fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
+    // The two files that it read before are one line: "read this and this file" (LEAD, 30 December, #730).
     assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
-    assert!(far::asked(&a.s.window.nova).is_empty() && a.s.all(".seen-stage").is_empty());
-    a.ends();
     assert_eq!(a.gives_all().0, 2);
     a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
+    a.ends();
+    a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
+    assert_eq!(a.gives_all().0, 0, "they are here");
 }
 
 /// Its engine leaves the pictures out of what a guest gets. If one came all the same, nobody asks for it.
@@ -551,4 +554,21 @@ fn pictures_of_what_an_agent_saw_on_another_computer() {
         a.s.until("all of it", |s| s.says(".file-size").contains("1600 by 1000"));
         shoots(&mut a.s, "4-large");
     }
+}
+
+/// What lies there can be read there: Nova on this computer says so, and one on that computer takes it as it is.
+#[test]
+fn a_file_of_another_computer_goes_only_to_who_works_there() {
+    use crate::gives::{Below, files::Files};
+    use crate::table::Taken;
+    let a = read(1);
+    let link = r"C:\Users\ada\shop\week.txt";
+    let nova = &a.s.window.nova;
+    let it = Files::of(nova, a.talk, link).unwrap();
+    assert_eq!(it.name(), "week.txt");
+    let r = [0.0, 0.0, 200.0, 30.0];
+    let says = |at: Below| it.over(nova, &at, None).map(|it| it.says);
+    assert_eq!(says(Below::Nova(r)).as_deref(), Some("On another computer"));
+    assert_eq!(says(Below::Line(a.talk, r)).as_deref(), Some("Give to Review"));
+    assert_eq!(says(Below::Empty(r)), None, "a new session begins on this computer");
 }

@@ -665,6 +665,71 @@ async fn switching_branch_then_sending_runs_on_the_new_branch() {
     w.ended(thing, 3).await;
 }
 
+/// Two sessions of a folder wait for their plan, which can take days, and nothing runs there. The plan opens while the branch is
+/// changed: both begin when that is done, and from then on the folder is theirs again.
+#[cfg(unix)]
+#[tokio::test]
+async fn while_messages_wait_for_their_plan_the_branch_can_be_changed_and_they_begin_after_it() {
+    use desk::puppet::{Here, Puppet, pick_of};
+    use std::{os::unix::fs::PermissionsExt, sync::atomic::Ordering::Relaxed, time::Duration};
+
+    let room = tempfile::tempdir().unwrap();
+    let work = room.path().join("shop");
+    fs::create_dir(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.name", "Kim"]);
+    git(&work, &["config", "user.email", "kim@example.com"]);
+    fs::write(work.join("list.txt"), "main").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "Main"]);
+    git(&work, &["branch", "feat"]);
+    let (hook, go) = (work.join(".git/hooks/post-checkout"), work.join(".git/go"));
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n", go.display())).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (agent, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(&room.path().join("nova"), &[&agent]);
+    let mut w = Window::open(&room.path().join("nova"));
+    let space = WorkspaceId::new();
+    w.ok(Act::MakeWorkspace { id: space, name: "Shop".into(), folder: Some(work.to_string_lossy().into_owned()) })
+        .await;
+    let (until, mut both) = (nova_store::now() + 3 * 3_600_000, vec![]);
+    for name in ["One", "Two"] {
+        let id = ThingId::new();
+        let kind = Kind::Thread { pick: Some(pick_of("a")) };
+        w.ok(Act::Make { id, workspace: space, kind, name: Some(name.into()) }).await;
+        w.look_at(id).await;
+        w.say(id, name).await;
+        both.push(id);
+        if name == "One" {
+            let mut p = programs.next().await;
+            let key = p.begin().await;
+            p.end(key, Why::Limit { until: Some(until) }).await;
+        }
+        w.until("it waits for its plan", |w| w.thing(id).waits && w.thing(id).limit.is_some()).await;
+    }
+    let to = |name: &str| Act::Changes(DoChanges::Switch { thing: both[0], name: name.into() });
+    let switch = ActId::new();
+    w.send(Up::Do(Do { id: switch, act: to("feat") }));
+    w.wait(300).await;
+    let answer = |w: &Window| w.done.iter().find(|(id, _)| *id == switch).map(|it| it.1.clone());
+    assert_eq!(answer(&w), None, "its script still runs");
+    nova_store::AHEAD.fetch_add(3 * 3_600_000, Relaxed);
+    w.until("their plan is open", |w| both.iter().all(|id| !w.thing(*id).waits)).await;
+    w.wait(300).await;
+    assert!(programs.none(), "no agent works in a folder whose branch changes");
+    fs::write(&go, "").unwrap();
+    let (mut one, mut two) = (programs.next().await, programs.next().await);
+    let keys = (one.begin().await, two.begin().await);
+    assert_eq!(git(&work, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(), "feat");
+    w.until("the switch is answered", |w| answer(w) == Some(Outcome::Ok)).await;
+    let Outcome::No(no) = w.act_as(ActId::new(), to("main")).await else { panic!("under their hands") };
+    assert!(no.words.contains("An agent works"), "{no:?}");
+    one.end(keys.0, Why::Done).await;
+    two.end(keys.1, Why::Done).await;
+}
+
 /// A script of the project may take minutes after a switch. Only what would work in that folder waits for it.
 #[cfg(unix)]
 #[tokio::test]
