@@ -130,4 +130,27 @@ mod tests {
         assert_eq!((&all[1]["picture"], &all[1]["room"]), (&json!("AAAA"), &json!([1_080, 540])));
         assert!(all[0]["room"].is_null());
     }
+
+    /// A good picture of a session that works on a third computer is not called none, and a press is promised only where
+    /// it shows something.
+    #[test]
+    fn one_that_does_not_come_small_says_why() {
+        let thread = ThingId(Default::default());
+        let large = |size| Ok(Got::File(FilePiece { path: String::new(), written: 0, size, at: 0, piece: String::new() }));
+        let elsewhere = Err(No { code: NoCode::Failed, words: "Its files lie on Attic.".into() });
+        for (file, got, says) in [
+            ("a.png", elsewhere, "Its files lie on Attic."),
+            ("a.gif", large(5 << 20), "Large. Press to see it"),
+            ("a.gif", large(9 << 20), "Too large for the phone"),
+            ("a.svg", large(1 << 20), "Large. Press to see it"),
+            ("a.svg", large(3 << 20), "Too large for the phone"),
+        ] {
+            let mut small = Small::default();
+            small.all.push_back((thread, One("1".into(), file.into(), Some([9, 9]))));
+            assert!(small.ask().is_some());
+            let id = SMALL + small.count;
+            assert!(small.hear(&Down::Got { id, got }));
+            assert_eq!(small.take()[0]["says"], says, "{file}");
+        }
+    }
 }

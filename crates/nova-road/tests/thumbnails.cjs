@@ -196,13 +196,13 @@ test("returning during decode keeps the rest of the old batch out of the new tal
 
 /** As the engine makes them out of the words of an agent. */
 const shot = (file, says) => `<span class="shot" role="button" aria-label="Open ${says}" data-file="${file}"><i></i><small>${says}</small></span>`
-const answers = (page, reach = "Here") => page.evaluate(async ([html, reach]) => {
+const answers = (page, reach = "Here", changed = true) => page.evaluate(async ([html, reach, changed]) => {
     const {talk} = await import("./talk.mjs")
-    window.presses = []
-    talk({current:"a", reach, owner:true, rows:[{id:"1", html}]}, {}, (...it) => presses.push(it), null, true)
+    window.presses ??= []
+    talk({current:"a", reach, which:{nick:"Studio", made:"studio"}, owner:true, rows:[{id:"1", html}]}, {}, (...it) => presses.push(it), null, changed)
     await new Promise(resolve => setTimeout(resolve, 100))
 }, [["<p>The till is calmer now.</p>", `<p>The till</p><div class="shots both">${shot("was.png", "Last week")}${shot("is.png", "Now")}</div>`,
-    `<div class="shots">${["Night", "Black", "Paper", "Narrow"].map(it => shot(it + ".png", it)).join("")}</div>`], reach])
+    `<div class="shots">${["Night", "Black", "Paper", "Narrow"].map(it => shot(it + ".png", it)).join("")}</div>`], reach, changed])
 
 test("the pictures of an answer come into their places and a press shows one large", async t => {
     const page = await phone(t)
@@ -237,4 +237,31 @@ test("the pictures of an answer come into their places and a press shows one lar
     assert.deepEqual([got.seen.slice(0, 3), got.says], [[true, true, true], "This picture is not there"])
     assert.ok(got.beside && got.whole && got.swipes && got.page, JSON.stringify(got))
     assert.deepEqual(got.presses[0].slice(0, 2).map(it => it.file ?? it), ["look", "was.png"])
+    assert.equal(got.presses[0][1].shot, true, "as a picture of an answer, not as a file to read")
+})
+
+test("a picture not seen yet says which computer has it while that is away, and comes when it is back", async t => {
+    const page = await phone(t)
+    const says = () => page.evaluate(() => [...document.querySelectorAll(".shot>i")].slice(0, 3).map(it => it.textContent))
+    await answers(page, "Away")
+    assert.deepEqual([await says(), await page.evaluate(() => requests.length)], [Array(3).fill("On Studio, which is away"), 0])
+    if (process.env.NOVA_PICTURES) {
+        mkdirSync(process.env.NOVA_PICTURES, {recursive:true})
+        await page.screenshot({path:join(process.env.NOVA_PICTURES, "phone-pictures-away.png")})
+    }
+    await answers(page, "Here", false)
+    assert.deepEqual(await says(), ["", "", ""])
+    assert.ok(await page.evaluate(() => requests.flatMap(it => it.files).length >= 3), "asked for by itself")
+})
+
+test("one that cannot be read says so, and a drawing may begin with an empty line", async t => {
+    const page = await phone(t)
+    await answers(page)
+    const says = await page.evaluate(async () => {
+        const {came} = await import("./talk.mjs")
+        const given = {"was.png":btoa("GIF89a"), "is.png":btoa('\u00ef\u00bb\u00bf\n <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="9" height="9"><rect width="9" height="9"/></svg>')}
+        await came(requests.flatMap(it => it.files).filter(it => given[it[1]]).map(([row, file, room]) => ({thread:"a", row, file, room, picture:given[file]})))
+        return [...document.querySelectorAll(".both .shot>i")].map(it => it.querySelector("img") ? "a picture" : it.textContent)
+    })
+    assert.deepEqual(says, ["This cannot be shown as a picture", "a picture"])
 })

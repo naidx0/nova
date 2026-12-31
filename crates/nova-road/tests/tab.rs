@@ -878,6 +878,40 @@ async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_do
     assert!(!phone.takes(&stop), "once is enough");
 }
 
+/// It is larger than a file may be that one reads there, and stands small in its answer. So a press shows it, too.
+#[tokio::test]
+async fn a_press_on_a_picture_of_an_answer_shows_it_large_whatever_it_weighs() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 41);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    let id = phone.desk.new_tab(nova_desk::Strip::Agent);
+    phone.press(json!({"action":"edit","thread":id,"text":"say Here it is"}));
+    phone.press(json!({"action":"send","thread":id}));
+    phone.until("a reply", |v| shows(v, "Here it is") && v["running"] == false).await;
+    let (at, mut n) = (dir.path().join("large.png"), 7u32);
+    let next = |_, _| {
+        n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        image::Rgb([(n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8])
+    };
+    image::RgbImage::from_fn(1_800, 1_700, next).save(&at).unwrap();
+    assert!(at.metadata().unwrap().len() > 8 << 20);
+    let look = json!({"action":"look","thread":id,"file":at,"request":7,"shot":true}).to_string();
+    let mut reading = tab::Reading::default();
+    phone.up.send(reading.ask(&phone.desk, &look).unwrap()).unwrap();
+    let reply = loop {
+        let down = phone.down.recv().await.unwrap();
+        if !reading.hear(&down) {
+            phone.desk.hear("web", down);
+        }
+        if let Some(reply) = reading.take(&phone.desk) {
+            break reply;
+        }
+    };
+    let picture = reply["picture"].as_str().unwrap_or_else(|| panic!("{reply}"));
+    assert!(picture.len() > 100 << 10 && picture.len() < 800 << 10, "{}", picture.len());
+}
+
 /// A press in the list on the phone is for that chat, at once and after the page was closed. "Use for new chats on this phone" is there, too:
 /// the computer keeps its own.
 #[tokio::test]

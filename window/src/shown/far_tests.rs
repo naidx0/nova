@@ -181,6 +181,25 @@ fn the_pictures_of_an_answer_come_from_the_computer_of_its_agent_as_large_as_the
     assert!(matches!(&get, Get::File { name, .. } if name == "shots/one.png"), "{get:?}");
 }
 
+/// The line between the two is pulled, so each opens large by its name under it.
+#[test]
+fn each_of_a_comparison_opens_large_by_its_name() {
+    let mut a = afar("```compare\n/shop/was.png | Last week\n/shop/is.png\n```\n");
+    let names = |a: &Afar| a.s.all(".part-ends button:not([disabled])");
+    assert!(names(&a).is_empty(), "nothing is there yet");
+    for many in 1..=2 {
+        let (id, _) = a.asked();
+        a.gives_whole(id, &png(480, 300));
+        a.s.until("it stands there", |s| stand(s) == many);
+    }
+    a.s.run(100.0);
+    assert_eq!(names(&a).len(), 2);
+    let second = names(&a)[1];
+    a.s.press_with(second, PointerButton::Primary);
+    let (_, get) = a.asked();
+    assert!(matches!(&get, Get::File { name, .. } if name == "/shop/is.png"), "{get:?}");
+}
+
 /// Two are on their way at once, and of forty in a row only those that somebody sees.
 #[test]
 fn of_forty_pictures_only_those_in_sight_come_two_at_a_time() {
