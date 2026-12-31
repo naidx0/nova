@@ -1071,3 +1071,5 @@ fn film_of_the_evening() {
     it.presses(SEND, 0, 170);
     std::fs::write(it.folder.join("hand.tsv"), &it.out).unwrap();
 }
+
+mod read;
