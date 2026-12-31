@@ -1043,6 +1043,27 @@ mod tests {
         panic!("it lives on");
     }
 
+    /// One that starts a command in the moment in which the watch looks what stands below it. Each has a group of its own.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_that_begins_while_the_watch_looks_is_not_left_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("ids");
+        let mut it = Command::new("/bin/bash");
+        it.args(["-c", "set -m; while :; do sleep 60 & echo $! >> \"$0\"; sleep 0.002; done"]).arg(&file);
+        it.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut program = it.spawn().unwrap();
+        let here = watched(&program, None).unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop((program.stdin.take(), here));
+        timeout(Duration::from_secs(20), program.wait()).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ids = std::fs::read_to_string(&file).unwrap();
+        let left: Vec<&str> = ids.lines().filter(|id| id.parse().is_ok_and(|id| runs::born(id).is_some())).collect();
+        _ = std::process::Command::new("/bin/kill").arg("-KILL").args(&left).status();
+        assert!(left.is_empty(), "{} of {} live on", left.len(), ids.lines().count());
+    }
+
     #[test]
     fn a_command_is_found_only_when_it_is_certain_which_one_it_is() {
         let all = |lines: &[&str]| -> Vec<Ran> {
