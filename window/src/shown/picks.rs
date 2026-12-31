@@ -333,13 +333,15 @@ fn reads(doc: &mut Document, asks: NodeId, line: &str) {
     }
 }
 
-/// The newest answer asks something, and the person has said nothing since: the button that is white is there.
+/// The newest answer asks something, or its numbers are changed, and the person has said nothing since: the button that is white is there.
 pub fn open(nova: &crate::nova::Nova, thing: ThingId) -> bool {
     use nova_desk::Is;
     use nova_model::Who;
     let mut all = (0..nova.desk.rows(thing)).rev().filter_map(|i| nova.desk.row(thing, i));
     let last = all.find_map(|it| match it.is {
         Is::Said(it) if *it.by == Who::Me => Some(false),
+        // What is changed there and not sent has its button too.
+        Is::Words { .. } if nova.desk.in_cards(thing, it.id.item).any(|it| it.0 == nova_desk::IN_NUMBERS) => Some(true),
         Is::Words { text, live } if super::parts::may_ask(text) => Some(!live && super::parts::asks(text)),
         _ => None,
     });

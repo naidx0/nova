@@ -12,7 +12,7 @@ use crate::float::{self, Under};
 use crate::glide;
 use crate::nova::Nova;
 use crate::press::{hand, in_groups, item as line, press, soon, taken, typing};
-use crate::shown::card;
+use crate::shown::{self, card};
 use crate::start::Icon;
 
 /// So far the pointer goes before a press is no press any more.
@@ -134,12 +134,13 @@ fn pulls(doc: &mut Document, ev: &Event) {
     soon(doc, move |n| n.act(|d| d.place_waiting(thing, item, to)));
 }
 
-/// What was given to a card goes back into it, and that one asks again as soon as this waits no more. False: no card has it.
+/// What was given to a card, or changed in the numbers of an answer, goes back there, and can be sent again as soon as this
+/// waits no more. False: nothing there has it.
 fn card_has(nova: &mut Nova, thing: ThingId, item: ItemId, writes: bool) -> bool {
     let all = nova.desk.said_waiting(thing);
     let Some(it) = all.iter().find(|it| it.item == item && it.changes) else { return false };
     let (text, files) = (it.text.to_owned(), it.files.to_vec());
-    card::comes_back(nova, thing, item, (&text, &files), writes)
+    shown::comes_back(nova, thing, item, (&text, &files), [writes, true])
 }
 
 /// The person presses it, and writes in it.

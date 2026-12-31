@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used)]
 
 use nova_model::parts::{Back, How};
-use nova_model::sums::{Cell, Kind, Line, Piece, Sheet, Sums};
+use nova_model::sums::{Cell, Kind, Line, Piece, Sheet, Sums, may_change};
 
 const EVENING: &str = "title What the evening costs
 guests | 10 to 60 by 2, *24
@@ -460,6 +460,24 @@ fn what_was_changed_goes_back_as_facts() {
     let (sums, _) = numbers("a | 1 to 9, *5\nb | a * 2\nc | a * 3\n{a + 1} more.");
     let now = sums.reckon(|_| Some(6.0));
     assert_eq!(sums.back(&now).says(), "a | 6 | changed\nb | 12 | follows\nc | 18 | follows");
+}
+
+/// Who draws them knows how far they can go, and a whole answer is read as its parts are.
+#[test]
+fn how_far_a_result_can_go_is_known_before_one_pulls() {
+    let answer = format!(
+        "Look:\n\n```numbers\n{EVENING}```\n\nAnd:\n```chart\nFood | guests * a seat\nRest | €900 - guests * a seat\n```\n"
+    );
+    assert!(may_change(&answer) && !may_change("From 1 to 5, *all* of them.\n```numbers\nOrders | 5\n```\n"));
+    let sums = Sums::of(&answer);
+    let id = |name: &str| (0..).find(|id| sums.name(*id) == name).unwrap();
+    assert_eq!(sums.ends(&[id("Together")]), Some((670.0, 3920.0)));
+    assert_eq!(sums.ends(&[id("Food"), id("Rest")]), Some((-2700.0, 3600.0)));
+    assert_eq!((sums.ends(&[]), sums.moves(id("Food")), sums.moves(id("Room"))), (None, true, false));
+    // More than anybody tries out in pairs: all of the lowest and all of the highest.
+    let many: String = (0..30).map(|n| format!("n{n} | 1 to 9, *5\n")).collect();
+    let (sums, _) = numbers(&format!("{many}All | n0 + n29"));
+    assert_eq!(sums.ends(&[30]), Some((2.0, 18.0)));
 }
 
 /// Whatever an agent writes, and wherever it stops: nothing breaks, and what was sent is known again.

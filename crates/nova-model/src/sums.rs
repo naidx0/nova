@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::parts::{Amount, Back, Field, How, MOST, Number, Told, Writes};
-use crate::parts::{cells, joined, numbers, opens, star, uncalled};
+use crate::parts::{cells, fences, joined, numbers, opens, star, uncalled};
 
 /// Nobody reads a sum that goes deeper into brackets, nor a longer one.
 const DEEP: usize = 20;
@@ -20,6 +20,8 @@ const COLUMNS: usize = 8;
 const MOST_BEFORE: usize = 400;
 /// Nor calls one by its name that stands so far above.
 const FAR: usize = 1_000;
+/// So many free numbers are tried out at both ends together.
+const CORNERS: usize = 6;
 /// Larger than that is no number of a person's.
 const LARGE: f64 = 1e15;
 
@@ -28,6 +30,23 @@ const LARGE: f64 = 1e15;
 pub enum Kind {
     Numbers,
     Chart,
+}
+
+impl Kind {
+    /// The fence in this language is one of these.
+    pub fn of(lang: &str) -> Option<Self> {
+        match () {
+            () if lang.eq_ignore_ascii_case("numbers") => Some(Self::Numbers),
+            () if lang.eq_ignore_ascii_case("chart") => Some(Self::Chart),
+            () => None,
+        }
+    }
+}
+
+/// Quick, and never no when it could be: something in this answer can be changed by the person.
+pub fn may_change(text: &str) -> bool {
+    text.contains(" to ")
+        && fences(text).any(|(lang, it)| Kind::of(lang).is_some() && it.contains(" to ") && it.contains('*'))
 }
 
 /// One part of an answer.
@@ -771,6 +790,14 @@ impl Reads<'_> {
 }
 
 impl Sums {
+    /// All of a whole answer.
+    pub fn of(text: &str) -> Self {
+        let mut it = Self::default();
+        let parts = fences(text).filter_map(|(lang, text)| Some((Kind::of(lang)?, text)));
+        parts.enumerate().for_each(|(n, (kind, text))| _ = it.read(n, kind, text, true));
+        it
+    }
+
     /// `n`: which part of its answer this is. `whole`: nothing more of it comes. None: it stands there as it was written.
     pub fn read(&mut self, n: usize, kind: Kind, text: &str, whole: bool) -> Option<Sheet> {
         if let Some(it) = self.parts.get(n) {
@@ -778,10 +805,7 @@ impl Sums {
                 return it.sheet.clone();
             }
             // What was read behind it hangs on it.
-            let from = it.from;
-            self.all.truncate(from.0);
-            self.order.truncate(from.1);
-            self.parts.truncate(n);
+            self.keeps(n);
         }
         let from = (self.all.len(), self.order.len());
         let written = self.parts.last().map_or(Written::default(), |it| it.written);
@@ -900,7 +924,50 @@ impl Sums {
     }
 
     pub fn is_free(&self, id: usize) -> bool {
-        self.all.get(id).is_some_and(|it| matches!(it.is, Is::Free(_)))
+        self.number(id).is_some()
+    }
+
+    /// One that the person may change.
+    pub fn number(&self, id: usize) -> Option<&Number> {
+        self.all.get(id).and_then(|it| if let Is::Free(number) = &it.is { Some(number) } else { None })
+    }
+
+    /// What it is called where it was first written.
+    pub fn name(&self, id: usize) -> &str {
+        self.all.get(id).map_or("", |it| &it.name)
+    }
+
+    /// It can be changed, or follows from one that can.
+    pub fn moves(&self, id: usize) -> bool {
+        self.all.get(id).is_some_and(|it| it.moves)
+    }
+
+    /// The answer has only so many parts now.
+    pub fn keeps(&mut self, parts: usize) {
+        if let Some(from) = self.parts.get(parts).map(|it| it.from) {
+            self.all.truncate(from.0);
+            self.order.truncate(from.1);
+            self.parts.truncate(parts);
+        }
+    }
+
+    /// The smallest and the largest that can come out for any of these, as far as the ends of what is free tell it.
+    pub fn ends(&self, ids: &[usize]) -> Option<(f64, f64)> {
+        let free: Vec<_> = self.free().map(|(id, _, it)| (id, it.low, it.high)).collect();
+        // All pairs of ends, or where that is too much all of the lowest and all of the highest.
+        let states: Vec<usize> =
+            if free.len() <= CORNERS { (0..1 << free.len()).collect() } else { vec![0, usize::MAX] };
+        let ends = states.iter().flat_map(|state| {
+            let high = |id: usize| {
+                let (n, it) = free.iter().enumerate().find(|it| it.1.0 == id)?;
+                Some(if state >> n.min(CORNERS) & 1 == 1 { it.2 } else { it.1 })
+            };
+            let now = self.reckon(high);
+            ids.iter().map(|id| now[*id]).filter(|it| it.is_finite()).collect::<Vec<_>>()
+        });
+        ends.fold(None, |all, it| {
+            all.map_or(Some((it, it)), |(low, high): (f64, f64)| Some((low.min(it), high.max(it))))
+        })
     }
 
     /// All of them, as they are when the free ones are these. Without a number it is the one that its agent began with.
