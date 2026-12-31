@@ -308,7 +308,7 @@ pub fn perform(
                 let all = jobs::with_helpers(w, *id)?;
                 all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
                 for it in all.iter().copied() {
-                    again::ends(w, it)?;
+                    again::rests(w, it)?;
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;

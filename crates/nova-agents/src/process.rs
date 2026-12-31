@@ -517,7 +517,9 @@ const WATCH: &str = concat!(
     r#"trap '' HUP INT TERM
 read -r _
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$PPID" ] || break
+    [ "$("#,
+    over!(),
+    r#" | awk -v me=$$ '$1 == me { print $2 }')" = "$PPID" ] || break
 done
 below() {
 "#,

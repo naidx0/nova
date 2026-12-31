@@ -151,11 +151,17 @@ pub fn starts(w: &mut Write, end: End) -> Result<()> {
             no_yes(w, thing)?;
             continue;
         }
-        if ends(w, thing)? && w.turn(thing)?.is_none() && w.thing(thing)?.is_some_and(|it| it.busy()) {
-            tools::let_go(w, thing)?;
-            if !w.unfinished(thing)?.iter().any(waiting::is_waiting) {
-                acts::rests(w, thing)?;
-            }
+        rests(w, thing)?;
+    }
+    Ok(())
+}
+
+/// It ends, and where nothing else is to do its row says so.
+pub fn rests(w: &mut Write, thing: ThingId) -> Result<()> {
+    if ends(w, thing)? && w.turn(thing)?.is_none() && w.thing(thing)?.is_some_and(|it| it.busy()) {
+        tools::let_go(w, thing)?;
+        if !w.unfinished(thing)?.iter().any(waiting::is_waiting) {
+            acts::rests(w, thing)?;
         }
     }
     Ok(())
