@@ -274,12 +274,12 @@ async fn a_program_that_nobody_looks_at_leaves_its_folder_soon() {
     assert!(!p.events.is_closed(), "its build was cut off");
 }
 
-/// Each holds 40 to 150 MB, so with many sessions open that is most of what they take.
+/// Each holds 40 to 150 MB, so with many sessions open that is most of what they take. Here with room for five of them.
 #[tokio::test]
 async fn five_programs_stay_ready_and_the_one_that_rested_longest_goes() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = Here::start(folder.path(), &[&a]);
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut all = vec![];
     for n in 0..7 {

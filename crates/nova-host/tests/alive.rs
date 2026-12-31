@@ -578,7 +578,7 @@ async fn a_command_far_below_an_agent_keeps_it() {
 #[tokio::test]
 async fn the_servers_of_an_agent_do_not_keep_it() {
     let folder = tempfile::tempdir().unwrap();
-    let limits = Limits { wakes: Duration::from_millis(300), ..Limits::default() };
+    let limits = Limits { ready: 5, wakes: Duration::from_millis(300), ..Limits::default() };
     let (_host, mut w) = made(folder.path(), limits);
     let mut all = vec![];
     for _ in 0..7 {
