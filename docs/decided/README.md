@@ -3,6 +3,68 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 97. The sign of what one installs inside Nova
+
+**Asked for**, 31 December 2026. The queue for 0.0.12
+
+> apart from that, just want to refine our actual icon for like in-app installations.
+
+**So:** Open: the signs of the things that one installs inside Nova, or Nova's own sign where it installs something.
+
+**Where it stands:** The cloud asked which of the two.
+
+## 96. Accounts: easy to see, easy to change, and what happens when one is used up
+
+**Asked for**, 31 December 2026. The queue for 0.0.12
+
+> Accounts should be easy to use, easy to see, switch providers, maybe fallbacks as well, auto switch accounts. I think the same provider, auto switch an account on fallbacks.
+
+**So:** Every account with what is left of it in one place, and the session goes on elsewhere with one press. Another agent may take over by itself where one has said so once. **By itself to a second plan of the same maker is not built before it was asked once more:** OpenAI forbids to "circumvent any rate limits or restrictions" (terms of 1 January 2026), Anthropic does not permit that a program routes requests through plans for its users, rule 6 of this repository says no, and what is at stake is the account of the person. With keys that are paid by use it is allowed.
+
+**Where it stands:** Another agent by itself, once one ticked it, is being built. Whether Nova goes to a second plan of the same maker by itself was asked on 31 December and is open.
+
+## 95. The glass of the cards at the foot, of / and of @ stays
+
+**Liked**, 31 December 2026. The cards over the foot, and what opens at / and @
+
+> Never really had a problem with the photo cards, and they were better with the glass update. The glass update hurt some parts, but the footer actually got stronger, maybe. And same with the slash and at commands. Pop-ups, not commands
+
+**So:** I read "photo cards" as the cards at the footer. There and in the lists that open at / and @ the glass of 0.0.10 is right and stays.
+
+**Where it stands:** Nothing to change. Whoever touches the glass lays those three beside 0.0.10 first.
+
+## 94. Memory opens with the cards of 29 December
+
+**Decided**, 31 December 2026. Memory as it was drawn on 29 December beside Memory as it is built, twice the same page
+
+> One has fading, a little bit better blacks. One doesn't. The memory with like the first memory, I guess like the old one, with the old icon looks a little bit cleaner than the one with the new icon. So just a small premise there. But I like that option for it. It should sort like that. Memory should default to the build 4.12. I like that. When you open a card, it takes you to this price of card, and then the uses, good.
+
+**So:** 43 with three small things from the first drawing: its old sign, its deeper blacks, and the last lines of a card that fade out. The cards are what the page begins with. An opened card and "Use" are right as they are.
+
+**Where it stands:** #731: built, the three small things come.
+
+## 93. Connections: yours, and more, opened like Usage
+
+**Decided**, 31 December 2026. Four ways for Connections and skills: One table; Yours, and more; Who can use what; From the work
+
+> the yours and more is pretty cool. It opens up pretty central. If it opens up central, it should open up like the usage page. For sure. One table and skills ... I don't mind a pop-up page. I don't mind like a usage like page either. It's actually pretty clean. But the yours and more, well, the yours is already a good place to start. Kind of a connection shop almost. Look at how a side AI does it.
+
+**So:** What one has stands at the left, what broke on top of it, and a shop for the rest beside it. It is a tab of its own with its page in the middle, as Usage is, and no sheet over the window. Skills are a table (76), one press from the left. This is the clean page that 84 asked for.
+
+**Where it stands:** #668: drawn to the end with a guide, naid/connections-as-a-shop builds it.
+
+![Connections: yours, and more, opened like Usage](pictures/93-connections.png)
+
+## 92. 0.0.11 goes out, and the whole queue comes into 0.0.12
+
+**Decided**, 31 December 2026. The seven pictures of 0.0.11, asked by the lead of the cloud
+
+> 0.0.11 can go out and let's go 0.0.12 with all our changes" And an hour later: "Okay, so you said it can go out. I said it can go out ... if we have any live sessions, any tests, any of the above, like let's get all of our work, all of our queue finished and implemented into 0.0.12. 100%.
+
+**So:** Nova 0.0.11 is published for Mac and Windows as the pictures show it. What is begun is finished for 0.0.12, the old work of #746 with it. Before 0.0.12 goes out one sees its pictures and is asked again.
+
+**Where it stands:** 0.0.11 is out since 31 December, 16:53 UTC.
+
 ## 91. A way of working that Nova holds
 
 **Asked for**, 30 December 2026. A post about OMP, with the picture of a state machine
@@ -89,7 +151,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** One line for each thing, with its real sign, what it is for and one press. Everything else (memory, what it may read, what does not work) comes when one opens it. One sees what is connected, what needs one, and what could be added, also a thing Nova does not know, by its link.
 
-**Where it stands:** Three or four ways are drawn now, with 76. Nothing of the page is built on until one is chosen.
+**Where it stands:** Four ways were drawn. Chosen on 31 December: 93.
 
 ![Connections and settings: a clean page](pictures/84-connections.png)
 
@@ -555,7 +617,7 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **So:** Grey panels, the most used ones largest. On each one large sentence, under it the next ones, smaller and fading out at the lower edge. Opened: the sentences on the left, and on the right the cards of when something came in, one behind the other. "Use" shows the waves of the last four weeks.
 
-**Where it stands:** It was built on this Mac on 29 December and never brought in when the work moved to the cloud, so the cloud built another one. It is being brought back now.
+**Where it stands:** Built again in the cloud (#731). On 31 December: yes, with three small things: 94.
 
 ![The Memory page you chose on 29 December comes back](pictures/43-memory.png)
 

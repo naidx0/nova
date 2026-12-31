@@ -20,14 +20,8 @@ Yes, or no. Advice: yes. Branch `naid/plan-put-away-everywhere`, e6f67b9cf6.
 
 Advice: The end first, and Your sentences as the place where one makes one's own. What is lost: one does not see at a glance which step it is in.
 
-## 3. Connections and skills, a clean page
-`connections.png`
-
-> You wanted this page clean, and skills almost like a table. Four ways: **One table** (everything in one table, what needs you on top), **Yours, and
-> more** (what you have, beside what you could add), **Who can use what** (agents are the columns), **From the work** (a card in the session shows
-> what it can use). Which one?
-
-Advice: One table. What is lost: it invites less than the second. Counted: put away ten skills takes 6 presses and not 22.
+## 3. Connections and skills: answered
+"Yours, and more", opened like the page of Usage (93). Drawn to the end, with a guide: `../ideas/connections/`.
 
 ## 4. A vault for passwords
 `vault.png`
