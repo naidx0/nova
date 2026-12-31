@@ -478,7 +478,10 @@ impl Desk {
         // The talk of this check said who is in.
         let heard =
             |it: &AgentInfo| is == Is::Good && it.signed_in.is_none() && crate::known::says_who_in_a_talk(&it.name);
-        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || plans(it) || heard(it) || !it.stuck.is_empty();
+        // Whether somebody is signed in to one that named no models only the list says.
+        let before = |it: &AgentInfo| {
+            !agrees(is, it) || it.catalog_failed || other(it) || plans(it) || heard(it) || !it.stuck.is_empty()
+        };
         if let Part::Agent(name) = &part
             && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {

@@ -1444,6 +1444,7 @@ fn a_failed_opencode_list_on_the_first_page_can_be_tried_again_without_a_termina
 /// "Sign in" leads to its own sign-in, and one that came to nothing leaves both presses there.
 #[test]
 fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
+    crate::terminal::tests::SHELL.set(crate::terminal::tests::SH);
     let mut s = Screen::with(|data| {
         std::fs::write(data.join("absent"), "").unwrap();
         agents(
@@ -1454,11 +1455,13 @@ fn opencode_without_a_model_can_be_signed_in_to_from_the_first_page() {
     });
     s.until("the first question", |s| !minute(s).is_empty());
     s.press("#could-opencode");
-    s.until("its sign-in", |s| typed(s).contains("opencode auth login"));
+    s.until("its sign-in", |s| typed(s).contains("\nopencode auth login\n"));
     assert!(minute(&s)[0].starts_with("Sign in to OpenCode"), "{:?}", minute(&s));
-    s.jump(60.0);
+    s.jump(super::AGAIN);
+    s.jump(2.0 * super::AGAIN);
     s.until("both presses", |s| minute(s).iter().any(|it| it == "Try again"));
     assert_eq!(minute(&s), ["OpenCode has no model yet", "Sign in", "Try again", "Another plan"]);
+    assert_eq!(s.says(".minute-why"), "The sign-in did not finish");
 }
 
 #[test]
