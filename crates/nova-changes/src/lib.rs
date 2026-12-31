@@ -24,7 +24,7 @@ mod see;
 mod settings;
 mod steps;
 
-pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, find};
+pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, complaint, find};
 pub use patch::is_picture;
 pub use repo::LARGE;
 
@@ -53,7 +53,7 @@ const WROTE: usize = 500;
 
 /// As on a busy computer: it stays at this place as long as a file beside `home` names it.
 #[cfg(feature = "pretend")]
-fn holds(home: &Path, at: &str) {
+pub fn holds(home: &Path, at: &str) {
     while fs::read_to_string(home.with_file_name("holds")).is_ok_and(|it| it == at) {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

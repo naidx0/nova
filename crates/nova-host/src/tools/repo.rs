@@ -16,16 +16,24 @@ fn git(folder: &Path) -> Option<Program> {
     Some(Program::new(nova_changes::find("git")?, folder))
 }
 
+/// Host and path of where it came from, and the whole address.
+pub fn came_from(folder: &Path) -> Option<(String, String)> {
+    let git = git(folder).filter(|_| folder.is_dir())?;
+    let word = |args: &[&str]| git.word(args).ok().filter(|it| !it.is_empty());
+    let at = |name: &str| {
+        // As the person's own short names have it. When those lead to a folder it is what stands there.
+        let meant = word(&["remote", "get-url", name]).as_deref().and_then(address);
+        meant.or_else(|| address(&word(&["config", "--get", &format!("remote.{name}.url")])?))
+    };
+    at("origin").or_else(|| at(word(&["remote"])?.lines().next()?))
+}
+
 /// The repository in which this folder lies. Nothing when it is none, or has no commit yet and came from nowhere.
 pub fn of(folder: &Path) -> Option<Repo> {
     let git = git(folder).filter(|_| folder.is_dir())?;
     let word = |args: &[&str]| git.word(args).ok().filter(|it| !it.is_empty());
     let top = PathBuf::from(word(&["rev-parse", "--show-toplevel"])?);
-    let from = word(&["remote", "get-url", "origin"]).or_else(|| {
-        let first = word(&["remote"])?.lines().next()?.to_owned();
-        word(&["remote", "get-url", &first])
-    });
-    let (is, address) = match from.as_deref().and_then(address) {
+    let (is, address) = match came_from(folder) {
         Some(it) => it,
         None => {
             let first = word(&["rev-list", "--max-parents=0", "HEAD"])?.lines().last()?.to_owned();

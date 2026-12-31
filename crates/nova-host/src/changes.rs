@@ -446,6 +446,9 @@ impl Host {
             }
             _ => None,
         };
+        if let Act::BringRepo { id, .. } = &it.act {
+            self.repos.begins(*id);
+        }
         self.spawn(async move {
             let doing = || crate::lock(&host.changes.doing);
             let turn = {
@@ -474,6 +477,11 @@ impl Host {
                         (Act::BringSkill { id, workspace }, _) => {
                             let (mine, id, workspace) = (host.clone(), *id, *workspace);
                             blocking(move || mine.bring_skill(id, workspace)).await
+                        }
+                        (Act::BringRepo { id, link, into }, _) => host.bring_repo(*id, link, into).await,
+                        (Act::StopRepo { id }, _) => {
+                            host.repos.stops(*id);
+                            Ok(())
                         }
                         _ => Err(no(NoCode::Invalid, acts::OLD)),
                     };
@@ -521,6 +529,9 @@ impl Host {
             };
             drop(held);
             doing().remove(&it.id);
+            if let Act::BringRepo { id, .. } = &it.act {
+                host.repos.ends(*id);
+            }
             say_done(&line, it.id, outcome);
         });
     }
@@ -621,6 +632,6 @@ fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
     Ok((it, bytes))
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
+pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
     spawn_blocking(work).await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova failed at this. Nothing was changed.")))
 }

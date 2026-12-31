@@ -176,7 +176,8 @@ impl Program {
     /// Runs to the end, or is ended with all it started when it takes longer than `limit`.
     pub fn say(&self, args: &[impl AsRef<OsStr>], input: &[u8], limit: Duration) -> Result<Said> {
         let began = std::time::Instant::now();
-        let left = || limit.saturating_sub(began.elapsed());
+        let stopped = || self.stops.as_ref().is_some_and(|it| it.load(SeqCst));
+        let left = || if stopped() { Duration::ZERO } else { limit.saturating_sub(began.elapsed()) };
         let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
         let name = self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("{name} could not run: {e}") };
@@ -211,6 +212,9 @@ impl Program {
             }
         }
         end(&mut child);
+        if stopped() {
+            return no(NoCode::Late, "It was stopped.");
+        }
         no(NoCode::Failed, format!("{name} took too long, so Nova ended it."))
     }
 

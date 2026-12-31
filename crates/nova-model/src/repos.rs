@@ -61,10 +61,88 @@ pub struct RepoLink {
     pub part: RepoPart,
 }
 
+/// Longer than any that somebody means.
+const LONGEST: usize = 1000;
+
+/// What GitHub has at the place of an owner.
+const NO_OWNER: [&str; 25] = [
+    "about",
+    "account",
+    "apps",
+    "codespaces",
+    "collections",
+    "contact",
+    "customer-stories",
+    "enterprise",
+    "events",
+    "explore",
+    "features",
+    "issues",
+    "login",
+    "marketplace",
+    "new",
+    "notifications",
+    "organizations",
+    "orgs",
+    "pulls",
+    "search",
+    "settings",
+    "sponsors",
+    "stars",
+    "topics",
+    "users",
+];
+
 impl RepoLink {
-    /// Nothing for all else.
-    pub fn of(_: &str) -> Option<Self> {
-        None
+    /// Nothing for all else, also for a file or a branch in a repository: that is a page. Of a site that Nova does not know only
+    /// an address that says itself that it is for git.
+    pub fn of(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if text.len() > LONGEST || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        let rest = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")).unwrap_or(text);
+        let rest = rest.strip_prefix("www.").unwrap_or(rest);
+        if let Some(path) = rest.strip_prefix("github.com/") {
+            return Self::at_github(path);
+        }
+        let way = text.split_once("://").map(|it| it.0.to_lowercase());
+        let for_git = match way.as_deref() {
+            None | Some("ssh") => true,
+            Some("https") => text.trim_end_matches('/').ends_with(".git"),
+            Some(_) => false,
+        };
+        // Without a way it is `git@host:path`, and words with a colon in them are none.
+        let for_git = for_git && (way.is_some() || text.contains('@'));
+        let (is, address) = address(text).filter(|_| for_git)?;
+        Self::new(is, address, RepoPart::Whole)
+    }
+
+    fn at_github(path: &str) -> Option<Self> {
+        let mut parts = path.split(['?', '#']).next()?.split('/').filter(|it| !it.is_empty());
+        let (owner, repo) = (parts.next()?, parts.next()?);
+        let plain = |it: &str| it.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+        if NO_OWNER.contains(&&*owner.to_lowercase()) || !plain(owner) || !plain(repo) {
+            return None;
+        }
+        let number = |it: Option<&str>| it?.parse().ok().filter(|it| *it > 0);
+        let part = match parts.next() {
+            None => RepoPart::Whole,
+            // Its files, commits and checks are of the same one.
+            Some("pull") => RepoPart::Pull(number(parts.next())?),
+            Some("issues") => RepoPart::Issue(number(parts.next())?),
+            Some(_) => return None,
+        };
+        let (is, address) = address(&format!("https://github.com/{owner}/{repo}"))?;
+        Self::new(is, address, part)
+    }
+
+    fn new(is: String, address: String, part: RepoPart) -> Option<Self> {
+        let last = address.strip_suffix(".git").unwrap_or(&address).rsplit(['/', ':']).next()?;
+        let letters = |c: char| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
+        let name: String = last.chars().map(letters).take(60).collect();
+        let name = name.trim_matches(['.', '-']).to_owned();
+        (!name.is_empty()).then_some(Self { is, address, name, part })
     }
 }
 

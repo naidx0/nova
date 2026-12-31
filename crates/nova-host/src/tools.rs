@@ -49,7 +49,7 @@ use uuid::Uuid;
 
 pub mod afar;
 pub mod relay;
-mod repo;
+pub mod repo;
 
 /// Ten rounds there and back without a person.
 const HOPS: u32 = 20;

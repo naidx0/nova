@@ -48,6 +48,7 @@ mod pretend;
 mod pretend_server;
 mod prints;
 mod program;
+mod repos;
 mod rooms;
 mod routines;
 mod running;
@@ -383,6 +384,7 @@ struct Host {
     /// The last use of each page and terminal that an agent opened, since this engine started.
     used: Mutex<HashMap<ThingId, opened::Last>>,
     changes: changes::Changes,
+    repos: repos::Repos,
     /// Held by whoever makes, takes over or clears away a copy of a project: one after the other.
     copying: Mutex<()>,
     /// Held by whoever reads what the agents' programs wrote down: one after the other.
@@ -679,6 +681,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         may_serve: AtomicBool::new(false),
         used: Mutex::default(),
         changes: changes::Changes::new(&folder, private),
+        repos: repos::Repos::default(),
         copying: Mutex::default(),
         wanted: watch::Sender::new(false),
         ready: watch::Sender::default(),
@@ -1447,7 +1450,12 @@ impl Host {
             Up::Do(it)
                 if matches!(
                     it.act,
-                    Act::Changes(_) | Act::AddSkill { .. } | Act::RemoveSkill { .. } | Act::BringSkill { .. }
+                    Act::Changes(_)
+                        | Act::AddSkill { .. }
+                        | Act::RemoveSkill { .. }
+                        | Act::BringSkill { .. }
+                        | Act::BringRepo { .. }
+                        | Act::StopRepo { .. }
                 ) =>
             {
                 self.do_changes(it, line.clone())
@@ -1676,6 +1684,7 @@ impl Host {
             | Get::Skills(_)
             | Get::SkillWays(_)
             | Get::SkillLinks { .. }
+            | Get::Repo { .. }
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
@@ -1706,6 +1715,7 @@ impl Host {
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::Repo { .. }
                 | Get::Spent { .. }
                 | Get::Logged { .. }
                 | Get::Takes { .. }
@@ -1829,7 +1839,10 @@ impl Host {
                     give(got.map_err(failed));
                 }
             }),
-            Get::Unknown(_) | Get::Changes(_) | Get::Repo { .. } => give(Err(no(NoCode::Invalid, acts::OLD))),
+            Get::Unknown(_) | Get::Changes(_) => give(Err(no(NoCode::Invalid, acts::OLD))),
+            Get::Repo { link, into } => {
+                self.spawn(async move { give(host.repo_lies(&link, into).await.map(Got::Repo)) });
+            }
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),
@@ -2160,6 +2173,7 @@ impl Host {
             self.order(&mut core, thing, order);
         }
         self.sees_to_copies(&core);
+        self.sweeps_repos();
         Ok(())
     }
 
