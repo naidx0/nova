@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
     words::{self, list},
 };
@@ -570,6 +571,10 @@ struct Speaks {
 impl Speak for Speaks {
     fn label(&self) -> &str {
         LABEL
+    }
+
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::claude)
     }
 
     fn open(&mut self, desk: &mut Desk) {

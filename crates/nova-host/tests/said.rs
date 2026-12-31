@@ -1359,7 +1359,7 @@ pub(crate) mod start_stop {
                 if let Some(go) = first {
                     tokio::task::block_in_place(|| go.recv_timeout(LONG_ENOUGH)).unwrap();
                 }
-                Session { tell, events: heard }
+                Session { tell, events: heard, straight: Default::default() }
             })
         }
     }

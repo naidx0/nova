@@ -257,7 +257,7 @@ impl Agent for Puppet {
                 let _ =
                     self.started.send(Program { about: start.about, proof, who, resume: start.resume, told, events });
             }
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 }

@@ -378,6 +378,32 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 say(fake, &format!("{n} "));
             }
         }
+        // So many rounds of words, thoughts and steps, a step right behind the words and the words right behind it. Then a
+        // question and the end, each right behind words too.
+        rounds if rounds.starts_with("rounds ") => {
+            for round in 0..rounds[7..].parse::<u32>().unwrap_or(0) {
+                let words = |fake: &mut _, from: u32| {
+                    for n in from..from + 40 {
+                        sleep(Duration::from_millis(u64::from(n % 4)));
+                        say(fake, &format!("{round}.{n} "));
+                    }
+                };
+                fake.thought("so");
+                (0..6).for_each(|n| fake.thought(&format!(" {n}")));
+                words(fake, 0);
+                let id = format!("r{round}");
+                fake.starts(&id, &Did::Read);
+                fake.ends(&id, &Did::Read);
+                words(fake, 100);
+                fake.thought("then");
+                fake.thought(" on");
+                words(fake, 200);
+            }
+            fake.permission(false);
+            if let Some(In::Answer(answer)) = wait(fake, lines) {
+                (0..9).for_each(|n| say(fake, &format!("{answer} {n} ")));
+            }
+        }
         "preview" => {
             fake.starts("c1", &Did::Test);
             fake.preview();

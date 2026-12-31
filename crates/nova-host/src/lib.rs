@@ -131,6 +131,10 @@ thread_local! {
 #[cfg(feature = "pretend")]
 pub static HEARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Whether words that go on may go right into the talk, for a test that compares both ways.
+#[cfg(feature = "pretend")]
+pub static STRAIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// How often the loops for helpers elsewhere went round: the one for all, and that of each line.
 #[cfg(feature = "pretend")]
 pub static ROUNDS: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];

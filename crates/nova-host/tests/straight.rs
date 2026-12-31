@@ -6,19 +6,19 @@ use crate::{
     desk::{puppet::pick_of, *},
     now::{SEVEN, agent, program},
 };
-use nova_host::{HEARD, Limits, Options, Within};
+use nova_host::{HEARD, Limits, Options, STRAIGHT, Within};
 use nova_model::*;
 use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
-struct Here {
-    home: tempfile::TempDir,
-    host: Within,
-    w: Window,
-    thing: ThingId,
+pub struct Here {
+    pub home: tempfile::TempDir,
+    pub host: Within,
+    pub w: Window,
+    pub thing: ThingId,
 }
 
 /// A session with this agent, that one looks at.
-async fn with(name: &str, limits: Limits) -> Here {
+pub async fn with(name: &str, limits: Limits) -> Here {
     let home = tempfile::tempdir().unwrap();
     nova_agents::process::lives_in(std::env::temp_dir().join("nova agents no home"));
     let (_, of) = SEVEN.iter().find(|it| it.0 == name).unwrap();
@@ -28,7 +28,8 @@ async fn with(name: &str, limits: Limits) -> Here {
         name: "Here".into(),
         agents: vec![agent(name, file.clone())],
         limits,
-        tools: None,
+        // With them it has the session's mark, by which its program is known.
+        tools: Some(("nova".into(), vec!["mcp".into()])),
         outside: vec![],
         keys: None,
     };
@@ -147,4 +148,42 @@ async fn whatever_a_window_has_seen_is_kept() {
         w.ended(thing, 1).await;
     })
     .await;
+}
+
+/// What a window is told of a talk: words, thoughts, steps, a question and the end, with nothing between them.
+async fn told(name: &'static str) -> Vec<String> {
+    let Here { mut w, thing, home: _home, host: _host } = with(name, Limits::default()).await;
+    w.say(thing, "rounds 10").await;
+    let asks = |w: &Window| {
+        w.all(thing).find_map(|it| match &it.body {
+            Body::Ask(ask) if ask.state == AskState::Open => Some(ask.id),
+            _ => None,
+        })
+    };
+    w.until("it asks", |w| asks(w).is_some() || !w.busy(thing)).await;
+    if let Some(ask) = asks(&w) {
+        w.ok(Act::Answer { ask, answer: Answer::Allow }).await;
+    }
+    w.ended(thing, 1).await;
+    w.told
+}
+
+/// Both ways side by side: the same pieces in the same order, and no piece on the wrong side of a step, a question or the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_is_told_the_same_whichever_way_the_words_go() {
+    for (name, _) in SEVEN {
+        STRAIGHT.store(false, SeqCst);
+        let before = HEARD.load(SeqCst);
+        let long = told(name).await;
+        let between = HEARD.load(SeqCst);
+        STRAIGHT.store(true, SeqCst);
+        let short = told(name).await;
+        let (all, few) = (between - before, HEARD.load(SeqCst) - between);
+        println!("{name}: {} lines, {all} things to the loop the long way, {few} the short one", long.len());
+        assert!(long.len() > 1_000, "{name}: {long:?}");
+        assert!(few < all * 2 / 3, "{name}: {few} of {all} still went the long way");
+        let other = long.iter().zip(&short).position(|(a, b)| a != b).unwrap_or(long.len().min(short.len()));
+        let around = |it: &[String]| it[other.saturating_sub(3)..(other + 4).min(it.len())].join("\n  ");
+        assert!(long == short, "{name}, line {other}:\n  {}\nbut the short way:\n  {}", around(&long), around(&short));
+    }
 }

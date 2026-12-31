@@ -15,6 +15,7 @@ pub mod process;
 mod reads;
 pub mod runs;
 mod serves;
+mod straight;
 mod talk;
 pub mod updates;
 mod words;
@@ -38,6 +39,7 @@ use std::{
     pin::Pin,
     sync::Arc,
 };
+pub use straight::Straight;
 use tokio::sync::mpsc;
 pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
 
@@ -289,12 +291,13 @@ pub struct Tools {
 pub struct Session {
     pub tell: mpsc::Sender<Tell>,
     pub events: mpsc::Receiver<Event>,
+    pub straight: Straight,
 }
 
 impl Session {
     /// Ends the program, and comes back once nothing of it is left.
     pub async fn ends(self) {
-        let Self { tell, mut events } = self;
+        let Self { tell, mut events, .. } = self;
         drop(tell);
         while events.recv().await.is_some() {}
     }
@@ -388,6 +391,9 @@ pub enum Event {
         part: String,
         more: String,
     },
+    /// What goes on right behind these words may go into the talk without a word here, see `Straight::opens`. It has this number.
+    /// Only after `Straight::wants`.
+    Straight(u64),
     /// What came as this thought is none: it said it to the person between two steps.
     Says(String),
     /// It thinks, and its program has no words for that yet, or never gives any. Told again as a sign that it still does.
