@@ -10,7 +10,7 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 fn screen(told: bool) -> Screen {
     let one = |name: &str, label: &str, asks: bool, reads: bool| {
         json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": [format!("{label} One")],
-            "can": {"holds_asks": asks && told, "holds_reads": reads && told}})
+            "can": {"holds_asks": asks && told, "holds_reads": reads && told, "holds_auto": told}})
     };
     let all =
         json!([one("both", "Both", true, true), one("asks", "Asks", true, false), one("none", "None", false, false)]);
