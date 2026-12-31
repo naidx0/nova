@@ -538,6 +538,45 @@ mod tests {
         }
     }
 
+    /// The person has two computers and is at one of them. Whatever came, only that one says it, and when they are in Nova
+    /// there it says nothing either. The other one has it in its list, as always.
+    #[test]
+    fn each_kind_calls_only_on_the_computer_that_the_person_is_at() {
+        use nova_model::brain::GotBrain;
+        use nova_model::{Down, Got, Host, HostId, PROTOCOL, StartId, ThingId};
+        let kinds = ["ask rm -r old", "choose A, B\nwait", "fail The disk is full.", "say The prices are rounded."];
+        for (words, at_that_one) in kinds.into_iter().flat_map(|it| [(it, false), (it, true)]) {
+            let mut s = Screen::new();
+            s.until("its computer", |s| s.window.nova.desk.host_on(nova_desk::HERE).is_some());
+            let here = s.window.nova.desk.host_on(nova_desk::HERE).unwrap();
+            // The smallest of all, so it is the one that is asked.
+            let on = HostId(uuid::Uuid::from_u128(1));
+            let (name, system, version) = ("Studio".into(), "windows".into(), "1".into());
+            let host = Host { id: on, name, system, laptop: false, made: None, version };
+            s.window.nova.act(|d| {
+                d.focus(false);
+                d.call_for_all_or_not();
+                d.link("other");
+                let start = StartId::new();
+                d.hear("other", Down::Welcome { protocol: PROTOCOL, host, start, nova: ThingId::new() });
+                d.hear("other", Down::Rows { rev: 1, rows: vec![], anew: true });
+            });
+            s.run(300.0);
+            s.press("#new-tab");
+            s.say(words);
+            s.press("#new-tab");
+            s.until("it came", |s| !s.window.nova.desk.tells().is_empty());
+            assert_eq!(sent(&mut s), [""; 0], "{words}: nobody has said yet where the person is");
+            let got = Got::Inbox(GotBrain::Tells(if at_that_one { on } else { here }));
+            s.window.nova.act(|d| (1..500).for_each(|id| d.hear("other", Down::Got { id, got: Ok(got.clone()) })));
+            let said = sent(&mut s);
+            assert_eq!(said.len(), usize::from(!at_that_one), "{words}, there: {at_that_one}, {said:?}");
+            assert_eq!(s.window.nova.desk.tells().len(), 1, "{words}: it stands in the list as always");
+            s.run(1_000.0);
+            assert_eq!(sent(&mut s), [""; 0], "{words}: and never again");
+        }
+    }
+
     /// One is away, and a session that was done has the mark of a question whose words are not here.
     fn marked(s: &mut Screen) -> nova_model::ThingId {
         s.say("say Here");
