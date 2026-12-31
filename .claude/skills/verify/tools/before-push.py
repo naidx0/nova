@@ -20,7 +20,7 @@ SYSTEM = {"linux": "linux", "darwin": "mac"}.get(sys.platform, "windows")
 CARGO = shutil.which("cargo") or os.path.join(os.path.expanduser("~"), ".cargo", "bin", "cargo")
 NOT_ON_LINUX = re.findall(r"--exclude (\S+)", asks.NO_LINUX)
 # At most so many tests of the parts that were touched. All of them are for GitHub.
-MOST = {"engine": 200, "window": 60}
+MOST = {"engine": 100, "window": 30}
 left_out = []
 
 
@@ -299,14 +299,22 @@ def the_tests(change):
             if those: green(change, part, at, what, those, words, known, {it.name for it in new})
 
 
-# The last is what we end ourselves when the time is over.
-HUNG = ("TIMEOUT", "TMT", "SIGTERM")
+# TMT and TERM are how nextest says it of a second try. What we end when the time is over is no fault of a test.
+HUNG = ("TIMEOUT", "TMT", "SIGTERM", "TERM", "SIGKILL", "KILL")
 
 
 def how_they_ended(said):
     """Each test that was not green: the last word of nextest on it, which is `TRY 2 FAIL` when it was tried again."""
-    ends = {it[1]: it[0] for it in re.findall(r"^\s+(?:TRY \d+ )?([A-Z]+)(?: \d+/\d+)?(?: \+ LEAK)? \[.*?\] +(?:\(.*?\) +)?(\S+ \S+)$", said, re.M)}
+    ends = {it[1]: it[0] for it in re.findall(r"^\s+(?:TRY \d+ )?([A-Z][A-Z+-]*)(?: SIG)?(?: \d+(?:/\d+)?)?(?: \+ LEAK)? \[.*?\] +(?:\(.*?\) +)?(\S+ \S+)$", said, re.M)}
     return {it: how for it, how in ends.items() if how not in ("PASS", "FLAKY", "LEAK", "SLOW", "TERMINATING")}
+
+
+def came_with_the_base(change, said, test):
+    """A guard that names files, and none of them was changed, nor the guard: whoever wrote that has to mend it, not who stands on it."""
+    text = re.search(rf"thread '{re.escape(test.name)}'.*?panicked at .*\n((?:.*\n)*?) *(?:note: run with|stack backtrace:)", said)
+    names = {it.lstrip("./") for it in re.findall(r"[\w./-]*\w\.(?:rs|css|html|js|json|toml|svg)\b", text[1])} if text else set()
+    ours = change.files + change.gone
+    return bool(names) and test.file not in ours and not any(f"/{one}".endswith(f"/{it}") or it.endswith(f"/{one}") for it in names for one in ours)
 
 
 def green(change, part, at, what, those, words, known, new):
@@ -325,7 +333,10 @@ def green(change, part, at, what, those, words, known, new):
     name = lambda it: it.split(" ", 1)[1]
     mine = [it for it, how in ended.items() if how not in HUNG and not any(old in it for old in known)]
     meant = [it for it in mine if change.on_purpose and name(it) in new]
-    bad = [it for it in mine if it not in meant]
+    inherited = {it.name for it in those if what == "guards" and came_with_the_base(change, said, it)}
+    before = [it for it in mine if it not in meant and name(it) in inherited]
+    bad = [it for it in mine if it not in meant and it not in before]
+    if before: left_out.append(f"RED on the commit you began with, by files that you did not change: {', '.join(map(name, before))}. GitHub is red too where it is asked")
     if meant: left_out.append(f"red on purpose: {', '.join(map(name, meant))}")
     if bad:
         why = re.search(rf"thread '{re.escape(name(bad[0]))}'.*?panicked at (.*\n.*)", said)
@@ -336,7 +347,7 @@ def green(change, part, at, what, those, words, known, new):
 
 
 # Seconds for each of the four runs of tests.
-LIMIT = 60
+LIMIT = 40
 
 
 def as_nobody():

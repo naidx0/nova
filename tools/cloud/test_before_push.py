@@ -26,7 +26,7 @@ class Pushes(unittest.TestCase):
         # What builds only pretends: it says what stands in `says`, and ends red when there is something.
         os.makedirs(os.path.join(self.home, ".cargo/bin"))
         for name in ("cargo", "rustc"):
-            with open(os.path.join(self.home, ".cargo/bin", name), "w") as file: file.write('#!/bin/sh\necho "host: x86_64-unknown-linux-gnu"\n[ "$2" = run ] || exit 0\ncase "$*" in *--no-run*) exit 0 ;; esac\n[ -f "$HOME/says" ] || exit 0\ncat "$HOME/says"; exit 100\n')
+            with open(os.path.join(self.home, ".cargo/bin", name), "w") as file: file.write('#!/bin/sh\necho "host: x86_64-unknown-linux-gnu"\n[ "$2" = run ] || exit 0\ncase "$*" in *--no-run*) exit 0 ;; esac\n[ -f "$HOME/says" ] || exit 0\n[ ! -f "$HOME/only" ] || case "$*" in *"$(cat "$HOME/only")"*) ;; *) exit 0 ;; esac\ncat "$HOME/says"; exit 100\n')
             os.chmod(file.name, 0o755)
         self.write(".claude/skills/verify/tools/window-types.sh", "exit 0\n")
         self.write("window/Cargo.toml", '[package]\nname = "window"\n')
@@ -182,13 +182,33 @@ async fn it_waits() {}
             return self.run_it()
         code, said = says("FAIL")
         self.assertEqual((code, "are red" in said or "is red" in said, "planted" in said), (1, True, True), said)
-        self.assertEqual(says("ABRT")[0], 1)
+        for state in ("ABRT", "FL+LK", "SIG 42"): self.assertEqual(says(state)[0], 1, state)
+        # Ended by the check itself, because the time was over.
+        self.assertEqual(says("TERM")[0], 0)
         code, said = says("TMT")
         self.assertEqual((code, "did not come to an end" in said), (0, True), said)
         self.git("commit", "-q", "--amend", "-m", "test(native): a")
         code, said = says("FAIL")
         self.assertEqual((code, "red on purpose" in said), (0, True), said)
         self.assertEqual(says("FAIL", "tests::it_adds")[0], 1)
+
+    def test_a_fault_that_was_there_before_stops_nobody(self):
+        self.write("crates/nova-a/src/rules.rs", '#[test]\nfn no_file_says_it() {\n    include_str!("more.rs");\n}\n')
+        self.write("crates/nova-a/src/old.rs", "")
+        self.write("crates/nova-a/src/lib.rs", LIB + "#[cfg(test)]\nmod rules;\n")
+        self.commit("feat: the guard")
+        self.git("update-ref", "refs/remotes/origin/next", "HEAD")
+        self.code()
+        with open(os.path.join(self.home, "only"), "w") as file: file.write("no_file_says_it")
+        def says(what, ends="note: run with `RUST_BACKTRACE=1`"):
+            with open(os.path.join(self.home, "says"), "w") as file: file.write(f"        FAIL [   0.012s] (3/4) nova-a rules::no_file_says_it\n    thread 'rules::no_file_says_it' (12) panicked at src/rules.rs:3:5:\n    1 file: [\"{what}\"]\n    {ends}\n")
+            return self.run_it()
+        for ends in ("note: run with `RUST_BACKTRACE=1`", "stack backtrace:\n  0: more.rs"):
+            code, said = says("src/old.rs says it", ends)
+            self.assertEqual((code, "RED on the commit you began with" in said), (0, True), said)
+        for what in ("src/more.rs says it", "src/old.rs and more.rs", "a name that stands twice"):
+            code, said = says(what)
+            self.assertEqual((code, "is red: rules::no_file_says_it" in said), (1, True), said)
 
     def test_a_push_from_another_worktree_through_the_hook_of_git(self):
         server, other = os.path.join(self.home, "server"), os.path.join(self.home, "other")

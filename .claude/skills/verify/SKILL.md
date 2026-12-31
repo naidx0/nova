@@ -30,6 +30,7 @@ It looks at what is new since the server's newest branch in yours and runs what 
 
 - Green holds for exactly these files. Another commit with other files asks again, other words in the message do not.
 - **Red on purpose**: the last commit begins with `test(`. Then the tests that are new or changed in it may be red, and nothing else.
+- A rule that is broken in files you did not change came with the commit you began with: it says so and lets you go.
 - **In a hurry**, or when the check itself is wrong: a line `Unchecked: <why>` in the last commit. All see it there. Never `--no-verify`.
 - What it did not know and GitHub did: teach it that in the same push, when this machine could have known.
 - Which tests a filter names, without a build: `python3 tools/cloud/there.py 'windows:window:test(/^talk::/)'`.
