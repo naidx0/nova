@@ -49,12 +49,27 @@ impl Desk {
         self.host_for(thing) != self.home() || self.thing(thing).is_some_and(|it| it.on.is_some())
     }
 
+    /// These files in the box of this talk lie on its computer already, whatever has their names here: only the names were
+    /// given, or they went there with words that came back.
+    pub fn lies_there(&mut self, thing: ThingId, files: &[String]) {
+        if self.host_for(thing) == self.home() {
+            return;
+        }
+        let slip = self.slip(thing);
+        let new = |it: &&String| slip.files.contains(it) && !slip.there.contains(it);
+        let new: Vec<_> = files.iter().filter(new).cloned().collect();
+        slip.there.extend(new);
+    }
+
     /// Where this file lies here, when it is not on the computer of this talk: one chose another computer after it.
     pub fn astray<'a>(&'a self, thing: ThingId, path: &'a str) -> Option<&'a str> {
         let h = self.host_for(thing);
         match self.given.get(path) {
             Some((at, from)) => (*at != h).then_some(from),
-            None => (h != self.home()).then_some(path),
+            None => {
+                let there = self.slips.get(&thing.0).is_some_and(|it| it.there.iter().any(|it| it == path));
+                (h != self.home() && !there).then_some(path)
+            }
         }
     }
 

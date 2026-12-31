@@ -1593,3 +1593,33 @@ fn a_side_gives_way_to_a_new_session_and_comes_back() {
     s.run(500.0);
     assert_eq!(wide(&mut s).len(), 3, "with room it is there again");
 }
+
+/// Changes, a plan or the Inbox beside a session are no things of their own, and what was given was the whole session.
+#[test]
+fn a_tab_beside_a_session_is_given_only_when_it_is_a_thing_of_its_own() {
+    use crate::float::Under;
+    use crate::gives::{Below, held_over};
+    let (mut s, all) = crate::table::tests::sessions(&["Till", "Receipt"]);
+    let talk = s.window.nova.desk.tab().unwrap().at;
+    s.window.nova.act(|d| d.open_tool(talk, Opens::Changes));
+    s.until("changes beside the talk", |s| s.all(".pane").len() == 2);
+    s.run(300.0);
+    let view = View::Changes(all[1]);
+    let side = s.window.nova.desk.tab().unwrap().panes().iter().find(|it| it.view == view).unwrap().id;
+    let gives = |s: &mut Screen| {
+        s.run(300.0);
+        let all = s.each(".pop:not(.closing) .mi");
+        assert!(!all.is_empty(), "{}", s.text());
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        all.iter().any(|it| it.starts_with("Give to"))
+    };
+    super::holds::menu(&mut s.window.nova, view, all[1], Under::Node("tabs".into()));
+    assert!(!gives(&mut s), "the menu of its tab");
+    super::more(&mut s.window.nova, side, Under::Node("tabs".into()));
+    assert!(!gives(&mut s), "the menu of its pane");
+    let row = Below::Line(all[0], [0.0; 4]);
+    assert!(held_over(&s.window.nova, nova_desk::Hold::Pane(side), &row, None).is_none(), "by hand");
+    super::more(&mut s.window.nova, talk, Under::Node("tabs".into()));
+    assert!(gives(&mut s), "the session itself");
+}

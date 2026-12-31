@@ -60,7 +60,7 @@ async fn what_a_helper_read_on_another_computer_has_its_numbers_here_too() {
     let (it, mut near, mut far) = Two::new().await;
     near.open(it.boss);
     let read =
-        |what: &str| tool("read", json!({"what": format!("https://{what}.example/ferry?token=k7Qm2pXw9ZtR4vLs")}));
+        |what: &str| tool("read", json!({"what": format!("https://{what}.example/ferry?token=only-for-this-boat")}));
     // In an order a mark would name a page of whoever gives it, so its script has it in two pieces.
     let words = [&*read("harbour"), &read("copies"), &read("club"), "say It costs 4 euros [s", "more 1]."].join("\n");
     asks(&mut near, it.boss, &starts("Ferry", &words)).await;
@@ -87,4 +87,9 @@ async fn what_a_helper_read_on_another_computer_has_its_numbers_here_too() {
     // Whoever started it says what came, with all of them behind its answer.
     until(&mut near, "what came of it", |s| last(s, it.boss).is_some_and(|it| it.names_one())).await;
     assert_eq!(last(&near, it.boss).unwrap().pages.iter().map(of).collect::<Vec<_>>(), is);
+    // An answer to the next question only has the one that it names.
+    asks(&mut near, it.boss, "say They say 4 euros [s1].").await;
+    until(&mut near, "its answer", |s| last(s, it.boss).is_some_and(|it| it.pages.len() == 1)).await;
+    let read = last(&near, it.boss).unwrap();
+    assert_eq!((read.pages.iter().map(of).collect::<Vec<_>>(), &*read.before), (is[..1].to_vec(), &[1][..]));
 }

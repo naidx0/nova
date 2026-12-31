@@ -500,6 +500,23 @@ pub fn waits_there(nova: &Nova, by: ThingId) -> bool {
     seen(nova).lent.iter().any(|it| it.to == by && it.turn.is_some())
 }
 
+/// Where this window works beside its session comes in front, or its session with what stands there of a tab of Chrome.
+/// False: it is not lent here.
+pub fn in_front(nova: &mut Nova, id: nova_model::LentId) -> bool {
+    let one = seen(nova).lent.iter().find(|it| it.id.0 == id.0);
+    let Some((to, picture)) = one.map(|it| (it.to, it.window().is_some())) else { return false };
+    let to = if picture { View::Windows(to) } else { View::Thing(to) };
+    nova.act_then_type(|d| d.go(to));
+    true
+}
+
+/// The person looks for it, perhaps at another computer.
+pub fn asked_for(nova: &mut Nova, road: &str, id: Uuid, lent: nova_model::LentId) {
+    let ok = in_front(nova, lent);
+    let text = if ok { String::new() } else { "It is not lent any more.".into() };
+    nova.ask_road(road, Up::Paged { id, answer: PageAnswer { ok, text, ..Default::default() } });
+}
+
 /// An agent wants something of a window that is lent here.
 pub fn asked(nova: &mut Nova, road: &str, ask: WindowAsk) {
     let WindowAsk { id, lent, limit, want } = ask;

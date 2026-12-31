@@ -652,6 +652,7 @@ impl Core {
         self.plans.retain(|old| !same(old));
         self.plans.push(it);
         self.plans.sort_by(|a, b| a.agent.cmp(&b.agent));
+        self.plans_move.notify_one();
         let down = Down::Plans(self.plans.clone());
         self.send(&down, |w| w.watches && w.guest.is_none());
     }
@@ -660,6 +661,7 @@ impl Core {
     pub fn forget_plan(&mut self, agent: &str) {
         _ = self.store.write(Keep::Soon, |w| w.keep::<Used>(USED, key("plan", agent), None));
         self.plans.retain(|it| it.agent != agent);
+        self.plans_move.notify_one();
         self.send(&Down::Plans(self.plans.clone()), |w| w.watches && w.guest.is_none());
     }
 

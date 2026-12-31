@@ -66,6 +66,8 @@ impl Desk {
             return;
         }
         self.carry_face();
+        self.carry_tidy();
+        self.carry_panels();
         let own = |h: &usize| self.hosts[*h].listed() && !self.hosts[*h].room();
         let own: Vec<usize> = (0..self.hosts.len()).filter(own).collect();
         // An edit with no link to deliver it travels with the time it was made.

@@ -5,9 +5,14 @@ use crate::{
     library,
     tools::{refuse, stands},
 };
+use nova_mcp::words;
 use nova_model::{
     Body, ItemId, NoCode, ThingId, Want,
-    tools::Shape::{self, *},
+    parts::{self, Form},
+    tools::{
+        PartKind,
+        Shape::{self, *},
+    },
 };
 use nova_store::{Result, Write};
 use serde_json::Value;
@@ -18,24 +23,134 @@ const FENCES: &str = include_str!("fences.md");
 const PAGE: &str = include_str!("page-kit.md");
 /// More than that nobody looks through in a talk.
 const ROWS: usize = 200;
+/// Nor does anybody answer more lines than that.
+const LINES: usize = 40;
 
 pub fn show(w: &mut Write, thing: ThingId, id: ItemId, want: Want) -> Result<String> {
-    let Want::Show { shape, title, columns, rows } = want else {
-        return refuse(NoCode::Invalid, "This shows nothing.");
+    let (shape, title, columns, rows) = match want {
+        Want::Show { shape, title, columns, rows } => (shape, title, columns, rows),
+        Want::Part { kind, title, columns, rows } => return part(w, (thing, id), kind, &title, (&columns, &rows)),
+        _ => return refuse(NoCode::Invalid, "This shows nothing."),
     };
     if title.is_empty() && columns.is_empty() && rows.is_empty() {
-        return Ok(FENCES.trim_end().into());
+        return Ok(words("fences.md", FENCES).trim_end().into());
     }
     if title.trim().eq_ignore_ascii_case("page") && columns.is_empty() && rows.is_empty() {
-        return Ok(PAGE.trim_end().into());
+        return Ok(words("page-kit.md", PAGE).trim_end().into());
     }
     let text = markdown(shape, &one_line(&title), columns.iter().map(|it| one_line(it)).collect(), &rows)?;
-    if w.item(id)?.is_none() {
-        let run = w.turn(thing)?.map(|it| it.run);
-        w.add(thing, id, run, Body::Words { text: text.clone(), done: true })?;
+    if puts(w, thing, id, &text)? {
         library::shows(w, thing, id, (shape, &one_line(&title)), &columns.join(", "), &text)?;
     }
-    stands(w, thing, "The person sees it now, above what you write next. Do not write the same again.")
+    stands(w, thing, SEEN)
+}
+
+const SEEN: &str = "The person sees it now, above what you write next. Do not write the same again.";
+
+/// Whether it was not there yet: a call can come twice when its answer was not heard.
+fn puts(w: &mut Write, thing: ThingId, id: ItemId, text: &str) -> Result<bool> {
+    let new = w.item(id)?.is_none();
+    if new {
+        let run = w.turn(thing)?.map(|it| it.run);
+        w.add(thing, id, run, Body::Words { text: text.into(), done: true })?;
+    }
+    Ok(new)
+}
+
+/// What one takes in at a glance, and what one presses. Nobody looks for that later, so the library does not keep it.
+fn part(
+    w: &mut Write,
+    (thing, id): (ThingId, ItemId),
+    kind: PartKind,
+    title: &str,
+    (columns, rows): (&[String], &[Vec<Value>]),
+) -> Result<String> {
+    if title.is_empty() && rows.is_empty() {
+        return Ok(words("fences.md", FENCES).trim_end().into());
+    }
+    puts(w, thing, id, &fence(kind, &one_line(title), columns, rows)?)?;
+    let asks =
+        "The person sees it now. End here, without the same in words: what they press comes as their next message.";
+    stands(w, thing, if matches!(kind, PartKind::Choice | PartKind::Form) { asks } else { SEEN })
+}
+
+/// One thing a line, as its agent could have written it into its answer.
+fn fence(kind: PartKind, title: &str, columns: &[String], rows: &[Vec<Value>]) -> Result<String> {
+    let wrong = |words: String| refuse(NoCode::Invalid, words);
+    if !(1..=LINES).contains(&rows.len()) {
+        return wrong(format!("Give between 1 and {LINES} rows."));
+    }
+    if kind == PartKind::Choice && rows.len() < 2 {
+        return wrong("A choice has at least two rows, one for each that can be taken.".into());
+    }
+    let mut text = if title.is_empty() { String::new() } else { format!("title {title}\n") };
+    for (n, row) in (1..).zip(rows) {
+        match line(kind, columns, row) {
+            Ok(it) => text += &format!("{it}\n"),
+            Err(why) => return wrong(format!("Row {n} {why}.")),
+        }
+    }
+    let lang = match kind {
+        PartKind::Numbers => "numbers",
+        PartKind::Steps => "steps",
+        PartKind::Choice => "choice",
+        PartKind::Form if Form::read(&text, true).is_none() => {
+            return wrong("None of the rows asks something.".into());
+        }
+        PartKind::Form => "ask",
+    };
+    Ok(format!("```{lang}\n{text}```"))
+}
+
+/// One row of it. Else what is wrong with it.
+fn line(kind: PartKind, columns: &[String], row: &[Value]) -> std::result::Result<String, String> {
+    let mut all: Vec<_> = row.iter().map(|it| if it.is_null() { String::new() } else { cell(it) }).collect();
+    // One alone is a whole line, as it stands in an answer.
+    if let [whole] = &all[..] {
+        all = parts::cells(whole);
+    }
+    let name = all.first().cloned().unwrap_or_default();
+    // A figure is said with what its column is called.
+    let says = |(at, it): (usize, &String)| match columns.get(at).map(|it| one_line(it)) {
+        Some(head) if !head.is_empty() && !it.is_empty() => format!("{head}: {it}"),
+        _ => it.clone(),
+    };
+    match kind {
+        PartKind::Form if name.is_empty() => return Err("asks nothing".into()),
+        PartKind::Form => {}
+        _ if name.is_empty() => return Err("has no name".into()),
+        PartKind::Choice => all = [name].into_iter().chain(all.iter().enumerate().skip(1).map(says)).collect(),
+        PartKind::Numbers => {
+            let Some(is) = all.get(1).filter(|it| !it.is_empty()) else {
+                return Err("has a name and no number".into());
+            };
+            // Those before it are the small line, and all else that is said of it is one thing.
+            let is_way =
+                |it: &str| it.split(',').count() > 2 && it.split(',').all(|it| it.trim().parse::<f64>().is_ok());
+            let more = || all.iter().enumerate().skip(2).filter(|it| !it.1.is_empty());
+            let notes: Vec<_> = more().filter(|it| !is_way(it.1)).map(says).collect();
+            let way = more().find(|it| is_way(it.1)).map(|it| it.1.clone());
+            all = [name, is.clone(), notes.join(", ")].into_iter().chain(way).filter(|it| !it.is_empty()).collect();
+        }
+        PartKind::Steps => {
+            let (word, rest) = name.split_once(' ').unwrap_or((&name, ""));
+            let word = word.trim_end_matches(':').to_lowercase();
+            if !["done", "now", "next"].contains(&&*word) {
+                return Err(format!("begins with \"{name}\". A step begins with done, now or next, then what it is"));
+            }
+            all[0] = rest.trim().into();
+            all.retain(|it| !it.is_empty());
+            let Some(first) = all.first_mut() else { return Err(format!("does not say what is {word}")) };
+            *first = format!("{word} {first}");
+        }
+    }
+    while all.last().is_some_and(String::is_empty) {
+        all.pop();
+    }
+    let line = all.iter().map(|it| it.replace('|', "\\|").replace("```", "'''")).collect::<Vec<_>>().join(" | ");
+    // Without a bar it would be the title of all of it.
+    let is_head = !line.contains('|') && ["title ", "from "].iter().any(|it| line.starts_with(it));
+    Ok(if is_head { line + " |" } else { line })
 }
 
 fn markdown(shape: Shape, title: &str, columns: Vec<String>, rows: &[Vec<Value>]) -> Result<String> {

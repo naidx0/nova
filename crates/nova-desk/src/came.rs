@@ -3,6 +3,7 @@
 //! the computer that has it. A guest's computer and a room have no part in it.
 
 use crate::models::models;
+use crate::notice::About;
 use crate::table::{Line, SPANS};
 use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
 use nova_model::{
@@ -25,7 +26,7 @@ use uuid::Uuid;
 const AGAIN: Ms = 5_000;
 const LATER: Ms = 60_000;
 /// How long it says what was done, with the way back.
-const JUST: Ms = 6_000;
+pub(crate) const JUST: Ms = 6_000;
 /// So often it is looked whether what is kept of another computer is still what that one has.
 const COPIES: Ms = 60_000;
 /// What is done with talks while their computer is away, under this name on the disk.
@@ -143,6 +144,8 @@ enum Back {
 
 pub struct Just {
     back: Back,
+    /// When the person did it.
+    at: Ms,
     pub words: String,
     pub until: Ms,
 }
@@ -434,8 +437,8 @@ pub struct Came {
     /// Of the letters that wait on two computers one stands for both, always the one that was known first. The others.
     first: HashMap<u64, Id>,
     twins: HashSet<Id>,
-    /// Whether this computer is the one to say that somebody waits. Nothing: nobody has answered that yet.
-    tells: HashMap<Id, Option<bool>>,
+    /// Whether this computer is the one to say it. Else the number of the question that nobody has answered yet.
+    tells: HashMap<(About, Ms), Result<bool, u64>>,
     /// Up to where what agents did on each computer was passed on to the others, and what of theirs was taken back.
     passed: HashMap<HostId, (i64, i64)>,
     /// These are asked for that now, and whether more came meanwhile. And these are too old for the question.
@@ -866,41 +869,56 @@ impl Desk {
         first(id).unwrap_or(id)
     }
 
-    /// There is a question which computer says it: the person wants to hear of letters, and has more than one.
-    fn letters_call(&self) -> bool {
-        self.calls_for_all() && self.own_here().len() > 1
+    /// What could come over what the person does, while they have more than one computer: only one of these says it.
+    fn calls_once(&self) -> Vec<(About, Ms)> {
+        let mut all = if self.own_here().len() > 1 { self.tells() } else { vec![] };
+        all.retain(|it| self.comes_over(it.0));
+        all
     }
 
-    /// Whether this computer is the one to say that somebody waits with this. Nothing: that is not known yet.
-    pub fn tells_here(&self, id: Id) -> Option<bool> {
-        if self.letters_call() { self.came.tells.get(&id).copied().flatten() } else { Some(true) }
+    /// Whether this computer is the one to say it. Nothing: that is not known yet.
+    pub fn tells_here(&self, it: (About, Ms)) -> Option<bool> {
+        if self.own_here().len() < 2 || !self.comes_over(it.0) {
+            return Some(true);
+        }
+        self.came.tells.get(&it).and_then(|it| it.ok())
     }
 
-    /// Something waits, there is more than one computer, and nobody has asked yet where the person is.
+    /// Something came, there is more than one computer, and nobody has asked yet where the person is.
     pub fn came_unasked(&self) -> bool {
-        self.letters_call() && self.waiting().any(|it| !self.came.tells.contains_key(&it.id))
+        self.calls_once().iter().any(|it| !self.came.tells.contains_key(it))
     }
 
-    /// Asks which of the computers the person is at: where somebody touched something last. All windows ask the same one.
-    /// `idle`: how long nobody touched this one.
-    pub fn asks_who_tells(&mut self, idle: Ms) {
-        let new = |it: &Id| !self.came.tells.contains_key(it);
-        let new: Vec<_> = self.waiting().map(|it| it.id).filter(new).collect();
+    /// Asks which of the computers the person is at: where Nova is in front, else where somebody touched something last. All
+    /// windows ask the same one. `idle`: how long nobody touched this one. Gives the number of the question.
+    pub fn asks_who_tells(&mut self, idle: Ms, front: bool) -> Option<u64> {
+        let all = self.calls_once();
+        self.came.tells.retain(|it, _| all.contains(it));
+        let new: Vec<_> = all.into_iter().filter(|it| !self.came.tells.contains_key(it)).collect();
         if new.is_empty() {
-            return;
+            return None;
         }
         let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
         let ask = self.own_here().into_iter().min_by_key(|h| self.hosts[*h].id);
         // Whoever has nobody to ask says it.
-        let given = if here.is_some() && ask.is_some() { None } else { Some(true) };
-        self.came.tells.extend(new.into_iter().map(|it| (it, given)));
-        if let (Some(on), Some(h)) = (here, ask) {
-            self.ask(h, Asked::Came(Of::Tells), Get::Inbox(AskBrain::Tells { on, idle }));
+        let asked = here
+            .zip(ask)
+            .map(|(on, h)| self.ask(h, Asked::Came(Of::Tells), Get::Inbox(AskBrain::Tells { on, idle, front })));
+        self.came.tells.extend(new.into_iter().map(|it| (it, asked.map_or(Ok(true), Err))));
+        asked
+    }
+
+    /// Nobody answered this question in time, so it is said here.
+    pub fn nobody_told(&mut self, asked: u64) {
+        if self.came.tells.values().any(|it| it.is_err_and(|open| open <= asked)) {
+            self.told_who(true, asked);
         }
     }
 
-    fn told_who(&mut self, here: bool) {
-        self.came.tells.values_mut().filter(|it| it.is_none()).for_each(|it| *it = Some(here));
+    /// `last`: the questions up to this one have their answer.
+    fn told_who(&mut self, here: bool, last: u64) {
+        let open = self.came.tells.values_mut().filter(|it| it.is_err_and(|asked| asked <= last));
+        open.for_each(|it| *it = Ok(here));
         self.show(Show::Control);
     }
 
@@ -935,8 +953,6 @@ impl Desk {
             self.hosts[h].asking = all.into();
             self.came.turn += 1;
             self.pairs_came();
-            let waits: HashSet<_> = self.waiting().map(|it| it.id).collect();
-            self.came.tells.retain(|it, _| waits.contains(it));
             self.show(Show::Control);
         }
         // It says so after everything that was done there, also when nobody waits with it. An open list asks by its clock.
@@ -1108,7 +1124,8 @@ impl Desk {
         let all: Vec<_> = talks.iter().copied().filter(worth).collect();
         if !all.is_empty() {
             self.say_worths(&all, false, false);
-            self.came.just = Some(Just { back: Back::Worth(all), words: says.into(), until: self.now + JUST });
+            self.came.just =
+                Some(Just { back: Back::Worth(all), at: self.now, words: says.into(), until: self.now + JUST });
         }
     }
 
@@ -1124,7 +1141,7 @@ impl Desk {
             part.asked = None;
         }
         // Nobody says any more who tells.
-        self.told_who(true);
+        self.told_who(true, u64::MAX);
         self.came_or_went();
         self.writes_came();
         // It is not known whether that one did it. This window can end before it says so.
@@ -1634,7 +1651,7 @@ impl Desk {
             // Nobody waits for one that is away to say that it is done.
             if away {
                 let back = Back::Batches(vec![]);
-                self.came.just = Some(Just { back, words: says.into(), until: self.now + JUST });
+                self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
             }
             self.came.doing = (!owe.is_empty()).then(|| Doing { owe, did: vec![], since: self.now });
         }
@@ -1688,7 +1705,13 @@ impl Desk {
     }
 
     pub fn may_undo_came(&self) -> bool {
-        self.came.just.is_some() || self.came.doing.is_some()
+        self.undoes_came().is_some()
+    }
+
+    /// When that was done which can be taken back.
+    pub fn undoes_came(&self) -> Option<Ms> {
+        let doing = self.came.doing.as_ref().map(|it| it.since);
+        doing.or_else(|| self.came.just.as_ref().map(|it| it.at))
     }
 
     pub fn undo_came(&mut self) {
@@ -1878,6 +1901,11 @@ impl Desk {
         let n = self.came.held.iter().position(|it| it.ask == Some(ask))?;
         let held = self.came.held.remove(n);
         self.keep_held(false);
+        // The computer looks beside what it does, so a list that is on its way can be from before it.
+        if let Some(part) = self.came.part(held.on).filter(|it| it.waits) {
+            part.asks_anew();
+            part.next = 0;
+        }
         Some(held)
     }
 
@@ -1934,7 +1962,8 @@ impl Desk {
                     doing.owe.remove(&held.key);
                     doing.did.push(Id { on, n });
                     let (back, over) = (Back::Batches(doing.did.clone()), doing.owe.is_empty());
-                    let long = self.now - doing.since >= LATER;
+                    let at = doing.since;
+                    let long = self.now - at >= LATER;
                     if over {
                         self.came.doing = None;
                     }
@@ -1942,7 +1971,7 @@ impl Desk {
                     match &mut self.came.just {
                         Some(just) if words.is_empty() => just.back = back,
                         _ if long || words.is_empty() => {}
-                        just => *just = Some(Just { back, words, until: self.now + JUST }),
+                        just => *just = Some(Just { back, at, words, until: self.now + JUST }),
                     }
                     self.show(Show::Control);
                 }
@@ -1964,7 +1993,7 @@ impl Desk {
             }
             (Of::Tells, Ok(GotBrain::Tells(who))) => {
                 let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
-                self.told_who(here == Some(who));
+                self.told_who(here == Some(who), u64::MAX);
             }
             // An older engine does not know it, and gave what it has already.
             (Of::Whole, _) => {}
@@ -1972,7 +2001,7 @@ impl Desk {
                 self.place_came(of, if let Ok(GotBrain::Place(url)) = got { url } else { None });
             }
             // An older engine does not know it, and each computer says it as before.
-            (Of::Tells, _) => self.told_who(true),
+            (Of::Tells, _) => self.told_who(true, u64::MAX),
             (Of::Moved, Ok(GotBrain::Moved { sorted, back })) => self.passes_on(h, on, sorted, back),
             // An older one says nothing of its agents. It is asked again when it comes back, perhaps as a newer one.
             (Of::Moved, _) => {

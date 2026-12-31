@@ -61,6 +61,9 @@ pub fn listen(doc: &mut Document) {
         if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || !paged && all::key(doc, ev) {
             return;
         }
+        if !paged && crate::talk::by_page::key(doc, ev) {
+            return ev.prevent();
+        }
         // A Mac has a key of its own for that.
         if !cfg!(target_os = "macos") && ev.key == Some(Key::F(11)) {
             ev.prevent();

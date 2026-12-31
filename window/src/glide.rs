@@ -24,7 +24,7 @@ const LANDS: TimingFunction = TimingFunction::CubicBezier(0.23, 1.0, 0.32, 1.0);
 const COMES: f64 = 90.0;
 const GOES: f64 = 60.0;
 /// `--unrolls`. What folds goes as fast as it came, wherever it is.
-const UNROLLS: f64 = 160.0;
+pub const UNROLLS: f64 = 160.0;
 /// `--slides`: what takes another place goes there as the cards over the foot do. Panes, tabs, the lines at the left.
 pub const SLIDES: f64 = crate::rove::SLIDES;
 
@@ -68,33 +68,129 @@ fn gone(doc: &Document, held: AnimId) -> f32 {
 
 /// The first step of a way, however long the picture before it took.
 const STEP: f64 = 1000.0 / 120.0;
+/// And no step after it is longer than this: the way is steep at first, so that one late picture showed only its end. With
+/// too few pictures it takes longer instead, but no longer than `IN_ALL` since it set out: then the last step is a larger one.
+const MOST: f64 = 20.0;
+const IN_ALL: f64 = 250.0;
 
-/// What was sent off in this picture, and when that was.
-struct Late(f64, Vec<AnimId>);
+/// What was sent off together: when its last picture was, when it set out, how much of its time it had until then, and
+/// how much there is. `fades` are those that are gone when it is over.
+struct Sent {
+    seen: f64,
+    out: f64,
+    gone: f64,
+    long: f64,
+    held: Vec<AnimId>,
+    fades: Vec<(NodeId, AnimId)>,
+}
+
+#[derive(Default)]
+struct Late(Vec<Sent>);
 
 /// What was just sent off is one step on its way in the next picture and no further. This one pays for a page that is new, and
 /// took a part of the way with it: the longer it took, the further the first step.
 pub fn waits(doc: &mut Document, node: NodeId) {
-    // Those of the picture before, if there are any.
-    sets_out(doc);
     let mut held: Vec<_> = doc.state::<Way>(node).map(|it| it.held).into_iter().collect();
     held.extend(doc.state::<Ends>(node).into_iter().flat_map(|it| it.held.iter().copied()));
-    // Held by the kit meanwhile, or a very long picture would be the end of it.
-    held.iter().for_each(|it| doc.anim_defer_start(*it));
+    let fades = doc.state::<Fades>(node).map(|it| it.0);
+    held.extend(fades);
     let (now, root) = (doc.now, doc.root());
-    match doc.state_mut::<Late>(root) {
-        Some(it) => it.1.extend(held),
-        None => _ = doc.set_state(root, Late(now, held)),
+    let mut late = doc.take_state::<Late>(root).unwrap_or_default();
+    // What was sent off before goes on by the clock that it has.
+    held.retain(|it| !late.0.iter().any(|sent| sent.held.contains(it)));
+    if !held.is_empty() {
+        // Held by the kit meanwhile, or a very long picture would be the end of it.
+        held.iter().for_each(|it| doc.anim_defer_start(*it));
+        let long = held.iter().filter_map(|it| doc.anim_duration(*it)).fold(0.0, f64::max);
+        let fades = fades.filter(|it| held.contains(it)).map(|it| (node, it));
+        match late.0.last_mut().filter(|it| it.seen == now && it.gone == 0.0) {
+            Some(it) => {
+                it.long = it.long.max(long);
+                it.held.extend(held);
+                it.fades.extend(fades);
+            }
+            None => {
+                late.0.push(Sent { seen: now, out: now, gone: 0.0, long, held, fades: fades.into_iter().collect() })
+            }
+        }
+    }
+    doc.set_state(root, late);
+}
+
+/// At the start of each picture, before the kit looks which ways are at their end.
+pub fn goes_on(doc: &mut Document) {
+    let root = doc.root();
+    let Some(mut late) = doc.take_state::<Late>(root) else { return };
+    let now = doc.now;
+    late.0.retain_mut(|it| {
+        let since = now - it.seen;
+        if since <= 0.0 {
+            return true;
+        }
+        // What set out again meanwhile, or was put where it ends, is not moved on any more.
+        it.held.retain(|held| doc.anim_state(*held).is_some());
+        let first = it.gone == 0.0;
+        if first {
+            it.out = now;
+        }
+        let most = if first { STEP } else { MOST };
+        let by = if now - it.out >= IN_ALL { it.long - it.gone } else { since.min(most) };
+        (it.seen, it.gone) = (now, it.gone + by);
+        if first || by != since {
+            it.held.iter().for_each(|held| doc.anim_seek(*held, it.gone));
+            sets_off(doc, it.long - it.gone);
+        }
+        let on = it.gone < it.long;
+        if !on {
+            for (node, held) in &it.fades {
+                // Put back and lifted once more it fades by another clock, which has its own end.
+                if doc.contains(*node) && doc.state::<Fades>(*node).is_some_and(|now| now.0 == *held) {
+                    stays(doc, *node);
+                    // Its style is read at once, or the kit would take it out of the row only with the next picture.
+                    doc.rect(*node);
+                }
+            }
+        }
+        on
+    });
+    if !late.0.is_empty() {
+        doc.set_state(root, late);
     }
 }
 
-fn sets_out(doc: &mut Document) {
-    let root = doc.root();
-    if doc.state::<Late>(root).is_some_and(|it| doc.now > it.0)
-        && let Some(Late(since, held)) = doc.take_state::<Late>(root)
-    {
-        let by = (doc.now - since).min(STEP);
-        held.into_iter().for_each(|it| doc.anim_seek(it, by));
+/// How many ways and edges it moves with each picture.
+#[cfg(test)]
+pub fn clocks(doc: &Document) -> usize {
+    doc.state::<Late>(doc.root()).map_or(0, |it| it.0.iter().map(|it| it.held.len()).sum())
+}
+
+/// It fades.
+struct Fades(AnimId);
+
+/// As long as it has this class it is there, whatever its own style says: `.fades-out` in top.css.
+const FADES: &str = "fades-out";
+
+/// It fades by the clock that its edge had when it set out.
+pub fn fading(doc: &Document, node: NodeId) -> bool {
+    doc.state::<Fades>(node).is_some()
+}
+
+/// It goes, and is seen less and less until what slides has arrived. Its own style would fade it by a clock that no late picture
+/// holds, and then it was gone before anybody saw it go.
+pub fn fades(doc: &mut Document, node: NodeId, long: f64) {
+    if fading(doc, node) {
+        return;
+    }
+    doc.add_class(node, FADES);
+    let held = runs(doc, node, Property::Opacity, "1", "0", long);
+    doc.set_state(node, Fades(held));
+}
+
+/// It is gone, or was put back before it was and is there whole.
+pub fn stays(doc: &mut Document, node: NodeId) {
+    if let Some(it) = doc.take_state::<Fades>(node) {
+        doc.anim_cancel(it.0);
+        doc.remove_class(node, FADES);
     }
 }
 
@@ -102,10 +198,19 @@ fn sets_out(doc: &mut Document) {
 pub fn goes(doc: &mut Document, node: NodeId, by: Vec2, long: f64) {
     // Turned round half way it goes on from there.
     let from = by + off(doc, node);
+    // Its last way would run on under this one until its time is over, and with many in a row all of them.
+    if let Some(it) = doc.take_state::<Way>(node) {
+        doc.anim_cancel(it.held);
+    }
     let zoom = doc.current_zoom(node);
     let start = format!("{}px {}px", from.x / zoom, from.y / zoom);
     let held = runs(doc, node, Property::Translate, &start, "0px 0px", long);
     doc.set_state(node, Way { held, from });
+}
+
+/// It is on its way to another place, or out of the row.
+pub fn goes_there(doc: &Document, node: NodeId) -> bool {
+    off(doc, node) != Vec2::ZERO || fading(doc, node)
 }
 
 /// How far from where it stands one sees it, while it is on its way.
@@ -180,7 +285,9 @@ pub fn cuts(doc: &mut Document, node: NodeId, [from, to]: [f32; 2], long: f64) {
 
 /// Whoever knows where it was painted says it the next time, and nothing is added to that.
 pub fn forgets(doc: &mut Document, node: NodeId) {
-    doc.take_state::<Way>(node);
+    if let Some(it) = doc.state_mut::<Way>(node) {
+        it.from = Vec2::ZERO;
+    }
 }
 
 /// What takes another place and another size at once. It is laid out where it ends, with as much of its own ground around that
@@ -427,7 +534,7 @@ fn sides(doc: &mut Document, nova: &Nova) {
         it.list != now.list
             && it.window == now.window
             && !nova.narrow
-            && !doc.reduced_motion
+            && !crate::pace::at_once(doc)
             && all(doc, ".held").is_empty()
     }) {
         for (page, size) in &now.pages {
@@ -596,6 +703,24 @@ pub fn opens(doc: &mut Document, node: NodeId, by: f32) {
     doc.animate(node, frames, Timing { duration: UNROLLS, easing: LANDS, ..Timing::default() });
 }
 
+/// It got lower, and its edge goes up from `by` under where it ends. This is the ground of something and nothing is in it.
+pub fn draws_up(doc: &mut Document, node: NodeId, by: f32) {
+    let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));
+    let hold = || Keyframe::new().text(Property::Height, &format!("{}px", (high + by) / zoom));
+    doc.animate(node, vec![hold(), hold()], Timing { duration: SLIDES, easing: LANDS, ..Timing::default() });
+    let [from, to] = [0.0, by].map(|it| format!("inset(0 0 {}px 0 round var(--r-box))", it / zoom));
+    runs(doc, node, Property::ClipPath, &from, &to, SLIDES);
+}
+
+/// What lies over it goes up and uncovers it. `over`: how far down that reaches in it, at first and at the end.
+pub fn bares(doc: &mut Document, node: NodeId, over: [f32; 2]) {
+    if over[0] > LEAST {
+        let zoom = doc.current_zoom(node);
+        let [from, to] = over.map(|it| format!("inset({}px 0 0 0)", it / zoom));
+        runs(doc, node, Property::ClipPath, &from, &to, SLIDES);
+    }
+}
+
 /// `over`: how far its upper edge is under the one that goes down, at first and at the end.
 pub fn uncovers(doc: &mut Document, node: NodeId, over: [f32; 2], long: f64) {
     let (high, zoom) = (doc.box_size(node).h, doc.current_zoom(node));
@@ -613,12 +738,6 @@ pub fn shows(doc: &mut Document, node: NodeId) {
     runs(doc, node, Property::Opacity, "0", "1", COMES);
 }
 
-/// It goes, and its lower edge goes up until so much of it is left.
-pub fn rolls_up(doc: &mut Document, node: NodeId, left: f32) {
-    let up = (doc.box_size(node).h - left).max(0.0) / doc.current_zoom(node);
-    runs(doc, node, Property::ClipPath, "inset(0 0 0 0)", &format!("inset(0 0 {up}px 0)"), SLIDES);
-}
-
 fn runs(doc: &mut Document, node: NodeId, what: Property, from: &str, to: &str, long: f64) -> AnimId {
     let frames = vec![Keyframe::new().text(what, from), Keyframe::new().text(what, to)];
     sets_off(doc, long);
@@ -634,13 +753,12 @@ impl Area for Settles {
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         sides(doc, nova);
         crate::unroll::fit(doc);
-        sets_out(doc);
         let root = doc.root();
         if doc.state::<Glide>(root).is_none_or(|it| it.stood.is_none()) {
             return;
         }
         let Some(mut it) = doc.state_mut::<Glide>(root).map(std::mem::take) else { return };
-        let by_hand = !doc.reduced_motion
+        let by_hand = !crate::pace::at_once(doc)
             && !doc.has_class(root, "by-key")
             && doc.now - *it.pressed.get_or_insert(doc.now) <= WAITS;
         if let Some(was) = it.stood.take().filter(|_| by_hand) {

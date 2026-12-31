@@ -44,11 +44,8 @@ pub(crate) fn parse(link: &str, digits: &str) -> io::Result<(EndpointId, Handle)
 }
 
 pub(crate) fn limits() -> QuicTransportConfigBuilder {
-    // A grant or a path check can be the only packet in flight on a lossy relay.
-    let mut acks = iroh::endpoint::AckFrequencyConfig::default();
-    acks.ack_eliciting_threshold(0u32.into());
+    // Without `ack_frequency_config`: with it the line fails once the other end has given up its last path (noq#807).
     QuicTransportConfig::builder()
-        .ack_frequency_config(Some(acks))
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
         // An empty datagram asks QUIC for an acknowledgement without opening another stream.
@@ -515,6 +512,15 @@ pub(crate) async fn enter<F: Future<Output = io::Result<()>>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where that is set, the line fails as soon as the other end has given up its last path, and the whole engine ends with
+    /// it: https://github.com/n0-computer/noq/issues/807
+    #[test]
+    fn nobody_is_asked_to_acknowledge_more_often() {
+        let quiet = |it: QuicTransportConfigBuilder| format!("{:?}", it.build()).contains("ack_frequency_config: None");
+        assert!(!quiet(limits().ack_frequency_config(Some(Default::default()))), "this look finds nothing");
+        assert!(quiet(limits()));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn a_silent_relay_holds_up_nobody() {

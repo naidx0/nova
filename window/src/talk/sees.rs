@@ -378,7 +378,11 @@ pub fn there(nova: &Nova, thing: ThingId, is: &Is) -> usize {
 fn of<'a, 'b>(is: &'b Is<'a>) -> &'b [Shot<'a>] {
     match is {
         Is::Work(it) if !it.shown => &it.reads,
-        Is::Service { reads, .. } | Is::Quiet { reads, .. } | Is::Rest { reads, .. } | Is::Saw(reads) => reads,
+        Is::Service { reads, .. }
+        | Is::Quiet { reads, .. }
+        | Is::Rest { reads, .. }
+        | Is::Live { reads, .. }
+        | Is::Saw(reads) => reads,
         _ => &[],
     }
 }

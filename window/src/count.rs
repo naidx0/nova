@@ -98,7 +98,7 @@ fn change(doc: &mut Document, node: NodeId, value: &str, rolls: bool) {
         return;
     }
     let seen = rolls
-        && !doc.reduced_motion
+        && !crate::pace::at_once(doc)
         && !doc.occluded()
         && doc.visible(node)
         && doc.visible_part(node).is_some_and(|[a, b]| b > a)

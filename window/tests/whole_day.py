@@ -8,7 +8,7 @@ nobody touches it. It begins on what some weeks of work leave behind (`large_sto
 says itself what it keeps, by owner (`src/weighs.rs`). On Linux it goes without a window (`serve`), so nothing of a graphics card is in it but that of the program
 that stands in for one. On Windows `starts.py --day` runs the same day in the real window. Made up, and the same each time.
 """
-import json, os, pathlib, random, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
+import json, os, pathlib, random, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
 
 FENCE = "\x60" * 3
 SAID = "the window keeps what it needs and gives back the rest while an agent reads files runs tests and says what came of it".split()
@@ -191,9 +191,13 @@ def main():
         return Line(port, 600)
 
     def ends():
-        """The window and its engine, by the folder that is only ours."""
+        """The window, its engine and its agents, by the folder that only they have."""
         if run: run.kill(); run.wait()
-        subprocess.run(["pkill", "-f", str(data)]); time.sleep(1)
+        for it in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                if str(data).encode() in it.read_bytes(): os.kill(int(it.parent.name), signal.SIGKILL)
+            except OSError: pass
+        time.sleep(1)
 
     def of(pid):
         """What is its own."""

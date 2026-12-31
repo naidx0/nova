@@ -19,7 +19,8 @@ mod broke;
 mod brought;
 #[cfg(test)]
 mod busy;
-mod calls;
+#[cfg(test)]
+mod calm_tests;
 mod canvas;
 #[cfg(windows)]
 mod card;
@@ -109,6 +110,7 @@ mod six;
 mod slides;
 mod start;
 mod stood;
+mod table;
 mod talk;
 mod terminal;
 #[cfg(test)]

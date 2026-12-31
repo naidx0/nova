@@ -145,11 +145,6 @@ impl From<&Button> for Reply {
 }
 
 impl Notice {
-    /// So long it stands there by itself, in seconds: what one can answer longer than what is only good to know.
-    pub fn stays(&self) -> f64 {
-        if self.answers.is_empty() { 8.0 } else { 20.0 }
-    }
-
     /// On one line: what it is, and the first words.
     pub fn line(&self) -> String {
         [&*self.what, &*self.more, &*self.note].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ")
@@ -200,10 +195,9 @@ impl Desk {
             .collect()
     }
 
-    /// Whether it may come over what the person does. An agent that cannot go on may, and what went wrong. Letters stand in the
-    /// Inbox with its number, and what is done in the list. `away`: they are in another program, where neither is in sight. So
-    /// what took long says there that it is done.
-    pub fn comes_over(&self, of: About, away: bool) -> bool {
+    /// Whether it may come over what the person does in another program. An agent that cannot go on may, what went wrong, and
+    /// that something is done which took long. Letters stand in the Inbox with its number.
+    pub fn comes_over(&self, of: About) -> bool {
         let long = |id| {
             let last = self.thing(id).and_then(|it| it.times.last.last());
             last.is_some_and(|it| it.until.unwrap_or(self.now()) - it.from >= LONG)
@@ -215,7 +209,7 @@ impl Desk {
                         || self.decision(id).is_none_or(|it| it.source == "trouble")
                 }
                 About::Need(_) => true,
-                About::Done(id) => away && long(id),
+                About::Done(id) => long(id),
                 About::Talk(_) => false,
             }
     }

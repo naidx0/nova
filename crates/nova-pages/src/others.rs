@@ -142,14 +142,19 @@ impl Other {
         all
     }
 
-    /// Reads for a while, so never where the window draws.
-    pub fn brings(&self) -> Result<Vec<Page>, String> {
-        let mut all = vec![];
+    /// And whether something of it could not be read now. Reads for a while, so never where the window draws.
+    pub fn brings(&self) -> Result<(Vec<Page>, bool), String> {
+        let (mut all, mut missed) = (vec![], false);
         for profile in self.profiles() {
-            if let Some(it) = reads(&profile.join(FILES[0])).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
-                marks(&it, &mut all);
+            let marked = profile.join(FILES[0]);
+            match reads(&marked).and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+                Some(it) => marks(&it, &mut all),
+                // Who never marked anything has no such file.
+                None => missed |= marked.exists(),
             }
-            all.extend(used(&profile.join(FILES[1])));
+            let (its, whole) = used(&profile.join(FILES[1]));
+            all.extend(its);
+            missed |= !whole;
         }
         // Arc keeps what one pinned beside its people.
         let pinned = self.folder.parent().map(|it| it.join(FILES[2])).filter(|_| self.name == "Arc");
@@ -157,7 +162,11 @@ impl Other {
             pins(&it, &mut all);
         }
         let all = once(all);
-        if all.is_empty() { Err(format!("Nova could not read any bookmarks of {}.", self.name)) } else { Ok(all) }
+        if all.is_empty() {
+            Err(format!("Nova could not read any bookmarks of {}.", self.name))
+        } else {
+            Ok((all, missed))
+        }
     }
 }
 
@@ -245,15 +254,13 @@ fn pins(all: &Value, into: &mut Vec<Page>) {
 }
 
 /// The addresses that were gone to most. The browser may write there meanwhile: nothing is locked for it, and of a page that
-/// is half written comes what was read before.
-fn used(file: &Path) -> Vec<Page> {
+/// is half written comes what was read before. And whether that is all of it.
+fn used(file: &Path) -> (Vec<Page>, bool) {
     let mut all = vec![];
-    if file.is_file() {
-        _ = uses(file, &mut all);
-    }
+    let whole = !file.is_file() || uses(file, &mut all).is_ok();
     all.sort_by_key(|it| std::cmp::Reverse(it.times));
     all.truncate(MOST);
-    all
+    (all, whole)
 }
 
 fn uses(file: &Path, into: &mut Vec<Page>) -> rusqlite::Result<()> {
@@ -685,7 +692,7 @@ mod tests {
         assert_eq!(all.iter().map(|it| it.name).collect::<Vec<_>>(), ["Chrome"]);
         let last = 13_350_000_000_000 - THEIRS;
         assert_eq!(
-            all[0].brings().unwrap(),
+            all[0].brings().unwrap().0,
             [
                 page("https://bread.example/", "Start", Some(""), 40, last),
                 page("https://bread.example/loaf", "Loaf", Some("Recipes"), 0, 0),
@@ -714,7 +721,7 @@ mod tests {
             let mut bytes = whole.clone();
             bytes[from..to].fill(0xa5);
             std::fs::write(&file, bytes).unwrap();
-            others(home.path())[0].brings().unwrap()
+            others(home.path())[0].brings().unwrap().0
         };
         let marked = |all: &[Page]| all.iter().filter(|it| it.folder.is_some()).count();
         for (from, to) in [(0, 100), (4096, 8192), (whole.len() / 2, whole.len() / 2 + 4096), (0, whole.len())] {
@@ -722,7 +729,39 @@ mod tests {
         }
         assert!(torn(whole.len() / 2, whole.len() / 2 + 4096).len() > 100, "what came before the tear is there");
         std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
-        assert_eq!(marked(&others(home.path())[0].brings().unwrap()), 3);
+        assert_eq!(marked(&others(home.path())[0].brings().unwrap().0), 3);
+    }
+
+    /// On Windows another program can shut a file for all others. What is whole comes, and one hears that it is not all.
+    #[test]
+    fn what_cannot_be_read_now_is_said_and_the_rest_comes() {
+        let home = tempfile::tempdir().unwrap();
+        let its = chrome(home.path()).join("Default");
+        let brings = || others(home.path())[0].brings().unwrap();
+        assert!(!brings().1, "all of it was read");
+        // Whoever has it open as Chrome does shuts nobody out.
+        let open = rusqlite::Connection::open(its.join("History")).unwrap();
+        open.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;").unwrap();
+        assert_eq!((brings().0.len(), brings().1), (4, false));
+        drop(open);
+        #[cfg(windows)]
+        let shut = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::File::options().read(true).share_mode(0).open(its.join("History")).unwrap()
+        };
+        #[cfg(not(windows))]
+        std::fs::write(its.join("History"), "not one of these").unwrap();
+        assert_eq!((brings().0.len(), brings().1), (3, true), "the bookmarks are there");
+        #[cfg(windows)]
+        drop(shut);
+        std::fs::write(its.join("Bookmarks"), "{\"roots\": ").unwrap();
+        assert!(brings().1, "half of the bookmarks is none");
+        // Somebody who never went anywhere has no such file, and nothing is missing.
+        for who in ["Default", "Profile 1"] {
+            _ = std::fs::remove_file(its.with_file_name(who).join("History"));
+            std::fs::write(its.with_file_name(who).join("Bookmarks"), r#"{"roots": {"other": {"children": [{"type": "url", "name": "Bread", "url": "https://bread.example/"}]}}}"#).unwrap();
+        }
+        assert_eq!((brings().0.len(), brings().1), (1, false));
     }
 
     /// Its sign-ins lie beside what is read. They cannot even be opened here, and nobody notices.
@@ -742,7 +781,7 @@ mod tests {
             std::fs::File::options().write(true).open(file).unwrap().set_times(times).unwrap();
         }
         let before = std::fs::read_dir(&its).unwrap().count();
-        assert!(!others(home.path())[0].brings().unwrap().is_empty());
+        assert!(!others(home.path())[0].brings().unwrap().0.is_empty());
         for file in &closed {
             assert_eq!(std::fs::metadata(file).unwrap().atime(), 1_000_000, "{file:?} was read");
         }

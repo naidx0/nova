@@ -2,7 +2,7 @@
 //! To the right it asks or tells, to the left an answer comes back.
 
 use nova_desk::{Arrived, Passed, RowId, Talk, words};
-use nova_model::{ItemId, ThingId};
+use nova_model::ThingId;
 use stencil_ui::{Document, Event, ExitTransition, NodeId, ui};
 
 use super::crew::Crew;

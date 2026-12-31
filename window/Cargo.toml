@@ -248,3 +248,5 @@ x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd3
 stencil-text = { path = "vendor/stencil-text" }
 # What draws the window, for a change of ours: `vendor/stencil-gfx/README.md`.
 stencil-gfx = { path = "vendor/stencil-gfx" }
+# What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
+stencil-markdown-view = { path = "vendor/stencil-markdown-view" }

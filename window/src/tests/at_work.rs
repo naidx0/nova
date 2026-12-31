@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use nova_model::{Body, Down};
+use nova_model::{Body, Call, CallState, Down, Item, Tool};
 use stencil_ui::gfx::Image;
 use stencil_ui::{InputEvent, Modifiers, Pointer, ScrollPhase};
 use stencil_window::perf::thread_cpu_ms;
@@ -220,6 +220,50 @@ fn where_the_system_plays_the_signs_only_the_clock_is_drawn_for_an_agent_at_work
     }
 }
 
+/// What a step prints stands under it, and comes with the picture that its clock needs: a thousand lines a second cost no more
+/// pictures than none.
+#[test]
+fn a_step_that_prints_a_thousand_lines_a_second_costs_no_more_pictures_than_one_that_prints_nothing() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    agents(&mut s, 1, "wait\n");
+    let thing = s.window.nova.desk.running()[0];
+    let (id, began, first) =
+        (nova_model::ItemId::new(), crate::nova::now(), s.window.nova.desk.thing(thing).unwrap().rev);
+    let mut rev = first + 1_000;
+    let mut prints = |s: &mut Screen, lines: usize| {
+        rev += 1;
+        let out = (0..lines).map(|n| format!("ok {n}\n")).collect();
+        let (tool, target, state) = (Tool::Run, "npm test".to_owned(), CallState::Running);
+        let body = Body::Call(Call { tool, target, state, out, ..Call::default() });
+        let item = Item { id, thing, n: 900, rev, at: began, run: None, stands: None, body };
+        let down = Down::Items { thing, rev, items: vec![item], older: None, anew: false };
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    };
+    prints(&mut s, 0);
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
+    seen(&mut s, &mut lends, 2.0, false);
+    let nothing = seen(&mut s, &mut lends, 4.0, false).drawn;
+    prints(&mut s, 5);
+    seen(&mut s, &mut lends, 1.5, false);
+    let (mut drawn, mut stood) = (0.0, std::collections::HashSet::new());
+    let from = Instant::now();
+    for tenth in 1..=40 {
+        prints(&mut s, tenth * 100);
+        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 10.0;
+        stood.insert(s.says(".told-says"));
+    }
+    // The clock beside it is that of the computer, and one with too much to do needs longer for these four seconds.
+    drawn /= from.elapsed().as_secs_f64().max(4.0);
+    println!("{nothing:.1} pictures a second, and {drawn:.1} while it prints: {stood:?}");
+    assert!(stood.len() >= 4, "one sees it go on: {stood:?}");
+    assert!(
+        drawn <= 1.6 && drawn <= nothing + 0.3,
+        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing"
+    );
+}
+
 /// Every 23 seconds a light goes over the titles of all that work, for two of them. With another tab in front that was most of
 /// what the window drew.
 #[test]
@@ -291,6 +335,21 @@ fn a_title_is_looked_at_only_while_its_session_works() {
     s.press(".send.stops");
     s.until("it rests", |s| s.window.nova.desk.running().is_empty() && s.all(".session.busy").is_empty());
     assert!(s.window.ui.native_slot(title).is_none(), "it rests");
+}
+
+/// Who saves power had 29 pictures a second of an agent at one long step, and who does not one or two.
+#[test]
+fn while_the_system_saves_power_it_plays_the_signs_as_well() {
+    let mut s = Screen::new();
+    let mut lends = Some(played(&mut s));
+    s.window.rate.saves = true;
+    agents(&mut s, 1, "wait\n");
+    // As in the test above it: Nova's face and the light over the title have just been.
+    seen(&mut s, &mut lends, 0.1, false);
+    s.jump((48_200.0 - s.now % 23_000.0) / 1000.0);
+    seen(&mut s, &mut lends, 2.0, false);
+    let it = seen(&mut s, &mut lends, 4.0, true);
+    assert!(it.drawn <= 1.6, "{:.1} pictures a second, for {:.1?}", it.drawn, it.why);
 }
 
 /// Over Remote Desktop every step that the system plays goes over the line, and there Nova knows how to send fewer.

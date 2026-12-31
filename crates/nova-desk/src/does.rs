@@ -118,7 +118,7 @@ fn also(setting: &str) -> &'static str {
         "sign-ins" => "login logins signed websites sites browser cookies",
         "visits" => "visited visits pages websites sites browser",
         "search-with" => "google duckduckgo bing engine",
-        "begins-with" => "default model models agent claude codex antigravity grok omp devin",
+        "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
         "renews" => "update updates upgrade",
         "calls" | "calls-for-all" => "notifications notify alerts sound",

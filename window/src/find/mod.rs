@@ -15,7 +15,7 @@ use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Shee
 
 use crate::areas::Area;
 use crate::control::{self, connect, library};
-use crate::gives::{self, Given, To};
+use crate::gives::{self, To};
 use crate::left::begin_in;
 use crate::news::News;
 use crate::nova::{Nova, box_id};
@@ -23,6 +23,7 @@ use crate::pages::End;
 use crate::press::{self, open, opens, soon};
 use crate::reach;
 use crate::start::Icon;
+use crate::table::Taken;
 use crate::{marks, pages, plugs, signs, terminal};
 
 pub const SHEET: Sheet = sheet!("find.css");
@@ -69,13 +70,13 @@ struct Typed {
     /// How often one came to the end of what is drawn.
     further: usize,
     /// It looks for a session into whose box this goes, and for nothing else.
-    gives: Option<Rc<Given>>,
+    gives: Option<Rc<dyn Taken>>,
     /// Said right before it opens, so that the next time it looks for everything again.
     fresh: bool,
 }
 
 /// One looks for the session that gets this.
-pub fn gives(nova: &mut Nova, given: Rc<Given>) {
+pub fn gives(nova: &mut Nova, given: Rc<dyn Taken>) {
     nova.shut();
     *nova.my() = Typed { gives: Some(given), fresh: true, ..Typed::default() };
     nova.act(|d| d.run(Command::Find));
@@ -130,7 +131,7 @@ impl Area for Find {
         });
         let gives = nova.see::<Typed>();
         let gives = gives.gives.is_some() && (!first || gives.fresh);
-        let hint = if gives { "Add to which session" } else { "Find a session, or something to do" };
+        let hint = if gives { "Give to which session" } else { "Find a session, or something to do" };
         let (mut field, mut lit) = (NodeId::default(), None);
         ui!(retain doc, self.at =>
             <div class="find">
@@ -224,8 +225,8 @@ fn now(nova: &Nova) -> (Vec<Hit>, usize) {
 /// What fits the words, best first: what is called so, then what can be done, then where they were said, and last of all Nova.
 fn hits(nova: &Nova, words: &str) -> Vec<Hit> {
     let mut all = everything(nova, words);
-    if nova.see::<Typed>().gives.is_some() {
-        all.retain(|hit| matches!(hit, Hit::Thing(id, _) if gives::takes(nova, *id)));
+    if let Some(given) = &nova.see::<Typed>().gives {
+        all.retain(|hit| matches!(hit, Hit::Thing(id, _) if gives::would(nova, &**given, *id)));
     }
     all
 }
@@ -334,7 +335,7 @@ fn go(nova: &mut Nova, hit: Hit) {
     if let Some(given) = nova.see::<Typed>().gives.clone() {
         if let Hit::Thing(id, _) = hit {
             nova.shut();
-            gives::lands(nova, &given, To::Line(id));
+            gives::by_keys(nova, &given, To::Line(id));
         }
         return;
     }

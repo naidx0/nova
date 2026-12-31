@@ -78,16 +78,16 @@ fn a_list_that_slept_says_the_right_time_in_its_first_picture() {
     WALL.set(None);
 }
 
-/// "until 0:36" stood there for as long as nothing else happened in the list.
+/// "Until 0:36" stood there for as long as nothing else happened in the list.
 #[test]
 fn the_hour_of_a_limit_goes_when_it_has_come() {
     let mut s = Screen::new();
     s.say("say I begin\nlimit 95");
-    s.until("its limit", |s| s.says(".session .end").starts_with("until "));
+    s.until("its limit", |s| s.says(".session .end").starts_with("Until "));
     let until = s.window.nova.desk.thing(s.window.nova.here().unwrap()).unwrap().limit.unwrap().until.unwrap();
     WALL.set(Some(until - 2_000));
     s.frame();
-    assert!(s.says(".session .end").starts_with("until "));
+    assert!(s.says(".session .end").starts_with("Until "));
     WALL.set(Some(until + 1_000));
     s.frame();
     assert_eq!(s.says(".session .end"), words::sign(nova_desk::Sign::Limit));

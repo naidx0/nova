@@ -409,6 +409,8 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
             let then = if first.0.label == GO_ON_THEN { "then, once you press it here" } else { "when you try again" };
             let whose = plan.as_deref().map_or_else(|| "The plan".into(), nova_model::service);
             let title = format!("{whose}'s limit is reached");
+            // That it was to be open by now helps nobody: it was refused all the same.
+            let until = until.filter(|until| *until > w.now);
             return agent_card(w, plan.as_deref(), &title, then, until, vec![first, leave]);
         }
         let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
