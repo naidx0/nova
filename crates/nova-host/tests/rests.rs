@@ -329,9 +329,20 @@ async fn an_hour_in_a_project_starts_no_git() {
         it.w.say(session, &format!("edit {n}.txt one\nsay Done")).await;
         it.w.ended(session, 1).await;
     }
-    let all = || std::fs::read_dir(calls.path()).unwrap().count();
+    // The names begin with the time, so they stand in their order.
+    let all = || {
+        let all = std::fs::read_dir(calls.path()).unwrap().map(|it| it.unwrap().path());
+        all.collect::<std::collections::BTreeSet<_>>()
+    };
     let was = all();
-    assert!(was > 0, "the turn itself asked git");
+    assert!(!was.is_empty(), "the turn itself asked git");
     it.hour().await;
-    assert_eq!(all() - was, 0);
+    let asked = |at: &std::path::PathBuf| {
+        let text = std::fs::read_to_string(at).unwrap();
+        let line = text.lines().find(|it| it.contains(r#""event":"start""#)).unwrap_or_default();
+        serde_json::from_str::<serde_json::Value>(line)
+            .map_or(at.display().to_string(), |it| format!("{} {}", it["time"], it["argv"]))
+    };
+    let since: Vec<_> = all().difference(&was).map(asked).collect();
+    assert!(since.is_empty(), "{since:#?} after {:?}", was.last().map(asked));
 }
