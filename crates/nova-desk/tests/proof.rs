@@ -221,6 +221,11 @@ fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
         t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "npm test", state, "", "ok 1").ends();
         assert_eq!(t.tests(), is(Stand::Unended, "The tests did not end"), "{state:?}");
     }
+    // The same came to its end since, and others after it.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "npm test", CallState::CutOff, "", "");
+    t.ran("npm test", "48 passed", "").ran("cargo test", "9 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"));
     // A whole one from before the change does not count for one that was cut off after it.
     let mut t = Turn::new();
     t.ran("npm test", "48 passed", "").wrote("a.ts", 1, 0, "").call(Tool::Run, "npm test", CallState::CutOff, "", "");

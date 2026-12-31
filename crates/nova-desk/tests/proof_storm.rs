@@ -294,6 +294,8 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
             0..=4 => Ends::Well,
             5 => Ends::Badly,
             6 => Ends::Broken,
+            // Of one that says nothing nobody could tell this from a good end.
+            _ if !SUITES[nth].known => Ends::Well,
             _ => Ends::Empty,
         };
         (nth, rng.one_in(4) as usize, ends)
@@ -339,10 +341,10 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
     if folder == 1 {
         command = format!("cd web && {command}");
     }
+    let cut = !easy && rng.one_in(12);
     // The shell of some agents stays where one went, so nobody knows either where the next one ran.
     it.hidden |= !exits || folder == 1 || !matches!(how, 0 | 9..);
-    it.plain &= exits && how == 0 && folder == 0 && ran.iter().all(|it| SUITES[it.0].known);
-    let cut = !easy && rng.one_in(12);
+    it.plain &= exits && !cut && how == 0 && folder == 0 && ran.iter().all(|it| SUITES[it.0].known);
     let known = exits.then_some(exit);
     let state = match known {
         _ if cut => CallState::CutOff,
@@ -363,7 +365,7 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
             let was = it.truth.entry(part).or_default();
             *was = match ends {
                 // The same went well just before, with nothing changed since: that still says how it is.
-                _ if cut && still => *was,
+                _ if cut && (still || *was == Truth::Bad) => *was,
                 _ if cut => Truth::Open,
                 Ends::Well => Truth::Fine,
                 Ends::Badly | Ends::Broken => Truth::Bad,

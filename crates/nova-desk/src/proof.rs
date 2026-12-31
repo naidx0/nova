@@ -289,7 +289,7 @@ impl Chat {
         if let Some(run) = of(How::Unsaid).find(|i| !self.put_right(end, i)) {
             return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
         }
-        if let Some(cut) = of(How::Unended).find(|i| !self.covers(run, i)) {
+        if let Some(cut) = of(How::Unended).find(|i| !self.covers(run, i) && !self.put_right(end, i)) {
             return Some((quiet(Stand::Unended, "The tests did not end"), Some(cut)));
         }
         if ended.seen == Some(false) {
