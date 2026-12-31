@@ -1386,20 +1386,21 @@ fn comes_under_the_pointer(sheet: &str) -> Vec<String> {
     all
 }
 
-/// A press on what nobody saw did something: a finger at the end of a session settled it. All that comes only under the
-/// pointer stands in one rule, and who adds another one is told here.
+/// A press on what nobody saw did something: a finger at the end of a session settled it. What comes only under the pointer
+/// says beside its `opacity: 0` that it is no place to press until then.
 #[test]
 fn what_comes_only_under_the_pointer_is_no_place_to_press_before() {
     // They are signs in a button, or say something, and are none themselves.
-    const SIGNS: [&str; 6] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip", "told"];
-    let look = include_str!("look.css");
-    let rule = look.split_once("@keyframes not-yet").map_or("", |it| it.1);
-    let rule = rule.split("/*").next().unwrap_or_default();
+    const SIGNS: [&str; 5] = ["arrow", "over-down", "made-beside", "mail-sign", "reach-grip"];
     let (mut found, mut takes) = (0, vec![]);
     for (name, sheet) in files("css") {
         for it in comes_under_the_pointer(&sheet).into_iter().filter(|it| !SIGNS.contains(&it.as_str())) {
             found += 1;
-            if !rule.contains(&format!(".{it}")) && !sheet.contains(&format!(".{it} {{ pointer-events: none")) {
+            let hides = |rule: &str| {
+                let Some((of, does)) = rule.rsplit_once('{') else { return false };
+                of.contains(&format!(".{it}")) && does.contains("pointer-events: none")
+            };
+            if !sheet.split('}').any(hides) {
                 takes.push(format!("{name}: .{it}"));
             }
         }

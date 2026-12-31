@@ -53,8 +53,8 @@
 .bundle .calls { right: 2px; top: 1px; }
 .bundle-hue { position: absolute; left: 10px; right: 14px; bottom: 0; height: 2px; border-radius: 1px; background: var(--hue); pointer-events: none; }
 .bundle-line { position: relative; }
-.bundle-forget { position: absolute; right: 6px; top: 6px; opacity: 0; }
-.bundle-line:hover .bundle-forget, .bundle-forget:focus-visible { opacity: 1; }
+.bundle-forget { position: absolute; right: 6px; top: 6px; pointer-events: none; opacity: 0; }
+.bundle-line:hover .bundle-forget, .bundle-forget:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .bundle-line:is(:hover, :has(.bundle-forget:focus-visible)) { --when-seen: 0; }
 .bundle-dot { display: block; width: 10px; height: 10px; border-radius: 5px; background: var(--hue); }
 /* The one that it has now. */
@@ -75,9 +75,9 @@
 .tab .mark .rests { color: inherit; }
 .tab .sign { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
 .tab .sign > .glyph { color: var(--step); }
-.tab .cross { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--words3); opacity: 0; }
+.tab .cross { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--words3); pointer-events: none; opacity: 0; }
 .tab .cross .ico { width: 14px; height: 14px; }
-.tab.on .cross, .tab:hover .cross, .tab .cross:focus-visible { opacity: 1; }
+.tab.on .cross, .tab:hover .cross, .tab .cross:focus-visible { opacity: 1; pointer-events: auto; }
 .tab .cross:hover { background: var(--pressed); }
 /* What is not to be seen takes no room from the name. Behind a sound it does: that stands still when the pointer comes. */
 .tab-place:not(.bye) > .tab:not(.on):not(:hover) .fades + .cross:not(:focus-visible) { width: 0; margin-left: -8px; }

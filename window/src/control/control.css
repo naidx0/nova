@@ -192,10 +192,10 @@
 .right-now .entry-place { line-height: 36px; }
 .now-end { position: relative; display: flex; align-items: center; height: 36px; }
 .now-since { font: var(--second); color: var(--words3); }
-.now-acts { position: absolute; right: -8px; top: 4px; display: flex; gap: 2px; background: var(--raised); opacity: 0; }
+.now-acts { position: absolute; right: -8px; top: 4px; display: flex; gap: 2px; background: var(--raised); pointer-events: none; opacity: 0; }
 /* The words of the row have faded away before them. */
 .now-acts::before { content: ""; position: absolute; right: 100%; top: 0; bottom: 0; width: 24px; background: linear-gradient(to right, transparent, var(--raised)); pointer-events: none; }
-.now-end:focus-within .now-acts, .row-of:hover .now-acts, .row-of.here .now-acts, .row-of.open .now-acts { opacity: 1; }
+.now-end:focus-within .now-acts, .row-of:hover .now-acts, .row-of.here .now-acts, .row-of.open .now-acts { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .marking .now-acts { display: none; }
 .right-now .row-of.here, .right-now .row-of.open { background: var(--raised); }
 /* The key is for the row the keys are at, not for the one under the pointer. */
@@ -418,8 +418,8 @@
 .side-plate .piece-picture { order: 1; }
 .piece-acts { position: absolute; right: 6px; top: 0; height: 52px; display: flex; align-items: center; gap: 2px; }
 .side-plate .piece-acts { right: 60px; }
-.piece-acts > * { opacity: 0; }
-.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; }
+.piece-acts > * { pointer-events: none; opacity: 0; }
+.piece:hover .piece-acts > *, .piece-acts > :focus-visible, .piece-older[aria-expanded="true"] { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .piece:not(.wide):hover .entry-words { padding-right: 32px; }
 /* In the Inbox: what is in it under its name, and at the right where from and when, until one can do something there. */
 .library-head { display: flex; align-items: center; gap: 4px; padding-bottom: 8px; }
@@ -432,7 +432,7 @@
 .piece-from { max-width: 200px; }
 .piece-when { min-width: 44px; text-align: right; }
 .piece.wide:hover .piece-one > :is(.piece-from, .piece-when), .piece.wide:has([aria-expanded="true"]) .piece-one > :is(.piece-from, .piece-when) { visibility: hidden; }
-.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; }
+.piece.wide:has([aria-expanded="true"]) .piece-acts > * { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .library .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
 .library .entry-words > .fades { margin-right: 0; }
 .library .entry-title { font: var(--row-name); }
@@ -566,8 +566,8 @@
 .mail-finds > .types { height: 36px; padding-right: 36px; }
 .mail-find .act { flex: none; height: 36px; gap: 8px; }
 /* It lies in the end of the search. */
-#came-now { position: absolute; right: 6px; top: 6px; opacity: 0; transition: opacity var(--goes) var(--lands); }
-.mail-top:hover #came-now, #came-now:is(:focus-visible, .shows) { opacity: 1; }
+#came-now { position: absolute; right: 6px; top: 6px; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands); }
+.mail-top:hover #came-now, #came-now:is(:focus-visible, .shows) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 /* What one lets through. */
 .sifts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; }
 .act.sift { flex: none; max-width: 220px; height: 28px; gap: 6px; padding: 0 8px 0 12px; animation: appears var(--comes) var(--lands); transition: opacity var(--goes) var(--lands); }
@@ -742,8 +742,8 @@
 .learned-says .ico { flex: none; margin-top: 1px; color: var(--learned-sign); }
 .learned-from { display: flex; align-items: center; gap: 8px; padding-left: 26px; min-width: 0; max-width: 100%; font: var(--second); color: var(--words3); }
 .learned-all { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; padding-bottom: 14px; }
-.learned-off { position: absolute; top: 8px; right: 8px; opacity: 0; }
-.learned:hover .learned-off, .learned-off:focus-visible { opacity: 1; }
+.learned-off { position: absolute; top: 8px; right: 8px; pointer-events: none; opacity: 0; }
+.learned:hover .learned-off, .learned-off:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 
 /* What an agent did with what is here: quiet, one line, with the way back at its end. */
 .came-sorted { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; font: var(--second); color: var(--words3); }

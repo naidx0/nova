@@ -160,23 +160,10 @@ button.head:hover, button.head.here { background: var(--raised); }
 .shone { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 250% 100%; background-clip: text; animation: lit var(--shines); }
 @keyframes appears { from { opacity: 0; } }
 
-/* What comes only with the pointer. Before that nobody sees it, and a finger never does, so a press, a hold and a pull are for
-   what lies beneath it. The same for the first moment after it came. All of them stand here, and their sheets show them. */
+/* What comes only with the pointer has no pointer-events until it shows. Nobody sees it before that, and a finger never does,
+   so a press, a hold and a pull are for what lies beneath it. With this the same holds in the first moment after it came. A
+   cross has none of that: five tabs are closed with five presses in one place. */
 @keyframes not-yet { from, to { pointer-events: none; } }
-:is(.session, .first-head, .opened, .tab:not(.on), .tool:not(.on), .bundle-line, .run-line, .sites-row, .folder-row:not(.on),
-  .model-row, .code, .mfig, .has-page, .talk-does, .waits-line, .helps:not(.crew-list .helps), .made-one, .ch-card, .ch-head,
-  .pl-line, .foot-with, .foot-inner, .row-of:not(.here, .open), .piece:not(:has([aria-expanded="true"])), .learned, .mail-top):not(:hover)
-  :is(.can, .first-head > .over, .opened-shut, .cross, .bundle-forget, .run-does, .sites-more:not([aria-expanded="true"]), .project-more,
-  .model-star:not(.on), .code-head, .mfig-head, .inlay-ways:not(.inlay-long > *, .inlay-lives > *), .line-stop, .waits-grip,
-  .helper-end, .made-keeps:not(.on), .ch-away, .ch-undo-file, .pl-who:not([aria-expanded="true"]), .foot-with > .icon, .foot-inner > .icon, .now-acts,
-  .piece-acts, .learned-off, [id="came-now"]:not(.shows)) { pointer-events: none; }
-:is(.session, .first-head, .opened, .tab:not(.on), .tool:not(.on), .bundle-line, .run-line, .sites-row, .folder-row:not(.on),
-  .model-row, .code, .mfig, .has-page, .talk-does, .waits-line, .helps:not(.crew-list .helps), .made-one, .ch-card, .ch-head,
-  .pl-line, .foot-with, .foot-inner, .row-of:not(.here, .open), .piece:not(:has([aria-expanded="true"])), .learned, .mail-top):hover
-  :is(.can, .first-head > .over, .opened-shut, .cross, .bundle-forget, .run-does, .sites-more:not([aria-expanded="true"]), .project-more,
-  .model-star:not(.on), .code-head, .mfig-head, .inlay-ways:not(.inlay-long > *, .inlay-lives > *), .line-stop, .waits-grip,
-  .helper-end, .made-keeps:not(.on), .ch-away, .ch-undo-file, .pl-who:not([aria-expanded="true"]), .foot-with > .icon, .foot-inner > .icon, .now-acts,
-  .piece-acts, .learned-off, [id="came-now"]:not(.shows)) { animation: not-yet 0s var(--seen) backwards; }
 @keyframes lit { from { background-position: 100% 0; } to { background-position: 0 0; } }
 .unseen .shone, .unseen .talk-says, .unseen .step-lit { animation-play-state: paused; }
 /* The light over what an agent does now: one band of two words, bright in its middle and gone at its edges (a cosine), 300

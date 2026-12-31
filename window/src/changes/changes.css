@@ -111,8 +111,8 @@
 .ch-writes { field-sizing: content; min-height: 20px; max-height: 200px; overflow-y: auto; }
 .ch-writes::placeholder { color: var(--on-surface); }
 .ch-goes { margin-top: 2px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
-.ch-away { position: absolute; right: 8px; top: 8px; opacity: 0; }
-.ch-card:hover .ch-away, .ch-away:focus-visible { opacity: 1; }
+.ch-away { position: absolute; right: 8px; top: 8px; pointer-events: none; opacity: 0; }
+.ch-card:hover .ch-away, .ch-away:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 
 /* The pull request, and what people said in it. */
 .ch-pull { padding: 0 20px 12px; }
@@ -138,8 +138,8 @@
 /* As high as the line of code that it stands in. */
 .act.ch-undo { height: 22px; background: var(--box); font: var(--second); }
 .act.ch-undo:hover { background: var(--box-rim); }
-.ch-undo-file { opacity: 0; }
-.ch-head:hover .ch-undo-file, .ch-undo-file:focus-visible { opacity: 1; }
+.ch-undo-file { pointer-events: none; opacity: 0; }
+.ch-head:hover .ch-undo-file, .ch-undo-file:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 
 .ch-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 16px 16px; pointer-events: none; }
 /* The page fades out behind the bar. */

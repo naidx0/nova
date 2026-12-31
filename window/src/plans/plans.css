@@ -64,12 +64,12 @@ button.pl-goes:hover { background: var(--under); }
 /* It comes with the pointer and lies on the end of the line, so the name has all of it. */
 .act.pl-who { position: absolute; right: 20px; top: 4px; height: 24px; max-width: 170px; min-width: 24px; background: var(--page); color: var(--words3); }
 .pl-who > .fades { display: block; }
-.pl-who { opacity: 0; }
-.pl-who[aria-expanded="true"] { opacity: 1; }
-.pl-line:hover .pl-who, .pl-line:focus-within .pl-who { opacity: 1; }
+.pl-who { pointer-events: none; opacity: 0; }
+.pl-who[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+.pl-line:hover .pl-who, .pl-line:focus-within .pl-who { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 /* Of an opened step nothing is covered: it stands under all of it. */
 .pl-step.open { padding-bottom: 32px; }
-.open > .act.pl-who { right: auto; left: 17px; top: auto; bottom: 4px; opacity: 1; }
+.open > .act.pl-who { right: auto; left: 17px; top: auto; bottom: 4px; opacity: 1; pointer-events: auto; }
 
 /* What is held goes with the pointer, and a line says where it would land. */
 .pl-held { position: absolute; left: 0; top: 0; z-index: 2; max-width: 280px; display: flex; align-items: center; height: 32px; padding: 0 12px; border-radius: var(--r-row); font: var(--interface); pointer-events: none; }

@@ -46,12 +46,12 @@
 .tool.on { background: var(--chosen); color: var(--words2); }
 .pane.on .tool.on { color: var(--words); }
 /* A name has all the room of its tab. Under the pointer the cross lies over its end, so that no tab moves. */
-.tool .cross { position: absolute; right: 2px; opacity: 0; background: var(--raised); }
+.tool .cross { position: absolute; right: 2px; pointer-events: none; opacity: 0; background: var(--raised); }
 .tool.on { padding-right: 34px; }
 /* The others give way before the one in front. */
 .tool-place:has(> .on) { flex-shrink: 0; max-width: calc(var(--active) * 1px); }
 .tool.on .cross { background: none; }
-.tool:hover .cross, .tool.on .cross, .tool .cross:focus-visible { opacity: 1; }
+.tool:hover .cross, .tool.on .cross, .tool .cross:focus-visible { opacity: 1; pointer-events: auto; }
 /* The tabs that are open, one under the other. The ring of the line with the keyboard has its room in what scrolls. */
 .holds-list { width: 332px; max-height: min(100%, 496px); padding: 6px; overflow-y: auto; }
 .holds-one { position: relative; }
