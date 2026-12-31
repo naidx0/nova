@@ -1592,6 +1592,10 @@ fn a_letter_goes_to_a_session_in_another_window() {
     all[0].carries(from, (x, y));
     both_run(&mut all);
     assert_eq!(all[1].all(".carried").len(), 1);
+    // With the sign of its source, which that window does not know either.
+    assert_eq!(all[1].all("#in-hand .gmail-a").len(), 1);
+    all[0].shot("two-letter-from");
+    all[1].shot("two-letter-to");
     larges::closes(&mut all[0].window.nova);
     both_run(&mut all);
     assert_eq!((all[1].all(".carried").len(), all[1].all(".lands").len()), (0, 0), "its window closes");

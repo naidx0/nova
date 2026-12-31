@@ -61,6 +61,8 @@ pub struct Given {
     pub name: String,
     /// The same in the hand, where several are a pile with its number.
     pile: String,
+    /// Where the first one came from. Another window may not know that source yet.
+    source: Option<(Came, String)>,
 }
 
 impl Given {
@@ -70,7 +72,9 @@ impl Given {
             of.into_iter().filter_map(|it| Some((it, nova.desk.letter_of(it)?))).unzip();
         let first = letters.first()?.says.clone();
         let name = if let more @ 1.. = of.len() - 1 { format!("{first} and {more} more") } else { first };
-        let mut it = Self { of, letters, pile: name.clone(), name };
+        let mut it = Self { of, letters, pile: name.clone(), name, source: None };
+        it.source =
+            it.letters.first().and_then(|it| nova.desk.came().feed(&it.feed)).map(|it| (it.kind, it.name.clone()));
         it.pile = match (it.of.len(), what(nova, &it.letters)) {
             (1, _) => it.pile,
             (many, "") => format!("{many} from the Inbox"),
@@ -106,7 +110,11 @@ pub fn what(nova: &Nova, letters: &[Letter]) -> &'static str {
 
 impl Taken for Given {
     fn sign(&self, doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-        sign(doc, at, nova, self.letters.first().map_or("", |it| &it.feed))
+        let feed = self.letters.first().map_or("", |it| &it.feed);
+        match &self.source {
+            Some((kind, name)) if nova.desk.came().feed(feed).is_none() => came::logo(doc, at, feed, *kind, name),
+            _ => sign(doc, at, nova, feed),
+        }
     }
 
     fn name(&self) -> String {
