@@ -123,9 +123,9 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
     let (rare, few): (Vec<_>, Vec<_>) = all.partition(|it| it.is_rare() && !stays(it));
     // Somebody waits for a yes there.
     let asked = list == List::Agents && nova.desk.doors().iter().any(|it| !it.door.asks.is_empty());
-    let more = page.more || asked;
+    let more = page.more;
     let has_more = match list {
-        List::Agents => !nova.desk.doors().is_empty(),
+        List::Agents => !asked && !nova.desk.doors().is_empty(),
         List::Notifications => super::came::has_reader(&nova.desk),
         List::This => true,
         _ => !rare.is_empty(),
@@ -144,6 +144,7 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
             if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
             if list == List::This { {|doc: &mut Document, at| this(doc, at, nova)} }
             if list == List::This && cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
+            if asked { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
             if has_more {
                 <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
                     <span>{if more { "Less" } else { "More" }}if !more { <span class="settings-has">{format!(": {}", parts.join(", "))}</span> }</span><i:{Icon::ChevronDown12} class="caret"/></button>
