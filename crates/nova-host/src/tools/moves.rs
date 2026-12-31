@@ -11,7 +11,7 @@ use crate::health;
 use nova_link::{Computer, Ear, Out};
 use nova_model::{
     Elsewhere, HostId, Leaving, Place, Stage,
-    afar::{Between, Comes, HasAgent, Helps, Load, Looked, Moved, On, Piece, Project, Takes},
+    afar::{Arrives, Between, Comes, HasAgent, Helps, Load, Looked, Moved, On, Piece, Project, Takes},
     of_account,
 };
 use serde::{Deserialize, Serialize};
@@ -234,11 +234,12 @@ struct Packs {
 }
 
 /// Sends the first words and all that comes behind them, and hears what became of it.
-async fn asks(peer: &Computer, name: &str, first: Helps, parts: &[(Load, PathBuf)]) -> Result<Looked> {
+async fn asks(peer: &Computer, name: &str, first: Arrives, parts: &[(Load, PathBuf)]) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let broke = |_: ()| away(name);
     let stream = timeout(DIAL, peer.road.dial()).await.map_err(|_| broke(()))?.map_err(|_| broke(()))?;
     let (mut ear, line, send) = nova_link::open(stream);
+    let first = Helps::Look { repo: None, stands: false, room_for: None, takes: None, arrives: Some(first) };
     line.send(Out::words(&Between::Helpers(first))?);
     let gives = async {
         let mut bytes = vec![0; PIECE];
@@ -271,7 +272,11 @@ async fn asks(peer: &Computer, name: &str, first: Helps, parts: &[(Load, PathBuf
     };
     let mut send = pin!(send);
     tokio::select! {
-        it = talk => it,
+        it = talk => match it? {
+            Looked::Is(it) if it.came => Ok(()),
+            Looked::No(no) => Err(Error::No(no)),
+            _ => refuse(NoCode::Failed, format!("{name} needs a newer Nova.")),
+        },
         _ = &mut send => Err(broke(())),
     }
 }
@@ -353,7 +358,7 @@ impl Host {
             let sent = self.sends(thing, &it).await;
             if !matches!(sent, Ok(true)) {
                 // That computer can throw away what it has of it. If it does not hear this it does so by itself later.
-                let _ = self.tells_there(&it, Helps::Stays(it.new)).await;
+                let _ = self.tells_there(&it, Arrives::Stays(it.new)).await;
                 if let Err(e) = sent {
                     self.stays_here(thing, &afar::no_of(e).words);
                 }
@@ -362,13 +367,13 @@ impl Host {
         }
         // It is closed here. That computer hears it until it has said so.
         for tries in 0.. {
-            match self.tells_there(&it, Helps::Yours(it.new)).await {
-                Ok(Looked::Came) => {
+            match self.tells_there(&it, Arrives::Yours(it.new)).await {
+                Ok(()) => {
                     let _ = self.write(Keep::Disk, |w| stands(w, thing, &Goes { is: Leaving::Went, ..it.clone() }));
                     return;
                 }
                 // It has nothing of it and never began, so nobody else writes: it goes on here.
-                Ok(Looked::No(no)) if no.code == NoCode::Missing => {
+                Err(Error::No(no)) if no.code == NoCode::Missing => {
                     return self.stays_here(thing, &format!("{} has lost it.", whose(&it.to)));
                 }
                 _ => sleep(Duration::from_millis(RESTS[tries.min(RESTS.len() - 1)])).await,
@@ -391,7 +396,7 @@ impl Host {
         });
     }
 
-    async fn tells_there(self: &Arc<Self>, it: &Goes, what: Helps) -> Result<Looked> {
+    async fn tells_there(self: &Arc<Self>, it: &Goes, what: Arrives) -> Result<()> {
         let peer = self.peer_of(it.to.host.id).await?;
         asks(&peer, &whose(&it.to), what, &[]).await
     }
@@ -412,12 +417,8 @@ impl Host {
             let (taken, packs) = self.packs(thing, it, taken).await?;
             let sizes = packs.parts.iter().map(|(is, at)| Ok((is.clone(), std::fs::metadata(at)?.len())));
             let parts = sizes.collect::<Result<Vec<_>>>()?;
-            let first = Helps::Comes(Box::new(Comes { thing: it.new, from: self.me.clone(), agent, parts }));
-            match asks(&packs.peer, &name, first, &packs.parts).await? {
-                Looked::Came => {}
-                Looked::No(no) => return Err(Error::No(no)),
-                _ => return Err(away(&name)),
-            }
+            let first = Arrives::Comes(Box::new(Comes { thing: it.new, from: self.me.clone(), agent, parts }));
+            asks(&packs.peer, &name, first, &packs.parts).await?;
             let closed = self.write(Keep::Disk, |w| {
                 if !held(w)? {
                     return Ok(None);
@@ -617,20 +618,19 @@ impl Host {
     /// Another computer says a step of one that comes here.
     pub(super) async fn hears_of_one(
         self: &Arc<Self>,
-        what: Step,
+        what: Arrives,
         ear: &mut Ear,
         active: &(dyn Fn() -> bool + Send + Sync),
-    ) -> Result<Looked> {
+    ) -> Result<()> {
         match what {
-            Step::Comes(it) => self.comes_here(*it, ear, active).await,
-            Step::Yours(thing) => self.is_ours(thing).await,
-            Step::Stays(thing) => {
+            Arrives::Comes(it) => self.comes_here(*it, ear, active).await,
+            Arrives::Yours(thing) => self.is_ours(thing).await,
+            Arrives::Stays(thing) => {
                 let _one = self.moves.one.clone().lock_owned().await;
                 self.throws(thing).await;
                 Ok(())
             }
-        }?;
-        Ok(Looked::Came)
+        }
     }
 
     async fn comes_here(
@@ -955,13 +955,6 @@ impl Host {
 }
 
 type Weighed = std::result::Result<(u64, Vec<String>), String>;
-
-/// What another computer says of one that comes here.
-pub(super) enum Step {
-    Comes(Box<Comes>),
-    Yours(ThingId),
-    Stays(ThingId),
-}
 
 struct MovedHere {
     moved: Moved,

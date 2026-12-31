@@ -5,7 +5,7 @@
 //! Where it works it is a session like any other. Where it was started stands a copy of its row and its talk, which nobody
 //! writes in but what comes over the line, and what is done with it here goes there as an order.
 
-use super::{moves::Step, repo::Bundle, *};
+use super::{repo::Bundle, *};
 use crate::{drafts, jobs, load, loops, servers::across::tag};
 use nova_link::{Computer, Ear, Line, Out};
 use nova_model::{
@@ -1719,20 +1719,15 @@ impl Host {
         (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
-            Helps::Look { repo, stands, room_for, takes } => {
+            Helps::Look { arrives: Some(step), .. } => match self.hears_of_one(step, ear, active).await {
+                Ok(()) => Looked::Is(Box::new(There { came: true, ..self.offers(Look::default()).await })),
+                Err(e) => Looked::No(no_of(e)),
+            },
+            Helps::Look { repo, stands, room_for, takes, arrives: None } => {
                 Looked::Is(Box::new(self.offers(Look { repo, stands, room_for, takes }).await))
             }
             Helps::Bring { repo, size } => {
                 self.gets(repo, size, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
-            }
-            Helps::Comes(_) | Helps::Yours(_) | Helps::Stays(_) => {
-                let step = match what {
-                    Helps::Comes(it) => Step::Comes(it),
-                    Helps::Yours(it) => Step::Yours(it),
-                    Helps::Stays(it) => Step::Stays(it),
-                    _ => return,
-                };
-                self.hears_of_one(step, ear, active).await.unwrap_or_else(|e| Looked::No(no_of(e)))
             }
             Helps::Follow { host, since, things, open, waits, rights, steps } => {
                 let id = host.id;
@@ -2314,7 +2309,7 @@ impl Host {
         let says = if stands { self.how_it_is().await } else { String::new() };
         let room = self.has_room_for(room_for.as_deref()).await;
         let takes = takes.map(|it| self.takes_one(&it));
-        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room, takes }
+        There { host: self.me.clone(), nick, says, branch, commit: commit.flatten(), room, takes, came: false }
     }
 
     async fn has_room_for(self: &Arc<Self>, agent: Option<&str>) -> Option<HasRoom> {
@@ -2436,7 +2431,10 @@ async fn looks(
 ) -> std::result::Result<There, &'static str> {
     let stream = peer.road.dial().await.map_err(|_| AWAY)?;
     let (mut ear, line, send) = nova_link::open(stream);
-    line.send(Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for, takes })).map_err(|_| AWAY)?);
+    line.send(
+        Out::words(&Between::Helpers(Helps::Look { repo, stands, room_for, takes, arrives: None }))
+            .map_err(|_| AWAY)?,
+    );
     let reply = async {
         match ear.next::<Looked>().await {
             Ok(Looked::Is(it)) => Ok(*it),
@@ -2719,7 +2717,7 @@ impl Host {
             match reply.map_err(|_| broke(()))? {
                 Looked::Brought(branch) => Ok(branch),
                 Looked::No(no) => Err(Error::No(no)),
-                Looked::Is(_) | Looked::Came => Err(broke(())),
+                Looked::Is(_) => Err(broke(())),
             }
         };
         let mut send = pin!(send);

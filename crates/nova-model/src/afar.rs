@@ -60,16 +60,12 @@ pub enum Helps {
         /// Also whether a whole session with this agent can come.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         takes: Option<String>,
+        /// A step of a whole session that comes there. An older one passes over it, and then `There::came` is not set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arrives: Option<Arrives>,
     },
     /// The branch of a repository comes in pieces, each as `Piece`, so many bytes in all.
     Bring { repo: Repo, size: u64 },
-    /// A whole session comes, in three steps: all of it lies there where nobody sees it, then it is closed here, and then it is
-    /// that computer's.
-    Comes(Box<Comes>),
-    /// The one here is closed for good. That one begins now, once, however often it hears this.
-    Yours(ThingId),
-    /// It stays here after all, so what lies there of it can go.
-    Stays(ThingId),
     /// All that `host` has there, from `since` on. The line stays.
     Follow {
         host: Host,
@@ -99,9 +95,18 @@ pub enum Looked {
     Is(Box<There>),
     /// The repository lies there now, with this branch.
     Brought(Option<String>),
-    /// All of the session lies there. Or it is that computer's own now, or it is thrown away.
-    Came,
     No(No),
+}
+
+/// How a whole session comes: all of it lies there where nobody sees it, then it is closed here, and then it is that computer's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Arrives {
+    Comes(Box<Comes>),
+    /// The one here is closed for good. That one begins now, once, however often it hears this.
+    Yours(ThingId),
+    /// It stays here after all, so what lies there of it can go.
+    Stays(ThingId),
 }
 
 /// The first words of a session that comes. Behind them come its parts in this order, each as `Piece`.
@@ -179,6 +184,9 @@ pub struct There {
     /// The same of a whole session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<Takes>,
+    /// The step of `Arrives` is done: all of it lies there, or it is that computer's own now, or it is thrown away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub came: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
