@@ -500,15 +500,16 @@ mod tests {
         assert_eq!(["/x/clangd", "/x/rust-analyzer", "/x/node", "/x/gcc-13", ""].map(compiles), [false; 5]);
     }
 
+    /// Measured: with fewer than there are cores the builds took twice as long, held as much, and each waited longer.
     #[test]
-    fn it_begins_gently_ends_at_a_quarter_of_the_cores_and_lets_them_come_back_by_steps() {
-        let step = |most, short| next(most, short, 30, 16);
-        assert_eq!([None, Some(16), Some(8), Some(4)].map(|it| step(it, true)), [Some(16), Some(8), Some(4), Some(4)]);
-        assert_eq!([Some(4), Some(8), Some(16), None].map(|it| step(it, false)), [Some(8), Some(16), None, None]);
-        assert_eq!(next(None, true, 8, 10), Some(4), "eight large ones on ten cores");
-        assert_eq!(next(Some(4), true, 8, 10), Some(2));
-        assert_eq!(next(None, true, 0, 16), None, "nobody builds");
-        assert_eq!([1, 2, 4].map(|cores| next(Some(cores), true, 9, cores)), [Some(1), Some(2), Some(2)]);
+    fn half_of_them_go_on_but_never_fewer_than_before_and_with_room_they_come_back_by_steps() {
+        let of = |many| next(None, true, many, 10).unwrap_or(0);
+        assert_eq!([0, 1, 2, 3, 8, 9, 20, 80].map(of), [0, 2, 2, 2, 4, 5, 10, 10]);
+        assert_eq!([1, 2, 4].map(|cores| next(None, true, 9, cores)), [Some(1), Some(2), Some(4)]);
+        assert_eq!([9, 3, 0].map(|many| next(Some(5), true, many, 10)), [Some(5); 3], "the others have their places");
+        assert_eq!(next(Some(5), true, 30, 10), Some(10));
+        assert_eq!([4, 8, 16].map(|most| next(Some(most), false, 30, 16)), [Some(8), Some(16), None]);
+        assert_eq!(next(None, false, 30, 16), None);
     }
 
     /// The engine's look, of programs that this test found itself.
@@ -538,21 +539,18 @@ mod tests {
         assert_eq!(look(&mut pauses, false, &ran, 4, 0), 0);
         assert_eq!(who(&all), [true; 5], "there is memory, and nothing changes");
 
-        assert_eq!(look(&mut pauses, true, &ran, 4, 0), 1);
-        assert_eq!(who(&all), [true, true, true, true, false], "as many as there are cores");
+        assert_eq!(look(&mut pauses, true, &ran, 4, 0), 2);
+        assert_eq!(who(&all), [true, true, true, false, false]);
         assert!(other.goes_on(), "it compiles nothing");
         // Programs come and go, and each time there is a look.
-        assert_eq!(look(&mut pauses, true, &ran, 4, 100), 1, "at once again it is the same look");
-
-        assert_eq!(look(&mut pauses, true, &ran, 4, STEP), 3);
-        assert_eq!(look(&mut pauses, true, &ran, 4, 2 * STEP), 3, "two go on, however short it is");
-        assert_eq!(who(&all), [true, true, false, false, false]);
+        assert_eq!(look(&mut pauses, true, &ran, 4, 100), 2);
+        assert_eq!(look(&mut pauses, true, &ran, 4, STEP), 2);
 
         // The oldest is done, and who stood longest has its place.
-        assert_eq!(look(&mut pauses, true, &ran[1..], 4, 2 * STEP + 100), 2);
-        assert_eq!(who(&all)[1..], [true, false, false, true]);
+        assert_eq!(look(&mut pauses, true, &ran[1..], 4, STEP + 100), 1);
+        assert_eq!(who(&all)[1..], [true, true, false, true]);
 
-        assert_eq!(look(&mut pauses, false, &ran[1..], 4, 3 * STEP), 0);
+        assert_eq!(look(&mut pauses, false, &ran[1..], 4, 2 * STEP), 0);
         assert_eq!(who(&all)[1..], [true; 4], "there is room again");
     }
 
@@ -577,8 +575,9 @@ mod tests {
                 }
             }
         }
-        assert!(longest <= 24_000, "one stood still for {longest} ms");
-        assert!(went.iter().all(|it| (36_000..=60_000).contains(it)), "each has its share: {went:?}");
+        // Sooner it would only bring all of them into the memory, and most are done before.
+        assert!((30_000..=34_000).contains(&longest), "one stood still for {longest} ms");
+        assert!(went.iter().all(|it| (30_000..=60_000).contains(it)), "each has its share: {went:?}");
         let says: Vec<bool> = all.iter().map(|it| !pauses.stands(it.child.id())).collect();
         assert_eq!(who(&all), says, "and so it is");
     }
