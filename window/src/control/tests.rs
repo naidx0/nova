@@ -6003,3 +6003,32 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
     let done = s.window.nova.desk.done_lately();
     assert!(!done.iter().any(|it| it.1 == nova_desk::Done::Thing(asks)), "it is not done: {done:?}");
 }
+
+/// A session that waits for its plan was counted among those at work, with a comb that turned and a clock beside it, while the end
+/// of the same page said that one agent goes on.
+#[test]
+fn one_that_waits_for_its_plan_is_in_progress_without_a_clock_and_counts_for_nobody_at_work() {
+    let mut s = Screen::new();
+    let waits = thread(&mut s, "limit 95", |s| s.says(".session .end").starts_with("Until "));
+    inbox(&mut s);
+    // Nobody is at work, and it can still be found and stopped.
+    assert_eq!(apart(&mut s), ["In progress", "Done"]);
+    s.sifts(&["In progress"]);
+    s.run(300.0);
+    let row = |s: &Screen| {
+        s.all(".row-of").into_iter().find(|it| s.window.ui.text_content(*it).contains("Limit 95")).unwrap()
+    };
+    let one = row(&s);
+    assert_eq!(s.window.ui.query_all_in(one, ".held .ico").unwrap().len(), 1, "the sign that it has in the list");
+    assert!(s.window.ui.query_all_in(one, ".glyph").unwrap().is_empty(), "nothing turns");
+    let says = s.window.ui.text_content(one);
+    assert!(says.contains("Until "), "until when: {says}");
+    let before = says;
+    s.run(5_000.0);
+    let one = row(&s);
+    assert_eq!(s.window.ui.text_content(one), before, "no second is counted");
+    s.over(one);
+    let stop = s.part(one, "[data-does=\"stop\"]");
+    s.press_with(stop, PointerButton::Primary);
+    s.until("it is taken back", |s| s.window.nova.desk.waits_for_plan(waits).is_none());
+}

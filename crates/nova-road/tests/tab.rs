@@ -1606,6 +1606,22 @@ async fn a_message_that_waits_for_its_plan_is_nobody_at_work_on_the_phone() {
     win.until("it is taken back", |v| v["now"].is_null()).await;
 }
 
+/// The Inbox of the phone counted it among those at work, with a clock beside it.
+#[tokio::test]
+async fn one_that_waits_for_its_plan_is_not_counted_at_work_in_the_inbox_of_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    let (thread, view) = at_its_limit(&mut win).await;
+    let (inbox, row) = (&view["inbox"], &view["inbox"]["works"][0]);
+    assert_eq!(inbox["count"][1], 0, "nobody is at work");
+    assert_eq!(inbox["through"], json!([]), "and nobody goes on");
+    assert_eq!((&row["thread"], &row["state"], &row["since"]), (&thread, &json!("limit"), &Value::Null));
+    assert!(row["stands"].as_str().is_some_and(|it| it.starts_with("Until ")), "{row}");
+    win.press(json!({"action":"halt","thread":thread}));
+    win.until("it is taken back", |v| v["inbox"]["works"] == json!([])).await;
+}
+
 /// In a turn that is over the phone says why a command failed, and names what was looked at: a press shows one.
 #[tokio::test]
 async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
