@@ -1130,6 +1130,11 @@ pub fn or(mut all: Vec<String>) -> String {
     }
 }
 
+/// So many steps of a plan that rests.
+pub fn left(steps: usize) -> String {
+    if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
+}
+
 pub fn plan(done: usize, all: usize) -> String {
     format!("{done} of {all}")
 }

@@ -7154,6 +7154,7 @@ fn helpers_and_plan_open_centered_over_their_own_box() {
         let panel = if plan { ".over-slot .plan-glass" } else { ".crew-glass" };
         if plan {
             s.until("the list", |s| !s.all(".step-now").is_empty());
+            s.no_side();
             s.press(".step-now");
         } else {
             s.watch();
@@ -8005,11 +8006,35 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     s.run(1200.0);
     // Each has its own line, in words or as the command that it is (#730).
     assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Ran the tests", "npm run pay"]);
-    assert_eq!(s.says(".step-now"), "2 of 3Mend it");
+    assert_eq!(
+        (s.says(".step-now"), strokes(&s)),
+        ("Mend it".into(), vec![[1, 0, 2]]),
+        "how far it is say the strokes"
+    );
     assert!(s.all(".took").is_empty(), "it is not over");
     // The list of the agent opens from there, by pointer and by key.
     s.press(".step-now");
     s.until("the list", |s| s.text().contains("Mend it"));
+}
+
+/// How many steps each sign of a plan in sight says are done, at work and to come.
+fn strokes(s: &Screen) -> Vec<[usize; 3]> {
+    s.all(".talk-now .plan-strokes").into_iter().map(|it| crate::plans::strokes::says(&s.window.ui, it)).collect()
+}
+
+/// "Even though that one is done it is just like a plan format": the last tick takes the line with it, also while the answer
+/// is still written. What came of the turn stands over the answer, once (125).
+#[test]
+fn over_the_box_nothing_stays_of_what_is_done() {
+    let mut s = talk(
+        "plan Read the code, Mend it\nedit src/pay.ts one\\ntwo\nran npm test => 12 passed\nplan +Read the code, +Mend it\nsay Both are done.\nhold",
+    );
+    s.until("the answer", |s| s.says(".answer").contains("Both are done."));
+    s.run(400.0);
+    let line = s.says(".talk-now");
+    assert!(!s.all(".talk-does").is_empty(), "it still works: {line}");
+    assert!(s.all(".step-now, .talk-came").is_empty(), "{line}");
+    assert!(!line.contains("Mend it") && !line.contains("+5") && !line.contains("changed"), "{line}");
 }
 
 /// What a command prints while it runs opens over the line that says so, by pointer and by key, and stays at its end until
@@ -8509,6 +8534,7 @@ fn pictures_of_what_runs_and_what_waits() {
 fn the_list_opens_over_its_line_and_names_its_parts() {
     let mut s = talk("plan Look: Read it, Find the cause / Mend: Give it an id\nrun npm test\nhold");
     s.until("the step", |s| !s.all(".step-now").is_empty());
+    s.no_side();
     s.press(".step-now");
     s.until("the list", |s| !s.all(".plan-glass").is_empty());
     s.run(300.0);
@@ -8912,6 +8938,7 @@ fn whatever_opens_over_the_box_folds_at_its_head() {
     // The agent's own list.
     let mut s = talk("plan Look at the till, Check the prices, Run it\nrun npm test\nhold");
     s.until("its list", |s| !s.all(".step-now").is_empty());
+    s.no_side();
     s.press(".step-now");
     s.until("all of the list", |s| !s.all(".plan-list-all .plan-items").is_empty());
     folds_at_its_head(&mut s, "a list");
@@ -8934,6 +8961,9 @@ fn pictures_of_the_heads_that_fold() {
     ] {
         let mut s = talk(&says);
         s.until("its switch", |s| !s.all(press).is_empty());
+        if press == ".step-now" {
+            s.no_side();
+        }
         s.press(press);
         s.until("it is open", |s| !s.all(".over-view.open .over-fold").is_empty());
         for frame in ["night", "ultra"] {
@@ -9751,7 +9781,7 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     let mut s = talk(&format!("plan a, b, c, d, e, f, g, h, i, j, k, l\n{}run npm test\nwait", many(1).1));
     s.watch();
     s.until("it works", |s| {
-        [".talk-says", ".step-now .digits", ".helper .clock", ".helper-stop", ".session .end .clock"]
+        [".talk-says", ".step-now .plan-strokes", ".helper .clock", ".helper-stop", ".session .end .clock"]
             .iter()
             .all(|it| !s.all(it).is_empty())
     });
@@ -9790,7 +9820,6 @@ fn a_number_that_changes_moves_nothing_beside_it() {
     let short: Vec<_> = [9, 59, 65, 599, 3_599, 3_600, 86_399].map(|it| nova_desk::words::clock(it * 1_000)).to_vec();
     assert_eq!(short, ["9 s", "59 s", "1 min", "9 min", "59 min", "1 h", "23 h"]);
     stands(".helper .clock", ".helper-now", &short.iter().map(|it| &**it).collect::<Vec<_>>());
-    stands(".step-now .of", ".step-now .fades", &["1 of 12", "9 of 12", "10 of 12", "12 of 12"]);
     stands(".session .end .clock", ".session .end", &short.iter().map(|it| &**it).collect::<Vec<_>>());
 }
 

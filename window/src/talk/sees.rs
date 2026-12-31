@@ -140,6 +140,11 @@ pub fn shown(doc: &mut Document, nova: &Nova, panes: impl Iterator<Item = View>)
     }
 }
 
+/// One of the panes shows this now.
+pub fn in_sight(nova: &Nova, view: View) -> bool {
+    nova.see::<Sees>().1.contains(&view)
+}
+
 /// How a look is drawn: large while it goes on, small when it rests or when what it shows stands beside it anyway.
 #[derive(Clone, Copy, PartialEq)]
 pub struct State {

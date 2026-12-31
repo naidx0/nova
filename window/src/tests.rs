@@ -989,6 +989,13 @@ impl Screen {
         self.shot(name);
     }
 
+    /// So narrow that nothing has room beside a talk. A plan opens out of the box then.
+    pub fn no_side(&mut self) {
+        let high = self.window.ui.viewport.h;
+        self.window.ui.set_viewport(crate::panes::OVER - 20.0, high, 1.0);
+        self.run(400.0);
+    }
+
     pub fn still_at(&mut self, name: &str, wide: f32, high: f32) {
         if std::env::var_os("NOVA_PICTURES").is_some() {
             self.window.ui.set_viewport(wide, high, 2.0);

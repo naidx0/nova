@@ -6,6 +6,7 @@ mod glass;
 mod pull;
 #[cfg(test)]
 mod same_tests;
+pub mod strokes;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -24,6 +25,8 @@ use nova_model::{
 use stencil_ui::ScrollBlock;
 
 use crate::nova::Nova;
+use crate::panes;
+use crate::talk::sees;
 
 /// Words that stand still for so long are handed on, also when one is still in them.
 const PAUSE: f64 = 1.2;
@@ -84,6 +87,8 @@ pub struct Plans {
     open: HashSet<StepId>,
     /// The plans that say all of what they are for.
     whole: HashSet<ThingId>,
+    /// Where the person writes one of their own, also while the agent keeps a list for itself.
+    writes: HashSet<ThingId>,
     /// The one that Undo brings back.
     removed: Option<ThingId>,
 }
@@ -131,7 +136,9 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
         d.go(View::Plan(thing));
         d.go(View::Plan(thing));
     });
-    nova.my::<Plans>().back = None;
+    let plans = nova.my::<Plans>();
+    plans.back = None;
+    plans.writes.insert(thing);
     if nova.desk.plan(thing).is_some() {
         nova.focus_box();
     } else {
@@ -140,9 +147,33 @@ pub fn open(nova: &mut Nova, thing: ThingId) {
     }
 }
 
-/// Its page stands beside its thread.
+/// It stands beside its thread, where one sees it: a tab can have more than the window has room for.
 pub fn beside(nova: &Nova, thing: ThingId) -> bool {
-    nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|it| it.view == View::Plan(thing)))
+    let view = View::Plan(thing);
+    nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|it| it.view == view)) && sees::in_sight(nova, view)
+}
+
+/// From the line over the box: at the right side of its talk where there is room. Else what it opened before.
+pub fn show(nova: &mut Nova, thing: ThingId, line: String) {
+    if panes::has_side(nova) {
+        nova.act(|d| d.plan_beside(thing));
+        nova.focus_box();
+    } else if nova.desk.doing(thing).is_some_and(|it| it.page) {
+        open(nova, thing);
+    } else {
+        list(nova, thing, line);
+    }
+}
+
+/// The next one comes to the side by itself, in the sessions that one sees.
+fn follows(nova: &mut Nova) {
+    if !nova.desk.plans_follow() || !panes::has_side(nova) {
+        return;
+    }
+    let shown = nova.desk.tab().map_or(vec![], |tab| tab.panes());
+    let wants = |it: &ThingId| nova.desk.wants_plan(*it);
+    let new: Vec<ThingId> = shown.iter().filter_map(|it| it.view.thing()).filter(wants).collect();
+    new.into_iter().for_each(|thing| nova.act(|d| d.plan_follows(thing)));
 }
 
 /// There is more in this step than its name.
@@ -205,13 +236,16 @@ fn words(it: Option<&Plan>, field: Field) -> Option<&str> {
 /// Before each picture. Gives when words that stand still are handed on.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     comes::turn(nova);
+    follows(nova);
     let of = |view| if let View::Plan(thing) = view { Some(thing) } else { None };
     let shown: Vec<ThingId> =
         nova.desk.tab().map_or(vec![], |tab| tab.panes().iter().filter_map(|p| of(p.view)).collect());
     let gone: Vec<ThingId> = nova.see::<Plans>().pages.keys().copied().filter(|it| !shown.contains(it)).collect();
     for thing in gone {
         hand_on_page(nova, thing);
-        nova.my::<Plans>().pages.remove(&thing);
+        let plans = nova.my::<Plans>();
+        plans.pages.remove(&thing);
+        plans.writes.remove(&thing);
     }
     if let Some((thing, step)) = nova.see::<Plans>().glass.filter(|_| !nova.is_open(glass::STEP)) {
         // What was typed in it counts.

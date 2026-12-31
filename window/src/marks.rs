@@ -91,7 +91,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
         View::New(_) => Icon::ChatNew,
         View::Usage => Icon::Usage,
         View::Changes(_) => Icon::Diff,
-        View::Plan(_) => Icon::Goal,
+        View::Plan(_) => Icon::Plan,
         View::Helpers(_) => Icon::Users,
         View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,
