@@ -339,3 +339,17 @@ async fn what_is_made_while_the_disk_is_full_is_in_it_when_there_is_room() {
         assert_eq!(there, 1, "{n}: {:?}", s.w.ends(one)[n]);
     }
 }
+
+/// The owner (#731): "Files of code are in none of its cards now", and "Find finds them".
+#[tokio::test]
+async fn a_program_is_found_when_the_person_looks_for_it() {
+    let (mut s, _host) = Shop::new();
+    let maker = s.session().await;
+    s.tell(maker, "quiet till.py print(1)\\n\nsay The harbour till is in till.py.").await;
+    assert_eq!(s.list().await[0].name, "till.py");
+    let had = s.w.got.len();
+    s.w.send(Up::Get { id: 1, get: Get::Made("till".into()) });
+    s.w.until("what is found", |w| w.got.len() > had).await;
+    let Some(Got::Library(all)) = s.w.got.last() else { panic!("{:?}", s.w.got) };
+    assert_eq!(all.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["till.py"]);
+}

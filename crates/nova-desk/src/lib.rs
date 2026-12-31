@@ -60,6 +60,7 @@ mod names;
 pub mod notice;
 mod numbered;
 mod own;
+pub use own::is_code;
 mod places;
 mod plans;
 mod proof;
@@ -755,6 +756,8 @@ pub struct Desk {
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
     /// What the engine said to who signs out, until the window has heard it.
     signed_out: Vec<(ActId, Result<(), String>)>,
+    /// What the person wrote to be remembered and an engine did not take. The window gives them their words back.
+    not_known: Vec<(MemoryId, String)>,
     /// This device, for life, and its name when it is no computer.
     me: Uuid,
     called: Option<String>,
@@ -4052,6 +4055,14 @@ impl Desk {
 
     pub fn sort_made(&mut self, by: table::MadeBy) {
         self.places.made_by = by;
+    }
+
+    pub fn memory_as(&self) -> table::MemoryAs {
+        self.places.memory_as
+    }
+
+    pub fn show_memory_as(&mut self, it: table::MemoryAs) {
+        self.places.memory_as = it;
     }
 
     pub fn show_library(&mut self, library: bool) {

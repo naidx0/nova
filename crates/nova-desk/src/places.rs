@@ -746,6 +746,8 @@ pub(crate) struct Places {
     pub library: bool,
     #[serde(default)]
     pub made_by: crate::table::MadeBy,
+    #[serde(default)]
+    pub memory_as: crate::table::MemoryAs,
     /// The last number that a tab, a pane or a split got.
     last: u64,
     /// How far back Ctrl+Tab has gone while Ctrl is held.

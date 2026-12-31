@@ -1968,11 +1968,15 @@ impl Host {
                     let finder = || host.finds();
                     let got = match it {
                         Get::Made(words) => {
+                            // Programs are many, and take no place from what else there is.
+                            let code = std::cell::Cell::new(0);
                             let shows = |it: &nova_model::Piece| {
-                                !matches!(&it.is, nova_model::Made::File(url) if nova_model::files::is_code(url))
-                                    && library::lies(it)
+                                let has_place = !library::is_code(it) || code.get() < LIBRARY;
+                                let shows = has_place && library::lies(it);
+                                code.set(code.get() + usize::from(shows && library::is_code(it)));
+                                shows
                             };
-                            let found = finder().and_then(|it| it.searches_made(&words, host.nova, 5 * LIBRARY, shows));
+                            let found = finder().and_then(|it| it.searches_made(&words, host.nova, 6 * LIBRARY, shows));
                             found.map(Got::Library)
                         }
                         Get::MadeSince(since) => {

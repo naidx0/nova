@@ -141,27 +141,28 @@ impl Finder {
     /// How often sessions were given what is remembered, in the four weeks that end today.
     pub fn given(&self, today: i64) -> Result<Given> {
         let first = today + 1 - GIVEN;
-        let (mut of, mut days) = (vec![], BTreeMap::<_, u64>::new());
+        let (mut of, mut days, mut agents) = (vec![], BTreeMap::<_, u64>::new(), BTreeMap::<String, u64>::new());
         // The words of a sentence are read once, and not for each of its days.
         let mut all = self.0.prepare_cached("SELECT memory, sum(times) FROM given WHERE day >= ? GROUP BY memory")?;
         let all = all.query_map([first], |r| Ok((MemoryId(r.get(0)?), r.get::<_, u64>(1)?)))?;
         let all = all.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut row = self.0.prepare_cached("SELECT json FROM rows WHERE id = ?")?;
-        let mut each =
-            self.0.prepare_cached("SELECT day, sum(times) FROM given WHERE memory = ? AND day >= ? GROUP BY day")?;
+        let mut each = self.0.prepare_cached("SELECT day, times, agent FROM given WHERE memory = ? AND day >= ?")?;
         for (id, times) in all {
             let Some(Row::Memory(it)) = row.query_row([id.0], column::<Row>).optional()? else { continue };
             if it.gone() {
                 continue;
             }
             of.push((id, times));
-            for one in each.query_map(params![id.0, first], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u64>(1)?)))? {
-                let (day, times) = one?;
+            for one in each.query_map(params![id.0, first], |r| Ok((r.get(0)?, r.get::<_, u64>(1)?, r.get(2)?)))? {
+                let (day, times, agent): (i64, _, _) = one?;
                 *days.entry((it.folder.clone(), day)).or_default() += times;
+                *agents.entry(agent).or_default() += times;
             }
         }
         let day = |((folder, day), times)| GivenDay { folder, day, times };
-        Ok(Given { of, days: days.into_iter().map(day).collect() })
+        let since = self.0.query_row("SELECT min(day) FROM given", [], |r| r.get(0))?;
+        Ok(Given { of, days: days.into_iter().map(day).collect(), agents: agents.into_iter().collect(), since })
     }
 }
 

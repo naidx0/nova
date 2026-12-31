@@ -26,10 +26,36 @@ pub fn of_page(id: &str, data: &Path) -> PathBuf {
     named(&id, data)
 }
 
+/// The last one that was made of this page, whatever became of it since.
+pub fn last_of(url: &str, data: &Path) -> Option<Got> {
+    let name = std::fs::read_to_string(says_last(url, data)).ok()?;
+    let is = name.len() == 16 && name.bytes().all(|it| it.is_ascii_hexdigit());
+    if is { read(&data.join("small").join(name)) } else { None }
+}
+
+/// The picture of a page is written once, and beside it only what the last one of this page is called.
+pub fn write_page(at: &Path, url: &str, data: &Path, got: &Got) {
+    write(at, got);
+    let last = says_last(url, data);
+    if let Some((folder, name)) = last.parent().zip(at.file_name()) {
+        let _ = std::fs::create_dir_all(folder);
+        let _ = std::fs::write(&last, name.as_encoded_bytes());
+        clears(folder);
+    }
+}
+
+fn says_last(url: &str, data: &Path) -> PathBuf {
+    data.join("small-last").join(hashed(&url))
+}
+
 fn named(what: &impl Hash, data: &Path) -> PathBuf {
+    data.join("small").join(hashed(what))
+}
+
+fn hashed(what: &impl Hash) -> String {
     let mut hash = DefaultHasher::new();
     what.hash(&mut hash);
-    data.join("small").join(format!("{:016x}", hash.finish()))
+    format!("{:016x}", hash.finish())
 }
 
 /// First how large it is as a file, then its dots.
@@ -40,6 +66,13 @@ pub fn read(at: &Path) -> Option<Got> {
     let seen = Seen::dots(Limits::EMBEDDED.decode_premul(dots)?);
     // On the ground that it had when it was made.
     Some(Got::Picture(Seen { size: Size::new(w, h), ..seen }))
+}
+
+/// As if this page was seen once, 640 by 480.
+#[cfg(test)]
+pub fn saw(url: &str, data: &Path, pixels: Vec<stencil_ui::color::PremulRgba8>) {
+    let dots = stencil_image::PremulBitmap { width: 640, height: 480, pixels };
+    write_page(&of_page(url, data), url, data, &Got::Picture(Seen::dots(dots)));
 }
 
 /// Its dots as others take them: with their whole colour where the ground comes through.

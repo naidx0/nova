@@ -43,9 +43,10 @@ pub fn knows(w: &mut Write, mut it: Memory) -> Result<()> {
         it.text = memory::sentence(&it.text)?;
         let same = |one: &Memory| one.id != it.id && one.folder.is_none() && one.counts() && one.text == it.text;
         if let Some(twin) = w.memories()?.into_iter().find(same) {
-            // What was noted here about either is about the one that stays.
+            // What was noted and counted here of either is of the one that stays.
             if twin.id < it.id {
                 w.renames_memory(it.id, twin.id)?;
+                back(w, &it, twin.id)?;
                 return w.know_memory(it.forgotten(w.now));
             }
             w.delete_memory(twin.id)?;
@@ -56,6 +57,7 @@ pub fn knows(w: &mut Write, mut it: Memory) -> Result<()> {
     if it.gone() {
         w.unsays_memory(id)?;
     }
+    back(w, &it, id)?;
     w.know_memory(it)?;
     // Where it was said, it was held against what is about everything. Only the projects are others here.
     if near(w, id)?.iter().any(|one| one.folder.is_some()) { looks(w, id) } else { Ok(()) }
@@ -77,6 +79,12 @@ pub fn over(w: &mut Write, it: Memory, old: &Memory) -> Result<Memory> {
         w.unsays_memory(old.id)?;
     }
     Ok(Memory { over: tells.then(|| Box::new(Memory { over: None, ..old.clone() })), ..it })
+}
+
+/// It is there again, under another name. What was noted and counted of it goes along.
+pub fn back(w: &mut Write, it: &Memory, now: MemoryId) -> Result<()> {
+    let was = it.was.filter(|_| !it.gone());
+    was.map_or(Ok(()), |was| if w.memory(was)?.is_none() { w.renames_memory(was, now) } else { Ok(()) })
 }
 
 /// The person takes back one that had to go.

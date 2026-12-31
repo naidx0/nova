@@ -156,6 +156,9 @@ pub const AT_ITS_LIMIT: &str = "At its limit";
 /// An answer that came from an old message, or from a place that did not know yet.
 pub const ANSWERED: &str = "That was answered already";
 pub const UNDO: &str = "Undo";
+
+/// Where a line of the last four weeks begins. That is so on every day, so no clock says it.
+pub const WEEKS: &str = "4 weeks ago";
 pub const TAKEN_BACK: &str = "taken back";
 /// Of a drawing.
 pub const UNSEEN: &str = "new since you closed it";

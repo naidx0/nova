@@ -64,8 +64,9 @@ pub fn told(w: &Write, items: Vec<Item>, run: RunId) -> Result<Told> {
 
 /// The addresses of all of it, each thing once: sites of this computer that show a page now, then files that have something
 /// to look at and were written since this time. A site is of this turn when files changed in it or a command told its port.
-pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>) {
-    let (mut urls, mut wrote) = (vec![], vec![]);
+/// Last the programs that it names: they stand in the Library alone, for who asks for them.
+pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>, Vec<String>) {
+    let (mut urls, mut wrote, mut code) = (vec![], vec![], vec![]);
     let mut add = |name: &str| {
         if let Some(url) = files::local(name) {
             urls.push(url);
@@ -74,6 +75,11 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>) {
             && !wrote.contains(&url)
         {
             wrote.push(url);
+        } else if files::is_code_name(name)
+            && let Some(url) = written(name, folder, since)
+            && !code.contains(&url)
+        {
+            code.push(url);
         }
     };
     told.opened.iter().for_each(|it| add(it));
@@ -102,7 +108,8 @@ pub fn all(told: &Told, folder: &Path, since: Ms) -> (Vec<String>, Vec<Site>) {
     }
     made.extend(wrote);
     made.truncate(MOST);
-    (made, sites)
+    code.truncate(MOST);
+    (made, sites, code)
 }
 
 /// The address of a file that was written since then.
@@ -135,9 +142,10 @@ mod tests {
         let words = "I wrote [the report](out/report.md), **out/report.md**, and `my cup.glb`. See chart.svg, old.md, gone.pdf and pay.ts. \
              The log is logs/run.html. Not https://example.com/a.html.";
         let told = |opened: &[String]| Told { opened: opened.to_vec(), words: words.into(), ..Told::default() };
-        let it = all(&told(&[]), &folder, 2_000_000).0;
+        let (it, _, code) = all(&told(&[]), &folder, 2_000_000);
         let short: Vec<_> = it.iter().map(|it| it.rsplit('/').next().unwrap()).collect();
         assert_eq!(short, ["report.md", "my%20cup.glb", "chart.svg"], "{it:?}");
+        assert!(code.len() == 1 && code[0].ends_with("pay.ts"), "a program is named by itself: {code:?}");
         // What was opened comes first and is not there twice.
         let it = all(&told(&it[2..]), &folder, 2_000_000).0;
         assert!(it[0].ends_with("chart.svg") && it.len() == 3, "{it:?}");
