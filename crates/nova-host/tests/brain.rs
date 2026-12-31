@@ -886,6 +886,46 @@ async fn who_looks_for_what_is_new_hears_of_a_mailbox_that_is_there_again() {
     assert_eq!(s.w.servers[&id].works, Works::Yes);
 }
 
+/// A site sends its code when one signs in. By itself Nova looks every two minutes, so an agent that asked at once found nothing
+/// and went to the mailbox in the browser.
+#[tokio::test]
+async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let looks = || post.heard().iter().filter(|it| it.contains("EXAMINE")).count();
+
+    // Whom the person lets read nothing there makes nobody look.
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, looks()) != had {
+        s.w.wait(400).await;
+    }
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("Not open to agents") && looks() == had, "{said}");
+
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let agent = s.session().await;
+    s.w.wait(3_200).await;
+    post.comes("From: The orchard <no-reply@orchard.example>\nSubject: Your code\n\n482913 is your code to sign in.\n");
+    let said = s.tool(agent, "inbox", json!({"words": "code", "days": 1})).await;
+    assert!(said.contains("482913"), "{said}");
+
+    // Who asks again and again does not make the mailbox work each time.
+    let (had, began) = (looks(), std::time::Instant::now());
+    for _ in 0..4 {
+        s.tool(agent, "inbox", json!({"words": "code"})).await;
+    }
+    // What came in and what was sent are a place each.
+    let most = 3 * (1 + began.elapsed().as_secs() as usize / 3);
+    assert!(looks() - had <= most, "{} looks, {most} at most", looks() - had);
+}
+
 /// Who says a wrong password again and again is shut out of the mailbox in the end.
 #[tokio::test]
 async fn a_password_that_a_mailbox_did_not_take_is_not_said_again_by_itself() {
