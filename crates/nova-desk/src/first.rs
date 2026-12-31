@@ -4,7 +4,7 @@
 use nova_model::health::{Is, Span};
 use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
 
-use crate::known::{Known, Use, first_seven, known, signs_in, signs_in_itself, takes_others, under};
+use crate::known::{Known, Use, first_seven, known, needs_its_driver, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
 use crate::usage::model_name;
 use crate::{Desk, Reach, models, words};
@@ -70,8 +70,7 @@ fn lacks(agent: &AgentInfo) -> bool {
 /// The seven, each with its next step.
 fn ours(all: &[AgentInfo]) -> impl Iterator<Item = Could> {
     let out = |name: &str| all.iter().find(|it| it.name == name && lacks(it));
-    // An engine without a driver for Devin could bring it and never start it.
-    let ours = first_seven().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+    let ours = first_seven().filter(|it| !needs_its_driver(it.agent) || all.iter().any(|one| one.name == it.agent));
     ours.map(move |it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)))
 }
 

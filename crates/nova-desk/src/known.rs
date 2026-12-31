@@ -131,6 +131,11 @@ pub fn under(agent: &str) -> &'static str {
     known(agent).map_or("", |it| if it.plan == it.label { "Cognition" } else { it.plan })
 }
 
+/// An engine from before its driver could bring it and never start it.
+pub fn needs_its_driver(agent: &str) -> bool {
+    agent == "devin"
+}
+
 /// It has models that cost nothing, and works before anybody signs in.
 pub fn has_free(agent: &str) -> bool {
     agent == "opencode"
