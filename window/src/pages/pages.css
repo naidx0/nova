@@ -117,7 +117,7 @@
 /* Each has what it needs, and where both are long both give way. */
 .goes-second { flex: 1 1 auto; color: var(--words3); font: var(--second); }
 /* The words before it end or fade 12 away from it. A key is as quiet as on a button. */
-.goes-when { flex: none; margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
+.goes-when { flex: none; min-width: var(--when-wide, auto); margin-left: auto; text-align: right; padding-left: 8px; color: var(--words3); font: var(--second); opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
 .goes-when.goes-key { opacity: 0.6; }
 .goes-picture { flex: none; margin-left: var(--sign-out, 0px); display: grid; align-items: center; width: 18px; height: 18px; color: var(--words3); }
 .site-icon { display: block; width: 16px; height: 16px; border-radius: 3px; }

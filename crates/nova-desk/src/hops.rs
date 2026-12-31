@@ -567,6 +567,7 @@ impl Desk {
                 for it in &job.crew {
                     let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
                     (it.thing, &it.does, &it.line, it.took, it.asks, waits, it.steps).hash(&mut now);
+                    (it.starts, &it.elsewhere).hash(&mut now);
                 }
             }
             let now = now.finish();

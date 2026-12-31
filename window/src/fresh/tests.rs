@@ -678,6 +678,7 @@ pub fn runs(s: &mut Screen, talk: ThingId, all: &[(&str, u16, Option<&str>)]) ->
             since: crate::nova::now() - 180_000 + n as i64,
             state: JobState::Runs,
             settled: false,
+            idle: None,
         })
         .collect();
     let ids = jobs.iter().map(|it| it.id).collect();
@@ -804,6 +805,7 @@ fn a_press_on_a_terminal_counts_also_when_it_turns_out_what_runs_there_meanwhile
         since: crate::nova::now(),
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Jobs(vec![job])));
     s.frame();
@@ -838,6 +840,7 @@ fn what_begins_while_one_points_comes_last_whatever_it_runs_in() {
         since: crate::nova::now() + n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     let server = job(1, "npm run dev", Some(5173), Some(id));
     let command = job(2, "cargo watch -x test", None, None);
@@ -893,6 +896,7 @@ fn a_terminal_keeps_its_place_under_the_hand_when_it_turns_out_what_runs_there()
         since: crate::nova::now(),
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(vec![server])));
     s.run(100.0);
