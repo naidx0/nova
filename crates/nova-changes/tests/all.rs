@@ -8,11 +8,14 @@ mod clears;
 mod clears_storm;
 mod copies;
 mod folder;
+mod goes;
+mod index;
 mod odd;
 mod out;
 mod pull;
 mod speed;
 mod storm;
+mod turns;
 mod walk;
 
 #[test]

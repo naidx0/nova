@@ -6,11 +6,11 @@ use std::{
     collections::BTreeSet,
     env,
     ffi::{OsStr, OsString},
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc,
     },
@@ -110,6 +110,12 @@ impl Program {
     pub fn closed(&self) -> Result<BTreeSet<String>> {
         let Runs::Theirs(Some(it)) = &self.runs else { return Ok(BTreeSet::new()) };
         Ok(it.now()?.closed.clone())
+    }
+
+    /// What is set for this folder, asked anew when one of its files is another. None: it is no repository.
+    pub fn settings(&self) -> Result<Option<Arc<settings::Known>>> {
+        let (Runs::Theirs(it) | Runs::Pressed(it)) = &self.runs else { return Ok(None) };
+        it.as_ref().map(|it| it.now()).transpose()
     }
 
     /// The shell of this system, which is to do this line. The person said yes to it, so git is as they have it there.
@@ -220,6 +226,79 @@ impl Program {
     pub fn word(&self, args: &[&str]) -> Result<String> {
         let out = self.run(args, b"")?;
         Ok(String::from_utf8_lossy(&out).trim_end_matches(['\n', '\r']).to_owned())
+    }
+}
+
+/// A git that stays, and says one line for each that it is asked. Its folder is the project, which nobody can rename or take away
+/// on Windows meanwhile. So it is over some seconds after the last question, and when this is dropped, before that returns.
+pub struct Talk {
+    asks: Option<mpsc::Sender<(String, mpsc::Sender<String>)>>,
+    runs: Option<thread::JoinHandle<()>>,
+    child: Arc<Mutex<Child>>,
+}
+
+impl Talk {
+    /// `stays`: so long one waits for the next question.
+    pub fn begins(program: &Program, args: &[&str], stays: Duration) -> Result<Self> {
+        let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
+        let failed = |e: std::io::Error| No { code: NoCode::Failed, words: format!("git could not run: {e}") };
+        let mut command = program.command(&args)?;
+        command.stderr(Stdio::null());
+        let mut child = nova_first::alone(|| command.spawn()).map_err(failed)?;
+        let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
+            end(&mut child);
+            return no(NoCode::Failed, "git could not run.");
+        };
+        let child = Arc::new(Mutex::new(child));
+        let ((asks, asked), ends) = (mpsc::channel::<(String, mpsc::Sender<String>)>(), child.clone());
+        let runs = thread::spawn(move || {
+            let mut from = BufReader::new(from);
+            while let Ok((ask, tell)) = asked.recv_timeout(stays) {
+                let mut line = String::new();
+                let mut say = || to.write_all(ask.as_bytes()).and_then(|()| to.flush());
+                if say().and_then(|()| from.read_line(&mut line)).is_err() || !line.ends_with('\n') {
+                    break;
+                }
+                _ = tell.send(line);
+            }
+            // It ends when nothing more can come.
+            drop((to, from));
+            for _ in 0..500 {
+                if !matches!(ends.lock().unwrap_or_else(PoisonError::into_inner).try_wait(), Ok(None)) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            end(&mut ends.lock().unwrap_or_else(PoisonError::into_inner));
+        });
+        Ok(Self { asks: Some(asks), runs: Some(runs), child })
+    }
+
+    /// It rested, or could not answer.
+    pub fn over(&self) -> bool {
+        self.runs.as_ref().is_none_or(thread::JoinHandle::is_finished)
+    }
+
+    /// Its answer. None: it could not, and is over.
+    pub fn ask(&self, line: &str) -> Option<String> {
+        let (tell, told) = mpsc::channel();
+        self.asks.as_ref()?.send((format!("{line}\n"), tell)).ok()?;
+        match told.recv_timeout(Duration::from_secs(120)) {
+            Ok(it) => Some(it.trim_end().to_owned()),
+            Err(e) => {
+                if e == mpsc::RecvTimeoutError::Timeout {
+                    end(&mut self.child.lock().unwrap_or_else(PoisonError::into_inner));
+                }
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Talk {
+    fn drop(&mut self) {
+        self.asks = None;
+        _ = self.runs.take().map(thread::JoinHandle::join);
     }
 }
 
@@ -383,6 +462,36 @@ fn an_answer_is_whole_when_git_is_over_though_another_program_holds_its_pipe() {
     let there = Command::new("/bin/kill").args(["-9", &holds]).status().unwrap();
     assert!(there.success(), "it still ran when the answer was there");
     assert_eq!((said.status.success(), said.out.len()), (true, 3_000_000));
+}
+
+/// One that is left alone, one that is dropped, and one that cannot open what it is asked for.
+#[test]
+fn a_git_that_stays_is_over_when_nobody_needs_it() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.txt"), "a\n").unwrap();
+    let git = Program::new(find("git").unwrap(), folder.path());
+    let begins = |stays| Talk::begins(&git, &["hash-object", "--stdin-paths"], Duration::from_millis(stays)).unwrap();
+    let runs = |it: &Talk| matches!(it.child.lock().unwrap().try_wait(), Ok(None));
+    let name = Some("78981922613b2afb6025042ff6bd878ac1994e85".to_owned());
+
+    let it = begins(60_000);
+    assert_eq!((it.ask("a.txt"), it.ask("a.txt"), it.over()), (name.clone(), name.clone(), false));
+    let child = it.child.clone();
+    drop(it);
+    assert!(child.lock().unwrap().try_wait().unwrap().is_some(), "it is over when it is dropped");
+
+    let it = begins(100);
+    assert_eq!(it.ask("a.txt"), name);
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while !it.over() {
+        assert!(std::time::Instant::now() < until, "it stays though nobody asks");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!runs(&it));
+    assert_eq!(it.ask("a.txt"), None);
+
+    let it = begins(60_000);
+    assert_eq!((it.ask("a.txt"), it.ask("not there"), it.ask("a.txt")), (name, None, None));
 }
 
 /// A Mac that has no tools for developers has a `git` all the same, and each call of that one only opens a window of the system.

@@ -435,6 +435,38 @@ fn an_extension_that_is_added_while_an_agent_works_is_known_at_once() {
     assert_eq!(w.does(page, r#"press("Add"); return read("css=#n")"#), "1");
 }
 
+/// The middle of twenty, in milliseconds.
+fn middle(w: &World, page: PageId, program: &str) -> f64 {
+    let mut all: Vec<_> = (0..20)
+        .map(|_| {
+            let began = std::time::Instant::now();
+            w.asks(page, program);
+            began.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    all.sort_by(f64::total_cmp);
+    all[10]
+}
+
+/// Where the time of a press by name goes on a page of ten thousand parts.
+#[test]
+#[ignore = "it only measures"]
+fn what_a_press_by_name_costs_beside_one_by_path() {
+    let data = Data::new();
+    let w = World::new(data.path());
+    let page = w.open("/many");
+    w.wait(Duration::from_secs(3));
+    let said: String = [r#"press("Add")"#, r#"press("css=button")"#, "look({ all: true })", r#"read("css=#n")"#]
+        .iter()
+        .map(|program| format!("| `{program}` | {:.0} |\n", middle(&w, page, program)))
+        .collect();
+    println!("{said}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES").map(PathBuf::from) {
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("press.md"), said).expect("it is kept");
+    }
+}
+
 /// What a press and a picture take on a page of ten thousand parts, the middle of twenty. `NOVA_PICTURES`: a folder for it.
 #[test]
 #[ignore = "it only measures"]
@@ -454,17 +486,7 @@ fn what_it_costs_to_look_for_extensions() {
         let page = w.open(path);
         w.wait(Duration::from_secs(3));
         assert_eq!(hat(&w, page).is_some(), extension);
-        let middle = |program: &str| {
-            let mut all: Vec<_> = (0..20)
-                .map(|_| {
-                    let began = std::time::Instant::now();
-                    w.asks(page, program);
-                    began.elapsed().as_secs_f64() * 1000.0
-                })
-                .collect();
-            all.sort_by(f64::total_cmp);
-            all[10]
-        };
+        let middle = |program: &str| middle(&w, page, program);
         said += &format!("| {name} | {:.0} | {:.0} |\n", middle(r#"press("Add")"#), middle("picture()"));
         assert_eq!(w.does(page, r#"return read("css=#n")"#), "20");
     }

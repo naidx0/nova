@@ -186,7 +186,7 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 43] = [
+    const CALLS: [(&str, Call); 41] = [
         ("add", Word),
         ("branch", Looks),
         ("cat-file", Looks),
@@ -212,11 +212,9 @@ mod unix {
         ("merge-file", Looks),
         ("merge-ours", Word),
         ("merge-tree", Looks),
-        ("mktree", Looks),
         ("push", Pressed),
         ("read-tree", Looks),
         ("rebase", Word),
-        ("remote", Looks),
         ("reset", Looks),
         // This and show-index only read objects, in a repository of Nova's own that no folder has a setting in.
         ("rev-list", Looks),
@@ -383,6 +381,8 @@ mod unix {
         let nova = open("other");
         let book = nova.book(&w.root).unwrap();
         w.git(&["-c", "core.fsmonitor=", "config", "user.name", "Kim"]);
+        // Only git knows who that is then.
+        w.git(&["-c", "core.fsmonitor=", "config", "committer.name", "Kim"]);
         began();
         let run_of = nova_model::RunId::new();
         book.begins(w.thing, run_of).unwrap();

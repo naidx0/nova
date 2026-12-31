@@ -7,6 +7,7 @@ in one job. `<commit>..<commit>` measures the second one instead of this. Withou
 A part without a filter is cut in pieces, a machine for each, and a red one gets one more try there: "came and went" in the comment.
 `Test: windows:engine:all()` is the same in one job. `Test: linux:engine:none()` only builds.
 A commit with `Land: <branch>` (land.py) is tested on that branch alone, and not again on the base that it becomes.
+`Test: windows:start:--git <commit>` counts and measures how often both start git, see window/tests/starts_git.py.
 `Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
 import json, os, re, sys
 
@@ -30,7 +31,7 @@ def jobs(text):
         on, part, only = (line.split(":", 2) + ["", ""])[:3]
         look = kind == "Look"
         if look and not (part in ("window", "engine") and only):
-            sys.exit(f"not something that makes pictures: {line}")
+            sys.exit(f"not something to look at: {line}")
         if (on, part) == ("windows", "start"):
             if not re.fullmatch(r"([0-9a-f]{7,40}(\.\.[0-9a-f]{7,40})?)?( ?--?[a-z]+( [\w,-]+)?)*", only):
                 sys.exit(f"not a start that can be measured: {line}")
