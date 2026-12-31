@@ -638,6 +638,11 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("what_one_saw_of_it_last_is_as_large_as_it_was", what_one_saw_of_it_last_is_as_large_as_it_was),
     (
+        "what_one_saw_in_a_very_wide_window_is_no_larger_than_the_window_reads",
+        what_one_saw_in_a_very_wide_window_is_no_larger_than_the_window_reads,
+    ),
+    ("a_server_that_is_silent_holds_no_press_back", a_server_that_is_silent_holds_no_press_back),
+    (
         "what_one_saw_stands_until_the_pictures_in_sight_are_there",
         what_one_saw_stands_until_the_pictures_in_sight_are_there,
     ),
