@@ -297,13 +297,13 @@ fn a_line_that_stands_alone_over_the_box_is_on_the_page_too() {
     let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".answer")), s.rect(s.one(".talk-settled")));
     let one = downwards(&s.image(), x + w / 2.0, y - 26.0, 33);
     assert!(one[0] == 255 && is_soft(&one), "{one:?}");
-    // With nothing there the talk goes on up to the box.
+    // With nothing there the talk goes on up to the box, and goes out softly over the last 20.
     s.window.nova.act(|d| d.settle(thing, false));
     s.until("nothing", |s| s.all(".talk-settled").is_empty());
     s.run(400.0);
     let [_, paper, ..] = s.rect(s.one(".box"));
     let one = downwards(&s.image(), x + w / 2.0, paper - 30.0, 29);
-    assert!(one.iter().all(|it| *it == 255), "{one:?}");
+    assert!(one[..20].iter().all(|it| *it == 255) && is_soft(&one), "{one:?}");
 }
 
 /// "It should just be a fluid transition": also with nothing said over the box, and over a question, no line of the talk is cut in
@@ -633,7 +633,7 @@ fn novas_talk_goes_on_behind_its_box_too() {
         s.window.ui.set_style(row, "background: white");
         let paper = s.window.ui.query_all_in(s.one(".messenger"), ".box").unwrap()[0];
         let [x, y, _, h] = s.rect(paper);
-        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 2.0), (x - 3.0, y + 12.0)]);
+        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 22.0), (x - 3.0, y + 12.0)]);
         assert!(at.iter().all(|it| it.0[0] > 110), "beside {beside}: {at:?}");
         assert!(is_over(&mut s, x + 60.0, y + h / 2.0, ".box"));
         assert!(read(&mut s, ".messenger .model") >= 4.5, "beside {beside}");
@@ -782,6 +782,8 @@ fn box_glass_shows_colour_without_a_fade_or_outline() {
     let is_foot = |it: &&NodeId| s.window.ui.node(**it).pseudo == Some(stencil_ui::css::PseudoElement::Before);
     let foot = *s.window.ui.children(dock).iter().find(is_foot).unwrap();
     let (picture, footer) = side.split_at((s.rect(foot)[1] - y) as usize);
+    // The first 3 are the end of what goes out before the box.
+    let picture = &picture[3..];
     assert!((20..60).contains(&picture.len()), "{}", picture.len());
     // Two steps are the grain of what is drawn here without a graphics card.
     assert!(picture.iter().all(|it| *it == 204) && footer.is_sorted_by(|a, b| a + 2 >= *b), "{side:?}");
