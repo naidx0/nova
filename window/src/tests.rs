@@ -487,6 +487,15 @@ impl Screen {
 
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
     fn opens_first(&mut self, node: NodeId) {
+        // A pane beside another one comes from its edge. A busy machine draws few pictures until what is in it is known.
+        for _ in 0..40 {
+            let Some(pane) = self.window.ui.closest(node, ".pane") else { break };
+            let ([x, _, w, _], [from, _, wide, _]) = (self.rect(node), self.seen(pane));
+            if (from..=from + wide).contains(&(x + w / 2.0)) {
+                break;
+            }
+            self.frame();
+        }
         for _ in 0..40 {
             let Some(place) = self.window.ui.closest(node, ".rolls.opens, .question") else { return };
             let ([_, y, _, h], [_, top, _, high]) = (self.rect(node), self.rect(place));
