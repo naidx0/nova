@@ -240,13 +240,13 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
     let some = |n: u16| (1..=n).map(|it| runs(&format!("site {it}"), Some((4000 + it, "")), None)).collect::<Vec<_>>();
     fresh(&mut s);
     s.window.nova.act(|d| d.close_tab(tab));
-    hears(&mut s, vec![], some(5));
+    hears(&mut s, vec![], some(3));
     let third = s.all(".now-on .goes")[2];
     let was = s.rect(third);
     s.over(third);
     s.run(100.0);
-    hears(&mut s, vec![], some(6));
-    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (6, 1, was));
+    hears(&mut s, vec![], some(4));
+    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (4, 1, was));
     s.over_nothing();
     s.run(100.0);
     assert_eq!(s.all(".now-on-column").len(), 2);

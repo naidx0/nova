@@ -1,6 +1,6 @@
 //! Decided 116: the box of a new tab stands in the middle, and under it only as many as fit there.
 
-use nova_model::{Mark, Work};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Work, Workspace, WorkspaceId};
 use stencil_ui::{Key, NodeId};
 
 use super::down_tests::{
@@ -70,6 +70,55 @@ fn it_is_the_middle_with_large_letters_and_beside_a_talk() {
     let (page, paper) = (s.rect(page), s.rect(paper));
     let off = paper[1] + paper[3] / 2.0 - page[1] - page[3] / 2.0;
     assert!(off.abs() < 1.0, "{off} beside a talk");
+}
+
+/// Up to three stand in one column, so their names have all the width. From the fourth on there are two, without a hole.
+#[test]
+fn three_at_work_stand_in_one_column_and_four_in_two() {
+    let mut s = with(40);
+    let columns = |s: &Screen| {
+        let each = s.all(&format!("{PAGE} .now-on-column"));
+        each.into_iter().map(|it| s.window.ui.query_all_in(it, ".goes").unwrap().len()).collect::<Vec<_>>()
+    };
+    for (n, want) in [(10, vec![1]), (11, vec![2]), (12, vec![3]), (13, vec![2, 2]), (14, vec![3, 2])] {
+        marks(&mut s, n, WORKS);
+        assert_eq!(columns(&s), want, "{} at work", n - 9);
+        all_fits(&mut s, &format!("{} at work", n - 9));
+    }
+}
+
+/// The place for what is left to set up: it ends 24 over the box, and whatever comes, folds or goes there, the box stays.
+#[test]
+fn what_stands_in_the_place_over_the_box_does_not_move_it() {
+    let mut s = with(40);
+    for size in [(1440.0, 900.0), (480.0, 800.0), (860.0, 700.0)] {
+        sizes(&mut s, size);
+        let stood = at(&mut s, BOX);
+        let place = s.one(".pane.on .fresh .over-new");
+        for high in [180.0, 32.0, 0.0] {
+            s.window.ui.set_style(place, &format!("height: {high}px"));
+            s.run(100.0);
+            let (now, over) = (at(&mut s, BOX), s.rect(place));
+            assert_eq!(now, stood, "{high} over it at {size:?}");
+            assert!(high == 0.0 || (stood[1] - over[1] - over[3] - 24.0).abs() < 1.0, "{over:?} over {stood:?}");
+        }
+        s.window.ui.set_style(place, "");
+    }
+}
+
+/// With less motion the box is at its edge with the next picture, and what one writes there stays when one goes back.
+#[test]
+fn all_sessions_come_at_once_with_less_motion_and_the_words_stay() {
+    let mut s = with(40);
+    s.window.ui.reduced_motion = true;
+    s.press(MORE);
+    s.run(34.0);
+    assert!((at(&mut s, BOX)[1] - at(&mut s, PAGE)[1] - 12.0).abs() < 1.0);
+    s.types("why does it wait");
+    s.wheel(PAGE, -4_000.0);
+    s.run(300.0);
+    let here = s.window.nova.here().unwrap();
+    assert_eq!(s.window.nova.desk.paper(here).text, "why does it wait");
 }
 
 /// What comes or goes over the box or under it, and what one writes, moves its upper edge nowhere.
@@ -197,4 +246,44 @@ fn pictures_of_the_box_in_the_middle() {
     all_of_them(&mut s);
     s.run(800.0);
     s.shot("middle-all-black-1440x900");
+}
+
+/// The same with the names of real work, for somebody who sees it for the first time.
+#[test]
+#[ignore = "pictures to look at"]
+fn picture_of_a_new_tab_with_real_names() {
+    let mut s = crate::six::with("claude");
+    let names = [
+        ("Receipt one cent off", "Till"),
+        ("Prices for the market", "Till"),
+        ("A page for the tea of the month", "Tea page"),
+        ("Labels for the lids", "Tea page"),
+        ("Tide table for April", "Harbour"),
+        ("Berth in May", "Harbour"),
+        ("A sign for the door", "Tea page"),
+        ("Till on one page", "Till"),
+    ];
+    let now = s.window.nova.desk.now();
+    let space = |name: &str| Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), name.into(), None, now) };
+    let spaces = ["Till", "Tea page", "Harbour"].map(space);
+    let mut rows: Vec<_> = spaces.iter().cloned().map(Row::Workspace).collect();
+    for (n, (name, of)) in names.into_iter().enumerate() {
+        let space = spaces.iter().find(|it| it.name == of).expect("its project").id;
+        let made = now - [4, 26, 71, 190, 340, 1_500, 1_620, 2_900][n] * 60_000;
+        rows.push(Row::Thing(Thing {
+            rev: 1,
+            ..Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), made)
+        }));
+    }
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 1, rows, anew: false }));
+    // The first ideas stand there until some work was begun.
+    s.over_nothing();
+    for ground in ["black", "night"] {
+        s.window.nova.act(|d| d.set("frame", ground));
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            s.window.ui.set_viewport(wide, high, 2.0);
+            s.run(600.0);
+            s.shot(&format!("names-{ground}-{wide}x{high}"));
+        }
+    }
 }
