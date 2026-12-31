@@ -636,7 +636,7 @@ fn a_program_is_lent_and_taken_back() {
         it.press(&[".lacks button:last-child"]);
         it.s.over_nothing();
         it.shot("2-lent");
-        if it.press(&[".lent-program .act"]) {
+        if it.press(&[".lent-pill button"]) {
             all_gone(&mut it.s);
             it.s.over_nothing();
             it.s.run(1100.0);

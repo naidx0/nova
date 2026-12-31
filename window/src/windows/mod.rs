@@ -412,12 +412,13 @@ fn take_program(nova: &mut Nova, to: ThingId, of: Program) {
     all.into_iter().for_each(|id| end(nova, id));
 }
 
-/// Whoever stops lending one window does not have it asked away again by the yes for its program.
+/// The one way to end it. Of a program that is lent whole all windows go.
 fn stop(nova: &mut Nova, id: LentId) {
-    if let Some((to, of)) = seen(nova).lent.iter().find(|it| it.id == id).map(|it| (it.to, it.of)) {
-        its_program(nova, to, of, |one| one.whole = false);
+    let whole = seen(nova).lent.iter().find(|it| it.id == id && it.whole);
+    match whole.and_then(|it| Some((it.to, it.of?))) {
+        Some((to, of)) => take_program(nova, to, of),
+        None => end(nova, id),
     }
-    end(nova, id);
 }
 
 /// An agent wants another window of a program that is lent whole.

@@ -25,6 +25,11 @@ const WHOLE: u32 = u32::MAX;
 const JUST: f64 = 0.35;
 /// In place of the number of a program that is not open yet. No program has it.
 const CLOSED: u32 = 0;
+/// The name of a program where it stands in a button or a line.
+pub fn short(program: &str) -> String {
+    nova_model::clip(program, PROGRAM)
+}
+
 /// Before the yes to a program that is not open yet.
 const OPENS: &str = "Open and lend";
 /// Longer names of programs are cut in an answer.
@@ -208,7 +213,7 @@ pub fn whole(nova: &Nova, q: &Question) -> Option<(String, Answer)> {
         Some(it) => (&it.program, it.of?.process),
         None => (&opening::fits(nova, q.id).filter(|it| it.whole)?.name, CLOSED),
     };
-    let name = nova_model::clip(program, PROGRAM);
+    let name = short(program);
     // Short enough for all of them to stand in one row, as where the program is open.
     let says =
         if process == CLOSED { format!("{OPENS} all of {name}") } else { format!("Lend {name} for this session") };

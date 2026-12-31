@@ -316,7 +316,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
 
     rests(&mut s);
     did(&mut s);
-    s.press(".lent-pill button");
+    s.press(".lent:nth-child(1) .lent-pill button");
     s.run(300.0);
     assert_eq!(did(&mut s), ["end", "end"], "its windows go with it");
 }
@@ -339,7 +339,7 @@ fn a_whole_program_is_one_press_from_its_end_while_an_agent_works_in_it() {
     s.run(100.0);
     assert_eq!(did(&mut s), ["take"]);
     news(&mut s, News::Held(Holder::Agent(Uuid::now_v7())));
-    s.press(".lent-pill button");
+    s.press(".lent:nth-child(1) .lent-pill button");
     s.run(300.0);
     assert_eq!(did(&mut s), ["end", "end"]);
 }
