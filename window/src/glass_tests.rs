@@ -254,6 +254,25 @@ fn over_the_empty_page_the_box_has_the_ground_that_it_had() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// "The bright edge inside at half of today" is for what opens. A round pill has little else to be seen by: with half of it the way
+/// back to the end was gone on an empty page. And Settings stay as the owner had said yes to them.
+#[test]
+fn what_opens_has_half_of_the_light_on_its_edge_and_a_pill_and_settings_have_all() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let edge = KINDS.map(|(_, class)| {
+        let (behind, rows) = sheet_of(&mut s, class);
+        rows.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
+        doc_background(&mut s, behind, "#111");
+        let image = s.image();
+        let [rim, inside] = [40, 50].map(|x| image.pixel(x, 350).0[0]);
+        s.window.ui.remove(behind);
+        rim.abs_diff(inside)
+    });
+    let [clear, frost, deep] = edge;
+    assert!((8..=13).contains(&frost) && clear >= 17 && deep >= 17, "{edge:?}");
+}
+
 /// "Less gradient": a long menu goes on under a soft end, and its glass has one tone from the top to the bottom.
 #[test]
 fn a_long_menu_has_one_tone_from_its_top_to_its_bottom() {
