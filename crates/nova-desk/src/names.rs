@@ -698,7 +698,9 @@ impl Desk {
         let word = text.trim().strip_prefix('/')?.split_whitespace().next()?;
         let plain =
             word.starts_with(char::is_alphabetic) && word.chars().all(|c| c.is_alphanumeric() || "-_:.".contains(c));
-        let (agent, _) = self.slashes(thing).filter(|_| plain && self.company(thing).is_none())?;
+        // Only the program of this computer was asked, and it says nothing of the one on another.
+        let here = self.models_on(thing) == Some(self.host_for(thing));
+        let (agent, _) = self.slashes(thing).filter(|_| plain && here && self.company(thing).is_none())?;
         let all = self.to_do(thing, "", true);
         let known = all.iter().flatten().any(|(_, it)| it.name == word);
         (!known).then(|| format!("{agent} does not know /{word}. Enter again sends it as words."))
