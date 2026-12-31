@@ -367,17 +367,28 @@ async fn a_look_that_is_over_late_puts_nothing_away_that_came_meanwhile() {
     slack.connected(&mut w, at).await;
     let [late, held] = ["slow-cards", "held-cards"].map(|it| at.join(it));
     std::fs::write(&late, "").unwrap();
-    let look = brain::Look { count: 20, ..brain::Look::default() };
-    w.send(Up::Get { id: 80, get: Get::Inbox(brain::AskBrain::Look(look)) });
-    w.until("it saw the cards", |_| held.exists()).await;
+    let look = || Get::Inbox(brain::AskBrain::Look(brain::Look { count: 20, ..brain::Look::default() }));
+    let had = w.got.len();
+    w.send(Up::Get { id: 80, get: look() });
+    w.until("one saw the cards", |_| held.exists()).await;
     slack.says("D0000ADA", "", "U0000ADA", 9, "Is the paper 300 g?");
     slack.says("C00DESIGN", "", "U000GRACE", 7, &format!("Can <@{ME}> look at the plan?"));
     w.until("two wait", |w| came(w, "slack").len() == 2).await;
-    let had = w.got.len();
+    // Nova looks by itself, too, and which of them is held is not ours to say. Another one has to see both meanwhile.
     w.send(Up::Get { id: 81, get: Get::Inbox(brain::AskBrain::Now) });
-    w.until("the look after it", |w| w.got.len() > had).await;
+    let mut asked = 2;
+    let both = |w: &Window| {
+        let of = |it: &brain::Stream| it.talks.iter().filter(|it| it.card.is_some()).count() == 2;
+        w.got.iter().any(|it| matches!(it, Got::Inbox(brain::GotBrain::Stream(it)) if of(it)))
+    };
+    while !both(&w) {
+        assert!(asked < 100, "no other look saw them");
+        w.send(Up::Get { id: 80 + asked, get: look() });
+        asked += 1;
+        w.wait(100).await;
+    }
     std::fs::remove_file(&held).unwrap();
-    w.until("the one before", |w| w.got.len() > had + 1).await;
+    w.until("all looks", |w| w.got.len() == had + asked as usize).await;
     let all = talks(&mut w, "").await;
     let wait: Vec<_> = all.iter().filter(|it| it.feed == "slack" && it.card.is_some()).map(|it| &*it.who).collect();
     assert_eq!(wait.len(), 2, "their cards are open: {all:?}");
