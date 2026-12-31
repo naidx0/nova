@@ -470,6 +470,20 @@ fn new_data_leaves_a_folded_table_folded() {
     assert_eq!(last(&w, id).expect("it said").high, was);
 }
 
+/// Its first word was at times how high it would be in no width at all, once 1,036 in place of 738.
+#[cfg_attr(windows, test)]
+fn a_page_says_no_height_before_it_has_a_width() {
+    let (_data, w) = world();
+    for (wide, says) in [(640, true), (0, false)] {
+        let small = Small { html: "<p>Words that need a line each</p>", wide, ..Small::default() };
+        let id = w.pages.open(ACCOUNT, &small.address().expect("it is short"));
+        w.until("it is there", || w.heard(id, |news| matches!(news, News::Loaded { .. })));
+        w.wait(Duration::from_millis(500));
+        let high = last(&w, id).map_or(0.0, |it| it.high);
+        assert_eq!(high > 0.0, says, "{wide} wide: {high}");
+    }
+}
+
 /// Nobody takes a part for all of it.
 #[cfg_attr(windows, test)]
 fn what_is_cut_is_said() {
