@@ -15,8 +15,16 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 /// What each of them cannot, as its driver says it (`a_look_says_what_is_there` and
 /// `what_nova_offers_is_what_the_driver_does` in nova-agents), and one that can next to nothing.
 const CANNOT: [(&str, &str, &[&str]); 7] = [
+<<<<<<< the-base
     ("claude", "Claude Code", &["leaves_out", "unseen", "tells_helper"]),
     ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper", "own_first"]),
+||||||| d0ad81d337
+    ("claude", "Claude Code", &["leaves_out", "unseen"]),
+    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms"]),
+=======
+    ("claude", "Claude Code", &["leaves_out", "unseen", "tells_helper"]),
+    ("codex", "Codex", &["take_back", "unseen", "plan", "offers", "rooms", "tells_helper"]),
+>>>>>>> as-it-was
     (
         "antigravity",
         "Antigravity",
@@ -41,6 +49,7 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
     (
         "grok",
         "Grok Build",
+<<<<<<< the-base
         &[
             "take_back",
             "unseen",
@@ -54,6 +63,11 @@ const CANNOT: [(&str, &str, &[&str]); 7] = [
             "patient",
             "own_first",
         ],
+||||||| d0ad81d337
+        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "patient"],
+=======
+        &["take_back", "unseen", "alone", "rooms", "thinks", "offers", "names", "accounts", "tells_helper", "patient"],
+>>>>>>> as-it-was
     ),
     (
         "omp",
@@ -164,7 +178,13 @@ fn info<'a>(d: &'a Desk, agent: &str) -> &'a nova_model::AgentInfo {
 }
 
 /// What a program can say of itself, and where a screen offers that.
+<<<<<<< the-base
 const PLACES: [(&str, When, &str, Offered); 23] = [
+||||||| d0ad81d337
+const PLACES: [(&str, When, &str, Offered); 21] = [
+=======
+const PLACES: [(&str, When, &str, Offered); 22] = [
+>>>>>>> as-it-was
     ("steer", When::Never, "one can always write; the row says when it is read", nowhere),
     ("take_back", When::Works, "a press on what one said while it works, at the box, changes it", |s, thing, _| {
         s.types("say And the tea");
@@ -205,11 +225,19 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
         let helper = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
         s.window.nova.desk.can_stop(helper)
     }),
+<<<<<<< the-base
     ("tells_helper", When::Works, "what stands in the box of a helper goes at once", |s, thing, _| {
         let d = &s.window.nova.desk;
         d.hears_itself(d.helpers_of(thing)[0].thing.unwrap(), "Leave out the tea")
     }),
     ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
+||||||| d0ad81d337
+=======
+    ("tells_helper", When::Works, "what stands in the box of a helper goes at once", |s, thing, _| {
+        let d = &s.window.nova.desk;
+        d.hears_itself(d.helpers_of(thing)[0].thing.unwrap(), "Leave out the tea")
+    }),
+>>>>>>> as-it-was
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
     ("names", When::Rests, "Find a better name", |s, _, _| in_menu(s, "Find a better name")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),
@@ -288,6 +316,7 @@ fn no_screen_offers_what_the_agent_of_that_talk_cannot_do() {
     }
 }
 
+<<<<<<< the-base
 /// Nobody stands between the person and a helper that hears them itself, so the note names that one and not its session.
 #[test]
 fn who_has_the_words_is_who_is_named() {
@@ -318,6 +347,43 @@ fn who_has_the_words_is_who_is_named() {
     }
 }
 
+||||||| d0ad81d337
+=======
+/// Nobody stands between the person and a helper that hears them itself, so the note names that one and not its session.
+#[test]
+fn who_has_the_words_is_who_is_named() {
+    for (agent, helper) in [("omp", true), ("claude", false)] {
+        let mut s = screen(&[]);
+        s.window.nova.act(|d| d.begin_with(0, agent));
+        s.key(Key::Char('t'), CTRL);
+        s.run(300.0);
+        s.say("say I ask one.\nhelp a asks Explore | Check the prices | Read all of them.\nhelp a behind\nwait");
+        s.watch();
+        s.until("one works", |s| s.all(".helper").len() == 1);
+        s.run(300.0);
+        s.goes_to(s.one(".helper"));
+        s.until("its talk", |s| !s.all(".looks-on .field").is_empty());
+        s.press(".looks-on .field");
+        s.types("Leave out the tea");
+        s.key(Key::Enter, Modifiers::default());
+        let note = s.window.nova.note().unwrap_or_default().to_owned();
+        assert!(note.contains("has your words"), "{note}");
+        assert_eq!(note.contains("Check the prices"), helper, "{agent}: {note}");
+        // In the list beside the talk, in the box of that one and in the one for all.
+        let thing = s.window.nova.desk.things().find(|it| !it.inside && it.name.starts_with("Say I ask")).unwrap().id;
+        let one = s.window.nova.desk.helpers_of(thing)[0].thing.unwrap();
+        crate::helpers::goes(&mut s.window.nova, thing, one);
+        s.until("its box in the list", |s| !s.all(".helpers-below .looks-on .field, .helpers-below .field").is_empty());
+        s.run(400.0);
+        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, one: {}", s.text());
+        crate::helpers::tells_all(&mut s.window.nova, thing);
+        s.until("the box for all", |s| !s.all(".helpers-all .field").is_empty());
+        s.run(400.0);
+        assert_eq!(s.text().contains(crate::helpers::PASSED_ON), !helper, "{agent}, all: {}", s.text());
+    }
+}
+
+>>>>>>> as-it-was
 /// Another account of it has no words of the person, so that is the way out.
 #[test]
 fn who_tells_what_is_only_the_persons_says_so_where_one_invites() {

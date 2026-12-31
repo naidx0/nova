@@ -5,7 +5,7 @@ mod common;
 use base64::Engine;
 use common::*;
 use serde_json::{Value, json};
-use std::{env, fs, path::Path};
+use std::{collections::BTreeMap, env, fs, path::Path};
 
 struct Omp {
     args: Vec<String>,
@@ -40,6 +40,17 @@ struct Omp {
     compact: Value,
 }
 
+/// Where it is told that models of this computer are.
+fn surroundings() -> BTreeMap<String, String> {
+    let is = |name: &str| ["OLLAMA_", "LLAMA_CPP_", "LM_STUDIO_"].iter().any(|it| name.starts_with(it));
+    env::vars().filter(|(name, _)| is(name)).collect()
+}
+
+fn reached() -> String {
+    let all = surroundings();
+    if all.is_empty() { String::new() } else { format!("\n{}", json!(all)) }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().is_some_and(|it| it == "-p") {
@@ -49,12 +60,31 @@ fn main() {
         }
         let says = answer();
         return send(json!({"type": "message_end", "message": {"role": "assistant", "stopReason": "stop",
-            "content": [{"type": "text", "text": says}], "usage": {"input": 9, "output": 1}}}));
+            "content": [{"type": "text", "text": format!("{says}{}", reached())}], "usage": {"input": 9, "output": 1}}}));
     }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words[..] {
         ["usage", "--json"] => return println!("{}", limits()),
+<<<<<<< the-base
         ["models", "--json"] => return println!("{}", json!({"models": models()})),
+||||||| d0ad81d337
+        ["models", "--json"] => return println!("{}", json!({"models": models()})),
+        ["config", "get", "disabledProviders", "--json"] => {
+            let off = fs::read_to_string("off").unwrap_or_else(|_| "[]".into());
+            return println!("{{\"key\": \"disabledProviders\", \"value\": {off}, \"type\": \"array\"}}");
+        }
+=======
+        ["models", "--json"] | ["models", "--kind", "all", "--json"] => {
+            if words.len() == 4 && Path::new("no-models").exists() || Path::new("no-models-at-all").exists() {
+                return eprintln!("Error: unknown flag");
+            }
+            return println!("{}", json!({"models": models()}));
+        }
+        ["config", "get", "disabledProviders", "--json"] => {
+            let off = fs::read_to_string("off").unwrap_or_else(|_| "[]".into());
+            return println!("{{\"key\": \"disabledProviders\", \"value\": {off}, \"type\": \"array\"}}");
+        }
+>>>>>>> as-it-was
         _ => {}
     }
     let start = start();
@@ -408,7 +438,13 @@ impl Omp {
                 }
                 self.ends("c1", &Did::Test);
             }
+<<<<<<< the-base
             "settings" | "place" | "arguments" | "blank words" => {
+||||||| d0ad81d337
+            "settings" | "place" | "arguments" => {
+=======
+            "settings" | "place" | "arguments" | "surroundings" => {
+>>>>>>> as-it-was
                 self.began();
                 let said = match &*self.text {
                     "blank words" => {
@@ -417,6 +453,7 @@ impl Omp {
                     }
                     "place" => self.after("--config").unwrap_or_default(),
                     "settings" => self.settings().to_string(),
+                    "surroundings" => json!(surroundings()).to_string(),
                     _ => self.args.join("\n"),
                 };
                 let line = self.words(&format!("you said {} {said}", self.text));
@@ -640,8 +677,22 @@ impl Fake for Omp {
                 Self::reply(&line, json!({"cancelled": false}));
             }
             "set_model" => {
+<<<<<<< the-base
                 let has = |it: &Value| it["provider"] == line["provider"] && it["id"] == line["modelId"];
                 if !["slow"].contains(&line["modelId"].as_str()?) && !models().as_array()?.iter().any(has) {
+||||||| d0ad81d337
+                let who = &line["provider"];
+                if self.settings()["disabledProviders"].as_array()?.contains(who)
+                    || who != "ollama"
+                    || line["modelId"] == "gone"
+                {
+=======
+                let who = &line["provider"];
+                if self.settings()["disabledProviders"].as_array()?.contains(who)
+                    || !["ollama", "llama.cpp", "lm-studio"].iter().any(|it| who == it)
+                    || line["modelId"] == "gone"
+                {
+>>>>>>> as-it-was
                     Self::fail(&line, "Model not found");
                     return None;
                 }
@@ -650,7 +701,13 @@ impl Fake for Omp {
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
                 self.effort = line["thinkingLevel"].as_str().unwrap_or("").into();
+<<<<<<< the-base
                 Self::reply(&line, json!({"provider": line["provider"], "id": self.model, "contextWindow": 1000}));
+||||||| d0ad81d337
+                Self::reply(&line, json!({"provider": "ollama", "id": self.model, "contextWindow": 1000}));
+=======
+                Self::reply(&line, json!({"provider": who, "id": self.model, "contextWindow": 1000}));
+>>>>>>> as-it-was
             }
             "set_thinking_level" => {
                 self.effort = line["level"].as_str()?.into();

@@ -262,9 +262,22 @@
 .plug-glass .plug-most { margin: 6px 0 0; }
 .plug-glass .plug-one { height: 36px; }
 .plug-glass .plug-one:hover, .plug-glass .plug-one.on { background: var(--soft); }
+<<<<<<< the-base
 .plug-glass .plug-says { padding: 10px 12px 6px 40px; }
 .plug-more { padding-left: 28px; }
 .plug-asks { padding-bottom: 12px; }
+||||||| d0ad81d337
+.plug-glass .plug-says { padding: 10px 12px 6px 44px; }
+.plug-more { padding-left: 32px; }
+=======
+.plug-glass .plug-says { padding: 10px 12px 6px 44px; }
+.plug-more { padding-left: 32px; }
+/* How much of a download is here: under the words of its row, and only as long as it comes. */
+.plug-part { position: relative; height: 0; pointer-events: none; }
+.plug-part div { position: absolute; left: 32px; top: -7px; width: 320px; max-width: 50%; height: 2px; border-radius: 1px; overflow: hidden; background: var(--under); }
+.plug-part i { display: block; height: 100%; border-radius: 1px; background: var(--words2); transform-origin: 0 50%; transition: transform var(--unrolls) var(--lands); }
+.plug-asks { padding-bottom: 12px; }
+>>>>>>> as-it-was
 .plug-row.comes { animation: plug-comes var(--comes) var(--lands); }
 @keyframes plug-comes { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .plug-what .skill-note { color: var(--words2); white-space: normal; }

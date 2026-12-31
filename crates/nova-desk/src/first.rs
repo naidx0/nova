@@ -4,10 +4,18 @@
 use nova_model::health::{Is, Span};
 use nova_model::{AgentInfo, DEFAULT, Listed, Ms, Pick, ThingId, of_account};
 
+<<<<<<< the-base
 use crate::known::{Known, Use, first_six, known, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
 use crate::usage::model_name;
 use crate::{Desk, Reach, models, words};
+||||||| d0ad81d337
+use crate::known::{Known, asks, first_six, known, signs_in, under, updates, wants_key};
+use crate::{Desk, Reach, words};
+=======
+use crate::known::{Known, asks, first_six, known, signs_in, under, wants_key};
+use crate::{Desk, Reach, words};
+>>>>>>> as-it-was
 
 /// Why the agent that would answer here cannot, and what the one button does.
 #[derive(Clone, Debug, PartialEq)]
@@ -479,6 +487,7 @@ impl Desk {
     /// whose it is as long as one can press for it.
     pub fn newer(&self, thing: ThingId) -> Option<(String, Option<String>)> {
         let pick = self.pick_of(thing).filter(|_| self.is_new() && self.at_hand(thing))?;
+<<<<<<< the-base
         let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Good)?;
         if it.renewing {
             return Some((format!("{}, updating to {}", it.label, it.newer), None));
@@ -492,6 +501,17 @@ impl Desk {
         let agent = self.pick_of(thing).filter(|_| self.is_new() && self.at_hand(thing))?.agent;
         let can = self.agents(thing)?.iter().any(|it| it.name == agent && answers(it));
         (can && known(&agent).is_some()).then_some(agent)
+||||||| d0ad81d337
+        let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Old)?;
+        Some((format!("{} {} is old", it.label, it.version.as_deref()?), updates(it)?))
+=======
+        let it = self.agents(thing)?.iter().find(|it| it.name == pick.agent && it.is() == Is::Good)?;
+        if it.renewing {
+            return Some((format!("{}, updating to {}", it.label, it.newer), None));
+        }
+        let has = it.version.as_deref().filter(|_| !it.newer.is_empty() && it.stuck.is_empty())?;
+        Some((format!("{} {has}, {} is there", it.label, it.newer), Some(it.name.clone())))
+>>>>>>> as-it-was
     }
 
     /// Before the first thread: who can answer, as the person lets agents work. Once one has worked here, one knows.

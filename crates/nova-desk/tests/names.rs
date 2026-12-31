@@ -30,6 +30,7 @@ fn agent(name: &str, label: &str) -> AgentInfo {
             efforts: vec!["high".into()],
             usual: None,
             is: None,
+            here: None,
         }],
         can: Can { shorten: true, ..Can::default() },
         says_who: true,

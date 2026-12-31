@@ -227,7 +227,7 @@ impl Agent for Codex {
         Some("OpenAI")
     }
 
-    fn read(&self, question: String, model: Option<String>) -> Later<'_, Option<Read>> {
+    fn read(&self, question: String, model: Option<String>, _: Option<crate::Here>) -> Later<'_, Option<Read>> {
         Box::pin(async move {
             let alone = ["exec", "--json", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check"];
             // Its shell could still read what is the person's, so it has none here, and none of its other hands.
@@ -508,6 +508,7 @@ fn model(model: &Value) -> ModelInfo {
         efforts: efforts.map(|effort| text(&effort["reasoningEffort"]).into()).collect(),
         usual: model["defaultReasoningEffort"].as_str().map(Into::into),
         is: None,
+        here: None,
     }
 }
 

@@ -97,7 +97,18 @@ impl Wire {
             Receipt::Act(id, expect) => {
                 let outcome = self.done.get(&id).ok_or_else(missing)?;
                 // An unknown act must be retried after upgrading so the host explicitly never records it.
-                let stored = (verb != Verb::Unknown).then_some(outcome);
+                // What is done with the models of this computer is not written down: one of these holds a key.
+                let never = matches!(
+                    verb,
+                    Verb::Unknown
+                        | Verb::LocalSetUp
+                        | Verb::LocalGet
+                        | Verb::LocalStop
+                        | Verb::LocalLetGo
+                        | Verb::LocalDelete
+                        | Verb::LocalAddress
+                );
+                let stored = (!never).then_some(outcome);
                 if book.receipts.get(&id) != stored {
                     return Err(issue("lost", format!("{verb:?} receipt differs from the store")));
                 }

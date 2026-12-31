@@ -292,8 +292,14 @@ pub enum Act {
     DropLasting(crate::Lasting),
     /// One of several sign-ins at the same agent.
     Account(crate::DoAccount),
+<<<<<<< the-base
     /// Which other programs on this computer may start sessions.
     Door(crate::DoDoor),
+||||||| d0ad81d337
+=======
+    /// A model that runs on this computer.
+    Local(crate::local::DoLocal),
+>>>>>>> as-it-was
     /// Takes off the disk what Nova makes again when it is needed. Nothing that somebody wrote, and no answer.
     Clear,
     /// Of a later version. It is refused, and says that this host needs an update.

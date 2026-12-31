@@ -417,13 +417,20 @@ impl Desk {
                 breaks: vec![],
             },
         };
+<<<<<<< the-base
         let (is, version, words) = (came.is, came.version.clone(), came.words.clone());
+||||||| d0ad81d337
+        let is = came.is;
+=======
+        let (is, version) = (came.is, came.version.clone());
+>>>>>>> as-it-was
         let there = !matches!(is, Is::Missing | Is::Unused);
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
         }
         self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
         // What the boxes and the list of models go by is from before.
+<<<<<<< the-base
         // One that was taken out has none in the list, however often it is asked.
         let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
         let whose = is == Is::Good && words.starts_with(nova_model::WORKS_WITH);
@@ -432,6 +439,12 @@ impl Desk {
         let heard =
             |it: &AgentInfo| is == Is::Good && it.signed_in.is_none() && crate::known::says_who_in_a_talk(&it.name);
         let before = |it: &AgentInfo| !agrees(is, it) || other(it) || plans(it) || heard(it) || !it.stuck.is_empty();
+||||||| d0ad81d337
+=======
+        // One that was taken out has none in the list, however often it is asked.
+        let other = |it: &AgentInfo| !version.is_empty() && it.version.as_ref().is_some_and(|had| *had != version);
+        let before = |it: &AgentInfo| !agrees(is, it) || other(it) || !it.stuck.is_empty();
+>>>>>>> as-it-was
         if let Part::Agent(name) = &part
             && self.hosts[h].agents.iter().any(|it| it.name == *name && before(it))
         {

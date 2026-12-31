@@ -330,6 +330,7 @@ async fn words_for_a_helper_that_is_done_meanwhile_say_so() {
     .await;
 }
 
+<<<<<<< the-base
 /// Where its program lets the person speak to one helper, their words go there at once, though the session stands still, and stand
 /// in the helper's talk as theirs. What it does not take the session hears, as with every other program.
 #[tokio::test]
@@ -509,6 +510,156 @@ async fn words_for_a_helper_reach_it_whoever_the_session_speaks_with_now() {
     assert_eq!(w.ends(thing).len(), 2);
 }
 
+||||||| d0ad81d337
+=======
+/// Where its program lets the person speak to one helper, their words go there at once, though the session stands still, and stand
+/// in the helper's talk as theirs. What it does not take the session hears, as with every other program.
+#[tokio::test]
+async fn a_helper_hears_the_person_itself_where_its_program_can() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("tells", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("tells")).await;
+    w.say_to(thing, "count", "tells").await;
+    let mut p = programs.next().await;
+    let _key = p.begin().await;
+    let it = asked(&mut w, &p, thing).await;
+    let told = |text: &str, all: &[ThingId]| {
+        let (id, mut act) = say(thing, &nova_model::for_helpers(&["Count the files"], true, text));
+        if let Act::Say { files, how, pick, .. } = &mut act {
+            *files = all.iter().map(|it| format!("{}{it}", nova_model::tools::HELPER)).collect();
+            (*how, *pick) = (How::Now, Some(pick_of("tells")));
+        }
+        (id, act)
+    };
+    let (item, act) = told("leave out the tea", &[it]);
+    w.ok(act).await;
+    let Tell::ToHelper { key, part, text } = p.hear().await else { panic!("it goes to the helper") };
+    assert_eq!((&*part, &*text), ("h", "leave out the tea"));
+    p.tell(Event::Steered { key, taken: true }).await;
+    helper(&p, "h", Event::Heard(text)).await;
+    w.until("it is there", |w| w.sent(item) == Some(Sent::Taken)).await;
+    let own = |i: &Item| matches!(&i.body, Body::Said(s) if s.by == Who::Me && s.text == "leave out the tea");
+    w.until("it stands in its talk", |w| w.all(it).any(own)).await;
+
+    // A command, and words for two, are for the session to pass on.
+    for (text, all) in [("/clear", vec![it]), ("be quick", vec![it, ThingId::new()])] {
+        w.ok(told(text, &all).1).await;
+        let Tell::Steer { key, text: heard, .. } = p.hear().await else { panic!("{text} goes to the session") };
+        assert!(heard.contains("Pass this on") && heard.contains(text), "{heard}");
+        p.tell(Event::Steered { key, taken: true }).await;
+    }
+}
+
+/// The turn of its session is over and the helper works on: words for it begin no turn there. What it does not take, the
+/// session hears, and when nobody says what became of them that is what stands there.
+#[tokio::test]
+async fn words_for_a_helper_behind_a_session_that_rests_go_to_it_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("tells", NONE);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("tells")).await;
+    w.say_to(thing, "count", "tells").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    call(&p, "h", &Call { behind: true, ..runs(Tool::Agent, "Count the files") }).await;
+    helper(&p, "h", Event::Began(Some("Count here.".into()))).await;
+    let it = helper_of(&mut w, thing).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let told = |text: &str| {
+        let (id, mut act) = say(thing, &nova_model::for_helpers(&["Count the files"], true, text));
+        if let Act::Say { files, pick, .. } = &mut act {
+            (*files, *pick) = (vec![format!("{}{it}", nova_model::tools::HELPER)], Some(pick_of("tells")));
+        }
+        (id, act)
+    };
+
+    let (item, act) = told("leave out the tea");
+    w.ok(act).await;
+    let Tell::ToHelper { key, part, text } = p.hear().await else { panic!("it goes to the helper") };
+    assert_eq!((&*part, &*text), ("h", "leave out the tea"));
+    p.tell(Event::Steered { key, taken: true }).await;
+    w.until("it is there", |w| w.sent(item) == Some(Sent::Taken)).await;
+    assert_eq!((w.ends(thing).len(), w.busy(thing)), (1, false), "its session has no turn for that");
+
+    let (item, act) = told("be quick");
+    w.ok(act).await;
+    let Tell::ToHelper { key, .. } = p.hear().await else { panic!("it goes to the helper") };
+    p.tell(Event::Steered { key, taken: false }).await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("its session hears what it did not take") };
+    assert!(text.contains("Pass this on") && text.contains("be quick"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.sent(item), Some(Sent::Taken));
+
+    let (item, act) = told("say it twice");
+    w.ok(act).await;
+    let Tell::ToHelper { .. } = p.hear().await else { panic!("it goes to the helper") };
+    p.leaves().await;
+    w.until("nobody knows", |w| w.sent(item) == Some(Sent::Unsure)).await;
+    assert_eq!(w.ends(thing).len(), 2, "its session has no turn for that");
+}
+
+/// The person speaks with somebody else in the session by now, and its helper from before works on. It hears them all the
+/// same, while the other one rests and while it works.
+#[tokio::test]
+async fn words_for_a_helper_reach_it_whoever_the_session_speaks_with_now() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("tells", NONE), Puppet::new("b", NONE));
+    let _host = Here::start(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("tells")).await;
+    w.say_to(thing, "count", "tells").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    call(&p, "h", &Call { behind: true, ..runs(Tool::Agent, "Count the files") }).await;
+    helper(&p, "h", Event::Began(Some("Count here.".into()))).await;
+    let it = helper_of(&mut w, thing).await;
+    p.tell(Event::Left(1, vec!["Count the files".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    let told = |text: &str, how: How, pick: &str| {
+        let (id, mut act) = say(thing, &nova_model::for_helpers(&["Count the files"], true, text));
+        if let Act::Say { files, how: when, pick: who, .. } = &mut act {
+            *files = vec![format!("{}{it}", nova_model::tools::HELPER)];
+            (*when, *who) = (how, Some(pick_of(pick)));
+        }
+        (id, act)
+    };
+    // Only chosen, and nothing said to that one yet.
+    let (item, act) = told("leave out the tea", How::Next, "b");
+    w.ok(act).await;
+    let Tell::ToHelper { key, .. } = p.hear().await else { panic!("it goes to the helper") };
+    p.tell(Event::Steered { key, taken: true }).await;
+    w.until("it is there", |w| w.sent(item) == Some(Sent::Taken)).await;
+
+    w.say_to(thing, "And you?", "b").await;
+    let mut q = others.next().await;
+    let turn = q.begin().await;
+    w.until("the other one works", |w| w.busy(thing)).await;
+    let (item, act) = told("be quick", How::Now, "b");
+    w.ok(act).await;
+    let Tell::ToHelper { key, .. } = p.hear().await else { panic!("it goes to the helper") };
+    p.tell(Event::Steered { key, taken: true }).await;
+    w.until("it is there, too", |w| w.sent(item) == Some(Sent::Taken)).await;
+    q.end(turn, Why::Done).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.ends(thing), [Why::Done, Why::Done], "nobody was stopped for it");
+
+    // It rests, and that one from before ends with the words on their way.
+    let (item, act) = told("say it twice", How::Next, "b");
+    w.ok(act).await;
+    let Tell::ToHelper { .. } = p.hear().await else { panic!("it goes to the helper") };
+    p.leaves().await;
+    w.until("nobody knows", |w| w.sent(item) == Some(Sent::Unsure)).await;
+    assert_eq!(w.ends(thing).len(), 2);
+}
+
+>>>>>>> as-it-was
 /// What it does is its newest step as long as nothing else is known, and never that it waits for its model. The events come
 /// as Claude Code sends them: whole messages, and nothing between the end of a call and the next one.
 #[tokio::test]

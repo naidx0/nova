@@ -311,12 +311,18 @@ fn row_of(
 ) -> NodeId {
     let model = |doc: &mut Document, at: NodeId, i: usize, title: &str, mark: Option<Icon>| {
         ui!(retain doc, at =>
-            <div class="row model-row" class:on={on} class:over={beside.over == Some(i)}
+            <div class="row model-row" class:on={on} class:runs={!c.all[i].runs.is_empty()} class:over={beside.over == Some(i)}
                 on:pointerenter={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, true)}
                 on:pointerleave={move |doc: &mut Document, _: &mut Event| chart::over(doc, i, false)}>
                 <button class="model-one" tabindex="-1" role="option" aria-selected={(c.chosen == Some(i)).to_string()}
+<<<<<<< the-base
                     on:click={press(move |n| takes(n, i))}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if !c.all[i].retires.is_empty() { <span class="fades models-retires">{&c.all[i].retires}</span> }</button>
                 if beside.for_new == Some(row) { <button class="act bare models-new" tabindex="-1" on:click={press(|n| n.act(Desk::use_for_new))}>{words::FOR_NEW}</button> }
+||||||| d0ad81d337
+                    on:click={press(move |n| takes(n, i))}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }<span class="fades models-name">{title}</span>if !c.all[i].retires.is_empty() { <span class="fades models-retires">{&c.all[i].retires}</span> }</button>
+=======
+                    on:click={press(move |n| takes(n, i))}>if let Some(mark) = mark { <i:{mark} class="models-mark"/> }if c.all[i].runs.is_empty() { <span class="fades models-name">{title}</span> } else { <span class="models-two"><span class="fades models-name">{title}</span><span class="fades models-runs">{&c.all[i].runs}</span></span> }if !c.all[i].retires.is_empty() { <span class="fades models-retires">{&c.all[i].retires}</span> }</button>
+>>>>>>> as-it-was
                 if let Some(did) = beside.scores[i] {
                     <div class="model-result" title={format!("{}{}", c.title(i), did.says)}
                         on:click={press(move |n| takes(n, i))}>

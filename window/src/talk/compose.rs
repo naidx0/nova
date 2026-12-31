@@ -87,9 +87,15 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let says =
         ready.is_some() || new && own && !asked.open() && nova.desk.is_new() && nova.desk.looks_for_agents(thing);
     let first = crate::first::minute(nova, thing).filter(|_| !asked.open());
+<<<<<<< the-base
     // A session begins with who answers, and that is all there is to choose.
     let begins = nova.desk.pick_of(thing).filter(|_| new).map(|it| it.agent);
     // A helper within a program has a box of its own. In the place of the box stands what it does.
+||||||| d0ad81d337
+    // A helper within a program hears nobody but that. In the place of the box stands what it does.
+=======
+    // A helper within a program has a box of its own. In the place of the box stands what it does.
+>>>>>>> as-it-was
     let inside = nova.desk.thing(thing).is_some_and(|it| it.inside);
     if inside {
         return looks_on(doc, dock, nova, thing, asked);
@@ -604,8 +610,18 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 <div ref={&mut places.quiet}></div>
             </div>
             <div class="with">
+<<<<<<< the-base
                 if within {
                     if !itself { <span class="helpers-passed fades">{helpers::PASSED_ON}</span> }
+||||||| d0ad81d337
+                if let Some(of) = among {
+                    {|doc: &mut Document, at| helpers::to(doc, at, nova, of, Some(thing))}
+                    <span class="helpers-passed fades">{helpers::PASSED_ON}</span>
+=======
+                if let Some(of) = among {
+                    {|doc: &mut Document, at| helpers::to(doc, at, nova, of, Some(thing))}
+                    if !itself { <span class="helpers-passed fades">{helpers::PASSED_ON}</span> }
+>>>>>>> as-it-was
                 } else if let Some(from) = from {
                     <button class="act looks-tell" title={format!("Go to {of}")} on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(from))))}><i:arrow-left/><span class="fades">{&of}</span></button>
                 }
@@ -634,6 +650,7 @@ pub fn says_who(nova: &Nova, thing: ThingId) -> bool {
 }
 
 /// The words are seen in the talk of its session, which may not be in sight. Those that wait stand over the box.
+<<<<<<< the-base
 fn tells(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     let words = nova.desk.paper(thing).text.trim().to_owned();
     if let Some(give) = own.filter(|it| !words.is_empty() && it.takes_words(nova)) {
@@ -642,6 +659,15 @@ fn tells(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
     let d = &nova.desk;
     let itself = d.hears_itself(thing, &d.paper(thing).text);
     let of = d.thing(thing).and_then(|it| if itself { Some(it) } else { d.thing(it.from?) }).map(|it| it.name.clone());
+||||||| d0ad81d337
+fn tells(nova: &mut Nova, thing: ThingId) {
+    let of = nova.desk.thing(thing).and_then(|it| it.from).and_then(|of| nova.desk.thing(of)).map(|it| it.name.clone());
+=======
+fn tells(nova: &mut Nova, thing: ThingId) {
+    let d = &nova.desk;
+    let itself = d.hears_itself(thing, &d.paper(thing).text);
+    let of = d.thing(thing).and_then(|it| if itself { Some(it) } else { d.thing(it.from?) }).map(|it| it.name.clone());
+>>>>>>> as-it-was
     if nova.act(|d| d.tell_helper(thing))
         && let Some(of) = of
     {

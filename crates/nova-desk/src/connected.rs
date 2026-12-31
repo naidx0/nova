@@ -6,10 +6,11 @@
 
 use crate::adds::Adds;
 use crate::known;
-use crate::{Desk, HERE, Reach, View, brings, words};
+use crate::{Desk, HERE, Reach, View, brings, locals, words};
 use nova_model::{
     AgentInfo, Kind, Ms, Server, ServerId,
     health::{Health, Is, Part},
+    local::DoLocal,
     servers::{Login, NO_KEY, NO_PROGRAM, NO_REGISTER, NO_SIGN_IN, Reach as NetReach, WANTS_KEY, Works},
 };
 
@@ -27,6 +28,8 @@ pub type Phone = [u8; 32];
 pub enum Row {
     /// Its place among the agents of this computer.
     Agent(usize),
+    /// The models that run on this computer, all in one.
+    Local,
     This,
     /// Its place among those of the desk.
     Computer(usize),
@@ -44,7 +47,7 @@ impl Row {
     pub fn group(self) -> usize {
         match self {
             Self::Server(_) | Self::GitHub => 0,
-            Self::Agent(_) => 1,
+            Self::Agent(_) | Self::Local => 1,
             Self::This | Self::Computer(_) | Self::Way | Self::Phone(_) | Self::Offer => 2,
         }
     }
@@ -80,6 +83,11 @@ pub enum Does {
     Page(&'static str),
     /// The terminal in which GitHub waits for the person.
     Terminal,
+    Local(DoLocal),
+    /// The one thing to do about this agent.
+    Of(usize),
+    /// It is on this computer and has to run.
+    Ollama,
 }
 
 /// How far that is which brings the program of GitHub and signs in to it, in a terminal behind this list.
@@ -104,18 +112,22 @@ pub struct Stands {
     /// Silent since then: `words::silent` says that and `about` nothing, as it changes by itself.
     pub silent: Option<Ms>,
     pub does: Pill,
+    /// What its button says where that has a name or a number in it.
+    pub press: String,
+    /// So much of it is here, from 0 to 1.
+    pub part: Option<f32>,
 }
 
 /// What its button says and does.
 type Pill = Option<(&'static str, Does)>;
 
 /// How a row stands: whether it needs the person, and whether it is nothing that stands well or badly.
-const GOOD: (bool, bool) = (false, false);
-const BAD: (bool, bool) = (true, false);
-const IDLE: (bool, bool) = (false, true);
+pub(crate) const GOOD: (bool, bool) = (false, false);
+pub(crate) const BAD: (bool, bool) = (true, false);
+pub(crate) const IDLE: (bool, bool) = (false, true);
 
-fn stands(title: impl Into<String>, is: (bool, bool), about: impl Into<String>, does: Pill) -> Stands {
-    Stands { title: title.into(), bad: is.0, idle: is.1, about: about.into(), silent: None, does }
+pub(crate) fn stands(title: impl Into<String>, is: (bool, bool), about: impl Into<String>, does: Pill) -> Stands {
+    Stands { title: title.into(), bad: is.0, idle: is.1, about: about.into(), does, ..Stands::default() }
 }
 
 #[derive(Default)]
@@ -179,7 +191,7 @@ fn part(d: &Desk, row: Row) -> Option<(usize, Part)> {
         Row::Way => (here, Part::Relay),
         Row::Server(id) => (d.host_of(id.0)?, Part::Server(id)),
         Row::GitHub => (here, Part::Github),
-        Row::Phone(_) | Row::Offer => return None,
+        Row::Phone(_) | Row::Offer | Row::Local => return None,
     })
 }
 
@@ -194,6 +206,9 @@ pub fn asking(d: &Desk, row: Row) -> bool {
 }
 
 pub fn ask(d: &mut Desk, row: Row) {
+    if row == Row::Local {
+        return d.asks_local();
+    }
     if let Some((at, part)) = part(d, row) {
         d.check(at, part);
     }
@@ -224,6 +239,7 @@ impl Connected {
             };
             all.extend((0..agents.len()).filter(|at| shows(*at, &agents[*at])).map(Row::Agent));
         }
+        all.extend(locals::row(d).map(|_| Row::Local));
         all.push(Row::This);
         all.extend(d.own_computers().iter().map(|(at, _)| *at).filter(|at| *at != here).map(Row::Computer));
         let asked = |part| d.health(here, &part).map(|(_, it)| it.is);
@@ -268,6 +284,7 @@ impl Connected {
                     None => it,
                 }
             }
+            Row::Local => locals::row(d).unwrap_or_default(),
             Row::This => {
                 let several = here(d).is_some_and(|at| d.computer_of(at).is_some());
                 let about = match self.starts {
@@ -471,6 +488,7 @@ impl Connected {
             let more = [Some(Part::Github), relay.then_some(Part::Relay)];
             all.extend(more.into_iter().flatten().map(|part| (here, part)));
         }
+        d.asks_local();
         self.all = Some(d.now());
         all.into_iter().for_each(|(at, part)| d.check(at, part));
     }
@@ -504,7 +522,7 @@ impl Connected {
                 }
                 Row::Server(_) => count(&mut servers, "Server"),
                 Row::GitHub => "GitHub".into(),
-                Row::Offer => continue,
+                Row::Offer | Row::Local => continue,
             };
             let Some((at, it)) = asked(d, row) else {
                 all.push(format!("{name}: not asked"));
@@ -526,7 +544,13 @@ impl Connected {
             self.rows.clear();
             self.asks = Some(clock + SOON);
         }
-        let mut asks: Vec<_> = self.asks.take_if(|at| clock >= *at).map(|_| Row::GitHub).into_iter().collect();
+        let mut asks = vec![];
+        if self.asks.take_if(|at| clock >= *at).is_some() {
+            asks.extend([Row::GitHub, Row::Local]);
+        } else if self.asks.is_none() && d.wants_local() {
+            // Its engine began anew.
+            asks.push(Row::Local);
+        }
         // Each comes to its place among those that are there already, and those stay.
         let all = self.there(d);
         let mut rows = std::mem::take(&mut self.rows);
@@ -558,7 +582,7 @@ impl Connected {
         }
         self.rows = rows;
         // Who opens a row wants to know more about it than its two grey words. A server has said what it can do already.
-        let open = open.filter(|row| !matches!(row, Row::Server(_)));
+        let open = open.filter(|row| !matches!(row, Row::Server(_) | Row::Local));
         // Whether one is not on this computer or only taken out of Nova it says when it is asked.
         let away = |row: &Row| matches!(row, Row::Agent(at) if agent(d, *at).is_some_and(|it| it.version.is_none()));
         let wants = self.rows.iter().copied().filter(away).chain(open.filter(|row| !away(row)));
@@ -627,7 +651,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-const LOOK: (&str, Does) = ("Look again", Does::Look);
+pub(crate) const LOOK: (&str, Does) = ("Look again", Does::Look);
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
 
@@ -719,9 +743,23 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
         }
+<<<<<<< the-base
         Is::Good | Is::Old if let Some(uses) = uses(it) => (GOOD, uses, None),
         Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
+||||||| d0ad81d337
+        Is::Good => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
+        Is::SignedOut if known::wants_key(&it.name) => {
+            let does = ("Add a key", Does::Run(known::signs_in(it)));
+            (BAD, "needs a key, or a model on this computer".into(), Some(does))
+        }
+=======
+        Is::Good | Is::Old => (GOOD, if signed_in(d, at) { "signed in" } else { "on this computer" }.into(), None),
+        Is::SignedOut if known::wants_key(&it.name) => {
+            let does = ("Add a key", Does::Run(known::signs_in(it)));
+            (BAD, "needs a key, or a model on this computer".into(), Some(does))
+        }
+>>>>>>> as-it-was
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),

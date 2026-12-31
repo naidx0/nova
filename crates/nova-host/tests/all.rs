@@ -41,6 +41,7 @@ mod leave;
 mod lends;
 mod library;
 mod limits;
+mod local;
 #[cfg(unix)]
 mod logs;
 mod loops;

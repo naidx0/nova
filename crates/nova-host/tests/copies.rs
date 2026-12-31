@@ -272,12 +272,22 @@ exec "$REAL_GIT" "$@"
     .await
     .unwrap();
     let mut asks = crate::leave::Asks::of(&home, &git).await;
+<<<<<<< the-base
     // Two when its look at the start is not over yet: that one merges then, and the look that the press began waits behind it.
+||||||| d0ad81d337
+=======
+    // One look at the copies merges. Another one may wait behind it, and holds the engine for as long.
+>>>>>>> as-it-was
     let answer = asks.hears().await;
+<<<<<<< the-base
     assert!(matches!(answer, Stays::Until { threads: 1 | 2, terminals: 0 }), "{answer:?}");
     let goes = tokio::time::timeout(std::time::Duration::from_secs(1), asks.until(Stays::Leaves)).await;
     assert!(goes.is_err(), "it went while git worked");
     assert_eq!(shop.pay(), format!("// kept\n{PAY}"));
+||||||| d0ad81d337
+=======
+    assert!(matches!(answer, Stays::Until { threads: 1..=2, terminals: 0 }), "{answer:?}");
+>>>>>>> as-it-was
     fs::remove_file(merging).unwrap();
     asks.until(Stays::Leaves).await;
     assert!(shop.host.over().success());

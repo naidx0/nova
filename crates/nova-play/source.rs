@@ -5,7 +5,12 @@ pub const INPUTS: &[(&str, &str, &str)] = &[
     ("nova-model/src/link.rs", "Up", "Link"),
     ("nova-model/src/act.rs", "Act", ""),
     ("nova-model/src/accounts.rs", "DoAccount", "Account"),
+<<<<<<< the-base
     ("nova-model/src/door.rs", "DoDoor", "Door"),
+||||||| d0ad81d337
+=======
+    ("nova-model/src/local.rs", "DoLocal", "Local"),
+>>>>>>> as-it-was
     ("nova-model/src/link.rs", "Get", "Get"),
     ("nova-model/src/tools.rs", "Want", "Tool"),
     ("nova-model/src/brain.rs", "AskBrain", "Mail"),
@@ -62,6 +67,7 @@ pub fn branch(kind: &str, leaf: &str) -> Option<(&'static str, &'static str)> {
         ("Act", "Changes") => ("(it)", "dochanges(it)"),
         ("Act", "Control") => ("(it)", "docontrol(it)"),
         ("Act", "Errand") => ("(it)", "doerrand(it)"),
+        ("Act", "Local") => ("(it)", "dolocal(it)"),
         ("Act", "Routine") => ("(it)", "doroutine(it)"),
         ("Act", "Plan") => ("(it)", "doplan(it)"),
         ("DoPlan", "Step") => ("{set,..}", "set(set)"),

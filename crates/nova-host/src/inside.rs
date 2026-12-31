@@ -44,6 +44,7 @@ impl Inside {
         self.0.get(part).map(|goes| goes.call)
     }
 
+<<<<<<< the-base
     /// Something is known to go on.
     pub fn any(&self) -> bool {
         !self.0.is_empty()
@@ -56,6 +57,16 @@ impl Inside {
             .find_map(|(part, goes)| goes.helper.as_ref().is_some_and(|it| it.thing == helper).then(|| part.clone()))
     }
 
+||||||| d0ad81d337
+=======
+    /// What its program calls the call of this helper, as long as it goes on.
+    pub fn part_of(&self, helper: ThingId) -> Option<String> {
+        self.0
+            .iter()
+            .find_map(|(part, goes)| goes.helper.as_ref().is_some_and(|it| it.thing == helper).then(|| part.clone()))
+    }
+
+>>>>>>> as-it-was
     /// What its program calls this one, as long as it goes on.
     pub fn part(&self, call: ItemId) -> Option<String> {
         self.0.iter().find_map(|(part, goes)| (goes.call == call).then(|| part.clone()))

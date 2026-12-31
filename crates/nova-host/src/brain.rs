@@ -416,10 +416,18 @@ impl Host {
             };
             self.mailboxes();
             let Ok(Some((question, shown))) = self.inbox.with(|b| b.unsure(now())) else { return };
+            let Ok(here) = self.begins_local(&**agent, &pick, None).await else { return };
             // Each question costs something: should this break before the answer is kept, it is not asked again at once.
             self.inbox.silent.store(now(), Relaxed);
+<<<<<<< the-base
             let agent = self.in_use(agent);
             let Some(it) = self.asking(&*agent, agent.read(question, pick.model.clone())).await else { return };
+||||||| d0ad81d337
+            let Some(it) = self.in_use(agent).read(question, pick.model.clone()).await else { return };
+=======
+            let agent = self.in_use(agent);
+            let Some(it) = self.asking(&*agent, agent.read(question, pick.model.clone(), here)).await else { return };
+>>>>>>> as-it-was
             let model = it.model.or(pick.model.clone()).unwrap_or_default();
             _ = self.inbox.with(|b| b.took(now(), &pick.agent, &model, &it.spent));
             // What it says after the person chose otherwise counts no more.

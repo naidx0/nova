@@ -11751,6 +11751,7 @@ fn agents() -> Vec<AgentInfo> {
         efforts: efforts(n),
         usual: None,
         is: None,
+        here: None,
     };
     let agent = |name: &str, label: &str, models| AgentInfo {
         name: name.into(),
@@ -11789,6 +11790,7 @@ fn a_new_thread_starts_with_what_the_program_puts_first() {
         efforts: vec![],
         usual: None,
         is: None,
+        here: None,
     };
     let mut claude = agents().remove(0);
     // As on the day after a new one came: a small old one follows it.
@@ -11913,6 +11915,7 @@ fn six() -> Vec<AgentInfo> {
             efforts: vec!["low".into(), "high".into()],
             usual: None,
             is: None,
+            here: None,
         };
         AgentInfo {
             name: name.into(),

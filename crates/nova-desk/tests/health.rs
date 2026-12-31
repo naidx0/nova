@@ -959,6 +959,7 @@ fn an_agent_sets_what_the_page_shows_and_only_proposes_what_i_alone_decide() {
         efforts: vec!["low".into(), "high".into()],
         usual: None,
         is: None,
+        here: None,
     };
     let one = |name: &str, label: &str, models| AgentInfo {
         name: name.into(),
@@ -1604,6 +1605,7 @@ fn a_plan_that_counts_only_groups_of_models_stands_at_the_foot_with_its_fullest(
     );
 }
 
+<<<<<<< the-base
 /// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of
 /// before calls old by a number of its own is only a program that works.
 #[test]
@@ -1703,6 +1705,85 @@ fn one_more_plan_of_omp_brings_its_models_with_the_next_look() {
     }
 }
 
+||||||| d0ad81d337
+=======
+/// Codex was updated, and the window named its old version and its old models until it was opened anew. What an engine of
+/// before calls old by a number of its own is only a program that works.
+#[test]
+fn an_update_changes_the_version_and_the_models_at_once_and_no_check_from_before_counts() {
+    let model =
+        |id: &str| ModelInfo { id: id.into(), label: id.into(), efforts: vec![], usual: None, is: None, here: None };
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { models: vec![model("one")], ..info(true) }];
+    w.app.desk.look_again();
+    let part = agent("made-up");
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Old));
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    assert_eq!(w.is(&part), Some(Is::Good));
+
+    let on_its_way =
+        Renewal { agent: "made-up".into(), version: "1.0.0".into(), newer: "1.1.0".into(), ..Renewal::default() };
+    w.app.desk.hear(&road(0), Down::Renewal(Renewal { renewing: true, ..on_its_way.clone() }));
+    let it = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!((it.renewing, &*it.newer, &*it.models[0].id), (true, "1.1.0", "one"));
+
+    let there = Renewal { version: "1.1.0".into(), newer: String::new(), models: vec![model("two")], ..on_its_way };
+    w.app.desk.hear(&road(0), Down::Renewal(there));
+    let it = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!((it.version.as_deref(), it.renewing, &*it.models[0].id), (Some("1.1.0"), false, "two"));
+    assert_eq!(w.is(&part), None, "that check was of the one before");
+
+    // The only one ran on this computer, and is deleted.
+    let gone = Renewal { agent: "made-up".into(), version: "1.1.0".into(), ..Renewal::default() };
+    w.app.desk.hear(&road(0), Down::Renewal(gone.clone()));
+    assert_eq!(w.app.desk.agents_at(0).unwrap()[0].models.len(), 1, "nothing was said of them");
+    w.app.desk.hear(&road(0), Down::Renewal(Renewal { all: true, signed_in: Some(false), ..gone }));
+    let it = &w.app.desk.agents_at(0).unwrap()[0];
+    assert_eq!((it.models.len(), it.signed_in), (0, Some(false)));
+
+    w.app.desk.renew(0, "made-up");
+    w.rest();
+    assert!(w.app.ups.iter().any(|up| matches!(up, Up::Get { get: Get::Renew(it), .. } if it == "made-up")));
+}
+
+/// A check said the version that is there now, and the list went on with the one of before, or the other way round.
+#[test]
+fn a_check_and_the_list_say_the_same_version_whichever_came_last() {
+    let mut w = World::new();
+    w.all[0].agents = vec![info(true)];
+    w.app.desk.look_again();
+    w.rest();
+    let version = |w: &World| w.app.desk.agents_at(0).unwrap()[0].version.clone().unwrap();
+    assert_eq!(version(&w), "1.0.0");
+    let part = agent("made-up");
+    w.all[0].agents[0].version = Some("2.1.300".into());
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Good));
+    w.app.desk.check(0, part.clone());
+    w.rest();
+    assert_eq!(version(&w), "2.1.300", "the list is read again");
+    w.all[0].agents[0].version = Some("2.1.301".into());
+    w.app.desk.look_again();
+    w.rest();
+    assert_eq!(w.app.desk.health(0, &part).unwrap().1.version, "2.1.301", "and what the check said goes with it");
+
+    // One that has said nothing yet: its check brings the list once, and the next check does not.
+    let mut w = World::new();
+    w.all[0].agents = vec![AgentInfo { version: Some(String::new()), says_who: false, ..info(true) }];
+    w.app.desk.look_again();
+    w.rest();
+    let lists = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
+    let had = lists(&w);
+    w.all[0].agents[0].version = Some("2.1.300".into());
+    w.all[0].parts.insert(part.clone(), stands(part.clone(), Is::Good));
+    for _ in 0..3 {
+        w.app.desk.check(0, part.clone());
+        w.rest();
+    }
+    assert_eq!((lists(&w) - had, version(&w)), (1, "2.1.300".into()));
+}
+
+>>>>>>> as-it-was
 /// What Nova does by itself and what breaks again and again is one line at its computer.
 #[test]
 fn what_keeps_stopping_stands_at_its_computer() {

@@ -499,6 +499,7 @@ fn agents() -> Vec<AgentInfo> {
             efforts: ["low", "medium", "high"].map(Into::into).into(),
             usual: None,
             is: None,
+            here: None,
         }],
         can: Can { ends_helper: name == "claude", signs_out: ["claude", "codex"].contains(&name), ..Can::default() },
         says_who: false,

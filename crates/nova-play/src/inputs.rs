@@ -18,6 +18,7 @@ use nova_model::{
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
+    local::DoLocal,
     rooms::{DoRoom, May, See, Share},
     routines::DoRoutine,
     servers::{self, AskServer, DoServer},
@@ -289,7 +290,25 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetFind => return send(get(Get::Find { text: "Stock".into(), count: 10 }), None),
         GetAgents => return send(get(Get::Agents), None),
         GetPlans => return send(get(Get::Plans), None),
+<<<<<<< the-base
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
+||||||| d0ad81d337
+=======
+        GetRenew => return send(get(Get::Renew("pretend".into())), None),
+        GetLocal => return send(get(Get::Local), None),
+        // There is no program for models in this town.
+        LocalSetUp => return send(act(Act::Local(DoLocal::SetUp("ollama/none".into()))), missing),
+        LocalGet => {
+            return send(act(Act::Local(DoLocal::Get { id: "ollama/none".into(), size: 1 })), missing);
+        }
+        LocalStop => return send(act(Act::Local(DoLocal::Stop)), missing),
+        LocalLetGo => return send(act(Act::Local(DoLocal::LetGo("ollama/none".into()))), missing),
+        LocalDelete => return send(act(Act::Local(DoLocal::Delete("ollama/none".into()))), missing),
+        LocalAddress => {
+            let at = DoLocal::Address { url: String::new(), key: Default::default() };
+            return send(act(Act::Local(at)), missing);
+        }
+>>>>>>> as-it-was
         GetPaces => return send(get(Get::Paces), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());

@@ -350,7 +350,12 @@ impl Host {
                 "A program of that name is there, but it does not answer as this agent does.".into()
             }
             Is::Wrong => "Its program answers, but does not say whether somebody is signed in.".into(),
+<<<<<<< the-base
             _ if info.signed_in == Some(true) && agent.help().no_model => nova_model::works_with(&info.models),
+||||||| d0ad81d337
+            Is::Old => format!("It works. Nova was tried with {}, and an older one may lack something.", info.tried),
+=======
+>>>>>>> as-it-was
             _ if info.signed_in == Some(true) => "Its program answers, and says that you are signed in.".into(),
             _ => "Its program answers.".into(),
         };
@@ -549,8 +554,14 @@ impl Host {
 
     async fn ask_plan(self: Arc<Self>, key: String) {
         let Some(agent) = self.agent_of(&key) else { return };
+<<<<<<< the-base
         let programs = self.core().programs;
         if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
+||||||| d0ad81d337
+        if let Some(mut said) = agent.plan().await {
+=======
+        if let Some(mut said) = self.asking(&*agent, agent.plan()).await {
+>>>>>>> as-it-was
             for it in &mut said.others {
                 it.whose = self.whose(it).await;
             }
@@ -570,7 +581,13 @@ impl Host {
         let mut another = None;
         for key in self.sign_ins().into_iter().filter(|key| of_account(key).0 == name) {
             let Some(agent) = self.agent_of(&key) else { continue };
+<<<<<<< the-base
             match self.asking(&*agent, agent.who(nova_agents::Key::passing())).await.and_then(|it| it.same(who)) {
+||||||| d0ad81d337
+            match agent.who().await.and_then(|it| it.same(who)) {
+=======
+            match self.asking(&*agent, agent.who()).await.and_then(|it| it.same(who)) {
+>>>>>>> as-it-was
                 Some(true) => return Whose::Same(key),
                 Some(false) => another = another.or(Some(true)),
                 None => another = Some(false),

@@ -30,6 +30,7 @@ mod leads;
 mod leave;
 mod library;
 pub mod load;
+mod local;
 mod logs;
 mod loops;
 mod made;
@@ -42,6 +43,8 @@ mod place;
 mod plans;
 #[cfg(feature = "pretend")]
 mod pretend;
+#[cfg(feature = "pretend")]
+pub mod pretend_local;
 #[cfg(feature = "pretend")]
 mod pretend_server;
 mod prints;
@@ -104,10 +107,17 @@ use uuid::Uuid;
 pub use awake::{Here as ThisComputer, Power};
 pub use decisions::Source;
 pub use guest::CLOSED;
+pub use local::{Places, Room};
 #[cfg(feature = "pretend")]
+<<<<<<< the-base
 pub use jobs::LOOKED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
+||||||| d0ad81d337
+pub use pretend::{Pretend, PretendKeys, Within};
+=======
+pub use pretend::{Pretend, PretendKeys, Within, agents as pretend_agents};
+>>>>>>> as-it-was
 pub use program::{CHECK, program, program_with_door};
 pub use servers::{Keys, Looked, SystemKeys, forget, look_at};
 pub use terminal::keep_places;
@@ -206,6 +216,8 @@ pub struct Limits {
     pub helpers: fn(&mut load::Room, usize) -> Option<usize>,
     /// How the programs of the agents are kept up to date. Nothing: Nova never touches them.
     pub renews: Option<updates::Renews>,
+    /// Where models run on this computer. Nothing: Nova looks for none.
+    pub local: Option<local::Places>,
     /// What keeps the computer awake while an agent works. Nothing: it sleeps when it wants to.
     pub awake: Option<&'static dyn awake::Power>,
     /// Where the list prices of models are, to be looked at once a day while somebody looks at what was used. Nothing: nobody
@@ -258,6 +270,7 @@ impl Default for Limits {
             again: Duration::from_secs(60),
             helpers: load::Room::fits,
             renews: None,
+            local: None,
             awake: None,
             prices: None,
             room: 20 << 30,
@@ -358,6 +371,7 @@ struct Host {
     logs: Mutex<u64>,
     prices: Mutex<logs::prices::Known>,
     servers: servers::Servers,
+    local: local::Here,
     /// What the other door knows of the way to it.
     outside: Option<Arc<dyn nova_link::Outside>>,
     /// A window waits for this engine to leave: see `leave`.
@@ -374,11 +388,17 @@ struct Host {
     /// What the clock said when somebody last looked for routines. Before this start nothing worked, for as long as that was.
     routines_at: AtomicI64,
     loops: loops::Loops,
+<<<<<<< the-base
     /// Sessions whose worker broke before anybody had their message, and which one that was.
     broke: Mutex<HashMap<ThingId, turn::Attempt>>,
     /// The person wants the door for other programs open.
     door: watch::Sender<bool>,
     brought: door::Brought,
+||||||| d0ad81d337
+=======
+    /// Sessions whose worker broke before anybody had their message, and which one that was.
+    broke: Mutex<HashMap<ThingId, turn::Attempt>>,
+>>>>>>> as-it-was
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
@@ -467,6 +487,8 @@ struct Window {
     said: Ms,
     /// It shows how busy this computer is.
     busy: bool,
+    /// It shows the models of this computer.
+    local: bool,
     /// The person wants to be offered what to say next there.
     offers: bool,
     /// What running commands print goes there only when it is asked for.
@@ -619,12 +641,18 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         routine: Notify::new(),
         routines_at: AtomicI64::new(0),
         loops: Default::default(),
+<<<<<<< the-base
         broke: Default::default(),
         door: watch::Sender::new(is_open),
         brought: door::Brought::default(),
+||||||| d0ad81d337
+=======
+        broke: Default::default(),
+>>>>>>> as-it-was
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
         servers: servers::Servers::new(keys, limits.servers),
+        local: local::Here::default(),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
         _lock: lock,
@@ -647,6 +675,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "background commands", jobs::keep));
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
+    running.spawn(loops::keeps(host.clone(), "local models", local::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
@@ -955,6 +984,7 @@ async fn listen(
         yours: vec![],
         said: 0,
         busy: false,
+        local: false,
         offers: false,
         quiet: false,
         look: None,
@@ -1381,9 +1411,23 @@ impl Host {
                 if let (Act::Say { .. }, Some(window)) = (&it.act, self.core().windows.get_mut(&id)) {
                     window.said = nova_store::now();
                 }
+<<<<<<< the-base
                 let there = acts::there(&it.act).await;
                 let outcome = self.act(&it, there, None);
                 say_done(line, it.id, outcome);
+||||||| d0ad81d337
+                let there = acts::there(&it.act).await;
+                let outcome = self.act(&it, there, None);
+                say(line, &Down::Done { id: it.id, outcome });
+=======
+                let outcome = if let Act::Local(act) = &it.act {
+                    self.does_local(act).await
+                } else {
+                    let there = acts::there(&it.act).await;
+                    self.act(&it, there, None)
+                };
+                say(line, &Down::Done { id: it.id, outcome });
+>>>>>>> as-it-was
             }
             Up::Get { id, get: Get::Changes(ask) } => self.see(id, ask, line.clone()),
             Up::Get { id: ask, get } => self.get(ask, get, line, id),
@@ -1592,7 +1636,13 @@ impl Host {
                 | Get::MadeSince(_)
                 | Get::Shelve { .. }
                 | Get::Inbox(_)
+<<<<<<< the-base
                 | Get::Renew(_)
+||||||| d0ad81d337
+=======
+                | Get::Renew(_)
+                | Get::Local
+>>>>>>> as-it-was
         );
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
@@ -1677,10 +1727,22 @@ impl Host {
                 }
                 give(Ok(Got::Checked(host.check(part, By::Person).await)));
             }),
+<<<<<<< the-base
             Get::Renew(agent) => {
                 give(Ok(Got::Runs));
                 self.spawn(async move { host.wants_newer(&agent).await });
             }
+||||||| d0ad81d337
+=======
+            Get::Renew(agent) => {
+                give(Ok(Got::Runs));
+                self.spawn(async move { host.wants_newer(&agent).await });
+            }
+            Get::Local => {
+                give(Ok(Got::Runs));
+                self.asked_local(window);
+            }
+>>>>>>> as-it-was
             Get::Runs { thing, id, command } => give(self.runs_in_terminal(window, line, thing, id, command)),
             Get::Use(it) => self.spawn(async move { give(host.used(it).await) }),
             // See `hear`.
@@ -1926,8 +1988,6 @@ impl Host {
                 let listed = if info.models.is_empty() { Listed::Unknown } else { Listed::Program };
                 let mut info = self.with_said(agent, AgentInfo { listed, ..info }, by, programs).await;
                 info.can = nova_agents::can(agent, info.can);
-                lock(&self.models).insert(agent.name().into(), info.models.clone());
-                lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
                 {
                     let (mut core, name) = (self.core(), agent.name());
                     core.can.insert(name.into(), info.can);
@@ -1936,6 +1996,14 @@ impl Host {
                         core.here.extend(info.version.is_some().then(|| name.into()));
                     }
                 }
+                // After it is known to be here: else the models of this computer would say that it is missing.
+                info.models = self.with_local(agent, info.models, info.signed_in).await;
+                if info.models.iter().any(|it| it.here.is_some()) {
+                    // Nobody has to sign in for that one.
+                    info.signed_in = Some(true);
+                }
+                lock(&self.models).insert(agent.name().into(), info.models.clone());
+                lock(&self.versions).insert(agent.name().into(), info.version.clone().unwrap_or_default());
                 // Its own words know where its program is: one that has just come here is not on the way of a shell yet.
                 let sign_in = if info.sign_in.is_empty() { sign_in } else { info.sign_in };
                 AgentInfo { sign_in, ..info }
@@ -2026,12 +2094,22 @@ impl Host {
         let (orders, worker) = Worker::new(self.clone(), thing);
         let _ = orders.send(order);
         core.workers.insert(thing, orders);
+<<<<<<< the-base
         self.spawn(self.clone().runs_worker(thing, worker));
         // Whoever gives the order may not have told yet what they kept before.
         if let Ok(((), news)) = over {
             core.late.push(news);
             let host = self.clone();
             self.spawn(async move { host.tells_late(&mut host.core()) });
+||||||| d0ad81d337
+        self.spawn(worker.work());
+        if let Ok(((), news)) = cut_off {
+            self.after(core, news);
+=======
+        self.spawn(self.clone().runs_worker(thing, worker));
+        if let Ok(((), news)) = over {
+            self.after(core, news);
+>>>>>>> as-it-was
         }
     }
 }

@@ -86,6 +86,8 @@ pub fn perform(
         }
         // What it does is not in the store.
         Act::Clear => {}
+        // Done before it could come here: see `local`.
+        Act::Local(_) => return refuse(NoCode::Invalid, OLD),
         Act::Rights(rights) => {
             health::let_agents(w, *rights)?;
             health::may_is_known(w, nova)?;

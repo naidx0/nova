@@ -205,7 +205,13 @@ impl Slip {
 
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
+<<<<<<< the-base
     matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_))
+||||||| d0ad81d337
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear)
+=======
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Local(_))
+>>>>>>> as-it-was
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.
@@ -221,6 +227,8 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::End { .. }
             | Act::Shorten { .. }
             | Act::NameAnew { .. }
+            // One of them carries a key.
+            | Act::Local(_)
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
     )

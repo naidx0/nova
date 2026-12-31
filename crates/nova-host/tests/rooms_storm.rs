@@ -108,9 +108,14 @@ fn act_kind(act: &Act) -> usize {
         Act::Browses { .. } => 63,
         Act::Waiting { .. } => 65,
         Act::AgentMay { .. } => 64,
+<<<<<<< the-base
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+||||||| d0ad81d337
+=======
+        Act::Local(_) => 65,
+>>>>>>> as-it-was
     }
 }
 const ACTS: usize = 69;
@@ -238,6 +243,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }),
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
+        65 => Act::Local(nova_model::local::DoLocal::SetUp(text())),
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
         29 => Act::StopCall { thing, call: ItemId(id) },
@@ -317,7 +323,13 @@ fn get_kind(get: &Get) -> usize {
         Get::Logged { .. } => 27,
         Get::Runs { .. } => 28,
         Get::Seen { .. } => 29,
+<<<<<<< the-base
         Get::Renew(_) => 30,
+||||||| d0ad81d337
+=======
+        Get::Renew(_) => 30,
+        Get::Local => 31,
+>>>>>>> as-it-was
     }
 }
 const GETS: usize = 32;
@@ -360,7 +372,13 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         27 => Get::Logged { since: 0 },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
         29 => Get::Seen { thing: own, item: ItemId(id) },
+<<<<<<< the-base
         30 => Get::Renew("pretend".into()),
+||||||| d0ad81d337
+=======
+        30 => Get::Renew("pretend".into()),
+        31 => Get::Local,
+>>>>>>> as-it-was
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

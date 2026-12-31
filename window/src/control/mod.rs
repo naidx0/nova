@@ -18,6 +18,8 @@ pub mod goes;
 pub mod inbox;
 pub mod itself;
 pub mod library;
+#[cfg(test)]
+mod local_tests;
 pub mod looks;
 pub mod may;
 pub mod may_one;

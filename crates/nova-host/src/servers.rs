@@ -191,7 +191,11 @@ impl Servers {
         self.wake.notify_one();
     }
 
-    async fn keys<T: Send + 'static>(
+    pub(crate) fn has_keys(&self) -> bool {
+        self.keys.is_some()
+    }
+
+    pub(crate) async fn keys<T: Send + 'static>(
         &self,
         does: impl FnOnce(&dyn Keys) -> std::result::Result<T, String> + Send + 'static,
     ) -> std::result::Result<T, String> {

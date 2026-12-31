@@ -10,6 +10,7 @@ mod catalog {
         Act, DoAccount, DoControl, DoDoor, Get, Up, Want,
         brain::{AskBrain, DoFeed, DoTalk},
         changes::{AskChanges, DoChanges},
+        local::DoLocal,
         plans::{DoPlan, Set},
         rooms::{DoRoom, Share},
         routines::DoRoutine,

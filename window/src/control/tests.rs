@@ -1536,6 +1536,7 @@ fn agents_are_kept_up_to_date_from_the_start_until_one_switches_it_off() {
     s.until("the switch", |s| s.window.nova.desk.setting("renews").is_some());
     assert!(s.window.nova.desk.renews());
     s.run(300.0);
+<<<<<<< the-base
     s.shot("updates-on");
     assert!(s.window.nova.desk.set("renews", "off"));
     s.until("it is off", |s| !s.window.nova.desk.renews());
@@ -1633,6 +1634,107 @@ fn of_several_programs_the_row_says_which_one_counts_and_lets_one_take_another()
     s.press("#program-1 [data-does=\"more\"]");
     let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
     assert!(menu.iter().any(|it| it == "Use /b/bin/codex"), "{menu:?}");
+||||||| d0ad81d337
+    s.shot("updates-off");
+    assert!(s.window.nova.desk.set("renews", "on"));
+    s.until("it is on", |s| s.window.nova.desk.renews());
+=======
+    s.shot("updates-on");
+    assert!(s.window.nova.desk.set("renews", "off"));
+    s.until("it is off", |s| !s.window.nova.desk.renews());
+}
+
+/// "Update" stood behind the dots of every agent, also of one that was the newest there is, and Nova called a program old by
+/// a number of its own.
+#[test]
+fn update_is_offered_only_for_a_newer_one_that_is_known_and_with_both_numbers() {
+    let six = |newer: &str| -> Value {
+        let all = [
+            ("claude", "Claude Code"),
+            ("codex", "Codex"),
+            ("antigravity", "Antigravity"),
+            ("grok", "Grok Build"),
+            ("omp", "OMP"),
+            ("devin", "Devin"),
+        ];
+        let one = |(name, label): &(&str, &str)| json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "tried": "9.0.0", "newer": newer});
+        all.iter().map(one).collect::<Vec<_>>().into()
+    };
+    let mut s = Screen::with(|data| tells(data, "agents.json", &six("")));
+    connected(&mut s);
+    s.until("all six", |s| hears(s, "Devin, signed in"));
+    let offers = |s: &Screen, at: usize| {
+        let pill = format!("#program-{at} [data-does=\"does\"]");
+        if s.all(&pill).is_empty() { String::new() } else { s.says(&pill) }
+    };
+    for at in 1..=6 {
+        assert_ne!(offers(&s, at), "Update", "nobody knows of a newer one");
+        s.press(&format!("#program-{at} .entry"));
+        s.press(&format!("#program-{at} [data-does=\"more\"]"));
+        let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
+        assert!(menu.iter().all(|it| it != "Update"), "{menu:?}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(300.0);
+        s.press(&format!("#program-{at} .entry"));
+    }
+    tells(s.folder(), "agents.json", &six("1.1.0"));
+    s.window.nova.act(nova_desk::Desk::look_again);
+    s.until("all six again", |s| hears(s, "Devin, 1.0.0, 1.1.0 is there"));
+    for (at, label) in (1..).zip(["Claude Code", "Codex", "Antigravity", "Grok Build", "Devin", "OMP"]) {
+        assert!(hears(&s, &format!("{label}, 1.0.0, 1.1.0 is there")), "{:?}", rows(&s));
+        assert_eq!(offers(&s, at), "Update");
+    }
+    assert!(s.all("#updates-yes").is_empty(), "they come by themselves already");
+    s.shot("newer");
+    s.press("#program-2 [data-does=\"does\"]");
+    let asked = |up: &nova_model::Up| matches!(up, nova_model::Up::Get { get: nova_model::Get::Renew(it), .. } if it == "codex");
+    assert_eq!(s.window.nova.asked.iter().filter(|it| asked(it)).count(), 1);
+    let hears_of = |renewing: bool, newer: &str, version: &str| nova_model::Renewal {
+        agent: "codex".into(),
+        version: version.into(),
+        newer: newer.into(),
+        renewing,
+        ..Default::default()
+    };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Renewal(hears_of(true, "1.1.0", "1.0.0"))));
+    s.until("it is on its way", |s| hears(s, "Codex, updating to 1.1.0"));
+    s.shot("updating");
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Renewal(hears_of(false, "", "1.1.0"))));
+    s.until("it is there", |s| hears(s, "Codex, signed in"));
+}
+
+#[test]
+fn whoever_has_updates_off_is_asked_once_in_the_row_of_the_first_one() {
+    let newer = json!([{"name": "claude", "label": "Claude Code", "version": "1.0.0", "signed_in": true, "newer": "1.1.0"},
+        {"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "newer": "1.1.0"}]);
+    for (press, on) in [("#updates-yes", true), ("#updates-no", false)] {
+        let mut s = Screen::with(|data| tells(data, "agents.json", &newer));
+        s.until("its engine", |s| s.window.nova.desk.setting("renews").is_some());
+        s.window.nova.act(|d| d.set("renews", "off"));
+        connected(&mut s);
+        s.until("it asks", |s| s.all("#updates-yes").len() == 1);
+        s.shot("updates-asked");
+        s.press(press);
+        s.until("it has its answer", |s| s.all("#updates-yes").is_empty());
+        assert_eq!(s.window.nova.desk.renews(), on);
+        s.window.nova.act(|d| d.set("renews", "off"));
+        s.run(300.0);
+        assert!(s.all("#updates-yes").is_empty(), "it is not asked twice");
+    }
+}
+
+#[test]
+fn of_several_programs_the_row_says_which_one_counts_and_lets_one_take_another() {
+    let all = json!([{"name": "codex", "label": "Codex", "version": "1.0.0", "signed_in": true, "program": "/a/bin/codex", "others": ["/b/bin/codex"]}]);
+    let mut s = Screen::with(|data| tells(data, "agents.json", &all));
+    connected(&mut s);
+    s.press("#program-1 .entry");
+    let says = "Nova uses /a/bin/codex. There is another one on this computer.";
+    assert!(s.says("#program-1").contains(says), "{}", s.says("#program-1"));
+    s.press("#program-1 [data-does=\"more\"]");
+    let menu = s.each(".pop:not(.closing) [role=\"menuitem\"]");
+    assert!(menu.iter().any(|it| it == "Use /b/bin/codex"), "{menu:?}");
+>>>>>>> as-it-was
 }
 
 /// It sent one away to a page, said "come back", and saw nothing when one did.

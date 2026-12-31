@@ -689,6 +689,7 @@ fn says(d: &Desk, page: &Page, offer: Option<&Offer>) -> Option<(String, bool)> 
     }
     match offer {
         Some(Offer::Service(it)) if let Some(why) = it.no() => Some((why, false)),
+        None if d.no_model_here(words) => Some((nova_desk::locals::NONE_FITS.into(), false)),
         None => Some(match services::find(words).first() {
             Some(Service { way: Way::GitHub, .. }) if !connected::looked_for_github(d) => {
                 ("Looking for GitHub".into(), false)

@@ -298,8 +298,16 @@ pub enum Down {
     /// Of what came in all that waits for a word of the person, all of it each time. What is a question on a card of its
     /// own is not in it. Only to the owner.
     Waits(Vec<crate::brain::Talk>),
+<<<<<<< the-base
     /// The program of an agent changed, or is about to. Only to the owner.
     Renewal(Renewal),
+||||||| d0ad81d337
+=======
+    /// To each window of the owner that asked with `Get::Local`, all of it each time.
+    Local(crate::local::Local),
+    /// The program of an agent changed, or is about to. Only to the owner.
+    Renewal(Renewal),
+>>>>>>> as-it-was
     /// How busy this computer is: at most once in two seconds, and only to a window of the owner that said `Up::Busy`.
     Busy(Load),
     /// The host ends this connection, and why.
@@ -427,9 +435,19 @@ pub enum Get {
     Agents,
     /// Asks this part for real, now. One question for each, so that none waits for another.
     Check(Part),
+<<<<<<< the-base
     /// The person wants the newer program of this agent now, or as soon as nothing works with the one it has. How that goes
     /// comes as `Down::Renewal`. Only for the owner.
     Renew(String),
+||||||| d0ad81d337
+=======
+    /// The person wants the newer program of this agent now, or as soon as nothing works with the one it has. How that goes
+    /// comes as `Down::Renewal`. Only for the owner.
+    Renew(String),
+    /// The models that run on this computer, looked at now. They come as `Down::Local`, with every change from then on. Only
+    /// for the owner.
+    Local,
+>>>>>>> as-it-was
     /// An agent uses one of Nova's own tools.
     Use(Use),
     Changes(AskChanges),
@@ -607,7 +625,13 @@ pub struct Folders {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Got {
+<<<<<<< the-base
     /// `Runs` or `Renew` was taken.
+||||||| d0ad81d337
+    /// `Runs` was taken.
+=======
+    /// `Runs`, `Renew` or `Local` was taken.
+>>>>>>> as-it-was
     Runs,
     Folders(Folders),
     File(FilePiece),
@@ -921,6 +945,24 @@ pub struct Renewal {
     pub renew: String,
 }
 
+/// What is known of the updates of one agent, as in its `AgentInfo`. An older window does not know this and asks later.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Renewal {
+    pub agent: String,
+    pub version: String,
+    /// Empty: as before, unless `all`.
+    pub models: Vec<ModelInfo>,
+    /// There are no others, and `signed_in` counts.
+    pub all: bool,
+    pub signed_in: Option<bool>,
+    pub newer: String,
+    pub renewing: bool,
+    pub renewed: Option<Ms>,
+    pub stuck: String,
+    pub renew: String,
+}
+
 /// A model that its maker takes away.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retires {
@@ -952,6 +994,9 @@ pub struct ModelInfo {
     /// What its maker calls it, where `id` is only a short name for that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is: Option<String>,
+    /// It runs on this computer and has so many bytes there. It costs nothing and has no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<u64>,
 }
 
 /// The word for "without a choice". It is always one, also where its program lists no such line.

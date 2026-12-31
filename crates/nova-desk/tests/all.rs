@@ -17,7 +17,12 @@ mod helpers;
 mod hints;
 mod inbox;
 mod learns;
+<<<<<<< the-base
 mod listed;
+||||||| d0ad81d337
+=======
+mod locals;
+>>>>>>> as-it-was
 mod names;
 mod notice;
 mod opens;

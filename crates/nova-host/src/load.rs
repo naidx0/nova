@@ -47,6 +47,17 @@ fn disk() -> Option<[f32; 2]> {
     crate::health::disk(&std::env::home_dir()?).ok().map(|it| it.map(|it| it as f32 / 1e9))
 }
 
+/// All memory of this computer, in bytes. 0: nobody can say.
+pub(crate) fn memory() -> u64 {
+    #[cfg(target_os = "linux")]
+    if let Ok(says) = std::fs::read_to_string("/proc/meminfo") {
+        let all =
+            says.lines().find_map(|it| it.strip_prefix("MemTotal:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok());
+        return all.unwrap_or(0) << 10;
+    }
+    system::now().map_or(0, |(_, _, all)| (f64::from(all) * (1u64 << 30) as f64) as u64)
+}
+
 /// Whether there is room for a program that perhaps nobody needs: a gigabyte is free, and no battery runs low.
 pub fn spare() -> bool {
     system::now().is_none_or(|(_, used, all)| all - used >= 1.0) && system::battery().is_none_or(|full| full >= 20)

@@ -1221,6 +1221,9 @@ a.named:hover { background: var(--pressed); }
 .models-its .model-one { padding-left: 36px; }
 .models-its .models-of { padding-left: 36px; }
 .models-name { flex: 0 1 auto; }
+.models-all .row.runs, .runs .model-one { height: 42px; }
+.models-two { min-width: 0; display: flex; flex-direction: column; }
+.models-runs { font: var(--second); color: var(--words3); }
 .models-retires { flex: 0 1 auto; margin-left: 10px; font: var(--second); color: var(--words3); }
 .model-one:has(> .models-mark) { padding-left: 0; }
 .models-mark { flex: none; width: 16px; height: 16px; margin-right: 10px; color: var(--words); }

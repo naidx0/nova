@@ -119,6 +119,7 @@ fn plain(agent: &str, folder: &Path) -> Start {
         others: false,
         rights: Rights::All,
         offers: false,
+        here: None,
     }
 }
 
@@ -305,8 +306,13 @@ fn short(event: Event) -> String {
         },
         Event::Told { helper, name, text, no } => format!("told {} {name}: {text} {no:?}", helper.unwrap_or_default()),
         Event::Question { text, options } => format!("question {text} {}", options.join(", ")).trim_end().into(),
+<<<<<<< the-base
         Event::Heard(words) => format!("heard {words}"),
         Event::Cloud => "cloud".into(),
+||||||| d0ad81d337
+=======
+        Event::Heard(words) => format!("heard {words}"),
+>>>>>>> as-it-was
         Event::Steered { key, taken } => format!("steered {key} {taken}"),
         Event::LeftOut(key) => format!("left out {key}"),
         Event::NotBack(key) => format!("not back {key}"),
@@ -4526,6 +4532,98 @@ async fn omp_keeps_what_the_person_switched_off_there() {
     assert_eq!(told(talk.turn().await), ["began", "words cancelled", "ended Done"]);
 }
 
+/// Its helpers, its titles and what makes a talk shorter take a model of their own choice, which would be one of somebody
+/// else. With a model of this computer all of it is that one, and nobody else can be asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn omp_with_a_model_of_this_computer_asks_nobody_else() {
+    let (name, program) = FAKES[3];
+    let at = |model: &str, keeps| nova_agents::Here {
+        model: model.into(),
+        url: "http://127.0.0.1:4711".into(),
+        key: Some("hush".into()),
+        keeps,
+    };
+    let env = |all: &[(&str, &str)]| all.iter().map(|(a, b)| ((*a).to_owned(), (*b).into())).collect();
+    let all: [(&str, &str, serde_json::Map<String, serde_json::Value>); 4] = [
+        (
+            "ollama/big",
+            "ollama/big",
+            env(&[
+                ("OLLAMA_API_KEY", "hush"),
+                ("OLLAMA_BASE_URL", "http://127.0.0.1:4711"),
+                ("OLLAMA_CONTEXT_LENGTH", "65536"),
+            ]),
+        ),
+        (
+            "llama.cpp/big",
+            "llama.cpp/big",
+            env(&[("LLAMA_CPP_API_KEY", "hush"), ("LLAMA_CPP_BASE_URL", "http://127.0.0.1:4711")]),
+        ),
+        (
+            "lm-studio/big",
+            "lm-studio/big",
+            env(&[("LM_STUDIO_API_KEY", "hush"), ("LM_STUDIO_BASE_URL", "http://127.0.0.1:4711/v1")]),
+        ),
+        (
+            "own/big",
+            "lm-studio/big",
+            env(&[("LM_STUDIO_API_KEY", "hush"), ("LM_STUDIO_BASE_URL", "http://127.0.0.1:4711/v1")]),
+        ),
+    ];
+    for (picked, runs, surroundings) in all {
+        let folder = Folder::new();
+        fs::write(folder.0.join("off"), r#"["groq", {"path": "~/x", "providers": ["openai"]}]"#).unwrap();
+        let pick = Pick { model: Some(picked.into()), ..pick(name) };
+        let start = Start { pick: pick.clone(), here: Some(at(picked, 65_536)), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        let mut says = async |what: &str| {
+            talk.say_to(what, pick.clone()).await;
+            let lines = talk.turn().await;
+            let said =
+                lines.iter().find_map(|line| line.strip_prefix(&format!("words you said {what} ")).map(str::to_owned));
+            said.unwrap_or_else(|| panic!("{picked}: {lines:?}"))
+        };
+        let settings: serde_json::Value = serde_json::from_str(&says("settings").await).unwrap();
+        let who = runs.split('/').next().unwrap();
+        let off = settings["disabledProviders"].as_array().unwrap();
+        assert!(!off.contains(&who.into()), "{off:?}");
+        // One that only this person has, one that nobody knows, and all that Nova offers otherwise.
+        let mut others =
+            vec!["from-the-future", "openrouter", "deepseek", "openai", "groq", "anthropic", "typesafe", "xai"];
+        others.extend(
+            ["ollama", "lm-studio", "llama.cpp", "vllm", "apple", "ollama-cloud"].iter().filter(|it| **it != who),
+        );
+        for one in others {
+            assert!(off.contains(&one.into()), "{picked}: {one} is still there: {off:?}");
+        }
+        assert!(off.iter().any(|one| one["path"] == "~/x"), "{off:?}");
+        for role in
+            ["default", "smol", "slow", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "judge"]
+        {
+            assert_eq!(settings["modelRoles"][role], runs, "{role}");
+        }
+        assert_eq!(settings["providers"]["streamFirstEventTimeoutSeconds"], 600);
+        let has: serde_json::Value = serde_json::from_str(&says("surroundings").await).unwrap();
+        assert_eq!(has, serde_json::Value::Object(surroundings), "{picked}");
+        talk.say_to("about", pick.clone()).await;
+        assert!(talk.turn().await.iter().any(|line| line.contains("model=big")), "{picked}");
+    }
+
+    // Where nobody knows who else is there, nothing is said to anybody. An older one does not know the word for all kinds of
+    // models. Then a provider of the person's own that only has others stands in no list, and would not be switched off.
+    for file in ["no-models-at-all", "no-models"] {
+        let folder = Folder::new();
+        fs::write(folder.0.join(file), "").unwrap();
+        let pick = Pick { model: Some("ollama/big".into()), ..pick(name) };
+        let mut session = agent(name, program).start(Start { pick, ..plain(name, &folder.0) }).await;
+        let first = session.events.recv().await;
+        assert!(
+            matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("did not say which models")),
+            "{file}: {first:?}"
+        );
+    }
+}
+
 /// Else the old model would answer instead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_is_said_when_the_model_is_not_there() {
@@ -4982,11 +5080,21 @@ async fn letters_are_read_without_tools_by_the_model_that_was_chosen() {
         let agent = agent(name, program);
         let runs = ["Anthropic", "OpenAI", ""][["claude", "codex", "omp"].iter().position(|it| *it == name).unwrap()];
         assert_eq!(agent.reads(), Some(runs), "{name}: who gets the words");
-        let read = agent.read("Is this worth it?".into(), Some("small".into())).await.expect(name);
+        let read = agent.read("Is this worth it?".into(), Some("small".into()), None).await.expect(name);
         let (args, asked) = read.words.split_once('\n').unwrap();
         assert!(has.iter().all(|it| args.contains(it)), "{name}: {args}");
         assert!(asked.trim() == "Is this worth it?" && !args.contains("worth it?"), "{name}: {asked}");
         assert_eq!((read.spent.input, read.spent.output), (Some(9), Some(1)), "{name}");
+    }
+    // A model at an address of the person's own is reached there, with its key.
+    let url = "http://127.0.0.1:4711".into();
+    let here = nova_agents::Here { model: "own/big".into(), url, key: Some("hush".into()), keeps: 0 };
+    let omp = agent("omp", env!("CARGO_BIN_EXE_fake-omp"));
+    let read = omp.read("Is this worth it?".into(), Some("own/big".into()), Some(here)).await.unwrap();
+    for has in
+        ["--model=lm-studio/big", r#""LM_STUDIO_BASE_URL":"http://127.0.0.1:4711/v1""#, r#""LM_STUDIO_API_KEY":"hush""#]
+    {
+        assert!(read.words.contains(has), "{has}: {}", read.words);
     }
     // The others cannot promise that, so nobody offers them.
     assert_eq!(agent("fake", env!("CARGO_BIN_EXE_fake-acp")).reads(), None);
@@ -5043,7 +5151,7 @@ async fn what_a_question_is_about_puts_no_file_and_no_skill_along() {
     for (name, program) in FAKES.into_iter().filter(|it| ["claude", "codex", "omp"].contains(&it.0)) {
         for words in planted(&file) {
             let question = serde_json::json!({"letter": words}).to_string();
-            let read = agent(name, program).read(question, None).await.expect(name);
+            let read = agent(name, program).read(question, None, None).await.expect(name);
             let (loaded, asked) = read.words.split_once('\n').unwrap();
             assert!(loaded.ends_with(" loaded "), "{name}: {words}: {loaded}");
             let data: serde_json::Value = serde_json::from_str(asked).unwrap();

@@ -295,6 +295,7 @@ impl Proof {
             others: false,
             rights: if asks { nova_model::Rights::Asks } else { nova_model::Rights::All },
             offers: false,
+            here: None,
         };
         let session = self.driver().start(start).await;
         Talk { session, pick: self.pick(), trace: String::new(), start: Instant::now() }
@@ -771,8 +772,13 @@ impl Talk {
                 }
                 Event::Plan(plan) => turn.plan = Some(plan),
                 Event::Told { .. }
+<<<<<<< the-base
                 | Event::Heard(_)
                 | Event::Cloud
+||||||| d0ad81d337
+=======
+                | Event::Heard(_)
+>>>>>>> as-it-was
                 | Event::NotAsked(_)
                 | Event::Fill(_)
                 | Event::Forbidden(_)

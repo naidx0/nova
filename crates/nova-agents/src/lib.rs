@@ -201,6 +201,11 @@ pub trait Agent: Send + Sync {
         Box::pin(async { self.look().await.signed_in })
     }
 
+    /// Whether it works with models that run on this computer.
+    fn runs_local(&self) -> bool {
+        false
+    }
+
     /// How a person signs in, and where they get the program.
     fn help(&self) -> Help {
         Help::default()
@@ -218,8 +223,8 @@ pub trait Agent: Send + Sync {
     }
 
     /// The same for words that strangers wrote: with the model that the person chose, with not one tool, and with what it
-    /// took. Nothing when it did not come to an end, as at a limit.
-    fn read(&self, _question: String, _model: Option<String>) -> Later<'_, Option<Read>> {
+    /// took. Nothing when it did not come to an end, as at a limit. `here`: where a model of this computer answers.
+    fn read(&self, _question: String, _model: Option<String>, _here: Option<Here>) -> Later<'_, Option<Read>> {
         Box::pin(async { None })
     }
 
@@ -275,6 +280,20 @@ pub struct Start {
     pub rights: Rights,
     /// Somebody wants to be offered what to say next after each turn (`Event::Offers`). That is one more short request.
     pub offers: bool,
+    /// The model of `pick` runs on this computer, and this is how it is reached.
+    pub here: Option<Here>,
+}
+
+/// Where a model of this computer answers.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Here {
+    /// By its id in Nova. It can be the one that Nova made of the chosen one.
+    pub model: String,
+    /// Without a path.
+    pub url: String,
+    pub key: Option<String>,
+    /// So many tokens it keeps in mind, as it was set up. 0: nobody knows.
+    pub keeps: u64,
 }
 
 /// A program that speaks MCP over stdin and stdout.
@@ -365,12 +384,21 @@ pub enum Event {
     /// Without one it is a turn of its own: the agent woke by itself, say because a command it left running has ended.
     /// A prompt that waits meanwhile, or gets into that turn later, has a `Began` of its own. One turn runs at a time.
     Began(Option<String>),
+<<<<<<< the-base
     /// This helper works at the maker of its agent, on no computer that Nova knows. Only within `Helper`.
     Cloud,
     /// What the person said to a helper itself, where it stands in its talk. Only within `Helper`.
     Heard(String),
     /// Taken means that the agent reads it now, as far as its program says when. Of words to a helper it comes only when that is
     /// known: when their program ends before, nobody can say it. Not taken: the words did not reach the
+||||||| d0ad81d337
+    /// Taken means that the agent reads it now, as far as its program says when. Not taken: the words did not reach the
+=======
+    /// What the person said to a helper itself, where it stands in its talk. Only within `Helper`.
+    Heard(String),
+    /// Taken means that the agent reads it now, as far as its program says when. Of words to a helper it comes only when that is
+    /// known: when their program ends before, nobody can say it. Not taken: the words did not reach the
+>>>>>>> as-it-was
     /// agent, because they came too late or were taken back, and can be said in the next turn.
     Steered {
         key: String,

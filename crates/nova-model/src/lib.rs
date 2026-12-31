@@ -20,6 +20,7 @@ mod inert;
 mod item;
 mod jobs;
 mod link;
+pub mod local;
 pub mod marks;
 mod name;
 mod page;

@@ -92,6 +92,7 @@ nova-windows = { path = "../nova-windows" }
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 
+<<<<<<< the-base
 # Windows starts no script by its first line. A test there puts this before one.
 [[bin]]
 name = "pretend-starts"
@@ -103,6 +104,16 @@ doc = false
 name = "held"
 required-features = ["pretend"]
 
+||||||| d0ad81d337
+=======
+# Windows starts no script by its first line. A test there puts this before one.
+[[bin]]
+name = "pretend-starts"
+path = "tests/desk/starts.rs"
+test = false
+doc = false
+
+>>>>>>> as-it-was
 # One program for all tests: each one more is linked anew after every change, with the whole engine in it.
 [[test]]
 name = "all"

@@ -50,6 +50,10 @@ fn is_ours(key: &str) -> bool {
 pub(crate) trait Speak: Send + 'static {
     /// The program's name, for the person.
     fn label(&self) -> &str;
+    /// What its program finds in its surroundings, beside what the tools need.
+    fn surroundings(&self) -> Vec<(String, String)> {
+        vec![]
+    }
     fn open(&mut self, desk: &mut Desk);
     fn hear(&mut self, line: Value, desk: &mut Desk);
     /// `Desk::prompt` is its key. What the program says about it ends in `Desk::ended` or `Desk::refused`.
@@ -937,10 +941,12 @@ pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<Strin
     let (into, events) = mpsc::channel(256);
     tokio::spawn(async move {
         let label = speak.label().to_owned();
+        let mut env = speak.surroundings();
+        env.extend(start.tools.iter().flat_map(|t| t.env.clone()));
         let begin = |args: &[String]| match &program {
             None => Err(format!("{label} is not installed on this computer.")),
             Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
-            Some(program) => Process::start(program, args, &start.folder, start.tools.as_ref().map_or(&[], |t| &t.env))
+            Some(program) => Process::start(program, args, &start.folder, &env)
                 .map_err(|error| format!("{label} could not be started: {error}")),
         };
         match begin(&args) {

@@ -7,8 +7,15 @@ use nova_desk::adds::{GOOGLE, KEY, Step};
 use nova_desk::connected::{Does, Gets, Row, Stands, agent, ask, asked, asking, here, looked};
 use nova_desk::services::{self, Service};
 use nova_desk::words::{self, NO_PROJECT};
+<<<<<<< the-base
 use nova_desk::{Absent, Added, Desk, HERE, known as programs};
+||||||| d0ad81d337
+use nova_desk::{Added, Desk, HERE, known as programs};
+=======
+use nova_desk::{Added, Desk, HERE, known as programs, locals};
+>>>>>>> as-it-was
 use nova_model::health::Is;
+use nova_model::local::DoLocal;
 use nova_model::servers::{AskServer, DoServer, Login, May, Plugin, Works, is_address};
 use nova_model::{AgentInfo, Ms, SERVICES, Server, ServerId, begins_large};
 use stencil_ui::{Document, NodeId, ScrollBlock, ui};
@@ -80,6 +87,7 @@ pub fn only_devices(nova: &mut Nova) {
 pub fn id_of(row: Row) -> String {
     match row {
         Row::Agent(at) => format!("program-{at}"),
+        Row::Local => "local-models".into(),
         Row::This => "this-computer".into(),
         Row::Computer(at) => format!("computer-{at}"),
         Row::Way => "way".into(),
@@ -278,6 +286,7 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
             nova.browse((*url).into(), |_| ());
             first::looks(nova);
         }
+<<<<<<< the-base
         Does::Renew(at) => {
             change(nova, |_, d| {
                 if let (Some(it), Some(here)) = (agent(d, *at).cloned(), here(d)) {
@@ -285,6 +294,35 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
                 }
             });
         }
+||||||| d0ad81d337
+=======
+        Does::Renew(at) => {
+            change(nova, |_, d| {
+                if let (Some(it), Some(here)) = (agent(d, *at).cloned(), here(d)) {
+                    d.renew(here, &it.name)
+                }
+            });
+        }
+        Does::Local(it) => {
+            let it = it.clone();
+            change(nova, |_, d| d.do_local(it));
+        }
+        Does::Of(at) => {
+            let row = Row::Agent(*at);
+            let does = change(nova, |page, d| page.connected.stands(d, row).does);
+            if let Some((_, does)) = does {
+                act(nova, row, &does);
+            }
+        }
+        Does::Ollama => {
+            let app = cfg!(target_os = "macos").then_some("/Applications/Ollama.app");
+            match app.filter(|it| std::path::Path::new(it).exists()) {
+                Some(app) => nova.system(move |host| _ = host.open_path(app.as_ref())),
+                None => first::go(nova, "ollama serve"),
+            }
+            first::looks(nova);
+        }
+>>>>>>> as-it-was
         Does::Code => {
             let page = change(nova, |page, _| page.connected.page().map(Into::into));
             devices::offer(nova, page);
@@ -434,9 +472,17 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
         it.bad && it.does.is_some()
     };
     let only = all.iter().filter(calls).nth(1).is_none();
+<<<<<<< the-base
     // Under the first of them, and never again once it has an answer.
     let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
     let asks = all.iter().copied().find(|row| n == 1 && nova.desk.asks_about_updates() && news(row));
+||||||| d0ad81d337
+=======
+    // Under the first of them, and never again once it has an answer.
+    let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
+    let part = |row| (row == Row::Local).then(|| page.connected.stands(&nova.desk, row).part).flatten();
+    let asks = all.iter().copied().find(|row| n == 1 && nova.desk.asks_about_updates() && news(row));
+>>>>>>> as-it-was
     ui!(retain doc, at =>
         <div role="group" aria-label={HEADS[n]}>
             <div class="plug-kind">
@@ -448,6 +494,7 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
                 }
             </div>
             for row in all.iter().copied().filter(|row| row.group() == n && !page.removing(At::Connected(*row))), key = id_of(row) {
+<<<<<<< the-base
                 <div>
                     {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
                     if asks == Some(row) {
@@ -460,6 +507,23 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
                         </div>
                     }
                 </div>
+||||||| d0ad81d337
+                <div>{|doc: &mut Document, at| one(doc, at, nova, page, row, only)}</div>
+=======
+                <div>
+                    {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
+                    if let Some(part) = part(row) { <div class="plug-part"><div aria-hidden="true"><i style={format!("transform: scaleX({part:.3})")}></i></div></div> }
+                    if asks == Some(row) {
+                        <div class="centre-says plug-more plug-asks" role="group" aria-label={KEEPS}>
+                            <p title={RESTS}>{KEEPS}</p>
+                            <div class="centre-ways">
+                                <button id="updates-yes" class="act" on:click={press(|n| change(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
+                                <button id="updates-no" class="act bare need-quiet" on:click={press(|n| change(n, |_, d| d.asked_updates(false)))}>"No"</button>
+                            </div>
+                        </div>
+                    }
+                </div>
+>>>>>>> as-it-was
             }
             if n == 0 {
                 for it in removed.iter(), key = format!("gone-{}", it.id) {
@@ -474,7 +538,7 @@ fn group(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Row], 
 pub(super) fn could_check(d: &Desk, page: &Page) -> bool {
     page.connected.rows().iter().any(|row| match *row {
         Row::Agent(at) => agent(d, at).is_some_and(|it| it.version.is_some()),
-        Row::This | Row::Way | Row::Offer => false,
+        Row::Local | Row::This | Row::Way | Row::Offer => false,
         Row::Computer(_) | Row::Phone(_) | Row::Server(_) | Row::GitHub => true,
     })
 }
@@ -502,6 +566,7 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
     }
     let icon = match row {
         Row::Agent(at) => agent(d, at).map_or(Icon::MessageSquare, |it| marks::agent(&it.name)),
+<<<<<<< the-base
         Row::This => marks::computer(d.computer_at(HERE).map(|it| it.made).unwrap_or_default()),
         Row::Computer(at) => {
             let its = d.own_computers().into_iter().find(|it| it.0 == at);
@@ -509,6 +574,13 @@ fn picture(d: &Desk, row: Row, known: Option<&Service>) -> (Icon, &'static str) 
         }
         // A computer that only uses this one says no more of itself.
         Row::Phone(_) if !nova_desk::connected::is_phone(d, row) => marks::computer(Default::default()),
+||||||| d0ad81d337
+        Row::This => marks::computer(d.computer_at(HERE).is_some_and(|it| it.laptop)),
+        Row::Computer(at) => marks::computer(d.own_computers().iter().any(|(h, it)| *h == at && it.laptop)),
+=======
+        Row::Local | Row::This => marks::computer(d.computer_at(HERE).is_some_and(|it| it.laptop)),
+        Row::Computer(at) => marks::computer(d.own_computers().iter().any(|(h, it)| *h == at && it.laptop)),
+>>>>>>> as-it-was
         Row::Way | Row::Phone(_) | Row::Offer => Icon::Phone,
         Row::GitHub => Icon::ServiceGithub,
         Row::Server(id) if d.server(id).is_some_and(|it| it.reach.mailbox().is_some()) => Icon::Inbox,
@@ -649,7 +721,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
     // GitHub is no server, and says there only that it is signed in.
     let about = known.filter(|_| good && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
     let waits = asking(d, row)
+<<<<<<< the-base
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing))
+||||||| d0ad81d337
+=======
+        || row == Row::Local && locals::goes_on(d)
+        || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing))
+>>>>>>> as-it-was
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
         || server.is_some_and(|it| {
             it.on
@@ -693,7 +771,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only:
     };
     let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();
-        (&**words, it.bad && only, press(move |n| act(n, row, &does)))
+        let words = if it.press.is_empty() { words } else { &*it.press };
+        (words, it.bad && only, press(move |n| act(n, row, &does)))
     });
     // When it is the same as the name, that stands there already.
     let short = |nick: &str| if nick == title { "Short name".into() } else { format!("Short name: {nick}") };
@@ -776,6 +855,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, it: 
             }
             // A check may finish during a press. Its report grows below the buttons.
             if let Row::Agent(which) = row { <div>{|doc: &mut Document, at| { let (first, rest) = of_agent(d, which, it); ways_more(doc, at, format!("more-{}", id_of(row)), &first, &rest) }}</div> }
+            if row == Row::Local { <div>{|doc: &mut Document, at| of_local(doc, at, d)}</div> }
             if let Some(road) = &road { <div>{|doc: &mut Document, at| devices::removes(doc, at, nova, road)}</div> }
             if let Some((words, when)) = &said {
                 // Of what works the row has said it.
@@ -785,6 +865,41 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, it: 
             if let Some(server) = server { <div>{|doc: &mut Document, at| of_server(doc, at, &nova.desk, server, it, said.is_none(), page.tools == Some(server.id))}</div> }
         </div>
     )
+}
+
+/// What runs here takes room, and gives it back.
+fn of_local(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
+    const KEYS: [&str; 7] = ["local-0", "local-1", "local-2", "local-3", "local-4", "local-5", "local-6"];
+    let (says, ways) = locals::more(d);
+    let one = |(key, (words, does)): (&'static str, (String, DoLocal))| {
+        let icon = if matches!(does, DoLocal::Delete(_)) { Icon::Trash } else { Icon::X };
+        (icon, way(key, words, move |n| lets_go(n, &does)))
+    };
+    let ways: Vec<_> = KEYS.into_iter().zip(ways).map(one).collect();
+    ui!(retain doc, at =>
+        <div class="centre-says">
+            for line in says.iter(), key = line.clone() { <p>{line}</p> }
+            {|doc: &mut Document, at| ways_more(doc, at, "more-local-models".into(), &[], &ways)}
+        </div>
+    )
+}
+
+/// To get it again takes a download, so one is asked before it goes.
+fn lets_go(nova: &mut Nova, does: &DoLocal) {
+    let does = does.clone();
+    let DoLocal::Delete(id) = &does else { return change(nova, |_, d| d.do_local(does)) };
+    let Some((name, frees)) = locals::frees(&nova.desk, id) else { return };
+    nova.yes_or_no(Ask {
+        sign: Icon::Trash,
+        title: format!("Delete {name}?"),
+        line: format!("Frees {frees} on the disk"),
+        yes: "Delete",
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            change(n, |_, d| d.do_local(does));
+        }),
+        ..Ask::default()
+    });
 }
 
 /// The place of the computer that this row is about.

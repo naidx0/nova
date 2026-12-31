@@ -270,6 +270,15 @@ fn title(port: u16) -> Option<String> {
     Some(name.unwrap_or_default())
 }
 
+/// The commands in the talk of this session, the newest first.
+fn calls(w: &Write, thing: ThingId) -> Result<Vec<(ItemId, Call)>> {
+    let calls = w.newest(thing, 0, STEPS)?.into_iter().filter_map(|it| match it.body {
+        Body::Call(call) if call.tool == Tool::Run => Some((it.id, call)),
+        _ => None,
+    });
+    Ok(calls.collect())
+}
+
 /// What the store knows about a session that something runs for.
 struct Of {
     thing: Thing,
@@ -309,6 +318,7 @@ impl Host {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
     }
 
+<<<<<<< the-base
     /// Whether the last look found something that runs for this session.
     pub fn has_jobs(&self, thing: ThingId) -> bool {
         self.jobs().jobs.iter().any(|it| it.thing == thing && it.state == JobState::Runs)
@@ -327,6 +337,24 @@ impl Host {
         spawn_blocking(looks).await.unwrap_or(true)
     }
 
+||||||| d0ad81d337
+=======
+    /// Whether something of this session goes on now, also when nobody told of it. What a program keeps for itself does not
+    /// count.
+    pub async fn goes_on(self: &Arc<Self>, thing: ThingId) -> bool {
+        let host = self.clone();
+        let looks = move || {
+            let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == thing.0).collect();
+            if all.is_empty() {
+                return false;
+            }
+            let calls = host.write(Keep::Soon, |w| calls(w, thing)).unwrap_or_default();
+            all.iter().any(|it| !it.near || call_of(&calls, it).is_some())
+        };
+        spawn_blocking(looks).await.unwrap_or(true)
+    }
+
+>>>>>>> as-it-was
     /// What would stop with this session, looked at now.
     pub async fn left_by(self: &Arc<Self>, thing: ThingId) -> Vec<Job> {
         self.look_now().await;
@@ -393,8 +421,18 @@ impl Host {
                     }
                     _ => continue,
                 };
+<<<<<<< the-base
                 let its: Vec<&Ran> = all.iter().map(|it| &it.0).filter(|it| it.session == id.0).collect();
                 why.extend(causes(w, *id, &its, &was, seen)?);
+||||||| d0ad81d337
+                let calls = w.newest(*id, 0, STEPS)?.into_iter().filter_map(|it| match it.body {
+                    Body::Call(call) if call.tool == Tool::Run => Some((it.id, call)),
+                    _ => None,
+                });
+                let calls = calls.collect();
+=======
+                let calls = calls(w, *id)?;
+>>>>>>> as-it-was
                 let folder = crate::tools::works_in(self, w, &thing).ok();
                 of.insert(*id, Of { thing, folder });
             }

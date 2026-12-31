@@ -534,7 +534,14 @@ impl Choices {
             // Nobody chose anything in it yet, so what it stands at is its own.
             let usual =
                 self.effort.as_ref().filter(|_| own.is_none()).and_then(|option| option["currentValue"].as_str());
-            ModelInfo { id: id.into(), label: label.into(), efforts, usual: usual.map(Into::into), is: None }
+            ModelInfo {
+                id: id.into(),
+                label: label.into(),
+                efforts,
+                usual: usual.map(Into::into),
+                is: None,
+                here: None,
+            }
         };
         named.into_iter().map(info).collect()
     }

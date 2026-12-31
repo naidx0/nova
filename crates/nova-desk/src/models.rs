@@ -49,6 +49,8 @@ pub struct Model {
     pub usual: usize,
     /// "retires 23 December, then GPT-6.2 Sol". Nothing: nobody says that it goes.
     pub retires: String,
+    /// "Runs on this Mac". Nothing: it runs at its maker's.
+    pub runs: String,
 }
 
 /// A program that is there, with all that it offers.
@@ -63,8 +65,15 @@ pub struct Provider {
     pub whose: String,
     /// One can choose what it offers.
     pub usable: bool,
+<<<<<<< the-base
     /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
     /// here. Of OMP it is always one more plan.
+||||||| d0ad81d337
+    /// What is in the way: it is signed out, or old. And the one thing to do about that, where it can be done from here.
+=======
+    /// What is in the way: it is signed out, or does not say. And the one thing to do about that, where it can be done from
+    /// here.
+>>>>>>> as-it-was
     pub says: String,
     pub does: Option<(&'static str, Way)>,
 }
@@ -147,6 +156,7 @@ pub fn models(agents: &[AgentInfo]) -> Vec<Model> {
             efforts: efforts.to_vec(),
             usual: usual.and_then(|it| efforts.iter().position(|effort| effort == it)).unwrap_or(efforts.len() / 2),
             retires: String::new(),
+            runs: String::new(),
         };
         all.extend(agent.models.is_empty().then(|| model(None, "", &[], None)));
         all.extend(agent.models.iter().map(|m| model(Some(m.id.clone()), &m.label, &m.efforts, m.usual.as_ref())));
@@ -245,7 +255,9 @@ impl Choosing {
         let fits = |name: String| words.iter().all(|w| name.to_lowercase().contains(w));
         let shows = |i: &usize| {
             if finds {
-                fits(format!("{} {}", self.all[*i].name, self.all[*i].program))
+                let Model { name, program, runs, .. } = &self.all[*i];
+                let local = if runs.is_empty() { "" } else { "local" };
+                fits(format!("{name} {program} {runs} {local}"))
             } else {
                 folds || self.stands(*i)
             }
@@ -619,7 +631,14 @@ impl Desk {
                 let agent = agents.iter().find(|it| it.name == m.agent);
                 let goes = agent.and_then(|it| it.retires.iter().find(|it| Some(&it.model) == m.id.as_ref()));
                 let retires = goes.zip(agent).map(|(it, agent)| self.retiring(agent, it)).unwrap_or_default();
-                Model { computer: h, retires, ..m }
+                let here = agent
+                    .is_some_and(|it| it.models.iter().any(|one| one.here.is_some() && Some(&one.id) == m.id.as_ref()));
+                let runs = match self.computer_of(h).filter(|_| h != self.home()) {
+                    _ if !here => String::new(),
+                    Some(there) => format!("Runs on {there}"),
+                    None => crate::locals::RUNS_HERE.into(),
+                };
+                Model { computer: h, retires, runs, ..m }
             })
         };
         self.offering(thing).into_iter().flat_map(of).collect()

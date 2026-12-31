@@ -4,6 +4,7 @@ use nova_desk::settings::ASKS_WHOM;
 use std::path::{Path, PathBuf};
 
 /// Whom Nova asks by itself, in which file, and the word for it in the settings.
+<<<<<<< the-base
 const ITSELF: [(&str, &str, &str); 13] = [
     ("crates/nova-setup/src/update.rs", "github.com", "GitHub for Nova"),
     ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
@@ -12,6 +13,19 @@ const ITSELF: [(&str, &str, &str); 13] = [
     ("crates/nova-agents/src/makers.rs", "x.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "static.devin.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "build.stencil.so", "the makers"),
+||||||| d0ad81d337
+const ITSELF: [(&str, &str, &str); 6] = [
+    ("window/src/setup/place.rs", "github.com", "GitHub for Nova"),
+=======
+const ITSELF: [(&str, &str, &str); 12] = [
+    ("window/src/setup/place.rs", "github.com", "GitHub for Nova"),
+    ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "releases.openai.com", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "antigravity-cli-auto-updater-974169037036.us-central1.run.app", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "x.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "static.devin.ai", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "build.stencil.so", "the makers"),
+>>>>>>> as-it-was
     ("crates/nova-host/src/logs/prices.rs", "raw.githubusercontent.com", "list of prices"),
     ("crates/nova-host/src/updates.rs", "registry.npmjs.org", "npm"),
     ("crates/nova-host/src/updates.rs", "pypi.org", "PyPI"),
@@ -21,7 +35,7 @@ const ITSELF: [(&str, &str, &str); 13] = [
 ];
 
 /// Files whose addresses are asked, opened or typed only after a press of the person, or are never asked.
-const PRESSED: [(&str, &str); 35] = [
+const PRESSED: [(&str, &str); 38] = [
     ("crates/nova-agents/src/claude.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/codex.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/runs.rs", "a door of this computer"),
@@ -29,11 +43,14 @@ const PRESSED: [(&str, &str); 35] = [
     ("crates/nova-desk/src/adds.rs", "where one makes an app password"),
     ("crates/nova-desk/src/connected.rs", "where one gets a program"),
     ("crates/nova-desk/src/known.rs", "the installers of the makers, in a terminal"),
+    ("crates/nova-desk/src/locals.rs", "\"Get Ollama\" opens this page"),
     ("crates/nova-desk/src/search.rs", "what one searches with"),
     ("crates/nova-desk/src/services.rs", "services that one connects"),
     ("crates/nova-host/src/decisions/pages.rs", "a page that one watches"),
     ("crates/nova-host/src/jobs.rs", "a door of this computer"),
     ("crates/nova-host/src/lib.rs", "where skills come from, for a link that one gave"),
+    ("crates/nova-host/src/local.rs", "\"Get Ollama\" opens this page"),
+    ("crates/nova-host/src/pretend_local.rs", "only in tests"),
     ("crates/nova-host/src/site.rs", "a door of this computer"),
     ("crates/nova-host/src/skills/link.rs", "a skill whose link one gave"),
     ("crates/nova-mcp/src/client.rs", "services that one connected"),

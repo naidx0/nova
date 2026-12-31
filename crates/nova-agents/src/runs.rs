@@ -236,6 +236,7 @@ fn from(folder: &std::path::Path) -> impl Fn(u32) -> bool {
     }
 }
 
+<<<<<<< the-base
 /// The programs of this computer and where they listen, looked at once for many questions.
 pub struct Look {
     #[cfg(target_os = "macos")]
@@ -268,6 +269,17 @@ impl Look {
 }
 
 /// All that runs for sessions now.
+||||||| d0ad81d337
+/// The sessions whose agent's program runs from below this folder.
+pub fn sessions_of(folder: &std::path::Path) -> Vec<Uuid> {
+    let from = from(folder);
+    programs().into_iter().filter(|(_, all)| all.iter().any(|id| from(*id))).map(|(session, _)| session).collect()
+}
+
+/// All that runs for sessions now. It asks the system some hundred times and takes some milliseconds.
+=======
+/// All that runs for sessions now. It asks the system some hundred times and takes some milliseconds.
+>>>>>>> as-it-was
 pub fn all() -> Vec<Ran> {
     all_in(&Look::now())
 }

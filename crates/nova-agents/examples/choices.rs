@@ -35,6 +35,7 @@ async fn run() {
         others: false,
         rights: is,
         offers: false,
+        here: None,
     };
     let mut session = agent.start(start).await;
     let say = Tell::Say { key: "1".into(), text: task.clone(), files: vec![], pick };

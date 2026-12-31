@@ -56,7 +56,13 @@
 //! taking the first away. With a file `models` it has those, one in a line. With a file `cannot-steer` it hears nothing while it works, and with a file `leaves-out` it gives no words back. With a file `keeps` it keeps for good what it was told at its start, as an ACP agent does.
 //!
 //! A file `agents.json` beside it lists more agents that are not real, as they look now: `[{"name", "label", "version",
+<<<<<<< the-base
 //! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "status", "plan", "waits_unseen", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+||||||| d0ad81d337
+//! "signed_in", "sign_in", "tried", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+=======
+//! "signed_in", "sign_in", "newer", "program", "others", "says_who", "hangs", "talks", "models", "can", "holds"}]`. In `can` stands what it can do otherwise than this
+>>>>>>> as-it-was
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
@@ -281,10 +287,18 @@ impl Agent for MadeUp {
         !made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["alone"] == false)
     }
 
+<<<<<<< the-base
     fn own_first(&self) -> bool {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["own_first"] == true)
     }
 
+||||||| d0ad81d337
+=======
+    fn runs_local(&self) -> bool {
+        made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["local"] == true)
+    }
+
+>>>>>>> as-it-was
     fn tells_own(&self) -> bool {
         made_up(&self.file).iter().any(|it| it["name"] == *self.name && it["can"]["rooms"] == false)
     }
@@ -313,6 +327,7 @@ impl Agent for MadeUp {
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
                     is: None,
+                    here: None,
                 })
             };
             let models = it["models"].as_array().map(|all| all.iter().filter_map(model).collect());
@@ -391,8 +406,14 @@ impl Agent for MadeUp {
             let it = self.talks()?;
             Log(self.works.log.clone()).note(&format!("opens {}", self.name));
             let models = it["models"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            let models =
-                models.map(|id| ModelInfo { id: id.into(), label: id.into(), efforts: vec![], usual: None, is: None });
+            let models = models.map(|id| ModelInfo {
+                id: id.into(),
+                label: id.into(),
+                efforts: vec![],
+                usual: None,
+                is: None,
+                here: None,
+            });
             let slashes = self.works.slashes(folder).await;
             Some(Opened { signed_in: Some(it["signed_in"] == true), models: models.collect(), slashes })
         })
@@ -434,6 +455,9 @@ impl Pretend {
                 start.about.len(),
                 if start.guarded { " guarded" } else { "" }
             ));
+            if let Some(it) = &start.here {
+                log.note(&format!("here {} {} {}", it.url, it.key.as_deref().unwrap_or("no key"), it.keeps));
+            }
             // What its tools hear of it, behind the folder.
             log.note(&format!(
                 "who {}",
@@ -527,6 +551,7 @@ impl Pretend {
             efforts: vec!["low".into(), "high".into()],
             usual: None,
             is: None,
+            here: None,
         };
         AgentInfo {
             name: "pretend".into(),
@@ -647,7 +672,7 @@ impl Agent for Pretend {
     }
 
     /// Files beside the log say that its plan is used up, that it answers with no answer, or that it does what a letter says.
-    fn read(&self, question: String, model: Option<String>) -> Later<'_, Option<Read>> {
+    fn read(&self, question: String, model: Option<String>, _: Option<nova_agents::Here>) -> Later<'_, Option<Read>> {
         let is = |name: &str| self.log.with_file_name(name).exists();
         Log(self.log.clone()).note(&format!("read with {}", model.as_deref().unwrap_or("its own")));
         if is("used-up") {
@@ -755,6 +780,10 @@ pub fn fill(all: &mut Options, quick: bool) {
             LazyLock::new(|| std::env::var("NOVA_ROOM").ok().and_then(|it| it.parse().ok()).unwrap_or(1_000));
         Some(ROOM.saturating_sub(beside))
     };
+    // Whoever wants to see models of this computer lists them there, or nothing: `[{"name": "one:9b", "size": 7000000000}]`.
+    if let Ok(here) = fs::read(folder.join("local.json")) {
+        all.limits.local = Some(crate::pretend_local::places(&serde_json::from_slice(&here).unwrap_or_default()));
+    }
     (all.limits.tick, all.limits.mail, all.limits.spare) = (ms(20), ms(100), || true);
     // It looks for mail as seldom as the real one.
     if folder.join("seldom").exists() {

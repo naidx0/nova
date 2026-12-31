@@ -235,7 +235,7 @@ impl Agent for Claude {
         Some("Anthropic")
     }
 
-    fn read(&self, question: String, model: Option<String>) -> Later<'_, Option<Read>> {
+    fn read(&self, question: String, model: Option<String>, _: Option<crate::Here>) -> Later<'_, Option<Read>> {
         Box::pin(async move {
             let alone =
                 ["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--setting-sources", ""];
@@ -383,6 +383,7 @@ fn model(model: &Value) -> ModelInfo {
         efforts: efforts.map(|effort| text(effort).into()).collect(),
         usual: None,
         is: model["resolvedModel"].as_str().map(Into::into),
+        here: None,
     }
 }
 

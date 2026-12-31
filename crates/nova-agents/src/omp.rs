@@ -2,9 +2,9 @@
 //! protocol (`docs/rpc.md`) and its schema, not from its source.
 
 use crate::{
-    Agent, Event, Help, Later, Opened, Session, Start, Tools, limits,
+    Agent, Event, Help, Here, Later, Opened, Session, Start, Tools, limits,
     logs::{self, Are, Logs},
-    process::{LOOK, Process, Program, find, home_of, place_of, types},
+    process::{LOOK, Process, Program, THINK, find, home_of, place_of, types},
     reads::{self, Read},
     talk::{self, Desk, Speak, begun, key, text},
     words::{self, list},
@@ -14,6 +14,7 @@ use nova_model::health::Used as Limits;
 use nova_model::{
     AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, ModelInfo, Phase, Pick, Plan, Rights, Slash,
     Spent, Tool, Wants, Why, files,
+    local::{self, runs_here},
 };
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +28,56 @@ use uuid::Uuid;
 
 const LABEL: &str = "OMP";
 
+<<<<<<< the-base
+||||||| d0ad81d337
+/// Whose models Nova offers here: those that run on the person's own computer, and those paid by a key of their own or by
+/// a plan that may be used this way (`docs/plans/vendor-terms.md`). Whoever is not named is not offered.
+const OFFERED: &str = "
+    aimlapi amazon-bedrock apple azure baseten cerebras chutes cloudflare-ai-gateway coreweave deepinfra
+    deepseek fireworks google-vertex groq huggingface inception litellm llama.cpp lm-studio meta minimax
+    minimax-cn minimax-code minimax-code-cn moonshot nanogpt novita nvidia ollama openai openrouter sambanova
+    scaleway siliconflow siliconflow-cn stencil together venice vercel-ai-gateway vllm xai";
+
+/// Plans of others, and those where a plan and a key have the same name, so that nobody can tell which one pays. OMP is
+/// told to leave them alone too: its helpers pick models by themselves.
+const BARRED: &str = "
+    alibaba-coding-plan alibaba-token-plan anthropic anthropic-long-lived antigravity-cli charm-hyper cline-pass
+    commandcode coralbricks-subscription cursor devin devin-cli devin-windsurf firepass github-copilot
+    gitlab-duo gitlab-duo-agent google google-ai-ultra google-antigravity google-gemini-cli kimi-code
+    kimi-code-global kiro mistral muse-code ollama-cloud openai-codex openai-codex-device opencode-go
+    opencode-zen perplexity qwen-portal umans xai-oauth xiaomi-token-plan-ams xiaomi-token-plan-cn
+    xiaomi-token-plan-sgp zai zai-coding-plan zhipu-coding-plan";
+
+=======
+/// Whose models Nova offers here: those that run on the person's own computer, and those paid by a key of their own or by
+/// a plan that may be used this way (`docs/plans/vendor-terms.md`). Whoever is not named is not offered.
+const OFFERED: &str = "
+    aimlapi amazon-bedrock apple azure baseten cerebras chutes cloudflare-ai-gateway coreweave deepinfra
+    deepseek fireworks google-vertex groq huggingface inception litellm llama.cpp lm-studio meta minimax
+    minimax-cn minimax-code minimax-code-cn moonshot nanogpt novita nvidia ollama openai openrouter sambanova
+    scaleway siliconflow siliconflow-cn stencil together venice vercel-ai-gateway vllm xai";
+
+/// Plans of others, and those where a plan and a key have the same name, so that nobody can tell which one pays. OMP is
+/// told to leave them alone too: its helpers pick models by themselves.
+const BARRED: &str = "
+    alibaba-coding-plan alibaba-token-plan anthropic anthropic-long-lived antigravity-cli charm-hyper cline-pass
+    commandcode coralbricks-subscription cursor devin devin-cli devin-windsurf firepass github-copilot
+    gitlab-duo gitlab-duo-agent google google-ai-ultra google-antigravity google-gemini-cli kimi-code
+    kimi-code-global kiro mistral muse-code ollama-cloud openai-codex openai-codex-device opencode-go
+    opencode-zen perplexity qwen-portal umans xai-oauth xiaomi-token-plan-ams xiaomi-token-plan-cn
+    xiaomi-token-plan-sgp zai zai-coding-plan zhipu-coding-plan";
+
+/// It judges small things with this one's models, which stand in neither list.
+const JUDGES: &str = "typesafe";
+
+/// All that it does beside the talk, and takes a model of its own choice for.
+const ROLES: [&str; 12] =
+    ["default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget", "judge"];
+
+/// In seconds: a large model reads for minutes here before it says its first word. Nova waits longer than that.
+pub const FIRST_WORD: u64 = 600;
+
+>>>>>>> as-it-was
 /// Everything it may tell that is used here.
 const EVENTS: [&str; 12] = [
     "agent_start",
@@ -79,6 +130,10 @@ impl Agent for Omp {
         place_of(Some("PI_CODING_AGENT_DIR"), ".omp/agent")
     }
 
+    fn runs_local(&self) -> bool {
+        true
+    }
+
     /// It asks which provider, and takes a key or opens the browser.
     /// https://github.com/can1357/oh-my-pi/blob/main/docs/providers.md.
     fn help(&self) -> Help {
@@ -101,9 +156,18 @@ impl Agent for Omp {
                 patient: true,
                 ..Can::default()
             };
+<<<<<<< the-base
             let mut info = crate::unasked("omp", LABEL, can);
             let Some(program) = self.found().map(Program::quietly) else { return info };
             (info.program, info.others) = crate::process::several(&self.program);
+||||||| d0ad81d337
+            let mut info = crate::unasked("omp", LABEL, can, "");
+            let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+=======
+            let mut info = crate::unasked("omp", LABEL, can);
+            let Some(program) = find(&self.program).map(Program::quietly) else { return info };
+            (info.program, info.others) = crate::process::several(&self.program);
+>>>>>>> as-it-was
             info.sign_in = self.help().sign_in.unwrap_or_default();
             let here = env::temp_dir();
             let (version, all, mut has) = tokio::join!(
@@ -135,9 +199,41 @@ impl Agent for Omp {
     /// It says what it does behind `/` as soon as it runs. The rest it says without a talk.
     fn opens(&self, folder: PathBuf, _: bool) -> Later<'_, Option<Opened>> {
         Box::pin(async move {
+<<<<<<< the-base
             let commands =
                 |line: &Value| (line["type"] == "available_commands_update").then(|| line["commands"].clone());
             let all = self.says(&folder, &[], &[], |line, _| commands(line)).await?;
+||||||| d0ad81d337
+            let program = find(&self.program)?.quietly();
+            let files = Files::new(vec![], None, Rights::Reads, false).ok()?;
+            let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
+            args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
+            let mut process = Process::start(&program, &args, &folder, &[]).ok()?;
+            let says = async {
+                loop {
+                    let line = process.lines.recv().await?;
+                    if line["type"] == "available_commands_update" {
+                        return Some(line["commands"].clone());
+                    }
+                }
+            };
+            let all = timeout(LOOK, says).await.ok().flatten()?;
+=======
+            let program = find(&self.program)?.quietly();
+            let files = Files::new(vec![], None, Rights::Reads, false, None).ok()?;
+            let mut args: Vec<String> = ["--mode", "rpc-ui", "--no-title"].map(Into::into).into();
+            args.push(format!("--config={}", files.0.join("config.yml").to_string_lossy()));
+            let mut process = Process::asks(&program, &args, &folder).ok()?;
+            let says = async {
+                loop {
+                    let line = process.lines.recv().await?;
+                    if line["type"] == "available_commands_update" {
+                        return Some(line["commands"].clone());
+                    }
+                }
+            };
+            let all = timeout(LOOK, says).await.ok().flatten()?;
+>>>>>>> as-it-was
             let one = |it: &Value| Slash {
                 writes: format!("/{}", text(&it["name"])),
                 about: words::one_line(text(&it["description"]), 200),
@@ -180,26 +276,78 @@ impl Agent for Omp {
         Some("")
     }
 
-    fn read(&self, question: String, model: Option<String>) -> Later<'_, Option<Read>> {
+    fn read(&self, question: String, model: Option<String>, here: Option<Here>) -> Later<'_, Option<Read>> {
         Box::pin(async move {
+            let at = here.map(|it| (known_as(&it.model), it));
+            let model = at.as_ref().map(|it| it.0.clone()).or(model);
+            let env = at.as_ref().map(|(model, it)| reaches(model, it)).unwrap_or_default();
+            let env: Vec<_> = env.iter().map(|it| (&*it.0, &*it.1)).collect();
             let alone =
                 ["-p", "--mode=json", "--no-tools", "--no-session", "--no-title", "--no-extensions", "--no-skills"];
             let system = format!("--system-prompt={}", reads::ONLY);
+            let program = find(&self.program)?;
+            let here = model.clone().filter(|it| runs_here(it));
+            let files = match &here {
+                Some(model) => {
+                    let off = left_alone(&program, &env::temp_dir(), Some(model)).await.ok()?;
+                    Some(Files::new(off, None, Rights::Reads, false, Some(model)).ok()?)
+                }
+                None => None,
+            };
+            let config = files.as_ref().map(|it| format!("--config={}", it.0.join("config.yml").to_string_lossy()));
             let model = model.map(|it| format!("--model={it}"));
             let more = ["--no-rules", "--no-context-files", &system].into_iter().chain(model.as_deref());
+<<<<<<< the-base
             let args: Vec<_> = alone.into_iter().chain(more).collect();
             // Nothing of Nova's runs in it here, so SuperGrok would borrow the key of xAI.
             let plan = model.as_ref().is_some_and(|it| it.starts_with("--model=xai-oauth/"));
             let program = self.found()?.blank(if plan { &["XAI_API_KEY"] } else { &[] });
             reads::omp(&program.think(&args, question).await?)
+||||||| d0ad81d337
+            let args: Vec<_> = alone.into_iter().chain(more).collect();
+            reads::omp(&find(&self.program)?.think(&args, question).await?)
+=======
+            let args: Vec<_> = alone.into_iter().chain(more).chain(config.as_deref()).collect();
+            let within = if here.is_some() { Duration::from_secs(FIRST_WORD) + THINK } else { THINK };
+            reads::omp(&program.think_with(&args, &env, question, within).await?)
+>>>>>>> as-it-was
         })
     }
 
     fn start(&self, mut start: Start) -> Later<'_, Session> {
         Box::pin(async move {
+<<<<<<< the-base
             start.pick = ModelInfo::as_listed(&[], false, start.pick);
+||||||| d0ad81d337
+            if let Some(words) = start.pick.model.as_deref().and_then(barred) {
+                return talk::refuse(words);
+            }
+=======
+            let model = start.here.as_ref().map(|it| known_as(&it.model)).or(start.pick.model.clone());
+            if let Some(words) = model.as_deref().and_then(barred) {
+                return talk::refuse(words);
+            }
+            let only = model.as_deref().filter(|it| runs_here(it));
+>>>>>>> as-it-was
             let program = find(&self.program);
+<<<<<<< the-base
             let files = match Files::new(start.tools.as_ref(), start.rights, start.guarded, &[]) {
+||||||| d0ad81d337
+            let off = match &program {
+                Some(program) => switched_off(program, &start.folder).await,
+                None => vec![],
+            };
+            let files = match Files::new(off, start.tools.as_ref(), start.rights, start.guarded) {
+=======
+            let off = match &program {
+                Some(program) => match left_alone(program, &start.folder, only).await {
+                    Ok(off) => off,
+                    Err(words) => return talk::refuse(words),
+                },
+                None => vec![],
+            };
+            let files = match Files::new(off, start.tools.as_ref(), start.rights, start.guarded, only) {
+>>>>>>> as-it-was
                 Ok(files) => files,
                 Err(error) => return talk::refuse(format!("{LABEL} could not be started: {error}")),
             };
@@ -226,7 +374,7 @@ impl Agent for Omp {
             if start.tools.is_some() {
                 add("--extension", &files.0.to_string_lossy());
             }
-            if let Some(model) = &start.pick.model {
+            if let Some(model) = &model {
                 add("--model", model);
             }
             if let Some(effort) = &start.pick.effort {
@@ -239,7 +387,8 @@ impl Agent for Omp {
                 add("--append-system-prompt", both.as_deref().unwrap_or(&start.about));
             }
             let speak = Speaks {
-                model: start.pick.model.clone(),
+                model: model.clone(),
+                here: model.zip(start.here.clone()),
                 effort: start.pick.effort.clone(),
                 resume: start.resume.clone(),
                 kept: start.guarded.then(|| start.folder.clone()),
@@ -331,9 +480,58 @@ impl Omp {
     }
 }
 
+<<<<<<< the-base
 /// Each stands behind the plan that pays for it, as with other gateways: "ChatGPT / GPT-6.2 Sol". Or behind the key that
 /// does: "Gemini by key / Gemini 4 Neon".
 fn models(all: &[Value], by_key: &[String]) -> Vec<ModelInfo> {
+||||||| d0ad81d337
+/// Why this model is not used here, if it is not.
+fn barred(model: &str) -> Option<String> {
+    let who = model.split_once('/').map_or(model, |(who, _)| who);
+    let named = |all: &str| all.split_whitespace().any(|name| name == who);
+    (!named(OFFERED) || named(BARRED)).then(|| {
+        format!(
+            "Nova does not use {who} through {LABEL}. A plan belongs in its own program, such as Claude Code or Codex."
+        )
+    })
+}
+
+fn models(all: &[Value]) -> Vec<ModelInfo> {
+    let id = |model: &Value| format!("{}/{}", text(&model["provider"]), text(&model["id"]));
+=======
+/// One at an address of the person's own is reached the way that is for any program of this kind.
+fn known_as(model: &str) -> String {
+    let own = model.strip_prefix(local::OWN).and_then(|it| it.strip_prefix('/'));
+    own.map_or_else(|| model.into(), |name| format!("{}/{name}", local::STUDIO))
+}
+
+/// Its own words for where such a model is, for this run alone. It believes what a model could keep in mind, not what it was
+/// started with: without the number it never makes a talk shorter in time, and the model forgets its beginning.
+fn reaches(model: &str, Here { url, key, keeps, .. }: &Here) -> Vec<(String, String)> {
+    let (at, path) = match model.split('/').next().unwrap_or_default() {
+        local::OLLAMA => ("OLLAMA", ""),
+        local::LLAMA => ("LLAMA_CPP", ""),
+        _ => ("LM_STUDIO", "/v1"),
+    };
+    let keeps = (at == "OLLAMA" && *keeps > 0).then(|| ("OLLAMA_CONTEXT_LENGTH".into(), keeps.to_string()));
+    let key = key.as_ref().map(|key| (format!("{at}_API_KEY"), key.clone()));
+    [(format!("{at}_BASE_URL"), format!("{url}{path}"))].into_iter().chain(keeps).chain(key).collect()
+}
+
+/// Why this model is not used here, if it is not.
+fn barred(model: &str) -> Option<String> {
+    let who = model.split_once('/').map_or(model, |(who, _)| who);
+    let named = |all: &str| all.split_whitespace().any(|name| name == who);
+    (!named(OFFERED) || named(BARRED)).then(|| {
+        format!(
+            "Nova does not use {who} through {LABEL}. A plan belongs in its own program, such as Claude Code or Codex."
+        )
+    })
+}
+
+fn models(all: &[Value]) -> Vec<ModelInfo> {
+    let id = |model: &Value| format!("{}/{}", text(&model["provider"]), text(&model["id"]));
+>>>>>>> as-it-was
     let chat = |model: &&Value| model["kind"].as_str().is_none_or(|kind| kind == "chat");
     let info = |model: &Value| {
         let (who, name) = (nova_model::service(text(&model["provider"])), text(&model["name"]));
@@ -345,6 +543,7 @@ fn models(all: &[Value], by_key: &[String]) -> Vec<ModelInfo> {
             efforts: list(&model["thinking"]).iter().map(|effort| text(effort).into()).collect(),
             usual: None,
             is: None,
+            here: None,
         }
     };
     all.iter().filter(chat).map(info).collect()
@@ -354,6 +553,27 @@ fn models(all: &[Value], by_key: &[String]) -> Vec<ModelInfo> {
 fn works_with(state: &Value) -> Option<String> {
     let model = &state["model"];
     model["id"].as_str().map(|id| format!("{}/{id}", text(&model["provider"])))
+}
+
+/// The providers that a run has nothing to do with: what the person switched off, and with a model of this computer
+/// everybody else. It takes other models for its helpers, for titles and to make a talk shorter.
+async fn left_alone(program: &Program, folder: &Path, only: Option<&str>) -> Result<Vec<Value>, String> {
+    let Some(only) = only else { return Ok(switched_off(program, folder).await) };
+    // The person can have added some that nobody else knows, also without a model to talk with. Without the word for all kinds
+    // it leaves those out.
+    let all = async {
+        let said = program.print(&["models", "--kind", "all", "--json"], folder).await;
+        said.and_then(|it| serde_json::from_str::<Value>(&it).ok()).filter(|it| it["models"].is_array())
+    };
+    let (mut off, all) = tokio::join!(switched_off(program, folder), all);
+    let all = all.ok_or_else(|| {
+        format!("{LABEL} did not say which models it has, so nothing keeps this talk on your computer. Send it again, or update {LABEL}.")
+    })?;
+    let who = only.split('/').next().unwrap_or_default();
+    let known = OFFERED.split_whitespace().chain([JUDGES]);
+    let all: HashSet<&str> = list(&all["models"]).iter().map(|it| text(&it["provider"])).chain(known).collect();
+    off.extend(all.into_iter().filter(|it| *it != who && !it.is_empty()).map(Value::from));
+    Ok(off)
 }
 
 /// What Nova has a place of its own for. It would not hear that the model is another one now.
@@ -394,8 +614,21 @@ const KEYS: &str = "keys.js";
 struct Files(PathBuf);
 
 impl Files {
+<<<<<<< the-base
     /// `without`: whose models it leaves out.
     fn new(tools: Option<&Tools>, rights: Rights, guarded: bool, without: &[String]) -> io::Result<Self> {
+||||||| d0ad81d337
+    fn new(mut off: Vec<Value>, tools: Option<&Tools>, rights: Rights, guarded: bool) -> io::Result<Self> {
+=======
+    /// `only`: the one model that all of it is done with.
+    fn new(
+        mut off: Vec<Value>,
+        tools: Option<&Tools>,
+        rights: Rights,
+        guarded: bool,
+        only: Option<&str>,
+    ) -> io::Result<Self> {
+>>>>>>> as-it-was
         let files = Self(env::temp_dir().join(format!("nova-omp-{}", Uuid::now_v7())));
         fs::create_dir(&files.0)?;
         let mut config = json!({
@@ -435,6 +668,11 @@ impl Files {
         }
         if !without.is_empty() {
             config["disabledProviders"] = json!(without);
+        }
+        if let Some(only) = only {
+            config["modelRoles"] = ROLES.map(|role| (role.to_owned(), Value::from(only))).into_iter().collect();
+            config["retry"]["fallbackChains"] = json!({"judge": []});
+            config["providers"] = json!({"streamFirstEventTimeoutSeconds": FIRST_WORD});
         }
         // YAML takes JSON as it is.
         fs::write(files.0.join("config.yml"), config.to_string())?;
@@ -499,6 +737,8 @@ const LARGE: usize = 64 << 20;
 #[derive(Default)]
 struct Speaks {
     model: Option<String>,
+    /// It runs on this computer: its name there, and where.
+    here: Option<(String, Here)>,
     effort: Option<String>,
     resume: Option<String>,
     /// How much the model can keep in mind.
@@ -568,6 +808,10 @@ impl Speak for Speaks {
         LABEL
     }
 
+    fn surroundings(&self) -> Vec<(String, String)> {
+        self.here.as_ref().map(|(model, here)| reaches(model, here)).unwrap_or_default()
+    }
+
     fn open(&mut self, desk: &mut Desk) {
         desk.send(json!({"id": "protocol", "type": "negotiate_protocol", "protocolVersion": 2}));
         desk.send(json!({"id": "events", "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta"}));
@@ -577,7 +821,8 @@ impl Speak for Speaks {
         if let Some(resume) = &self.resume {
             // Asked for here and not at the start: here it says so when the talk is not there any more.
             let mut switch = json!({"id": SWITCH, "type": "switch_session", "sessionId": resume});
-            if let Some((who, model)) = self.model.as_deref().and_then(|model| model.split_once('/')) {
+            let model = self.here.as_ref().map(|it| &it.0).or(self.model.as_ref());
+            if let Some((who, model)) = model.and_then(|model| model.split_once('/')) {
                 (switch["provider"], switch["modelId"]) = (who.into(), model.into());
             }
             desk.send(switch);
@@ -597,7 +842,12 @@ impl Speak for Speaks {
         let (text, images) = words::with_images(text, &files, true);
         let id = format!("{SAY}{}", desk.prompt().unwrap_or_default());
         let say = json!({"id": id, "type": "prompt", "message": text, "images": images});
-        match pick.model.filter(|model| self.model.as_ref() != Some(model)) {
+        // One of this computer was settled as the program began. For another one a new program begins.
+        let model = match &self.here {
+            Some((name, _)) if pick.model.as_deref().is_some_and(runs_here) => Some(name.clone()),
+            _ => pick.model,
+        };
+        match model.filter(|model| self.model.as_ref() != Some(model)) {
             Some(model) => {
                 let (who, name) = model.split_once('/').unwrap_or_default();
                 self.models += 1;

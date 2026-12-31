@@ -48,6 +48,7 @@ mod leans;
 mod letters;
 mod line;
 mod list;
+pub mod locals;
 mod looks;
 mod made;
 mod models;
@@ -377,6 +378,9 @@ pub(crate) struct Host {
     pub plans: Vec<Used>,
     /// What goes on there for its sessions.
     jobs: Vec<nova_model::Job>,
+    /// The models that run there, and whether this link asked for them.
+    local: Option<nova_model::local::Local>,
+    local_asked: bool,
     /// What waits there for a word of the person, of all that came in.
     asking: came::Asking,
     /// When it was asked for them last.
@@ -471,6 +475,8 @@ enum Asked {
     Shelve(usize, Option<Ms>),
     /// What this one has that is new to that computer.
     MadeSince(usize),
+    /// What there is comes by itself.
+    Local,
     /// A piece of a file, up to here.
     Bring(Uuid, usize),
     /// What agents said to each other in this work, before this place.
@@ -1003,6 +1009,7 @@ impl Desk {
             Down::Again { page } => self.opened_again(page),
             // Whoever draws the line has these.
             Down::Busy(_) => {}
+            Down::Local(it) => self.heard_local(h, it),
             Down::Jobs(all) => self.heard_jobs(h, all),
             Down::Renewal(it) => self.heard_renewal(h, it),
             Down::Waits(all) => {
@@ -1187,7 +1194,7 @@ impl Desk {
         (it.id, it.name, it.laptop, it.made, it.system, it.nova) =
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
-        (it.start, it.there) = (Some(start), false);
+        (it.start, it.there, it.local_asked) = (Some(start), false, false);
         it.told.clear();
         self.tells_apart();
         let it = &mut self.hosts[h];
@@ -1562,6 +1569,7 @@ impl Desk {
         }
     }
 
+<<<<<<< the-base
     /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
         let mut agents = self.hosts[h].agents.clone();
@@ -1586,6 +1594,39 @@ impl Desk {
         self.show(Show::Control);
     }
 
+||||||| d0ad81d337
+=======
+    /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
+    fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        let mut agents = self.hosts[h].agents.clone();
+        let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
+        if !it.models.is_empty() || it.all {
+            agent.models = it.models;
+            if it.all {
+                agent.signed_in = it.signed_in;
+            }
+            // Nobody has to sign in for one that runs here.
+            if agent.models.iter().any(|it| it.here.is_some()) {
+                agent.signed_in = Some(true);
+            }
+        }
+        let other = agent.version.as_ref() != Some(&it.version);
+        agent.version = Some(it.version);
+        (agent.newer, agent.renewing, agent.renewed) = (it.newer, it.renewing, it.renewed);
+        (agent.stuck, agent.renew) = (it.stuck, it.renew);
+        if other {
+            // That check was of the one before.
+            self.hosts[h].health.remove(&nova_model::health::Part::Agent(it.agent));
+        }
+        self.agents_came(h, u64::MAX, agents);
+        self.agents_in(h);
+        self.models_came();
+        self.show(Show::Models);
+        self.show_boxes();
+        self.show(Show::Control);
+    }
+
+>>>>>>> as-it-was
     /// Another agent, or what is left of a plan, can be a way past a limit.
     fn ways_out(&mut self) {
         let any = self.things().any(|it| it.limit.is_some());
@@ -1675,7 +1716,7 @@ impl Desk {
                 self.show(Show::Control);
             }
             (Asked::Library, _) => _ = self.hosts[h].library.get_or_insert_default(),
-            (Asked::Spent | Asked::Logged | Asked::Made(_), _) => {}
+            (Asked::Spent | Asked::Logged | Asked::Made(_) | Asked::Local, _) => {}
             // An older computer does not know these two, and then it does without.
             (Asked::Shelve(from, last), Ok(Got::Shelved(knows))) => self.knows_until(h, from, last, knows),
             (Asked::MadeSince(to), Ok(Got::Library(all))) => self.shelve(h, to, all),

@@ -104,12 +104,205 @@ pub fn tells_again(nova: &mut Nova, of: ThingId, to: &[ThingId], words: &str) {
 /// The keyboard goes into the box of the talk that stands there, and in the list to the line where one was last.
 pub fn focus(doc: &mut Document, nova: &Nova, of: ThingId) {
     let Some(page) = doc.get_element_by_id(&page_id(of)) else { return };
+<<<<<<< the-base
     let to = match nova.desk.looked_at(of) {
         Some(_) => crate::press::drawn_in(doc, page, "div.helpers-talk:not(.bye) textarea.field:not([disabled])"),
         None => {
             let last = nova.see::<Mine>().0.get(&of).and_then(|it| it.last);
             let line = last.and_then(|it| doc.get_element_by_id(&line_id(it)));
             line.or_else(|| crate::press::drawn_in(doc, page, ".helpers-line"))
+||||||| d0ad81d337
+    let field = ["div.helpers-below:not(.bye) textarea.field:not([disabled])", ".helpers-all textarea"]
+        .into_iter()
+        .find_map(|what| crate::press::drawn_in(doc, page, what));
+    doc.focus(field.unwrap_or(page));
+}
+
+/// Who hears what is written to all: those at work, and when nobody works any more all of them.
+fn hear(all: &[Helper]) -> Vec<ThingId> {
+    let works: Vec<_> = all.iter().filter(|it| it.took.is_none()).filter_map(|it| it.thing).collect();
+    if works.is_empty() { all.iter().filter_map(|it| it.thing).collect() } else { works }
+}
+
+fn sends(nova: &mut Nova, of: ThingId) {
+    let words = std::mem::take(&mut state(nova, of).words);
+    if words.trim().is_empty() {
+        return;
+    }
+    let to = hear(&everybody(&nova.desk, of));
+    nova.act(|d| d.say_to_all(&to, words.trim()));
+    // Those within a program hear it through their session, and that has it.
+    let inside = to.iter().all(|it| nova.desk.thing(*it).is_some_and(|it| it.inside));
+    let name = nova.desk.thing(of).filter(|_| inside).map(|it| it.name.clone());
+    nova.tell(match name {
+        Some(name) => format!("{name} has your words"),
+        None => format!("{} have your words", words::many(to.len(), "helper", "helpers")),
+    });
+}
+
+/// Everybody whom this session sent, also those of whom its program says only that they were.
+fn everybody(d: &Desk, of: ThingId) -> Vec<Helper> {
+    let mut all = d.helpers_of(of);
+    all.extend(d.helping(of).into_iter().filter(|it| it.thing.is_none() && it.runs.is_none()));
+    for it in all.iter_mut().filter(|it| it.asks) {
+        it.question = it.thing.and_then(|id| d.question_of_helper(id)).unwrap_or_default();
+    }
+    all
+}
+
+/// The name of all of them and how they stand, in the words that the head of their block in the talk has.
+fn stands(all: &[Helper]) -> (String, String) {
+    let stand = Stand::helpers(all, now());
+    let ends = stand.ends;
+    let from = all.iter().map(|it| it.since).min();
+    let end = all.iter().filter_map(|it| Some(it.since + it.took?)).max();
+    let took = from.zip(end).map_or(0, |(from, end)| end - from);
+    let name = if stand.over() { ends.helped() } else { words::many(ends.all, "helper", "helpers") };
+    (name, marks::listed(&[&stand.asks().unwrap_or_default(), &stand.rest(took)]))
+}
+
+/// What a key in the page has to know.
+#[derive(Default)]
+struct Keys {
+    /// Those with a line, from top to bottom, and the one that is looked at.
+    all: Vec<ThingId>,
+    here: Option<ThingId>,
+    asks: Option<ByKey>,
+    /// Something was typed since it asks. Then a digit is a part of what one writes.
+    typed: bool,
+    /// Something lay over the window when the key went down.
+    over: bool,
+}
+
+/// Before the box hears it. Keys that mean something here do so only while the box is empty.
+fn key(doc: &mut Document, ev: &mut Event, of: ThingId) {
+    let over = doc.top_layer().is_some();
+    let page = ev.current;
+    let Some(keys) = doc.state_mut::<Keys>(page) else { return };
+    keys.over = over;
+    let (here, asks, typed) = (keys.here, keys.asks, keys.typed);
+    if over || ev.mods.shift || ev.mods.alt || ev.mods.primary || ev.mods.secondary {
+        return;
+    }
+    let Some(at) = doc.focused() else { return };
+    let field = doc.matches(at, "textarea.field");
+    if !field && at != page && doc.closest(at, ".helpers-list").is_none() || field && !doc.input_value(at).is_empty() {
+        return;
+    }
+    match ev.key {
+        Some(it @ (Key::Up | Key::Down)) => {
+            let Some(all) = doc.state::<Keys>(page).map(|it| &it.all) else { return };
+            let now = here.and_then(|here| all.iter().position(|it| *it == here));
+            let next = match (now, it == Key::Down) {
+                (None, true) => all.first(),
+                (None, false) => all.last(),
+                (Some(at), true) => all.get(at + 1),
+                (Some(at), false) => at.checked_sub(1).and_then(|at| all.get(at)),
+            };
+            let next = next.copied();
+            taken(ev);
+            if let Some(next) = next {
+                hand(doc, move |n| goes(n, of, next));
+            }
+=======
+    let field = ["div.helpers-below:not(.bye) textarea.field:not([disabled])", ".helpers-all textarea"]
+        .into_iter()
+        .find_map(|what| crate::press::drawn_in(doc, page, what));
+    doc.focus(field.unwrap_or(page));
+}
+
+/// Who hears what is written to all: those at work, and when nobody works any more all of them.
+fn hear(all: &[Helper]) -> Vec<ThingId> {
+    let works: Vec<_> = all.iter().filter(|it| it.took.is_none()).filter_map(|it| it.thing).collect();
+    if works.is_empty() { all.iter().filter_map(|it| it.thing).collect() } else { works }
+}
+
+/// Its session passes these words on. Some hear them themselves.
+fn through(nova: &Nova, helper: ThingId, words: &str) -> bool {
+    nova.desk.thing(helper).is_some_and(|it| it.inside) && !nova.desk.hears_itself(helper, words)
+}
+
+fn sends(nova: &mut Nova, of: ThingId) {
+    let words = std::mem::take(&mut state(nova, of).words);
+    if words.trim().is_empty() {
+        return;
+    }
+    let to = hear(&everybody(&nova.desk, of));
+    nova.act(|d| d.say_to_all(&to, words.trim()));
+    // Those within a program hear it through their session, and that has it.
+    let inside = to.iter().all(|it| through(nova, *it, &words));
+    let name = nova.desk.thing(of).filter(|_| inside).map(|it| it.name.clone());
+    nova.tell(match name {
+        Some(name) => format!("{name} has your words"),
+        None => format!("{} have your words", words::many(to.len(), "helper", "helpers")),
+    });
+}
+
+/// Everybody whom this session sent, also those of whom its program says only that they were.
+fn everybody(d: &Desk, of: ThingId) -> Vec<Helper> {
+    let mut all = d.helpers_of(of);
+    all.extend(d.helping(of).into_iter().filter(|it| it.thing.is_none() && it.runs.is_none()));
+    for it in all.iter_mut().filter(|it| it.asks) {
+        it.question = it.thing.and_then(|id| d.question_of_helper(id)).unwrap_or_default();
+    }
+    all
+}
+
+/// The name of all of them and how they stand, in the words that the head of their block in the talk has.
+fn stands(all: &[Helper]) -> (String, String) {
+    let stand = Stand::helpers(all, now());
+    let ends = stand.ends;
+    let from = all.iter().map(|it| it.since).min();
+    let end = all.iter().filter_map(|it| Some(it.since + it.took?)).max();
+    let took = from.zip(end).map_or(0, |(from, end)| end - from);
+    let name = if stand.over() { ends.helped() } else { words::many(ends.all, "helper", "helpers") };
+    (name, marks::listed(&[&stand.asks().unwrap_or_default(), &stand.rest(took)]))
+}
+
+/// What a key in the page has to know.
+#[derive(Default)]
+struct Keys {
+    /// Those with a line, from top to bottom, and the one that is looked at.
+    all: Vec<ThingId>,
+    here: Option<ThingId>,
+    asks: Option<ByKey>,
+    /// Something was typed since it asks. Then a digit is a part of what one writes.
+    typed: bool,
+    /// Something lay over the window when the key went down.
+    over: bool,
+}
+
+/// Before the box hears it. Keys that mean something here do so only while the box is empty.
+fn key(doc: &mut Document, ev: &mut Event, of: ThingId) {
+    let over = doc.top_layer().is_some();
+    let page = ev.current;
+    let Some(keys) = doc.state_mut::<Keys>(page) else { return };
+    keys.over = over;
+    let (here, asks, typed) = (keys.here, keys.asks, keys.typed);
+    if over || ev.mods.shift || ev.mods.alt || ev.mods.primary || ev.mods.secondary {
+        return;
+    }
+    let Some(at) = doc.focused() else { return };
+    let field = doc.matches(at, "textarea.field");
+    if !field && at != page && doc.closest(at, ".helpers-list").is_none() || field && !doc.input_value(at).is_empty() {
+        return;
+    }
+    match ev.key {
+        Some(it @ (Key::Up | Key::Down)) => {
+            let Some(all) = doc.state::<Keys>(page).map(|it| &it.all) else { return };
+            let now = here.and_then(|here| all.iter().position(|it| *it == here));
+            let next = match (now, it == Key::Down) {
+                (None, true) => all.first(),
+                (None, false) => all.last(),
+                (Some(at), true) => all.get(at + 1),
+                (Some(at), false) => at.checked_sub(1).and_then(|at| all.get(at)),
+            };
+            let next = next.copied();
+            taken(ev);
+            if let Some(next) = next {
+                hand(doc, move |n| goes(n, of, next));
+            }
+>>>>>>> as-it-was
         }
     };
     doc.focus(to.unwrap_or(page));
@@ -300,6 +493,256 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     if let Some(ran) = &one.ran {
         title = format!("{title}\n{ran}");
     }
+<<<<<<< the-base
+||||||| d0ad81d337
+    let mut lines = vec![];
+    for at in 0..GROUPS.len() {
+        let its: Vec<_> = all.iter().filter(|it| of(it) == at).collect();
+        if its.is_empty() {
+            continue;
+        }
+        lines.push(Line::Head(at, its.len()));
+        let whole = whole(at)
+            || here
+                .is_some_and(|here| its.iter().skip(if at == DONE { FEW } else { 0 }).any(|it| it.thing == Some(here)));
+        let more = its.len().saturating_sub(FEW);
+        if at == WAIT && its.len() > PILE && !whole {
+            lines.push(Line::Pile(its));
+        } else if at == DONE && more > 0 && !whole {
+            lines.extend(its.into_iter().take(FEW).map(Line::One));
+            lines.push(Line::More(at, more));
+        } else {
+            lines.extend(its.into_iter().map(Line::One));
+        }
+    }
+    lines
+}
+
+/// The program that the session works with.
+fn program(nova: &Nova, of: ThingId) -> String {
+    let agent = nova.desk.pick_of(of).map(|it| it.agent.clone()).unwrap_or_default();
+    nova.desk.agents(of).into_iter().flatten().find(|it| it.name == agent).map_or(agent, |it| it.label.clone())
+}
+
+/// The way back to the list, and who this is.
+fn its_head(doc: &mut Document, at: NodeId, of: ThingId, it: &Helper) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="helpers-head">
+            <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| back(n, of, true))}><i:arrow-left/></button>
+            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
+            <p class="helpers-many"><b class="fades">{&it.does}</b></p>
+            <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
+        </div>
+    )
+}
+
+fn head(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helper], over: bool) -> NodeId {
+    let (name, says) = stands(all);
+    let stops: Vec<_> = all.iter().filter_map(|it| it.thing).filter(|it| nova.desk.can_stop(*it)).collect();
+    let work = nova.desk.work_of(of);
+    let letters = nova.desk.last_letter(of).map(|_| match nova.desk.trace(work).map(|it| (it.many(), it.older)) {
+        Some((many @ 1.., older)) => format!(
+            "{many}{} {}",
+            if older { "+" } else { "" },
+            if many == 1 && !older { "message" } else { "messages" }
+        ),
+        _ => words::THEIR_MESSAGES.into(),
+    });
+    let takes: Vec<_> = all.iter().filter_map(|it| it.thing).collect();
+    ui!(retain doc, at =>
+        <div class="helpers-head">
+            <p class="helpers-many digits"><b>{name}</b><span class="fades">{says}</span></p>
+            if let Some(letters) = letters { <button class="act bare digits helpers-letters" on:click={press(move |n| trace::of_all(n, of))}>{letters}</button> }
+            if over { <button id="helpers-take" class="act main" title="Each of them goes along with your next message" on:click={press(move |n| takes_all(n, of, &takes))}>"Take all into the talk"</button> }
+            if !stops.is_empty() { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
+        </div>
+    )
+}
+
+/// They stand in the box of the session as what one named there. Nothing is sent.
+fn takes_all(nova: &mut Nova, of: ThingId, all: &[ThingId]) {
+    let mut files = nova.desk.paper(of).files.to_vec();
+    let new: Vec<_> = all.iter().map(|it| format!("{NAMED}{it}")).filter(|it| !files.contains(it)).collect();
+    files.extend(new);
+    nova.act_then_type(|d| {
+        d.attach(of, files);
+        d.go(View::Thing(of));
+    });
+}
+
+fn line(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Line) -> NodeId {
+    match it {
+        Line::Head(at_, many) => {
+            let name = GROUPS[*at_];
+            ui!(retain doc, at => <h3 class="helpers-group"><span>{name}</span><span class="digits">{many.to_string()}</span></h3>)
+        }
+        Line::One(it) => {
+            ui!(retain doc, at => <div class="helpers-one" memo={crew::Shows::of(nova, of, it)}>{|doc: &mut Document, at| crew::helps(doc, at, nova, of, it, false)}</div>)
+        }
+        Line::Pile(all) => {
+            let names: Vec<_> = all.iter().map(|it| &*it.does).collect();
+            let names = marks::listed(&names);
+            ui!(retain doc, at =>
+                <button class="helpers-pile" title={names.clone()} on:click={press(move |n| _ = state(n, of).whole.insert(WAIT))}>
+                    <span class="job-pile" style:--of={all.len().min(FEW)}>for it in all.iter().take(FEW), key = it.key() { <span>{|doc: &mut Document, at| crew::sign(doc, at, it)}</span> }</span>
+                    <span class="fades">{names}</span>
+                </button>
+            )
+        }
+        Line::More(group, many) => {
+            let group = *group;
+            ui!(retain doc, at => <button class="act bare job-more digits" on:click={press(move |n| _ = state(n, of).whole.insert(group))}>{format!("{many} more")}</button>)
+        }
+    }
+}
+
+/// All are done, and it reads as a report: what one was asked, and under that what came of it.
+fn came(doc: &mut Document, at: NodeId, of: ThingId, it: &Helper, asked: Option<&str>) -> NodeId {
+    let says = crew::does(it, None);
+    let to = it.thing;
+    let heard = marks::listed(&[&it.does, asked.unwrap_or_default(), &says]);
+    ui!(retain doc, at =>
+        <button class="helpers-came" disabled={to.is_none()} aria-label={heard} on:click={opens(move |n| if let Some(to) = to {
+            if n.desk.in_a_tab().is_some() { n.act_then_type(|d| d.look_beside(of, to)) } else { goes(n, of, to) }
+        })}>
+            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
+            <span class="helpers-found">if let Some(asked) = asked { <span class="helpers-asked fades">{asked}</span> }<span class="helpers-says">{says}</span></span>
+            <span class="helpers-who"><span class="fades from-right">{&it.does}</span><span class="digits">{words::clock(clock::seconds(it.since, it.since + it.took.unwrap_or(0)))}</span></span>
+        </button>
+    )
+}
+
+fn to_all(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helper], over: bool) -> NodeId {
+    let hears = hear(all);
+    let inside = !hears.is_empty() && hears.iter().all(|it| nova.desk.thing(*it).is_some_and(|it| it.inside));
+    let hint = if over { "Ask them something more".into() } else { says_to(&format!("all {}", hears.len())) };
+    let text = nova.see::<Mine>().0.get(&of).map_or("", |it| &*it.words);
+    let mut field = NodeId::default();
+=======
+    let mut lines = vec![];
+    for at in 0..GROUPS.len() {
+        let its: Vec<_> = all.iter().filter(|it| of(it) == at).collect();
+        if its.is_empty() {
+            continue;
+        }
+        lines.push(Line::Head(at, its.len()));
+        let whole = whole(at)
+            || here
+                .is_some_and(|here| its.iter().skip(if at == DONE { FEW } else { 0 }).any(|it| it.thing == Some(here)));
+        let more = its.len().saturating_sub(FEW);
+        if at == WAIT && its.len() > PILE && !whole {
+            lines.push(Line::Pile(its));
+        } else if at == DONE && more > 0 && !whole {
+            lines.extend(its.into_iter().take(FEW).map(Line::One));
+            lines.push(Line::More(at, more));
+        } else {
+            lines.extend(its.into_iter().map(Line::One));
+        }
+    }
+    lines
+}
+
+/// The program that the session works with.
+fn program(nova: &Nova, of: ThingId) -> String {
+    let agent = nova.desk.pick_of(of).map(|it| it.agent.clone()).unwrap_or_default();
+    nova.desk.agents(of).into_iter().flatten().find(|it| it.name == agent).map_or(agent, |it| it.label.clone())
+}
+
+/// The way back to the list, and who this is.
+fn its_head(doc: &mut Document, at: NodeId, of: ThingId, it: &Helper) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="helpers-head">
+            <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| back(n, of, true))}><i:arrow-left/></button>
+            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
+            <p class="helpers-many"><b class="fades">{&it.does}</b></p>
+            <span class="helper-time">{|doc: &mut Document, at| crew::time(doc, at, it)}</span>
+        </div>
+    )
+}
+
+fn head(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helper], over: bool) -> NodeId {
+    let (name, says) = stands(all);
+    let stops: Vec<_> = all.iter().filter_map(|it| it.thing).filter(|it| nova.desk.can_stop(*it)).collect();
+    let work = nova.desk.work_of(of);
+    let letters = nova.desk.last_letter(of).map(|_| match nova.desk.trace(work).map(|it| (it.many(), it.older)) {
+        Some((many @ 1.., older)) => format!(
+            "{many}{} {}",
+            if older { "+" } else { "" },
+            if many == 1 && !older { "message" } else { "messages" }
+        ),
+        _ => words::THEIR_MESSAGES.into(),
+    });
+    let takes: Vec<_> = all.iter().filter_map(|it| it.thing).collect();
+    ui!(retain doc, at =>
+        <div class="helpers-head">
+            <p class="helpers-many digits"><b>{name}</b><span class="fades">{says}</span></p>
+            if let Some(letters) = letters { <button class="act bare digits helpers-letters" on:click={press(move |n| trace::of_all(n, of))}>{letters}</button> }
+            if over { <button id="helpers-take" class="act main" title="Each of them goes along with your next message" on:click={press(move |n| takes_all(n, of, &takes))}>"Take all into the talk"</button> }
+            if !stops.is_empty() { <button id="helpers-stop" class="act bare" on:click={press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))}>"Stop all"</button> }
+        </div>
+    )
+}
+
+/// They stand in the box of the session as what one named there. Nothing is sent.
+fn takes_all(nova: &mut Nova, of: ThingId, all: &[ThingId]) {
+    let mut files = nova.desk.paper(of).files.to_vec();
+    let new: Vec<_> = all.iter().map(|it| format!("{NAMED}{it}")).filter(|it| !files.contains(it)).collect();
+    files.extend(new);
+    nova.act_then_type(|d| {
+        d.attach(of, files);
+        d.go(View::Thing(of));
+    });
+}
+
+fn line(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, it: &Line) -> NodeId {
+    match it {
+        Line::Head(at_, many) => {
+            let name = GROUPS[*at_];
+            ui!(retain doc, at => <h3 class="helpers-group"><span>{name}</span><span class="digits">{many.to_string()}</span></h3>)
+        }
+        Line::One(it) => {
+            ui!(retain doc, at => <div class="helpers-one" memo={crew::Shows::of(nova, of, it)}>{|doc: &mut Document, at| crew::helps(doc, at, nova, of, it, false)}</div>)
+        }
+        Line::Pile(all) => {
+            let names: Vec<_> = all.iter().map(|it| &*it.does).collect();
+            let names = marks::listed(&names);
+            ui!(retain doc, at =>
+                <button class="helpers-pile" title={names.clone()} on:click={press(move |n| _ = state(n, of).whole.insert(WAIT))}>
+                    <span class="job-pile" style:--of={all.len().min(FEW)}>for it in all.iter().take(FEW), key = it.key() { <span>{|doc: &mut Document, at| crew::sign(doc, at, it)}</span> }</span>
+                    <span class="fades">{names}</span>
+                </button>
+            )
+        }
+        Line::More(group, many) => {
+            let group = *group;
+            ui!(retain doc, at => <button class="act bare job-more digits" on:click={press(move |n| _ = state(n, of).whole.insert(group))}>{format!("{many} more")}</button>)
+        }
+    }
+}
+
+/// All are done, and it reads as a report: what one was asked, and under that what came of it.
+fn came(doc: &mut Document, at: NodeId, of: ThingId, it: &Helper, asked: Option<&str>) -> NodeId {
+    let says = crew::does(it, None);
+    let to = it.thing;
+    let heard = marks::listed(&[&it.does, asked.unwrap_or_default(), &says]);
+    ui!(retain doc, at =>
+        <button class="helpers-came" disabled={to.is_none()} aria-label={heard} on:click={opens(move |n| if let Some(to) = to {
+            if n.desk.in_a_tab().is_some() { n.act_then_type(|d| d.look_beside(of, to)) } else { goes(n, of, to) }
+        })}>
+            <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
+            <span class="helpers-found">if let Some(asked) = asked { <span class="helpers-asked fades">{asked}</span> }<span class="helpers-says">{says}</span></span>
+            <span class="helpers-who"><span class="fades from-right">{&it.does}</span><span class="digits">{words::clock(clock::seconds(it.since, it.since + it.took.unwrap_or(0)))}</span></span>
+        </button>
+    )
+}
+
+fn to_all(doc: &mut Document, at: NodeId, nova: &Nova, of: ThingId, all: &[Helper], over: bool) -> NodeId {
+    let hears = hear(all);
+    let hint = if over { "Ask them something more".into() } else { says_to(&format!("all {}", hears.len())) };
+    let text = nova.see::<Mine>().0.get(&of).map_or("", |it| &*it.words);
+    let inside = !hears.is_empty() && hears.iter().all(|it| through(nova, *it, text));
+    let mut field = NodeId::default();
+>>>>>>> as-it-was
     let node = ui!(retain doc, at =>
         <button id={line_id(to)} class={format!("helpers-line {class}")} title={title} on:click={opens(move |n| shows(n, of, to))}>
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
