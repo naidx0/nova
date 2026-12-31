@@ -390,6 +390,8 @@ async fn how_much_a_server_holds_is_said_to_who_asks() {
     p.leaves(one, &till).await;
     p.leaves(other, &blog).await;
     p.weighs(&[(&till, 1_800, 0), (&blog, 40, 0)]);
+    // An answer may be from a second ago.
+    p.w.wait(1_100).await;
     let (a, b) = (p.job(one), p.job(other));
     let of = |all: &[Weight], id: JobId| all.iter().find(|it| it.job == id).map(|it| it.mega);
     let all = p.held().await;

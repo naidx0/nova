@@ -63,14 +63,7 @@ impl Desk {
         let Some(mut it) = self.absent(h) else {
             let it = self.thing(thing)?;
             let (seen, on) = it.on.as_ref()?.away.zip(self.works_on(it))?;
-            return Some(Absent {
-                nick: on.nick,
-                made: on.made,
-                seen,
-                engine: false,
-                waits: false,
-                why: String::new(),
-            });
+            return Some(Absent { nick: on.nick, made: on.made, seen, engine: false, waits: false, why: String::new() });
         };
         it.waits |= self.room(thing).is_some_and(|room| room.may() >= May::Write);
         Some(it)

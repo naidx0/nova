@@ -24,6 +24,7 @@ mod goals;
 mod guest;
 mod health;
 mod history;
+mod holds;
 mod inside;
 mod jobs;
 mod leads;
@@ -384,6 +385,7 @@ struct Host {
     /// A window shows how busy this computer is.
     looked_at: Notify,
     takes: takes::Seen,
+    holding: holds::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
     errands: AtomicBool,
     /// Held as long as anything here can still write.
@@ -627,6 +629,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         brought: door::Brought::default(),
         looked_at: Notify::new(),
         takes: takes::Seen::default(),
+        holding: holds::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
         outside: other.as_ref().and_then(|door| door.outside()),
         errands: AtomicBool::new(true),
@@ -1520,6 +1523,7 @@ impl Host {
                     match it.act {
                         Act::Job { thing, job, .. } if job.0 == thing.0 => self.ends_command(thing),
                         Act::Job { job, on, .. } => self.job(job, on),
+                        Act::KeepJob { job, .. } => self.keeps_job(job),
                         Act::Settle { .. } | Act::With { .. } => self.look_at_jobs(),
                         _ => {}
                     }
@@ -1722,7 +1726,7 @@ impl Host {
                 give(got.map(Got::Paces).map_err(failed));
             }
             Get::Running => self.spawn(async move { give(Ok(Got::Running(host.running().await))) }),
-            Get::Holds => give(Ok(Got::Holds(vec![]))),
+            Get::Holds => _ = tokio::task::spawn_blocking(move || give(Ok(Got::Holds(host.holds())))),
             Get::Spent { since } => {
                 tokio::task::spawn_blocking(move || {
                     // Its own way into the file: a search meanwhile does not wait for it.
