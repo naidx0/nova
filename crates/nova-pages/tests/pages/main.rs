@@ -3,6 +3,7 @@
 
 mod agent;
 mod asks;
+mod away;
 mod extends;
 mod files;
 mod hangs;

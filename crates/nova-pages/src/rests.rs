@@ -29,6 +29,8 @@ const ASIDE: Duration = Duration::from_secs(600);
 const ASIDE_WITH_LITTLE: Duration = Duration::from_secs(300);
 /// After so long asleep the engine has said what a page weighs, if it can.
 const SAID: Duration = Duration::from_secs(30);
+/// So long out of sight one of the bar is put away, except for those used last.
+pub const ALONE: Duration = Duration::from_secs(1_800);
 const BREATH: Duration = Duration::from_secs(5);
 /// What one weighs when the engine cannot say it, in bytes.
 const UNKNOWN: u64 = 200 << 20;

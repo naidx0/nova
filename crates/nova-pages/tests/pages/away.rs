@@ -1,0 +1,173 @@
+//! A tab that nobody looked at for half an hour is put away: its program ends, and it loads again when somebody comes back. Here
+//! that takes seconds. What nobody could get back stays.
+
+use std::time::{Duration, Instant};
+
+use nova_pages::*;
+
+use crate::world::World;
+
+/// Half an hour in here.
+const LONG: Duration = Duration::from_secs(4);
+
+fn begins(w: &World) {
+    w.pages.has_memory(crate::world::roomy);
+    w.pages.away_after(LONG);
+}
+
+/// A tab of the person in which somebody did this, and which nobody has in the hand any more.
+fn left(w: &World, path: &str, does: &str) -> PageId {
+    let page = w.open_as(Profile::Mine, path);
+    if !does.is_empty() {
+        w.does(page, does);
+        w.pages.give_back(page);
+    }
+    page
+}
+
+/// Three that were used after all others. They stay, so one before them can go.
+fn three(w: &World) -> [PageId; 3] {
+    std::array::from_fn(|_| w.open_as(Profile::Mine, "/me"))
+}
+
+/// It rests before it sleeps, and sleeps before it goes.
+fn goes(w: &World, page: PageId, what: &str) {
+    let end = Instant::now() + Duration::from_secs(80);
+    while !w.pages.is_away(page) {
+        assert!(Instant::now() < end, "{what} is still loaded; heard {:?}", w.news.borrow());
+        w.wait(Duration::from_millis(500));
+    }
+}
+
+#[cfg_attr(windows, test)]
+fn a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let down = r#"scroll("down"); scroll("down"); return read("css=#out")"#;
+    let page = w.open_as(Profile::Mine, "/keeps");
+    let who = w.does(page, down);
+    let was = w.look(page, false);
+    w.pages.give_back(page);
+    let last = three(&w);
+    goes(&w, page, "one page");
+    w.wait(LONG * 2);
+    assert!(last.iter().all(|it| !w.pages.is_away(*it)), "the three used last are there");
+    w.clear();
+    assert_eq!(w.does(page, r#"return read("css=#out")"#), who, "what the site keeps for this page");
+    assert!(w.heard(page, |n| *n == News::Asleep(false)) && w.heard(page, |n| matches!(n, News::Loaded { .. })));
+    let sight = |look: &str| look.split("In sight: ").nth(1).and_then(|it| it.lines().next()).map(str::to_owned);
+    assert!(sight(&was).is_some(), "{was}");
+    w.until("the place where it was", || sight(&w.look(page, false)) == sight(&was));
+}
+
+/// Its words come late, and nothing else on it scrolls.
+#[cfg_attr(windows, test)]
+fn a_column_of_a_page_is_where_it_was_too() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let page = w.open_as(Profile::Mine, "/column");
+    let title = || {
+        let news = w.news.borrow();
+        news.iter().rev().find_map(|(id, n)| match n {
+            News::Title(title) if *id == page && title.starts_with("at ") => Some(title.clone()),
+            _ => None,
+        })
+    };
+    w.until("the column", || title().is_some());
+    w.does(page, r#"scroll("down")"#);
+    w.until("its place", || title().is_some_and(|it| it != "at 0"));
+    w.wait(Duration::from_secs(1));
+    let was = title();
+    w.pages.give_back(page);
+    three(&w);
+    goes(&w, page, "a page with a column");
+    w.clear();
+    w.does(page, "");
+    w.until("the place where it was", || title() == was);
+}
+
+/// One world for all of them, and one plain tab that shows when their time is over.
+#[cfg_attr(windows, test)]
+fn what_nobody_could_get_back_stays() {
+    let (data, w) = crate::world();
+    begins(&w);
+    std::fs::write(data.path().join("a.txt"), "words").expect("a file");
+    let stays = [
+        ("one with words in a field", left(&w, "/count", r#"type("Note", "not sent")"#)),
+        ("one that writes each letter itself", left(&w, "/writes", r#"press("Note"); key("a"); key("b")"#)),
+        ("one that asks before one leaves it", left(&w, "/draws", r#"press("Draw")"#)),
+        ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
+        ("one that an agent has", {
+            let page = w.open_as(Profile::Mine, "/count");
+            w.does(page, r#"press("Add")"#);
+            page
+        }),
+        ("one that is pinned", {
+            let page = w.open_as(Profile::Mine, "/me");
+            w.pages.stands(page, Stands::Pinned, None);
+            page
+        }),
+    ];
+    let plain = left(&w, "/count", r#"press("Add")"#);
+    // What was typed and taken out again keeps nobody.
+    let emptied = left(&w, "/count", r#"type("Note", "x"); type("Note", "")"#);
+    three(&w);
+    goes(&w, plain, "a plain one");
+    goes(&w, emptied, "one with an empty field");
+    // Longer than it takes to look again.
+    w.wait(Duration::from_secs(40));
+    for (what, page) in stays {
+        assert!(!w.pages.is_away(page), "{what} was put away");
+    }
+}
+
+/// Another window counts with this one: the computer has one memory, and the person one way to go to and fro.
+#[cfg_attr(windows, test)]
+fn the_three_used_last_are_three_of_all_windows() {
+    let (data, w) = crate::world();
+    begins(&w);
+    let other = World::new(data.path());
+    begins(&other);
+    let first = left(&w, "/me", "");
+    let second = left(&other, "/me", "");
+    let last = left(&w, "/me", "");
+    let there = [left(&other, "/me", ""), left(&other, "/me", "")];
+    let end = Instant::now() + Duration::from_secs(80);
+    while !(w.pages.is_away(first) && other.pages.is_away(second)) {
+        assert!(Instant::now() < end, "they are still loaded");
+        w.wait(Duration::from_millis(500));
+    }
+    w.wait(LONG * 2);
+    assert!(!w.pages.is_away(last) && there.iter().all(|it| !other.pages.is_away(*it)));
+}
+
+/// What stands in the window is in sight, however long nobody touches it. Two pages can stand there.
+#[cfg(windows)]
+#[test]
+fn two_pages_side_by_side_in_the_window_stay() {
+    let (_data, w) = crate::world();
+    begins(&w);
+    let room = crate::world::Room::new(w.window);
+    let both = [0, 500].map(|x| {
+        let page = w.open_as(Profile::Mine, "/me");
+        w.pages.stands(page, Stands::Open, Some(1));
+        w.pages.place(page, room.place([x, 0, x + 500, 500], 1.0, false));
+        page
+    });
+    let plain = left(&w, "/me", "");
+    three(&w);
+    goes(&w, plain, "a plain one");
+    w.wait(LONG * 2);
+    assert!(both.iter().all(|it| !w.pages.is_away(*it)));
+}
+
+#[cfg(target_os = "macos")]
+pub const ALL: &[(&str, fn())] = &[
+    (
+        "a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back",
+        a_tab_that_nobody_looks_at_goes_and_is_where_it_was_when_somebody_comes_back,
+    ),
+    ("a_column_of_a_page_is_where_it_was_too", a_column_of_a_page_is_where_it_was_too),
+    ("what_nobody_could_get_back_stays", what_nobody_could_get_back_stays),
+    ("the_three_used_last_are_three_of_all_windows", the_three_used_last_are_three_of_all_windows),
+];

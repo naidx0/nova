@@ -600,6 +600,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/hcaptcha.com/box" => page("<button>I am a person</button>"),
         "/key" => page("<button onclick=\"navigator.credentials.get({publicKey:{challenge:new Uint8Array(32),timeout:60000}}).catch(e=>out.textContent=e.name)\">Use a key</button><p id=out></p>"),
         "/keeps" => page("<div style='height:3000px'>Top</div><p id=out></p><script>sessionStorage.who??='first '+Math.random();out.textContent=sessionStorage.who</script>"),
+        // Its words stand in a column of their own, and come a while after the page, as in many a program of the web.
+        "/column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
+        // One that asks before it lets somebody go, once a thing was drawn there. And one that writes each letter itself.
+        "/draws" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=e=>e.preventDefault()'>Draw</button>"),
+        "/writes" => page("<div id=it contenteditable aria-label=Note style='width:300px;height:60px'></div><script>it.onkeydown=e=>{if(e.key.length===1){e.preventDefault();it.textContent+=e.key}}</script>"),
         "/windows" => page("<p id=out>-</p><button oncontextmenu=\"out.textContent='menu'\">Right</button><select aria-label=Pick><option>One<option>Two</select><input type=color aria-label=Paint><a href='mailto:a@example.org'>Write</a>"),
         "/paints" => page("<body style='background:#c00000'><script>let n=0;const t=setInterval(()=>{if(++n==40)clearInterval(t);document.body.style.background=n==40?'#008000':n%2?'#0000c0':'#c00000'},50)</script>"),
         "/picks" => page("<body style='margin:0'><select style='position:absolute;left:0;top:0;width:200px;height:40px' onchange='out.textContent=value'><option style='height:80px'>One<option style='height:80px'>Two</select><p id=out style='margin-top:300px'></p>"),

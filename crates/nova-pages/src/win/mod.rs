@@ -157,6 +157,8 @@ struct Inner {
     /// The sites that the person signed out of while there was no page to do it with.
     leaves: RefCell<Vec<String>>,
     memory: Cell<fn() -> crate::Memory>,
+    /// So long out of sight a tab of the person stays loaded.
+    alone: Cell<std::time::Duration>,
     /// The place of the pages that are shut in was made ready for the engine.
     shut_began: Cell<bool>,
     /// Where names and passwords of the person lie.
@@ -325,6 +327,7 @@ impl Pages {
             before_screen: screen::Before::default(),
             spare: Cell::new(None),
             memory: Cell::new(memory),
+            alone: Cell::new(crate::rests::ALONE),
             shut_began: Cell::new(false),
             logins: RefCell::default(),
             allowed: RefCell::default(),

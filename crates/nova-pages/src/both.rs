@@ -268,6 +268,17 @@ impl Pages {
         self.0.memory.set(says);
     }
 
+    /// How long a tab of the person stays loaded out of sight, for the tests and for what measures.
+    pub fn away_after(&self, time: Duration) {
+        self.0.alone.set(time);
+    }
+
+    /// Whether its program was let go, for the tests.
+    #[cfg(debug_assertions)]
+    pub fn is_away(&self, id: PageId) -> bool {
+        self.0.page(id).is_some_and(|page| page.away.get())
+    }
+
     /// How this page stands in the window and in which tab, which decides for how long it stays loaded.
     pub fn stands(&self, id: PageId, how: Stands, tab: Option<u64>) {
         if let Some(page) = self.0.page(id) {

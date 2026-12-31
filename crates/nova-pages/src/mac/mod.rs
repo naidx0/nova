@@ -91,6 +91,8 @@ struct Inner {
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
     memory: Cell<fn() -> crate::Memory>,
+    /// So long out of sight a tab of the person stays loaded.
+    alone: Cell<std::time::Duration>,
     /// Nobody sees the window.
     covered: Cell<bool>,
     /// It has the keyboard of the person.
@@ -163,6 +165,7 @@ impl Pages {
             downloads: RefCell::default(),
             spare: Cell::new(None),
             memory: Cell::new(rest::memory),
+            alone: Cell::new(crate::rests::ALONE),
             covered: Cell::new(false),
             front: Cell::new(false),
             timers: RefCell::default(),
