@@ -1186,7 +1186,8 @@ fn the_windows_own_mouse_goes_to_the_page_under_it() {
     assert_eq!(read("n"), "0", "one from before is nothing for the page");
 }
 
-/// Fingers on a touchpad come as many small turns of a wheel, about one for each picture of a fast screen.
+/// Fingers on a touchpad come as many small turns of a wheel. All of them arrive, and as one even movement: told to go by just as
+/// much at once, over `Input.dispatchMouseEvent`, the page came with every tenth picture late and in steps of up to 82 points.
 #[test]
 fn a_page_goes_with_the_fingers_on_a_touchpad() {
     // As on every computer with a person at it: a server has all movement switched off.
@@ -1221,10 +1222,11 @@ fn a_page_goes_with_the_fingers_on_a_touchpad() {
         let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
         let n = |it: &serde_json::Value| it.as_f64().expect("a number") * zoom;
         // A notch is three lines of 100 / 3, on every page and at every size.
-        let (asks, went, behind) = (many as f64 * 14.0 / 120.0 * 100.0, n(&is["went"]), n(&is["behind"][1]));
-        println!("scale {scale}, zoom {zoom}: asked {asks:.0}, went {went:.0}, at most {behind:.0} behind; {told}");
-        if (went - asks).abs() > 3.0 || behind > 100.0 {
-            faults.push(format!("scale {scale}, zoom {zoom}: {went:.0} of {asks:.0}, {behind:.0} behind"));
+        let (asks, went, step) = (many as f64 * 14.0 / 120.0 * 100.0, n(&is["went"]), n(&is["step"][1]));
+        println!("scale {scale}, zoom {zoom}: asked {asks:.0}, went {went:.0}, steps of up to {step:.0}; {told}");
+        // In 19 of 20 pictures it goes by two turns, 47 points, and a slow computer leaves one out now and then.
+        if (went - asks).abs() > 3.0 || step > 50.0 {
+            faults.push(format!("scale {scale}, zoom {zoom}: {went:.0} of {asks:.0}, steps of up to {step:.0}"));
         }
     }
     assert!(faults.is_empty(), "{faults:?}");
@@ -1255,6 +1257,33 @@ fn a_wheel_over_a_page_is_the_pages_alone() {
     w.wait(Duration::from_millis(400));
     wheel(-120);
     assert_eq!(world::wheels(), 1, "nothing of a page lies there");
+}
+
+/// The bar of a page is pulled, or words are marked in it: the window drew itself anew for each step of the hand.
+#[test]
+fn what_is_pulled_in_a_page_is_the_pages_alone() {
+    let (_data, w) = world();
+    let room = Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/tall");
+    w.pages.place(page, room.place([100, 50, 700, 500], 1.0, false));
+    w.sends(WM_MOUSEMOVE, 0, (300, 300));
+    w.pages.under_pointer(Some(page));
+    w.wait(Duration::from_millis(400));
+    let pulls = || (0..10).for_each(|n| w.sends(WM_MOUSEMOVE, 1, (300, 310 + 5 * n)));
+    w.sends(WM_LBUTTONDOWN, 1, (300, 300));
+    world::moves();
+    pulls();
+    assert_eq!(world::moves(), 0, "the window has nothing to do with it");
+    w.sends(WM_LBUTTONUP, 0, (300, 355));
+    w.sends(WM_MOUSEMOVE, 0, (300, 356));
+    assert_eq!(world::moves(), 1, "the hand is free again");
+    // What is taken in the window and pulled across the page stays the window's.
+    w.pages.under_pointer(None);
+    w.sends(WM_LBUTTONDOWN, 1, (20, 20));
+    w.pages.under_pointer(Some(page));
+    pulls();
+    assert_eq!(world::moves(), 10, "it is the window's");
+    w.sends(WM_LBUTTONUP, 0, (300, 355));
 }
 
 #[test]

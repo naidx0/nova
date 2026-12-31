@@ -115,16 +115,24 @@ impl Data {
     }
 }
 
-thread_local! { static WHEELS: Cell<usize> = const { Cell::new(0) }; }
+thread_local! { static WHEELS: Cell<usize> = const { Cell::new(0) }; static MOVES: Cell<usize> = const { Cell::new(0) }; }
 
 /// How many turns of the wheel the window itself got to hear since the last look.
 pub fn wheels() -> usize {
     WHEELS.take()
 }
 
+/// The same of the pointer's movements.
+pub fn moves() -> usize {
+    MOVES.take()
+}
+
 unsafe extern "system" fn plain(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if message == WM_MOUSEWHEEL {
         WHEELS.set(WHEELS.get() + 1);
+    }
+    if message == WM_MOUSEMOVE {
+        MOVES.set(MOVES.get() + 1);
     }
     // SAFETY: Windows calls this with a live window.
     unsafe { DefWindowProcW(window, message, w, l) }
