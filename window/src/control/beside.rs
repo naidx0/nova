@@ -110,6 +110,11 @@ fn writes(doc: &Document) -> bool {
     doc.focused().is_some_and(|it| doc.matches(it, "textarea, input"))
 }
 
+/// One says there what one looks for. That is no answer, and its word goes along to the other place.
+fn looks(doc: &Document) -> bool {
+    doc.focused().is_some_and(|it| doc.matches(it, super::came::FIELD))
+}
+
 /// What fades has no names any more: a field of the same name is looked for in the new place.
 fn forgets(doc: &mut Document, at: NodeId) {
     for it in doc.query_all_in(at, "[id]").unwrap_or_default() {
@@ -304,7 +309,7 @@ pub fn turn(nova: &mut Nova) {
         return;
     }
     nova.later(move |doc, _| {
-        if has_keys(doc) && writes(doc) {
+        if has_keys(doc) && writes(doc) && !looks(doc) {
             return;
         }
         let stood = Stood::of(doc);

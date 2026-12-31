@@ -1036,6 +1036,8 @@ const BOTH: f32 = 1060.0;
 /// step shows that of the line that is chosen.
 fn goes_on(nova: &mut Nova, by: isize, shows: bool) {
     change(nova, |page, d| {
+        // One that is read there already goes on with the line.
+        let shows = shows || page.reading();
         let is = page.here().filter(|it| shows && !page.reading() && !matches!(it, InTable::Same(_)));
         if is.is_none() {
             page.moves(d, by, false);
