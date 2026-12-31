@@ -3,7 +3,7 @@
 
 use nova_changes::find;
 use reads::{each, name};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Command, sync::Mutex};
 
 #[path = "../src/index.rs"]
 mod reads;
@@ -22,7 +22,7 @@ fn git(at: &Path, args: &[&str]) -> Vec<u8> {
 fn both(root: &Path) -> (Option<Files>, Files) {
     let mut mine = vec![];
     let word = |it: &[u8]| String::from_utf8_lossy(it).into_owned();
-    let read = each(&root.join(".git/index"), |it| mine.push((word(it.path), it.id())));
+    let read = each(&root.join(".git/index"), &Mutex::default(), |it| mine.push((word(it.path), it.id())));
     let theirs = word(&git(root, &["ls-files", "--stage", "-z"]));
     let theirs = theirs.split_terminator('\0').filter_map(|it| {
         let (about, path) = it.split_once('\t')?;
@@ -76,12 +76,12 @@ fn an_index_is_read_as_git_reads_it_or_not_at_all() {
             let mut broken = whole.clone();
             broken[place] ^= 1;
             fs::write(&at, broken).unwrap();
-            assert!(each(&at, |_| ()).is_none(), "{what} is another");
+            assert!(each(&at, &Mutex::default(), |_| ()).is_none(), "{what} is another");
         }
         fs::write(&at, &whole[..whole.len() / 2]).unwrap();
-        assert!(each(&at, |_| ()).is_none(), "half of one");
+        assert!(each(&at, &Mutex::default(), |_| ()).is_none(), "half of one");
         fs::write(&at, "").unwrap();
-        assert!(each(&at, |_| ()).is_none(), "nothing in it");
+        assert!(each(&at, &Mutex::default(), |_| ()).is_none(), "nothing in it");
         fs::write(&at, whole).unwrap();
 
         git(root, &["reset", "-q", "--hard"]);
@@ -89,7 +89,7 @@ fn an_index_is_read_as_git_reads_it_or_not_at_all() {
         assert!(both(root).0.is_none(), "the rest of it lies in another file");
         git(root, &["update-index", "--no-split-index"]);
         git(root, &["sparse-checkout", "init", "--cone", "--sparse-index"]);
-        assert!(each(&at, |_| ()).is_none(), "a folder stands there for its files");
+        assert!(each(&at, &Mutex::default(), |_| ()).is_none(), "a folder stands there for its files");
     }
 }
 

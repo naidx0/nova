@@ -47,9 +47,9 @@ pub struct Folder {
     known: Mutex<Option<Arc<Known>>>,
 }
 
-type Stamp = Option<(u64, Option<SystemTime>)>;
+pub type Stamp = Option<(u64, Option<SystemTime>)>;
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Known {
     /// Every file that they came from, and how it was.
     from: Vec<(PathBuf, Stamp)>,
@@ -69,6 +69,17 @@ impl Known {
         self.all.get(name).map(|it| it.trim_end_matches(['\n', '\r'])).filter(|it| !it.is_empty())
     }
 
+    /// Something stands there, if only its name.
+    pub fn has(&self, name: &str) -> bool {
+        self.all.contains_key(name)
+    }
+
+    /// Every place that something is set for, as `git remote` lists them.
+    pub fn remotes(&self) -> Vec<&str> {
+        let all = self.all.keys().filter_map(|it| Some(it.strip_prefix("remote.")?.rsplit_once('.')?.0));
+        all.filter(|it| !it.starts_with('/')).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// Files of the person and of the computer that can say how one below `root` is kept. None: only git knows where they are.
     pub fn attributes(&self, root: &Path) -> Option<Vec<PathBuf>> {
         let home = env::home_dir().unwrap_or_default();
@@ -81,7 +92,7 @@ impl Known {
                 set.map_or(home.join(".config"), PathBuf::from).join("git/attributes")
             }
         };
-        if self.all.contains_key("attr.tree") {
+        if self.has("attr.tree") {
             return None;
         }
         let places = ["/etc", "/usr/local/etc", "/opt/homebrew/etc", "/opt/local/etc"].map(PathBuf::from);
@@ -97,7 +108,7 @@ pub fn given(known: Option<&Known>, pressed: bool) -> String {
     format!("{}{watch}{closes}", if pressed { PRESSED } else { LOOKS })
 }
 
-fn stamp(file: &Path) -> Stamp {
+pub fn stamp(file: &Path) -> Stamp {
     fs::metadata(file).ok().map(|it| (it.len(), it.modified().ok()))
 }
 

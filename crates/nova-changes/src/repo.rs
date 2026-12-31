@@ -5,6 +5,7 @@
 
 use crate::{
     git::{Program, Result, Talk, complaint, no},
+    here::{Here, Said},
     index,
     patch::{KINDS, OF_FILES},
     settings,
@@ -16,7 +17,7 @@ use std::{
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
@@ -82,7 +83,12 @@ pub struct Repo {
     known: Known,
     /// Where turns began that still go on, by their trees: what Nova's index had there of each file that was put into it since.
     since: BTreeMap<String, BTreeMap<String, Option<String>>>,
+    /// The last commit and the branch in git's words, as the last look at the folder found them.
+    pub stands: Option<(Option<String>, Option<String>)>,
+    pub here: Option<Arc<Here>>,
+    pub said: Said,
     talk: Option<Talking>,
+    sound: Mutex<Option<index::Sound>>,
     /// In a copy: what lies there and git leaves out, and repositories in it. Not what tools built.
     pub apart: Option<Vec<String>>,
 }
@@ -209,8 +215,25 @@ impl Repo {
             let _ = fs::remove_file(old.path());
         }
         let apart = project.map(|_| vec![]);
-        let (converts, known, since, talk) = (None, Known::default(), BTreeMap::new(), None);
-        Ok(Self { root, git_dir, own, git, mine, set, index, info, converts, known, since, talk, apart })
+        Ok(Self {
+            root,
+            git_dir,
+            own,
+            git,
+            mine,
+            set,
+            index,
+            info,
+            converts: None,
+            known: Known::default(),
+            since: BTreeMap::new(),
+            stands: None,
+            here: None,
+            said: Said::default(),
+            talk: None,
+            sound: Mutex::default(),
+            apart,
+        })
     }
 
     pub fn head(&self) -> Option<String> {
@@ -218,8 +241,14 @@ impl Repo {
         self.git.word(&["rev-parse", "--verify", "--quiet", "HEAD"]).ok().filter(|h| !h.is_empty())
     }
 
-    pub fn empty(&self) -> Result<String> {
-        self.mine.name(&["mktree"], b"")
+    /// The tree in which nothing is, by a name as long as this one.
+    pub fn empty(like: &str) -> String {
+        EMPTY[usize::from(like.len() == 64)].to_owned()
+    }
+
+    /// What all checkouts of this repository have together.
+    pub fn common(&self) -> PathBuf {
+        self.info.parent().and_then(Path::parent).unwrap_or(&self.own).to_owned()
     }
 
     /// Where a path of git's lies.
@@ -395,7 +424,9 @@ impl Repo {
         };
         let head = records(&said.out).find_map(|r| words(r.strip_prefix(b"# branch.oid ")?));
         let head = head.filter(|h| self.git_dir.is_some() && !h.starts_with('(')).map(str::to_owned);
+        let word = records(&said.out).find_map(|r| words(r.strip_prefix(b"# branch.head ")?));
         let mut changed: Vec<_> = records(&said.out).filter_map(&mut path).collect();
+        (self.here, self.stands) = (None, Some((head.clone(), word.map(str::to_owned))));
         // On a case-insensitive volume git reports the new spelling but can still open the old one.
         if !fresh.is_empty() {
             let mut names = HashMap::<_, Vec<&str>>::new();
@@ -445,7 +476,7 @@ impl Repo {
 
     /// Every file of Nova's index, read without git. None: git has to say it.
     fn each(&self, one: impl FnMut(index::Entry)) -> Option<()> {
-        index::each(&self.own.join(INDEX.as_path()), one)
+        index::each(&self.own.join(INDEX.as_path()), &self.sound, one)
     }
 
     /// A turn begins, and all lies there as in this tree.

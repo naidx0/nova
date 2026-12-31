@@ -12,6 +12,7 @@ mod copy;
 mod edit;
 mod git;
 mod goal;
+mod here;
 mod index;
 mod lines;
 mod noted;
