@@ -355,6 +355,8 @@ fn what_one_left_in_a_talk_is_there_an_hour_later() {
         let input = s.window.ui.node(s.one(&format!("#{}", box_id(talk)))).input();
         (sees(s).0, input.value().to_owned(), input.caret(), input.anchor())
     };
+    // The steps of the newest turn stand open until one comes back.
+    trip(&mut s, 1.0);
     s.wheel(".talk-scroll", -50_000.0);
     s.run(300.0);
     for opens in [".took", ".told-quiet"] {
@@ -421,8 +423,10 @@ fn changes(s: &mut Screen) -> ThingId {
     let lines = |of: &str| (0..30).map(|n| format!("let {of}_{n} = {n};\\n")).collect::<String>();
     s.press("#new-tab");
     s.say(&format!("edit src/pay.ts {}\nsay It is changed.", lines("sum")));
-    s.until("a turn is over", |s| s.window.nova.desk.running().is_empty() && s.says(".answer").contains("It is changed."));
-    s.say(&format!("read src/pay.ts\nran npm test => {}\nhold", lines("ok")));
+    s.until("a turn is over", |s| {
+        s.window.nova.desk.running().is_empty() && s.says(".answer").contains("It is changed.")
+    });
+    s.say(&format!("ran npm run lint => {}\nran npm test => {}\nhold", lines("lint"), lines("ok")));
     s.until("it ran", |s| s.says(".told-says").contains("ok_29 "));
     s.window.nova.here().unwrap()
 }
@@ -463,6 +467,13 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     assert!(file.contains(says) && file.contains("sum_29 "), "{file}");
     let copied = s.copies_all();
     assert!(copied.contains(says), "{copied}");
+    // So does a step of the turn that goes on, once it is opened.
+    let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
+    let step = s.all(".told-now button").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    s.press_with(step, stencil_ui::PointerButton::Primary);
+    s.run(500.0);
+    let came = s.says(".told-now.told-open .told-came");
+    assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");
 }
 
 /// So much one tab may hold that nobody looked at for five minutes.
@@ -488,8 +499,8 @@ fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
         goes_by(&mut s, 301.0);
         [at_once, settled(&mut s)]
     };
-    // The first ones also fill what is there once for all.
-    let [_, was, is] = [(0, 4), (4, 4), (8, 8)].map(|(from, many)| rests(from, many));
+    // The first ones also fill what is there once for all, the room of the tiny pictures too.
+    let [_, was, is] = [(0, 4), (4, 8), (12, 8)].map(|(from, many)| rests(from, many));
     let [at_once, later] = [0, 1].map(|n| is[n].saturating_sub(was[n]) / 8);
     println!("each talk holds {at_once} bytes at once, and {later} after five minutes");
     assert!(later < MOST, "each talk holds {later} bytes after five minutes, and {at_once} before");
