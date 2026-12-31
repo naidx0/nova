@@ -65,12 +65,14 @@ fn first(it: &Sum) -> Option<String> {
     (!comes.is_empty()).then(|| format!("{} {is} installed first", words::and(comes)))
 }
 
-/// What works through the other computers, in one line.
+/// What works through the other computers, in one line. With one that is away it waits.
 fn through(d: &Desk, it: &Sum) -> Option<String> {
-    let mut all: Vec<_> = it.through.iter().map(|(at, n)| format!("{n} through {}", d.nick(*at))).collect();
-    let first = all.first_mut()?;
-    *first = format!("Works {first}");
-    Some(words::and(all))
+    let one = |&(at, n): &(usize, usize)| {
+        let ends = if n == 1 { "s" } else { "" };
+        let does = if d.absent(at).is_some() { format!("wait{ends} for") } else { format!("work{ends} through") };
+        format!("{n} {does} {}", d.nick(at))
+    };
+    (!it.through.is_empty()).then(|| words::and(it.through.iter().map(one).collect()))
 }
 
 /// What is simply there. Only what the person has.
