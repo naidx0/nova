@@ -10,7 +10,9 @@ use nova_model::ThingId;
 use stencil_math::Vec2;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{Below, GONE, HOLD_STILL, IN_ROOM, Over, Plate, To, is_over, is_settled, is_there, lies_there, refuses};
+use super::{
+    Below, ELSEWHERE, GONE, HOLD_STILL, IN_ROOM, Over, Plate, To, is_over, is_settled, is_there, lies_there, refuses,
+};
 use super::{at_side, begins, in_pane, moving, opens_beside, says, says_row, talks};
 use crate::files;
 use crate::nova::Nova;
@@ -130,8 +132,7 @@ impl Taken for Files {
         match table::does(What::Page, place) {
             Does::Gives => {
                 let thing = whose.filter(|it| talks(nova, *it))?;
-                let away =
-                    self.far.filter(|from| !nova.desk.on_one_computer(*from, thing)).map(|_| "On another computer");
+                let away = self.far.filter(|from| !nova.desk.on_one_computer(*from, thing)).map(|_| ELSEWHERE);
                 Some(match refuses(nova, thing).or(away) {
                     Some(why) => is_over(nova, To::No, why.into(), light, row, was),
                     None if place == Place::Box => {
@@ -214,7 +215,7 @@ impl Files {
     ) {
         let had = nova.desk.paper(thing).files.len();
         if self.far.is_some() {
-            given::stands(nova, thing, all)
+            given::lies_there(nova, thing, all)
         } else {
             given::put(nova, thing, all)
         }

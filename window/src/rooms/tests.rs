@@ -257,9 +257,13 @@ fn a_tab_of_my_chrome_is_never_lent_into_somebody_elses_room() {
 
 /// The letter of the boat over the first session of the list, and let go.
 fn pulls_the_boat(s: &mut Screen) {
+    pulls_the(s, "The boat");
+}
+
+fn pulls_the(s: &mut Screen, letter: &str) {
     opens(s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
-    let (from, to) = (s.middle(row_of(s, "The boat")), s.middle(s.one(".session .what")));
+    let (from, to) = (s.middle(row_of(s, letter)), s.middle(s.one(".session .what")));
     s.pulls(from, to);
     s.run(300.0);
 }
@@ -286,6 +290,28 @@ fn a_letter_goes_into_a_room_only_after_who_will_see_it_was_said() {
     two.a.say("@agent What is left for me?");
     two.here("the agent has it", |s| s.log().contains(nova_model::FROM_INBOX));
     assert!(two.a.all("#gives-yes").is_empty(), "it was said already");
+}
+
+/// The sheet asks before it is shared, for what it names and for nothing else in the box.
+#[test]
+fn each_letter_in_the_box_is_asked_about_by_its_name() {
+    let mut two = Two::with(boat);
+    let thing = two.thing;
+    pulls_the_boat(&mut two.a);
+    two.a.press(".session .what");
+    two.comes(&[], "Ben");
+    escape(&mut two.a);
+    pulls_the(&mut two.a, "Your order");
+    assert!(two.a.says(".deletes").contains("Your order\" to Ben?"), "{}", two.a.says(".deletes"));
+    two.a.press("#gives-yes");
+    two.a.run(300.0);
+    assert_eq!(two.a.window.nova.desk.paper(thing).files.len(), 2);
+    two.a.press(".session .what");
+    two.a.say("@agent What is left for me?");
+    two.here("the question", |s| s.says(".deletes").contains("The boat for the week in May\" to Ben?"));
+    assert!(!two.a.log().contains(nova_model::FROM_INBOX));
+    two.a.press("#gives-yes");
+    two.here("the agent has both", |s| s.log().contains(nova_model::FROM_INBOX));
 }
 
 /// The session of somebody else does not light up, and the hand says why. Let go there it goes back.
@@ -1136,4 +1162,50 @@ fn a_guest_sees_nothing_of_what_works_where() {
         assert!(!says.contains(word), "{word} in {says}");
     }
     assert_eq!(two.b.window.nova.desk.own_computers().len(), 1);
+}
+
+/// By hand the card says who gets it before one lets go. Nothing says so in the menu, so it asks before it is shared, and
+/// tells what became of it.
+#[test]
+fn from_the_menu_it_asks_before_it_is_shared() {
+    use crate::float::Under;
+    use crate::gives;
+    let mut two = Two::new();
+    two.comes(&["#may-ask"], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let terminal = shells::shell(&mut two.a);
+    two.a.window.nova.act(|d| d.go(View::Thing(thing)));
+    let to = two.a.window.nova.desk.thing(thing).unwrap().name.clone();
+    for search in [false, true] {
+        for (answer, there) in [("#gives-no", false), ("#gives-yes", true)] {
+            let was = card(&two.a, thing).map(|it| it.id);
+            let given = gives::held(&two.a.window.nova, terminal).unwrap();
+            gives::chooses(&mut two.a.window.nova, given, Under::Node("tabs".into()));
+            two.a.run(300.0);
+            if search {
+                two.a.choose("Search sessions");
+                two.a.run(400.0);
+                two.a.types(&to[..5]);
+                two.a.until("it is found", |s| s.all(".hit").len() == 1);
+                two.a.key(Key::Enter, Modifiers::default());
+            } else {
+                two.a.choose(&to);
+            }
+            two.a.run(300.0);
+            assert!(two.a.says(".deletes").contains("Shop\" to Ben?"), "{}", two.a.text());
+            assert_eq!(card(&two.a, thing).map(|it| it.id), was, "not before the answer");
+            two.a.press(answer);
+            if there {
+                two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
+                assert_eq!(two.a.window.nova.note(), Some("Shared with Ben."));
+                let id = card(&two.a, thing).unwrap().id;
+                two.a.window.nova.act(|d| d.unshare(thing, id));
+                two.here("it is shared no more", |s| card(s, thing).is_some_and(|it| !it.open));
+            } else {
+                two.a.run(300.0);
+                assert_eq!(card(&two.a, thing).map(|it| it.id), was);
+            }
+        }
+    }
 }

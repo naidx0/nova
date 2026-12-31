@@ -76,7 +76,7 @@ impl Desk {
     /// When the next few may go. Nothing: none waits, or nobody is here, and whoever comes says so.
     pub(crate) fn tidies_next(&self) -> Option<Ms> {
         let last = self.hands.last.filter(|last| (0..AWAY).contains(&(self.now - last)))?;
-        let still = !self.list.hold && !self.places.walks() && !(self.focus && self.hands.in_page);
+        let still = !self.stands_still() && !self.places.walks() && !(self.focus && self.hands.in_page);
         let since = if self.places.goes.is_empty() { self.tabs_go().map(|it| it.1).min()? } else { 0 };
         // Whoever is away by then has to come back first.
         (still && since < last + AWAY)

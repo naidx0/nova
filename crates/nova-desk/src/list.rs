@@ -33,6 +33,8 @@ pub(crate) struct List {
     /// `held::Turns` at which the places were made.
     kin: u64,
     pub hold: bool,
+    /// Something is in the hand, wherever that is.
+    pub hand: bool,
     /// How many threads each one started that work now.
     helpers: HashMap<ThingId, u32>,
     /// Of each that helps its place among those that ever helped the same session.
@@ -847,6 +849,17 @@ impl Desk {
         self.stale = true;
     }
 
+    /// Something is in the hand of the person now, or not any more. The pointer over the list counts for itself.
+    pub fn in_hand(&mut self, held: bool) {
+        self.list.hand = held;
+        self.stale = true;
+    }
+
+    /// Nothing in the list changes its place.
+    pub(crate) fn stands_still(&self) -> bool {
+        self.list.hold || self.list.hand
+    }
+
     /// Makes the lists again after something that can change them.
     pub(crate) fn relist(&mut self) {
         let helped = std::mem::take(&mut self.list.helpers);
@@ -923,7 +936,13 @@ impl Desk {
     }
 
     fn listed(&self) -> List {
-        let mut list = List { hold: self.list.hold, still: self.list.still, kin: self.list.kin, ..List::default() };
+        let mut list = List {
+            hold: self.list.hold,
+            hand: self.list.hand,
+            still: self.list.still,
+            kin: self.list.kin,
+            ..List::default()
+        };
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
         let mut things: Vec<(&Thing, bool)> = vec![];
         // What holds up work comes first, and of that what holds up most of it. Then what has waited longest.
@@ -997,7 +1016,7 @@ impl Desk {
             };
             Arc::new(self.rows.settled().filter(there).map(|it| it.id).collect())
         };
-        if list.hold {
+        if self.stands_still() {
             let place: HashMap<_, _> = self.list.threads.iter().enumerate().map(|(at, id)| (*id, at)).collect();
             list.threads.sort_by_key(|id| place.get(id).copied().unwrap_or(usize::MAX));
         }

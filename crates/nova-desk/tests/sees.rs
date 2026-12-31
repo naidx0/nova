@@ -15324,6 +15324,27 @@ fn a_file_for_another_computer_arrives_as_it_was_and_goes_with_the_message() {
     assert!(desk.is_far(far) && !desk.is_far(near));
 }
 
+/// What was said went with files that lie where the agent works, and their names are all that comes back to the box.
+#[test]
+fn a_file_that_lies_there_still_does_when_the_words_are_taken_back() {
+    let mut w = World::new(2);
+    let far = w.thread(1, "There");
+    w.away(1);
+    let desk = &mut w.app.desk;
+    desk.attach(far, vec!["/shop/prices.txt".into()]);
+    desk.typed(far, "What is in it?");
+    desk.send(far, None);
+    assert!(desk.paper(far).files.is_empty());
+    let item = desk.row(far, desk.rows(far) - 1).unwrap().id.item;
+    desk.take_back(far, item);
+    assert_eq!((desk.paper(far).text, desk.paper(far).files), ("What is in it?", &["/shop/prices.txt".to_owned()][..]));
+    assert_eq!(desk.astray(far, "/shop/prices.txt"), None);
+    // Taken away and put there anew it is one of this computer.
+    desk.attach(far, vec![]);
+    desk.attach(far, vec!["/shop/prices.txt".into()]);
+    assert_eq!(desk.astray(far, "/shop/prices.txt"), Some("/shop/prices.txt"));
+}
+
 /// One pastes in the first second. It was refused then, though the computer was about to be there.
 #[test]
 fn a_file_waits_for_a_line_that_is_being_made() {

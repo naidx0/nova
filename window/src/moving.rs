@@ -342,9 +342,7 @@ pub fn listen(doc: &mut Document) {
                 Holds::Place(hold) => begin(n, hold, name),
                 Holds::Gives(of) => {
                     let given = of(n);
-                    // Nothing changes its place under the hand.
-                    n.act(|d| d.hold(true));
-                    n.my::<Offered>().0 = given.map(Offers::new);
+                    holds(n, given);
                 }
             });
         }
@@ -406,8 +404,8 @@ fn arrives(doc: &mut Document, at: (f32, f32), outside: Outside, gets: Gets) {
     };
     doc.set_state(root, Some(grip));
     soon(doc, move |n| {
-        n.act(|d| d.hold(true));
-        n.my::<Offered>().0 = gets(n).map(Offers::new);
+        let given = gets(n);
+        holds(n, given);
     });
     over(doc, false);
 }
@@ -677,9 +675,17 @@ fn home(nova: &Nova, name: &str, hold: Hold, at: (f32, f32)) -> Offers {
     Offers { plate: Vec2::new(at.0, at.1), ..Offers::new(given) }
 }
 
+/// This is in the hand now, and nothing changes its place under that. Nothing: there is no hand.
+fn holds(nova: &mut Nova, given: Option<Rc<dyn Taken>>) {
+    if given.is_some() {
+        nova.act(|d| d.in_hand(true));
+    }
+    nova.my::<Offered>().0 = given.map(Offers::new);
+}
+
 /// What came for a hand that is empty now goes again. Gives where it lands, if it does.
 fn empties(nova: &mut Nova, it: &mut Offers, lands: bool) -> Option<gives::To> {
-    nova.act(|d| d.hold(false));
+    nova.act(|d| d.in_hand(false));
     let to = it.over.take().filter(|_| lands).map(|it| it.to);
     let into = to.as_ref().and_then(|to| left::head_of(nova, to));
     closes_heads(nova, into);

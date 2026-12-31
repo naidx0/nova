@@ -204,6 +204,33 @@ fn a_helper_elsewhere_is_not_here() {
     assert_eq!((desk.is_here(far), desk.is_far(far)), (false, true));
 }
 
+/// Whose rows an engine holds says nothing about where they work: a helper that was started here can work over there, and
+/// what it made lies there.
+#[test]
+fn where_one_works_says_whether_two_are_on_one_computer() {
+    let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
+    for (it, id) in hosts.iter_mut().zip(1..) {
+        (it.calm, it.me.id) = (true, nova_model::HostId(uuid::Uuid::from_u128(id)));
+    }
+    let (here, there) = (hosts[0].space("Shop"), hosts[1].space("Till"));
+    let (near, beside) = (hosts[0].thread(here, "Near"), hosts[0].thread(here, "Beside"));
+    let (far, too) = (hosts[0].thread(here, "Far"), hosts[0].thread(here, "Far too"));
+    let itself = hosts[1].thread(there, "Itself");
+    let mut on = elsewhere("Mac mini");
+    on.host.id = hosts[1].me.id;
+    for it in [far, too] {
+        hosts[0].change(it, |t| t.on = Some(Box::new(on.clone())));
+    }
+    let (mut app, mut rng) = (App::here(2, 1), Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    let one = |a, b| app.desk.on_one_computer(a, b);
+    for it in [far, itself] {
+        assert!(!one(it, near) && !one(near, it), "there and here");
+    }
+    assert!(one(near, beside) && one(far, too), "each of two that work in the same place");
+    assert!(one(far, itself) && one(itself, far), "also when another engine holds the row");
+}
+
 /// The window reaches both computers. Then the session itself counts and not its copy, whichever came first and however
 /// often each of them changed, and what is done with it goes to where it is.
 #[test]
