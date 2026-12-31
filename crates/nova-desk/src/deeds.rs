@@ -202,7 +202,7 @@ fn says_of(call: &Call, what: For) -> Option<[String; 2]> {
             For::Git => ["Using Git", "Used Git"],
             For::Search => ["Searching the project", "Searched the project"],
             For::Script | For::Other => {
-                let itself = command::itself(&call.target);
+                let itself = nova_model::shown_command(&call.target);
                 if !itself.is_empty() {
                     return Some([itself.clone(), itself]);
                 }
@@ -244,7 +244,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     // Whoever was stopped did not do it.
     let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
     let code = match &item.body {
-        Body::Call(call) if call.tool == Tool::Run && did == command::itself(&call.target) => did.clone(),
+        Body::Call(call) if call.tool == Tool::Run && did == nova_model::shown_command(&call.target) => did.clone(),
         _ => String::new(),
     };
     let (did, came) = if cut { (says.clone(), words::HALTED.into()) } else { (did, came(item)) };
@@ -425,7 +425,7 @@ pub(crate) fn bunch(items: &[&Item], newest: Now, shows: bool) -> Now {
     // Of several commands the last one is named by itself, and one that ran again and again as its own line has it.
     let code = match last.tool {
         Tool::Run if same => newest.code.clone(),
-        Tool::Run => command::itself(&last.target),
+        Tool::Run => nova_model::shown_command(&last.target),
         _ => String::new(),
     };
     let did = match last.tool {

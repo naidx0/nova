@@ -620,7 +620,7 @@ impl Desk {
         let count = behind.map_or(names.len(), |it| it.count);
         match &names[..] {
             _ if count > 1 => words::waits_for_it(&words::many(count, "command", "commands")),
-            [name] if crate::deeds::is_a_name(name) => words::waits_for_it(&crate::command::itself(name)),
+            [name] if crate::deeds::is_a_name(name) => words::waits_for_it(&nova_model::shown_command(name)),
             _ => words::waits_for_it("a command"),
         }
     }

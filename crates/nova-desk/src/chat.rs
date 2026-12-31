@@ -2414,8 +2414,9 @@ impl Chat {
     pub fn is_command(&self, says: &str) -> bool {
         // The first word is enough to leave nearly all of a long turn out.
         let Some(first) = says.split(' ').next().filter(|it| !it.is_empty()) else { return false };
-        let is =
-            |it: &Call| it.tool == Tool::Run && it.target.contains(first) && crate::command::itself(&it.target) == says;
+        let is = |it: &Call| {
+            it.tool == Tool::Run && it.target.contains(first) && nova_model::shown_command(&it.target) == says
+        };
         self.turn().any(|i| matches!(&i.body, Body::Call(it) if is(it)))
     }
 

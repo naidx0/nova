@@ -7,7 +7,7 @@ use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
 use nova_model::used::used as of_tool;
 use nova_model::{
     AskKind, Body, Call, CallState, Copied, Copying, Fares, Item, Kind, Ms, Needs, Rights, Sent, Tool, Why, by_name,
-    command, files, first_line, plain_line, plugs,
+    files, first_line, plain_line, plugs,
     routines::{Came, Run},
 };
 use std::borrow::Cow;
@@ -514,7 +514,7 @@ pub fn short(tool: &Tool, target: &str) -> String {
             format!("{}, {}", of_tool(name).thing, by_name(target.lines().next().unwrap_or("").trim()))
         }
         Tool::Read | Tool::Write => plugs::called(target).into(),
-        Tool::Run => command(target),
+        Tool::Run => nova_model::shown_command(target),
         Tool::Search => searched(target),
         Tool::Agent => nova_model::short_job(target.lines().next().unwrap_or("").trim()),
         Tool::Web => {
@@ -2377,6 +2377,14 @@ mod tests {
 
     // How many letters were read to know whether a link stands in an example.
     thread_local! { pub(super) static READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// What asks for leave, what runs on and a helper's line name a command in this way (#730).
+    #[test]
+    fn a_command_has_no_key_where_it_is_named_in_short() {
+        assert_eq!(short(&Tool::Run, "cd shop && ./run --token abc"), "./run --token ***");
+        assert_eq!(short(&Tool::Run, "echo abc | docker login --password-stdin"), "echo | docker login");
+        assert_eq!(short(&Tool::Run, "npm run build:tokens"), "npm run build:tokens");
+    }
 
     /// An answer that is written is read again with each piece, so its links to files must not each read all before them.
     #[test]
