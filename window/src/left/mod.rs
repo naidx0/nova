@@ -4,7 +4,7 @@
 //! a light runs over one that works, one that calls is bright, one that was seen is grey. A right press on the empty
 //! part, or the plus of Default, begins a session or a group. A pointer that rests on a session gets a card beside it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::{Desk, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
@@ -45,6 +45,8 @@ pub struct Mine {
     naming: Option<Named>,
     /// The list came over the window for that, and goes with it.
     came: bool,
+    /// How high the row of a session is, where that is not what the lines say.
+    highs: HashMap<ThingId, u32>,
 }
 
 /// With more lines than this only those in sight are drawn.

@@ -2458,6 +2458,47 @@ fn a_group_opens_and_folds_and_what_is_below_glides_there() {
     assert!(now - was > 100.0 && now == top(&mut s, "#group-Group1"), "{was} {now}");
 }
 
+/// Decided 88: a row is as high as what it says. With few lines and with so many that only those in sight are drawn, each stands
+/// right under the one before, and who goes to the end sees the last one whole.
+#[test]
+fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
+    for count in [12, 60] {
+        let mut s = Screen::new();
+        s.window.nova.act(|d| crate::crowd::elsewhere(d, "studio", "Studio", false, 0..1, count, d.now()));
+        s.run(300.0);
+        let ids: Vec<_> = s.window.nova.desk.things().filter(|it| it.pinned || !it.inside).map(|it| it.id).collect();
+        s.window.nova.act(|d| ids.iter().for_each(|it| d.pin(*it, true)));
+        s.run(300.0);
+        let highs =
+            ids.iter().enumerate().map(|(n, it)| (*it, [36, 91][n % 2])).collect::<std::collections::HashMap<_, _>>();
+        s.window.nova.my::<super::Mine>().highs = highs.clone();
+        s.run(300.0);
+        let rows = s.window.nova.desk.left().iter().filter(|it| matches!(it, super::Line::One(_))).count();
+        assert!(rows >= count && s.all(".left-lines").is_empty() == (count == 12), "{rows} of {count}");
+        let list = s.one(".list");
+        let end = s.window.ui.max_scroll(list).y;
+        let mut seen = std::collections::HashSet::new();
+        for part in 0..=8 {
+            s.window.ui.scroll_to(list, 0.0, end * part as f32 / 8.0, stencil_ui::ScrollBehavior::Instant);
+            s.run(50.0);
+            let mut under: Option<f32> = None;
+            for row in s.all(".list .line.holds") {
+                let ([_, y, _, h], session) = (s.rect(row), s.part(row, ".session"));
+                let (id, high) = (attr(&s, s.part(row, ".what"), "id"), s.rect(session)[3]);
+                let is = highs.iter().find(|(it, _)| id == format!("side-{it}")).map(|it| *it.1 as f32);
+                assert_eq!(Some(high), is, "{id}");
+                assert!(under.is_none_or(|it| (it - y).abs() < 0.6), "{id} at {y}, the one before ends at {under:?}");
+                under = Some(y + h);
+                seen.insert(id);
+            }
+        }
+        assert_eq!(seen.len(), rows, "each of them was there");
+        let last = s.all(".list .line.holds").last().copied().unwrap();
+        let ([_, y, _, h], [_, top, _, room]) = (s.rect(last), s.rect(list));
+        assert!(y + h <= top + room + 0.6, "the last one is whole: {y} and {h} in {top} and {room}");
+    }
+}
+
 /// What sessions are really called, with how each of them stands.
 const REAL: [(&str, nova_model::Mark); 30] = {
     use nova_model::{Mark::*, Work};
