@@ -354,6 +354,30 @@ async fn a_letter_that_was_thrown_away_is_nowhere_any_more() {
 }
 
 #[tokio::test]
+async fn a_picture_out_of_a_talk_goes_with_a_letter_and_all_that_talks_have_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let it = s.begins(Begins::New, None).await;
+    // So do the pictures of all talks lie there, and in a folder of its own what came from another computer.
+    let pasted = folder.path().join("pasted");
+    let [shop, tree, far] = ["Picture 1.png", "Picture 2.png", "0000/plan.txt"].map(|it| pasted.join(it));
+    fs::create_dir_all(far.parent().unwrap()).unwrap();
+    [&shop, &tree, &far].into_iter().for_each(|it| fs::write(it, "x").unwrap());
+    for from in [&shop, &far] {
+        s.does(DoLetter::File { id: it.id, path: from.display().to_string() }).await.unwrap();
+        assert!([&shop, &tree, &far].iter().all(|it| it.exists()), "{}", from.display());
+    }
+    // Not even when the letter takes it no more.
+    s.does(DoLetter::Drop(it.id)).await.unwrap();
+    for from in [&shop, &far] {
+        s.does(DoLetter::File { id: it.id, path: from.display().to_string() }).await.unwrap_err();
+        assert!([&shop, &tree, &far].iter().all(|it| it.exists()), "{}", from.display());
+    }
+}
+
+#[tokio::test]
 async fn an_answer_that_goes_to_another_address_than_the_letter_came_from_says_so() {
     let folder = tempfile::tempdir().unwrap();
     let shop = PROOF.replace("Subject:", "Reply-To: orders@elsewhere.example\nSubject:");
