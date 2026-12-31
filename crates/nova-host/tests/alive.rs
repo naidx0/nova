@@ -165,7 +165,7 @@ async fn five_stay_ready_also_of_agents_that_do_not_say_what_they_left() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     // What ended it may still tell of for so long.
     let wakes = Duration::from_millis(300);
-    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, wakes, again: wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
     // What the first one started still runs, and somebody looks at the second.
@@ -286,7 +286,7 @@ async fn where_memory_runs_short_two_rest_and_not_for_long() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     let (tight, wakes) = (Duration::from_secs(4), Duration::from_millis(300));
     let short = |_| SHORT.load(SeqCst);
-    let _host = Here::with(folder.path(), &[&a], Limits { short, tight, wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, short, tight, wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut other = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
@@ -424,6 +424,26 @@ async fn a_timer_a_helper_and_a_browser_keep_their_agent_also_through_a_long_res
 #[test]
 fn out_of_sight_an_agent_rests_for_two_minutes() {
     assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+}
+
+/// Two stay beside those that somebody looks at. With two minutes out of sight five were there for as many messages as two:
+/// see `a_day_of_programs`.
+#[tokio::test]
+async fn two_stay_ready() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], Limits::default());
+    let mut w = Window::open(folder.path());
+    let mut other = Window::open(folder.path());
+    let mut all = vec![worked(&mut w, &mut programs).await];
+    other.look_at(all[0].0).await;
+    for _ in 0..3 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    timeout(Duration::from_secs(5), all[1].1.events.closed()).await.expect("three stay");
+    w.wait(300).await;
+    let there: Vec<_> = all.iter().map(|(_, p)| !p.events.is_closed()).collect();
+    assert_eq!(there, [true, false, true, true]);
 }
 
 /// Each of the seven, as their drivers are: gone after its rest, and back with its own talk before the person sends.
