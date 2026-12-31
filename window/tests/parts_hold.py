@@ -26,6 +26,8 @@ import psutil
 from hidden import Control
 
 MANY = 5
+# Longer than it takes to open them all and to wait a minute.
+AWAY = 150
 # What the engine of the pages can be told, each alone. Only a build with `door` hands it on (`of_tests` in crates/nova-pages/src/win/mod.rs).
 WAYS = {
     "as it is": "",
@@ -149,7 +151,8 @@ def beats(names):
 
 def once(program, turn, port, way=None):
     kind = f"parts-{turn}" + (f"-{list(WAYS).index(way)}" if way else "")
-    win = program.start(kind, {"NOVA_PAGES_SWITCHES": WAYS[way]} if way else None)
+    # Half an hour out of sight, in seconds. One from before does not know the word.
+    win = program.start(kind, {"NOVA_PAGES_SWITCHES": WAYS[way]} if way else {"NOVA_PAGES_AWAY": str(AWAY)})
     from starts import ends
     try:
         # Whoever has the folder has the engine, too.
@@ -182,6 +185,10 @@ def once(program, turn, port, way=None):
         says("five pages open", MANY)
         time.sleep(60)
         says("one in sight, a minute later", MANY)
+        if not way:
+            # It sleeps first, and is looked at every half minute. One goes after the other.
+            time.sleep(AWAY)
+            says("one in sight, after half an hour", MANY)
         # A new tab in front, so none of the five is in sight. They sleep after 15 seconds.
         does('click "#new-tab"')
         end = time.time() + 90
