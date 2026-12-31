@@ -154,6 +154,11 @@ impl Nova {
         self.see::<Asked>().all.iter().any(|it| it.id == id && matches!(it.stands, Stands::Asks))
     }
 
+    /// Some question stands there.
+    pub fn asks_something(&self) -> bool {
+        !self.see::<Asked>().all.is_empty()
+    }
+
     /// It is there, also while what was said yes to is done.
     pub fn asks_or_does(&self, id: u64) -> bool {
         self.see::<Asked>().all.iter().any(|it| it.id == id)

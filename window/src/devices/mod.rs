@@ -324,6 +324,41 @@ pub fn join(nova: &mut Nova) {
     nova.focus_on(LINK, None);
 }
 
+/// What begins a link that lets another computer in.
+pub const INVITES: &str = "nova://join/";
+
+/// Such a link was pressed, in another program or in a talk. It is filled in, and whoever pressed it types the digits: before
+/// the sixth of them nothing goes to anybody, whoever the link is from.
+pub fn pressed(nova: &mut Nova, link: &str) {
+    let link = link.trim().to_owned();
+    let it = nova.see::<Devices>();
+    if matches!(&it.step, Step::Offer { made: Some(made), .. } if made.link() == link) {
+        control::connected::only_devices(nova);
+        return nova.tell("This link is for the other computer");
+    }
+    if matches!(it.step, Step::Join { busy: true }) {
+        return control::connected::only_devices(nova);
+    }
+    control::connected::only_devices(nova);
+    step(nova, Step::Join { busy: false });
+    let whole = is_whole(&link);
+    if !whole {
+        nova.my::<Devices>().trouble = Some("This link is not whole. Copy it once more".into());
+    }
+    nova.later(move |doc, _| {
+        for (id, words) in [(LINK, &*link), (DIGITS, "")] {
+            if let Some(field) = doc.get_element_by_id(id) {
+                doc.set_input_value(field, words);
+            }
+        }
+    });
+    nova.focus_on(if whole { DIGITS } else { LINK }, None);
+}
+
+fn is_whole(link: &str) -> bool {
+    link.trim().strip_prefix("nova://join/#").is_some_and(|it| it.len() == 97)
+}
+
 /// With a link and six digits in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let it = nova.my::<Devices>();
@@ -334,7 +369,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let link = link.trim().to_owned();
     // As they are shown, and as people write them.
     let six: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
-    if !link.starts_with("nova://join/") || six.len() != 6 || !six.bytes().all(|b| b.is_ascii_digit()) {
+    if !link.starts_with(INVITES) || six.len() != 6 || !six.bytes().all(|b| b.is_ascii_digit()) {
         it.trouble = Some("Paste the link and all six digits".into());
         return;
     }
@@ -349,8 +384,10 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
             match answer {
                 Ok(id) => {
                     rooms::joined(nova, id.to_string());
+                    control::whole::begins(nova);
                     if waits {
                         step(nova, Step::No);
+                        from_top(nova);
                     }
                     look(nova);
                 }
@@ -364,6 +401,15 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
             }
         },
     );
+}
+
+/// What works here now stands from the top of the list on: after a computer came in, and after the question that it brought.
+fn from_top(nova: &mut Nova) {
+    nova.later(|doc, _| {
+        if let Some(it) = drawn(doc, ".plugs") {
+            doc.scroll_into_view(it, ScrollBlock::Start);
+        }
+    });
 }
 
 /// A computer came in. It is the person's own, so mostly they want both on both, but that lets it do everything here, and a
@@ -392,6 +438,7 @@ pub fn both(nova: &mut Nova, road: &str) {
 fn lets(nova: &mut Nova, road: String, yes: Yes) {
     let Some(it) = nova.my::<Devices>().lets.iter_mut().find(|it| it.road == road) else { return yes.leaves(nova) };
     it.yes = Some(yes);
+    from_top(nova);
     in_turn(
         nova,
         |c| async move { c.invite().await },
@@ -448,6 +495,7 @@ pub fn gave_up(nova: &mut Nova) {
         let here = nova.desk.computer_at(&it.road).filter(|at| at.reach != Reach::Away);
         if it.yes.is_none() && !nova.still_asks(it.asks) {
             // The person said no.
+            from_top(nova);
         } else if here.is_some() {
             stay.push(it);
         } else {
@@ -594,7 +642,7 @@ fn fields(doc: &Document) -> (String, String) {
 /// The whole link leads on to the digits, and the sixth of them connects: there is nothing left to press.
 fn fills(doc: &mut Document) {
     let (link, digits) = fields(doc);
-    let whole = link.trim().strip_prefix("nova://join/#").is_some_and(|it| it.len() == 97);
+    let whole = is_whole(&link);
     if whole && digits.is_empty() {
         focus(doc, DIGITS);
     } else if whole && digits.chars().filter(char::is_ascii_digit).count() == 6 {

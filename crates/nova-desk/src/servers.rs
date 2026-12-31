@@ -3,7 +3,8 @@
 use crate::{Asked, Desk, Over, Reach, Show, Strip, View};
 use nova_model::{
     Act, Get, Got, No, Row, Server, ServerId,
-    servers::{AskServer, DoServer, Login, May, Visit, Works},
+    health::Part,
+    servers::{AskServer, DoServer, Login, May, Plugin, Visit, Works},
 };
 
 /// What became of the text that the person pasted. The text itself is nowhere here: it may hold a key.
@@ -43,6 +44,11 @@ impl Desk {
         if let Some(h) = here
             && matches!(ask, AskServer::Plugins | AskServer::RemovePlugin { .. } | AskServer::Install { .. })
         {
+            if ask == AskServer::Plugins {
+                let on = |it: &usize| *it != h && self.hosts[*it].reach == Reach::Here;
+                let others: Vec<_> = self.own_computers().iter().map(|it| it.0).filter(on).collect();
+                others.into_iter().for_each(|it| self.ask_plugins(it));
+            }
             self.plugin_query = self.ask(h, Asked::Plugins, Get::Server(ask));
             return;
         }
@@ -53,6 +59,34 @@ impl Desk {
             }
             None => Added::No(format!("{}. Try again", crate::words::ENGINE_AWAY)),
         });
+    }
+
+    fn ask_plugins(&mut self, h: usize) {
+        self.ask(h, Asked::TheirPlugins, Get::Server(AskServer::Plugins));
+    }
+
+    /// Another computer of the person is there: what it has beside its list, so that it is known here also when it sleeps.
+    pub(crate) fn ask_what_works(&mut self, h: usize) {
+        if self.hosts[h].room() || crate::connected::here(self).is_none_or(|home| home == h) {
+            return;
+        }
+        self.ask_plugins(h);
+        if !self.hosts[h].health.contains_key(&Part::Github) {
+            self.check(h, Part::Github);
+        }
+    }
+
+    /// An older Nova does not say it, and then nothing is known of them.
+    pub(crate) fn their_plugins(&mut self, h: usize, got: Result<Got, No>) {
+        let Ok(Got::Plugins(all)) = got else { return };
+        // What it runs, and what went wrong with that, is for its own computer.
+        let named = |it: Plugin| Plugin { parts: vec![], defaults: 0, issue: None, ..it };
+        let all: Vec<_> = all.into_iter().map(named).collect();
+        if self.hosts[h].plugins != all {
+            (self.hosts[h].plugins, self.hosts[h].changed) = (all, true);
+            self.keep_host(h);
+            self.show(Show::Control);
+        }
     }
 
     /// The link is another one now. Whether the engine still did it only the list can say.

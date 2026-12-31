@@ -33,6 +33,7 @@ mod models;
 mod people;
 mod programs;
 mod ran;
+mod services;
 mod sources;
 mod waits;
 

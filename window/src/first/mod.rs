@@ -7,8 +7,9 @@ use nova_desk::first::{
     Could, Wrong, did_not_install, did_not_sign_in, did_not_sign_out, is_kept, is_offline, went_wrong,
 };
 use nova_desk::known::{self, Use};
+use nova_desk::works;
 use nova_model::health::{Is, Part};
-use nova_model::{AgentInfo, Ms, ThingId};
+use nova_model::{AgentInfo, Ms, Pick, ThingId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::float::Under;
@@ -19,6 +20,9 @@ use crate::start::Icon;
 use crate::{clock, control, marks, pages, signs, talk, terminal};
 
 pub mod change;
+pub mod round;
+#[cfg(test)]
+mod round_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -96,7 +100,7 @@ struct Brings {
 }
 
 pub fn changed(news: &News) -> bool {
-    news.own::<Minute>()
+    news.own::<Minute>() || news.own::<round::Round>()
 }
 
 /// From now on it is looked again and again whether what was begun has come about.
@@ -192,6 +196,14 @@ pub fn shows_github(nova: &mut Nova) {
     nova.focus_box();
 }
 
+/// Nobody waits for it any more.
+fn github_stops(nova: &mut Nova) {
+    let Some(it) = nova.my::<Minute>().github.take() else { return };
+    nova.my::<Minute>().signs.retain(|runs| runs.terminal != it.terminal);
+    change::shuts(nova, it.terminal);
+    gets(nova, Gets::No);
+}
+
 /// Before each picture, while that runs.
 fn github_goes_on(nova: &mut Nova) {
     let Some(it) = &nova.see::<Minute>().github else { return };
@@ -208,6 +220,9 @@ fn github_goes_on(nova: &mut Nova) {
     if closed || ended || is == Some(Is::Good) {
         nova.my::<Minute>().github = None;
         let failed = ended && is == Some(Is::Missing);
+        if is == Some(Is::Good) {
+            control::is_in(nova, &works::Want::GitHub);
+        }
         let why = did_not_install("GitHub", &said);
         if failed && nova.desk.over() != nova_desk::Over::Settings {
             tells(nova, id, None, format!("GitHub did not install. {why}"));
@@ -227,6 +242,7 @@ fn github_goes_on(nova: &mut Nova) {
 /// The person typed in this terminal, so what was to run there runs in another one.
 pub fn moves(nova: &mut Nova, from: ThingId, to: ThingId) {
     change::moves(nova, from, to);
+    round::moves(nova, from, to);
     let it = nova.my::<Minute>();
     let all = it.signs.iter_mut().map(|it| &mut it.terminal);
     let all =
@@ -770,12 +786,22 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     read_there(nova);
     github_goes_on(nova);
     not_signed_out(nova);
+    control::whole::turn(nova);
+    let round = round::turn(nova);
     signed(nova);
     change::turn(nova);
+    round.into_iter().chain(looks_again(nova)).reduce(f64::min)
+}
+
+fn looks_again(nova: &mut Nova) -> Option<f64> {
     let (due, end) = nova.see::<Looks>().0?;
     let clock = nova.clock;
     // Nothing comes about while it is the person who is asked.
-    let waits = stuck(nova) && !asks_what(nova) || signing(nova) || change::runs(nova) || control::waits(nova);
+    let waits = stuck(nova) && !asks_what(nova)
+        || signing(nova)
+        || change::runs(nova)
+        || control::waits(nova)
+        || round::runs(nova);
     if clock >= end || !waits {
         nova.my::<Looks>().0 = None;
         return None;
@@ -925,10 +951,39 @@ fn about(next: &Could, comes: bool) -> Option<&'static str> {
     (!it.is_empty()).then_some(it)
 }
 
+/// So many of them stand on a first page. All are in Connections.
+const LENDS: usize = 3;
+
+/// Another computer has somebody who can answer, so nothing has to be brought here first.
+fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let all = works::lends(&nova.desk);
+    ui!(retain doc, at =>
+        <div class="minute-lends">
+            for it in all.iter().take(LENDS), key = it.agent.clone() {
+                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+                    let it = it.clone();
+                    move |n| n.act_then_type(|d| {
+                        d.choose_computer(thing, it.computer);
+                        d.pick(thing, Pick { agent: it.agent.clone(), model: None, effort: None });
+                    })
+                })}>
+                    {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
+                    <span class="minute-name">{&it.label}<span class="minute-pays">{format!("Works while {} is on", nova.desk.nick(it.computer))}</span></span>
+                    <span class="minute-best">"Use it"</span>
+                </button>
+            }
+            if !all.is_empty() {
+                <button id="lends-all" class="act bare minute-else" on:click={press(|n| control::open(n, control::List::Connected))}>"All that works here"</button>
+            }
+        </div>
+    )
+}
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
     match it {
         Stands::Asks(all) => ui!(retain doc, at =>
             <div class="minute-in">
+                {|doc: &mut Document, at| lends(doc, at, nova, thing)}
                 <h1 class="fresh-asks">"Which plan do you have?"</h1>
                 if let Some(it) = all.iter().find(|it| it.asks_what()) {
                     <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" on:click={press({
@@ -1009,6 +1064,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
         ),
         Stands::Press { next, says, press: does, details: open, why } => ui!(retain doc, at =>
             <div class="minute-in one">
+                if open.is_none() { {|doc: &mut Document, at| lends(doc, at, nova, thing)} }
                 {|doc: &mut Document, at| mark(doc, at, sign_of(next))}
                 <h1 class="fresh-asks">{says}</h1>
                 if let Some(why) = why { <p class="minute-why" role="alert">{why}</p> }

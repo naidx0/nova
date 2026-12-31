@@ -51,7 +51,7 @@ mod tests {
     use std::path::Path;
 
     /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
-    const FOLDS: [(&str, usize, &str); 30] = [
+    const FOLDS: [(&str, usize, &str); 31] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
         ("control/connected.rs", 2, "rolls, and the list: glide"),
@@ -64,6 +64,7 @@ mod tests {
             1,
             "at once: only the lines in sight are built, and `glide` does not know such a list yet",
         ),
+        ("control/whole.rs", 1, "rolls"),
         ("files/card.rs", 3, "the talk: Talk::unfolds"),
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),

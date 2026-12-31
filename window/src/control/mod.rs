@@ -28,11 +28,15 @@ pub mod now;
 #[cfg(test)]
 pub mod orchard;
 mod own;
+pub mod places;
+#[cfg(test)]
+pub mod places_tests;
 pub mod plus;
 mod programs;
 #[cfg(test)]
 mod programs_tests;
 pub(crate) mod row;
+pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
 mod cookbook;
@@ -44,15 +48,16 @@ pub mod table;
 pub mod tests;
 mod ways;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use nova_desk::came::Id;
-use nova_desk::connected::{Connected, Gets, Row};
+use nova_desk::connected::{Connected, Gets, Row, Signs};
 use nova_desk::notice::About;
 use nova_desk::table::Sifted;
 use nova_desk::through::{Go, Then, Through, Writes};
+use nova_desk::works::{Sum, Want};
 use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
@@ -201,6 +206,11 @@ pub struct Page {
     asks_pull: Option<DecisionId>,
     through: Through,
     at: Option<At>,
+    /// The pointer is at the list of what works where, and the row that was chosen when it left.
+    under: bool,
+    /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
+    rises: Cell<bool>,
+    left_at: Option<At>,
     open: Option<At>,
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
@@ -306,6 +316,9 @@ impl Page {
                 Some(At::Connected(row)) => Some(row),
                 _ => None,
             };
+            // Only the keys that went there since the pointer left hold a row. A press leaves it chosen for ever.
+            self.left_at = self.left_at.filter(|_| self.left_at == self.at);
+            self.connected.still = self.under || self.at.is_some() && self.left_at.is_none();
             let turn = self.connected.turn(d, open, clock);
             self.asks.extend(turn.asks);
             due = turn.next;
@@ -404,7 +417,7 @@ impl Page {
     /// Everything the keys can go to in this list, from top to bottom.
     fn places(&self, d: &Desk) -> Vec<At> {
         if self.list == List::Connected {
-            return d.plugins.iter().map(|p| At::Plugin(p.id)).chain(connected::places(d, self)).collect();
+            return connected::places(d, self);
         }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {
@@ -1191,7 +1204,7 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>()
+    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>() || news.own::<whole::Whole>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
@@ -1206,6 +1219,41 @@ pub fn gets(nova: &Nova) -> Gets {
 
 pub fn set_gets(nova: &mut Nova, it: Gets) {
     change(nova, |page, _| page.connected.gets = it);
+}
+
+/// The three groups in numbers, and what one press can give this computer. Nothing with one computer.
+pub fn sum(nova: &Nova) -> Option<Sum> {
+    nova.see::<Mine>().0.borrow().connected.sum(&nova.desk)
+}
+
+fn lacks_github(nova: &Nova) -> bool {
+    nova.see::<Mine>().0.borrow().connected.lacks_github(&nova.desk)
+}
+
+/// How far the sign-in to this agent is, for its row.
+pub fn signs(nova: &mut Nova, agent: &str, it: Option<Signs>) {
+    if signs_of(nova, agent) != it {
+        change(nova, |page, _| match it {
+            Some(it) => _ = page.connected.signs.insert(agent.into(), it),
+            None => _ = page.connected.signs.remove(agent),
+        });
+    }
+}
+
+pub fn signs_of(nova: &Nova, agent: &str) -> Option<Signs> {
+    nova.see::<Mine>().0.borrow().connected.signs.get(agent).copied()
+}
+
+/// Somebody signed in to it here: its row goes up while they watch, and says so for a moment.
+pub fn is_in(nova: &mut Nova, want: &Want) {
+    let clock = nova.clock;
+    change(nova, |page, d| {
+        page.connected.goes_up(d, want);
+        page.rises.set(true);
+        if let Want::Agent(name) = want {
+            page.plugs.signs(name, clock);
+        }
+    });
 }
 
 /// Why this agent did not come, for its row, until it is pressed again.
@@ -1308,6 +1356,7 @@ impl Area for Control {
             && !news.own::<crate::devices::Devices>()
             && !news.own::<crate::pages::Web>()
             && !news.own::<crate::over::Asks>()
+            && !news.own::<crate::first::round::Round>()
             && !news.own::<crate::over::rights::Page>()
         {
             return;
@@ -1335,7 +1384,11 @@ impl Area for Control {
         }
         let page = &*page;
         match self.is {
-            Is::Settings => return settings(doc, self.at, nova, page),
+            Is::Settings => {
+                let was = page.rises.take().then(|| places::stand(doc)).unwrap_or_default();
+                settings(doc, self.at, nova, page);
+                return places::rises(doc, &was);
+            }
             Is::Nova { over: true } => {
                 itself::draw(doc, self.at, nova, page, true);
                 return;

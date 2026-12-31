@@ -221,9 +221,14 @@ fn kind(s: &Screen, name: &str) -> NodeId {
 fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     let mut s = everybody();
     connections(&mut s);
-    let says = s.window.ui.text_content(kind(&s, "Agents"));
+    // With other computers of one's own the agents stand under where they work, and all of them are in the list.
+    let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
-    assert_eq!(says.matches("Not signed in").count(), 1, "{says}");
+    // The head over it and its button say it to the eye, and its label to who hears it.
+    assert!(!says.contains("Not signed in") && !s.all("#wants-sign-in").is_empty(), "{says}");
+    let labels = s.all("[id^=\"program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
+    let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
+    assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");
     assert!(says.contains(&format!("{WORK}, 3 more accounts, 1 signed out")), "{says}");
     assert!(says.contains("Work, 1 more account"), "{says}");
