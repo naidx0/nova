@@ -6,7 +6,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use nova_pages::*;
-use windows::Win32::Foundation::{CloseHandle, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT,
+    WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectComposition::*;
@@ -16,7 +19,9 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Security::Cryptography::{CRYPT_STRING_BASE64, CryptStringToBinaryA};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, w};
 
@@ -391,11 +396,19 @@ impl World {
         state.2
     }
 
+    /// With the first of them the others begin to end by themselves. One that is gone needs no end, and one that is on its way
+    /// lets nobody end it: that one has to be gone soon.
     pub fn kill(id: u32) {
         // SAFETY: one of our own children.
         unsafe {
-            let it = OpenProcess(PROCESS_TERMINATE, false, id).expect("the engine");
-            TerminateProcess(it, 1).expect("its end");
+            let it = match OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, id) {
+                Err(why) if why.code() == ERROR_INVALID_PARAMETER.to_hresult() => return,
+                it => it.expect("the engine"),
+            };
+            if let Err(why) = TerminateProcess(it, 1) {
+                assert_eq!(why.code(), ERROR_ACCESS_DENIED.to_hresult(), "its end");
+                assert_eq!(WaitForSingleObject(it, 10_000), WAIT_OBJECT_0, "nobody can end it, and it goes on");
+            }
             let _ = CloseHandle(it);
         }
     }
