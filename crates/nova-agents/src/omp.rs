@@ -1358,7 +1358,8 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
     let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
-    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, ..Call::default() }
+    let holds = holds(name, input);
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.
@@ -1377,8 +1378,13 @@ fn why(input: &Value) -> String {
     words::one_line(&words::plain(all.split_once(": ").map_or(all, |it| it.0)), 120)
 }
 
+/// Its own browser is open until it closes it.
+fn holds(name: &str, input: &Value) -> Option<bool> {
+    (name == ITS).then(|| input["action"] != "close")
+}
+
 fn begins(name: &str, input: &Value, desk: &Desk) -> Call {
-    Call { why: why(input), ..begun(what(name, input, desk)) }
+    Call { why: why(input), holds: holds(name, input), ..begun(what(name, input, desk)) }
 }
 
 impl Used {

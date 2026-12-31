@@ -4112,8 +4112,11 @@ impl Desk {
         self.settle_acts();
         self.carry();
         self.carry_library();
-        let open =
-            |it: &Soon| [View::New(it.thing), View::Thing(it.thing)].iter().any(|it| self.places.tab_of(*it).is_some());
+        // Some talks stand in no tab: Nova's on the glass, and that of a helper in the place of the list.
+        let open = |it: &Soon| {
+            let views = [View::New(it.thing), View::Thing(it.thing)];
+            views.iter().any(|it| self.places.tab_of(*it).is_some()) || self.in_sight().contains(&views[1])
+        };
         if self.soon.as_ref().is_some_and(|(_, it, _)| !open(it)) {
             self.not_soon();
         }

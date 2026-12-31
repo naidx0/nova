@@ -145,6 +145,7 @@ async fn one_that_was_new_and_is_old_again_answers_the_next_call() {
 #[tokio::test]
 async fn a_browser_is_never_shared_whatever_version_it_speaks() {
     let mut h = House::new("modern", 2, Engine::start).await;
+    h.without_a_key().await;
     let tool = |name: &str| json!({"name": name, "description": "", "inputSchema": {"type": "object"}});
     fs::write(h.shop.at.path().join("tools.json"), json!([tool("browser_navigate")]).to_string()).unwrap();
     h.w.ok(Act::Server(DoServer::Try { id: h.id })).await;

@@ -575,8 +575,8 @@ async fn what_ends_a_timer_before_its_time_says_so_in_the_talk() {
 
     let (thing, p) = called(&mut w, &mut programs, &timer, true).await;
     p.leaves().await;
-    w.until("a program that died", |w| !w.notes(thing).is_empty()).await;
-    assert_eq!((w.notes(thing), w.things[&thing].mark), (says.clone(), Mark::Stopped));
+    w.until("a program that died", |w| w.things[&thing].mark == Mark::Stopped && !w.notes(thing).is_empty()).await;
+    assert_eq!(w.notes(thing), says);
 
     // It slept for an hour, and the timer goes on where it was.
     let (thing, mut p) = called(&mut w, &mut programs, &timer, true).await;
