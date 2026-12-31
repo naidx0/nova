@@ -264,7 +264,10 @@ fn had(w: &Write, old: &Thing, items: &[Item], parts: Parts, item: ItemId) -> Re
         _ => None,
     });
     let mut said = said.filter(|it| it.by != Who::Agent(old.id) && it.text != words::GO_ON);
-    let first = said.next().map(|it| it.text.clone()).unwrap_or_default();
+    let first = match said.next() {
+        Some(it) => it.text.clone(),
+        None => afar::first_words(w, old.id)?.unwrap_or_default(),
+    };
     let who = |by: &Who| if *by == Who::Me { "The person" } else { "The agent that started it" };
     let later = said.map(|it| format!("{}: {}", who(&it.by), words::clip(&it.text, 2_000)));
     let (task, mut told) = before.as_ref().map_or((first, vec![]), |it| (it.task.clone(), it.later.clone()));

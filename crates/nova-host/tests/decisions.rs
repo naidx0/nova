@@ -1232,7 +1232,7 @@ mod late_look {
                     events,
                 };
                 assert!(self.starts.send(program).is_ok());
-                Session { tell, events: heard }
+                Session { tell, events: heard, straight: Default::default() }
             })
         }
     }

@@ -105,6 +105,24 @@ pub struct Takes {
     pub size: f32,
 }
 
+/// Something that takes memory in an engine: what it is, how many of them, and how many bytes they have together.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Weight {
+    pub what: String,
+    pub many: u64,
+    pub bytes: u64,
+}
+
+/// What an engine holds in memory. Kinds, how many and how large, and never a word of a person.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// The largest first.
+    pub owners: Vec<Weight>,
+    /// All that is in use, and what was let go of and is not given back to the system. In bytes, where the system tells it.
+    pub used: Option<u64>,
+    pub free: Option<u64>,
+}
+
 /// How much of the plan that an agent's program is signed in with is used, as that program said it itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Used {

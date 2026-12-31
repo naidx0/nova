@@ -25,6 +25,7 @@ use nova_terminal::Copy;
 use stencil_ui::Key;
 use stencil_window::Clipboard;
 
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use draw::Cell;
 use keys::{Button, Move, Press};
@@ -89,6 +90,8 @@ struct Pane {
     told: bool,
     /// When it was there first, until it has its first command.
     since: Option<f64>,
+    /// Since when nobody looks at it, until it let go of the rows that nobody comes back to.
+    left: Option<f64>,
 }
 
 /// A command of Nova, which the engine types and follows.
@@ -222,7 +225,7 @@ fn fit(nova: &mut Nova, thing: ThingId, size: [f32; 2], cell: Cell) {
     (pane.size, pane.cell) = (size, cell);
     let mut ups: Vec<_> = pane.copy.resize(cells(size, cell), front).into_iter().collect();
     if !std::mem::replace(&mut pane.open, true) {
-        pane.unsaid = !told;
+        (pane.unsaid, pane.left) = (!told, None);
         ups = if told { vec![pane.copy.open()] } else { vec![] };
     }
     tell(nova, thing, ups);
@@ -326,6 +329,8 @@ pub fn hear(nova: &mut Nova, thing: ThingId, down: TerminalDown) {
     let found = matches!(down, TerminalDown::Found { .. });
     let stood = pane.copy.now.as_ref().map(|it| (it.folder.clone(), it.runs.clone()));
     let mut ups = pane.copy.hear(down);
+    // A server that says something all day would fill the window with it.
+    pane.copy.trim(pane.top() as u64);
     let moved = pane
         .copy
         .now
@@ -472,6 +477,15 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let here = front == Some(thing);
         let looks = was.find.as_ref().is_some_and(|find| find.words != find.asked);
         let shuts = !shown.contains(&thing);
+        if let Some(left) = was.left.filter(|_| shuts) {
+            if clock > left + STAYS
+                && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
+            {
+                pane.left = None;
+                pane.copy.rests(pane.top() as u64);
+            }
+            continue;
+        }
         // Looking changes nothing, and what changes is drawn again.
         if !(shuts && was.open || !shuts && (waits || here != was.told || was.pull != 0.0 || looks)) {
             continue;
@@ -479,7 +493,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let state = nova.my::<Terminals>();
         let Some(pane) = state.all.get_mut(&thing) else { continue };
         if shuts {
-            pane.open = false;
+            (pane.open, pane.left) = (false, Some(clock));
             say.push((thing, TerminalUp::Close));
             continue;
         }

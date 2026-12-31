@@ -9,7 +9,7 @@ use stencil_media::Svg;
 use stencil_ui::gfx::{Radii, Rect, Sampling, Size, Vec2};
 use stencil_ui::{Document, Event, EventKind, ImageKey, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase, ui};
 
-use super::read::{Drawn, Got, Seen};
+use super::read::{Drawn, Got, Seen, Tiny};
 use super::{Files, NO_BLENDER, body_id, gets, got, path, shots};
 use crate::areas::Area;
 use crate::news::News;
@@ -128,6 +128,8 @@ pub struct Stage {
     /// Where the hand is.
     held: Option<Vec2>,
     zooms: bool,
+    /// The whole one is to come.
+    pub is_tiny: bool,
 }
 
 const MOST: f32 = 16.0;
@@ -137,7 +139,16 @@ impl Stage {
         let key =
             if let Drawn::Dots(it) = &seen.is { Some(doc.add_mipmapped_image_for(at, (**it).clone())) } else { None };
         let lines = if let Drawn::Lines(it) = &seen.is { Some(it.clone()) } else { None };
-        Self { lines, size: seen.size, key, near, pulled: Vec2::ZERO, held: None, zooms: false }
+        Self {
+            lines,
+            size: seen.size,
+            key,
+            near,
+            pulled: Vec2::ZERO,
+            held: None,
+            zooms: false,
+            is_tiny: matches!(seen.tiny, Tiny::Is),
+        }
     }
 
     /// In points for one of its dots, when it is whole: never larger than on a screen with fine dots.

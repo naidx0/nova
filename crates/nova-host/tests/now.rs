@@ -13,7 +13,7 @@ use std::{
 };
 
 /// OpenCode speaks as the one of Antigravity does, and its driver does not count on being heard within a turn.
-const SEVEN: [(&str, &str); 7] = [
+pub const SEVEN: [(&str, &str); 7] = [
     ("claude", "claude"),
     ("codex", "codex"),
     ("antigravity", "antigravity"),
@@ -25,7 +25,7 @@ const SEVEN: [(&str, &str); 7] = [
 
 /// The pretend programs of `nova-agents`, which stand beside Nova's own once they are built. A copy for each session, so what one
 /// is chosen for holds for no other.
-fn program(of: &str, home: &Path) -> PathBuf {
+pub fn program(of: &str, home: &Path) -> PathBuf {
     let file =
         Path::new(env!("CARGO_BIN_EXE_nova-host")).with_file_name(format!("fake-{of}{}", std::env::consts::EXE_SUFFIX));
     assert!(file.exists(), "first: cargo build -p nova-agents --bins ({})", file.display());
@@ -34,7 +34,7 @@ fn program(of: &str, home: &Path) -> PathBuf {
     own
 }
 
-fn agent(name: &str, program: PathBuf) -> Arc<dyn Agent> {
+pub fn agent(name: &str, program: PathBuf) -> Arc<dyn Agent> {
     match name {
         "claude" => Arc::new(Claude::new(program)),
         "codex" => Arc::new(Codex { program, home: None }),

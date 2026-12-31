@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use nova_desk::{LineNote, View};
+use nova_desk::{LineNote, View, Weight, written};
 use nova_model::changes::{
     AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Is, Kept, Line, Look, Part, Span, What,
 };
@@ -28,6 +28,7 @@ use nova_model::{
 };
 use stencil_ui::ScrollBlock;
 
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use pull::Pulled;
 use rows::{Folds, Row, Rows, picked, rows};
@@ -124,6 +125,8 @@ struct Pane {
     /// The same once it is committed. The next look says what goes out.
     sent: Option<Vec<String>>,
     pull: Pulled,
+    /// Since when nobody looks at it, until it let go of what nobody comes back to.
+    left: Option<f64>,
 }
 
 /// Which of the words is being written, and what they were before.
@@ -172,6 +175,29 @@ impl Pane {
         let seen = self.both.shows() || leads;
         self.rows = Rc::new(rows(seen, files, more, &self.folds, self.wide, &self.words, self.pull.spots().as_deref()));
         self.turn += 1;
+    }
+
+    /// Nobody looks at it. Whoever comes back begins at the top: the lines of two pages stay there. The engine has the others,
+    /// and the rows are made again from the files.
+    fn rests(&mut self) {
+        let pages = 2 * self.seen.borrow().len();
+        let mut near = HashMap::new();
+        for row in self.rows.all.iter().take(pages) {
+            let (f, p, lines) = match *row {
+                Row::Line(f, p, n) => (f, p, [Some(n), None]),
+                Row::Pair(f, p, a, b) => (f, p, [a, b]),
+                _ => continue,
+            };
+            let Some((_, part)) = self.part(f, p) else { continue };
+            for n in lines.into_iter().flatten() {
+                let Some(line) = self.line(f, p, n) else { continue };
+                // No longer than it has to be: a part can have 50,000 lines.
+                let all: &mut Vec<_> = near.entry(part.id.clone()).or_default();
+                all.resize(all.len().max(n as usize + 1), None);
+                all[n as usize] = Some(line.clone());
+            }
+        }
+        (self.lines, self.rows) = (near, Rc::default());
     }
 
     /// Everything that the keys can be for, in reading order, each with its key and whether it was decided.
@@ -296,6 +322,16 @@ fn row_of(pane: &Pane, id: &str) -> Option<usize> {
     }
     let at = pane.files().iter().position(|f| f.id == id)?;
     pane.rows.heads.get(at).copied()
+}
+
+/// The lines of changes that somebody looked at, and the lists of files they belong to.
+pub fn weighs(nova: &Nova) -> Weight {
+    let panes = || nova.see::<Changes>().panes.values();
+    let lines = || panes().flat_map(|it| it.lines.values().flatten().flatten());
+    let looks = panes().filter_map(|it| it.look.as_deref()).map(written).sum::<usize>();
+    let rows: usize = panes().map(|it| it.rows.all.capacity() * size_of::<rows::Row>()).sum();
+    let bytes = looks + rows + lines().map(|it| size_of::<Line>() + it.text.capacity()).sum::<usize>();
+    Weight { what: "lines of changes", many: lines().count(), bytes }
 }
 
 pub fn page_id(thing: ThingId) -> String {
@@ -425,15 +461,28 @@ pub fn turn(nova: &mut Nova) {
         let before = std::mem::replace(&mut nova.my::<Changes>().shown, shown.clone());
         // Pictures are large. They are made again with the next look.
         for gone in before.iter().filter(|it| !shown.contains(it)) {
-            nova.my::<Changes>().panes.get_mut(gone).into_iter().for_each(|pane| pane.both = both::Boths::default());
+            let left = Some(nova.clock);
+            nova.my::<Changes>()
+                .panes
+                .get_mut(gone)
+                .into_iter()
+                .for_each(|pane| (pane.both, pane.left) = (both::Boths::default(), left));
         }
         for thing in shown.iter().filter(|it| !before.contains(it)) {
             let pane = nova.my::<Changes>().panes.entry(*thing).or_default();
-            pane.pull.fresh = true;
+            (pane.pull.fresh, pane.left) = (true, None);
+            if pane.rows.all.is_empty() && pane.look.is_some() {
+                pane.lay_out();
+            }
             if !pane.looking {
                 look(nova, *thing);
             }
         }
+    }
+    let now = nova.clock;
+    for pane in nova.quiet::<Changes>().panes.values_mut().filter(|it| it.left.is_some_and(|at| now > at + STAYS)) {
+        pane.left = None;
+        pane.rests();
     }
     for thing in &shown {
         let told = nova.desk.notes(*thing);
@@ -827,7 +876,8 @@ fn take_lines(pane: &mut Pane, file: u32, from: u32, lines: Vec<Line>) {
     for part in &file.parts {
         let end = start + part.lines;
         if at < end {
-            let known = pane.lines.entry(part.id.clone()).or_insert_with(|| vec![None; part.lines as usize]);
+            let known = pane.lines.entry(part.id.clone()).or_default();
+            known.resize(part.lines as usize, None);
             while at < end {
                 let Some(line) = lines.next() else { return };
                 known[(at - start) as usize] = Some(Rc::new(line));

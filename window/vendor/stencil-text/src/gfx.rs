@@ -3,6 +3,8 @@
 
 #[cfg(dwrite)]
 use stencil_color::Rgb8;
+#[cfg(dwrite)]
+use stencil_gfx::LcdInk;
 use stencil_gfx::{GlyphFormat, GlyphImage, GlyphKey as AtlasKey};
 #[cfg(not(coretext))]
 use stencil_gfx::{GlyphScene, Scene};
@@ -63,8 +65,11 @@ impl stencil_gfx::GlyphSource for FontSystem {
 		self.rasterize_batch_coretext(jobs);
 	}
 
+	// Nova: `stencil-gfx` names the tone and not the exact color, as the kit
+	// does from 94792a0ae on. The mask reads the same three bits of each.
 	#[cfg(dwrite)]
-	fn subpixel(&mut self, key: AtlasKey, ink: Rgb8) -> Option<AtlasKey> {
+	fn subpixel(&mut self, key: AtlasKey, ink: LcdInk) -> Option<AtlasKey> {
+		let ink = Rgb8(ink.tables().map(|table| table << 5));
 		GlyphKey(key.0).subpixel(ink).map(|key| AtlasKey(key.0))
 	}
 }

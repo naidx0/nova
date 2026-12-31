@@ -2838,8 +2838,8 @@ fn the_persons_wheel_moves_an_agents_page_and_takes_nothing() {
 fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
     let (_data, w) = world();
     w.draws();
-    let mut faults = vec![];
-    for (path, most) in [("/chat?alone", 201.0), ("/chat?alone&itself", f64::MAX)] {
+    let n = |it: &serde_json::Value| it.as_f64().expect("a number");
+    let measured = |path: &str| {
         let room = Room::new(&w, [0.0, 0.0, 1000.0, 800.0]);
         let page = w.open(path);
         w.pages.place(page, room.place());
@@ -2852,17 +2852,30 @@ fn what_one_reads_holds_its_place_while_one_scrolls_up_a_page() {
         }
         w.wait(Duration::from_millis(600));
         let told = w.js(&room, "ends()");
+        println!("{path}, knows {knows}: {told}");
+        w.pages.close(page);
+        room.0.removeFromSuperview();
         let is: serde_json::Value = serde_json::from_str(&told).expect("numbers");
-        let n = |it: &serde_json::Value| it.as_f64().expect("a number");
+        (knows, is)
+    };
+    let mut faults = vec![];
+    for (path, most) in [("/chat?alone", 201.0), ("/chat?alone&itself", f64::MAX)] {
+        // A computer that stands still for a moment gives several turns of the wheel at once, and a site that holds its place
+        // by itself loses it then.
+        let stood_still = |(_, is): &(bool, serde_json::Value)| n(&is["gaps"][2]) > 250.0;
+        let mut it = measured(path);
+        for _ in 0..2 {
+            if stood_still(&it) {
+                it = measured(path);
+            }
+        }
+        let (knows, is) = it;
         // On a slow computer two turns come in one picture.
         let (asked, went, step) = (n(&is["asked"]), n(&is["went"]), n(&is["step"][2]));
-        println!("{path}, knows {knows}: {told}");
         let holds = knows || path.contains("itself");
         if asked != 5000.0 || holds && ((went - asked).abs() > 60.0 || step > most) {
             faults.push(format!("{path}: asked {asked:.0}, went {went:.0}, {step:.0} in one picture"));
         }
-        w.pages.close(page);
-        room.0.removeFromSuperview();
     }
     assert!(faults.is_empty(), "{faults:?}");
 }
