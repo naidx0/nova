@@ -920,3 +920,53 @@ fn film_of_the_foot_of_the_talk() {
         }
     }
 }
+
+/// `NOVA_PICTURES=<folder>`: what pops up, over words and over a picture, in a talk that somebody could have. `NOVA_PHOTO=<file>`
+/// lies there instead of the painted evening.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_what_pops_up() {
+    let photo = std::env::var_os("NOVA_PHOTO");
+    let photo = photo.map_or_else(evening, |it| crate::files::Seen::read(std::path::Path::new(&it), 1360).unwrap());
+    let says = "The second press on Pay takes no money any more. It gives back the receipt of the first one.\\n\\n```rust\\nfn pay(order: \
+                &Order) -> Result<Paid> {\\n    if let Some(paid) = seen.get(order.id) {\\n        return Ok(paid);\\n    }\\n    \
+                charge(order)\\n}\\n```\\n\\nAll 24 tests pass, two of them are new:\\n\\n- pressed twice, paid once\\n- pressed \
+                again a day later, paid once\\n\\nThe receipt stands in the talk of the order now, so nobody has to look for it.";
+    let ask = "Why was the order paid twice?";
+    let plays = serde_json::json!({ ask: format!("say {says}") });
+    for look in ["night", "black"] {
+        for over in ["words", "picture"] {
+            let mut s = crate::six::with("claude");
+            std::fs::write(s.folder().join("plays.json"), plays.to_string()).unwrap();
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+            s.say(ask);
+            s.until("it answered", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+            if over == "picture" {
+                let row = s.one(".answer");
+                crate::talk::sees::paint(&mut s.window.ui, row, "photo", &photo);
+                s.window.ui.add_sheet("photo", ".answer > * { visibility: hidden; }");
+            }
+            s.over_nothing();
+            s.run(600.0);
+            for (name, open) in
+                [("slash", "/"), ("at", "@"), ("models", ".model"), ("menu", "[id^=\"more-\"][title=\"More\"]")]
+            {
+                if open.len() == 1 {
+                    s.types(open);
+                } else if s.all(open).is_empty() {
+                    continue;
+                } else {
+                    s.press(open);
+                }
+                s.run(600.0);
+                s.still(&format!("pops-{look}-{over}-{name}"));
+                s.key(Key::Escape, Modifiers::default());
+                if open.len() == 1 {
+                    s.does(InputEvent::Command(EditCommand::DeleteBackward));
+                }
+                s.run(500.0);
+            }
+        }
+    }
+}
