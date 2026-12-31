@@ -19,7 +19,7 @@
 .sum-says b { color: var(--words); font: var(--asked); }
 .md:not(.plain-md) .sum-from { margin: 8px 0 0; color: var(--words3); font: var(--second); }
 /* As high as its line, whatever stands in it. */
-.sum-chip { position: relative; display: inline-flex; align-items: center; height: 24px; margin: -4px 0; padding: 0 6px; border-radius: var(--r-strip); background: var(--under); color: var(--ask); font: var(--asked); vertical-align: -7px; cursor: ew-resize; }
+.sum-chip { position: relative; display: inline-flex; align-items: center; height: 24px; margin: 1px 0; padding: 0 6px; border-radius: var(--r-strip); background: var(--under); color: var(--ask); font: var(--asked); vertical-align: top; cursor: ew-resize; }
 .sum-chip:hover, .sum-chip:focus-within { background: var(--soft-on); }
 .sum-chip .ask-of { align-items: center; height: 24px; gap: 0; padding: 0; background: none; color: var(--ask); font: var(--asked); }
 .sum-chip .ask-of > input + span { margin-left: 3px; }
