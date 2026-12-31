@@ -307,9 +307,9 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 <span class="with-grows"></span>
                 if own && nova.desk.looks_for_agents(thing) {
                     <span class="agents-come fades" role="status">{words::LOOKS_FOR_AGENTS}</span>
-                } else if let Some(it) = &first {
-                    if let Some(says) = crate::first::waits_for(nova, thing, it) { <span class="agents-come fades" role="status">{says}</span> }
-                } else if own && says_who(nova, thing) {
+                } else if let Some(says) = crate::first::waits_for(nova, thing) {
+                    <span class="agents-come fades" role="status">{says}</span>
+                } else if first.is_none() && own && says_who(nova, thing) {
                     {|doc: &mut Document, at| swap::before(doc, at, nova, thing)}
                     <button id={format!("model-{thing}")} class="act bare model" aria-haspopup="dialog" aria-label={format!("Model {} {}", paper.model, paper.effort)}
                         on:click={press(move |n| super::models::open(n, thing))}>
@@ -330,8 +330,10 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             </div>}
         </div>
         if footer { {|doc: &mut Document, at| foot::under(doc, at, nova, thing)} }
+        // Also while the agent comes: what one presses then goes as soon as it is there.
+        if first.is_some() && paper.text.is_empty() && fresh::ideas::there(nova, thing) { <div>{|doc: &mut Document, at| fresh::ideas::draw(doc, at)}</div> }
         if new && !asked.open() && first.is_none() {
-            if nova.desk.nobody(thing) && !page {
+            if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
             }
             if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }

@@ -9,6 +9,10 @@
 .kind { height: 32px; color: var(--words3); }
 .kind:hover { color: var(--words); }
 .lasts { padding-top: 12px; }
+/* As the lines of sessions, and a little higher: there are only four, and each is a whole sentence. */
+.ideas { display: grid; gap: 2px; padding-top: 14px; --goes-rests: var(--words2); }
+.idea { height: auto; min-height: 44px; padding: 8px 12px; font: var(--name); }
+.idea-goes { flex: none; margin-left: auto; color: var(--words3); }
 /* The row belongs to the box over it, 16 away from what one reads there, and the list is a group of its own, 24 further. */
 .others > :is(.kinds, .sites) + .ways { margin-top: 16px; }
 .begins-behind { display: flex; justify-content: center; gap: 8px; margin: 12px 0 0; font: var(--second); color: var(--words3); }

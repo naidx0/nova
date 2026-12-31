@@ -75,6 +75,7 @@ pub mod skills;
 pub mod sorts;
 pub mod sources;
 mod steers;
+pub mod steps;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
 pub use story::{BLOCK, Tally};

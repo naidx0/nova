@@ -1379,7 +1379,7 @@ fn the_plug_opens_the_connections() {
     assert_eq!(s.all("#connect-linear").len(), 1, "{}", s.text());
     let lit = |s: &mut Screen| ["#settings.on", "#connections.on", "#usage.on"].map(|it| s.all(it).len());
     assert_eq!(lit(&mut s), [0, 1, 0], "one of them says where one is");
-    s.press("#settings");
+    s.general();
     s.run(100.0);
     assert_eq!(lit(&mut s), [1, 0, 0], "the gear leads to the other settings");
     assert!(s.all("#connect-linear").is_empty());
