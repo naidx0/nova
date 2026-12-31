@@ -399,8 +399,11 @@ impl Book {
             }
         };
         let mut notes = vec![];
-        // Each has a time of its own, so that they are shown in their order. Two can come within one of these.
-        let mut last = it.state.jobs.iter().flat_map(|j| &j.steps).map(|s| s.at).max().unwrap_or_default();
+        // Each has a time of its own, so that they are shown in their order. Two can come within one of these. One that is much later
+        // than now is from before somebody set the clock back.
+        let soon = now() + 1_000;
+        let steps = it.state.jobs.iter().flat_map(|j| &j.steps).map(|s| s.at).filter(|at| *at < soon);
+        let mut last = steps.max().unwrap_or_default();
         for path in paths {
             let first = !it.state.jobs[job].steps.iter().any(|s| s.path == path);
             let was = if first { it.repo.was(&before, &path) } else { None };

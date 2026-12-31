@@ -738,7 +738,8 @@ impl Repo {
         let read = self.each(|it| {
             only |= it.path.ends_with(b".gitattributes") && words(it.path).is_none_or(|it| !self.place(it).exists());
         });
-        Ok(only || read.is_none() || all.iter().any(|it| fs::read(it).is_ok_and(|it| says_how(&it))))
+        let says = |it: &PathBuf| way(&self.root, it).is_none_or(|it| it.is_some_and(|it| says_how(&it)));
+        Ok(only || read.is_none() || all.iter().any(says))
     }
 
     /// What `version` says, from one git for all files of a turn. None: it cannot say it.
@@ -747,7 +748,9 @@ impl Repo {
             return None;
         }
         let set = self.set.settings().ok()?;
-        let ways: Vec<_> = self.ways(path, set.as_deref())?.into_iter().map(|it| (fs::read(&it).ok(), it)).collect();
+        let ways: Option<Vec<_>> =
+            self.ways(path, set.as_deref())?.into_iter().map(|it| Some((way(&self.root, &it)?, it))).collect();
+        let ways = ways?;
         let same = |it: &Talking| {
             !it.git.over()
                 && it.set.as_ref().map(Arc::as_ptr) == set.as_ref().map(Arc::as_ptr)
@@ -794,6 +797,16 @@ impl Repo {
         }
         let bytes = fs::read(&place).ok().filter(|b| b.len() as u64 >= about.len().min(1))?;
         self.mine.name(&["hash-object", "-w", &format!("--path={path}"), "--stdin"], &bytes).ok()
+    }
+}
+
+/// What stands in a file of attributes, or that there is none. None: it is no plain small file. A folder can come from anywhere, and
+/// what lies there, or behind a link of it, may have no end. Git has a time to be done in.
+fn way(root: &Path, file: &Path) -> Option<Option<Vec<u8>>> {
+    let about = if file.starts_with(root) { fs::symlink_metadata(file) } else { fs::metadata(file) };
+    match about {
+        Err(_) => Some(None),
+        Ok(about) => (about.is_file() && about.len() <= 1 << 20).then(|| fs::read(file).ok()),
     }
 }
 
