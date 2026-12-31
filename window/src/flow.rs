@@ -22,6 +22,8 @@ const TOGETHER: f64 = 0.01;
 const COUNTS: f64 = 0.22;
 /// The usual pause is the middle one of these in so many seconds of words. One alone is no habit.
 const HEARS: f64 = 5.0;
+/// Nor are they one where they take less than so much of that time: Claude begins with two bursts, and then sends small and often.
+const MOSTLY: f64 = 2.0 / 3.0;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
 const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
@@ -122,6 +124,7 @@ impl Beat {
             0 if !self.often => (letters as f64 / USUAL).min(GUESS),
             0 => 0.0,
             1 if self.often => 0.0,
+            _ if all.iter().sum::<f64>() < self.said.min(HEARS) * MOSTLY => 0.0,
             many => all[(many - 1) / 2],
         };
         // What always waits outlasts a shorter one by itself.
