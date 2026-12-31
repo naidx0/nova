@@ -474,8 +474,10 @@ fn each_picture_it_reads_is_asked_for_once_and_stands_under_its_step() {
     let mut a = of(1, false, false);
     a.reads(2);
     a.s.run(300.0);
-    // The two files that it read before are one line: "read this and this file" (LEAD, 30 December, #730).
-    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 3, "{}", a.s.text());
+    // One stands there and the others are in the line that counts, which opens into them (99, #743).
+    assert_eq!(a.s.each(".told-now:not(.bye)").len(), 1, "{}", a.s.text());
+    a.s.press(".told-quiet");
+    a.s.run(300.0);
     assert_eq!(a.gives_all().0, 2);
     a.s.until("both are tiny", |s| drawn(s, ".read-tiny .seen-stage") == 2);
     a.ends();

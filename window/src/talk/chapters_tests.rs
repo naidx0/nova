@@ -51,7 +51,8 @@ fn what_it_says_first_is_the_head_of_its_steps() {
     assert!((t.high(head) - y).abs() < 0.6);
     t.s.press(".told-chapter .told-name");
     t.s.run(600.0);
-    assert_eq!(t.steps().len(), 2);
+    // The line that counts, and the one under it (99, #743).
+    assert_eq!((t.steps().len(), t.s.all(".told-quiet").len()), (1, 1));
     t.puts(words("Now the receipt."), 0);
     t.write("src/receipt.ts", 14, 9);
     assert_eq!(t.s.each(".told-name"), ["I look.", "Now the receipt."]);
@@ -68,7 +69,13 @@ fn forty_files_read_are_one_line_that_opens_into_each_of_them() {
         t.does(Call { out: format!("what is in {n}"), ..read(&format!("src/part-{n}.ts")) });
         assert_eq!(t.steps().len(), 1, "{}", t.s.text());
     }
-    assert_eq!(t.lines(), ["Read part-0.ts, part-1.ts and 38 more"]);
+    assert_eq!(
+        (t.lines(), t.s.each(".told-quiet")),
+        (vec!["Read part-39.ts".to_owned()], vec!["Read 39 files".into()])
+    );
+    t.does(runs("npm test"));
+    t.opens();
+    assert_eq!(t.lines(), ["Read part-0.ts, part-1.ts and 38 more", "Running the tests"]);
     assert_eq!(t.part(t.s.one(".told-chapter"), ".told-figure"), "40 files read");
     let line = t.s.one(".told-does");
     let y = t.high(line);
@@ -76,7 +83,7 @@ fn forty_files_read_are_one_line_that_opens_into_each_of_them() {
     t.s.run(600.0);
     assert!((t.high(line) - y).abs() < 0.6, "the line that was pressed stays under the pointer");
     let step = t.step("Read part-3.ts");
-    assert_eq!(t.part(step, ".told-took"), "1 s");
+    assert_eq!(t.part(step, ".told-took"), "", "no clock for less than two seconds (99, #743)");
     let does = t.s.window.ui.query_all_in(step, ".told-does").unwrap()[0];
     t.s.press_with(does, PointerButton::Primary);
     t.s.run(600.0);
@@ -107,7 +114,7 @@ fn of_forty_mixed_steps_the_one_that_failed_is_always_said() {
             let all = desk.talk(super::tests::thing(&t.s));
             let red = all.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it) } else { None });
             let red: Vec<_> = red.filter(|it| it.broken).map(|it| (it.did.clone(), it.many, it.last.len())).collect();
-            // Among the last three it has its own line, and after that the line over them says it (99, #743).
+            // It has its own line until the next one is there, and after that the line over it says it (99, #743).
             let all = desk.talk(super::tests::thing(&t.s));
             let line = all.filter_map(|it| match it.is {
                 nova_desk::Is::Quiet { wrong: true, figure, .. } => Some(figure.to_owned()),

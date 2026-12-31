@@ -61,7 +61,6 @@ fn what_failed_is_red_in_its_line_for_good() {
         s.run(400.0);
     };
     goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
-    (20..22).for_each(|n| goes(&mut s, step(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
     let colour =
@@ -93,7 +92,7 @@ fn what_failed_is_red_in_its_line_for_good() {
 #[test]
 fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     let (mut s, n) = works(9);
-    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-7.ts")).unwrap();
+    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-8.ts")).unwrap();
     let line = s.window.ui.query_all_in(step, "button").unwrap()[0];
     s.press_with(line, stencil_ui::PointerButton::Primary);
     s.press(".pane.on textarea");
@@ -106,24 +105,21 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     assert_eq!((s.all(".told-now.told-open").len(), s.all(".took").len()), (1, 0), "{}", s.text());
 }
 
-/// One more step at the end of a page that is full: all that is over it goes up by its line, in one movement.
+/// "Nothing above the running step moves when the step changes" (99, #743). Until then all that is over it went up by its line.
 #[test]
-fn one_more_step_moves_the_others_up_in_one_movement() {
+fn one_more_step_moves_nothing_over_it() {
     let (mut s, mut n) = works(9);
-    // The last three stand, and one line over them says how many came before (99, #743).
-    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (3, vec!["6 steps before".to_owned()]));
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
     for at in 9..11 {
-        let from = high(&mut s, ".told-now", "part-8.ts");
+        let from = high(&mut s, ".told-quiet", "files");
         comes(&mut s, n, step(at));
         n += 1;
-        let mut way = vec![from];
-        for _ in 0..PICTURES * 2 {
+        for picture in 0..PICTURES * 2 {
             s.moment();
-            way.push(high(&mut s, ".told-now", "part-8.ts"));
+            let now = high(&mut s, ".told-quiet", "files");
+            assert!((now - from).abs() < 0.6, "step {at}, picture {picture}: from {from} to {now}");
         }
-        assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6 && it[0] - it[1] < 12.0), "in one movement: {way:?}");
-        assert!((from - way[way.len() - 1] - 30.0).abs() < 1.0, "{way:?}");
-        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (3, format!("{} steps before", at - 2)));
+        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (1, format!("Changed {at} files")));
     }
 }
 
@@ -139,7 +135,7 @@ fn its_words_come_under_its_steps_and_no_step_goes() {
         assert!(now <= was + 0.6 && was - now < 12.0, "in one movement: {was} {now}");
         was = now;
     }
-    assert_eq!(s.all(".told-now").len(), 3);
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
     assert!(high(&mut s, ".answer", "Now I know.") > was + 28.0);
 }
 
@@ -179,12 +175,12 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             println!("long {long}, step {at}: {way:.1?}");
             let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
-            // From the fifth on one goes into the line over the last three with each that comes (99, #743).
-            let up = if long && at < 4 { 30.0 } else { 0.0 };
+            // The line that counts comes with the second one, and after that nothing moves for a step (99, #743).
+            let up = if long && at == 1 { 30.0 } else { 0.0 };
             assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {at}: {way:?}");
         }
-        let [first, last] = ["part-3.ts", "part-5.ts"].map(|it| high(&mut s, ".told-now", it));
-        assert!((last - first - 2.0 * 30.0).abs() < 0.6, "{first} {last}");
+        let (first, last) = (high(&mut s, ".told-quiet", "files"), high(&mut s, ".told-now", "part-5.ts"));
+        assert!((last - first - 30.0).abs() < 0.6, "{first} {last}");
         let free = s.rect(s.one(".dock"))[1] - last - 30.0;
         assert!(!bubble || free >= 60.0, "{free} under the last step");
     }
@@ -236,6 +232,9 @@ fn a_helper_ends_where_the_other_steps_end() {
     let (tool, target) = (Tool::Agent, "Check the prices".into());
     comes(&mut s, n, Body::Call(Call { tool, target, state: CallState::Done, ..Call::default() }));
     comes(&mut s, n + 1, step(9));
+    s.run(600.0);
+    // Who helped is in the line that counts, as the steps are (99, #743).
+    s.press(".told-quiet[aria-expanded=false]");
     s.run(600.0);
     // In a narrow window the steps leave the buttons in the corner their room, and so does it.
     for wide in [1440.0, 480.0] {

@@ -85,6 +85,12 @@ impl Told {
         self.puts(Body::Call(call), 0)
     }
 
+    /// Opens the line that counts what is done, and all of it stands there with a line for each (99, #743).
+    pub(super) fn opens(&mut self) {
+        self.s.press(".told-quiet[aria-expanded=false]");
+        self.s.run(600.0);
+    }
+
     pub(super) fn steps(&self) -> Vec<NodeId> {
         self.s.all(".told-now")
     }
@@ -110,6 +116,7 @@ fn what_came_of_a_step_stands_at_its_end_as_soon_as_it_is_there() {
     let changes = Some(Changes { files: 1, added: 14, removed: 9 });
     t.does(Call { changes, ..call(Tool::Write, "src/receipt.ts", CallState::Done, "") });
     let (id, n) = t.does(runs("npm test"));
+    t.opens();
     let of = |t: &Told, says: &str| t.part(t.step(says), ".told-figure");
     assert_eq!(of(&t, "roundCents"), "3 matches");
     assert_eq!(of(&t, "till.ts"), "", "what was read says nothing more");
@@ -145,10 +152,10 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
     assert_eq!(red(&t, ".told-cross .ico"), red(&t, ".told-cross"), "and so is the sign before it");
     t.does(read("src/till.ts"));
     t.puts(words("I look why."), 0);
-    // Done is done: a line, also when it failed (99, #743).
+    // Done is done: it is in the line that counts, also when it failed, and that is red for it (99, #743).
     assert_eq!(
-        (t.s.each(".told-now .told-wrong"), t.s.all(".told-says").len()),
-        (vec!["2 failed".to_owned()], 0),
+        (t.s.each(".told-quiet.wrong .told-result"), t.s.all(".told-says").len()),
+        (vec!["1 failed".to_owned()], 0),
         "{}",
         t.s.text()
     );
@@ -193,6 +200,9 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     let prints = |lines: usize| (1..=lines).map(|n| format!("ok {n}\n\n")).collect::<String>();
     let says = |t: &Told| t.s.each(".told-says pre");
     let (id, n) = t.puts(Body::Call(Call { out: prints(5), ..runs("npm test") }), 0);
+    // "A step opens its card only when it runs longer than about a second" (99, #743).
+    assert_eq!(says(&t), [""; 0], "not after 600 ms");
+    t.s.run(700.0);
     assert_eq!(says(&t), ["ok 1", "ok 2", "ok 3", "ok 4", "ok 5"]);
     let step = t.step("Running the tests");
     assert_eq!(t.s.window.ui.query_all_in(step, ".told-says").unwrap().len(), 1, "under its own line");
@@ -216,7 +226,7 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
 /// The clock at the wall goes with the pictures here. By its own a machine with too much to do was slow where these are quick.
 #[test]
 fn of_quick_steps_only_the_last_one_shows_what_it_said() {
-    // With more than `nova_desk::OPENS` a step has the time to show it, and then each of them does.
+    // One that took less than `nova_desk::CARD` passes through its line and shows nothing (99, #743).
     for (long, shown) in [(200.0, vec![7]), (600.0, (0..8).collect())] {
         let (mut t, mut seen) = (Told::new(), std::collections::BTreeSet::new());
         let (wall, begun) = (crate::nova::now(), t.s.now);
@@ -253,29 +263,36 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
     t.puts(Body::Call(Call { out: out("first"), ..ran("npm run build", "") }), 3_000);
     assert_eq!(t.s.each(".told-says pre").len(), 5);
     let first = t.step("Built it");
-    let y = t.s.rect(first)[1];
-    let (id, n) = (ItemId::new(), t.n + 1);
-    t.n += 1;
-    t.hears(id, n, Body::Call(Call { out: out("second"), ..runs("npm test") }), 0);
-    t.s.run(290.0);
-    assert!(t.s.says(".told-says").contains("first 5"), "until then it stays: {}", t.s.text());
-    let ends = |t: &mut Told| {
-        let last = t.step("Running the tests");
+    let ends = |t: &mut Told, says: &str| {
+        let last = t.step(says);
         let it = t.s.rect(last);
         it[1] + it[3]
     };
-    let was = ends(&mut t);
-    for _ in 0..40 {
+    let was = ends(&mut t, "Built it");
+    assert!(t.s.window.ui.is_attached(first));
+    let (id, n) = (ItemId::new(), t.n + 1);
+    t.n += 1;
+    let runs = |ago| (Body::Call(Call { out: out("second"), ..runs("npm test") }), ago);
+    let (body, ago) = runs(0);
+    t.hears(id, n, body, ago);
+    let page = t.s.one(".dock");
+    let page = t.s.rect(page)[1];
+    for _ in 0..80 {
         t.s.run(8.0);
-        let (now, end) = (t.s.rect(first)[1], ends(&mut t));
-        assert!((now - y).abs() < 0.6, "the step above went from {y} to {now}");
-        assert!((end - was).abs() < 3.0, "the end went from {was} to {end}");
+        // "The card keeps its height until the next one is there, so the page moves once and not twice" (99, #743).
+        let end = ends(&mut t, "Running the tests");
+        assert!(end <= page + 0.6, "the end went from {was} to {end}, under the box at {page}");
     }
+    t.s.run(1_000.0);
     assert_eq!(t.s.each(".told-says pre")[..], ["second 1", "second 2", "second 3", "second 4", "second 5"]);
     // The first words of the answer close the last one.
     t.puts(words("It is built."), 0);
     assert!(t.s.all(".told-says").is_empty(), "{}", t.s.text());
-    assert_eq!(t.steps().len(), 2, "the work stays as it stood");
+    assert_eq!(
+        (t.steps().len(), t.s.each(".told-quiet")),
+        (1, vec!["Built it".to_owned()]),
+        "the work stays as it stood"
+    );
 }
 
 /// One that somebody opened goes on under them, at its end as in a terminal. Who went up in it stays where they read.
@@ -313,7 +330,7 @@ fn a_change_shows_the_lines_that_it_changes() {
     let changes = Some(Changes { files: 1, added: 5, removed: 2 });
     let new = ["one", "two", "three", "four", "five"].map(|it| format!("+new {it}\n")).concat();
     let out = format!("@@ Line 24\n for\n-old one\n-old two\n{new}");
-    t.puts(Body::Call(Call { changes, out, ..call(Tool::Write, "src/till.ts", CallState::Done, "") }), 0);
+    t.puts(Body::Call(Call { changes, out, ..call(Tool::Write, "src/till.ts", CallState::Done, "") }), 1_500);
     assert_eq!(
         (t.s.each(".told-says pre"), t.s.says(".told-says p")),
         (["old one", "old two", "new one", "new two", "new three"].map(String::from).to_vec(), "2 more lines".into(),)
@@ -326,7 +343,7 @@ fn a_change_shows_the_lines_that_it_changes() {
 fn a_search_shows_its_first_hits() {
     let mut t = Told::new();
     let out = (1..=9).map(|n| format!("src/part-{n}.ts:12: round\n")).collect();
-    t.does(Call { out, ..call(Tool::Search, "round", CallState::Done, "9 matches") });
+    t.puts(Body::Call(Call { out, ..call(Tool::Search, "round", CallState::Done, "9 matches") }), 2_000);
     let hits = t.s.each(".told-says pre");
     assert_eq!((hits.len(), &*hits[0]), (5, "src/part-1.ts:12: round"));
 }
@@ -363,17 +380,17 @@ fn a_step_opens_while_it_runs_and_stays_open_whatever_comes() {
     assert!(open(&t).join("").contains("two 1 passed"), "it spoke: {}", t.s.text());
 }
 
-/// "An empty place of 84 points stands under the first step until there are three."
+/// "An empty place of 84 points stands under the first step until there are three." There is one line that counts and one step (99).
 #[test]
 fn no_place_waits_for_steps_that_have_not_come() {
     let mut t = Told::new();
     for n in 1..=3 {
         t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
         t.s.run(600.0);
-        let (first, last) = (t.steps()[0], t.steps()[n - 1]);
+        let (first, last) = (t.s.all(":is(.told-quiet, .told-now)")[0], t.steps().pop().unwrap());
         let (from, to) = (t.s.rect(first), t.s.rect(last));
         let high = to[1] + to[3] - from[1];
-        assert!((high - 30.0 * n as f32).abs() < 0.6, "{n} steps are {high} high");
+        assert!((high - 30.0 * n.min(2) as f32).abs() < 0.6, "{n} steps are {high} high");
     }
 }
 
@@ -385,8 +402,8 @@ fn every_step_stands_there_and_only_those_in_sight_are_built() {
     for n in 1..=9 {
         t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
     }
-    // "9 steps before", and the last three stand (99, #743).
-    assert_eq!((t.steps().len(), t.s.each(".told-quiet")), (3, vec!["6 steps before".to_owned()]), "{}", t.s.text());
+    // One line counts them, and the last one stands under it (99, #743).
+    assert_eq!((t.steps().len(), t.s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]), "{}", t.s.text());
     let had = t.s.window.nova.desk.rows(thing(&t.s));
     for n in 10..=400 {
         t.n += 1;
@@ -399,10 +416,10 @@ fn every_step_stands_there_and_only_those_in_sight_are_built() {
     }
     t.s.run(1_200.0);
     assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had);
-    assert!(t.s.text().contains("part-400.ts") && t.s.text().contains("397 steps before"), "{}", t.s.text());
+    assert!(t.s.text().contains("part-400.ts") && t.s.text().contains("Changed 399 files"), "{}", t.s.text());
     t.s.press(".told-quiet");
     t.s.run(1_200.0);
-    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 397, "a press shows each of them");
+    assert_eq!(t.s.window.nova.desk.rows(thing(&t.s)), had + 399, "a press shows each of them");
     assert!(t.steps().len() < 90, "{} are built", t.steps().len());
 }
 
@@ -667,27 +684,25 @@ fn the_cross_of_a_command_says_no_key() {
     assert_eq!(says(&s, ".prints-head .line-stop"), "Stop deploy --token ***");
 }
 
-/// Until the new lines come up, the old ones stand there as they were, with their own colours.
+/// The card of the step before stands there with its own colours, and the next one brings its own with its words.
 #[test]
-fn a_step_that_joins_a_line_brings_its_colours_with_its_words() {
+fn a_step_that_takes_the_place_brings_its_colours_with_its_words() {
     let mut t = Told::new();
     let says =
         |out: &str, ink: &str| Call { out: out.into(), inked: vec![ink.replace('^', "\u{1b}")], ..ran("make", "") };
     for n in 0..2 {
-        t.does(says(&format!("old {n}"), &format!("^2old {n}^0")));
+        t.puts(Body::Call(says(&format!("old {n}"), &format!("^2old {n}^0"))), 2_000);
     }
     t.s.run(1_000.0);
     assert_eq!((t.s.each(".told-says pre"), t.s.each(".ink-green")), (vec!["old 1".to_owned()], vec!["old 1".into()]));
     t.n += 1;
-    t.hears(ItemId::new(), t.n, Body::Call(says("new", "^1new^0")), 0);
-    let mut seen = vec![];
+    t.hears(ItemId::new(), t.n, Body::Call(says("new", "^1new^0")), 2_000);
     for _ in 0..40 {
         t.s.run(16.0);
         let it = (t.s.each(".told-says pre").concat(), t.s.each(".ink-green").concat(), t.s.each(".ink-red").concat());
-        if seen.last() != Some(&it) {
-            seen.push(it);
-        }
+        // Never the words of one in the colours of the other.
+        let whole = [("", "", ""), ("old 1", "old 1", ""), ("new", "", "new")];
+        assert!(whole.contains(&(&*it.0, &*it.1, &*it.2)), "{it:?}");
     }
-    let of = |says: &str, green: &str, red: &str| (says.to_owned(), green.to_owned(), red.to_owned());
-    assert_eq!(seen, [of("old 1", "old 1", ""), of("new", "", "new")]);
+    assert_eq!((t.s.each(".told-says pre"), t.s.each(".ink-red")), (vec!["new".to_owned()], vec!["new".into()]));
 }

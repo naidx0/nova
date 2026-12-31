@@ -62,11 +62,7 @@ fn what_it_says_between_two_steps_reads_like_an_answer() {
     let said = s.says(".told-name");
     assert_eq!(said, "We work on the till, and src/till/orders.ts is next.");
     let grey = s.each(".told-thinks");
-    assert_eq!(
-        grey,
-        ["They ask what we do, so I say it first.", "Where are the prices?"],
-        "each stands where it was thought"
-    );
+    assert_eq!(grey, ["Where are the prices?"], "the one before is in the fold (99, #743)");
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     let (bright, dim) = (colour(&s, ".told-name p"), colour(&s, ".told-thought.live"));
@@ -255,7 +251,8 @@ fn a_short_thought_has_its_place_as_well() {
         "think Where is it? In the list.\nsleep 250\nsay I look there.\nread a.ts, b.ts\nsleep 1200\nthink It is there. I take it.\nhold",
     );
     s.until("the second one", |s| s.says(".told-thought.live").contains("I take it."));
-    assert_eq!(s.each(".told-thinks"), ["Where is it? In the list.", "It is there. I take it."]);
+    // "The thought has one place. The next one takes its turn there, all of them are in the fold" (99, #743).
+    assert_eq!(s.each(".told-thinks"), ["It is there. I take it."]);
 }
 
 /// What the person opened stays open when a step comes, and when it speaks. It is in the line of its work once one comes back.

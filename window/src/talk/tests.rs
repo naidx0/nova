@@ -1995,7 +1995,7 @@ fn steps_are_put_away_when_the_person_goes_on() {
     let mut s = talk("ran cargo test => 12 passed\nread src/pay.ts\nsay Done");
     s.until("it is over", |s| s.says(".answer").contains("Done") && !s.window.nova.desk.paper(thing(s)).works);
     s.run(600.0);
-    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (2, 0), "{}", s.text());
+    assert_eq!((s.all(":is(.told-quiet, .told-now)").len(), s.all(".took").len()), (2, 0), "{}", s.text());
     s.window.ui.set_viewport(1000.0, 480.0, 1.0);
     let long: String = (1..40).map(|n| format!("Line {n}.\\n\\n")).collect();
     s.say(&format!("read a.ts\nread b.ts\nsay {long}\nhold"));
@@ -2009,8 +2009,13 @@ fn steps_are_put_away_when_the_person_goes_on() {
     assert_eq!(s.rect(*s.all(".answer p").last().unwrap())[1], last, "nothing moves for that");
     s.wheel(".talk-scroll", -100_000.0);
     s.run(600.0);
-    // Both files that it read are one line (#730).
-    assert_eq!((s.all(".told-now").len(), s.all(".took").len()), (1, 1), "only the turn before: {}", s.text());
+    // The one that counts and the last step (99, #743).
+    assert_eq!(
+        (s.all(":is(.told-quiet, .told-now)").len(), s.all(".took").len()),
+        (2, 1),
+        "only the turn before: {}",
+        s.text()
+    );
     later(&mut s);
     s.wheel(".talk-scroll", -100_000.0);
     s.run(600.0);
@@ -2624,8 +2629,12 @@ fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     s.until("again", |s| s.says(".answer").contains("Done"));
     s.until("it rests", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.run(500.0);
-    assert_eq!(s.each(".told-does"), ["Ran the tests, 2 times12 passed"]);
-    assert_eq!(s.rect(s.all(".told-does")[0]), once, "it keeps its place");
+    // The one before is the line that counts, in its place, and the new one stands under it (99, #743).
+    assert_eq!(
+        (s.each(".told-quiet"), s.each(".told-does")),
+        (vec!["Ran the tests".into()], vec!["Ran the tests12 passed".to_owned()])
+    );
+    assert_eq!(s.rect(s.one(".told-quiet"))[1], once[1], "it keeps its place");
     later(&mut s);
     s.press(".took");
     s.run(400.0);
@@ -3254,6 +3263,10 @@ fn thoughts_stand_whole_between_the_steps_where_they_were_thought() {
     };
     let thinks = ["The tests call it again.", "Then it is the reader. It asks twice.", "HmHm."];
     hears(&mut s, turn());
+    // One place, and all of them where they were thought in the line that counts (99, #743).
+    assert_eq!(s.each(":is(.told-thinks, .told-what)"), ["Read b.rs"]);
+    s.press(".told-quiet");
+    s.run(400.0);
     assert_eq!(
         s.each(":is(.told-thinks, .told-what)"),
         [thinks[0], "Read a.rs", thinks[1], "Read c.rs", thinks[2], "Read b.rs"]
@@ -7679,21 +7692,19 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
     s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
     s.run(1500.0);
-    let lines = s.all(".told-does");
-    // The three files that it read last are one line (#730).
-    assert_eq!(lines.len(), 3, "the parts before it are folded (99, #743): {}", s.text());
-    let red = lines[2];
+    assert_eq!(
+        s.all(".told-does").len(),
+        1,
+        "one step stands, and one line counts the others (99, #743): {}",
+        s.text()
+    );
+    let red = s.one(".told-quiet");
+    assert_eq!(s.says(".told-quiet .told-result"), "1 failed", "of the two the first is in it");
     std::fs::write(s.folder().join("go"), "").unwrap();
     let mut way = vec![];
     s.live(1_500.0, |s, _| way.push(s.rect(red)[1]));
-    // The last three stand, and what came before is one line over them (99, #743).
-    assert_eq!(
-        (s.all(".told-now").len(), s.each(".told-quiet")),
-        (3, vec!["2 steps before".to_owned()]),
-        "{}",
-        s.text()
-    );
-    assert_eq!(s.each(".told-now .told-wrong"), ["1 failed"], "red in its line for good");
+    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet").len()), (1, 1), "{}", s.text());
+    assert!(s.all(".told-quiet.wrong").is_empty(), "all of it was put right: {}", s.text());
     assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6), "it came down: {way:?}");
 }
 
@@ -7710,7 +7721,7 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
         s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
         s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
         s.run(1500.0);
-        let red = s.all(".told-does")[2];
+        let red = s.one(".told-quiet");
         std::fs::write(s.folder().join("go"), "").unwrap();
         // The words after the last step need a moment to come as well.
         let from = std::time::Instant::now();
@@ -8029,8 +8040,9 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     );
     s.until("it runs", |s| runs(s, 1, "npm run pay"));
     s.run(1200.0);
-    // Each has its own line, in words or as the command that it is (#730).
-    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["Read pay.ts", "Ran the tests", "npm run pay"]);
+    // It has its own line, in words or as the command that it is (#730).
+    assert_eq!(s.each(".told-now:not(.bye) .told-what"), ["npm run pay"]);
+    assert_eq!(s.each(".told-quiet"), ["Read 1 file, ran 1 command"], "one line counts what is done (99, #743)");
     assert_eq!(s.says(".step-now"), "2 of 3Mend it");
     assert!(s.all(".took").is_empty(), "it is not over");
     // The list of the agent opens from there, by pointer and by key.
