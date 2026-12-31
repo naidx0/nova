@@ -8,7 +8,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use stencil_window::system::OpenDialog;
 
 use crate::nova::{Nova, now};
-use crate::press::{Press, opens, press, soon};
+use crate::press::{Press, leaves, opens, press, stands};
 use crate::start::Icon;
 use crate::{files, pages, terminal};
 
@@ -167,8 +167,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, talk: Thi
         <div class="in-side">
             if !all.is_empty() {
                 <div class="lasts runs" role="group" aria-label="Runs here"
-                    on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| still(n, Some((new, talk))))}
-                    on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| still(n, None))}>
+                    on:pointerenter={move |doc: &mut Document, ev: &mut Event| {
+                        stands(doc, ev, move |n, held| still(n, held.then_some((new, talk))));
+                    }}
+                    on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     <h3 class="head">"Runs here"</h3>
                     for (key, it) in all.iter(), key = *key {
                         <div class="run">{|doc: &mut Document, at| row(doc, at, nova, (new, talk), it)}</div>
@@ -210,7 +212,7 @@ fn sign(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
 }
 
 /// The new tab was only the way there.
-fn goes(new: ThingId, to: View) -> Press {
+pub(super) fn goes(new: ThingId, to: View) -> Press {
     opens(move |n| {
         n.act_then_type(|d| {
             d.leaves(new);
@@ -268,7 +270,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, (new, talk): (ThingId, Thing
 
 /// `does`: whether that starts it again, else it stops it.
 #[allow(clippy::too_many_arguments)]
-fn drawn(
+pub(super) fn drawn(
     doc: &mut Document,
     at: NodeId,
     (title, over): (&str, bool),

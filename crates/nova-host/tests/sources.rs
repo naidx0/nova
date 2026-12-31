@@ -9,6 +9,7 @@ use nova_agents::{Event, Tell};
 use nova_host::Limits;
 use nova_model::{
     sources::{Page, Print, Read, Seen, Unread},
+    tools::short,
     *,
 };
 use serde_json::{Value, json};
@@ -26,7 +27,7 @@ const GONE: &str = "We could not find the ferry that you looked for. Here are tw
 
 /// Whatever stands in these must stand in no log.
 const SECRETS: [&str; 6] =
-    ["k7Qm2pXw9ZtR4vLs", "harbour.example", "copies.example", "over the harbour", "twenty other", "4 euros"];
+    ["only-for-this-boat", "harbour.example", "copies.example", "over the harbour", "twenty other", "4 euros"];
 
 /// The made-up site: the first source, its copy, one that says the opposite, one that is not there and says a lot about it,
 /// and one behind a sign-in.
@@ -43,7 +44,7 @@ fn site() -> [Seen; 5] {
         Seen { dated: "2026-05-14".into(), ..page(first, "The ferry", 200, FERRY) },
         Seen { first: first.into(), ..page("https://copies.example/a/ferry", "The ferry (copy)", 200, FERRY) },
         Seen { dated: "2026-09-02".into(), ..page("https://town.example/prices", "Prices", 200, OTHER) },
-        page("https://town.example/old/ferry?token=k7Qm2pXw9ZtR4vLs", "Not found", 404, GONE),
+        page("https://town.example/old/ferry?token=only-for-this-boat", "Not found", 404, GONE),
         Seen { no: Some(Unread::SignIn), ..page("https://club.example/ferry", "Sign in", 200, "Sign in to go on") },
     ]
 }
@@ -183,13 +184,12 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let mut p = Place::of(agent).await;
     let talk = p.says("What does the ferry cost?").await;
     let [first, copy, other, gone, closed] = site();
+    // What is written down costs the agent no word: it hears the page, and nothing about it.
     for (seen, text) in [(&first, FERRY), (&copy, FERRY), (&other, OTHER), (&gone, GONE), (&closed, "Sign in to go on")]
     {
         let heard = p.reads(&talk, seen, text).await;
-        assert!(
-            heard.contains(text) && !heard.contains("source"),
-            "{agent} hears the page and nothing of a list: {heard}"
-        );
+        assert!(heard.contains(text), "{agent}: {heard}");
+        assert!(!heard.contains("source") && !heard.contains("[s"), "{agent}: {heard}");
     }
 
     let words = "It runs every 20 minutes [s2]. One site says 4 euros, the other one 6 [s1 vs s3]. An old page is gone [s4], and a mark is made up [s9].";
@@ -205,6 +205,16 @@ async fn an_answer_with_its_sources(agent: &'static str) {
     let address = |it: &Page| it.address.clone();
     assert_eq!(address(read.unread().next().unwrap().0), "https://town.example/old/ferry", "without its key");
     assert!(read.pages.iter().all(|it| it.print.is_empty()), "that is for the engine alone");
+    // Nor is it in the name of the page or of the step, as long as nobody knows what the page calls itself.
+    let names = p.w.things.values().flat_map(|it| [it.name.clone(), it.line.clone()]).collect::<Vec<_>>();
+    let steps =
+        p.w.all(talk.thing).filter_map(|it| if let Body::Did(it) = &it.body { Some(it.name.clone()) } else { None });
+    let names = names.into_iter().chain(steps).collect::<Vec<_>>();
+    assert!(names.iter().any(|it| it == "town.example/old/ferry"), "{names:?}");
+    assert!(!names.iter().any(|it| it.contains("only-for-this-boat")), "{agent}: {names:?}");
+    // Nor does a person see any of it, not even at the step.
+    assert!(p.w.all(talk.thing).all(|it| !matches!(&it.body, Body::Did(it) if it.no.is_some())), "{agent}");
+
     p.w.close().await;
     drop(p.host.take());
     let logs = logs(p.folder.path());
@@ -273,7 +283,7 @@ async fn a_page_of_this_computer_is_no_source_and_an_answer_without_a_mark_names
 async fn what_an_agent_looked_up_past_nova_stands_apart() {
     let mut p = Place::of("codex").await;
     let talk = p.says("What does the ferry cost?").await;
-    let target = "https://sea.example/a?token=k7Qm2pXw9ZtR4vLs".to_owned();
+    let target = "https://sea.example/a?token=only-for-this-boat".to_owned();
     let call = Call { tool: Tool::Web, target, state: CallState::Done, ..Call::default() };
     talk.p.tell(Event::Call { part: "c".into(), call }).await;
     p.reads(&talk, &site()[0], FERRY).await;
@@ -302,10 +312,18 @@ async fn what_a_helper_read_is_known_by_the_number_that_its_session_has_for_it()
     assert_eq!(p.answers(&boss, "I had it looked up.").await.unwrap().named, [0u32; 0]);
     p.answers(&helper, "It costs 4 euros [s2], and they say 6 there [s2 vs s1].").await;
     boss.begins().await;
-    assert!(boss.heard.contains("4 euros [s2], and they say 6 there [s2 vs s1]"), "as it was said: {}", boss.heard);
+    assert!(boss.heard.contains("4 euros [s2], and they say 6 there [s2 vs s1]"), "{}", boss.heard);
     let read = p.answers(&boss, "4 euros [s2].").await.unwrap();
     assert_eq!(read.page(2).unwrap().address, first.address);
     assert_eq!((read.counts(), read.against.clone(), read.sources().len()), ([3, 1], vec![[1, 2]], 2));
+    // Another session that reads this one has numbers of its own.
+    let third = p.says("And what did the other one find?").await;
+    let sea = Seen { address: "https://sea.example/".into(), status: Some(200), ..Seen::default() };
+    p.reads(&third, &sea, "The sea").await;
+    let talk = p.does(&third, json!({"read": {"what": short(boss.thing.0)}})).await;
+    assert!(talk.contains("4 euros [s3]."), "{talk}");
+    let read = p.answers(&third, "4 euros [s3].").await.unwrap();
+    assert_eq!(read.page(3).unwrap().address, first.address);
 }
 
 /// It belongs to its session, and goes with it.

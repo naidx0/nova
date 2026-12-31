@@ -7,7 +7,7 @@ use crate::{
     tools::{Me, data, did, folder_of, given, inside, key, plain, refuse, with_mark},
 };
 use nova_model::{
-    Came, Memory, MemoryId, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
+    Came, Memory, MemoryId, MomentBy, Ms, NoCode, Thing, ThingId, Want, What, inert_but, of_account,
     tools::{is, short},
 };
 use nova_store::{Result, Write};
@@ -82,6 +82,13 @@ impl Host {
                 None => return refuse(NoCode::Missing, format!("Nothing remembered here has the id {}.", plain(&end))),
             },
         };
+        // What the person wrote stays theirs when an agent says the same.
+        let theirs = |old: &Memory| {
+            old.from.is_none() && old.counts() && old.folder == folder && old.text.to_lowercase() == text.to_lowercase()
+        };
+        if old.is_some_and(theirs) {
+            return Ok("Remembered already.".into());
+        }
         let shows =
             given(place.clone()).map(|place| lines(about.as_deref().unwrap_or(&me.folder), &place)).transpose()?;
         let mut said = foreign::said(self, w, thing, &text)?;
@@ -161,7 +168,7 @@ impl Host {
             );
         }
         did(w, &me, What::Forgot, None, &old.text)?;
-        w.delete_memory(old.id)?;
+        w.drops_memory(&old, MomentBy::Session(thing))?;
         Ok(format!("Forgot: {}", old.text))
     }
 }

@@ -23,6 +23,8 @@ pub struct Row<'a> {
     /// Its turn is over and was opened. What failed counts then: while it works it mostly goes on another way. A row of
     /// messages says so also when the turn is shut.
     pub over: bool,
+    /// It stands under what its agent said before it began.
+    pub headed: bool,
     /// Something that it stands for failed, and nothing in its turn put that right. Also while the turn goes on.
     pub wrong: bool,
     pub is: Is<'a>,
@@ -65,10 +67,22 @@ pub enum Is<'a> {
         about: &'a str,
         open: bool,
     },
-    /// The newest things that it does, each in words of now. `alone`: no line stands over them that counts the older ones.
+    /// A step of the turn that goes on, and the picture that it read.
     Live {
-        lines: &'a [crate::deeds::Now],
-        alone: bool,
+        it: &'a crate::deeds::Now,
+        reads: Vec<Shot<'a>>,
+    },
+    /// What it said before it began, over what it does then, as Markdown. A press puts all of that away, and brings it back.
+    Head {
+        says: &'a str,
+        /// It is at it.
+        works: bool,
+        /// Something in it failed, and nothing put that right yet.
+        wrong: bool,
+        /// "46 passed", "6 files read". Empty where the lines say more, or nothing does.
+        figure: &'a str,
+        changes: Option<Changes>,
+        open: bool,
     },
     /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
     Chapter {
@@ -82,10 +96,11 @@ pub enum Is<'a> {
         changes: Option<Changes>,
         open: bool,
     },
-    /// What it thought in a chapter, all of it.
+    /// What it thought, all of it. `live`: more of it comes.
     Thinks {
-        text: &'a str,
+        text: Cow<'a, str>,
         open: bool,
+        live: bool,
     },
     /// What it did with a service: the key of its sign, empty when Nova has none, its name, what it was about and one figure.
     Service {
@@ -129,6 +144,8 @@ pub enum Is<'a> {
     Speaks(&'a Pick),
     /// A quiet line of Nova's own: how a turn ended when it did not simply end well, or what else there is to know.
     End(String),
+    /// A turn is over and did not come to its end by itself: how it ended, and why where that says more.
+    Over(Close, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +237,10 @@ pub struct Line<'a> {
     pub sorted: Option<(bool, Option<i64>)>,
     /// A press leads there, in the words of a `Lead`.
     pub leads: Option<&'a str>,
+    /// It was in this window of another program. A press shows it where it is.
+    pub lent: Option<nova_model::LentId>,
+    /// One had to sign in where it was. That is done on the computer that has the page.
+    pub signs: bool,
 }
 
 /// A picture that an agent saw, as it was then.
@@ -316,6 +337,25 @@ impl Question<'_> {
     }
 }
 
+/// How a turn ended. Each has a sign of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Done,
+    /// It says that it is done, and the last run of the tests says that it is not.
+    Wrong,
+    Stopped,
+    Failed,
+    Limit,
+}
+
+/// "Done in 18 s", and what the last run of the tests in it said: "48 tests passed".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Close {
+    pub is: End,
+    pub says: String,
+    pub tests: String,
+}
+
 /// What is told of an answer when somebody points at it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
@@ -327,8 +367,10 @@ pub struct Told {
     pub model: Option<String>,
     /// Of the last turn that is over.
     pub newest: bool,
-    /// Its steps are put away, and the line over them says how long it worked.
-    pub folded: bool,
+    /// How it ended, when it was work. A plain answer has no sign, and one that broke off has a row of its own.
+    pub end: Option<Close>,
+    /// Either of these two says how long it took.
+    pub says_took: bool,
 }
 
 fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
@@ -447,14 +489,10 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             wrong: words::why(did).filter(|_| !words::missed(did)),
             set: did.set.as_ref(),
             drew: did.drew.as_ref(),
-            leads: did.leads.as_deref(),
-            result: match did {
-                it if it.found_nothing() => nova_model::tools::NOTHING,
-                it if words::missed(it) => words::MISSING,
-                it if it.sorted.is_some_and(|it| it.back) => words::TAKEN_BACK,
-                it if it.drew.as_ref().is_some_and(|it| it.unseen) => words::UNSEEN,
-                _ => "",
-            },
+            leads: did.leads.as_deref().filter(|_| did.lent().is_none()),
+            lent: did.lent(),
+            signs: did.sign_in == Some(true),
+            result: words::became(did),
             sorted: did.sorted.map(|it| (it.back, Some(it.batch).filter(|_| !it.back && item.at > wall.now - BACK))),
             to: did.thing.filter(|_| did.what != What::Removed).map(if did.what == What::Plan {
                 View::Plan
@@ -662,15 +700,26 @@ impl Chat {
                 let reads = if *open { vec![] } else { self.shots(reads) };
                 Is::Rest { steps: *steps, kinds: self.signs(kinds, wall), reads, about, open: *open }
             }
-            Some(Made::Live { lines, alone }) => Is::Live { lines, alone: *alone },
+            Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
                 Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
             }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
+            Some(Made::Head { says, works, wrong, figure, changes, open }) => {
+                Is::Head { says, works: *works, wrong: *wrong, figure, changes: *changes, open: *open }
+            }
+            Some(Made::Before(cut)) => match &item.body {
+                Body::Words { text, .. } => Is::Words { text: text[..*cut].trim_end(), live: false },
+                _ => is(item, self.thing, false, wall),
+            },
             Some(Made::Says(text)) => Is::Words { text, live: false },
-            Some(Made::Thinks { text, open }) => Is::Thinks { text, open: *open },
+            Some(Made::Thinks { text, open }) => Is::Thinks { text: text.into(), open: *open, live: false },
+            Some(Made::Thought { open, live }) => {
+                let text = crate::story::without_holes(crate::story::words_in(item)).into();
+                Is::Thinks { text, open: *open, live: *live }
+            }
             Some(Made::Service { key, name, says, figure, reads, open }) => {
                 Is::Service { key, name, says, figure, reads: self.shots(reads), open: *open }
             }
@@ -685,6 +734,15 @@ impl Chat {
                 all = places.iter().filter_map(|n| self.at(*n)).collect();
                 let newest = all.iter().rev().find(|i| crate::chat::has_picture(i)).or(all.last())?;
                 is(newest, self.thing, false, wall)
+            }
+            Some(Made::Ends(end, worked)) => {
+                let Body::Ended(ended) = &item.body else { return None };
+                let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
+                match end.clone() {
+                    Some(end) if end.is == End::Stopped && !worked => Is::End(end.says),
+                    Some(end) => Is::Over(end, why),
+                    None => Is::Over(Close { is: End::Limit, says: why, tests: String::new() }, String::new()),
+                }
             }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
@@ -743,6 +801,6 @@ impl Chat {
             }
             _ => {}
         }
-        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, wrong, is })
+        Some(Row { id: slot.id, version: slot.version, inside: slot.inside, over, headed: slot.headed, wrong, is })
     }
 }

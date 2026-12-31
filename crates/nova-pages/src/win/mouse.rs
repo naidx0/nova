@@ -30,12 +30,16 @@ const SIDES: i32 = 0x60;
 /// The window says what lies under the pointer when it draws again. A turn of the wheel does not wait for that, so it
 /// is kept for so many milliseconds.
 const EARLY: u32 = 250;
+/// By then it has said it.
+const SAID: u32 = 100;
 
 #[derive(Default)]
 pub struct Pointer {
     over: Cell<Option<PageId>>,
     /// Where a button went down that is still held.
     pressed: Cell<Option<PageId>>,
+    /// When it last moved.
+    moved: Cell<u32>,
     /// The last press. The window's class does not tell double presses by itself.
     last: Cell<Option<Press>>,
     /// Turns of the wheel over no page yet, and when.
@@ -75,6 +79,19 @@ fn high(l: isize) -> i32 {
 }
 
 impl Inner {
+    /// Whether this turn of the wheel, or this step of a hand that pulls something in a page, is the page's alone. The window
+    /// would draw itself anew for each, with nothing new in it, and the page would wait for that. Where the pointer just moved,
+    /// the window may still have to say that something lies there.
+    pub fn is_a_pages(&self, message: u32, w: WPARAM) -> bool {
+        // SAFETY: only reads a number.
+        let still = || unsafe { GetTickCount() }.wrapping_sub(self.pointer.moved.get()) >= SAID;
+        match message {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => self.pointer.over.get().is_some() && still(),
+            WM_MOUSEMOVE => low(w.0 as isize) & (LEFT | MIDDLE) != 0 && self.pointer.pressed.get().is_some(),
+            _ => false,
+        }
+    }
+
     pub fn pointer_over(self: &Rc<Self>, id: Option<PageId>) {
         let before = self.pointer.over.replace(id);
         if let Some(left) = before.filter(|_| before != id && self.pointer.pressed.get() != before) {
@@ -98,6 +115,10 @@ impl Inner {
     pub fn mouse_message(self: &Rc<Self>, message: u32, w: WPARAM, l: LPARAM) {
         if message == windows::Win32::UI::Controls::WM_MOUSELEAVE {
             return self.pointer.over.get().into_iter().for_each(|id| self.leave(id));
+        }
+        if message == WM_MOUSEMOVE {
+            // SAFETY: only reads a number.
+            self.pointer.moved.set(unsafe { GetTickCount() });
         }
         let flags = low(w.0 as isize);
         let on = |bits: i32| flags & bits != 0;

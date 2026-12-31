@@ -135,7 +135,7 @@ impl Page {
     }
 }
 
-fn downloads() -> Option<PathBuf> {
+pub fn downloads() -> Option<PathBuf> {
     let (what, whose) = (NSSearchPathDirectory::DownloadsDirectory, NSSearchPathDomainMask::UserDomainMask);
     let folder = NSFileManager::defaultManager().URLsForDirectory_inDomains(what, whose).firstObject()?;
     Some(PathBuf::from(folder.path()?.to_string()))

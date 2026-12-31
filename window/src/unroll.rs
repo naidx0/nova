@@ -11,7 +11,7 @@ const LONG: f64 = 220.0;
 struct Open(bool);
 
 /// This one is to stay in sight while something in it unrolls, and until when.
-struct Keeps(NodeId, Option<f64>);
+struct Keeps(NodeId, Option<f64>, ScrollBlock);
 
 /// `draws` is asked only for what is open. What closes keeps what it showed until its place has.
 pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
@@ -29,21 +29,32 @@ pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Doc
 
 /// It was opened near the edge of what one sees: all of it comes into sight as it unrolls.
 pub fn keeps(doc: &mut Document, node: NodeId) {
+    keeps_at(doc, node, ScrollBlock::Nearest);
+}
+
+/// `Start`: there is no room for all of it, and what one opened stands on top.
+pub fn keeps_at(doc: &mut Document, node: NodeId, block: ScrollBlock) {
     let root = doc.root();
-    doc.set_state(root, Keeps(node, None));
-    doc.scroll_into_view(node, ScrollBlock::Nearest);
+    doc.set_state(root, Keeps(node, None, block));
+    doc.scroll_into_view(node, block);
+}
+
+/// Another line is the one to see now.
+pub fn lets_go(doc: &mut Document) {
+    let root = doc.root();
+    doc.take_state::<Keeps>(root);
 }
 
 /// With every picture, once everything has its place.
 pub fn fit(doc: &mut Document) {
     let (root, now) = (doc.root(), doc.now);
     let Some(it) = doc.state_mut::<Keeps>(root) else { return };
-    let (node, until) = (it.0, *it.1.get_or_insert(now + LONG));
+    let (node, until, block) = (it.0, *it.1.get_or_insert(now + LONG), it.2);
     if now > until || !doc.is_attached(node) {
         doc.take_state::<Keeps>(root);
         return;
     }
-    doc.scroll_into_view(node, ScrollBlock::Nearest);
+    doc.scroll_into_view(node, block);
 }
 
 #[cfg(test)]
@@ -51,7 +62,7 @@ mod tests {
     use std::path::Path;
 
     /// How each place moves that says of itself that it is open or not: so many in this file, and by what.
-    const FOLDS: [(&str, usize, &str); 30] = [
+    const FOLDS: [(&str, usize, &str); 34] = [
         ("changes/view.rs", 2, "the list: glide, .ch-rows"),
         ("control/came.rs", 2, "rolls"),
         ("control/connected.rs", 2, "rolls, and the list: glide"),
@@ -59,14 +70,17 @@ mod tests {
         ("control/library.rs", 1, "rolls"),
         ("control/looks.rs", 1, "a sheet"),
         ("control/row.rs", 1, "rolls"),
+        ("control/skills.rs", 1, "rolls"),
         (
             "control/table.rs",
             1,
             "at once: only the lines in sight are built, and `glide` does not know such a list yet",
         ),
+        ("control/whole.rs", 1, "rolls"),
         ("files/card.rs", 3, "the talk: Talk::unfolds"),
         ("foot/mod.rs", 1, "a sheet"),
         ("foot/sheet.rs", 1, "rolls"),
+        ("fresh/going.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
         ("pages/extensions.rs", 1, "rolls"),
@@ -76,12 +90,13 @@ mod tests {
         ("plans/glass.rs", 1, "a sheet"),
         ("reach/mod.rs", 2, "a sheet"),
         ("setup/mod.rs", 1, "rolls"),
+        ("shown/card.rs", 2, "it stays as high as it is, and its lines go to their place: glide::goes"),
         ("talk/crew.rs", 2, "a sheet"),
         ("talk/going.rs", 1, "a sheet that gets higher: glide"),
         ("talk/head.rs", 1, "a menu"),
-        ("talk/models.rs", 2, "rolls, and a sheet"),
+        ("talk/models.rs", 3, "rolls, and a sheet"),
         ("talk/passed.rs", 2, "rolls"),
-        ("talk/opened.rs", 6, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/opened.rs", 8, "rolls, and rows that come: Talk::unfolds"),
         ("talk/rows.rs", 7, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("top/bundles.rs", 1, "the tabs"),

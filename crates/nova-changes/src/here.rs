@@ -88,12 +88,6 @@ impl Here {
         self.set.as_ref().map(|it| it.remotes()).unwrap_or_default()
     }
 
-    /// All that is known of other places, one after another.
-    pub fn there(&self) -> String {
-        let all = self.refs.iter().filter(|(name, _)| name.starts_with("refs/remotes/"));
-        all.map(|(name, (id, _))| format!("{id} {name}")).collect::<Vec<_>>().join("\n")
-    }
-
     /// The commits of all branches of one of them.
     pub fn of(&self, remote: &str) -> Vec<String> {
         let below = format!("refs/remotes/{remote}/");

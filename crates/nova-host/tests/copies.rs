@@ -430,7 +430,7 @@ fn walk(folder: &std::path::Path) -> Vec<PathBuf> {
 async fn a_clash_after_a_limit_is_no_limit() {
     let mut shop = Shop::open().await;
     let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
-    fs::write(shop.room.path().join("nova/settles"), "limit 95").unwrap();
+    fs::write(shop.room.path().join("nova/settles"), "say I look at it\nlimit 95").unwrap();
     shop.presses(first, true).await;
     shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
     shop.presses(second, true).await;
@@ -440,6 +440,34 @@ async fn a_clash_after_a_limit_is_no_limit() {
     shop.until(second, "it says why", |it| it.stuck.is_some()).await;
     let it = shop.w.thing(second);
     assert_eq!((it.mark, &*it.line, it.limit), (Mark::Stopped, "Its changes clash with the project in pay.ts", None));
+}
+
+/// Its next message waits for its plan, which can take days. Nothing runs there, so the person need not wait for that. When it
+/// goes on it has a copy again.
+#[tokio::test]
+async fn while_a_message_waits_for_its_plan_a_copy_is_taken_over_or_thrown_away() {
+    let mut shop = Shop::open().await;
+    let (first, second) = (shop.helps("One", &one("one")).await, shop.helps("Two", &one("two")).await);
+    for id in [first, second] {
+        shop.w.say(id, "limit 300").await;
+        shop.w.until("it waits for its plan", |w| w.busy(id) && w.thing(id).waits && w.thing(id).limit.is_some()).await;
+    }
+    shop.presses(first, true).await;
+    shop.until(first, "it is taken", |it| it.is == Copying::Taken).await;
+    assert_eq!(shop.pay(), charges("one(cart)"));
+    shop.presses(second, false).await;
+    shop.until(second, "it is thrown away", |it| !it.there()).await;
+    assert_eq!(shop.pay(), charges("one(cart)"));
+    shop.only(0).await;
+    for id in [first, second] {
+        let it = shop.w.thing(id);
+        assert!(it.waits && it.limit.is_some() && shop.w.busy(id), "it waits on: {it:?}");
+    }
+    let item = shop.w.say(first, "edit pay.ts new").await;
+    shop.w.ok(Act::SendNow { item }).await;
+    shop.until(first, "a copy of its own again", |it| it.is == Copying::There).await;
+    shop.w.until("it is in there", |w| w.sent(item) == Some(Sent::Taken)).await;
+    assert_eq!(shop.pay(), charges("one(cart)"), "nothing of it is in the project");
 }
 
 #[tokio::test]

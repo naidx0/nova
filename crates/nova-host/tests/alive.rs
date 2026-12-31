@@ -141,7 +141,7 @@ async fn worked(w: &mut Window, programs: &mut Programs) -> (ThingId, Program) {
 }
 
 /// Something that runs for this session until this is dropped. The system knows it by its mark.
-struct Runs(PathBuf, #[allow(dead_code, reason = "on Windows it ends with this")] nova_agents::runs::Started);
+pub struct Runs(PathBuf, #[allow(dead_code, reason = "on Windows it ends with this")] nova_agents::runs::Started);
 
 impl Drop for Runs {
     fn drop(&mut self) {
@@ -149,7 +149,7 @@ impl Drop for Runs {
     }
 }
 
-fn runs_for(thing: ThingId, folder: &Path) -> Runs {
+pub fn runs_for(thing: ThingId, folder: &Path) -> Runs {
     let on = folder.join("goes-on");
     std::fs::write(&on, "").unwrap();
     let command = if cfg!(windows) { "ping -n 90 127.0.0.1 >nul" } else { "while [ -e goes-on ]; do sleep 0.1; done" };
@@ -770,6 +770,38 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
     assert!(over.events.is_closed() && !p.events.is_closed(), "what still runs is not cut off");
     drop(still);
     asks.until(Stays::Leaves).await;
+}
+
+/// Ten sessions answer one after the other, the person looks at none of them any more, and nothing runs on. A minute is 200 ms.
+/// "Before" is ten minutes out of sight and five that stay ready.
+/// `cargo nextest run -p nova-host --run-ignored all -E 'test(ten_agents_at_rest)' --no-capture` prints how many programs
+/// are there so long after the last answer.
+#[tokio::test]
+#[ignore = "a measurement, of ten seconds"]
+async fn ten_agents_at_rest() {
+    const MINUTE: Duration = Duration::from_millis(200);
+    let real = Limits::default();
+    println!("| minutes after the last answer | 0 | 1 | 3 | 5 | 9 | 11 |");
+    for (name, unseen, ready) in [("before", 10, 5), ("now", 2, real.ready)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+        let idle = real.idle.mul_f64(MINUTE.as_secs_f64() / 60.0);
+        let limits = Limits { unseen: MINUTE * unseen, idle, ready, spare: || true, ..Limits::default() };
+        let _host = Here::with(folder.path(), &[&a], limits);
+        let mut w = Window::open(folder.path());
+        let mut all = vec![];
+        for _ in 0..10 {
+            all.push(worked(&mut w, &mut programs).await);
+        }
+        w.send(Up::Close { thing: all[9].0 });
+        let since = Instant::now();
+        let mut counts = vec![];
+        for minutes in [0.3, 1.0, 3.0, 5.0, 9.0, 11.0] {
+            tokio::time::sleep_until((since + MINUTE.mul_f64(minutes)).into()).await;
+            counts.push(all.iter().filter(|(_, p)| !p.events.is_closed()).count().to_string());
+        }
+        println!("| {name} | {} |", counts.join(" | "));
+    }
 }
 
 /// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back

@@ -7,16 +7,16 @@ mod beside;
 mod both;
 mod cookies;
 mod extensions;
-mod files;
+pub(crate) mod files;
 mod hello;
 mod icon;
-mod idle;
 mod keys;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
 mod page;
 mod pane;
+pub mod programs;
 mod rest;
 #[path = "../signing.rs"]
 mod signs;

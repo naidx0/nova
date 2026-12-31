@@ -702,13 +702,13 @@ fn everything_goes_away_and_comes_back_as_the_table_says() {
         ("the cross of the side hides it", |s| (link(s, "a.example"), s.turns()).1, "*[!Shop ~]"),
         ("and it comes back as it was", |s| (link(s, "a.example"), s.turns(), s.turns()).2, "*[!Shop (>a.example)]"),
         (
-            "a session that is settled goes with its side",
+            "a session that is settled goes, and the page that the person opened stays",
             |s| {
                 link(s, "a.example");
                 s.app.desk.go(View::Thing(s.taxes));
                 s.app.desk.settle(s.shop, true);
             },
-            "*[!Taxes]",
+            "*[!Taxes] [a.example]",
         ),
         (
             "a session that is settled in front of one",
@@ -805,6 +805,35 @@ fn all_tabs_beside_a_session_close_with_one_press_and_undo_has_them_back() {
 }
 
 /// Closing never stops work without a word, and never leaves it without one.
+/// The tab of a session goes, and its agent works on. Of several that are closed together that is said once.
+#[test]
+fn a_session_at_work_whose_tab_is_closed_goes_on_and_that_is_said_once() {
+    let mut s = stage();
+    let (works, space) = (|it: &mut Thing| it.mark = Mark::Working { work: Work::Think }, s.space);
+    let all = ["The till", "The prices", "Stock"].map(|name| s.pc[0].thread(space, name));
+    s.pc[0].change(s.shop, |it| it.mark = Mark::Idle);
+    s.rest();
+    s.app.desk.go(View::Thing(all[0]));
+    s.app.desk.run(Command::Close);
+    assert_eq!(s.desk().take_going_on(), None, "nobody works there");
+    all[..2].iter().for_each(|it| s.pc[0].change(*it, works));
+    s.rest();
+    s.app.desk.go(View::Thing(all[0]));
+    s.app.desk.run(Command::Close);
+    let it = s.desk().take_going_on().unwrap();
+    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("The till works on", None));
+    s.desk().end_going_on(&it);
+    assert!(s.desk().stopping(all[0]));
+    s.rest();
+    all.iter().for_each(|it| s.app.desk.go(View::Thing(*it)));
+    let tabs: Vec<_> = s.desk().tabs().iter().map(|it| it.id).collect();
+    tabs.into_iter().for_each(|it| s.desk().close_tab(it));
+    let it = s.desk().take_going_on().unwrap();
+    assert_eq!((it.says().as_str(), s.desk().take_going_on()), ("2 sessions work on", None));
+    s.desk().end_going_on(&it);
+    assert_eq!(all.map(|it| s.desk().stopping(it)), [true, true, false]);
+}
+
 #[test]
 fn what_goes_on_after_its_tab_is_closed_is_said_once_and_can_be_stopped() {
     let mut s = stage();

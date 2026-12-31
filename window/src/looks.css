@@ -7,12 +7,13 @@
   --pressed: #4d4d4d; --navigation: #2b2b2b; --nav-raised: #333333; --nav-chosen: #3a3a3a; --nav-pressed: #454545;
   --nav-quiet: #c4c4c4; --nav-meta: #d0d0d0; --box-ground: #373737; --words3: #bcbcbc; --step: #bebebe;
   --helps: #acacac; --twig: #4a4a4a; --to-come: #5b5b5b; --gauge: #bebebe; --gauge-all: #9f9f9f;
-  --gauge-line: #a1a1a1; --idle: #afafaf; --at-rest: #939393; --box: #4d4d4d; --box-rim: #5d5d5d; --box-small: rgb(53 53 53 / 94%);
+  --gauge-line: #a1a1a1; --idle: #afafaf; --at-rest: #939393; --box: #4d4d4d; --box-rim: #5d5d5d;
   --kind-on: #313131; --row-rests: #b9b9b9; --edge: #2d2d2d; --hair: #454545; --down: #3c3c3c; --output: #b8b8b8;
   --under-output: #202020; --on-surface: #b3b3b3; --picked: #484848; --hover: #2b2b2b; --line: #292929;
   --bundle-7: #bfc3c9; --learned: #32303a; --learned-over: #3c3945;
   --modal-fill: rgb(43 43 43 / 97%); --ask-words: #84b2ff; --ask: #84b2ff; --nav-name: #dcdcdc; --good: #2fc96d;
   --stopped: #ff8e7d; --hand: #2f6ce0; --grip: #686868; --idle-on-glass: #d4d4d4;
+  --writes-quiet: #bebebe;
 }
 /* So close to black the step that Night takes is not seen in a room with light in it. Only the page, the frame and the box are
    a step down here: what else lies on the page stands out from it by as much contrast as in Night. */
@@ -28,12 +29,11 @@
 /* Nova's own talk lies on glass, which is lighter than the page. */
 .dusk .talk-on-glass { --box-ground: #3d3d3d; }
 .black .talk-on-glass { --box-ground: #252525; }
-:root.clear.dusk { --pop-over-web: rgb(55 55 55 / 70%); }
-:root.dusk:not(.clear) { --pop-fill: rgb(95 95 95 / 40%); --call-fill: rgb(55 55 55); --pop-over-web: rgb(55 55 55 / 90%); }
-/* The flat box in Ultra black needs a little less white behind it. */
-:root.clear.black { --pop-fill: rgb(255 255 255 / 2%); --pop-over-web: rgb(22 22 22 / 70%); }
-:root.black:not(.clear) { --pop-fill: rgb(58 58 58 / 40%); --call-fill: rgb(22 22 22); --pop-over-web: rgb(22 22 22 / 90%); }
-@media (prefers-reduced-transparency: reduce) { :root.clear.dusk { --pop-fill: rgb(55 55 55); --pop-over-web: var(--pop-fill); } :root.clear.black { --pop-fill: rgb(22 22 22); --pop-over-web: var(--pop-fill); } }
+/* Flat glass needs a little less white in Ultra black, and more in Dusk, or it is not told from the page. */
+/* Over white the rows of clear glass in Dusk have to be told from each other and leave white words readable. With 7 and 12 of 100
+   only one grey did that, and which one it is goes by how a system rounds. With these there is room for one more or less. */
+:root.dusk { --solid: rgb(55 55 55); --frosts: rgb(70 70 70); --clears: 6%; --clear-held: rgb(255 255 255 / 12.5%); --writes: rgb(67 67 67); }
+:root.black { --solid: rgb(22 22 22); --frosts: rgb(38 38 38); --clears: 2%; --writes: rgb(42 42 42); }
 /* Another one was chosen: the grounds go over into it, in the time in which one of several shows goes the way of its plate. */
 :root.changes-look, :root.changes-look * { transition: background-color var(--slides) var(--lands); }
 

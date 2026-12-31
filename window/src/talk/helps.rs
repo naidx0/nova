@@ -52,9 +52,12 @@ pub fn keep(doc: &mut Document, field: NodeId, nova: &Nova, thing: ThingId, next
     if doc.state::<Offers>(field).is_none() {
         doc.set_state(field, Offers::default());
     }
-    let after = (0..nova.desk.rows(thing))
-        .rev()
-        .find_map(|i| nova.desk.row(thing, i).filter(|row| matches!(row.is, Is::Words { .. })).map(|row| row.id.item));
+    let after = (0..nova.desk.rows(thing)).rev().find_map(|i| {
+        nova.desk
+            .row(thing, i)
+            .filter(|row| matches!(row.is, Is::Words { .. } | Is::Head { .. }))
+            .map(|row| row.id.item)
+    });
     if let Some(it) = doc.state_mut::<Offers>(field) {
         (it.words, it.slips, it.next, it.after) = (nova.desk.offers_words(), nova.desk.helps(Help::Slips), next, after);
     }

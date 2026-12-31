@@ -47,7 +47,7 @@ pub fn goes_along(doc: &mut Document, ground: NodeId, larger: f32) {
     let old = doc.take_state::<Ground>(ground).and_then(|it| it.way);
     old.into_iter().flat_map(|it| it.2).for_each(|it| doc.anim_cancel(it));
     // In another window it stands at another place, and did not go there.
-    let from = was.filter(|it| it.1 == view && !doc.reduced_motion).map(|it| it.2);
+    let from = was.filter(|it| it.1 == view && !crate::pace::at_once(doc)).map(|it| it.2);
     let way = from.map(|from| {
         let [x, wide, high] = std::array::from_fn(|n| (from[n] - at[n]) / larger);
         let frame = |of, says: [String; 2]| says.map(|it| Keyframe::new().text(of, &it)).into();

@@ -42,7 +42,8 @@ impl Desk {
         self.check_now(at, part);
     }
 
-    pub(crate) fn check_now(&mut self, at: usize, part: Part) {
+    /// Something just changed there, so what is being asked already is about the time before, and so is its answer.
+    pub fn check_now(&mut self, at: usize, part: Part) {
         let id = if self.hosts[at].reach == Reach::Here {
             self.ask(at, Asked::Check(part.clone()), Get::Check(part.clone()))
         } else {
@@ -342,6 +343,7 @@ impl Desk {
             && self.last_pick(at).is_some_and(|p| p.agent == agent)
         {
             self.taste.picks.remove(&id);
+            self.taste.from_settings.remove(&id);
         }
         self.check_now(at, Part::Agent(agent.into()));
     }
@@ -421,6 +423,19 @@ impl Desk {
         let there = !matches!(is, Is::Missing | Is::Unused);
         if part == Part::Github && crate::connected::here(self) == Some(h) && self.taste.github != there {
             (self.taste.github, self.stale) = (there, true);
+        }
+        if part == Part::Github && crate::connected::here(self) != Some(h) {
+            let github = match is {
+                Is::Good => Some(true),
+                Is::SignedOut => Some(false),
+                Is::Missing | Is::Unused => None,
+                // It did not say it, so what it said before stands.
+                Is::Old | Is::Silent | Is::Wrong => self.hosts[h].github,
+            };
+            if self.hosts[h].github != github {
+                (self.hosts[h].github, self.hosts[h].changed) = (github, true);
+                self.keep_host(h);
+            }
         }
         self.hosts[h].health.insert(part.clone(), Checked { asked: None, came: Some((self.now, came)), id });
         // What the boxes and the list of models go by is from before.

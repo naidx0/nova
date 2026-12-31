@@ -76,6 +76,8 @@ pub struct Jobs {
     look: Notify,
     /// One look at a time, or two would find the same one new.
     looking: tokio::sync::Mutex<()>,
+    /// The last one, for whoever asks what else runs.
+    seen: Mutex<Option<(Instant, Arc<runs::Look>)>>,
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
@@ -307,6 +309,7 @@ impl Host {
 
     pub fn has_job(&self, thing: ThingId, job: JobId) -> bool {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
+            || job == JobId(thing.0) && self.terminals.shells().iter().any(|it| it.thing == thing)
     }
 
     /// Whether the last look found something that runs for this session.
@@ -354,12 +357,25 @@ impl Host {
         spawn_blocking(move || host.sees_jobs()).await
     }
 
+    /// All programs of this computer, as they were a moment ago. There is one look for everybody.
+    pub async fn programs_seen(self: &Arc<Self>) -> Option<Arc<runs::Look>> {
+        let _one = self.jobs.looking.lock().await;
+        let seen = || crate::lock(&self.jobs.seen).clone();
+        if let Some((_, look)) = seen().filter(|it| it.0.elapsed() < LOOKS) {
+            return Some(look);
+        }
+        let host = self.clone();
+        spawn_blocking(move || host.sees_jobs()).await.ok()?;
+        seen().map(|it| it.1)
+    }
+
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) -> bool {
         #[cfg(feature = "pretend")]
         LOOKED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let shells = self.terminals.shells();
-        let look = runs::Look::now();
+        let look = Arc::new(runs::Look::now());
+        *crate::lock(&self.jobs.seen) = Some((Instant::now(), look.clone()));
         let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();
         let owners = self.write(Keep::Soon, |w| {
             let mut found = vec![];

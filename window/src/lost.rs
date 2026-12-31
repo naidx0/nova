@@ -24,17 +24,23 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub struct Lost {
     /// Pictures a second at the most, see `Rate::most`.
     pub most: Option<u32>,
+    /// No graphics card draws it, the processor does. A blur is slow there.
+    pub software: bool,
 }
 
 impl Default for Lost {
     fn default() -> Self {
         // The time runs from the first window of the program.
         CARD.with_borrow(|_| ());
-        Self { most: None }
+        Self { most: None, software: false }
     }
 }
 
 impl GpuPolicy for Lost {
+    fn opened(&mut self, card: &GpuInfo) {
+        self.software = card.software;
+    }
+
     fn lost(&mut self, _: &GpuInfo, _: Option<&str>) {
         CARD.with_borrow_mut(|it| it.lost(Instant::now()));
     }

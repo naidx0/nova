@@ -886,14 +886,13 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> NodeId {
     let says = it.says(agents_at(nova, &it.site));
     let heard = format!("{}, {says}", it.site);
-    let mut place = NodeId::default();
     let icon = seen(nova).known.icon(&it.address);
     let site = || it.site.clone();
-    let node = ui!(retain doc, at =>
+    ui!(retain doc, at =>
         <div id={format!("site-{}", it.site)} class="row-of plug-row" class:open={open} role="group" aria-label={heard.clone()}>
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={heard} on:click={press({ let site = site(); move |n| toggle(n, &site) })}>
-                    <i class="plug-mark">if icon.is_some() { <i ref={&mut place} class="plug-site-icon"></i> } else { <i:globe/> }</i>
+                    <i class="plug-mark">{|doc: &mut Document, at| super::icon::boxes(doc, at, icon)}</i>
                     <span class="plug-what"><b class:fades={!open}>{&it.site}</b><span class:fades={!open}>{says}</span></span>
                 </button>
                 if !it.signed && !it.doors.is_empty() {
@@ -902,11 +901,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> No
             </div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="entry-more plug-more">{|doc: &mut Document, at| more(doc, at, nova, it)}</div>))}
         </div>
-    );
-    if let Some(icon) = icon {
-        super::icon::shows(doc, place, icon);
-    }
-    node
+    )
 }
 
 pub(super) fn goes(nova: &mut Nova, address: &str) -> ThingId {
