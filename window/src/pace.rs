@@ -244,6 +244,7 @@ impl Rate {
             ui.set_state(root, Rests);
             if self.gave.is_none_or(|at| ui.now - at >= GIVES) && !flows(ui) {
                 self.gave = Some(ui.now);
+                #[cfg(not(windows))]
                 crate::weighs::gives_back();
             }
         } else {

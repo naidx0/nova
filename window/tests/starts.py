@@ -24,7 +24,8 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
 `--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
 `--day`: a whole day (`whole_day.py`), what the window holds in each part of it by owner, and red when more than 30 MB of it stay.
- With `--why` only the first program, and who asked Windows for what is still there at the end.
+ Windows writes down who asked for what is still there. What its stand-in for a graphics card holds (`d3d10warp.dll`) is said by
+ itself and is not in the 30: who has a card has none of it.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
@@ -458,7 +459,7 @@ def holds(program, kind, rounds=3, many=10):
     finally: ends(win.at)
 
 
-def day(program, rest, why=None):
+def day(program, rest, out):
     """The day of `whole_day.py` in the real window, and what is left of it. In MB, by the system's count of what is its own."""
     import whole_day
     win = program.start("day")
@@ -474,19 +475,18 @@ def day(program, rest, why=None):
         print(f"DAY {program.name}, {when}: {own:.0f} MB; {it.get('nodes')} nodes, {it.get('images')} pictures, {tabs} tabs")
         print(whole_day.card(it))
         print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
-        if why and not began: began.append(asks("-start", "VirtualAllocation", "-filemode"))
+        if not began: began.append(asks("-start", "VirtualAllocation", "-filemode"))
         return own
     began = []
     try:
         first, last = whole_day.lives(line, win.at / "data", tells, rest)
-        if why:
-            asks("-stop", win.at / "asked.etl")
-            print(f"what Windows wrote down: {(win.at / 'asked.etl').stat().st_size / 1e6:.0f} MB", flush=True)
-            import draws_hold
-            draws_hold.keeps(win.at / "asked.etl", win.pid, why / "day.txt.gz")
+        asks("-stop", win.at / "asked.etl")
+        import draws_hold
+        whose = draws_hold.keeps(win.at / "asked.etl", win.pid, out / f"day-{program.name}.txt.gz")
     finally: ends(win.at)
-    print(f"THE DAY LEFT {last - first:.0f} MB in {program.name}, of at most {MORE}", flush=True)
-    return last - first
+    card = whose.get("d3d10warp.dll", 0)
+    print(f"THE DAY LEFT {last - first:.0f} MB in {program.name}, {card:.0f} of them with the stand-in for a card. So {last - first - card:.0f}, of at most {MORE}", flush=True)
+    return last - first - card
 
 
 def turns(programs, kinds, rounds, held={}):
@@ -581,8 +581,7 @@ def main():
             import parts_hold
             return parts_hold.main(programs, min(ask.rounds, 3))
         if ask.day:
-            if ask.why: day(programs[0], 60, out); return
-            left = [day(it, 300) for it in programs]
+            left = [day(it, 300, out) for it in programs]
             if left[0] > MORE: raise SystemExit(f"THE DAY LEFT {left[0]:.0f} MB, and {MORE} are the most")
             return
         if ask.rest:

@@ -147,7 +147,7 @@ def keeps(etl, pid, to):
                 continue
             inside = who in it.replace(" ", "") and kind in ("VirtualAlloc", "VirtualFree", "I-Start", "I-DCStart", "I-DCEnd", "I-End")
             if inside: out.write(it)
-    asked(to)
+    return asked(to)
 
 
 # Whoever only passes on what another one asked for.
@@ -155,7 +155,7 @@ PASSES = {"ntoskrnl.exe", "ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtba
 
 
 def asked(file):
-    """Page by page: who asked for what is still there at the end, by module, and by the call of Nova and of Windows that led to it."""
+    """In MB by module, page by page: who asked for what is still there at the end, by module, and by the call of Nova and of Windows that led to it."""
     done, now, pages = [], None, {}
     with gzip.open(file, "rt", errors="replace") as read:
         for line in read:
@@ -171,12 +171,13 @@ def asked(file):
     def tells(when):
         by = collections.Counter(first[it] for it in pages.values())
         print(f"    asked, {when}: {len(pages) * 4096 / 1e6:.1f}", {name: round(n * 4096 / 1e6, 1) for name, n in by.most_common(8)})
+        return {name: n * 4096 / 1e6 for name, n in by.items()}
     for n, (kind, at, a, b, how, _) in enumerate(done):
         while marks and at - begins > marks[0] * 1e6: tells(f"{marks.pop(0)} s")
         for page in range(a, b):
             if kind == "VirtualFree": pages.pop(page, None)
             elif "COMMIT" in how: pages.setdefault(page, n)
-    tells("at the end")
+    whose = tells("at the end")
     for whom in ("d3d10warp.dll", "dxgmms2.sys", "nova.exe"):
         calls = collections.Counter()
         for n in pages.values():
@@ -188,6 +189,7 @@ def asked(file):
         print(f"  -- {whom}, by the call")
         for (theirs, ours), n in calls.most_common(12): print(f"     {n * 4096 / 1e6:6.1f}  {theirs}  <  {ours}")
     sys.stdout.flush()
+    return whose
 
 
 def main(exes, why):
