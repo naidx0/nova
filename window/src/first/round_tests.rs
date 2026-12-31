@@ -65,7 +65,10 @@ impl Makers {
             at.display()
         );
         std::fs::write(at.join("signs"), signs).unwrap();
-        let brings = format!("cd '{}'; touch \"$1.came\"; cp \"$1.out\" \"$1.is\"; {joins}\n", at.display());
+        // The line that brings the program of GitHub signs in to it, too.
+        std::fs::write(at.join("gh.new"), json!({"does": "well", "data": {}}).to_string()).unwrap();
+        let github = "if [ \"$1\" = github ]; then mv gh.new ../gh.json; exit; fi; ";
+        let brings = format!("cd '{}'; touch \"$1.came\"; {github}cp \"$1.out\" \"$1.is\"; {joins}\n", at.display());
         std::fs::write(at.join("brings"), brings).unwrap();
         nova_desk::known::pretend(&format!("sh '{}' {{agent}}", file("brings")));
         let it = Self { at };
@@ -109,7 +112,13 @@ fn waits_by(s: &mut Screen, ms: f64, what: &str, is: impl Fn(&Screen) -> bool) {
 fn two(there: &[(&str, &str)], here: &[(&str, &str, Is)], site: Option<&Orchard>) -> (Screen, Screen, Makers) {
     let book = MemoryLookup::new();
     let there: Vec<_> = there.iter().map(|it| (it.0, it.1, Some(true))).collect();
-    let mut a = screen_with("Desk", &book, |data| agents(data, &there));
+    let mut a = screen_with("Desk", &book, |data| {
+        let github = there.iter().any(|it| it.0 == "github");
+        if github {
+            std::fs::write(data.join("gh.json"), json!({"does": "well", "data": {}}).to_string()).unwrap();
+        }
+        agents(data, &there[usize::from(github)..]);
+    });
     let mut makers = None;
     let mut b = screen_with("Laptop", &book, |data| makers = Some(Makers::new(data, here)));
     connected(&mut b);
@@ -250,6 +259,42 @@ fn all_are_signed_in_to_one_after_the_other_with_one_press() {
     waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && under(s, HERE).len() == 4);
     let whole = b.says("#whole");
     assert!(whole.contains("Works here: 4") && !whole.contains("Sign in here"), "{whole}");
+    waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
+    a.run(16.0);
+}
+
+/// GitHub has a program of its own, which comes first and signs in.
+#[test]
+fn github_is_one_of_them() {
+    let (mut a, mut b, makers) = two(&[("github", "GitHub")], &[("grok", "Grok Build", Is::Out)], None);
+    b.until("GitHub of the Desk", |s| s.says("#whole").contains("Sign in here: 2"));
+    assert!(b.says("#whole").contains("GitHub is installed first"), "{}", b.says("#whole"));
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("grok.began"));
+    makers.yes("grok");
+    waits(&mut b, "the end", |s| s.all(ROUND).is_empty() && under(s, HERE).contains(&"GitHub".to_owned()));
+    assert!(makers.has("github.came") && !b.says("#whole").contains("Sign in here"), "{}", b.says("#whole"));
+    waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
+    a.run(16.0);
+}
+
+/// Somebody types in the terminal of a sign-in, so it goes on in another one. It is still the same sign-in.
+#[test]
+fn a_sign_in_whose_terminal_somebody_took_goes_on_in_another_one() {
+    let (mut a, mut b, makers) = two(&[], &[("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)], None);
+    presses(&mut b, ALL);
+    waits(&mut b, "the first one", |_| makers.has("codex.began"));
+    let is = |it: &&nova_model::Thing| matches!(it.kind, nova_model::Kind::Terminal { .. }) && !it.settled;
+    let from = b.window.nova.desk.things().find(is).unwrap().id;
+    let to = crate::terminal::under(&mut b.window.nova, "sleep 30".into(), "Codex");
+    super::moves(&mut b.window.nova, from, to);
+    b.window.nova.act(|d| d.under_all(|d| d.settle(from, true)));
+    b.run(3000.0);
+    assert!(b.says(ROUND).contains("1 of 2") && !makers.has("grok.began"), "{}", b.text());
+    makers.yes("codex");
+    b.press(SKIP);
+    waits(&mut b, "the second one", |_| makers.has("grok.began"));
+    b.press(STOP);
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);
 }
