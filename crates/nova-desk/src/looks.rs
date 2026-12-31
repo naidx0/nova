@@ -1,9 +1,8 @@
 //! Whose talk stands in the place of the list of all who help a session. The person chooses, and nobody else.
 
-use crate::{Desk, HERE, Helper, Show, View, usage, words};
-use nova_model::{Fares, Host, Kind, Lies, Mark, Ms, Ran, Rights, Thing, ThingId, Work, computer, of_account};
+use crate::{Desk, HERE, Helper, Show, View, chat::Slot, words};
+use nova_model::{Body, Fares, Host, Kind, Lies, Mark, Ms, Ran, Rights, Thing, ThingId, Work, computer, of_account};
 
-const DAY: Ms = 86_400_000;
 const CLOUD: &str = "Cloud";
 
 /// On which computer one ran.
@@ -32,23 +31,19 @@ pub enum RanAt {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Run {
     pub agent: String,
-    /// The model and the effort.
-    pub with: String,
-    pub on: Option<RanOn>,
-    /// The branch, or else the folder: whether it is a branch, and its name.
-    pub place: Option<(bool, String)>,
-    pub may: Option<Rights>,
     pub began: Ms,
-    /// The day of that for short, when it was not today: "Wed", "23 Dec". And the time.
-    pub day: String,
-    pub hour: String,
-    /// Nothing while it goes on.
-    pub took: Option<Ms>,
-    /// In a few words, for the pointer over a list: only what its signs do not say.
+    /// The quiet line in its talk: "Opus 5.6 on Office PC, in shop".
+    pub line: String,
+    /// The same with how long it took, for the pointer over a list.
     pub brief: String,
-    /// All of it in words, for who hears it, and on its page for the pointer too.
+    /// All of it in words, for who hears it, and in its talk for the pointer too.
     pub says: Vec<String>,
     pub folder: String,
+}
+
+/// What there is of it, with commas between.
+fn listed<const N: usize>(all: [Option<String>; N]) -> String {
+    all.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 impl Desk {
@@ -223,7 +218,27 @@ impl Desk {
         follows.into_iter().chain(self.each_run(id).into_iter().map(|it| (it.says, it.folder))).collect()
     }
 
-    /// The same as what a line of signs shows, one for each time that something of it was another one.
+    /// The runs of a helper that began with this row of its talk: behind what was said to it, and before the first that it
+    /// said or did then.
+    pub fn began_with(&self, id: ThingId, at: usize) -> Vec<Run> {
+        let helps = |it: &&Thing| it.from.is_some_and(|from| !self.is_nova(from));
+        let (Some(it), Some(chat)) = (self.thing(id).filter(helps), self.chat(id)) else { return vec![] };
+        let when = |slot: &Slot| chat.item(slot.id.item).map(|it| (it.at, matches!(it.body, Body::Said(_))));
+        let Some((rows, slot)) = chat.rows().get(..at).zip(chat.rows().get(at)) else { return vec![] };
+        let Some((here, false)) = when(slot) else { return vec![] };
+        let before = rows.iter().rev().filter_map(when).find(|it| !it.1).map(|it| it.0);
+        // While older ones are still on its computer, nobody can tell whether it began with the first of these.
+        let whole = before.is_some() || !rows.is_empty() || !self.around(id).older;
+        let begins = |began: Ms| whole && began <= here && before.is_none_or(|was| was < began);
+        let mut began: Box<dyn Iterator<Item = Ms>> =
+            if it.cloud { Box::new(std::iter::once(it.made)) } else { Box::new(it.ran.iter().map(|it| it.at)) };
+        if !began.any(begins) {
+            return vec![];
+        }
+        self.each_run(id).into_iter().filter(|it| begins(it.began)).collect()
+    }
+
+    /// One for each time that something of it was another one.
     pub fn each_run(&self, id: ThingId) -> Vec<Run> {
         let Some(it) = self.thing(id) else { return vec![] };
         let ended = it.times.last.last().and_then(|it| it.until).filter(|_| !it.busy());
@@ -236,22 +251,10 @@ impl Desk {
                 if agent == model || program == model { program.clone() } else { format!("{program}, {model}") };
             let says = [named, CLOUD.into()].into_iter().chain(ends).collect();
             let with = if agent == model { program } else { model };
-            let (day, hour) = self.day_and_hour(it.made);
             let took = over.map(|end| (end - it.made).max(0));
-            let brief = [Some(format!("{with} in the cloud")), took.and_then(words::took_them)];
-            let brief = brief.into_iter().flatten().collect::<Vec<_>>().join(", ");
-            return vec![Run {
-                agent,
-                with,
-                on: self.where_it_ran(id),
-                began: it.made,
-                day,
-                hour,
-                took,
-                brief,
-                says,
-                ..Run::default()
-            }];
+            let line = format!("{with} in the cloud");
+            let brief = listed([Some(line.clone()), took.and_then(words::took_them)]);
+            return vec![Run { agent, began: it.made, line, brief, says, folder: String::new() }];
         }
         let last = it.ran.len().saturating_sub(1);
         let line = |(n, ran): (usize, &Ran)| {
@@ -293,10 +296,8 @@ impl Desk {
                 Some(it) => (true, it.clone()),
                 None => (false, short.to_owned()),
             });
-            let (day, hour) = self.day_and_hour(ran.at);
             let took = until.or(over).map(|end| (end - ran.at).max(0));
             let model = self.model_of(id, ran);
-            let effort = ran.pick.effort.as_deref().map(words::capital);
             // Its own copy says nothing without its branch, and neither does an id.
             let lies_in = match (&place, ran.lies) {
                 (Some((true, branch)), _) => Some(format!("on {branch}")),
@@ -310,37 +311,20 @@ impl Desk {
                 Rights::Reads => Some(it.says().to_owned()),
                 Rights::Auto | Rights::Asks => None,
             });
-            let brief = [Some(format!("{model} on {}", on.says)), lies_in, may, took.and_then(words::took_them)];
+            let line = listed([Some(format!("{model} on {}", on.says)), lies_in, may]);
+            let brief = listed([Some(line.clone()), took.and_then(words::took_them)]);
+            // What it watches stands in its talk once.
+            let follows = it.follows.as_ref().filter(|_| n == 0).map(|it| format!("follows {it}"));
             Run {
                 agent: of_account(&ran.pick.agent).0.to_owned(),
-                with: std::iter::once(model).chain(effort).collect::<Vec<_>>().join(", "),
-                on: Some(on),
-                place,
-                may: ran.rights,
                 began: ran.at,
-                day,
-                hour,
-                took,
-                brief: brief.into_iter().flatten().collect::<Vec<_>>().join(", "),
+                line: listed([Some(line), follows]),
+                brief,
                 says,
                 folder: ran.folder.clone(),
             }
         };
         it.ran.iter().enumerate().map(line).collect()
-    }
-
-    fn day_and_hour(&self, at: Ms) -> (String, String) {
-        let (wall, now) = (at + self.ahead, self.now + self.ahead);
-        let day = wall.div_euclid(DAY);
-        let short = match now.div_euclid(DAY) - day {
-            0 => String::new(),
-            1..=6 => usage::weekday(day)[..3].into(),
-            _ => {
-                let date = usage::date(day);
-                date.split_once(' ').map_or(date.clone(), |(day, month)| format!("{day} {}", &month[..3]))
-            }
-        };
-        (short, words::hour(wall))
     }
 
     /// The model, and its program when nobody knows the model.

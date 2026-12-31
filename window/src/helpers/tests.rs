@@ -312,18 +312,22 @@ fn one_that_follows_and_one_in_the_cloud_say_so() {
     assert!(on.contains(&"Follows DESKTOP".into()) && on.contains(&"Cloud".into()), "{on:?}");
     let line = title(&s, s.all(".helpers-line")[0]);
     assert!(line.contains("\nFollows DESKTOP\n") && line.contains("may do everything"), "{line}");
-    // Its page has where it ran and what it follows, each as a sign, in the one line of its run.
+    // Its talk says both where the run began: as what and where it ran, and what it follows.
+    let said = || [Body::Words { text: "Fine".into(), done: true }];
+    turns(&mut s, &who[..1], 702, |it| it.ran[0].at = 1);
     chooses(&mut s, "Part 1");
-    assert_eq!((s.all(".helper-run").len(), s.all(".run-on .computer-sign").len()), (1, 2));
-    assert_eq!(s.all(".run-on .follows").len(), 1);
-    assert!(title(&s, s.one(".helper-run")).contains("Follows DESKTOP"));
+    hears_in(&mut s, who[0], said());
+    let line = s.says(".helpers-talk .began-run");
+    assert!(line.contains(" on ") && line.ends_with("follows DESKTOP"), "{line}");
     s.press(".helpers-back");
     s.run(400.0);
+    turns(&mut s, &who[1..2], 703, |it| it.made = 1);
     chooses(&mut s, "Part 2");
-    assert_eq!(s.all(".helper-run .run-on .in-cloud").len(), 1);
+    hears_in(&mut s, who[1], said());
+    assert!(s.says(".helpers-talk .began-run").ends_with(" in the cloud"));
 }
 
-/// Both stand on its page, each in a line, and in the hover over its line in the list, in the order in which they ran.
+/// Both are heard and stand in the hover over its line in the list, in the order in which they ran.
 #[test]
 fn after_a_switch_both_models_stand_there_in_order() {
     let mut s = Screen::new();
@@ -340,10 +344,6 @@ fn after_a_switch_both_models_stand_there_in_order() {
         !over.contains(", then ") && over.find("Opus 5.6 on DESKTOP") < over.find("Sonnet 5.6 on DESKTOP"),
         "{over}"
     );
-    chooses(&mut s, "Part 1");
-    assert_eq!(s.each(".helper-run .run-with"), ["Opus 5.6", "Sonnet 5.6"]);
-    let (head, first) = (s.rect(s.one(".helpers-head")), s.rect(s.all(".helper-run")[0]));
-    assert!(first[1] >= head[1] + head[3] - 0.6, "{first:?} under {head:?}");
 }
 
 /// A line says the sign of its state, the name, the agent's sign with the model, the computer by its name and when it ended. The
@@ -433,6 +433,7 @@ fn an_opened_helper_has_no_table_and_a_quiet_line_where_each_run_began() {
     let words = |text: &str| Body::Words { text: text.into(), done: true };
     let next = Pick { agent: "claude".into(), model: Some("claude-sonnet-5-6".into()), effort: None };
     away(&mut s);
+    s.run(600.0);
     chooses(&mut s, "Part 1");
     // One millisecond lies between them, so the first run began before the second of these and the next one before the fifth.
     hears_in(
@@ -555,74 +556,6 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
     }
 }
 
-/// One line for each time, in the size of the list: signs, the folder or the branch, when it began and how long it took. What is
-/// as it was the time before is not said again.
-#[test]
-fn the_page_of_a_helper_has_one_line_of_signs_for_each_run() {
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    let (_, who) = parts(&mut s, 2);
-    let now = s.window.nova.desk.now();
-    turns(&mut s, &who[..1], 700, |it| {
-        done(it);
-        let all = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it));
-        it.ran = all.to_vec();
-        for (n, ran) in it.ran.iter_mut().enumerate() {
-            ran.at = now - (30 - 10 * n as i64) * 60_000;
-            (ran.lies, ran.rights) = (Some(nova_model::Lies::Project), Some(nova_model::Rights::Asks));
-        }
-        it.ran[2].folder = format!("/nova/copies/{}", it.id);
-        it.ran[2].lies = Some(nova_model::Lies::Copy);
-        (it.branch, it.touched) = (Some("fix/rounding".into()), now - 60_000);
-        it.times = Default::default();
-    });
-    away(&mut s);
-    s.run(600.0);
-    chooses(&mut s, "Part 1");
-    for wide in [1440.0, 860.0, 480.0] {
-        s.window.ui.set_viewport(wide, 900.0, 1.0);
-        s.run(400.0);
-        s.still(&format!("runs-{wide}"));
-        let lines = s.all(".helper-run");
-        assert_eq!(lines.len(), 3, "{:?}", s.window.nova.desk.thing(who[0]).unwrap().ran);
-        let has = |what: &str| -> Vec<bool> {
-            lines.iter().map(|it| !s.window.ui.query_all_in(*it, what).unwrap().is_empty()).collect()
-        };
-        assert_eq!(has(".run-with .ico"), [true, true, false], "the agent with its model");
-        assert_eq!(has(".run-on .computer-sign"), [true, false, false]);
-        assert_eq!(has(".run-in .ico"), [true, false, true]);
-        assert_eq!(has(".run-may .ico"), [true, false, false]);
-        let texts = |what: &str| s.each(what);
-        assert_eq!(texts(".run-with"), ["Opus 5.6", "Sonnet 5.6", ""]);
-        assert_eq!(texts(".run-in"), ["shop", "", "fix/rounding"]);
-        assert_eq!(texts(".run-took"), ["10 min", "10 min", "9 min"]);
-        assert!(texts(".run-began").iter().all(|it| it.contains(':')), "{:?}", texts(".run-began"));
-        for (n, line) in lines.iter().enumerate() {
-            let rect = s.rect(*line);
-            assert!(rect[3] < 30.0, "{wide}: one line: {rect:?}");
-            let took = s.rect(s.all(".run-took")[n]);
-            assert!(took[0] + took[2] <= rect[0] + rect[2] + 0.6, "{wide}: {took:?} in {rect:?}");
-        }
-        for what in [".run-on", ".run-in", ".run-may", ".run-began"] {
-            let all: Vec<_> = s.all(what).into_iter().map(|it| s.rect(it)[0]).collect();
-            assert!(all.iter().all(|it| *it == all[0]), "{wide}: {what} in one column: {all:?}");
-        }
-        for text in s.all(".run-with .fades, .run-in .fades") {
-            assert!(!cut(&mut s, text), "{wide}: {} is whole", s.window.ui.text_content(text));
-        }
-    }
-    // Under the pointer and for who hears it, each line says all of it.
-    for it in s.all(".helper-run") {
-        for says in ["title", "aria-label"] {
-            let says = s.window.ui.attr(it, says).unwrap().text().unwrap().into_owned();
-            assert!(
-                ["Claude Code", "DESKTOP, Windows", "Asks before commands"].iter().all(|it| says.contains(it)),
-                "{says}"
-            );
-        }
-    }
-}
-
 /// The name, and one short line for each run with what the signs do not say. Who hears it is told all of it.
 #[test]
 fn under_the_pointer_each_run_is_one_short_line() {
@@ -674,23 +607,16 @@ fn under_the_pointer_each_run_is_one_short_line() {
     assert_eq!(heard.matches("Began").count(), 6, "{heard}");
 }
 
-/// Also when it ran on another day, and when the names are in capitals: all of it is whole, and the day is said once.
+/// Also when the names are in capitals they are whole.
 #[test]
-fn a_run_of_another_day_and_a_name_in_capitals_are_whole() {
+fn a_name_in_capitals_is_whole() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1600.0, 900.0, 1.0);
     let (_, who) = parts(&mut s, 2);
-    let now = s.window.nova.desk.now();
     turns(&mut s, &who, 700, |it| {
         done(it);
         it.name = if it.id == who[0] { "MENDS THE ROUNDING" } else { "WATCHES WWW" }.into();
         it.ran = ["claude-opus-5-6", "claude-sonnet-5-6"].map(|it| ran("DESKTOP", it)).to_vec();
-        for (n, ran) in it.ran.iter_mut().enumerate() {
-            // Both on one day, whatever time it is now.
-            ran.at = now - now.rem_euclid(86_400_000) - (36 * 60 - 10 * n as i64) * 60_000;
-            ran.pick.effort = Some("high".into());
-        }
-        it.branch = Some("fix/rounding".into());
     });
     away(&mut s);
     s.run(600.0);
@@ -701,17 +627,6 @@ fn a_run_of_another_day_and_a_name_in_capitals_are_whole() {
         let (on, name) = (s.rect(on), s.rect(name));
         assert!(name[1] > on[1] + on[3] || name[0] + name[2] <= on[0] + on[2] + 0.6, "{name:?} in {on:?}");
     }
-    chooses(&mut s, "MENDS THE ROUNDING");
-    for wide in [1440.0, 480.0] {
-        s.window.ui.set_viewport(wide, 900.0, 1.0);
-        s.run(400.0);
-        s.still(&format!("runs-another-day-{wide}"));
-        for text in s.all(".run-with .fades, .run-in .fades") {
-            assert!(!cut(&mut s, text), "{wide}: {} is whole", s.window.ui.text_content(text));
-        }
-    }
-    let began = s.each(".run-began");
-    assert!(began[0].contains(' ') && !began[1].contains(' '), "{began:?}");
 }
 
 /// With forty at work nobody presses forty times. The way stands behind the last line, and only while more than one is at work.

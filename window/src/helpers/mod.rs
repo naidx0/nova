@@ -221,7 +221,6 @@ impl Page {
         }
         let holds: HashMap<_, _> = all.iter().enumerate().map(|(n, it)| (it.to, n)).collect();
         let here = nova.desk.looked_at(of).and_then(|here| all.iter().find(|it| it.to == here));
-        let how = here.map(|it| how::How::of(&nova.desk, it.to));
         let columns = how::Columns::of(all.iter().map(|it| (&*it.it.does, &*it.model, it.on.as_ref())));
         let was = self.talk.as_ref().map(|it| it.0);
         if here.is_some() && was.is_none() {
@@ -247,9 +246,8 @@ impl Page {
                         <div class="helpers-head">
                             <button class="icon mid helpers-back" title="Back to the list" aria-label="Back to the list" on:click={press(move |n| sees(n, of))}><i:arrow-left/></button>
                             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, &one.it)}</span>
-                            <b class="fades">{&one.it.does}</b><span class="helpers-model fades">if how.as_ref().is_none_or(|it| !it.has_model()) { {&one.model} }</span>
+                            <b class="fades">{&one.it.does}</b>
                         </div>
-                        if let Some(how) = &how { {|doc: &mut Document, at| how::draw(doc, at, how)} }
                         <div ref={&mut talk} class="helpers-its"></div>
                     </div>
                 }

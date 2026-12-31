@@ -50,6 +50,8 @@ impl Around {
 /// What a drawn row shows, so that one that looks the same is not drawn again.
 #[derive(Clone, Copy, PartialEq)]
 struct Shown {
+    /// The runs of a helper that began here.
+    began: u64,
     /// Which tools that a message names lead somewhere.
     leads: u64,
     id: RowId,
@@ -700,7 +702,15 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let asks = blocks && shown::parts::may_ask(words);
     let heard = asks.then(|| heard(nova, thing, i)).flatten();
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
+    let began = nova.desk.began_with(thing, i);
     let shown = Shown {
+        began: if began.is_empty() {
+            0
+        } else {
+            let mut hash = DefaultHasher::new();
+            began.iter().for_each(|it| (&it.line, &it.says, &it.folder).hash(&mut hash));
+            hash.finish() | 1
+        },
         id: row.id,
         heard: cards.as_ref().map(|cards| {
             let mut hash = DefaultHasher::new();
@@ -808,6 +818,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let lists = told.as_ref().is_some_and(|it| it.pages.is_some() && nova.desk.shows_sources(thing, row.id.item));
     doc.toggle_class(node, "row-lists", lists);
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below)));
+    crate::helpers::how::begins(doc, node, &began);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
         shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);

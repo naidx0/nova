@@ -1,13 +1,11 @@
-//! Where and how a helper ran: a sign in its line, and on its page a line of signs for each time.
+//! Where and how a helper ran: its computer in its line, and in its talk a quiet line where each run began.
 
 use nova_desk::{Absent, Desk, RanAt, RanOn, Run};
-use nova_model::{Ms, ThingId};
+use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
-use crate::control::may_one;
 use crate::start::Icon;
 use crate::{clock, marks, signs};
-use nova_desk::words;
 
 pub const SHEET: Sheet = sheet!("how.css");
 
@@ -19,11 +17,14 @@ const TOLD: usize = 3;
 
 /// For the pointer over a line of the list: a short line for each run, the newest ones in the order in which they ran.
 pub fn briefly(d: &Desk, id: ThingId) -> String {
-    let how = How::of(d, id);
-    let before = how.runs.len().saturating_sub(TOLD);
-    let runs = how.runs[before..].iter().map(|it| it.brief.clone());
+    let runs = d.each_run(id);
+    let follows = d.where_it_ran(id).filter(|it| matches!(it.at, RanAt::Follows(..))).map(|it| it.says);
+    let before = runs.len().saturating_sub(TOLD);
     let more = (before > 0).then(|| format!("and {before} before"));
-    let all = how.follows.map(|it| it.says).into_iter().chain(how.says).chain(runs).chain(more);
+    // Nobody wrote it down.
+    let bare = (runs.is_empty() && follows.is_none()).then(|| d.how_it_ran(id));
+    let bare = bare.and_then(|it| Some(it.first()?.0.join(", ")));
+    let all = follows.into_iter().chain(bare).chain(runs.into_iter().skip(before).map(|it| it.brief)).chain(more);
     all.map(|it| format!("\n{it}")).collect()
 }
 
@@ -106,90 +107,25 @@ pub fn on(doc: &mut Document, at: NodeId, it: &RanOn, gone: Option<&Absent>) -> 
     node
 }
 
-/// What stands on the page of one helper.
-pub struct How {
-    runs: Vec<Run>,
-    /// It only watches that one.
-    follows: Option<RanOn>,
-    /// Its computer is away, as long as it has something to do there.
-    gone: bool,
-    /// Instead of all that, when nobody wrote it down.
-    says: Option<String>,
-}
-
-impl How {
-    pub fn of(d: &Desk, id: ThingId) -> Self {
-        let runs = d.each_run(id);
-        let follows = d.where_it_ran(id).filter(|it| matches!(it.at, RanAt::Follows(..)));
-        let bare = runs.is_empty() && follows.is_none();
-        let says = bare.then(|| d.how_it_ran(id)).and_then(|it| Some(it.first()?.0.join(", ")));
-        let gone = d.helper(id).and_then(|it| it.away).is_some_and(|it| !it.engine);
-        Self { runs, follows, gone, says }
+/// The quiet lines in its talk over the first that it said or did in a run. Most rows have none, and no place for one.
+pub fn begins(doc: &mut Document, node: NodeId, all: &[Run]) {
+    let had = doc.children(node).iter().any(|it| doc.has_class(*it, "began-here"));
+    doc.toggle_class(node, "begins-run", !all.is_empty());
+    if all.is_empty() && !had {
+        return;
     }
-
-    /// Its lines say with which model it ran.
-    pub fn has_model(&self) -> bool {
-        !self.runs.is_empty()
-    }
-}
-
-/// A line for each time. What is as it was the time before stands there once.
-pub fn draw(doc: &mut Document, at: NodeId, how: &How) -> NodeId {
-    let none = Run::default();
-    // One that has not begun and watches something says that alone.
-    let runs = if how.runs.is_empty() && how.follows.is_some() { std::slice::from_ref(&none) } else { &how.runs };
-    let most = |all: &dyn Fn(&Run) -> usize| runs.iter().map(all).max().unwrap_or(0);
-    let columns = format!(
-        "--models: {}; --places: {}; --begins: {}",
-        most(&|it| wide(&it.with)),
-        most(&|it| it.place.as_ref().map_or(0, |it| wide(&it.1))),
-        most(&|it| began(it, None).chars().count()),
+    let at = ui!(retain doc, node =>
+        <div class="began-here">
+            for (n, it) in all.iter().enumerate(), key = n { <p class="began-run" title={whole_run(it)}><span class="began-sign" aria-hidden="true"><i:{marks::agent(&it.agent)}/></span><span class="fades">{&it.line}</span></p> }
+        </div>
     );
-    ui!(retain doc, at =>
-        <div class="helpers-how" style={columns} role="group" aria-label="How it ran">
-            if let Some(says) = &how.says { <p class="how-unknown">{says}</p> }
-            for (n, run) in runs.iter().enumerate(), key = n { <div>{|doc: &mut Document, at| line(doc, at, run, n.checked_sub(1).map(|n| &runs[n]), how)}</div> }
-        </div>
-    )
-}
-
-fn line(doc: &mut Document, at: NodeId, it: &Run, before: Option<&Run>, how: &How) -> NodeId {
-    let with = before.is_none_or(|was| (&was.agent, &was.with) != (&it.agent, &it.with)) && !it.agent.is_empty();
-    let on = it.on.as_ref().filter(|_| before.is_none_or(|was| was.on != it.on));
-    let follows = how.follows.as_ref().filter(|_| before.is_none());
-    // It is away now, so that is the one on which it ran last.
-    let gone = how.gone && how.runs.last().is_some_and(|last| last.on == it.on);
-    let place =
-        it.place.as_ref().filter(|_| before.is_none_or(|was| (&was.place, &was.folder) != (&it.place, &it.folder)));
-    let may = it.may.filter(|_| before.is_none_or(|was| was.may != it.may));
-    let all: Vec<_> = follows.map(|it| &*it.says).into_iter().chain(it.says.iter().map(|it| &**it)).collect();
-    let all = marks::listed(&all);
-    let title = if it.folder.is_empty() { all.clone() } else { format!("{all}\n{}", it.folder) };
-    ui!(retain doc, at =>
-        <div class="helper-run" role="img" tabindex="0" title={title} aria-label={all}>
-            <span class="run-with">if with { <i:{marks::agent(&it.agent)}/><span class="fades">{&it.with}</span> }</span>
-            <span class="run-on">for one in on.into_iter().chain(follows), key = one.says.clone() { <span>{|doc: &mut Document, at| signs::place(doc, at, &one.at, if let RanAt::Follows(_, away) = &one.at { away.is_some() } else { gone })}</span> }</span>
-            <span class="run-in">if let Some((branch, name)) = place { <i:{if *branch { Icon::GitBranch } else { Icon::Folder }}/><span class="fades">{name}</span> }</span>
-            <span class="run-may">if let Some(may) = may { <i:{may_one::icon(may)}/> }</span>
-            <span class="run-began digits">{began(it, before)}</span>
-            <span class="run-took">{|doc: &mut Document, at| took(doc, at, it)}</span>
-        </div>
-    )
-}
-
-/// The day stands before the time where it is another one than in the line before.
-fn began(it: &Run, before: Option<&Run>) -> String {
-    let same = it.day.is_empty() || before.is_some_and(|was| was.day == it.day);
-    if same { it.hour.clone() } else { format!("{} {}", it.day, it.hour) }
-}
-
-fn took(doc: &mut Document, at: NodeId, it: &Run) -> NodeId {
-    let since: Ms = it.began;
-    match it.took {
-        Some(took) => {
-            ui!(retain doc, at => <span class="digits clock">{words::took_them(took).unwrap_or_default()}</span>)
-        }
-        None if since > 0 => clock::short(doc, at, since),
-        None => ui!(retain doc, at => <span></span>),
+    if let Some(first) = doc.children(node).first().copied().filter(|it| *it != at) {
+        doc.insert_before(node, at, Some(first));
     }
+}
+
+/// All of it with the whole folder, for the pointer.
+fn whole_run(it: &Run) -> String {
+    let says = it.says.join(", ");
+    if it.folder.is_empty() { says } else { format!("{says}\n{}", it.folder) }
 }
