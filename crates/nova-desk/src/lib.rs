@@ -35,6 +35,7 @@ mod given;
 pub mod goals;
 mod groups;
 mod habits;
+mod halves;
 mod health;
 mod held;
 mod here;
@@ -59,6 +60,7 @@ mod names;
 pub mod notice;
 mod numbered;
 mod own;
+pub use own::is_code;
 mod places;
 mod plans;
 mod proof;
@@ -114,6 +116,7 @@ pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
 pub use groups::{Group, Left, Lines, SIZES};
+pub use halves::CanCome;
 pub use hints::{Help, Hint, Near};
 pub use holds::GoesOn;
 pub use hops::{Among, Arrived, Job, Passed, Talk, Trace};
@@ -163,7 +166,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -754,6 +757,8 @@ pub struct Desk {
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
     /// What the engine said to who signs out, until the window has heard it.
     signed_out: Vec<(ActId, Result<(), String>)>,
+    /// What the person wrote to be remembered and an engine did not take. The window gives them their words back.
+    not_known: Vec<(MemoryId, String)>,
     /// This device, for life, and its name when it is no computer.
     me: Uuid,
     called: Option<String>,
@@ -1144,6 +1149,7 @@ impl Desk {
             | Down::Another(_)
             | Down::PageCut { .. }
             | Down::ShowLent { .. }
+            | Down::Passwords(_)
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
             Down::Here(it) => {
@@ -3710,15 +3716,6 @@ impl Desk {
         })
     }
 
-    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
-    /// open. Nothing: this answer does not say where it comes from.
-    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
-        let chat = self.chat(thing)?;
-        let (end, it) = chat.ended_with(row)?;
-        let id = RowId { item: end.id, part: Part::Read };
-        Some((chat::read_for(it)?, id, chat.is_open(id)))
-    }
-
     /// What proves the work on code that ends with this row.
     pub fn proof(&self, thing: ThingId, row: usize) -> Option<&Proof> {
         self.proof_at(thing, self.chat(thing)?.rows().get(row)?.id)
@@ -3729,6 +3726,18 @@ impl Desk {
             chat::Made::Files(_, proof) => proof.as_deref(),
             _ => None,
         }
+    }
+
+    /// The pages behind the answer that ends with this row, the row that `unfold` opens and shuts under it, and whether that is
+    /// open. Nothing: this answer does not say where it comes from, or it ends work on code, and what proves that stands there.
+    pub fn looked_up(&self, thing: ThingId, row: usize) -> Option<(&nova_model::sources::Read, RowId, bool)> {
+        let chat = self.chat(thing)?;
+        if self.proof(thing, row).is_some() {
+            return None;
+        }
+        let (end, it) = chat.ended_with(row)?;
+        let id = RowId { item: end.id, part: Part::Read };
+        Some((chat::read_for(it)?, id, chat.is_open(id)))
     }
 
     /// The files that stand as made under the turn that ends here.
@@ -4063,6 +4072,14 @@ impl Desk {
 
     pub fn sort_made(&mut self, by: table::MadeBy) {
         self.places.made_by = by;
+    }
+
+    pub fn memory_as(&self) -> table::MemoryAs {
+        self.places.memory_as
+    }
+
+    pub fn show_memory_as(&mut self, it: table::MemoryAs) {
+        self.places.memory_as = it;
     }
 
     pub fn show_library(&mut self, library: bool) {

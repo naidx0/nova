@@ -387,6 +387,11 @@ pub fn sees(w: &mut Write, thing: ThingId, it: &Piece) -> Result<()> {
     }
 }
 
+/// A program, which one looks at only when one asks for it.
+pub fn is_code(it: &Piece) -> bool {
+    matches!(&it.is, Made::File(url) if files::is_code(url))
+}
+
 /// Something is there. Of another computer its own window says so.
 /// A disk that does not answer has them still.
 pub fn lies(it: &Piece) -> bool {

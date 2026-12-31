@@ -179,7 +179,7 @@
   },
   {
     "name": "borrow",
-    "description": "Ask to borrow an open window only as a last resort.",
+    "description": "As last resort, borrow a window or closed program.",
     "inputSchema": {
       "type": "object",
       "properties": {
