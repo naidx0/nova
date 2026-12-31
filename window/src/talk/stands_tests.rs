@@ -71,6 +71,7 @@ fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
     let room = t.s.rect(t.s.one(".dock"))[1] - was - high;
     let row = t.s.window.ui.closest(line, ".talk-row").and_then(|it| line_of(&t.s.window.ui, it));
     let says = t.s.window.ui.text_content(line);
+    let mut ways = vec![];
     t.s.press_with(line, PointerButton::Primary);
     for picture in 0..40 {
         // Its row can be drawn anew for that, and is the same one all the same.
@@ -81,9 +82,14 @@ fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
         let now = if t.s.window.ui.is_attached(line) { Some(line) } else { same };
         if let Some(now) = now {
             let way = (t.s.rect(now)[1] - was).abs();
+            ways.push(t.s.rect(now)[1]);
             // With no line of what it opened in sight it goes up, and no further than for three of them.
             let may = if room < 24.0 { 72.0 - room + 1.0 } else { 0.0 };
-            worst.saw(2, way - may, &format!("{when}, picture {picture}: \"{says}\" with {room} under it"));
+            worst.saw(
+                2,
+                way - may,
+                &format!("{when}, picture {picture}: \"{says}\" with {room} under it, from {was}: {ways:?}"),
+            );
         }
         t.s.frame();
     }
@@ -138,15 +144,23 @@ fn storm(seed: u64, worst: &mut Worst) {
         hears(&mut t, words(&format!("Part {part} of the days before is right.")));
     }
     t.s.run(1_000.0);
-    let mut run = None;
+    let (mut run, mut opened) = (None, false);
     for step in 0..60 {
         let what = any(12);
         let when = format!("storm {seed}, step {step}, did {what}");
         t.s.over_nothing();
+        if std::env::var("DBG").is_ok_and(|it| when.starts_with(&it[..it.find(',').unwrap()])) {
+            let scroll = t.s.one(".talk-scroll");
+            let left = t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y;
+            let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
+            eprintln!("LOG {when}: left {left:.0}, open {open}");
+        }
         match what {
             // Something comes. Who is further up keeps their row for it, and who is at the end sees the end.
             0..=6 => {
-                let (above, stood) = (!follows(&t), reads(&mut t));
+                // Who opened a line reads there, and the talk does not lead them away from it.
+                let (above, stood) = (!follows(&t) || opened, reads(&mut t));
+                opened &= what != 6;
                 if let Some((id, n)) = run.take() {
                     t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
                 }
@@ -175,8 +189,26 @@ fn storm(seed: u64, worst: &mut Worst) {
                         hears(&mut t, super::film_tests::said("And now the next thing."));
                     }
                 }
+                let dump = |t: &mut Told, what: &str| {
+                    if std::env::var("DBG").is_ok_and(|it| it == when) {
+                        let rows: Vec<_> =
+                            t.s.all(".talk-row")
+                                .into_iter()
+                                .map(|it| {
+                                    (t.s.rect(it), t.s.window.ui.text_content(it).chars().take(30).collect::<String>())
+                                })
+                                .filter(|it| it.0[1] > -400.0)
+                                .map(|it| format!("{:.0}+{:.0} {}", it.0[1], it.0[3], it.1))
+                                .collect();
+                        eprintln!("DBG {what}: {}", rows.join(" | "));
+                    }
+                };
+                dump(&mut t, "before");
                 for picture in 0..40 {
                     t.s.frame();
+                    if picture < 14 {
+                        dump(&mut t, &format!("{picture}"));
+                    }
                     if let Some((node, was)) = stood.filter(|it| above && t.s.window.ui.is_attached(it.0)) {
                         let by = (t.s.rect(node)[1] - was).abs();
                         let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
@@ -196,6 +228,10 @@ fn storm(seed: u64, worst: &mut Worst) {
                 if !all.is_empty() {
                     let line = all[any(all.len() as u64) as usize];
                     presses(&mut t, line, worst, &when);
+                    let opens = Some(line)
+                        .filter(|it| t.s.window.ui.is_attached(*it))
+                        .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
+                    opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
                 }
             }
             9 => {
@@ -203,11 +239,13 @@ fn storm(seed: u64, worst: &mut Worst) {
                 t.s.run(600.0);
             }
             10 => {
+                opened = false;
                 t.s.wheel(".talk-scroll", 100_000.0);
                 t.s.run(600.0);
             }
             _ => {
                 let id = thing(&t.s);
+                opened = false;
                 t.s.window.nova.act(|d| d.go(View::Control));
                 t.s.run(300.0);
                 t.s.window.nova.act(|d| d.go(View::Thing(id)));

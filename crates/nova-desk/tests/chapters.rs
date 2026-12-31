@@ -607,6 +607,19 @@ fn what_is_done_is_one_line_that_counts_and_under_it_is_the_one_that_runs() {
     }
 }
 
+/// A turn of 200 steps is as long on the page as one of three, also while it works, and what is known of its rows stays small.
+#[test]
+fn a_turn_of_two_hundred_steps_is_two_rows_and_weighs_little() {
+    let mut w = Works::new();
+    let known = |w: &Works| w.0.app.desk.weighs().iter().find(|it| it.what == "rows of talks").map_or(0, |it| it.bytes);
+    for n in 0..200 {
+        w.does(one(n));
+    }
+    let (rows, bytes) = (w.sees().len(), known(&w));
+    println!("200 steps: {rows} rows and {bytes} bytes while it works");
+    assert!(rows == 2 && bytes < 400_000, "{rows} rows, {bytes} bytes");
+}
+
 /// Who was sent takes the place of the step before, and works on over the next ones: that step is done all the same (99, #743).
 #[test]
 fn a_step_before_a_helper_that_works_is_in_the_line_that_counts() {
