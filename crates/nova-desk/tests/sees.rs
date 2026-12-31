@@ -4117,8 +4117,8 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
         read: Some(3_000),
         model: Some("Sonnet 5.6".into()),
         newest: true,
-        folded: false,
-        end: Some(Close { is: End::Done, says: "Done in 42 s".into(), tests: String::new() }),
+        says_took: false,
+        end: None,
     };
     assert_eq!([0, 1].map(|at| w.app.desk.told(t, at)), [None, Some(told)]);
     // What it changed stands right under its words, and this under that.
@@ -4128,21 +4128,54 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     let last = w.rows(t).len() - 1;
     assert!(matches!(w.rows(t)[last], Is::Files(_)));
     assert_eq!([last - 1, last].map(|at| w.app.desk.told(t, at).map(|it| it.took)), [None, Some(7_000)]);
+    let ends = |w: &World, at| w.app.desk.told(t, at).map(|it| (it.newest, it.says_took, it.end.map(|it| it.says)));
     assert_eq!(
-        [1, last].map(|at| w.app.desk.told(t, at).map(|it| (it.newest, it.folded))),
-        [Some((false, false)), Some((true, true))],
-        "only what had steps has a line for them"
+        [1, last].map(|at| ends(&w, at)),
+        [Some((false, false, None)), Some((true, true, Some("Done in 7 s".into())))],
+        "only what had steps says how it ended"
     );
     put(&mut w, words("One more."));
     put(&mut w, Body::Ended(Ended { why: Why::Stopped, took: 1_000, ..Ended::default() }));
     let bare = w.app.desk.told(t, last + 1).unwrap();
     assert_eq!((bare.wrote, bare.read, bare.model), (None, None, None), "nobody makes one up");
+    assert_eq!((bare.says_took, bare.end), (true, None), "the row under it does");
 }
 
-/// Whoever goes on sees the turn go into its line, and that line has the time. What stands under the answer is drawn
-/// once more then, or it says the time as well.
+/// "Done in 27 s" with its sign stands at the end of work. A short answer keeps its quiet line, also when it was thought over
+/// or stopped (decided 56).
 #[test]
-fn what_stands_under_an_answer_is_new_when_its_turn_goes_into_its_line() {
+fn only_work_has_a_sign_at_its_end() {
+    let words = || Body::Words { text: "It is there.".into(), done: true };
+    let thinks = || Body::Thought { text: "Where would it be?".into(), took: Some(2_000) };
+    let looks = || call(Tool::Read, "send.ts", None);
+    let ends = |all: Vec<Body>, why| {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Uploads");
+        for body in all.into_iter().chain([Body::Ended(Ended { why, took: 9_000, ..Ended::default() })]) {
+            w.all[0].add(t, body);
+        }
+        w.rest();
+        let rows = w.rows(t).len();
+        let told = (0..rows).filter_map(|at| w.app.desk.told(t, at)?.end).map(|it| it.says).next();
+        let row = match w.rows(t).pop() {
+            Some(Is::Over(end, _)) => Some((true, end.says)),
+            Some(Is::End(says)) => Some((false, says)),
+            _ => None,
+        };
+        (told, row)
+    };
+    assert_eq!(ends(vec![words()], Why::Done), (None, None));
+    assert_eq!(ends(vec![thinks(), words()], Why::Done), (None, None), "to think is no work that one sees");
+    assert_eq!(ends(vec![looks(), words()], Why::Done), (Some("Done in 9 s".into()), None));
+    assert_eq!(ends(vec![words()], Why::Stopped), (None, Some((false, "Stopped after 9 s".into()))));
+    assert_eq!(ends(vec![looks(), words()], Why::Stopped), (None, Some((true, "Stopped after 9 s".into()))));
+    // What went wrong is never quiet.
+    assert_eq!(ends(vec![words()], Why::Failed("No room.".into())).1, Some((true, "Failed after 9 s".into())));
+}
+
+/// Whoever goes on sees the turn go into its line, which says what it did. How long that took stays under the answer.
+#[test]
+fn what_stands_under_an_answer_stays_when_its_turn_goes_into_its_line() {
     let mut w = World::new(1);
     let t = w.thread(0, "Uploads");
     w.app.desk.stand(t, 1);
@@ -4152,18 +4185,17 @@ fn what_stands_under_an_answer_is_new_when_its_turn_goes_into_its_line() {
     w.rest();
     let under = |w: &World| {
         let last = w.rows(t).iter().position(|it| matches!(it, Is::Words { .. })).unwrap();
-        (w.app.desk.row(t, last).unwrap().version, w.app.desk.told(t, last).unwrap().folded)
+        w.app.desk.told(t, last).unwrap().end.map(|it| it.says)
     };
-    let (was, folded) = under(&w);
-    assert!(!folded, "all of it is in sight");
+    let folds = |w: &World| w.rows(t).iter().any(|it| matches!(it, Is::Fold { .. }));
+    assert_eq!((under(&w).as_deref(), folds(&w)), (Some("Done in 42 s"), false), "all of it is in sight");
     assert_eq!(w.app.desk.ends_from(t), None, "nothing folds at its end (#730)");
     w.all[0].add(t, goes_on());
     w.rest();
     let from = w.app.desk.ends_from(t).unwrap();
     w.app.desk.stand(t, from);
     w.act();
-    let (now, folded) = under(&w);
-    assert!(folded && now != was, "{was} {now}");
+    assert_eq!((under(&w).as_deref(), folds(&w)), (Some("Done in 42 s"), true));
 }
 
 /// Copy gives the answer as its agent wrote it: what it said after its last step, and nothing it said on the way.
@@ -5211,7 +5243,7 @@ fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     w.rest();
     assert_eq!(note(&w), (None, true, true), "its engine has it");
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
-    assert_eq!(note(&w), (Some("Sent, not read yet".into()), false, true), "its agent has it");
+    assert_eq!(note(&w), (Some("Sent".into()), false, true), "its agent has it");
     let more = |w: &mut World, text: &str| {
         let item = w.all[0].item(t, run, Body::Words { text: text.into(), done: true });
         w.all[0].write(vec![], vec![item]);
@@ -5321,7 +5353,7 @@ fn words_that_a_command_keeps_waiting_say_for_which_and_can_be_sent_now() {
     says_to(&mut w, t, "The milk.");
     w.rest();
     let note = |w: &World| stands(w, t);
-    let soon = (Some("Sent, too late to change".to_owned()), false, false);
+    let soon = (Some("Sent".to_owned()), false, false);
     let after = (Some("Reads it after npm test".to_owned()), true, false);
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(3));
     assert_eq!(note(&w), soon, "it may still make way");
@@ -5472,7 +5504,7 @@ fn an_agent_that_cannot_give_it_back_is_told_to_leave_it_out() {
     w.app.desk.go(View::Thing(t));
     w.act();
     w.rest();
-    assert_eq!(note(&w), ("Sent, not read yet".into(), true));
+    assert_eq!(note(&w), ("Sent".into(), true));
     w.all[0].agents.iter_mut().for_each(|it| it.can.unseen = true);
     w.app.die();
     w.app.desk.go(View::Thing(t));

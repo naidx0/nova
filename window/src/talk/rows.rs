@@ -685,9 +685,8 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     };
     // In Nova's own talk that line is in this one. Elsewhere it stands over the answer.
     let below = told.as_ref().filter(|_| around.messenger).and_then(|_| folded(i + 1));
-    // Elsewhere "Done in 18 s" does, or the row that says how it ended.
-    let worked = below.as_ref().map(|it| it.open);
-    let worked = worked.or(told.as_ref().filter(|it| it.folded || !around.messenger).map(|_| false));
+    // Elsewhere "Done in 18 s" does, or the row that says how it ended. Of a plain answer nobody else does.
+    let worked = below.as_ref().map(|it| it.open).or(told.as_ref().filter(|it| it.says_took).map(|_| false));
     let in_line = around.messenger
         && kind(&row.is) == "row-fold"
         && i.checked_sub(1).is_some_and(|i| nova.desk.told(thing, i).is_some());

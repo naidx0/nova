@@ -306,7 +306,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
                 if ev.button == PointerButton::Secondary { ev.stop() }
             }}>
             <span class="waits-grip" class:none={!moves} aria-hidden="true"></span>
-            <button id={line_id(item)} class="waits-says" title={if changes { "Change it" } else { "" }} aria-label={format!("Waits: {says}")} aria-disabled={(!changes).to_string()}
+            <button id={line_id(item)} class="waits-says" title={if changes { "Change it" } else if it.there { words::TOO_LATE } else { "" }} aria-label={format!("Waits: {says}")} aria-disabled={(!changes).to_string()}
                 on:keydown={move |doc: &mut Document, ev: &mut Event| {
                     if keys(doc, ev, thing, item) { return }
                     if let Some(Key::Backspace | Key::Delete) = ev.key && changes {
@@ -321,7 +321,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Waits, 
             <div class="waits-under">
                 if many > 0 && !it.text.trim().is_empty() { <span class="waits-files" title={if many == 1 { "1 file".to_owned() } else { format!("{many} files") }}><i:{Icon::Paperclip} class="small"/>{many}</span> }
                 if it.note.is_some() { {|doc: &mut Document, at| noted(doc, at, it)} }
-                else if !it.there { <span class="waits-next" role="status">"Queued"</span> }
+                else if !it.there { <span class="waits-next" role="status">{words::QUEUED}</span> }
                 <span class="waits-acts">
                     if it.now { <button class="act bare waits-now" title={words::WHAT_NOW} on:click={press(move |n| now(n, thing, item))}>{words::SEND_NOW}</button> }
                     <button id={format!("waits-more-{item}")} class="icon small waits-more" title="More" aria-label={format!("More for {says}")} aria-haspopup="menu"

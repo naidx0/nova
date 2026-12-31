@@ -3549,6 +3549,8 @@ impl Desk {
         // Each step reads the whole talk again, mostly from the cache. Who does not say how much of it says too much.
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
+        let done = it.why == nova_model::Why::Done;
+        let ended = Some(end).filter(|end| done && chat.worked(end)).and_then(|end| chat.outcome(end));
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -3556,8 +3558,8 @@ impl Desk {
             read,
             model,
             newest: chat.last_end() == Some(end.id),
-            folded: chat.folded(end.n),
-            end: Some(chat.outcome(end)).filter(|_| it.why == nova_model::Why::Done).flatten(),
+            says_took: !done || ended.is_some(),
+            end: ended,
         })
     }
 

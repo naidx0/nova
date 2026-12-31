@@ -112,9 +112,7 @@ impl Desk {
                 Some(words::WERE_CHANGING.into())
             }
             _ if let Some(call) = after => names(words::reads_after(&words::short(&call.tool, &call.target))),
-            _ if there && !can.take_back && !can.leaves_out => Some(words::TOO_LATE.into()),
-            _ if there && can.unseen => Some(words::SENT.into()),
-            _ if there => Some(words::NOT_READ_YET.into()),
+            _ if there => Some(words::SENT.into()),
             _ if sending || edit.is_some() => None,
             _ if let Some(next) = said.pick.as_ref().and_then(|it| self.answers_next(thing, it)) => Some(next),
             // Of those behind it that says nothing new.

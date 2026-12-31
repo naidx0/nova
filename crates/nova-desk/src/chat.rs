@@ -1509,11 +1509,6 @@ impl Chat {
         self.steps(first, end)
     }
 
-    /// A line of its own says how long the turn that ends there worked.
-    pub(crate) fn folded(&self, end: u64) -> bool {
-        !self.nova && self.away(end).is_some()
-    }
-
     /// From where on the steps stand when this row is the first in sight, if that is further on than now. A turn of which one
     /// step can be seen keeps them all.
     pub fn stands_from(&self, row: usize) -> Option<u64> {
@@ -1541,12 +1536,7 @@ impl Chat {
         let from = from.max(away);
         let was = std::mem::replace(&mut self.stands, from);
         if was < from && was < self.end() {
-            // What stands under an answer has the time of its turn until the line of that has it.
-            let put = was..from.min(self.end());
-            let under = |at: &usize| self.ended_with(*at).is_some_and(|it| put.contains(&it.0.n));
-            let from = self.slots.partition_point(|it| it.n < was);
-            let told: Vec<_> = (from..self.slots.len()).filter(under).map(|at| self.slots[at].n).collect();
-            self.refresh(was, put.end - 1, &told, &[]);
+            self.refresh(was, from.min(self.end()) - 1, &[], &[]);
         }
     }
 
@@ -2899,6 +2889,11 @@ impl Chat {
             |i: &&&Item| matches!(&i.body, Body::Call(it) if it.tool == Tool::Agent && it.result != words::ASIDE);
         let failed = steps.iter().filter(failed).filter(|i| self.wrong.contains(&i.id)).count();
         if failed > 0 { format!("{says}, {failed} {}", words::FAILED) } else { says }
+    }
+
+    /// It did something in the turn that ends here, and did not only think and speak.
+    pub(crate) fn worked(&self, end: &Item) -> bool {
+        self.before(end.n).any(|i| !crate::story::is_thought(i) && (self.is_step(i) || has_picture(i)))
     }
 
     /// How the turn ended that ends here, with what the last run of its tests said.

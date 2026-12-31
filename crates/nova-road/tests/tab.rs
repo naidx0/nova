@@ -1219,7 +1219,7 @@ async fn a_message_that_a_command_holds_up_is_sent_now_from_the_phone() {
     win.press(json!({"action":"steer","thread":thread}));
     let of = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["text"] == "say Also the docs").cloned();
     let says = |v: &Value, note: &str| of(v).is_some_and(|it| it["note"] == note && it["back"] == true);
-    let screen = win.until("that its program has it", |v| says(v, "Sent, not read yet")).await;
+    let screen = win.until("that its program has it", |v| says(v, "Sent")).await;
     assert_eq!(of(&screen).unwrap()["now"], false, "the command may still make way");
     // The page's clock goes on by itself: what it knows of the command and of the message may still be on its way.
     let mut screen = win.screen();

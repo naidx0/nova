@@ -986,7 +986,7 @@ pub fn answers_next(name: &str) -> String {
 pub const READS_SOON: &str = "Reads it after this step";
 /// Beside a message that waits for a command, whose name can be as long as a page.
 pub const AFTER_STEP: &str = "After this step";
-/// The same where nobody has seen yet when it reads.
+/// Its agent has it, and has not read it yet. One word for that, and none once it was read.
 pub const SENT: &str = "Sent";
 /// Under one that was said into the work, once it is read.
 pub const STEERED: &str = "Steered";
@@ -1010,13 +1010,14 @@ pub const CHANGED_LATE: &str = "Changed, not sent";
 pub const WAS_REMOVED: &str = "It was removed elsewhere. Your changed words are in the box.";
 pub const NOT_KEPT: &str = "It is being changed elsewhere. Your words are in the box.";
 pub const ONE_AT_A_TIME: &str = "Another waiting message is still being changed.";
-pub const NOT_READ_YET: &str = "Sent, not read yet";
+/// Nobody has it yet.
+pub const QUEUED: &str = "Queued";
 pub const WAITS_FOR_YOU: &str = "Waits until you are done";
 pub const CHANGED_ELSEWHERE: &str = "Being changed on another computer";
 /// In a window that was closed, or a computer that went to sleep.
 pub const WERE_CHANGING: &str = "You were changing this";
-/// Its agent can neither give a message back nor leave it out.
-pub const TOO_LATE: &str = "Sent, too late to change";
+/// Its agent can neither give a message back nor leave it out: under the pointer.
+pub const TOO_LATE: &str = "It is too late to change it";
 
 /// The person wanted a message back that this one had and could not give back.
 pub fn left_out(name: &str) -> String {

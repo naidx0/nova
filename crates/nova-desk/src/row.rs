@@ -367,10 +367,10 @@ pub struct Told {
     pub model: Option<String>,
     /// Of the last turn that is over.
     pub newest: bool,
-    /// Its steps are put away, and the line over them says what it did.
-    pub folded: bool,
-    /// How it ended. Nothing where a row of its own says that.
+    /// How it ended, when it was work. A plain answer has no sign, and one that broke off has a row of its own.
     pub end: Option<Close>,
+    /// Either of these two says how long it took.
+    pub says_took: bool,
 }
 
 fn wants<'a>(tool: &'a Tool, target: &'a str) -> Line<'a> {
@@ -740,6 +740,7 @@ impl Chat {
                 Body::Ended(ended) if ended.why != Why::Done => {
                     let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
                     match self.outcome(item) {
+                        Some(end) if end.is == End::Stopped && !self.worked(item) => Is::End(end.says),
                         Some(end) => Is::Over(end, why),
                         None => Is::Over(Close { is: End::Limit, says: why, tests: String::new() }, String::new()),
                     }

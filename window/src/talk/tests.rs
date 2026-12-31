@@ -3,7 +3,8 @@
 use nova_desk::Round;
 use nova_model::tools::{Did, What};
 use nova_model::{
-    Ask, AskId, AskKind, AskState, Body, Call, Down, Ended, Item, ItemId, Mark, Said, Sent, Tool, Who, Why, Work,
+    Ask, AskId, AskKind, AskState, Body, Call, CallState, Down, Ended, Item, ItemId, Mark, Said, Sent, Tool, Who, Why,
+    Work,
 };
 use stencil_ui::anim::{AnimInfo, AnimKind};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollPhase, Tag};
@@ -1958,10 +1959,11 @@ fn in_novas_talk_an_answer_is_nearer_to_its_question_than_to_the_next_one() {
     assert_eq!(gaps.len(), 3, "{all:?}");
     assert!(gaps[0] <= 14.0 && gaps[2] <= 14.0, "{gaps:?}");
     assert!((2.0 * gaps[0]..=40.0).contains(&gaps[1]), "{gaps:?}");
-    // How it ended stands first now (#730).
+    // Plain answers have no sign at their end (decided 56): there the sign to copy it stands first.
+    assert!(s.all(".told-end").is_empty());
     let [told, answer] =
-        [".row-newest .told-end", ".row-newest .answer p"].map(|it| s.rect(*s.all(it).last().unwrap()));
-    assert!((told[0] - answer[0]).abs() < 2.0, "{told:?} under {answer:?}");
+        [".row-newest .told-copy", ".row-newest .answer p"].map(|it| s.rect(*s.all(it).last().unwrap()));
+    assert!((told[0] + 4.0 - answer[0]).abs() < 1.0, "{told:?} under {answer:?}");
 }
 
 /// A key moves nothing, but this comes by itself: also while one types the box grows for it, and does not jump.
@@ -4579,10 +4581,11 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     for (told, text) in [(told, "It is **mended**.\n\n- once"), (old, "It was ## so.")] {
         let copy = s.part(told, ".told-copy");
         assert!(s.rect(copy)[0] >= s.rect(told)[0], "its ground is cut off on the left");
-        let [_, _, wide, high] = s.rect(copy);
-        // How it ended stands first, at the edge of the words.
-        let ends = s.part(told, ".told-end");
-        let x = s.rect(ends)[0];
+        let [x, _, wide, high] = s.rect(copy);
+        // How work ended stands first, at the edge of the words. Under a plain answer that is the sign to copy it.
+        let ends = s.window.ui.query_all_in(told, ".told-end").unwrap();
+        let x = ends.first().map_or(x + 5.0, |it| s.rect(*it)[0]);
+        assert_eq!(ends.len(), usize::from(text.contains("mended")));
         assert!(wide >= 24.0 && high >= 24.0 && (x - answer[0]).abs() < 1.0, "{x} under {answer:?}");
         s.press_with(copy, PointerButton::Primary);
         assert_eq!(s.clipboard().as_deref(), Some(text));
@@ -4659,9 +4662,38 @@ fn an_answer_of_before_says_how_long_ago_it_came() {
         .act(|d| d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));
     s.run(400.0);
     let told = s.one(".row-newest .told");
-    // "Under the answer: Done in 18 s" (#730): how it ended and how long it took stand first.
+    // It did nothing but answer, so no sign stands under that, and no "Done" (decided 56).
+    assert_eq!(s.window.ui.text_content(told), "3 min ago42 s");
+    assert!(s.all(".row-newest .told-end").is_empty());
+    let title = s
+        .window
+        .ui
+        .attr(s.one(".row-newest .told span[title]"), "title")
+        .and_then(|it| it.text().map(|it| it.into_owned()))
+        .unwrap();
+    assert!(title.len() >= 5 && title.as_bytes()[title.len() - 3] == b':', "{title}");
+}
+
+/// At the end of work stands how it ended and how long it took, with its sign (#730), and one line has all of it.
+#[test]
+fn how_work_ended_stands_in_one_line_with_when() {
+    let mut s = talk("say One");
+    s.until("it rests", |s| s.says(".answer") == "One" && !s.window.nova.desk.paper(thing(s)).works);
+    let (thing, at) = (thing(&s), crate::nova::now() - 200_000);
+    let ended = Body::Ended(Ended { why: Why::Done, took: 42_000, ..Ended::default() });
+    let looked =
+        Body::Call(Call { tool: Tool::Read, target: "till.ts".into(), state: CallState::Done, ..Call::default() });
+    let items = [looked, Body::Words { text: "Two".into(), done: true }, ended].into_iter().zip(1..);
+    let items = items
+        .map(|(body, n)| Item { id: ItemId::new(), thing, n, rev: 50, at, run: None, stands: None, body })
+        .collect();
+    s.window
+        .nova
+        .act(|d| d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));
+    s.run(400.0);
+    let told = s.one(".row-newest .told");
     assert_eq!(s.window.ui.text_content(told), "Done in 42 s3 min ago");
-    // "One point higher than 9 min ago beside it" (LEAD, 30 December): all of it stands in one line.
+    // "One point higher than 9 min ago beside it" (LEAD, 30 December).
     let [ends, ago] = [".told-end > .fades", "span[title]"].map(|it| {
         let mut node = s.window.ui.query_all_in(told, it).unwrap()[0];
         while let Some(inner) = s.window.ui.children(node).first() {
@@ -4671,13 +4703,6 @@ fn an_answer_of_before_says_how_long_ago_it_came() {
         s.window.ui.text_rects(stencil_ui::TextPos::new(&s.window.ui, node, 0), end)[0]
     });
     assert!((ends.y - ago.y).abs() < 0.1 && (ends.h - ago.h).abs() < 0.1, "{ends:?} beside {ago:?}");
-    let title = s
-        .window
-        .ui
-        .attr(s.one(".row-newest .told span[title]"), "title")
-        .and_then(|it| it.text().map(|it| it.into_owned()))
-        .unwrap();
-    assert!(title.len() >= 5 && title.as_bytes()[title.len() - 3] == b':', "{title}");
 }
 
 /// Only its code stands in a block: not of which kind it is, and Copy only over the block one points at. The same while the
