@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use nova_desk::came::Id;
 use nova_desk::{Over as Lies, View};
-use nova_model::ThingId;
+use nova_model::{ThingId, wrote::Begins};
 use stencil_ui::{Document, NodeId, ScrollBlock, ui};
 
 use super::{Control, Mine, Page, came, change, row, table};
@@ -376,7 +376,9 @@ pub fn fit(doc: &mut Document, nova: &Nova, host: NodeId) {
 
 /// What the keys and the pointer mean by the line that is chosen: the words to somebody that can be written here.
 pub fn answers(nova: &mut Nova, is: table::Is) {
-    if let Some(id) = table::answered_here(&nova.desk, is) {
+    if let of @ Some(_) = super::letter::of_line(&nova.desk, is) {
+        super::letter::begins(nova, Begins::Answer, of);
+    } else if let Some(id) = table::answered_here(&nova.desk, is) {
         table::shows_beside(nova, is);
         super::inbox::pressed(nova, &nova_desk::Press::Write(id));
     }

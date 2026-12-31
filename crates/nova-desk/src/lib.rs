@@ -94,6 +94,7 @@ pub mod went;
 pub mod whence;
 pub mod words;
 pub mod works;
+pub mod wrote;
 
 pub use absent::Absent;
 pub use acts::{CameBack, LineNote};
@@ -571,6 +572,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    writes: wrote::Writes,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
@@ -2982,6 +2984,7 @@ impl Desk {
         if self.focus && !focus {
             // Perhaps to go on with it on another device.
             self.write_drafts(true);
+            self.keeps_letters(true);
         }
         self.note_front(focus);
         self.somebody_is_here();
@@ -4086,6 +4089,7 @@ impl Desk {
         self.goes();
         self.keeps_where_one_reads(true);
         self.write_drafts(true);
+        self.keeps_letters(true);
         self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));

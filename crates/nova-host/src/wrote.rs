@@ -155,6 +155,8 @@ impl Host {
             let was = it.clone();
             let done = does(&mut it);
             if done.is_ok() && it != was {
+                // A window goes by it which of two answers is the newer one.
+                it.at = now().max(was.at + 1);
                 b.keeps_letter(&it)?;
                 begun.remove(&id);
             }
@@ -166,14 +168,18 @@ impl Host {
         if let DoLetter::Begin { id, feed, begins, talk } = it {
             return self.begins_letter(id, feed, begins, talk).await.map(|it| GotBrain::Letter(Box::new(it)));
         }
-        let (host, says) = (self.clone(), !matches!(it, DoLetter::Keep { .. }));
-        let done = spawn_blocking(move || host.writes_letter(it)).await;
-        done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not keep this letter.")))?;
+        let (host, says, id) = (self.clone(), !matches!(it, DoLetter::Keep { .. }), it.id());
+        let done = spawn_blocking(move || {
+            host.writes_letter(it)?;
+            let begun = crate::lock(&host.letters.begun).get(&id).cloned();
+            begun.map_or_else(|| host.inbox.with(|b| b.writes(&id.to_string())), |it| Ok(Some(it)))
+        });
+        let it = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not keep this letter.")))?;
         if says {
             self.letters.held.notify_one();
             self.waits_now();
         }
-        Ok(GotBrain::Well)
+        Ok(it.map_or(GotBrain::Well, |it| GotBrain::Letter(Box::new(it))))
     }
 
     fn writes_letter(self: &Arc<Self>, it: DoLetter) -> Result<(), No> {
@@ -182,20 +188,28 @@ impl Host {
             DoLetter::Begin { .. } => Ok(()),
             DoLetter::Keep { id, says } => self.changes_letter(id, |it| match it.stage {
                 Stage::Draft | Stage::Unknown => {
-                    if it.says != says {
-                        (it.says, it.at) = (says, now());
-                    }
+                    it.says = says;
                     Ok(())
                 }
                 _ => Err(gone()),
             }),
+            DoLetter::From { id, feed } => {
+                self.mailbox_of(&feed)?;
+                self.changes_letter(id, |it| match it.stage {
+                    Stage::Draft | Stage::Unknown if it.begins == Begins::New => {
+                        it.feed = feed;
+                        Ok(())
+                    }
+                    _ => Err(late("An answer goes from the mailbox that the letter came to.")),
+                })
+            }
             DoLetter::Send { id, says } => {
                 let until = now() + self.limits.undo.as_millis() as Ms;
                 self.changes_letter(id, |it| match it.stage {
                     Stage::Draft | Stage::Unknown => {
                         it.says = says;
                         check(it)?;
-                        (it.stage, it.at) = (Stage::Holds(until), now());
+                        it.stage = Stage::Holds(until);
                         it.wrong.clear();
                         Ok(())
                     }
@@ -227,7 +241,6 @@ impl Host {
                 self.changes_letter(id, |it| match it.stage {
                     Stage::Draft | Stage::Unknown => {
                         it.files.retain(|it| it.name != name);
-                        it.at = now();
                         Ok(())
                     }
                     _ => Err(gone()),
@@ -265,7 +278,6 @@ impl Host {
             fs::create_dir_all(&folder).map_err(cannot)?;
             let size = fs::copy(from, folder.join(&name)).map_err(cannot)?;
             it.files.push(Paper { name, size });
-            it.at = now();
             Ok(())
         });
         // It came from another computer for this letter alone.

@@ -115,6 +115,11 @@ pub enum DoLetter {
         id: Uuid,
         name: String,
     },
+    /// It goes from this mailbox of the same computer.
+    From {
+        id: Uuid,
+        feed: String,
+    },
     /// The press on Send.
     Send {
         id: Uuid,
@@ -133,6 +138,7 @@ impl DoLetter {
             | Self::Keep { id, .. }
             | Self::File { id, .. }
             | Self::NoFile { id, .. }
+            | Self::From { id, .. }
             | Self::Send { id, .. }
             | Self::Back(id)
             | Self::Drop(id) => *id,

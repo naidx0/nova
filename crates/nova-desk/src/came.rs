@@ -5,7 +5,7 @@
 use crate::models::models;
 use crate::notice::About;
 use crate::table::{Line, SPANS};
-use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
+use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words, wrote};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
@@ -54,6 +54,9 @@ pub(crate) enum Of {
     Copy,
     Tells,
     Moved,
+    /// A letter that the person writes, and what was asked for it.
+    Letter(Uuid, wrote::Did),
+    Names(String),
 }
 
 /// A talk, or something that was learned: its number counts only on the computer that gave it.
@@ -815,7 +818,7 @@ impl Desk {
     }
 
     /// The computers whose Inbox is that of the person, the one that this window is at first.
-    fn own_came(&self) -> Vec<(usize, HostId)> {
+    pub(crate) fn own_came(&self) -> Vec<(usize, HostId)> {
         let own = (0..self.hosts.len()).filter(|h| self.counts(*h));
         let mut own: Vec<_> = own.filter_map(|h| Some((h, self.hosts[h].id?))).collect();
         own.sort_by_key(|(h, _)| self.hosts[*h].road.as_deref() != Some(HERE));
@@ -824,6 +827,11 @@ impl Desk {
 
     pub(crate) fn came_at(&self, on: HostId) -> Option<usize> {
         self.own_came().into_iter().find(|it| it.1 == on).map(|it| it.0)
+    }
+
+    /// The person can write letters there, from every mailbox that it has.
+    pub(crate) fn takes_letters(&self, on: HostId) -> bool {
+        self.came.parts.iter().any(|it| it.on == on && it.stream.as_ref().is_some_and(|it| it.writes))
     }
 
     /// The parts of the list changed, so it is made anew.
@@ -1959,11 +1967,16 @@ impl Desk {
                 let next = self.now + if got.is_ok() { AGAIN } else { LATER };
                 let Some(part) = self.came.part(on).filter(|it| it.query == id) else { return };
                 (part.waits, part.next) = (false, next);
-                if let Ok(GotBrain::Stream(it)) = got {
+                let mut written = None;
+                if let Ok(GotBrain::Stream(mut it)) = got {
+                    written = Some((std::mem::take(&mut it.wrote), it.now));
                     let supported = part.asks.way.is_none() || it.ways;
                     part.no_ways = !supported;
                     self.came_look(on, if supported { it } else { Stream::default() });
                     self.copies_came(h, on);
+                }
+                if let Some((all, clock)) = written {
+                    self.letters_look(on, id, all, clock);
                 }
             }
             (Of::Talk | Of::Whole, Ok(GotBrain::Talk { id, entries, facts })) => {
@@ -2016,6 +2029,10 @@ impl Desk {
             (Of::Tells, Ok(GotBrain::Tells(who))) => {
                 let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
                 self.told_who(here == Some(who), u64::MAX);
+            }
+            (Of::Letter(it, did), got) => self.letter_did(on, id, it, did, got),
+            (Of::Names(words), got) => {
+                self.names_came(&words, if let Ok(GotBrain::Names(all)) = got { all } else { vec![] });
             }
             // An older engine does not know it, and gave what it has already.
             (Of::Whole, _) => {}

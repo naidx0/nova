@@ -8,8 +8,16 @@ use super::*;
 /// So much goes at once. What one types meanwhile goes between two of them.
 const PIECE: usize = 256 << 10;
 
+/// Whom they are for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Whose {
+    Talk(ThingId),
+    /// A letter that the person writes.
+    Letter(Uuid),
+}
+
 pub(crate) struct Gift {
-    thing: ThingId,
+    whose: Whose,
     h: usize,
     name: String,
     /// Where it lies here.
@@ -22,21 +30,34 @@ impl Gift {
     pub(crate) fn bytes(&self) -> usize {
         self.data.capacity()
     }
+
+    pub(crate) fn is_of(&self, letter: Uuid) -> bool {
+        self.whose == Whose::Letter(letter)
+    }
+
+    pub(crate) fn called(&self) -> (&str, u64) {
+        (&self.name, self.data.len() as u64)
+    }
 }
 
 impl Desk {
     /// Sends a file to the computer of this talk. It belongs to the next message when it is there.
     pub fn give(&mut self, thing: ThingId, from: String, data: Vec<u8>) {
-        let (id, h) = (self.luck.id(self.now), self.host_for(thing));
-        let name = nova_model::files::names(&from).next().unwrap_or("file").to_owned();
-        self.gifts.insert(id, Gift { thing, h, name, from, data, at: 0 });
-        self.give_on(id);
+        let h = self.host_for(thing);
+        self.gives_to(h, Whose::Talk(thing), from, data);
         self.show(Show::Box(thing));
+    }
+
+    pub(crate) fn gives_to(&mut self, h: usize, whose: Whose, from: String, data: Vec<u8>) {
+        let id = self.luck.id(self.now);
+        let name = nova_model::files::names(&from).next().unwrap_or("file").to_owned();
+        self.gifts.insert(id, Gift { whose, h, name, from, data, at: 0 });
+        self.give_on(id);
     }
 
     /// The names of those that are not there yet.
     pub fn gives(&self, thing: ThingId) -> impl Iterator<Item = &str> {
-        self.gifts.values().filter(move |it| it.thing == thing).map(|it| &*it.name)
+        self.gifts.values().filter(move |it| it.whose == Whose::Talk(thing)).map(|it| &*it.name)
     }
 
     /// Where a file that was sent to another computer lies on this one.
@@ -94,8 +115,12 @@ impl Desk {
             return self.give_on(id);
         }
         let Some(it) = self.gifts.remove(&id) else { return };
-        self.show(Show::Box(it.thing));
-        let mut files = self.paper(it.thing).files.to_vec();
+        let thing = match it.whose {
+            Whose::Talk(thing) => thing,
+            Whose::Letter(id) => return self.letter_got(id, it.h, got),
+        };
+        self.show(Show::Box(thing));
+        let mut files = self.paper(thing).files.to_vec();
         match got {
             Ok(Got::Brought(Some(path))) => {
                 self.given.insert(path.clone(), (it.h, it.from));
@@ -108,6 +133,6 @@ impl Desk {
             }
             Ok(_) => return,
         }
-        self.attach(it.thing, files);
+        self.attach(thing, files);
     }
 }

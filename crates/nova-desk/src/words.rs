@@ -218,6 +218,19 @@ pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub fn shows_when(name: &str) -> String {
     format!("The conversation shows when {name} is back")
 }
+pub(crate) fn it_is_away(computer: &str) -> String {
+    if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
+}
+
+/// Of a letter that the person sent.
+pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
+    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    if it.stage == nova_model::wrote::Stage::Unknown {
+        return format!("Nobody knows whether \"{name}\" went. Look in your mailbox.");
+    }
+    format!("\"{name}\" came back. {}.", it.wrong.trim_end_matches('.'))
+}
+
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// No line came about, and nobody knows whether it is away.
 pub const COMPUTER_SILENT: &str = "Its computer is not answering";

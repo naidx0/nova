@@ -1,0 +1,507 @@
+//! The letters that the person writes, those of all their computers together. The words of one lie at the engine that has its
+//! mailbox. Here is what the fields have before that one knows it, so nobody waits for a line while they write.
+
+use super::*;
+use crate::{came::Id, came::Of, given::Whose};
+use nova_model::{
+    No,
+    brain::{AskBrain, GotBrain},
+    wrote::{Begins, DoLetter, HEAVY, Says, Stage, Wrote, address_of},
+};
+
+/// After the last key.
+const PAUSE: Ms = 400;
+/// When the line did not hold.
+const LATER: Ms = 5_000;
+/// So long the foot of the page says that it went.
+const SAID: Ms = 6_000;
+/// More names than one looks at are none.
+const NAMES: usize = 8;
+
+/// What was asked of its engine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Did {
+    Begins,
+    Keeps,
+    Sends,
+    Rest,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Letter {
+    /// The computer that has its mailbox.
+    pub on: HostId,
+    pub it: Wrote,
+    /// Whom it goes to is not known yet, and may still be asked.
+    pub begins: bool,
+    /// Why it is not kept, or did not go.
+    pub wrong: String,
+    /// Another number whenever something else than these fields changed its words.
+    pub turn: u64,
+    /// When it goes, by the clock of this computer.
+    pub until: Ms,
+    /// It went while this window looked, at that time.
+    pub went: Option<Ms>,
+    /// The letter that it was begun at.
+    pub of: Option<Id>,
+    /// From then on its engine is to hear the words that it does not have yet.
+    typed: Option<Ms>,
+    /// The question that is on its way.
+    asks: Option<(u64, Did)>,
+    /// Its engine has it since this question.
+    kept: Option<u64>,
+    /// Files of this computer that wait until it is begun.
+    waits: Vec<String>,
+}
+
+impl Letter {
+    pub fn is_draft(&self) -> bool {
+        matches!(self.it.stage, Stage::Draft | Stage::Unknown)
+    }
+
+    /// Its engine has it, and it is there again after a restart.
+    pub fn is_kept(&self) -> bool {
+        self.kept.is_some()
+    }
+
+    /// The press on Send is on its way.
+    pub fn sends(&self) -> bool {
+        self.asks.is_some_and(|it| it.1 == Did::Sends)
+    }
+}
+
+#[derive(Default)]
+pub struct Writes {
+    all: Vec<Letter>,
+    /// What one looks for in the names, and what was found.
+    names: (String, Vec<String>),
+}
+
+/// A mailbox that a letter can go from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mailbox {
+    pub on: HostId,
+    pub key: String,
+    pub name: String,
+}
+
+impl Desk {
+    /// Those that the person writes or has just sent, the one that was changed last first.
+    pub fn writing(&self) -> impl Iterator<Item = &Letter> {
+        self.writes.all.iter()
+    }
+
+    pub fn letter(&self, id: Uuid) -> Option<&Letter> {
+        self.writes.all.iter().find(|it| it.it.id == id)
+    }
+
+    fn letter_mut(&mut self, id: Uuid) -> Option<&mut Letter> {
+        self.writes.all.iter_mut().find(|it| it.it.id == id)
+    }
+
+    /// The answer to this letter that one began.
+    pub fn letter_to(&self, of: Id) -> Option<&Letter> {
+        self.writing().find(|it| it.is_draft() && (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
+    }
+
+    /// Where a letter can go from now. The mailbox that one looks at comes first, then those of this computer.
+    pub fn mailboxes(&self) -> Vec<Mailbox> {
+        let own: Vec<_> =
+            self.own_came().into_iter().filter(|(h, on)| !self.away(*h) && self.takes_letters(*on)).collect();
+        let feeds = self.came().feeds();
+        let mut all: Vec<Mailbox> = vec![];
+        for (_, on) in own {
+            for feed in feeds {
+                let mut there = self.came().sources(&feed.key).iter().filter(|it| it.0 == on);
+                if let Some((_, key)) = there.find(|it| it.1.starts_with("mail:"))
+                    && all.iter().all(|it| it.name != feed.name)
+                {
+                    all.push(Mailbox { on, key: key.clone(), name: feed.name.clone() });
+                }
+            }
+        }
+        let looks = self.came().look.feed.as_ref().and_then(|key| self.came().feed(key)).map(|it| &it.name);
+        all.sort_by_key(|it| Some(&it.name) != looks);
+        all
+    }
+
+    /// The mailbox of this letter, when the person can write from it now.
+    pub fn writes_to(&self, of: Id) -> Option<Mailbox> {
+        let feed = &self.came().of(of)?.feed;
+        let name = &self.came().feed(feed)?.name;
+        let there = self.came_at(of.on).is_some_and(|h| !self.away(h)) && self.takes_letters(of.on);
+        let key = self.came().sources(feed).iter().find(|it| it.0 == of.on && it.1.starts_with("mail:"));
+        key.filter(|_| there).map(|it| Mailbox { on: of.on, key: it.1.clone(), name: name.clone() })
+    }
+
+    /// Begins one, or goes on with the answer that is there already. The fields are there at once, and whom it goes to as soon
+    /// as the mailbox has said it.
+    pub fn begin_letter(&mut self, begins: Begins, of: Option<Id>) -> Option<Uuid> {
+        if let Some(it) = of.filter(|_| begins != Begins::Forward).and_then(|of| self.letter_to(of)) {
+            return Some(it.it.id);
+        }
+        let from = match of {
+            Some(of) => self.writes_to(of)?,
+            None => self.mailboxes().into_iter().next()?,
+        };
+        let id = self.luck.id(self.now);
+        let it = Wrote { id, feed: from.key, begins, talk: of.map(|it| it.n), at: 0, ..Wrote::default() };
+        self.writes.all.insert(0, Letter { on: from.on, it, of, begins: true, ..Letter::default() });
+        self.asks_letter(id, Did::Begins);
+        self.show(Show::Control);
+        Some(id)
+    }
+
+    fn asks_letter(&mut self, id: Uuid, did: Did) {
+        let Some(it) = self.letter(id) else { return };
+        let (on, says) = (it.on, it.it.says.clone());
+        let ask = match did {
+            Did::Begins => {
+                let Wrote { feed, begins, talk, .. } = it.it.clone();
+                DoLetter::Begin { id, feed, begins, talk }
+            }
+            Did::Keeps => DoLetter::Keep { id, says },
+            Did::Sends => DoLetter::Send { id, says },
+            Did::Rest => return,
+        };
+        let away = self.came_at(on).is_none_or(|h| self.away(h));
+        let (asked, later) =
+            (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
+        let wrong = self.came_at(on).map(|h| words::it_is_away(&self.nick(h))).unwrap_or_default();
+        let Some(it) = self.letter_mut(id) else { return };
+        match asked {
+            Some(ask) => {
+                (it.asks, it.wrong) = (Some((ask, did)), String::new());
+                it.typed.take_if(|_| did != Did::Begins);
+            }
+            // It stands in its fields, and goes there when that one is back.
+            None => (it.typed, it.wrong) = (Some(later), wrong),
+        }
+    }
+
+    /// What stands in its fields now.
+    pub fn type_letter(&mut self, id: Uuid, change: impl FnOnce(&mut Says)) {
+        let now = self.now;
+        let Some(it) = self.letter_mut(id).filter(|it| it.is_draft()) else { return };
+        let was = it.it.says.clone();
+        change(&mut it.it.says);
+        if it.it.says != was {
+            it.typed = Some(now + PAUSE);
+        }
+    }
+
+    /// The press on Send. False: something is missing, and it says what.
+    pub fn send_letter(&mut self, id: Uuid) -> bool {
+        let Some(it) = self.letter(id).filter(|it| it.is_draft()) else { return false };
+        let nobody = [&it.it.says.to, &it.it.says.cc, &it.it.says.bcc].iter().all(|it| it.is_empty());
+        let words = if it.begins {
+            "One moment, its mailbox still says to whom it goes."
+        } else if nobody {
+            "Say to whom it goes."
+        } else if self.letter_gifts(id).next().is_some() || !it.waits.is_empty() || it.it.comes {
+            "Its files are still on their way."
+        } else {
+            self.asks_letter(id, Did::Sends);
+            self.show(Show::Control);
+            return self.letter(id).is_some_and(Letter::sends);
+        };
+        self.say_note(words);
+        false
+    }
+
+    /// Back into its fields, as it was.
+    pub fn take_letter_back(&mut self, id: Uuid) {
+        self.does_letter(DoLetter::Back(id));
+    }
+
+    /// Nobody wants it any more. What was on its way for it goes nowhere.
+    pub fn drop_letter(&mut self, id: Uuid) {
+        self.gifts.retain(|_, it| !it.is_of(id));
+        self.does_letter(DoLetter::Drop(id));
+        self.writes.all.retain(|it| it.it.id != id);
+        self.show(Show::Control);
+    }
+
+    /// One leaves its fields. What has no word in it was none.
+    pub fn leave_letter(&mut self, id: Uuid) {
+        let blank = self.letter(id).is_some_and(|it| {
+            let says = &it.it.says;
+            it.it.begins != Begins::Forward
+                && says.text.trim().is_empty()
+                && it.it.files.is_empty()
+                && it.waits.is_empty()
+                && (it.it.begins != Begins::New || says.subject.is_empty() && says.to.is_empty())
+        });
+        if blank && self.letter_gifts(id).next().is_none() {
+            self.drop_letter(id);
+        } else {
+            self.keeps_letters(true);
+        }
+    }
+
+    fn does_letter(&mut self, it: DoLetter) {
+        if let Some(on) = self.letter(it.id()).map(|it| it.on) {
+            self.ask_came(on, Of::Letter(it.id(), Did::Rest), AskBrain::Letter(it));
+        }
+    }
+
+    /// It goes from this mailbox. One on another computer begins it there with the same words, and here it is over.
+    pub fn letter_from(&mut self, id: Uuid, from: &Mailbox) {
+        let Some(it) = self.letter(id).filter(|it| it.it.begins == Begins::New) else { return };
+        if it.on == from.on {
+            self.does_letter(DoLetter::From { id, feed: from.key.clone() });
+            if let Some(it) = self.letter_mut(id) {
+                it.it.feed.clone_from(&from.key);
+            }
+        } else if !it.it.files.is_empty() || self.letter_gifts(id).next().is_some() {
+            return self.say_note("Take its files out first. They lie at the other computer.");
+        } else {
+            let (says, old) = (it.it.says.clone(), it.on);
+            self.ask_came(old, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::Drop(id)));
+            let now = self.now;
+            if let Some(it) = self.letter_mut(id) {
+                let new = Wrote { id, feed: from.key.clone(), says, ..Wrote::default() };
+                *it =
+                    Letter { on: from.on, it: new, begins: true, turn: it.turn, typed: Some(now), ..Letter::default() };
+            }
+            self.asks_letter(id, Did::Begins);
+        }
+        self.show(Show::Control);
+    }
+
+    /// Files are read here first, for a letter whose mailbox is on another computer.
+    pub fn is_letter_far(&self, id: Uuid) -> bool {
+        self.letter(id).is_some_and(|it| self.came_at(it.on) != Some(self.home()))
+    }
+
+    /// Those on their way there, and how large each is.
+    pub fn letter_gifts(&self, id: Uuid) -> impl Iterator<Item = (&str, u64)> {
+        self.gifts.values().filter(move |it| it.is_of(id)).map(|it| it.called())
+    }
+
+    /// Whether so many bytes more still go with it. If not, it says so.
+    pub fn letter_holds(&mut self, id: Uuid, name: &str, size: u64) -> bool {
+        let Some(it) = self.letter(id) else { return false };
+        let had: u64 = it.it.files.iter().map(|it| it.size).chain(self.letter_gifts(id).map(|it| it.1)).sum();
+        if had + size > HEAVY {
+            self.say_note(&format!("{name} makes it larger than 25 MB, and mail takes no more in one letter."));
+            return false;
+        }
+        true
+    }
+
+    /// This file goes with it. `data`: its mailbox is on another computer, so it goes there first.
+    pub fn give_letter(&mut self, id: Uuid, path: String, data: Option<Vec<u8>>) {
+        let Some(it) = self.letter_mut(id) else { return };
+        if let Some(data) = data {
+            let Some(h) = self.letter(id).and_then(|it| self.came_at(it.on)) else { return };
+            self.gives_to(h, Whose::Letter(id), path, data);
+        } else if it.begins {
+            it.waits.push(path);
+        } else {
+            self.does_letter(DoLetter::File { id, path });
+        }
+        self.show(Show::Control);
+    }
+
+    /// It is at the other computer. Its engine takes it from there, also when the letter is no more: then it only goes away.
+    pub(crate) fn letter_got(&mut self, id: Uuid, h: usize, got: Result<Got, No>) {
+        match got {
+            Ok(Got::Brought(Some(path))) => {
+                let Some(on) = self.hosts[h].id else { return };
+                self.ask_came(on, Of::Letter(id, Did::Rest), AskBrain::Letter(DoLetter::File { id, path }));
+            }
+            Err(no) => self.say_note(&no.words),
+            Ok(_) => {}
+        }
+        self.show(Show::Control);
+    }
+
+    pub fn take_file_out(&mut self, id: Uuid, name: &str) {
+        self.does_letter(DoLetter::NoFile { id, name: name.into() });
+    }
+
+    /// Whose name or address begins like this, of all with whom the person wrote.
+    pub fn look_for_names(&mut self, words: &str) {
+        let words = words.trim();
+        if self.writes.names.0 == words {
+            return;
+        }
+        // Those that were found stand until the others are here: nothing blinks while one types.
+        self.writes.names.0 = words.into();
+        if words.is_empty() {
+            self.writes.names.1.clear();
+            return self.show(Show::Control);
+        }
+        for (h, on) in self.own_came() {
+            if !self.away(h) && self.takes_letters(on) {
+                self.ask_came(on, Of::Names(words.into()), AskBrain::Names(words.into()));
+            }
+        }
+    }
+
+    pub fn names_found(&self) -> &[String] {
+        &self.writes.names.1
+    }
+
+    pub(crate) fn names_came(&mut self, words: &str, found: Vec<String>) {
+        if self.writes.names.0 != words {
+            return;
+        }
+        let low = words.to_lowercase();
+        let fits = |it: &String| it.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|it| it.starts_with(&low));
+        let whole = |it: &String| it.to_lowercase().contains(&low);
+        let had = std::mem::take(&mut self.writes.names.1);
+        let mut all: Vec<String> = vec![];
+        for it in found.into_iter().chain(had.into_iter().filter(|it| fits(it) || whole(it))) {
+            if all.len() < NAMES && all.iter().all(|had| address_of(had) != address_of(&it)) {
+                all.push(it);
+            }
+        }
+        self.writes.names.1 = all;
+        self.show(Show::Control);
+    }
+
+    /// What its engine says of it.
+    fn letter_in(&mut self, on: HostId, it: Wrote, clock: Ms) {
+        let shift = self.now - clock;
+        let until = if let Stage::Holds(at) = it.stage { at + shift } else { 0 };
+        let now = self.now;
+        let Some(had) = self.letter_mut(it.id) else {
+            self.writes.all.push(Letter { on, it, until, turn: 1, kept: Some(0), ..Letter::default() });
+            return;
+        };
+        if it.at < had.it.at {
+            return;
+        }
+        let own = had.typed.is_some() || had.asks.is_some();
+        let says = if own && had.is_draft() { had.it.says.clone() } else { it.says.clone() };
+        if says != had.it.says {
+            had.turn += 1;
+        }
+        if had.it.stage != it.stage {
+            had.until = until;
+            had.went = matches!(it.stage, Stage::Sent(_)).then_some(now);
+        }
+        // One reads something else by then.
+        let back = matches!(had.it.stage, Stage::Holds(_) | Stage::Goes)
+            && (it.stage == Stage::Unknown || it.stage == Stage::Draft && !it.wrong.is_empty());
+        had.it = Wrote { says, ..it };
+        if back {
+            let words = words::did_not_go(&had.it);
+            self.say_note(&words);
+        }
+    }
+
+    /// All that this computer has. The question tells which of them it could know.
+    pub(crate) fn letters_look(&mut self, on: HostId, asked: u64, all: Vec<Wrote>, clock: Ms) {
+        let ids: Vec<_> = all.iter().map(|it| it.id).collect();
+        let was = self.writes.all.clone();
+        for it in all {
+            self.letter_in(on, it, clock);
+        }
+        self.writes.all.retain(|it| {
+            let gone = it.on == on && it.kept.is_some_and(|since| since < asked) && !ids.contains(&it.it.id);
+            // What one still writes in is not taken from under the hands.
+            !gone || it.typed.is_some() || it.asks.is_some()
+        });
+        self.writes.all.sort_by_key(|it| (it.it.at != 0, -it.it.at));
+        if self.writes.all.len() != was.len() || self.writes.all.iter().zip(&was).any(|(a, b)| a.it != b.it) {
+            self.show(Show::Control);
+        }
+    }
+
+    pub(crate) fn letter_did(&mut self, on: HostId, ask: u64, id: Uuid, did: Did, got: Result<GotBrain, No>) {
+        let (now, asks) = (self.now, self.asks);
+        let Some(had) = self.letter_mut(id) else { return };
+        had.asks.take_if(|it| it.0 == ask);
+        match got {
+            Ok(GotBrain::Letter(mut it)) if did == Did::Begins => {
+                // What was typed meanwhile stands over what it brings.
+                let typed = std::mem::take(&mut had.it.says);
+                if !typed.text.is_empty() && it.begins == Begins::Forward {
+                    it.says.text.insert_str(0, &typed.text);
+                } else if !typed.text.is_empty() {
+                    it.says.text = typed.text;
+                }
+                for (new, typed) in
+                    [(&mut it.says.to, typed.to), (&mut it.says.cc, typed.cc), (&mut it.says.bcc, typed.bcc)]
+                {
+                    if !typed.is_empty() {
+                        *new = typed;
+                    }
+                }
+                if !typed.subject.is_empty() {
+                    it.says.subject = typed.subject;
+                }
+                had.typed = had.typed.map(|_| now);
+                (had.begins, had.turn, had.it) = (false, had.turn + 1, *it);
+                had.wrong.clear();
+                for path in std::mem::take(&mut had.waits) {
+                    self.does_letter(DoLetter::File { id, path });
+                }
+            }
+            Ok(GotBrain::Letter(it)) => {
+                had.kept = Some(asks);
+                let clock = if let Stage::Holds(_) = it.stage { it.at } else { now };
+                self.letter_in(on, *it, clock);
+            }
+            // It was dropped.
+            Ok(_) => {}
+            Err(no) => match did {
+                Did::Begins | Did::Sends => had.wrong = no.words,
+                Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
+                Did::Rest => self.say_note(&no.words),
+            },
+        }
+        self.show(Show::Control);
+    }
+
+    /// It is asked again to whom it goes.
+    pub fn begin_again(&mut self, id: Uuid) {
+        self.asks_letter(id, Did::Begins);
+        self.show(Show::Control);
+    }
+
+    /// When something of them is due. Call `writing_turn` then.
+    pub fn writing_due(&self) -> Option<Ms> {
+        let one = |it: &Letter| {
+            let lost = it.asks.is_some_and(|ask| !self.asked.contains_key(&ask.0));
+            let typed = it.typed.filter(|_| it.asks.is_none() && !it.begins);
+            let went = it.went.map(|at| at + SAID);
+            [lost.then_some(self.now), typed, went].into_iter().flatten().min()
+        };
+        self.writes.all.iter().filter_map(one).min()
+    }
+
+    pub fn writing_turn(&mut self) {
+        let now = self.now;
+        for n in 0..self.writes.all.len() {
+            let Some((ask, did)) = self.writes.all[n].asks.filter(|ask| !self.asked.contains_key(&ask.0)) else {
+                continue;
+            };
+            // The line broke. When it is back the next look says what its engine heard of it.
+            let on = self.came_at(self.writes.all[n].on).map(|h| self.nick(h)).unwrap_or_default();
+            let it = &mut self.writes.all[n];
+            debug_assert!(it.asks == Some((ask, did)));
+            it.asks = None;
+            it.wrong = words::it_is_away(&on);
+            if did == Did::Keeps {
+                it.typed = Some(now + LATER);
+            }
+        }
+        for it in &mut self.writes.all {
+            it.went.take_if(|at| *at + SAID <= now);
+        }
+        self.keeps_letters(false);
+        self.show(Show::Control);
+    }
+
+    /// Tells the engines what they do not have yet. `all`: also what was typed just now.
+    pub(crate) fn keeps_letters(&mut self, all: bool) {
+        let now = self.now;
+        let due = |it: &&Letter| it.asks.is_none() && !it.begins && it.typed.is_some_and(|at| all || at <= now);
+        let ids: Vec<_> = self.writes.all.iter().filter(due).map(|it| it.it.id).collect();
+        ids.into_iter().for_each(|id| self.asks_letter(id, Did::Keeps));
+    }
+}
