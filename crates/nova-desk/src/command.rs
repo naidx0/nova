@@ -839,7 +839,7 @@ fn puts_in_order(words: &[String]) -> bool {
 }
 
 /// These only look, write down, or carry files about.
-const LOOKS: [&str; 75] = [
+const LOOKS: [&str; 74] = [
     "cat",
     "ls",
     "cd",
@@ -895,7 +895,6 @@ const LOOKS: [&str; 75] = [
     "unset",
     "ps",
     "kill",
-    "pkill",
     "lsof",
     "curl",
     "wget",
