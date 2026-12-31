@@ -122,6 +122,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             }
         </div>
         {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
+        if new && !page && !asked.open() && first.is_none() { <div>{|doc: &mut Document, at| fresh::half::draw(doc, at, nova, thing)}</div> }
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
@@ -232,7 +233,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                             hand(doc, move |n| waits::from_box(n, thing, down));
                         }
                     }
-                    if ev.key == Some(Key::Escape) && alone && !new {
+                    if ev.key == Some(Key::Escape) && alone && !page {
                         crate::keys::escapes(doc, thing);
                     }
                     // In a new tab they go through what Enter could do, and out of an empty box to what is under it.
@@ -240,10 +241,14 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         pages::without(doc, ev.current);
                     }
                     if let Some(Key::Down | Key::Up) = ev.key && alone && new && helps::at_end(doc, ev.current) {
-                        let (down, first) = (ev.key == Some(Key::Down), drawn(doc, ".pane.on .fresh .goes"));
+                        let (down, first) = (ev.key == Some(Key::Down), drawn(doc, ".pane.on .fresh .others .goes"));
                         let lit = drawn(doc, ".pane.on .fresh .goes.at");
                         if lit.is_none() {
                             if down && fresh::enters(doc, ev.current) {
+                                ev.prevent();
+                            }
+                            // Over the box stand the tabs that can come into this half.
+                            if !down && doc.input_value(ev.current).is_empty() && fresh::half::enters(doc, ev.current) {
                                 ev.prevent();
                             }
                         } else if down
@@ -450,7 +455,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // Nova says it in its talk.
     let now = nova.desk.at_work(thing).filter(|_| nova.desk.nova() != Some(thing));
     let plan = nova.desk.waits_for_plan(thing).filter(|_| now.is_some());
-    let switches = nova.desk.switches_at(thing).filter(|_| plan.is_some());
+    let past = plan.and_then(|_| control::accounts::Past::of(nova, thing));
     let now = now.map(|(since, says)| match sees::doing(nova, thing) {
         _ if plan.is_some() => (since, says),
         Some(does) if !words::is_its_own(&says) => (since, does.to_owned()),
@@ -594,10 +599,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 {|doc: &mut Document, at| prints::stop(doc, at, thing, call, is, true)}
                                 if stays { {|doc: &mut Document, at| prints::stays(doc, at, thing)} }
                             }
-                            // It goes by itself, and at once with another account.
-                            if let Some((h, agent)) = switches { <button id={format!("other-account-{thing}")} class="act bare goes-over" on:click={press(move |n| {
-                                control::accounts::open(n, h, agent.clone(), Under::Node(format!("other-account-{thing}")), Some(thing));
-                            })}>{control::accounts::SWITCH}</button> }
+                            // It goes by itself, and at once with another account or another agent.
+                            if let Some(past) = past { {|doc: &mut Document, at| past.draw(doc, at, thing, "act bare goes-over", Under::Node)} }
                         </div>
                     }
                     <span class="with-grows"></span>
