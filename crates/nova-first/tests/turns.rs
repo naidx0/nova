@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 
 /// This very program again, as the one that is told.
 fn other(at: &std::path::Path) -> Child {
+    one("the_one_that_is_told", at)
+}
+
+fn one(which: &str, at: &std::path::Path) -> Child {
     let mut it = Command::new(std::env::current_exe().unwrap());
-    let it = it.args(["the_one_that_is_told", "--exact", "--ignored"]).env("NOVA_TURNS", at);
+    let it = it.args([which, "--exact", "--ignored"]).env("NOVA_TURNS", at);
     let child = it.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     let begun = Instant::now();
     while std::fs::read_to_string(at).unwrap_or_default() != "ready" {
@@ -42,6 +46,35 @@ fn a_program_that_is_told_to_end_says_goodbye_and_ends() {
     assert_eq!(std::fs::read_to_string(&folder).unwrap(), "Goes");
     assert_eq!(end.signal(), Some(libc::SIGTERM), "whoever told it sees the usual end");
     assert!(begun.elapsed() < Duration::from_secs(5));
+    std::fs::remove_file(folder).unwrap();
+}
+
+/// As a server has it, which writes down what streams before it goes.
+#[cfg(unix)]
+#[test]
+#[ignore = "only as a program of its own"]
+fn the_one_with_an_end_of_its_own() {
+    extern "C" fn own(_: libc::c_int) {
+        // SAFETY: a handler may end its program so.
+        unsafe { libc::_exit(7) };
+    }
+    let Some(at) = std::env::var_os("NOVA_TURNS") else { return };
+    // SAFETY: the handler does nothing but end.
+    unsafe { libc::signal(libc::SIGTERM, own as extern "C" fn(libc::c_int) as usize) };
+    nova_first::turns(|_| ());
+    std::fs::write(at, "ready").unwrap();
+    std::thread::sleep(Duration::from_secs(30));
+}
+
+/// `nova serve` ended without a last word, and as if it had died: its own end never ran.
+#[cfg(unix)]
+#[test]
+fn a_program_with_an_end_of_its_own_keeps_it() {
+    let folder = std::env::temp_dir().join(format!("nova-turns-own-{}", std::process::id()));
+    let mut it = one("the_one_with_an_end_of_its_own", &folder);
+    // SAFETY: takes numbers only.
+    unsafe { libc::kill(it.id() as i32, libc::SIGTERM) };
+    assert_eq!(it.wait().unwrap().code(), Some(7));
     std::fs::remove_file(folder).unwrap();
 }
 

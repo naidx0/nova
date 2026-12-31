@@ -23,8 +23,18 @@ extern "C" fn told(_: libc::c_int) {
 }
 
 /// Who shuts the computer down tells every program to end. It still does, right after the goodbye. What this program
-/// starts has the usual end again, as no handler goes through an exec.
+/// starts has the usual end again, as no handler goes through an exec. A program with an end of its own keeps that one, as a
+/// server does: it says goodbye by itself.
 pub fn ends() {
+    // SAFETY: the system fills in what stands there now, and changes nothing.
+    let own = unsafe {
+        let mut is: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut is);
+        is.sa_sigaction != libc::SIG_DFL
+    };
+    if own {
+        return;
+    }
     let mut pipe = [0; 2];
     // SAFETY: the system fills in two numbers, and they are marked so that no other program gets them.
     let made = unsafe {
