@@ -90,6 +90,8 @@ pub struct Nova {
     pub unseen: bool,
     /// Nothing is drawn: the next picture is one that somebody can see. Behind others at rest it is drawn all the same.
     pub undrawn: bool,
+    /// This picture is the first one that somebody sees again.
+    pub returns: bool,
     /// Seconds since the window opened, as the pictures count them.
     pub clock: f64,
     /// When the pointer last went down or up.
@@ -265,6 +267,7 @@ impl Nova {
             high: 0.0,
             unseen: false,
             undrawn: false,
+            returns: false,
             clock: 0.0,
             pressed: f64::NEG_INFINITY,
             presses: 1,

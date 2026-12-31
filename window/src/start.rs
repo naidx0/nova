@@ -98,6 +98,8 @@ pub struct Window {
     changes_look: Option<f64>,
     /// The last picture was for nobody.
     away: bool,
+    /// Something went on since the last picture that nobody was to see.
+    unseen: bool,
     /// When the last picture was.
     shown: Option<Instant>,
     /// The kit has the graphics card, so nothing of ours holds it any more.
@@ -469,6 +471,7 @@ impl Window {
             ground: None,
             changes_look: None,
             away: false,
+            unseen: false,
             shown: None,
             #[cfg(windows)]
             has_card: false,
@@ -624,6 +627,7 @@ impl Doc for Window {
         self.nova.turn();
         // An agent does not wait until somebody looks.
         if self.nova.undrawn {
+            self.unseen = true;
             plugs::hurries(&self.nova);
             self.does();
         }
@@ -679,6 +683,7 @@ impl Doc for Window {
             self.refresh();
             return false;
         }
+        self.nova.returns = std::mem::take(&mut self.unseen);
         #[cfg(feature = "harness")]
         crate::replay::plays(&mut self.ui, &mut self.nova);
         // What one press does can bring the next.

@@ -880,7 +880,7 @@ impl Area for Talk {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         // Seen again it stands at its end at once.
-        if nova.unseen {
+        if nova.unseen || nova.returns {
             self.at_once = f64::INFINITY;
         }
         if nova.undrawn {
