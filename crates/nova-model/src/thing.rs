@@ -216,6 +216,10 @@ pub struct Thing {
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
+    /// Its last moment with the person: they wrote there, or it or somebody who helps it asked them something. Nothing else
+    /// moves it in the list (decided 131). The store keeps it, whoever writes the row, and an older engine does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment: Option<Ms>,
     /// Last report from the running program, including between turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
@@ -523,6 +527,11 @@ impl Thing {
         }
     }
 
+    /// Where it stands in a list, the newest on top: the same in every window and on the phone.
+    pub fn stands_at(&self) -> (Ms, Ms, ThingId) {
+        (self.moment.or(self.spoke).unwrap_or(self.made), self.made, self.id)
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {
@@ -574,6 +583,7 @@ impl Thing {
             at_it: None,
             ran: vec![],
             spoke: None,
+            moment: None,
             background: None,
             commands: vec![],
             allowed: false,

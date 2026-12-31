@@ -620,6 +620,118 @@ fn after_each_event_of_a_storm_the_lists_are_those_made_from_nothing() {
     println!("{events} events, lists made {made} times, and {each} times by the window that always does");
 }
 
+/// Decided 131: a row stands where its last moment with the person puts it, the newest on top. They wrote there, or it asked
+/// them something. Sessions begin, end, fail, ask and are written to in any order, and rows move at those two things only, for
+/// one window that lives through it, for one that was just opened, and in a group as in Default. Not under the pointer.
+#[test]
+fn in_a_storm_a_row_moves_only_when_it_asks_or_somebody_writes_there() {
+    let number = |name: &str, usual: u64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(usual);
+    let (rounds, first) =
+        (number("NOVA_ROUNDS", if cfg!(debug_assertions) { 40 } else { 1_000 }), number("NOVA_SEED", 1));
+    let (mut moved, mut kept, mut held) = (0, 0, 0);
+    for seed in first..first + rounds {
+        let mut rng = Rng(seed);
+        let mut world = World { rows: Default::default(), rev: 1, next: 0, now: T + 100_000 };
+        // What this test knows of each: when it was begun, asked, or was written to last.
+        let mut moments = std::collections::HashMap::new();
+        for n in 1..=5 + rng.to(12) {
+            world.now += 1 + rng.to(5_000) as Ms;
+            let mut it = thing(n as u128, "Letter", Mark::Seen);
+            (it.made, it.touched) = (world.now, world.now + rng.to(90_000) as Ms);
+            it.group = rng.one_in(3).then(|| "Mine".to_owned());
+            moments.insert(it.id, it.made);
+            world.put(rng.to(2), it);
+        }
+        let mut lives = Seat { silent: true, ..Seat::new(2) };
+        (0..2).for_each(|on| lives.rows(on, 1, world.rows[on].values().cloned().collect(), true));
+        lives.act();
+        lives.desk.fold_group("Mine");
+        lives.act();
+        let rows = |d: &Desk| -> [Vec<ThingId>; 2] {
+            let (mut one, mut group) = (vec![], vec![]);
+            for it in d.left() {
+                match it {
+                    Left::One(id) => one.push(*id),
+                    Left::In(id) => group.push(*id),
+                    _ => {}
+                }
+            }
+            [one, group]
+        };
+        let mut hold = false;
+        for step in 0..60 {
+            world.now += 1 + rng.to(20_000) as Ms;
+            world.rev += 1;
+            let was = rows(&lives.desk);
+            let all = world.things();
+            let (on, mut it) = rng.of(&all).unwrap();
+            let what = match rng.to(9) {
+                0 => {
+                    let mut new = thing(100 + step as u128, "Letter", works(Work::Think));
+                    (new.made, new.touched) = (world.now, world.now);
+                    moments.insert(new.id, world.now);
+                    it = new;
+                    "a new one"
+                }
+                1 => {
+                    (it.mark, it.touched, it.moment) = (Mark::Asks, world.now, Some(world.now));
+                    moments.insert(it.id, world.now);
+                    "it asks"
+                }
+                2 => {
+                    (it.mark, it.touched) = (works(Work::Think), world.now);
+                    (it.spoke, it.moment) = (Some(world.now), Some(world.now));
+                    moments.insert(it.id, world.now);
+                    "they write"
+                }
+                3 => {
+                    hold = !hold;
+                    lives.desk.hold(hold);
+                    "the pointer"
+                }
+                at => {
+                    // Also one that asked: somebody answered it elsewhere.
+                    it.mark = [works(Work::Run), Mark::Fresh, Mark::Seen, Mark::Stopped, Mark::Idle][at - 4].clone();
+                    it.touched = world.now;
+                    "its agent"
+                }
+            };
+            let (on, row) = world.put(on, it);
+            lives.rows(on, world.rev, vec![row], false);
+            lives.desk.time(world.now);
+            lives.act();
+            let is = rows(&lives.desk);
+            let says = format!("NOVA_SEED={seed} NOVA_ROUNDS=1, step {step}, after {what}");
+            for (was, is) in was.iter().zip(&is) {
+                let stood: Vec<_> = is.iter().filter(|it| was.contains(it)).collect();
+                let before: Vec<_> = was.iter().filter(|it| is.contains(it)).collect();
+                if hold || !["it asks", "they write", "the pointer"].contains(&what) {
+                    assert_eq!(stood, before, "nothing moves a row, {says}");
+                    kept += 1;
+                    held += usize::from(hold);
+                } else {
+                    moved += usize::from(stood != before);
+                }
+            }
+            let newest_first = |rows: &[Vec<ThingId>; 2]| {
+                for rows in rows {
+                    assert!(rows.is_sorted_by_key(|it| -moments[it]), "the last moment is on top, {says}: {rows:?}");
+                }
+            };
+            if !hold {
+                newest_first(&is);
+            }
+            let mut fresh = Seat { silent: true, ..Seat::new(2) };
+            (0..2).for_each(|on| fresh.rows(on, world.rev, world.rows[on].values().cloned().collect(), true));
+            fresh.act();
+            fresh.desk.fold_group("Mine");
+            fresh.act();
+            newest_first(&rows(&fresh.desk));
+        }
+    }
+    assert!(moved > 100 && kept > 1_000 && held > 500, "{moved} {kept} {held}");
+}
+
 /// It is a session of its own. Nobody closed it, and nobody would find it again.
 #[test]
 fn a_session_that_was_begun_from_a_page_stays_in_the_list_when_the_page_is_closed() {

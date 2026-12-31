@@ -41,6 +41,89 @@ fn text(item: &Item) -> &str {
     }
 }
 
+/// Decided 131: a session stands in the list where its last moment with the person puts it. They wrote there, or it asked them
+/// something, itself or by one that helps it. That it begins, goes on, ends, fails or is answered is no such moment.
+#[test]
+fn the_last_moment_with_the_person_is_when_they_wrote_there_or_it_asked_them() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let all = ["a session", "its helper", "the helper of that", "another"].map(|name| thread(&mut store, name));
+    let [one, helper, below, other] = all;
+    let does = |store: &mut Store, id: ThingId, does: &dyn Fn(&mut Thing)| {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| w.change_thing(id, does)).unwrap();
+    };
+    does(&mut store, helper, &|it| it.from = Some(one));
+    does(&mut store, below, &|it| it.from = Some(helper));
+    let row = |store: &mut Store, id| store.write(Keep::Soon, |w| w.thing(id)).unwrap().0.unwrap();
+    let moments = |store: &mut Store| all.map(|id| row(store, id).moment);
+    let states = [
+        Mark::Working { work: Work::Think },
+        Mark::Asks,
+        Mark::Working { work: Work::Run },
+        Mark::Stopped,
+        Mark::Fresh,
+        Mark::Seen,
+    ];
+    let lives = |store: &mut Store| {
+        for id in all {
+            for mark in &states {
+                does(store, id, &|it| (it.mark, it.touched) = (mark.clone(), it.touched + 1));
+            }
+        }
+    };
+    lives(&mut store);
+    assert_eq!(moments(&mut store), [None; 4], "how it stands is no moment with anybody");
+    let made = row(&mut store, one).made;
+    assert_eq!(row(&mut store, one).stands_at(), (made, made, one), "it stands where it was begun");
+    // The person writes.
+    let now = row(&mut store, one).touched + 60_000;
+    does(&mut store, one, &|it| it.spoke = Some(now));
+    assert_eq!(moments(&mut store), [Some(now), None, None, None]);
+    // Of two questions each is one. The answer is none, and neither is one that Nova gave itself.
+    let asks = |store: &mut Store, id: ThingId, state: AskState| {
+        let ask = Ask {
+            id: AskId::new(),
+            kind: AskKind::Choice { options: vec![], many: false, free: true },
+            text: "Which one?".into(),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: Wants::Leave,
+            state,
+        };
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| Ok((w.add(id, ItemId(ask.id.0), None, Body::Ask(ask))?, w.now))).unwrap().0
+    };
+    asks(&mut store, other, AskState::Answered(Answer::Deny));
+    assert_eq!(moments(&mut store)[3], None);
+    let mut last = 0;
+    for _ in 0..2 {
+        let (mut item, at) = asks(&mut store, other, AskState::Open);
+        assert!(at > last);
+        assert_eq!(moments(&mut store)[3], Some(at));
+        let Body::Ask(ask) = &mut item.body else { unreachable!() };
+        ask.state = AskState::Answered(Answer::Deny);
+        store.write(Keep::Soon, |w| w.put_item(item)).unwrap();
+        lives(&mut store);
+        assert_eq!(moments(&mut store)[3], Some(at), "an answer pushes nothing down");
+        last = at;
+    }
+    // One that helps asks: its session says so in the list, so it is a moment there too.
+    let late = store.write(Keep::Soon, |w| w.change_thing(one, |it| it.moment = Some(5))).unwrap();
+    drop(late);
+    assert_eq!(moments(&mut store)[0], Some(now), "nobody who writes the row takes it back");
+    does(&mut store, one, &|it| it.spoke = None);
+    does(&mut store, below, &|it| it.from = Some(helper));
+    let (_, at) = asks(&mut store, below, AskState::Open);
+    assert_eq!(moments(&mut store), [Some(now.max(at)), Some(at), Some(at), Some(last)]);
+    let was = moments(&mut store);
+    drop(store);
+    assert_eq!(moments(&mut Store::open(&file).unwrap()), was, "it is so after a new start");
+}
+
 /// It is kept with the row, so it is there after a restart and on every other computer.
 #[test]
 fn a_row_keeps_when_it_was_settled_whatever_happens_in_it_then() {
