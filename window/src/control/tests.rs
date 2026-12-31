@@ -5628,7 +5628,7 @@ fn what_all_sessions_made_stands_in_the_library_of_the_inbox() {
     // Up to the answer of the engine nobody knows, so nothing is said that may be wrong.
     let nothing = std::cell::Cell::new(false);
     s.until("both", |s| {
-        nothing.set(nothing.get() || s.says(".library").contains("Nothing made yet."));
+        nothing.set(nothing.get() || s.says(".library").contains("Nothing made yet"));
         s.all(".library .piece").len() == 2
     });
     assert!(!nothing.get(), "it said that there is nothing, and there are two");

@@ -601,9 +601,9 @@ fn scrolls(panels: usize, sentences: usize) -> [f64; 2] {
     studio.comes(&mut s);
     memory(&mut s);
     counted(&mut s, &given);
-    // So low that three can be scrolled as well.
+    // So low that three can be scrolled as well. Two seconds after the start Nova looks once at what is not set up yet.
     s.window.ui.set_viewport(1440.0, 420.0, 2.0);
-    s.run(1_000.0);
+    s.run(3_000.0);
     let page = s.one(".inbox-all.centre-scroll");
     let (x, y) = s.middle(page);
     crate::news::CAME.set(Some(Default::default()));
