@@ -1437,6 +1437,18 @@ impl Chat {
         let made: usize = self.made.values().map(weighs::shown).sum();
         let room = weighs::room::<Slot>(self.slots.capacity()) + weighs::room::<(RowId, Made)>(self.made.capacity());
         let wrote: usize = self.wrote.values().map(weighs::shown).sum();
+        eprintln!(
+            "WEIGHS made {made} of {} slots {} x {} made {} x {} wrote {wrote} kept {}",
+            self.made.len(),
+            self.slots.capacity(),
+            size_of::<Slot>(),
+            self.made.capacity(),
+            size_of::<(RowId, Made)>(),
+            self.kept.weighs()
+        );
+        if let Some(one) = self.made.values().max_by_key(|it| weighs::shown(it)) {
+            eprintln!("LONGEST {one:?}");
+        }
         (self.slots.len(), made + room + wrote + self.kept.weighs())
     }
 

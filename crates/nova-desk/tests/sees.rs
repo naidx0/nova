@@ -13593,12 +13593,13 @@ fn what_is_known_of_the_steps_of_a_talk_goes_with_a_rest_too() {
     let (mut w, t, other) = talk_that_says_much();
     let known = |w: &World| w.app.desk.weighs().iter().find(|it| it.what == "rows of talks").unwrap().bytes;
     let all = format!("{:?}", w.rows(t));
+    let new = known(&w);
     w.app.desk.go(View::Thing(other));
     w.rest();
     w.app.now += 301_000;
     w.rest();
     // It was 58,000 for these thirty steps.
-    assert!(known(&w) < 30_000, "{} bytes", known(&w));
+    assert!(known(&w) == 1, "{} bytes, and {new} while it was new", known(&w));
     w.app.desk.go(View::Thing(t));
     w.rest();
     assert_eq!(format!("{:?}", w.rows(t)), all);
