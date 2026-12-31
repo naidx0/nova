@@ -4,14 +4,12 @@ use serde_json::Value;
 
 /// So many sessions in one project, and a shop that they all may use.
 struct House {
-    _folder: tempfile::TempDir,
+    folder: tempfile::TempDir,
     host: Engine,
     w: Window,
     shop: Shop,
     id: ServerId,
     all: Vec<ThingId>,
-    /// How often it had been started before anybody used it.
-    tried: usize,
 }
 
 impl House {
@@ -27,12 +25,19 @@ impl House {
         for _ in 0..many {
             all.push(within(&mut w, workspace).await);
         }
-        let tried = shop.times("start in ");
-        Self { _folder: folder, host, w, shop, id, all, tried }
+        Self { folder, host, w, shop, id, all }
     }
 
+    /// For a session. A try has a folder of its own.
     fn starts(&self) -> usize {
-        self.shop.times("start in ") - self.tried
+        self.shop.log().iter().filter(|line| line.starts_with("start in ") && !line.ends_with("work")).count()
+    }
+
+    /// The same one, added once more with other settings. Until it was tried with them.
+    async fn anew(&mut self, config: &str) {
+        let at = self.folder.path().to_owned();
+        assert_eq!(added(&mut self.w, &at, config).await, self.id);
+        works(&mut self.w, self.id).await;
     }
 
     async fn asks(&mut self, who: usize, text: &str) -> String {
@@ -182,8 +187,7 @@ async fn with_another_key_another_one_answers_the_next_call() {
     let mut h = House::new("modern", 2, Engine::start).await;
     assert_eq!(h.asks(0, "use shop key {}").await, "The key is right");
     let wrong = h.shop.config("shop").replace(SECRET, "nothing");
-    let folder = h._folder.path().to_owned();
-    assert_eq!(added(&mut h.w, &folder, &wrong).await, h.id);
+    h.anew(&wrong).await;
     assert_eq!(h.asks(0, "use shop key {}").await, "No: The key is wrong");
     assert_eq!(h.asks(1, "use shop key {}").await, "No: The key is wrong");
     let shop = &h.shop;
@@ -196,7 +200,8 @@ async fn it_stops_when_nobody_asks_it_for_a_while_and_the_next_call_waits_for_a_
     let mut h = House::new("modern", 2, Engine::quick).await;
     assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
     // This one is at work all the time, only not there.
-    h.begins(1, &format!("{}\nsleep 6000\n{}", find("milk"), find("rice"))).await;
+    let works = "run make\nsleep 6000\nran make";
+    h.begins(1, &format!("{}\n{works}\n{}", find("milk"), find("rice"))).await;
     h.shop.none_runs(Duration::from_secs(5)).await;
     assert!(h.w.busy(h.all[1]), "its agent is still at work");
     assert_eq!(h.heard(1).await, "find: rice");
@@ -227,6 +232,10 @@ async fn it_ends_with_the_last_session_that_used_it() {
 #[tokio::test]
 async fn an_engine_that_is_killed_leaves_none_and_the_next_one_starts_its_own() {
     let mut h = House::new("modern", 2, Engine::start).await;
+    // The keys of a test end with its engine, so this one has none.
+    let mut plain: Value = serde_json::from_str(&h.shop.config("shop")).unwrap();
+    plain["mcpServers"]["shop"].as_object_mut().unwrap().remove("env");
+    h.anew(&plain.to_string()).await;
     assert_eq!(h.asks(0, &find("tea")).await, "find: tea");
     h.host.kill();
     h.shop.none_runs(Duration::from_secs(5)).await;
@@ -253,7 +262,7 @@ async fn each_keeps_its_own_rights() {
     let run = h.w.things.values().find(|it| it.routine == Some(id)).unwrap().id;
     h.w.look_at(run).await;
     h.w.ended(run, 1).await;
-    let told = told(h._folder.path()).join("\n");
+    let told = told(h.folder.path()).join("\n");
     assert!(told.contains("tool find find: milk"), "{told}");
     assert_eq!(h.shop.times("call buy"), 1);
     assert_eq!((h.starts(), h.shop.running()), (1, 1));
