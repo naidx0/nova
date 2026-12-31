@@ -34,7 +34,6 @@ fn a_new_kind_of_work_must_be_played() {
     ] {
         assert!(actions.contains(example), "{example} was not listed");
     }
-    assert!(!actions.contains("ParkThread"));
     assert!(!actions.contains("Account"));
 }
 

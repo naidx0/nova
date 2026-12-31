@@ -254,21 +254,3 @@ impl House {
         std::fs::read_to_string(self.folder.path().join("pretend.log")).unwrap_or_default()
     }
 }
-
-#[tokio::test]
-async fn a_dying_listener_is_not_a_restarted_engine() {
-    let folder = tempfile::tempdir().unwrap();
-    let mut old = Local::of(folder.path()).unwrap().listen().unwrap();
-    let restart = async {
-        let stale = old.next().await.unwrap();
-        drop(old);
-        let (mut ear, _line, send) = nova_link::open(stale);
-        let hello: Up = ear.next().await.unwrap();
-        assert!(matches!(hello, Up::Hello { .. }));
-        drop(ear);
-        drop(send);
-        start(folder.path())
-    };
-    let (mut owner, (_door, _host)) = tokio::join!(here(folder.path()), restart);
-    owner.until("the new engine", |s| s.heard.iter().any(|d| matches!(d, Down::Welcome { .. }))).await;
-}

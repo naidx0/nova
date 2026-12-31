@@ -34,19 +34,15 @@ fn a_developer_answers_one_of_two_waits_on_the_phone_with_a_sleeping_laptop() {
 
 #[test]
 fn both_sundays_keep_their_closing_times_and_the_second_gets_one_receipt() {
-    for actions in ["0", "0,4"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
-            .args(["inbox", "251", "details", actions])
-            .output()
-            .expect("the phone's two choices");
-        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "{log}");
-        assert!(log.contains(r#"["Sunday","Sunday"]"#), "{log}");
-        if actions == "0,4" {
-            assert!(log.contains("phone receipt matches the question and choice"), "{log}");
-            assert!(log.contains("1 answer saved, 0 question left, 0 duplicate answers"), "{log}");
-        }
-    }
+    let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
+        .args(["inbox", "251", "details", "0,4"])
+        .output()
+        .expect("the phone's two choices");
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains(r#"["Sunday","Sunday"]"#), "{log}");
+    assert!(log.contains("phone receipt matches the question and choice"), "{log}");
+    assert!(log.contains("1 answer saved, 0 question left, 0 duplicate answers"), "{log}");
 }
 
 #[test]

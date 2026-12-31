@@ -150,6 +150,9 @@ async fn a_mac_says_that_nova_holds_it_awake_while_an_agent_works() {
     sleep(Duration::from_secs(1)).await;
     assert_eq!(held(), nova_first::on_power(), "on a battery nothing is held");
     p.end(key, Why::Done).await;
-    sleep(Duration::from_secs(8)).await;
-    assert!(!held());
+    let ended = std::time::Instant::now();
+    while held() {
+        assert!(ended.elapsed() < Duration::from_secs(8), "nobody works any more");
+        sleep(Duration::from_millis(100)).await;
+    }
 }

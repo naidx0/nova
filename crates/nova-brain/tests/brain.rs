@@ -503,9 +503,8 @@ fn a_question_changes_nothing_and_ends() {
         "SELECT load_extension('x')",
         "SELECT zeroblob(1000000000)",
         "SELECT 1; DELETE FROM main.entries",
-        "",
     ] {
-        assert!(asks(&it, sql).is_err() || sql.is_empty(), "{sql}");
+        assert!(asks(&it, sql).is_err(), "{sql}");
     }
     let began = std::time::Instant::now();
     let long = asks(&it, "SELECT count(*) FROM entries a, entries b, entries c").unwrap_err();
