@@ -1,7 +1,8 @@
 """A true day of work in ten minutes, in the real window on a Mac, and what is left of it in memory.
 
     python3 window/tests/true_day.py <nova-window with harness> [out=<folder>] [size=1800x1091] [sessions=40] [long=4] [steps=2000]
-        [tabs=12] [pictures=60] [helpers=10] [pages=6] [rest=300] [callers] [store=large] [only=<part,part>] [env:NAME=value]
+        [tabs=12] [pictures=60] [helpers=10] [pages=6] [rest=300] [callers] [store=large] [paste=<KB>]
+        [only=<part,part>] [env:NAME=value]
 
 Forty sessions, some of 2,000 steps, code, tables and diagrams, pictures, helpers at work, tabs that are opened and left, pages, the
 Inbox and the settings, and then nobody. After each part it says what counts against the window, by kind (`footprint`), and how much of
@@ -12,7 +13,7 @@ who asked for most. That makes the numbers larger, so it takes a run of its own.
 helpers, pages, rooms, stream.
 
 `store=large`: on what some weeks of work leave behind (`large_store.py`), with its longest talk in front, and twelve of its talks are
-opened besides.
+opened besides. `paste=160`: a person also pastes a log of so many KB.
 
 Nobody sees the window and it takes no keyboard (`unseen.py`). The agent pretends, and the pages come from this computer. Exit code 1
 when something of the day did not happen.
@@ -27,7 +28,7 @@ import unseen
 from unseen import Nova, until
 from long_day import FENCE, SAID, Site, Walk, diagram, footprint, png, says
 
-many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": ""}
+many = {"sessions": 40, "long": 4, "steps": 2000, "tabs": 12, "pictures": 60, "helpers": 10, "pages": 6, "rest": 300, "size": "1800x1091", "out": "", "only": "", "store": "", "paste": 0}
 many |= {k: v if k in ("size", "out", "only", "store") else int(v) for k, v in (it.split("=", 1) for it in asked if "=" in it and not it.startswith("env:"))}
 callers = "callers" in asked
 CODE = {"rust": "window/src/**/*.rs", "python": "window/tests/*.py", "css": "window/src/*.css", "js": "**/press.mjs", "toml": "crates/*/Cargo.toml", "markdown": "*.md"}
@@ -116,8 +117,11 @@ def main():
 
         def ends(what, most=60):
             """Sent, and all of it is there. Each turn has an end of its own, for that of the one before still stands there."""
-            end = f"That was turn {next(turns)}."
-            it.sends(f"{what}\nsay {end}", 0.3)
+            n_ = next(turns); end = f"That was turn {n_}."
+            # The person says little, and the work lies ready beside the log: a message of 160 KB was measured with it before.
+            said = f"say Go on with part {n_}.\nAll of it, please."
+            (n.data / "plays.json").write_text(json.dumps({said: f"{what}\nsay {end}"}))
+            it.sends(said, 0.3)
             if not until(lambda: end in n.text(".pane.on .answer"), most): it.missed.append(f"a turn did not end: {what[:60]}")
 
         def begins(name): n.do('click "#new-tab"', rest=0.4); it.sees(".pane.on .talk .field")
@@ -131,7 +135,6 @@ def main():
             for at in range(many["sessions"]):
                 begins(at)
                 if at < many["long"]:
-                    # A box takes only so many words at once, so a long session is several long turns.
                     for turn in range(0, many["steps"], TURN): ends(steps(luck, min(TURN, many["steps"] - turn)))
                 ends(answer(luck, code, at)); ends(answer(luck, code, at + 1))
                 # One reads up in it.
@@ -139,6 +142,10 @@ def main():
                 leaves(many["tabs"])
                 if at + 1 == many["long"]: tells(f"{at + 1} sessions of {many['steps']} steps")
             tells(f"{many['sessions']} sessions")
+        if many["paste"]:
+            # What a person pastes whole, a log of so many KB, stands in its message and was in the box before.
+            begins("paste"); it.sends("say Thank you.\n" + "\n".join(words(luck) for _ in range(many["paste"] * 1024 // 75)), 3)
+            tells(f"{many['paste']} KB pasted")
         if data:
             for row in it.rows({it_["id"] for it_ in n.all(".session .what")}, 12): n.do(f'click "#{row}"', rest=2)
             leaves(many["tabs"]); tells("talks of before opened")
