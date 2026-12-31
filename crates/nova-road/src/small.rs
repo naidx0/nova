@@ -10,6 +10,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
+/// A press reads no larger file, and of a drawing not even that: `nova-host`, `changes.rs`.
+const READS: u64 = 8 << 20;
+const DRAWS: u64 = 2 << 20;
 /// Beside those of `reading` and `prints`.
 const SMALL: u64 = 1 << 43;
 
@@ -72,8 +75,14 @@ impl Small {
             let mut it = match got {
                 Ok(Got::Changes(GotChanges::File(it))) if !it.inside.is_empty() => reading::file(it, None),
                 Ok(Got::File(FilePiece { piece, .. })) if !piece.is_empty() => json!({"picture":piece}),
-                Ok(Got::File(_)) => json!({"says":"Large. Press to see it"}),
+                Ok(Got::File(it)) => {
+                    let most = if file.to_ascii_lowercase().ends_with(".svg") { DRAWS } else { READS };
+                    let says = if it.size > most { "Too large for the phone" } else { "Large. Press to see it" };
+                    json!({"says":says})
+                }
                 Err(No { code: NoCode::Missing, .. }) if of_answer => json!({"says":"This picture is not there"}),
+                // It knows better: the file can lie on a third computer.
+                Err(no) if of_answer && !no.words.is_empty() => json!({"says":no.words}),
                 _ if of_answer => json!({"says":"This cannot be shown as a picture"}),
                 _ => json!({}),
             };

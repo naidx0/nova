@@ -182,6 +182,9 @@
 .part-edge .ico { width: 16px; height: 16px; }
 .part-ends { display: flex; justify-content: space-between; gap: 16px; margin-top: 8px; color: var(--words2); font: var(--second); }
 .part-ends span { min-width: 0; overflow-wrap: anywhere; }
+.part-end { min-width: 0; }
+.part-end:last-child { text-align: right; }
+.part-end:not([disabled]):hover { color: var(--words); }
 .part-row { display: flex; gap: 10px; overflow-x: auto; }
 .part-open { flex: none; display: flex; flex-direction: column; gap: 8px; text-align: left; border-radius: var(--r-row); }
 .part-open .part-shot { position: relative; display: block; width: calc(150px * var(--shape, 1.6)); height: 150px; border-radius: var(--r-row); overflow: hidden; background: var(--kind); }

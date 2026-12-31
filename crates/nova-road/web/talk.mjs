@@ -98,8 +98,9 @@ function site(name, page) {
 function seen(name, picture, drawing) {
     const image = node("img"), bytes = drawing ?? Uint8Array.from(atob(picture), c => c.charCodeAt(0))
     image.alt = name
-    // A drawing begins with words, and is one only when that is said.
-    image.src = URL.createObjectURL(new Blob([bytes], {type:drawing || bytes[0] === 60 ? "image/svg+xml" : ""}))
+    // A drawing begins with words, also after an empty line, and is one only when that is said.
+    const words = drawing || bytes.find(it => ![0xef, 0xbb, 0xbf, 9, 10, 13, 32].includes(it)) === 60
+    image.src = URL.createObjectURL(new Blob([bytes], {type:words ? "image/svg+xml" : ""}))
     return image
 }
 // A file stays open as it was read, whatever becomes of the computer meanwhile.
@@ -319,9 +320,10 @@ const sight = new IntersectionObserver(all => {
 let loads
 export const loader = it => { loads = it }
 function peek() {
-    const files = []
+    const files = [], away = shownNow && absent(shownNow), why = away ? `On ${away.nick}, which is away` : ""
     for (const tile of near) {
         const at = tile.place
+        if (tile.parentElement?.matches(".shot") && !firsts.has(at) && tile.textContent !== why) tile.textContent = why
         if (!tile.isConnected) near.delete(tile)
         else if (firsts.has(at)) {
             near.delete(tile)
@@ -370,6 +372,7 @@ export async function came(all = []) {
             if (!good || asked !== pending || !asked.has(at)) URL.revokeObjectURL(image.src)
             if (asked !== pending) return
             if (good) look = {src:image.src, drawing:!!drawing}
+            else if (room) look = {says:"This cannot be shown as a picture"}
         }
         if (!asked.delete(at)) continue
         firsts.set(at, look)
@@ -438,8 +441,8 @@ function draw(row, old, view, press, open) {
         if (view.owner) shots(item, thread, row.id)
         // A file that it names opens here, for whom the computer belongs to.
         if (view.owner) item.onclick = ({target}) => {
-            const file = target.closest("[data-file]")?.dataset.file
-            if (file) look("look", file.split(/[\\/]/).pop(), {thread, file}, press)
+            const it = target.closest("[data-file]"), file = it?.dataset.file
+            if (file) look("look", file.split(/[\\/]/).pop(), {thread, file, ...it.matches(".shot") && {shot:true}}, press)
         }
         return item
     }

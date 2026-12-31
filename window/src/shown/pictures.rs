@@ -110,7 +110,12 @@ pub fn two(doc: &mut Document, at: NodeId, title: &str, all: &[Shot]) -> NodeId 
                 <div class="part-side is-after"><span class="part-shot" data-is={&all[1].path}></span></div>
                 <span class="part-edge" aria-hidden="true"><b><i:{Icon::Sides}/></b></span>
             </div>
-            <div class="part-ends"><span>{says(0)}</span><span>{says(1)}</span></div>
+            <div class="part-ends">
+                for n in 0..2, key = n {
+                    <button class="part-end" title={format!("Open {}", all[n].path)} aria-label={format!("Open {}", says(n))} data-is={&all[n].path} disabled={true}
+                        on:click={|doc: &mut Document, ev: &mut Event| opens(doc, ev.current)}><span>{says(n)}</span></button>
+                }
+            </div>
         </div>
     );
     let at = doc.state::<Pulls>(both).map_or(0.5, |it| it.at);
@@ -369,13 +374,20 @@ fn stands_whole(doc: &Document, shot: NodeId) -> bool {
     doc.painted::<Stage>(shot).is_some_and(|it| !it.is_tiny)
 }
 
+/// What opens it large: itself in a row, and of two its name, for the line between them is pulled.
+fn can_open(doc: &mut Document, shot: NodeId) {
+    let button = doc.closest(shot, ".part-open").or_else(|| {
+        let (pair, n) = (doc.closest(shot, ".part-pair")?, usize::from(doc.closest(shot, ".is-after").is_some()));
+        within(doc, pair, ".part-end").get(n).copied()
+    });
+    button.into_iter().for_each(|it| doc.remove_attr(it, "disabled"));
+}
+
 fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
     doc.toggle_class(shot, "is-gone", matches!(is, Is::Gone));
-    if matches!(is, Is::Not(_))
-        && let Some(button) = doc.closest(shot, ".part-open")
-    {
+    if matches!(is, Is::Not(_)) {
         // Large it can still be seen.
-        doc.remove_attr(button, "disabled");
+        can_open(doc, shot);
     }
     let (Is::There(seen) | Is::Asked(Some(seen))) = is else {
         // The file went while nobody looked, and says so in its place.
@@ -402,10 +414,8 @@ fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
         }
     } else {
         doc.style(shot).var("--shape", shape.clamp(0.4, 2.4));
-        if let Some(button) = doc.closest(shot, ".part-open") {
-            doc.remove_attr(button, "disabled");
-        }
     }
+    can_open(doc, shot);
 }
 
 fn stands_at(doc: &mut Document, both: NodeId, at: f32) {
