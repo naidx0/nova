@@ -267,7 +267,7 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
     s.window.nova.act(|d| d.let_agents(0, Rights::Auto));
     // Agents that are not here have a number too, and no row.
     let row = |s: &Screen, label: &str| {
-        let is = |n: &usize| s.says(&format!("#program-{n}")).contains(label);
+        let is = |n: &usize| s.told(&format!("#program-{n}")).contains(label);
         (0..32).find(is).unwrap_or_else(|| panic!("no row of {label}"))
     };
     let lines = |s: &Screen| {
@@ -280,7 +280,7 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
         s.run(400.0);
         let at = row(&s, label);
         if s.all(&format!("#more-program-{at}")).is_empty() {
-            s.press(&format!("#program-{at} .entry"));
+            s.opens(&format!("#program-{at}"));
             s.run(400.0);
         }
         s.press(&format!("#more-program-{at}"));
@@ -298,7 +298,7 @@ fn one_agent_may_differ_and_one_press_takes_it_back() {
         chooses(&mut s, "Bypass");
         s.until("it holds", |s| s.window.nova.desk.agent_choice(agent) == Some(Rights::All));
         assert_eq!(s.window.nova.note(), Some(&*format!("{label}: Bypass")));
-        s.until("its row says it", |s| s.says(&format!("#program-{at}")).contains("Bypass"));
+        s.until("its row says it", |s| s.told(&format!("#program-{at}")).contains("Bypass"));
         if n == 0 {
             s.shot("may-one-differs");
         }

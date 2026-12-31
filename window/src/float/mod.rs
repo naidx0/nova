@@ -410,7 +410,7 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         Under::Row { wide, .. } => {
             let node = pressed?;
-            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row").unwrap_or(node));
+            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row, .shop-is").unwrap_or(node));
             let row = doc.rect(row).raw();
             Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(row.x + row.w - wide * larger, at.y, wide * larger, at.h)))
         }

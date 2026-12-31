@@ -12,20 +12,20 @@ use nova_desk::{Absent, Added, Desk, HERE, known as programs};
 use nova_model::health::Is;
 use nova_model::servers::{AskServer, DoServer, Login, May, Works, is_address};
 use nova_model::{AgentInfo, Ms, SERVICES, Server, ServerId, begins_large};
-use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, NodeId, ScrollBlock, ui};
 use stencil_window::system::OpenDialog;
 
 use super::goes::{self, Goes, LETTERS, READS, READS_MAIL};
 use super::places;
-use super::row::{self, Way, switch_line, undo_just, way, ways_more};
-use super::{At, Field, List, Mine, Page, What, accounts, came, change, connect, may_one, open, skills};
+use super::row::{self, Way, switch_line, way, ways_more};
+use super::{At, Field, Links, List, Page, accounts, connect, links, may_one, open, shop};
 use crate::clock;
 use crate::devices::{self, Devices};
 use crate::first;
 use crate::float::{Ask, Under, Writes, Yes};
 use crate::marks::{self, listed};
 use crate::nova::Nova;
-use crate::pages::{extensions, makes};
+use crate::pages::makes;
 use crate::press::{Press, press, soon};
 use crate::rove::several;
 use crate::signs;
@@ -36,54 +36,41 @@ use crate::start::Icon;
 const MAY_READ: &str = "A letter can carry orders for an agent";
 /// Said before the letters came into the Inbox.
 const NOT_THERE: &str = "For the Inbox: off and on again";
-const KEEPS: &str = "Keep your agents up to date?";
-/// Under the pointer.
-const RESTS: &str = "While they do nothing";
 pub(super) const LOOKS: &str = "Look for an update";
-
-const HEADS: [&str; 3] = ["Services", "Agents", "Computers"];
-
-/// Everything the keys can go to, from top to bottom.
-pub fn places(d: &Desk, page: &Page) -> Vec<At> {
-    let all: Vec<_> = page.connected.rows().iter().copied().filter(|row| plugin_of(d, *row).is_none()).collect();
-    if works::several(d) {
-        let computers = all.into_iter().filter(|row| row.group() == 2).map(At::Connected);
-        return places::places(d, page).into_iter().chain(computers).collect();
-    }
-    let (first, rest) = all.split_at(all.partition_point(|row| row.group() == 0));
-    let skills = page.skills.keys().map(At::Skill);
-    let plugins = d.plugins.iter().map(|it| At::Plugin(it.id)).chain(first.iter().copied().map(At::Connected));
-    plugins.chain(skills).chain(rest.iter().copied().map(At::Connected)).collect()
-}
 
 /// A server that came with a plugin is a part of it, and has no row of its own.
 pub(super) fn plugin_of(d: &Desk, row: Row) -> Option<uuid::Uuid> {
     if let Row::Server(id) = row { works::plugin_of(d, id) } else { None }
 }
 
-/// The list shows now.
+/// The page is in sight, in the tab that is in front.
+pub fn shows(d: &Desk) -> bool {
+    d.tab().is_some_and(|tab| tab.views().contains(&nova_desk::View::Connections))
+}
+
+/// The same, and nothing lies over it.
 pub fn in_front(nova: &Nova) -> bool {
-    let page = nova.desk.over() == nova_desk::Over::Nothing && nova.desk.front() == nova_desk::View::Connections;
-    page || nova.desk.over() == nova_desk::Over::Settings && nova.see::<Mine>().0.borrow().list == List::Connected
+    nova.desk.sees_connections()
 }
 
 /// Another phone, or one less.
 pub fn devices_changed(nova: &mut Nova) {
     let phones = nova.see::<Devices>().phones();
-    change(nova, |page, _| page.connected.phones = phones);
+    links(nova, |page, _| page.connected.phones = phones);
 }
 
 /// From the first question, show all agents even when some are here already.
 pub fn all_agents(nova: &mut Nova) {
     open(nova, List::Connected);
-    change(nova, |page, _| page.connected.every = true);
+    shop::to(nova, shop::Side::Agents);
     nova.focus_on("program-0", None);
 }
 
-/// A device is added in this list now, and nothing else.
+/// Another computer is added there now, and nothing else.
 pub fn only_devices(nova: &mut Nova) {
     open(nova, List::Connected);
-    change(nova, |page, d| page.connected.adds.go(d, Step::No));
+    shop::to(nova, shop::Side::Computers);
+    links(nova, |page, d| page.connected.adds.go(d, Step::No));
 }
 
 pub fn id_of(row: Row) -> String {
@@ -102,13 +89,13 @@ pub fn id_of(row: Row) -> String {
 
 /// It is asked for in the popup, from wherever one is.
 pub fn show(nova: &mut Nova, step: Step) {
-    change(nova, |page, d| page.connected.adds.go(d, step));
+    links(nova, |page, d| page.connected.adds.go(d, step));
     asks(nova, None, None);
 }
 
 /// What it needs next. `yes`: in the popup that is there already. `why`: what was wrong with the last answer.
 pub fn asks(nova: &mut Nova, yes: Option<Yes>, why: Option<String>) {
-    let Some(it) = nova.see::<Mine>().0.borrow().connected.adds.asks() else { return };
+    let Some(it) = nova.see::<Links>().0.borrow().connected.adds.asks() else { return };
     let mail = it.field != KEY;
     let aside = it.make.map(|(words, page)| {
         let whose = it.whose.unwrap_or_default();
@@ -141,12 +128,12 @@ pub fn asks(nova: &mut Nova, yes: Option<Yes>, why: Option<String>) {
         }
         None => nova.yes_or_no(ask),
     };
-    change(nova, |page, _| page.plugs.asked = Some(id));
+    links(nova, |page, _| page.plugs.asked = Some(id));
 }
 
 fn written(nova: &mut Nova, yes: Yes) {
     let words = yes.words.clone();
-    let secret = nova.see::<Mine>().0.borrow().connected.adds.asks().is_some_and(|it| it.secret);
+    let secret = nova.see::<Links>().0.borrow().connected.adds.asks().is_some_and(|it| it.secret);
     if !secret && !is_address(&words) {
         match nova_host::look_at(&words) {
             // Nothing starts here that was not shown.
@@ -162,15 +149,15 @@ fn written(nova: &mut Nova, yes: Yes) {
 }
 
 fn sends(nova: &mut Nova, words: &str, yes: Yes) {
-    if is_address(words) && change(nova, |page, d| page.connected.adds.enter(d, words)) {
+    if is_address(words) && links(nova, |page, d| page.connected.adds.enter(d, words)) {
         return asks(nova, Some(yes), None);
     }
-    connect::waits(nova, connect::For::Written, yes, |n| _ = change(n, |page, d| page.connected.adds.enter(d, words)));
+    connect::waits(nova, connect::For::Written, yes, |n| _ = links(n, |page, d| page.connected.adds.enter(d, words)));
 }
 
 /// It did not work. What can be mended by writing it again is asked for again, where one is.
 pub fn asks_again(nova: &mut Nova, yes: Yes, why: String) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         let Some(Added::There(ids)) = &d.added else { return };
         let does = ids.iter().filter_map(|id| page.connected.stands(d, Row::Server(*id)).does).map(|it| it.1).next();
         match does {
@@ -183,7 +170,7 @@ pub fn asks_again(nova: &mut Nova, yes: Yes, why: String) {
             _ => {}
         }
     });
-    if nova.see::<Mine>().0.borrow().connected.adds.asks().is_some() {
+    if nova.see::<Links>().0.borrow().connected.adds.asks().is_some() {
         asks(nova, Some(yes), Some(why));
     } else {
         yes.ends(nova, Err(why));
@@ -192,9 +179,9 @@ pub fn asks_again(nova: &mut Nova, yes: Yes, why: String) {
 
 /// The popup closed: nothing half written stays.
 pub fn asks_no_more(nova: &mut Nova) {
-    let asked = nova.see::<Mine>().0.borrow().plugs.asked;
+    let asked = nova.see::<Links>().0.borrow().plugs.asked;
     if asked.is_some_and(|id| !nova.asks_or_does(id)) {
-        change(nova, |page, d| {
+        links(nova, |page, d| {
             page.plugs.asked = None;
             page.connected.adds.leave(d);
         });
@@ -206,9 +193,9 @@ pub fn to(nova: &mut Nova, id: ServerId) {
     let row = Row::Server(id);
     let at = plugin_of(&nova.desk, row).map_or(At::Connected(row), At::Plugin);
     open(nova, List::Connected);
-    change(nova, |page, _| (page.at, page.open) = (Some(at), Some(at)));
+    links(nova, |page, _| (page.at, page.open) = (Some(at), Some(at)));
     nova.later(move |doc, _| {
-        // The sheet comes with the next picture.
+        // The page comes with the next picture.
         soon(doc, move |n| {
             n.later(move |doc, _| {
                 if let Some(node) = doc.get_element_by_id(&super::row::id_of(at)) {
@@ -221,7 +208,7 @@ pub fn to(nova: &mut Nova, id: ServerId) {
 
 /// What the person took over from the page of its maker. It goes into the key store and is tried at once.
 pub fn brings(nova: &mut Nova, address: &str, words: &str) {
-    change(nova, |page, d| page.connected.adds.brings(d, address, words));
+    links(nova, |page, d| page.connected.adds.brings(d, address, words));
 }
 
 /// It was sent off and has no answer yet.
@@ -239,7 +226,7 @@ pub fn refused(nova: &Nova) -> Option<String> {
 
 /// The same mailbox with another password.
 fn again(nova: &mut Nova, address: &str) {
-    change(nova, |page, d| page.connected.adds.again(d, address));
+    links(nova, |page, d| page.connected.adds.again(d, address));
     asks(nova, None, None);
 }
 
@@ -249,7 +236,7 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
         // One that was taken out of Nova before is wanted again.
         Does::Run(command) if let Row::Agent(at) = row => {
             let missing = agent(&nova.desk, at).filter(|it| it.is() == Is::Missing).map(|it| it.name.clone());
-            // Beside another computer it runs behind this list, and its row finds out by itself.
+            // Beside another computer it runs behind this page, and its row finds out by itself.
             if first::round::takes(nova, row, does) {
                 return;
             }
@@ -266,7 +253,7 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
             first::round::shows(nova, &name)
         }
         Does::Terminal => first::shows_github(nova),
-        Does::Back(at) => change(nova, |_, d| {
+        Does::Back(at) => links(nova, |_, d| {
             if let Some(it) = agent(d, *at).cloned() {
                 d.take_in(&it.name)
             }
@@ -278,10 +265,10 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
             if matches!(row, Row::This | Row::Computer(_) | Row::Way) {
                 nova.retry_connections();
             }
-            change(nova, |_, d| ask(d, row));
+            links(nova, |_, d| ask(d, row));
         }
         Does::Key(id) => {
-            change(nova, |page, d| {
+            links(nova, |page, d| {
                 if let Some(it) = d.server(*id).cloned() {
                     page.connected.adds.key(d, &it)
                 }
@@ -298,14 +285,14 @@ pub fn act(nova: &mut Nova, row: Row, does: &Does) {
             first::looks(nova);
         }
         Does::Renew(at) => {
-            change(nova, |_, d| {
+            links(nova, |_, d| {
                 if let (Some(it), Some(here)) = (agent(d, *at).cloned(), here(d)) {
                     d.renew(here, &it.name)
                 }
             });
         }
         Does::Code => {
-            let page = change(nova, |page, _| page.connected.page().map(Into::into));
+            let page = links(nova, |page, _| page.connected.page().map(Into::into));
             devices::offer(nova, page);
         }
     }
@@ -316,10 +303,11 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
     open(nova, List::Connected);
     let name = name.to_owned();
     nova.later(move |doc, _| {
-        // The sheet comes with the next picture.
+        // The page comes with the next picture.
         soon(doc, move |n| {
             let Some(at) = agents(&n.desk).iter().position(|it| it.name == name) else { return };
             let row = Row::Agent(at);
+            links(n, |page, _| (page.at, page.open) = (Some(At::Connected(row)), Some(At::Connected(row))));
             n.later(move |doc, _| {
                 if let Some(node) = doc.get_element_by_id(&id_of(row)) {
                     doc.scroll_into_view(node, ScrollBlock::Nearest);
@@ -347,7 +335,7 @@ fn choose(nova: &mut Nova, at: usize) {
 
 /// This is the program of the agent from now on. Nothing: Nova looks for it. Empty: it does not use it.
 fn uses(nova: &mut Nova, at: usize, file: Option<&str>) {
-    change(nova, |_, d| {
+    links(nova, |_, d| {
         if let (Some(it), Some(here)) = (agent(d, at).cloned(), here(d)) {
             d.choose_program(here, &it.name, file)
         }
@@ -362,176 +350,134 @@ pub fn is_wanted(nova: &mut Nova, row: Row, name: &str) {
     nova.act(|d| d.take_in(name));
 }
 
-pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let all: Vec<_> =
-        page.connected.rows().iter().copied().filter(|row| plugin_of(&nova.desk, *row).is_none()).collect();
-    let all = &*all;
-    let has = |n| all.iter().any(|row| row.group() == n);
-    let several = works::several(&nova.desk);
-    let of = |n: usize| all.iter().copied().filter(|row| row.group() == n).collect::<Vec<_>>();
-    let nothing = |_: &mut Document, at| at;
-    // While one types, what fits stands under the field.
-    let more = page.plugs.words.trim().is_empty();
-    let removed = page.gone.iter().any(|it| matches!(it.what, super::What::Server(_)));
-    ui!(retain doc, at =>
-        <div class="plugs">
-            {|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}
-            if several {
-                <div on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| rests(n, false))}>{|doc: &mut Document, at| places::draw(doc, at, nova, page)}</div>
-                <div>{|doc: &mut Document, at| crate::pages::signed::rows(doc, at, nova)}</div>
-            } else {
-                if !nova.desk.plugins.is_empty() {
-                    <h2 class="head plug-head">"Plugins"</h2>
-                    for plugin in works::plugins(&nova.desk).iter(), key = plugin.id.to_string() {
-                        <div>{|doc: &mut Document, at| with_plugin(doc, at, nova, page, plugin)}</div>
-                    }
-                }
-                if has(0) || removed { <div>{|doc: &mut Document, at| group(doc, at, nova, page, (HEADS[0], &of(0)), (false, false, true), nothing)}</div> }
-                <div>{|doc: &mut Document, at| crate::pages::signed::rows(doc, at, nova)}</div>
-                if page.skills.any() { <div>{|doc: &mut Document, at| skills::draw(doc, at, &nova.desk, page)}</div> }
-                if has(1) { <div>{|doc: &mut Document, at| group(doc, at, nova, page, (HEADS[1], &of(1)), (true, false, false), nothing)}</div> }
-            }
-            if has(2) { <div>{|doc: &mut Document, at| group(doc, at, nova, page, (HEADS[2], &of(2)), (false, true, false), nothing)}</div> }
-            <div>{|doc: &mut Document, at| devices::draw(doc, at, nova)}</div>
-            <div>{|doc: &mut Document, at| extensions::rows(doc, at, nova)}</div>
-            // What one has stands first, and what one could have behind all of it.
-            if more {
-                <h3 class="head plug-head">"Add a service"</h3>
-                <div>{|doc: &mut Document, at| connect::most(doc, at, nova, page, None)}</div>
-            }
-            <div class="centre-ends">
-                if more {
-                    if cfg!(target_os = "macos") && !came::has(nova, "messages") { <button id="add-messages" class="act bare need-quiet" title="Messages on this Mac" on:click={press(came::adds_messages)}><i:plus/>"Messages"</button> }
-                    <button id="add-meetings" class="act bare need-quiet" title="A folder of meetings" on:click={press(came::adds_meetings)}><i:plus/>{if came::has(nova, "meetings") { "More meetings" } else { "Meetings" }}</button>
-                }
-                if extensions::more(nova) { <button id="extension" class="act bare need-quiet" aria-label="Add an extension" on:click={press(extensions::offers)}><i:plus/>"Add an extension"</button> }
-                {|doc: &mut Document, at| crate::pages::ends(doc, at, nova)}
-            </div>
-        </div>
-    )
+/// Somebody is at the left part with the pointer. What changes its group meanwhile goes there when they left.
+pub(super) fn rests(nova: &mut Nova, on: bool) {
+    links(nova, |page, _| (page.under, page.left_at) = (on, page.at));
 }
 
-/// Somebody is at the list with the pointer. What changes its group meanwhile goes there when they left.
-fn rests(nova: &mut Nova, on: bool) {
-    change(nova, |page, _| (page.under, page.left_at) = (on, page.at));
+/// One line of the page: what it is, how it stands and what one can do about it.
+pub(super) struct Line {
+    pub at: At,
+    pub name: String,
+    pub mark: Mark,
+    /// How it stands, as one reads it.
+    pub about: String,
+    /// The same in full: what an eye sees by itself, like that it works, is said here.
+    pub told: String,
+    /// What is not usual about it: where it works when that is not everywhere, that agents may change things there.
+    pub ends: Vec<String>,
+    pub silent: Option<Ms>,
+    /// Something is wrong with it, and a sign-in would mend that.
+    pub bad: bool,
+    pub signs: bool,
+    /// Somebody asks it right now how it is.
+    pub asked: bool,
+    /// Its sign-in runs, and may wait for the person in the browser.
+    pub goes: bool,
+    /// It is not in use, or not here.
+    pub idle: bool,
+    /// Somebody just connected it.
+    pub just: bool,
+    pub act: Option<(String, Press)>,
 }
 
-/// A plugin and what came with it. Its row says how its servers stand, as theirs would. What it is made of, and the way to
-/// remove it, are only on the computer that has it.
-pub(super) fn with_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, plug: &Plugged) -> NodeId {
-    let (d, id) = (&nova.desk, plug.id);
-    let own = d.plugins.iter().find(|it| it.id == id);
-    let it = plug;
-    let gone = places::away(d, plug.place);
-    let on = plug.place.needs.map(|at| format!("Works through {}", d.nick(at)));
-    let servers: Vec<_> = it
-        .servers
-        .iter()
-        .filter_map(|id| d.server(*id))
-        .map(|it| (it, page.connected.stands(d, Row::Server(it.id))))
-        .collect();
+impl Line {
+    /// All of it, for who has it read aloud.
+    pub fn heard(&self) -> String {
+        self.heard_with(&self.told)
+    }
+
+    /// The same, with these words for how it stands.
+    fn heard_with(&self, told: &str) -> String {
+        let needs = if self.asked { "being checked" } else if self.bad { "needs you" } else { "" };
+        // Through which computer it works is in the sentence, too.
+        let ends = self.ends.iter().map(|it| &**it).filter(|it| !self.told.contains(*it) && *it != self.about && !it.starts_with("Through "));
+        listed(&[&*self.name, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
+    }
+
+    /// With a time in it, it is said anew each time that this is another one.
+    pub fn hears(&self, doc: &mut Document, node: NodeId) {
+        let Some(then) = self.silent else { return };
+        // The words of the time come into this place.
+        let whole = self.heard_with("\0");
+        clock::names(doc, node, "aria-label", then, move |ms| whole.replace('\0', &words::silent(ms)));
+    }
+}
+
+/// A plugin and what came with it. Its line says how its servers stand, as theirs would.
+pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
+    let d = &nova.desk;
+    let own = d.plugins.iter().find(|own| own.id == it.id);
+    let servers: Vec<_> = servers_of(d, page, it);
     let bad = servers.iter().find(|(_, stands)| stands.bad);
-    let issue = own.and_then(|it| it.issue.as_deref());
-    let says = gone.as_ref().map(Absent::says);
-    let place = says.as_deref().or(on.as_deref());
-    let about = issue.or(place).or(bad.map(|(_, stands)| &*stands.about)).unwrap_or_default();
+    let issue = own.and_then(|it| it.issue.clone());
+    let place = places::away(d, it.place)
+        .map(|it| it.says())
+        .or_else(|| it.place.needs.map(|at| format!("Through {}", d.nick(at))));
     let bad = bad.filter(|_| place.is_none());
-    let action = bad.filter(|_| issue.is_none()).and_then(|(server, stands)| {
+    let act = bad.filter(|_| issue.is_none()).and_then(|(server, stands)| {
         let (row, (words, does)) = (Row::Server(server.id), stands.does.clone()?);
-        Some((words, press(move |n| act(n, row, &does))))
+        Some((words.to_string(), press(move |n| act(n, row, &does)) as Press))
     });
     let waits = servers.iter().any(|(it, _)| it.on && it.works == Works::Trying);
+    let wrong = issue.is_some() || bad.is_some();
+    Line {
+        at: At::Plugin(it.id),
+        name: it.name.clone(),
+        mark: if waits { Mark::Waits } else { Mark::Is(Some(Of::Agents), Icon::Puzzle) },
+        about: issue.clone().or_else(|| bad.map(|(_, stands)| seen(&stands.about))).unwrap_or_default(),
+        told: issue.or_else(|| servers.first().map(|(_, stands)| bad.map_or(stands, |it| &it.1).about.clone())).unwrap_or_default(),
+        ends: place.into_iter().collect(),
+        silent: None,
+        bad: wrong,
+        signs: act.is_some(),
+        asked: false,
+        goes: false,
+        idle: false,
+        just: false,
+        act,
+    }
+}
+
+pub(super) fn is_bad(d: &Desk, page: &Page, it: &Plugged) -> bool {
+    let issue = d.plugins.iter().any(|own| own.id == it.id && own.issue.is_some());
+    issue || it.place.needs.is_none() && servers_of(d, page, it).iter().any(|(_, stands)| stands.bad)
+}
+
+fn servers_of<'a>(d: &'a Desk, page: &Page, it: &Plugged) -> Vec<(&'a Server, Stands)> {
+    let all = it.servers.iter().filter_map(|id| d.server(*id));
+    all.map(|it| (it, page.connected.stands(d, Row::Server(it.id)))).collect()
+}
+
+/// What a plugin is made of, and the way to remove it, are only on the computer that has it.
+pub(super) fn of_plugin(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Plugged) -> NodeId {
+    let (d, id) = (&nova.desk, it.id);
+    let own = d.plugins.iter().find(|it| it.id == id);
+    let servers = servers_of(d, page, it);
     let parts = own.map(|it| &it.parts[..]).unwrap_or_default();
     let part_of = |part: &&String| servers.is_empty() || !part.starts_with("Server ");
-    plug_row(
-        doc,
-        at,
-        page,
-        At::Plugin(id),
-        "row-of plug-row",
-        false,
-        if waits { Mark::Waits } else { Mark::Nothing },
-        gone.as_ref(),
-        (&it.name, about, None, if bad.is_some() { "needs you" } else { "" }),
-        None,
-        (&[], (about.is_empty() || issue.is_none() && on.is_some() && gone.is_none()) && !waits, false),
-        action.as_ref().map(|(words, does)| (&**words, false, Press::clone(does))),
-        |doc, at| {
-            ui!(retain doc, at =>
+    ui!(retain doc, at =>
+        <div class="centre-says">
+            for part in parts.iter().filter(part_of), key = part.clone() { <code>{part}</code> }
+            for (server, stands) in servers.iter(), key = server.id.to_string() {
                 <div class="centre-says">
-                    for part in parts.iter().filter(part_of), key = part.clone() { <code>{part}</code> }
-                    for (server, stands) in servers.iter(), key = server.id.to_string() {
-                        <div class="centre-says">
-                            if servers.len() > 1 { <b>{&server.name}</b> }
-                            {|doc: &mut Document, at| more(doc, at, nova, page, Row::Server(server.id), stands)}
-                        </div>
-                    }
-                    if own.is_some() { <div class="centre-ways"><button id="remove-plugin" class="act" on:click={press(move |n| n.act(|d| d.ask_server(AskServer::RemovePlugin { id })))}>"Remove"</button></div> }
+                    if servers.len() > 1 { <b>{&server.name}</b> }
+                    {|doc: &mut Document, at| more(doc, at, nova, page, Row::Server(server.id), stands)}
                 </div>
-            )
-        },
+            }
+            if own.is_some() { <div class="centre-ways"><button id="remove-plugin" class="act" on:click={press(move |n| n.act(|d| d.ask_server(AskServer::RemovePlugin { id })))}>"Remove"</button></div> }
+        </div>
     )
 }
 
-/// Rows under their head. `agents`: one can add an agent there. `computers`: and a device. `gone`: what was just removed
-/// has its way back there. `more` stands behind the rows.
-pub(super) fn group(
-    doc: &mut Document,
-    at: NodeId,
-    nova: &Nova,
-    page: &Page,
-    (head, all): (&'static str, &[Row]),
-    (agents_here, computers, gone): (bool, bool, bool),
-    more: impl Fn(&mut Document, NodeId) -> NodeId,
-) -> NodeId {
-    // Some are here and some are not. Without any here all stand there by themselves.
-    let agents = agents(&nova.desk);
-    let others = agents.iter().any(|it| it.version.is_some()) && agents.iter().any(|it| it.version.is_none());
-    let removed = page.gone_of(|w| matches!(w, What::Server(_)));
-    // White calls for one. Several that may be left as they are do not.
-    let calls = |row: &&Row| {
-        let it = page.connected.stands(&nova.desk, **row);
-        it.bad && it.does.is_some()
-    };
-    // The press for all of them stands over the list and is the main one.
-    let of_all =
-        || crate::first::round::of_all(nova) || page.connected.sum(&nova.desk).is_some_and(|it| it.lacks.len() > 1);
-    let only = all.iter().filter(calls).nth(1).is_none() && !of_all();
-    // Under the first of them, and never again once it has an answer.
-    let news = |row: &Row| matches!(page.connected.stands(&nova.desk, *row).does, Some((_, Does::Renew(_))));
-    let asks = all.iter().copied().find(|row| row.group() == 1 && nova.desk.asks_about_updates() && news(row));
-    ui!(retain doc, at =>
-        <div role="group" aria-label={head}>
-            <div class="plug-kind">
-                <h2 class="head plug-head">{head}</h2>
-                if agents_here && others { <button id="add-agent" class="act bare need-quiet" aria-expanded={page.connected.every.to_string()} on:click={press(|n| change(n, |page, _| page.connected.every ^= true))}><i:plus/>"Add an agent"</button> }
-                if computers {
-                    <button id="join" class="act bare need-quiet" on:click={press(devices::join)}>"I have a link"</button>
-                    <button id="add-device" class="act bare need-quiet" aria-label="Add a device" on:click={press(|n| devices::offer(n, None))}><i:plus/>"Add a device"</button>
-                }
-            </div>
-            for row in all.iter().copied().filter(|row| !page.removing(At::Connected(*row))), key = id_of(row) {
-                <div>
-                    {|doc: &mut Document, at| one(doc, at, nova, page, row, only)}
-                    if asks == Some(row) {
-                        <div class="centre-says plug-more plug-asks" role="group" aria-label={KEEPS}>
-                            <p title={RESTS}>{KEEPS}</p>
-                            <div class="centre-ways">
-                                <button id="updates-yes" class="act" on:click={press(|n| change(n, |_, d| d.asked_updates(true)))}>"Yes"</button>
-                                <button id="updates-no" class="act bare need-quiet" on:click={press(|n| change(n, |_, d| d.asked_updates(false)))}>"No"</button>
-                            </div>
-                        </div>
-                    }
-                </div>
-            }
-            {|doc: &mut Document, at| more(doc, at)}
-            if gone {
-                for it in removed.iter(), key = format!("gone-{}", it.id) {
-                    <div>{|doc: &mut Document, at| undo_just(doc, at, it)}</div>
-                }
-            }
-        </div>
-    )
+/// Somebody signs in to it right now, or its program comes for that.
+pub(super) fn goes(d: &Desk, page: &Page, row: Row) -> bool {
+    match row {
+        Row::Agent(at) => agent(d, at).is_some_and(|it| page.connected.signs.contains_key(&it.name)),
+        Row::Server(id) => d.server(id).is_some_and(|it| it.on && it.login == Some(Login::Waiting)),
+        Row::GitHub => page.connected.gets == Gets::Runs,
+        _ => false,
+    }
 }
 
 /// There is something to check: this computer alone, and agents that are not here, are nothing.
@@ -546,11 +492,11 @@ pub(super) fn could_check(d: &Desk, page: &Page) -> bool {
 pub(super) fn checks(nova: &mut Nova) {
     devices::look(nova);
     let relay = nova.see::<Devices>().any();
-    change(nova, |page, d| page.connected.check(d, relay));
+    links(nova, |page, d| page.connected.check(d, relay));
 }
 
 pub(super) fn copies(nova: &mut Nova) {
-    let text = change(nova, |page, d| page.connected.report(d, env!("CARGO_PKG_VERSION")));
+    let text = links(nova, |page, d| page.connected.report(d, env!("CARGO_PKG_VERSION")));
     copy(nova, text);
 }
 
@@ -685,7 +631,7 @@ pub fn plug_row(
             <div class="plug-line">
                 <button ref={&mut button} class="entry plug-entry" aria-expanded={open.to_string()} aria-label={label.cloned()}
                     on:click={press(move |n| {
-                        change(n, |page, _| page.toggle(row));
+                        links(n, |page, _| page.toggle(row));
                         // Whoever looks at a computer that is away wants it there.
                         if matches!(row, At::Connected(Row::Computer(_))) { n.retry_connections(); }
                         // What one can do with it stands at its end.
@@ -719,7 +665,7 @@ pub fn plug_row(
     node
 }
 
-pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row: Row, only: bool) -> NodeId {
+pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     let d = &nova.desk;
     let it = page.connected.stands(d, row);
     let known = known(d, row);
@@ -727,20 +673,14 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     // What this computer says of its own part is not true of the other one's.
     let ours = places::is_here(d, place_of);
     let server = if let Row::Server(id) = row { d.server(id) } else { None };
-    let (new, just) = match (server, row) {
-        (Some(it), _) => (page.plugs.is_new(it.id), page.plugs.is_just(it.id)),
-        (_, Row::Agent(at)) => (false, agent(d, at).is_some_and(|it| page.plugs.is_signed(&it.name))),
-        _ => (false, false),
+    let just = match (server, row) {
+        (Some(it), _) => page.plugs.is_just(it.id),
+        (_, Row::Agent(at)) => agent(d, at).is_some_and(|it| page.plugs.is_signed(&it.name)),
+        _ => false,
     };
     let mailbox = server.is_some_and(|it| it.reach.mailbox().is_some());
     let good = !it.bad && !it.idle;
     let title = known.filter(|_| !mailbox).map_or_else(|| it.title.clone(), |it| it.name.into());
-    // GitHub is no server, and says there only that it is signed in.
-    let about =
-        known.filter(|_| good && ours && server.is_none()).map_or_else(|| it.about.clone(), |it| it.what.into());
-    // The head over it says so already, and its button. Its label still does.
-    let said = works::several(d) && place_of.at == works::Where::SignIn && about.eq_ignore_ascii_case("not signed in");
-    let about = if said { String::new() } else { about };
     let waits = asking(d, row)
         || matches!(row, Row::Agent(at) if agent(d, at).is_some_and(|it| it.renewing || page.connected.signs.contains_key(&it.name)))
         || row == Row::GitHub && it.idle && page.connected.gets == Gets::Runs
@@ -755,97 +695,89 @@ pub(super) fn one(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, row:
     let elsewhere = server.and_then(|it| d.host_of(it.id.0)).filter(|h| Some(*h) != here(d));
     // It is here too by now, and only its place waits for the pointer.
     let elsewhere = elsewhere.filter(|_| here(d).is_none() || place_of.at != works::Where::Here);
-    // At its end only what is unusual is said. Whatever works has its tick.
-    let gone = match row {
-        Row::Computer(at) => d.absent(at),
-        // Signed out there is another thing, and one can do something about it.
-        _ => it.away.or(elsewhere).and_then(|h| d.absent(h)).filter(|who| about == who.says()),
-    };
+    // At its end only what is unusual is said. Whatever works says nothing.
+    let gone = it.away.or(elsewhere).and_then(|h| d.absent(h)).filter(|who| it.about == who.says());
     let state = match (server, row) {
-        (Some(it), _) if good && ours && !just && !mailbox => reach(d, it),
+        (Some(it), _) if good && ours && !mailbox => reach(d, it),
+        // There is something newer, or something is in its way.
+        (_, Row::Agent(at)) if good && ours && it.does.is_some() => match agent(d, at) {
+            Some(it) if it.stuck.is_empty() && !it.newer.is_empty() => format!("{} is there", it.newer),
+            _ => it.about.clone(),
+        },
         // Of one alone that is no news.
         (_, Row::Agent(at))
-            if good
-                && ours
-                && !just
-                && begins(d, at)
-                && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
+            if good && ours && begins(d, at) && agents(d).iter().filter(|it| it.version.is_some()).count() > 1 =>
         {
             "Default agent".into()
         }
+        (_, Row::This) => "This one".into(),
+        // A computer that is away is nothing to mend.
+        _ if row.group() == 2 && !good && it.silent.is_none() => seen(&it.about),
+        _ if it.idle => seen(&it.about),
         _ => String::new(),
     };
-    let writes = if server.is_some_and(|it| it.writes) && good && !just { "Agents may change things" } else { "" };
+    let writes = if server.is_some_and(|it| it.writes) && good { "Agents may change things" } else { "" };
     let differs = if let (Row::Agent(which), Some(home)) = (row, here(d)) {
         agent(d, which).map_or("", |it| may_one::differs(d, home, &it.name))
     } else {
         ""
     };
-    let place = elsewhere
-        .and_then(|h| d.computer_of(h))
-        .filter(|it| ours && gone.is_none() && !about.contains(*it))
-        .unwrap_or("");
-    let extra = if asking(d, row) {
-        "being checked"
-    } else if said {
-        "not signed in, needs you"
-    } else if it.bad {
-        "needs you"
-    } else {
-        ""
-    };
+    let through = place_of.needs.filter(|_| place_of.at == works::Where::There && gone.is_none());
+    let through = through.or(elsewhere.filter(|_| ours && gone.is_none()));
+    let through = through.map(|at| format!("Through {}", d.nick(at)));
+    let away = gone.as_ref().map(Absent::says);
     let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();
-        (&**words, it.bad && only, press(move |n| act(n, row, &does)))
+        (words.to_string(), press(move |n| act(n, row, &does)) as Press)
     });
     // When it is the same as the name, that stands there already.
     let short = |nick: &str| if nick == title { "Short name".into() } else { format!("Short name: {nick}") };
-    let called = computer(d, row).map(|at| (at, short(&d.nick(at))));
     let action = action.or_else(|| {
-        called.as_ref().map(|(at, words)| {
-            let at = *at;
-            (
-                &**words,
-                false,
-                press(move |n| {
-                    change(n, |page, _| page.open = Some(At::Connected(row)));
-                    super::write(n, Field::Nick(at));
-                }),
-            )
-        })
+        let at = computer(d, row)?;
+        let does = press(move |n| {
+            links(n, |page, _| page.open = Some(At::Connected(row)));
+            super::write(n, Field::Nick(at));
+        });
+        Some((short(&d.nick(at)), does))
     });
     // Whose sign-in it is can be changed where one sees that there is one.
     let action = action.or_else(|| {
         let (Row::Agent(which), Some(on)) = (row, here(d)) else { return None };
         let agent = agent(d, which).filter(|_| good && ours)?;
         if programs::takes_others(&agent.name) {
-            return Some(("Add a plan", false, press(move |n| offers(n, which, row))));
+            return Some(("Add a plan".into(), press(move |n| offers(n, which, row))));
         }
         let agent = agent.accounts.as_ref().map(|_| agent.name.clone())?;
         let under = format!("does-{}", id_of(row));
-        Some((
-            accounts::SWITCH,
-            false,
-            press(move |n| {
-                accounts::open(n, on, agent.clone(), Under::Row { pressed: under.clone(), wide: accounts::WIDE }, None)
-            }),
-        ))
+        let does = press(move |n| {
+            accounts::open(n, on, agent.clone(), Under::Row { pressed: under.clone(), wide: accounts::WIDE }, None)
+        });
+        Some((accounts::SWITCH.into(), does))
     });
-    plug_row(
-        doc,
-        at,
-        page,
-        At::Connected(row),
-        "row-of plug-row",
-        new,
-        if waits { Mark::Waits } else { picture(d, row, known) },
-        gone.as_ref(),
-        (&title, &about, None, extra),
-        it.silent,
-        (&[writes, differs, &state, place], good && !waits, just),
-        action,
-        |doc, at| more(doc, at, nova, page, row, &it),
-    )
+    // What is missing says the press already, and by the name that one gets it under.
+    let gets = it.does.as_ref().filter(|_| it.bad).and_then(|(words, _)| words.strip_prefix("Get "));
+    // GitHub is no server, and says there only that it is signed in.
+    let what = known.filter(|_| good && ours && server.is_none()).map(|it| it.what.to_owned());
+    Line {
+        at: At::Connected(row),
+        about: gets.map_or_else(|| seen(&it.about), |it| format!("Needs {it}")),
+        mark: if waits { Mark::Waits } else { picture(d, row, known) },
+        told: gets.map(|it| format!("Needs {it}")).or(what).unwrap_or_else(|| it.about.clone()),
+        ends: [away.or(through).unwrap_or_default(), writes.into(), differs.into(), state]
+            .into_iter()
+            .filter(|it| !it.is_empty())
+            .collect(),
+        silent: it.silent,
+        // One that is away or asleep is not broken.
+        bad: it.bad && row.group() < 2,
+        signs: it.does.as_ref().is_some_and(|(_, does)| !matches!(does, Does::Page(_) | Does::Look)),
+        asked: asking(d, row),
+        goes: goes(d, page, row),
+        idle: it.idle,
+        just,
+        name: title,
+        act: action,
+    }
 }
 
 /// The end of a row: what is unusual about it, and the tick of what works. New: it says so in green.
@@ -918,7 +850,7 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
     if there && !stands.bad && !begins(d, at) {
         let name = it.name.clone();
         first.push(way("usual", "Use it for new sessions", move |n| {
-            change(n, |_, d| {
+            links(n, |_, d| {
                 if let Some(h) = here(d) {
                     d.begin_with(h, &name)
                 }
@@ -1089,7 +1021,7 @@ pub(super) fn of_server(
         && it.works != Works::Trying
         && !nova_desk::brings::changed(it)
     {
-        first.push(way("try", "Try it again", move |n| change(n, |_, d| ask(d, Row::Server(id)))));
+        first.push(way("try", "Try it again", move |n| links(n, |_, d| ask(d, Row::Server(id)))));
     }
     if it.login == Some(Login::Saved) {
         rest.push((Icon::X, ("sign-out", "Sign out".into(), does(DoServer::SignOut { id }))));
@@ -1098,7 +1030,7 @@ pub(super) fn of_server(
         rest.push((Icon::Pencil, way("password", "Another password", move |n| again(n, &address))));
     }
     if tools {
-        first.push(way("tools", "What it can do", move |n| change(n, |page, _| page.tools = (!named).then_some(id))));
+        first.push(way("tools", "What it can do", move |n| links(n, |page, _| page.tools = (!named).then_some(id))));
     }
     if !it.brings.is_empty() {
         let text = nova_desk::brings::report(it);
@@ -1106,7 +1038,7 @@ pub(super) fn of_server(
     }
     // What came with a plugin goes with it.
     if plugin_of(d, Row::Server(id)).is_none() {
-        rest.push((Icon::Trash, way("remove", "Remove", move |n| change(n, |page, d| page.remove_server(d, id)))));
+        rest.push((Icon::Trash, way("remove", "Remove", move |n| links(n, |page, d| page.remove_server(d, id)))));
     }
     ui!(retain doc, at =>
         <div class="centre-says">

@@ -214,7 +214,7 @@ fn connections(s: &mut Screen) {
 }
 
 fn kind(s: &Screen, name: &str) -> NodeId {
-    s.one(&format!(".plugs [role=\"group\"][aria-label=\"{name}\"]"))
+    s.one(&format!(".shop [role=\"group\"][aria-label=\"{name}\"]"))
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn many_plans_have_one_number_each_and_one_name_for_each_maker() {
 fn twelve_services_and_four_computers_say_only_what_is_unusual() {
     let mut s = everybody();
     connections(&mut s);
-    let says = s.says(".plugs");
+    let says = s.says(".shop");
     assert!(!says.contains("Awake"), "the tick says it: {says}");
     assert_eq!(says.matches("Agents may change things").count(), 1, "{says}");
     assert_eq!(says.matches("Linear").count(), 1, "what one has is not offered once more: {says}");
@@ -381,7 +381,7 @@ fn pictures_of_ten_agents() {
     connections(&mut s);
     for at in SIZES {
         size(&mut s, at);
-        to(&mut s, ".plugs [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
+        to(&mut s, ".shop [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
         s.shots("plenty-agents", &[at], 400.0);
     }
 }
@@ -437,7 +437,7 @@ fn pictures_of_twelve_services_and_four_computers() {
     for at in SIZES {
         size(&mut s, at);
         for (name, of) in [("services", "Services"), ("computers", "Computers")] {
-            to(&mut s, &format!(".plugs [aria-label=\"{of}\"]"));
+            to(&mut s, &format!(".shop [aria-label=\"{of}\"]"));
             s.shots(&format!("plenty-{name}"), &[at], 400.0);
         }
     }

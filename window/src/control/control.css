@@ -18,6 +18,8 @@
 .set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
 .set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
 .set-list.on { font: var(--name); }
+.set-tabs { display: contents; }
+#to-connections .ico { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
 @container set (min-width: 800px) {
   .set-lists { width: 196px; gap: 4px; padding: 16px 0 16px 16px; }
   .set-page { padding-right: 20px; }
@@ -361,8 +363,8 @@
   .centre.set { flex-direction: column; }
   /* One row that goes on sideways, as `several` looks. */
   .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 12px); margin: 10px 6px 0 14px; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .set-lists > .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
-  .set-lists > .set-list.on { background: var(--picked); color: var(--words); }
+  .set-lists .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
+  .set-lists .set-list.on { background: var(--picked); color: var(--words); }
   .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
   /* Under its words, from one edge to the other. */

@@ -12,7 +12,7 @@ use stencil_ui::{Document, NodeId, ui};
 
 use super::connect::typed;
 use super::row::{Back, switch, was};
-use super::{At, Mine, Page, change, connected};
+use super::{At, Links, Page, links, connected};
 use crate::float::Under;
 use crate::marks::{self, listed};
 use crate::nova::Nova;
@@ -95,8 +95,6 @@ pub struct Skills {
     /// Those to be looked at, by who may change something.
     pub wants: Vec<WorkspaceId>,
     all: bool,
-    /// Beside another computer they stand behind one line until one wants to see them.
-    open: bool,
     /// The link that one looks into, and for which project. Another word is typed, and nobody looks there any more.
     pub look: Option<(WorkspaceId, String)>,
 }
@@ -228,14 +226,6 @@ impl Skills {
         self.rows.iter().filter_map(Row::key).count()
     }
 
-    pub fn open(&self) -> bool {
-        self.open && !self.rows.is_empty()
-    }
-
-    pub fn opens(&mut self, open: bool) {
-        self.open = open;
-    }
-
     pub fn any(&self) -> bool {
         !self.rows.is_empty() || !self.before.is_empty() || self.trouble.is_some()
     }
@@ -279,7 +269,7 @@ pub fn look(nova: &mut Nova, link: &str) {
 }
 
 fn look_in(nova: &mut Nova, project: WorkspaceId, link: &str) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.skills.look = Some((project, link.to_owned()));
         d.ask_skill_links(project, link);
     });
@@ -327,7 +317,7 @@ pub fn found(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
                     } else {
                         <button class="act main" aria-label={format!("Add {}", it.name)} on:click={press({
                             let it: SkillLink = it.clone();
-                            move |n| change(n, |_, d| d.add_skill(project, it.clone()))
+                            move |n| links(n, |_, d| d.add_skill(project, it.clone()))
                         })}>{if d.skill_adding(project, it) { "Adding" } else { "Add" }}</button>
                     }
                 </div>
@@ -339,7 +329,7 @@ pub fn found(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
 
 /// Into which project it goes.
 fn projects(nova: &mut Nova) {
-    let Some((now, link)) = nova.see::<Mine>().0.borrow().skills.look.clone() else { return };
+    let Some((now, link)) = nova.see::<Links>().0.borrow().skills.look.clone() else { return };
     let all = nova.desk.projects().into_iter().filter(|p| !p.away);
     let one = |p: nova_desk::Project| {
         let (id, link) = (p.id, link.clone());
@@ -376,10 +366,10 @@ pub fn ends(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
         <div class="skills-ends">
             if let Some(why) = &skills.trouble { <p class="skills-trouble">{why}</p> }
             if shown < all {
-                <button id="skills-all" class="act bare need-quiet" on:click={press(|n| change(n, |page, _| page.skills.all = true))}>{format!("Show all {all}")}</button>
+                <button id="skills-all" class="act bare need-quiet" on:click={press(|n| links(n, |page, _| page.skills.all = true))}>{format!("Show all {all}")}</button>
             }
             if !skills.before.is_empty() {
-                <div class="centre-ways"><button id="skills-gone" class="act bare need-quiet" aria-expanded={skills.sees_before.to_string()} on:click={press(|n| change(n, |page, _| page.skills.sees_before ^= true))}>{format!("Removed, {}", skills.before.len())}</button></div>
+                <div class="centre-ways"><button id="skills-gone" class="act bare need-quiet" aria-expanded={skills.sees_before.to_string()} on:click={press(|n| links(n, |page, _| page.skills.sees_before ^= true))}>{format!("Removed, {}", skills.before.len())}</button></div>
                 {|doc: &mut Document, at| rolls(doc, at, skills.sees_before, |doc, at| ui!(retain doc, at =>
                     <div class="skills-gone" role="group" aria-label="Removed skills">
                         <p>"Kept for 30 days"</p>
@@ -417,7 +407,7 @@ fn is_away(doc: &mut Document, at: NodeId, it: &Absent) -> NodeId {
 /// In place of one that was taken away.
 fn went(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &Went) -> NodeId {
     let (project, id) = (it.project, it.id);
-    let does = || press(move |n| change(n, |_, d| d.bring_skill(project, id)));
+    let does = || press(move |n| links(n, |_, d| d.bring_skill(project, id)));
     let says = match it.is {
         Is::Going => "Removing".into(),
         Is::Gone => format!("Removed{}", which(d, "from", it.host)),
@@ -518,7 +508,7 @@ fn removes(doc: &mut Document, at: NodeId, d: &Desk, skill: &Skill, project: Wor
     ui!(retain doc, at =>
         <button class="act bare" data-does="remove" aria-label={&heard} on:click={press({
             let skill = skill.clone();
-            move |n| change(n, |_, d| d.remove_skill(project, &skill))
+            move |n| links(n, |_, d| d.remove_skill(project, &skill))
         })}>"Remove"</button>
     )
 }
@@ -546,7 +536,7 @@ fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: 
                     if it.is == Is::Gone && on.away.is_none() {
                         <button class="act bare need-undo" aria-label={&back} on:click={press({
                             let (project, id) = (it.project, it.id);
-                            move |n| change(n, |_, d| d.bring_skill(project, id))
+                            move |n| links(n, |_, d| d.bring_skill(project, id))
                         })}>{"Bring back"}if key { <kbd>"Z"</kbd> }</button>
                     }
                 } else if let Some((project, _)) = on.goes { {|doc: &mut Document, at| removes(doc, at, d, skill, project, on)} }
@@ -609,7 +599,7 @@ fn one(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, it: &One) -> NodeI
                                         if let Some((it, (project, _))) = ends.and_then(|it| Some((it, it.goes?))) { {|doc: &mut Document, at| removes(doc, at, d, skill, project, it)} }
                                         {|doc: &mut Document, at| {
                                             let (skill, heard) = (skill_id.clone(), format!("{name} in {}", p.name));
-                                            switch(doc, at, &format!("skill-in-{project}"), &heard, on, move |n| change(n, |_, d| d.switch_skill(project, skill.clone(), !on)))
+                                            switch(doc, at, &format!("skill-in-{project}"), &heard, on, move |n| links(n, |_, d| d.switch_skill(project, skill.clone(), !on)))
                                         }}
                                     </div>
                                 )

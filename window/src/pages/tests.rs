@@ -2970,7 +2970,7 @@ fn bring_over_stands_at_the_websites_or_else_with_what_one_can_add() {
     page(&mut s);
     s.press("#connections");
     assert!(s.all(".plug-sites .plug-head").is_empty());
-    assert_eq!(s.all(".plugs > .centre-ends #bring-over").len(), 1);
+    assert_eq!(s.all(".shop > .centre-ends #bring-over").len(), 1);
     signed(&mut s);
     s.run(64.0);
     assert_eq!((s.all("#bring-over").len(), s.all(".plug-sites .plug-kind #bring-over").len()), (1, 1));

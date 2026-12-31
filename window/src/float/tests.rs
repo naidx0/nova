@@ -730,7 +730,7 @@ fn a_sheet_on_its_way_out_takes_no_press() {
     let mut s = Screen::new();
     s.press("#settings");
     s.run(400.0);
-    let line = s.one("#list-connected");
+    let line = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
     assert!(s.window.ui.contains(line) && !s.all(".sheet.bye").is_empty(), "it is still drawn");
@@ -748,12 +748,12 @@ fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     let mut s = Screen::new();
     s.press("#settings");
     s.run(400.0);
-    let before = s.one("#list-connected");
+    let before = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
     s.press("#settings");
     assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
-    let new = s.one("#list-connected");
+    let new = s.one("#to-connections");
     assert_ne!(new, before);
     assert_eq!(s.window.ui.get_element_by_id("list-connected"), Some(new));
 }

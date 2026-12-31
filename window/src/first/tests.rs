@@ -174,7 +174,7 @@ fn without_an_agent_a_new_tab_is_still_a_page_a_terminal_and_a_drawing() {
     s.run(200.0);
     assert_eq!(s.says("#new-project"), folder.path().file_name().unwrap().to_string_lossy());
     s.press("#new-agent");
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
 }
 
 /// In the least window there is, what one presses is in sight.
@@ -217,7 +217,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
         assert_eq!((s.says(".cannot-says"), s.says(".cannot-press")), (says.into(), press.into()));
         if press == "Choose one" {
             s.press(".cannot-press");
-            s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+            s.until("the list of agents", |s| !s.all(".shop").is_empty());
         }
         if press == "Choose" {
             s.press(".cannot-press");
@@ -243,7 +243,7 @@ fn an_agent_that_is_here_and_signed_out_is_the_only_question() {
     s.press(".minute-other");
     assert_eq!(minute(&s), PLANS);
     s.press(".minute-else");
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
     s.key(stencil_ui::Key::Escape, Default::default());
     s.run(300.0);
     s.press("#could-codex");
@@ -421,7 +421,7 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
             s.choose("The maker's own program");
         }
         s.until("the other one can be had", |s| crate::control::tests::hears(s, offered));
-        assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".plugs"));
+        assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".shop"));
     }
 }
 
@@ -1002,8 +1002,8 @@ fn an_agent_from_the_connections_comes_and_is_signed_in_to_with_one_press() {
     s.press("#connections");
     s.until("the agents", |s| !s.all("#add-agent").is_empty());
     s.press("#add-agent");
-    s.until("its row", |s| s.says("#program-1").contains("Codex"));
-    s.press("#program-1 [data-does=\"does\"]");
+    s.until("its row", |s| s.told("#program-1").contains("Codex"));
+    s.acts("#program-1");
     let done = |s: &Screen| {
         let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
         all.iter().any(|it| it.name == "codex" && it.signed_in == Some(true)) && s.all(".term").is_empty()
@@ -1029,8 +1029,8 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
         s.press("#connections");
         s.until("the agents", |s| !s.all("#add-agent").is_empty());
         s.press("#add-agent");
-        s.until("its row", |s| s.says("#program-1").contains("OMP"));
-        s.press("#program-1 [data-does=\"does\"]");
+        s.until("its row", |s| s.told("#program-1").contains("OMP"));
+        s.acts("#program-1");
         s.until("it was brought", |s| typed(s).contains("\nwizard of omp\n"));
         if goes_on {
             _ = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
@@ -1061,7 +1061,7 @@ fn the_terminal_of_a_sign_in_from_the_connections_goes_too() {
     let mut s = Screen::with(|data| agents(data, &fig(false)));
     s.press("#connections");
     s.until("its row", |s| !s.all("[id^=\"program-\"] [data-does=\"does\"]").is_empty());
-    s.press("[id^=\"program-\"] [data-does=\"does\"]");
+    s.acts("[id^=\"program-\"]");
     s.until("the sign-in is over", |s| typed(s).contains("\nWelcome\n"));
     let it = s.window.nova.desk.things().find(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })).unwrap().id;
     s.until("its shell asks for more", |s| crate::terminal::rests(&s.window.nova, it));

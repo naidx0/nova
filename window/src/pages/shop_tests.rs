@@ -204,17 +204,17 @@ fn the_page_of_the_connections() {
         s.window.nova.act(|d| _ = d.set("frame", look));
         s.window.nova.act(|d| d.go(View::Connections));
         s.until("what one has", |s| s.all(".shop-line").len() > 8 && !s.all(".shop-skills").is_empty());
-        for wide in [1440.0, 860.0] {
+        for wide in [1440.0, 860.0, 480.0] {
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             rests(&mut s);
             s.run(900.0);
             s.still(&format!("84-1-page-{look}-{wide}"));
-            if wide < 1000.0 {
-                s.press("#shop-add");
+            if wide < 600.0 {
+                s.press("#half-add");
                 rests(&mut s);
                 s.run(700.0);
                 s.still(&format!("84-2-adds-{look}-{wide}"));
-                s.press("#shop-yours");
+                s.press("#half-yours");
             }
         }
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);

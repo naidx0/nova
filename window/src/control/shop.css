@@ -1,36 +1,50 @@
-/* The page Connections: what one has at the left, what one could add beside it. */
-.shop { container: shop / inline-size; display: flex; height: 100%; }
+/* The page Connections: what one has at the left, what one could add beside it, both in the middle of the pane. */
+.shop { container: shop / inline-size; height: 100%; }
 .shop:focus-visible { outline: 0; }
-.shop-yours { flex: 0 0 340px; min-width: 0; padding: 14px 0 24px 10px; }
-.shop-side { flex: 1; min-width: 0; padding: 60px 28px 40px 30px; }
-.shop-in { max-width: 860px; }
-.shop-top { display: none; }
+.shop-all { display: flex; gap: 46px; width: min(1070px, 100% - 88px); height: 100%; margin: 0 auto; }
+.shop-yours { flex: 0 0 304px; min-width: 0; display: flex; flex-direction: column; }
+.shop-list { flex: 1; min-height: 0; padding: 36px 0 18px; }
+.shop-side { flex: 1; min-width: 0; padding: 0 10px; }
+.shop-in { padding: 70px 0 40px; }
+.shop-halves { display: none; }
+.shop-foot { flex: none; display: flex; align-items: center; min-height: 48px; padding: 0 4px; }
 
-.shop-sign { flex: none; display: grid; place-items: center; width: 18px; color: var(--words); }
+/* What one has is a little quieter than what one could add. */
+.shop-sign { flex: none; display: grid; place-items: center; width: 18px; color: var(--words2); }
 .shop-sign .ico { width: 18px; height: 18px; }
 .shop-what { flex: 1; min-width: 0; text-align: left; }
 .shop-what b { display: block; font: var(--interface); color: var(--words); }
 .shop-what span { display: block; font: var(--second); color: var(--words3); }
 
 /* Only when something needs the person. */
-.shop-needs { margin-bottom: 14px; padding: 6px 10px 8px 12px; border-radius: var(--r-sheet); background: var(--raised); }
+.shop-needs { margin-bottom: 12px; padding: 4px 12px 8px 14px; border-radius: var(--r-sheet); background: var(--raised); }
 .shop-needs-head { display: flex; align-items: center; min-height: 40px; }
+.shop-first { font: var(--small); color: var(--quiet); padding: 0 0 6px; }
 .shop-needs h3 { flex: 1; font: var(--name); }
-.shop-need { display: flex; align-items: center; gap: 10px; min-height: 48px; }
-.shop-need .shop-what span { color: var(--stopped); }
-.shop-need .shop-what span.asks { color: var(--ask-words); }
+.shop-need { display: flex; align-items: center; gap: 10px; min-height: 48px; border-radius: var(--r-row); }
+.shop-need > .act { flex: none; }
+.shop-needs .shop-what span { color: var(--stopped); }
+.shop-needs .shop-what span.asks { color: var(--ask-words); }
+.shop-needs .shop-what span.good, /* Its fade hangs over, so that its words end where a number does. */
+.shop-end.fades { margin-right: -14px; }
+.shop-end.good { color: var(--good); }
+.shop-needs .round { margin: 0 0 4px; }
 
-.shop-skills { display: flex; align-items: center; height: 36px; padding: 0 12px; font: var(--name); }
-.shop-skills b { flex: 1; font: var(--name); }
-.shop-skills span { font: var(--second); color: var(--words3); }
-.shop-head { margin: 14px 12px 4px; font: var(--second); color: var(--words3); }
+.shop-head { margin: 20px 12px 4px; font: var(--second); color: var(--words3); }
 .shop-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: var(--r-row); text-align: left; }
 .shop-line:hover { background: var(--kind); }
+:is(.shop-line, .shop-need).here { background: var(--kind); }
 .shop-line.on { background: var(--chosen); }
 .shop-line b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
 .shop-line.off b { color: var(--words3); }
-.shop-end { flex: none; max-width: 150px; font: var(--second); color: var(--words3); }
+.shop-line.shop-skills b { font: var(--name); }
+.shop-end { flex: none; max-width: 168px; font: var(--second); color: var(--words3); }
+.shop-end.good { display: flex; align-items: center; gap: 6px; }
+.shop-end.wrong { color: var(--stopped); }
+.shop-asks { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; }
+.shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
+.shop-side .shop-sign { color: var(--words); }
 .shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
 .shop-in > h3 { margin: 30px 0 6px; font: var(--name); }
 /* The field begins where the words do, and is no wider than one types. */
@@ -38,31 +52,52 @@
 .shop-field .plug-field { max-width: 424px; height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
 .shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
 .shop-field .plug-says { padding-left: 12px; }
-.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); margin: 22px 0 0 -10px; }
+.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 22px 0 0 -10px; }
 .shop-in > h3 + .shop-grid { margin-top: 0; }
-.shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 58px; padding: 0 10px; border-radius: var(--r-row); }
-.shop-one.plain { height: 48px; }
+.shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 60px; padding: 0 10px; border-radius: var(--r-row); }
 .shop-one:hover { background: var(--raised); }
 .shop-one .shop-sign { width: 24px; }
 .shop-one .shop-sign .ico { width: 24px; height: 24px; }
 .shop-one.plain .shop-sign .ico { width: 20px; height: 20px; }
 .shop-in > .need-quiet { width: max-content; margin: 4px 0 0 -10px; }
 
-.shop-of { display: flex; align-items: center; gap: 14px; margin: 14px 0 22px; }
-.shop-of .shop-sign { width: 32px; }
-.shop-of .shop-sign .ico { width: 32px; height: 32px; }
-#shop-back { width: max-content; margin-left: -10px; }
-.shop-more { max-width: 560px; }
+.shop-open { max-width: 604px; margin: 0 auto; padding-top: 34px; }
+.shop-of { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.shop-of h2 { flex: 1; min-width: 0; font: var(--title); }
+.shop-of .shop-sign { width: 24px; }
+.shop-of .shop-sign:empty { display: none; }
+.shop-of .shop-sign :is(.ico, .site-icon) { width: 24px; height: 24px; }
+.shop-is { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-bottom: 14px; }
+.shop-is p { flex: 1; min-width: 0; margin: 0; color: var(--words3); }
+.shop-way { min-height: 56px; }
 
-/* Where both do not fit, what one has comes first, and the shop behind "Add". */
-@container shop (max-width: 860px) {
-  .shop-yours { flex: 1; padding-right: 10px; }
-  .shop-side { display: none; }
-  .shop-top { display: flex; align-items: center; min-height: 40px; margin-bottom: 8px; padding: 0 0 0 12px; }
-  .shop-top h2 { flex: 1; font: var(--title); }
-  .adds > .shop-yours { display: none; }
-  .adds > .shop-side { display: block; padding: 14px 22px 40px; }
-  .adds #shop-back { display: none; }
-  .shop-side > .shop-top { margin-left: -10px; padding: 0; }
+/* Narrower: a little less of each, and two in a row. */
+@container shop (max-width: 980px) {
+  .shop-all { gap: 26px; width: calc(100% - 28px); }
+  .shop-yours { flex-basis: 290px; }
+  .shop-list { padding-top: 8px; }
+  .shop-in { padding-top: 44px; }
+  .shop-open { padding-top: 6px; }
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-:is(#shop-back, #shop-yours) .ico { width: 14px; height: 14px; transform: rotate(180deg); }
+@container shop (max-width: 740px) {
+  .shop-all { gap: 14px; }
+  .shop-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* Where both do not fit, one of them, with three words for which. */
+@container shop (max-width: 600px) {
+  .shop-all { flex-direction: column; gap: 0; width: calc(100% - 20px); }
+  .shop-halves { display: flex; align-self: flex-start; margin: 8px 0; padding: 2px; border-radius: 16px; background: var(--soft); }
+  .shop-halves button { height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); }
+  .shop-halves button.on { background: var(--picked); color: var(--words); }
+  .shop-yours { flex: 1; min-height: 0; }
+  .shop-side { display: none; }
+  .adds .shop-yours { display: none; }
+  .adds .shop-side { display: block; flex: 1; min-height: 0; }
+  .shop-in { padding-top: 14px; }
+  .shop-foot #shop-add { display: none; }
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container shop (max-width: 430px) {
+  .shop-grid { grid-template-columns: minmax(0, 1fr); }
+}

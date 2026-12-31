@@ -644,6 +644,72 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
+    /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
+    pub fn finds(&mut self, row: &str) -> NodeId {
+        for to in ["#shop-add", "#add-agent"] {
+            if self.all(row).is_empty() && !self.all(to).is_empty() {
+                self.press(to);
+                self.run(300.0);
+            }
+        }
+        let line = self.one(row);
+        self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
+        self.run(64.0);
+        line
+    }
+
+    /// One line of the page Connections opened at the right. This is what it stands in there.
+    pub fn opens(&mut self, row: &str) -> String {
+        let line = self.finds(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+        let open = format!("#open-{id}");
+        if self.all(&open).is_empty() {
+            self.press_with(line, PointerButton::Primary);
+            self.run(300.0);
+        }
+        self.one(&open);
+        open
+    }
+
+    /// The one press of a line there: in the line itself while it needs the person, else where it is open.
+    pub fn act_of(&mut self, row: &str) -> String {
+        self.finds(row);
+        let here = format!("{row} [data-does=\"does\"]");
+        if !self.all(&here).is_empty() {
+            return here;
+        }
+        format!("{} [data-does=\"does\"]", self.opens(row))
+    }
+
+    pub fn acts(&mut self, row: &str) {
+        let it = self.act_of(row);
+        self.press(&it);
+    }
+
+    pub fn act_says(&mut self, row: &str) -> String {
+        let it = self.act_of(row);
+        self.says(&it)
+    }
+
+    /// What its line there says, and what stands at the right while it is open.
+    pub fn told(&self, row: &str) -> String {
+        let id = self.all(row).first().and_then(|it| Some(self.window.ui.attr(*it, "id")?.text()?.into_owned()));
+        let open = id.map(|it| format!("#open-{it}")).filter(|it| !self.all(it).is_empty());
+        self.says(row) + &open.map_or(String::new(), |it| format!(" {}", self.says(&it)))
+    }
+
+    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer.
+    pub fn works(&self, row: &str) -> bool {
+        self.all(&format!("{row}.shop-line:not(.off)")).len() == 1
+            && self.all(&format!("{row} .shop-end:not(.good)")).is_empty()
+    }
+
+    /// Away from the page in front, as with Ctrl and W.
+    pub fn leaves(&mut self) {
+        self.key(Key::Char('w'), Modifiers { primary: true, ..Modifiers::default() });
+        self.run(300.0);
+    }
+
     /// What is there under this node, by its place in the interface.
     pub fn part(&self, node: NodeId, what: &str) -> NodeId {
         *self.window.ui.query_all_in(node, what).unwrap().first().unwrap_or_else(|| panic!("no {what}"))
@@ -4142,7 +4208,7 @@ fn pictures_of_the_rest() {
     for list in ["general", "connected", "keys"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.press("#settings");
-            s.press(&format!("#list-{list}"));
+            s.press(&if list == "connected" { "#to-connections".into() } else { format!("#list-{list}") });
         });
     }
     shot(&mut s, "find", &k);

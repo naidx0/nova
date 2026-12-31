@@ -24,6 +24,7 @@ impl Desk {
             None => it.what.map(View::Thing),
             Some(Place::Inbox) => Some(View::Control),
             Some(Place::Usage) => Some(View::Usage),
+            Some(Place::Connections) => Some(View::Connections),
             Some(place) => {
                 let over = if place == Place::Find { Over::Find } else { Over::Settings };
                 self.put_over(if deed == Deed::Close { Over::Nothing } else { over });
@@ -38,7 +39,7 @@ impl Desk {
             return Err("The person signs in there. That is theirs alone.".into());
         }
         let thing = match (deed, view) {
-            (Deed::Show, Some(view)) | (Deed::Tab, Some(view @ (View::Control | View::Usage))) => {
+            (Deed::Show, Some(view)) | (Deed::Tab, Some(view @ (View::Control | View::Usage | View::Connections))) => {
                 self.go(view);
                 return Ok(());
             }

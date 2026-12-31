@@ -1932,7 +1932,7 @@ impl Desk {
             (Asked::Bring(id, end), got) => self.gift_came(id, end, got),
             // Its row says it already.
             (Asked::SignIn(id), Err(no))
-                if self.over() == Over::Settings
+                if self.sees_connections()
                     && self
                         .server(id)
                         .is_some_and(|it| it.works == nova_model::servers::Works::No(no.words.clone())) => {}
@@ -1964,6 +1964,11 @@ impl Desk {
     }
 
     // Where the person is.
+
+    /// The page Connections is in sight, and nothing lies over it.
+    pub fn sees_connections(&self) -> bool {
+        self.over() == Over::Nothing && self.tab().is_some_and(|tab| tab.views().contains(&View::Connections))
+    }
 
     /// What the pane with the keyboard shows.
     pub fn front(&self) -> View {

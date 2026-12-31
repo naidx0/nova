@@ -37,7 +37,7 @@ struct One {
     /// Since when that is over, or since when nothing of a service goes on.
     over: Option<f64>,
     /// Its terminal is in front, and what was there before.
-    seen: Option<(Over, View)>,
+    seen: Option<View>,
     /// One of all.
     all: bool,
     /// It began at the end of the one before it, and nobody pressed for it.
@@ -122,9 +122,9 @@ pub fn all(nova: &mut Nova) {
     if of_all(nova) {
         return;
     }
-    let Some(sum) = control::sum(nova) else { return };
+    let lacks = control::lacks(nova);
     let it = nova.my::<Round>();
-    it.left = sum.lacks.into_iter().map(|it| it.want).collect();
+    it.left = lacks.into_iter().map(|it| it.want).collect();
     (it.many, it.at, it.done) = (it.left.len(), 0, None);
     it.missed.clear();
     next(nova, By::All);
@@ -135,7 +135,7 @@ fn next(nova: &mut Nova, by: By) {
     while let Some(want) = nova.my::<Round>().left.pop_front() {
         nova.my::<Round>().at += 1;
         // It may be done by now, or its computer went and nobody can say.
-        let it = control::sum(nova).and_then(|sum| sum.lacks.into_iter().find(|it| it.want == want));
+        let it = control::lacks(nova).into_iter().find(|it| it.want == want);
         if let Some(it) = it {
             return begins(nova, &it, by);
         }
@@ -221,7 +221,7 @@ fn begins(nova: &mut Nova, it: &Lack, by: By) {
 
 /// The terminal of this one, for a code or for what it says.
 pub fn shows(nova: &mut Nova, agent: &str) {
-    let was = (nova.desk.over(), nova.desk.front());
+    let was = nova.desk.front();
     let is = |it: &&mut One| matches!(&it.want, Want::Agent(name) if name == agent);
     let Some(it) = nova.my::<Round>().ones.iter_mut().find(is) else { return };
     let Some(terminal) = it.terminal else { return };
@@ -255,15 +255,12 @@ fn gives_up(nova: &mut Nova, it: &One) {
 
 /// Whoever still looks at its terminal is back where they pressed.
 fn returns(nova: &mut Nova, it: &One) {
-    let (Some((over, front)), Some(terminal)) = (it.seen, it.terminal) else { return };
+    let (Some(front), Some(terminal)) = (it.seen, it.terminal) else { return };
     let looks = nova.desk.over() == Over::Nothing && nova.desk.front() == View::Thing(terminal);
     if !looks || terminal::is_theirs(nova, terminal) {
         return;
     }
     nova.act(|d| d.go(front));
-    if over == Over::Settings {
-        control::open(nova, control::List::Connected);
-    }
 }
 
 pub fn skip(nova: &mut Nova) {
@@ -405,8 +402,7 @@ fn says(nova: &Nova) -> String {
         Some((Some(title), _)) => return format!("{title} works here now"),
         // Somebody writes, and it begins after that.
         Some((None, _)) => {
-            let lacks = control::sum(nova).map(|it| it.lacks).unwrap_or_default();
-            let next = lacks.into_iter().find(|it| its.left.front() == Some(&it.want));
+            let next = control::lacks(nova).into_iter().find(|it| its.left.front() == Some(&it.want));
             return next.map_or(String::new(), |it| format!("{} is next", it.title));
         }
         None => {}

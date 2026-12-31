@@ -139,11 +139,22 @@ fn runs(
     });
 }
 
-fn connected(s: &mut Screen) {
-    if s.all("#join").is_empty() {
-        s.press("#settings");
-        s.press("#list-connected");
+/// Where another computer is added, from the page Connections.
+pub fn another(s: &mut Screen) {
+    for to in ["#shop-add", "#add-computer"] {
+        if s.all("#join").is_empty() && !s.all(to).is_empty() {
+            s.press(to);
+            s.run(300.0);
+        }
     }
+}
+
+fn connected(s: &mut Screen) {
+    if s.all(".shop").is_empty() {
+        s.press("#settings");
+        s.press("#to-connections");
+    }
+    another(s);
 }
 
 /// The window of a second computer, after it joined the first, and the road to that.
@@ -220,9 +231,9 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("the session of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
     b.until("its row", |s| s.says(".set [id^=\"computer-\"]") == "DeskShort name");
     assert!(
-        b.says("#this-computer").contains("This one"),
+        b.told("#this-computer").contains("This one"),
         "among several it has its name: {}",
-        b.says("#this-computer")
+        b.told("#this-computer")
     );
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     assert!(a.all("#device-digits").is_empty(), "the digits are gone once they are used");
@@ -232,12 +243,12 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
 
     // A short name that is given here holds there too, and none brings back its own.
     connected(&mut b);
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.instead("Attic");
     b.key(Key::Enter, Modifiers::default());
     b.until("in the list", |b| b.says(".session .far") == "Attic");
     both(&mut a, &mut b, "there as well", "Attic");
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.does(InputEvent::Command(EditCommand::SelectAll));
     b.backspace();
     b.key(Key::Enter, Modifiers::default());
@@ -261,11 +272,11 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("the other computer again", |s| s.window.nova.roads().len() == 2);
 
     // Taken away on the first, it is over on the second.
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     assert!(a.window.nova.see::<Devices>().any(), "the first press only asks");
     assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Remove it now");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
     // Not "does not answer", as before: since the road brings the reason, it is not taken for one that is asleep.
@@ -298,20 +309,20 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
     b.say("say Written on the laptop");
     b.window.ui.set_viewport(1200.0, 700.0, 1.0);
     b.run(64.0);
-    b.press("[id^=\"computer-\"] .entry");
+    b.opens("[id^=\"computer-\"]");
     b.run(300.0);
     let (whole, button) = (b.rect(b.one(".set")), b.rect(b.one("[data-does=\"remove\"]")));
     assert!(
         button[1] + button[3] <= whole[1] + whole[3],
         "what one can do with it is in sight: {button:?} in {whole:?}"
     );
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     b.until("it is gone here", |s| s.window.nova.desk.own_computers().len() == 1);
     a.until("and says so there", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
-    a.press("[id^=\"computer-\"] .entry");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"computer-\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     a.until("and goes there, too", |s| s.window.nova.desk.own_computers().len() == 1);
 }
 
@@ -418,7 +429,7 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
     s.press("#list-general");
     s.run(64.0);
     assert!(gone(&s), "another list leaves the digits");
-    s.press("#list-connected");
+    s.press("#to-connections");
     assert!(gone(&s), "and they do not come back");
     shown(&mut s);
     let until = s.window.nova.clock + DEVICE_CODE.as_secs_f64();
@@ -481,12 +492,14 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
+    another(&mut a);
     a.press("#add-device");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
     let link = a.clipboard().expect("the link is copied already");
     let digits = a.says("#device-digits");
     b.press("#connections");
+    another(&mut b);
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -582,16 +595,16 @@ fn a_computer_that_gave_up_asks_no_longer() {
 
     // The one that waits behind it goes, and nothing moves for that.
     c.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    c.press("[id^=\"phone-\"] .entry");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    c.opens("[id^=\"phone-\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("only one asks", |s| s.window.nova.see::<Devices>().lets.len() == 1);
     assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
 
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("nobody asks", |s| s.window.nova.see::<Devices>().lets.is_empty());
     b.run(600.0);
     assert!(b.all("#yes").is_empty(), "and the question went by itself: {}", b.text());

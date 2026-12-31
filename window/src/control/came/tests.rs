@@ -2664,7 +2664,7 @@ fn a_mailbox_of_another_computer_says_whose_it_is_also_when_it_is_wrong() {
         let rows = vec![Row::Server(it.clone())];
         s.window.nova.act(|d| d.hear("other", Down::Rows { rev: it.rev, rows, anew: false }));
         s.run(300.0);
-        let says = s.says(&row);
+        let says = s.told(&row);
         assert_eq!((says.contains("cleo@example.com"), says.matches("Studio").count()), (true, 1), "{says}");
     }
 }
