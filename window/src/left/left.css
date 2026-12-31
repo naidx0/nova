@@ -158,6 +158,9 @@
 /* It has faded away before what stands behind it. */
 .where-it-works > .fades { margin-right: 0; }
 .how-many { flex: none; }
+/* That it settled by itself stands whole, and a long name of a computer fades before it. */
+.itself { flex: none; white-space: nowrap; }
+.works-in:has(.itself) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask); }
 .wrong .wants { color: var(--stopped); }

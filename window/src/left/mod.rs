@@ -610,7 +610,9 @@ fn line_of(nova: &Nova, id: ThingId) -> String {
 /// Nova settled it, and on which day.
 fn went(doc: &mut Document, at: NodeId, nova: &Nova, then: Ms) -> NodeId {
     let ahead = nova.desk.wall_ahead();
-    clock::tells(doc, at, then, move |ms| words::by_itself(then, then + ms, ahead))
+    // With two lines the word stands under it, so that the name keeps its room.
+    let says = if nova.desk.lines() == Lines::Two { words::on_day } else { words::by_itself };
+    clock::tells(doc, at, then, move |ms| says(then, then + ms, ahead))
 }
 
 /// How a row looked when it was drawn last, and whether it turned from work to that.
@@ -770,6 +772,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                             if counts { <span class="how-many digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &helpers)}</span> }
                         </span> }
                         <span class="far" class:alone={alone}><i:{marks::computer(entry.made)}/>{&entry.nick}</span>
+                        if by_itself.is_some() { <span class="grows"></span><span class="itself">{words::BY_ITSELF}</span> }
                     </span>
                 }
                 if lines == Lines::Three {
