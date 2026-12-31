@@ -1064,6 +1064,8 @@ fn after_an_answer_the_next_question_stands_there_also_when_one_had_begun_own_wo
         asks(&mut s);
         begins(&mut s, one);
         s.press(".small .need-answers [data-does=\"choice-0\"]");
+        // It is there once the engine has the answer to the first.
+        s.until("the next", |s| s.each(".small .mail-whole").iter().any(|it| it.contains("From when on?")));
         s.run(1000.0);
         assert!(s.all(".small .need-over").is_empty(), "side {side}, it was answered here: {}", s.says(".small"));
         assert_eq!(s.typed(".small #own-words"), "", "side {side}");

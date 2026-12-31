@@ -200,7 +200,7 @@ pub fn made(s: &mut Screen) -> (ThingId, ThingId, PathBuf) {
     std::fs::create_dir(&folder).unwrap();
     // A Mac has its temporary folder behind a link, and an agent says where a file really is.
     #[cfg(target_os = "macos")]
-    let folder = folder.canonicalize().unwrap();
+    let folder = nova_model::files::real(&folder).unwrap();
     s.window.nova.act(|d| {
         let project = d.make_project(0, "Shop", Some(folder.to_string_lossy().into_owned()));
         d.choose_project(thing, project);

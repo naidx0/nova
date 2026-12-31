@@ -5243,6 +5243,7 @@ fn plan_of(w: &mut Write, to: (ThingId, ItemId, &str)) -> Result<String> {
     list(w, to, 1, plans::STANDS, "the plan", text)
 }
 
+/// What one that works beside others in the same project, without a copy of its own, is told of that.
 fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
     Ok(match w.kept::<bool>(READS, thing.0)? {
         Some(_) => " Others work in this project and you have no copy of it, so change nothing in it.",
