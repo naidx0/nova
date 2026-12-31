@@ -120,6 +120,8 @@ pub(crate) struct Taste {
     pub asked_updates: bool,
     /// GitHub was there when it was asked last.
     pub github: bool,
+    /// Where projects go that come by a link, on this computer.
+    pub repos_in: Option<String>,
     /// The person said that an admin has to let Nova into their Slack first.
     pub slack_waits: bool,
     /// The local default kept by older windows.

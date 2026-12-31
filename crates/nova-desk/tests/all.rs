@@ -28,6 +28,7 @@ mod panels;
 mod picker;
 mod plans;
 mod real;
+mod repos;
 mod saw;
 mod sees;
 mod shots;

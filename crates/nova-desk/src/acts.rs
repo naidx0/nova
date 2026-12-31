@@ -22,6 +22,7 @@ use nova_model::{
     files,
     parts::Back,
     plans::DoPlan,
+    repos::RepoLink,
     rooms::{AGENT, Chosen},
     tools::{HELPER, NAMED, ROUTINE, helpers_in, is_for},
 };
@@ -241,6 +242,7 @@ pub(crate) fn passes(act: &Act) -> bool {
         Act::Seen { .. }
             | Act::Stop { .. }
             | Act::StopCall { .. }
+            | Act::StopRepo { .. }
             | Act::Job { .. }
             | Act::SendNow { .. }
             | Act::Switch { .. }
@@ -468,6 +470,8 @@ impl Desk {
         }
         // A link to a service that could help has a line over the box.
         let link = asked(&slip.text) != asked(text);
+        let repo = RepoLink::of(text);
+        let link = link || repo != RepoLink::of(&slip.text);
         // An answer is given by its number or its name, which shows.
         let gives = |text: &str| text.trim().parse::<u8>().is_ok() || answers.contains(&text.trim().to_lowercase());
         let gives = gives(&slip.text) || gives(text);
@@ -484,6 +488,9 @@ impl Desk {
             self.soon(thing);
         }
         self.ask_names(thing);
+        if repo.is_some() {
+            self.ask_repo(thing);
+        }
     }
 
     /// The files that go with the next message.
@@ -1953,6 +1960,17 @@ impl Desk {
         let Some(at) = slip.acts.iter().position(|s| s.id == id) else { return };
         if h != slip.h {
             return;
+        }
+        if let Act::BringRepo { thing, link, .. } = &slip.acts[at].act {
+            let (new, link) = (*thing, link.clone());
+            slip.acts.remove(at);
+            let empty = slip.acts.is_empty() && slip.is_empty() && slip.cards.is_empty();
+            self.acts.remove(&id);
+            if empty {
+                self.slips.remove(&about);
+            }
+            self.keep_slip(about, true);
+            return self.repo_done(new, link, outcome);
         }
         if for_host(&slip.acts[at].act) {
             let act = slip.acts.remove(at).act;

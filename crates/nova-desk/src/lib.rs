@@ -60,6 +60,7 @@ mod own;
 mod places;
 mod plans;
 pub mod relay;
+pub mod repos;
 mod roads;
 mod rooms;
 mod routines;
@@ -516,6 +517,7 @@ enum Asked {
     Names(ThingId, (WorkspaceId, Option<String>)),
     /// Whether somebody had typed the sign.
     Slashes(ThingId, (WorkspaceId, String), bool),
+    Repo(String),
     Skills(WorkspaceId),
     SkillWays(WorkspaceId),
     SkillLinks(WorkspaceId, String),
@@ -660,6 +662,7 @@ pub struct Desk {
     pub(crate) soon: Option<(usize, Soon, Ms)>,
     places: Places,
     taste: Taste,
+    repos: repos::Repos,
     taste_was: taste::Was,
     groups: groups::Groups,
     kept_places: Vec<u8>,
@@ -981,6 +984,7 @@ impl Desk {
     pub fn time(&mut self, now: Ms) {
         self.now = now;
         self.comes_back();
+        self.look_at_repos();
         self.tell_edits();
         self.escape_over(None);
         self.give_up_stops();
@@ -1292,7 +1296,10 @@ impl Desk {
         self.models_came();
         self.look_on(h);
         let waits: Vec<_> = self.slips.iter().filter(|(_, s)| s.h == h).map(|(about, _)| ThingId(*about)).collect();
-        waits.into_iter().for_each(|thing| self.retype(thing));
+        for thing in waits {
+            self.retype(thing);
+            self.ask_repo(thing);
+        }
         self.show(Show::List);
     }
 
@@ -1891,6 +1898,7 @@ impl Desk {
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
             (Asked::Places(thing), got) => self.places_came(thing, got),
+            (Asked::Repo(link), got) => self.repo_came(link, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
             (Asked::Whole(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
