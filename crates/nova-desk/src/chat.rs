@@ -59,6 +59,10 @@ pub enum Part {
     Saw,
     /// The files a turn changed, under its end.
     Files,
+    /// Whether what proves its work stands open there: the tests, what was measured, the lines. No row is called so.
+    Tests,
+    Numbers,
+    Lines,
     /// Several that one turn put on the same work, by the first of them.
     Job,
 }
@@ -1197,6 +1201,9 @@ impl Chat {
             | Part::Made
             | Part::Saw
             | Part::Files
+            | Part::Tests
+            | Part::Numbers
+            | Part::Lines
             | Part::Job => (n, n),
         };
         let ids = (first..=last).filter_map(|n| Some(RowId { item: self.at(n)?.id, part: id.part }));

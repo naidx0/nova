@@ -59,6 +59,7 @@ mod numbered;
 mod own;
 mod places;
 mod plans;
+mod proof;
 pub mod relay;
 mod roads;
 mod rooms;
@@ -122,6 +123,7 @@ pub use notice::Notice;
 pub use numbered::{Common, Order, RowNumber, RowStands};
 pub use places::{Area, Divider, Fact, Held as Hold, Onto, Pane, PaneId, Side, Stood, Strip, Tab, TabId, View};
 pub use plans::{Doing, Far, Under, far, goes, plan_says};
+pub use proof::{Changed, Proof, Ran as TestRun, Shows as Proves, Stand, Tests};
 pub use row::{Close, End, Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
 pub use short::{command as command_name, name as short_name, one as one_word};
@@ -3601,6 +3603,11 @@ impl Desk {
             says_took: !done || ended.is_some(),
             end: ended,
         })
+    }
+
+    /// What proves the work on code that ends with this row.
+    pub fn proof(&self, _: ThingId, _: usize) -> Option<&Proof> {
+        None
     }
 
     /// The files that stand as made under the turn that ends here.

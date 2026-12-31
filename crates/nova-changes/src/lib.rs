@@ -442,6 +442,12 @@ impl Book {
         repo.goes_on(|tree| state.jobs.iter().any(|it| it.before.tree == *tree && going.contains(&it.run)));
         wrote
     }
+
+    /// When a file of code that this turn changed, by a step or with one of these, was last another one: its folder knows, also of
+    /// what a command wrote. Nothing: there is none, or none of them is there any more.
+    pub fn changed_at(&self, _: RunId, _: &[Wrote]) -> Option<Ms> {
+        None
+    }
 }
 
 impl Inner {

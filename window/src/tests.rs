@@ -785,6 +785,24 @@ impl Screen {
         self.run(400.0);
     }
 
+    /// To the page of changes of the newest turn that changed something: the lines at its end, and in them this file, or the one
+    /// on top where none is called so. A turn that changed no code has all its files in one line.
+    pub fn to_changes(&mut self, file: &str) {
+        let line = *self.all(".proof-lines, .changed").last().expect("no turn changed something");
+        if self.window.ui.has_class(line, "changed") {
+            return self.press_with(line, PointerButton::Primary);
+        }
+        let proof = self.window.ui.closest(line, ".proof").unwrap();
+        let files = |s: &Self| s.window.ui.query_all_in(proof, ".proof-file").unwrap();
+        if files(self).is_empty() {
+            self.press_with(line, PointerButton::Primary);
+            self.run(400.0);
+        }
+        let all = files(self);
+        let named = all.iter().find(|it| !file.is_empty() && self.window.ui.text_content(**it).starts_with(file));
+        self.press_with(*named.unwrap_or(&all[0]), PointerButton::Primary);
+    }
+
     pub fn key(&mut self, key: Key, mods: Modifiers) {
         self.holds(key, mods, false);
         self.lets_go(key, mods);

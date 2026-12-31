@@ -25,6 +25,7 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerB
 use super::tests::{page, says};
 use crate::control::{self, List};
 use crate::nova::WALL;
+use crate::talk::proof_tests::{Last, hears_work};
 use crate::tests::Screen;
 
 const LOOKS: [&str; 2] = ["night", "black"];
@@ -2239,4 +2240,31 @@ fn novas_own_page_as_it_was() {
         it.press(&["#nova-library"]);
         it.shot("5-library");
     });
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn what_proves_work_on_code() {
+    for (name, last) in
+        [("passed", Last::Passed), ("failed", Last::Failed), ("before", Last::Before), ("never", Last::Never)]
+    {
+        let makes = || {
+            let mut s = starts(|_| ());
+            let of = talks(&mut s);
+            hears_work(&mut s, of, last);
+            s
+        };
+        each("61-proof", makes, |it| {
+            it.shot(&format!("{name}-1-closed"));
+            if !matches!(last, Last::Passed | Last::Failed) {
+                return;
+            }
+            // Before 0.0.12 there was none of these, and the names of the files stood there.
+            for (n, what) in ["tests", "numbers", "lines"].into_iter().enumerate() {
+                if it.press(&[&format!(".proof-{what}")]) {
+                    it.shot(&format!("{name}-{}-{what}", n + 2));
+                }
+            }
+        });
+    }
 }

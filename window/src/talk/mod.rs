@@ -50,11 +50,15 @@ mod names_tests;
 pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_new, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
+#[cfg(test)]
+mod long_tests;
 pub mod may;
 mod opened;
 mod passed;
 mod prints;
 pub mod projects;
+#[cfg(test)]
+pub mod proof_tests;
 #[cfg(test)]
 mod read_tests;
 pub mod relay;

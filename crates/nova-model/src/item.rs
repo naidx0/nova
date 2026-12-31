@@ -601,6 +601,13 @@ pub struct Ended {
     /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<Box<crate::sources::Read>>,
+    /// When a file of code that it changed was last another one, by the clock of its folder: also a command writes some.
+    /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Ms>,
+    /// What the same command measured before the first change and after the last one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<crate::proof::Measured>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.

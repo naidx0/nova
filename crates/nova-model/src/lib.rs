@@ -30,6 +30,7 @@ pub mod parts;
 pub mod plans;
 pub mod plugs;
 pub mod prices;
+pub mod proof;
 pub mod rooms;
 pub mod routines;
 pub mod servers;
