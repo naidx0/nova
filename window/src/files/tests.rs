@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nova_desk::{Strip, View};
 use nova_model::files::{self, FileKind};
@@ -61,11 +61,25 @@ fn opened(name: &str, bytes: &[u8], there: &str) -> (Screen, PathBuf) {
 #[test]
 fn words_under_a_diagram_in_a_file_never_move() {
     let text = include_str!("../talk/answers/21-a-diagram.md");
-    let (mut s, _) = talk("I made [plan.md](plan.md).", &[("plan.md", text.as_bytes())]);
+    let (mut s, work) = talk("I made [plan.md](plan.md).", &[("plan.md", text.as_bytes())]);
     s.window.ui.set_viewport(1100.0, 900.0, 1.0);
-    ["One", "Two", "Three"].iter().for_each(|it| crate::talk::tests::draws_long(&mut s, it));
+    // Others are drawn before it, however late the file comes.
+    let (begun, mut n) = (Instant::now(), 0);
+    let mut others = |s: &mut Screen| {
+        while crate::talk::rows::undrawn(&mut s.window.ui).borrow().len() < 8 {
+            n += 1;
+            crate::talk::tests::draws_long(s, &format!("Long {n}"));
+        }
+    };
+    others(&mut s);
+    // Its card may have drawn them already, and what was drawn once is there at once.
+    writes(&work.join("plan.md"), &text.replace("Shop]", "Shop again]").replace("as Shop", "as The shop"));
     s.press(".row-answer a");
-    s.until("the file", |s| !s.all(".file-column .mmd-wait").is_empty());
+    while s.all(".file-column .mmd-wait").is_empty() {
+        assert!(begun.elapsed().as_secs() < 20, "never the file: {}", s.says(".file-column"));
+        others(&mut s);
+        s.frame();
+    }
     let page = s.one(".file-column");
     crate::talk::tests::never_moves(&mut s, page);
 }

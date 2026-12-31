@@ -41,6 +41,11 @@ pub fn engine(data: &TempDir) {
     std::thread::spawn(move || nova_host::program([folder, "--pretend".into()].into_iter().chain(tools)));
 }
 
+/// `NOVA_ONE_BY_ONE=8 cargo nextest run ...`: in all these tests, as with `Screen::one_by_one`.
+pub fn pause() -> u64 {
+    std::env::var("NOVA_ONE_BY_ONE").ok().map_or(0, |it| it.parse().expect("so many milliseconds"))
+}
+
 /// Not a test: this program again, as the one that gives an agent Nova's own tools.
 #[test]
 #[ignore = "the engine of a test starts it"]
@@ -223,6 +228,12 @@ impl Screen {
 
     pub fn new() -> Self {
         Self::with(|_| ())
+    }
+
+    /// What the engine says comes one word after the other from now on, with so many milliseconds between two of them, as over a
+    /// slow line. Here it comes in heaps, and what stands between two words of a heap is in no picture. A person sees it.
+    pub fn one_by_one(&self, ms: u64) {
+        self.window.nova.one_by_one.store(ms, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// What its engine keeps.

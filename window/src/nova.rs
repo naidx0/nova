@@ -154,6 +154,9 @@ pub struct Nova {
     reads: Option<ThingId>,
     disk: Option<Disk>,
     talks: HashMap<String, Talk>,
+    /// `Screen::one_by_one`.
+    #[cfg(test)]
+    pub one_by_one: Arc<std::sync::atomic::AtomicU64>,
     /// Pages that would have opened in the person's own browser.
     #[cfg(test)]
     pub went: Vec<String>,
@@ -314,6 +317,8 @@ impl Nova {
             reads: None,
             disk: Some(Disk::start(lies, move |done| tells.send(move |nova| nova.kept(done, words::DISK_TYPED)))),
             talks: HashMap::new(),
+            #[cfg(test)]
+            one_by_one: Arc::new(crate::tests::pause().into()),
             #[cfg(test)]
             went: vec![],
             #[cfg(test)]
@@ -725,18 +730,32 @@ impl Nova {
         }
         self.desk.link(road);
         let (post, of) = (self.post(), road.to_string());
-        let hear = move |link, all: Vec<Down>| {
+        #[cfg(test)]
+        let pause = Arc::clone(&self.one_by_one);
+        let hear = move |link: Arc<tokio::sync::Notify>, all: Vec<Down>| {
             let road = of.clone();
             #[cfg(feature = "harness")]
             crate::replay::keeps(&road, &all);
             #[cfg(feature = "measure")]
             marks(&road, &all, ["greeted", "answered"]);
-            post.send(move |nova| {
-                // An old listener can still have a greeting or a receipt waiting in the window.
-                if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
-                    nova.hear(&road, all);
+            let hears = |all| {
+                let (road, link) = (road.clone(), Arc::clone(&link));
+                post.send(move |nova: &mut Self| {
+                    // An old listener can still have a greeting or a receipt waiting in the window.
+                    if nova.talks.get(&road).is_some_and(|it| Arc::ptr_eq(&it.wake, &link)) {
+                        nova.hear(&road, all);
+                    }
+                });
+            };
+            #[cfg(test)]
+            if let ms @ 1.. = pause.load(std::sync::atomic::Ordering::Relaxed) {
+                for one in all {
+                    hears(vec![one]);
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
                 }
-            });
+                return;
+            }
+            hears(all);
         };
         match start(Box::new(hear)) {
             Ok(talk) => _ = self.talks.insert(road.into(), talk),
