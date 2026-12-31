@@ -1,5 +1,5 @@
 //! A server that says that it keeps nothing from one call to the next runs once for all sessions that would start it with
-//! the same words, in the same folder and with the same keys. Any other one runs for each session alone.
+//! the same words, in the same folder and with the same keys. Any other one runs for each session alone, and a browser always.
 //!
 //! Only the program is shared. What a session may is asked for each call, before it comes here.
 use super::*;
@@ -111,11 +111,12 @@ impl Host {
         renew: Option<Renew>,
         on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
     ) -> std::result::Result<Client, Fault> {
-        let alone = crate::lock(&self.servers.alone).get(&id).copied();
-        let came = Client::opening(ready, alone, renew, on_loading).await;
+        let old = crate::lock(&self.servers.old).get(&id).copied();
+        let came = Client::opening(ready, old, renew, on_loading).await;
         let mut all = crate::lock(&self.servers.alone);
         match &came {
             Ok(client) => {
+                crate::lock(&self.servers.old).insert(id, client.old());
                 let had = all.insert(id, client.alone());
                 drop(all);
                 if had != Some(client.alone()) {
@@ -129,7 +130,10 @@ impl Host {
                 }
             }
             // It lives and says no: a newer one may know the old way no more. The next try asks in both.
-            Err(Fault::Says(_)) => _ = all.remove(&id),
+            Err(Fault::Says(_)) => {
+                all.remove(&id);
+                crate::lock(&self.servers.old).remove(&id);
+            }
             Err(_) => {}
         }
         came

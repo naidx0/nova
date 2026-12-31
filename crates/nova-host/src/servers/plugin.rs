@@ -1,4 +1,5 @@
 //! A local plugin is read into a bounded snapshot. No vendor program runs to inspect it.
+mod carries;
 use super::{Came, failed, paste};
 use crate::{Host, skills};
 use nova_model::servers::{Plugin, Reach};
@@ -58,6 +59,11 @@ fn snapshot(root: &Path) -> Result<Files, &'static str> {
     Ok(files)
 }
 
+/// Of these very files.
+fn source(files: &Files) -> Option<Uuid> {
+    Some(Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(files).ok()?))
+}
+
 enum Part {
     Skill(String, String, String),
     Server(paste::Pasted),
@@ -85,7 +91,7 @@ fn inspect(files: &Files) -> Result<(Plugin, Vec<Part>), &'static str> {
             "Choose a plugin with standard skills and commands folders and no extra agents or language servers.",
         );
     }
-    let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(files).map_err(|_| bad)?);
+    let id = source(files).ok_or(bad)?;
     let mut parts = vec![];
     let mut items = vec![];
     let mut add = |label: String, item| {
@@ -155,7 +161,7 @@ fn inspect(files: &Files) -> Result<(Plugin, Vec<Part>), &'static str> {
     Ok((Plugin { id, name: name.into(), parts, defaults, issue: None, servers: vec![] }, items))
 }
 
-const PLUGINS: &str = "plugins";
+pub(crate) const PLUGINS: &str = "plugins";
 
 fn skill_id(plugin: Uuid, name: &str) -> nova_model::SkillId {
     nova_model::SkillId::Home(format!("{PLUGINS}/{plugin}/{name}"))
@@ -169,6 +175,9 @@ pub(crate) struct Installed {
     servers: Vec<super::ServerId>,
     skills: Vec<(String, String, String)>,
     hooks: Vec<String>,
+    /// All that came with it, by path. What its programs wrote there later is not in it. Empty: an older Nova added it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
 }
 
 impl Host {
@@ -232,119 +241,130 @@ impl Host {
         let host = self.clone();
         super::spawn_blocking(move || {
             let files = snapshot(Path::new(&folder)).map_err(failed)?;
-            let (mut view, parts) = inspect(&files).map_err(failed)?;
+            let (view, parts) = inspect(&files).map_err(failed)?;
             if view.id != id || selected.is_empty() || selected.iter().any(|i| *i >= parts.len()) {
                 return Err(failed("The plugin changed. Preview the folder again."));
             }
-            let mut servers = vec![];
-            let mut skills = vec![];
-            let mut hooks = vec![];
-            view.defaults = 0;
-            let labels = std::mem::take(&mut view.parts);
-            for (i, part) in parts.into_iter().enumerate().filter(|(i, _)| selected.contains(i)) {
-                view.parts.push(labels[i].clone());
-                match part {
-                    Part::Skill(path, name, description) => skills.push((path, name, description)),
-                    Part::Hook(command) => hooks.push(command),
-                    Part::Server(one) => servers.push(one),
-                }
-            }
-            let root = host.folder.join(PLUGINS);
-            let disk = |_| failed("Could not save the plugin files.");
-            fs::create_dir_all(&root).map_err(disk)?;
-            let stage = tempfile::Builder::new().prefix("bundle-").tempdir_in(&root).map_err(disk)?;
-            for (path, (text, _executable)) in files {
-                let file = stage.path().join(path);
-                fs::create_dir_all(file.parent().unwrap_or(stage.path())).map_err(disk)?;
-                fs::File::create_new(&file)
-                    .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
-                    .map_err(disk)?;
-                #[cfg(unix)]
-                if _executable {
-                    fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(disk)?;
-                }
-            }
-            let conflict = || super::Error::No(failed("That name is already in use. Nothing was added."));
-            let mut installed = Installed {
-                folder: stage.path().file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                source: id,
-                view,
-                servers: vec![],
-                skills,
-                hooks,
-            };
-            let home = skills::list(host.home.as_deref(), &root, &[]);
-            let saved = host
-                .write(super::Keep::Disk, |w| {
-                    let others = w.all_kept::<Installed>(PLUGINS)?;
-                    if others.iter().any(|(_, p)| p.source == id && p.view.parts == installed.view.parts) {
-                        return Ok(false);
-                    }
-                    if others.iter().any(|(_, p)| p.view.name == installed.view.name) {
-                        return Err(conflict());
-                    }
-                    let mut names: super::HashSet<_> = home
-                        .iter()
-                        .map(|s| &s.skill.name)
-                        .chain(others.iter().flat_map(|(_, p)| p.skills.iter().map(|(_, n, _)| n)))
-                        .collect();
-                    if installed.skills.iter().any(|(_, n, _)| !names.insert(n)) {
-                        return Err(conflict());
-                    }
-                    for mut one in servers {
-                        if let Reach::Program { command, args } = &mut one.reach {
-                            for word in std::iter::once(command).chain(args) {
-                                *word = word.replace(ROOT, &stage.path().to_string_lossy());
-                            }
-                        }
-                        if one.name == nova_mcp::NOVA
-                            || w.servers()?.iter().any(|s| s.name == one.name || s.reach == one.reach)
-                        {
-                            return Err(conflict());
-                        }
-                        let id = super::ServerId::new();
-                        installed.servers.push(id);
-                        let now = nova_store::now();
-                        w.put_server(super::Server {
-                            id,
-                            rev: 0,
-                            name: one.name,
-                            reach: one.reach,
-                            keys: vec![],
-                            login: None,
-                            on: one.on,
-                            not_in: vec![],
-                            works: super::Works::Trying,
-                            tools: vec![],
-                            mail: None,
-                            agents: false,
-                            inbox: false,
-                            thinks: false,
-                            writes: false,
-                            presses: false,
-                            apart: false,
-                            brings: vec![],
-                            made: now,
-                            loading: false,
-                            trying: one.on.then(|| (now, now + host.servers.patience.start as nova_model::Ms)),
-                        })?;
-                    }
-                    installed.view.id = Uuid::new_v4();
-                    w.keep(PLUGINS, installed.view.id, Some(&installed))?;
-                    for space in w.workspaces()? {
-                        skills::changed(w, space.id)?;
-                    }
-                    Ok(true)
-                })
-                .map_err(crate::failed)?;
-            if saved {
-                let _ = stage.keep();
-            }
-            host.servers.wake();
+            host.installs(files, view, parts, &selected)?;
             host.plugins()
         })
         .await
         .map_err(|_| failed("Could not add the plugin."))?
+    }
+
+    /// Those parts of it that the person chose. The id of the one that is here then: this one, or the same from before.
+    fn installs(self: &Arc<Self>, files: Files, mut view: Plugin, parts: Vec<Part>, selected: &[usize]) -> Came<Uuid> {
+        let (host, id) = (self, view.id);
+        let mut servers = vec![];
+        let mut skills = vec![];
+        let mut hooks = vec![];
+        view.defaults = 0;
+        let labels = std::mem::take(&mut view.parts);
+        for (i, part) in parts.into_iter().enumerate().filter(|(i, _)| selected.contains(i)) {
+            view.parts.push(labels[i].clone());
+            match part {
+                Part::Skill(path, name, description) => skills.push((path, name, description)),
+                Part::Hook(command) => hooks.push(command),
+                Part::Server(one) => servers.push(one),
+            }
+        }
+        let root = host.folder.join(PLUGINS);
+        let disk = |_| failed("Could not save the plugin files.");
+        fs::create_dir_all(&root).map_err(disk)?;
+        let stage = tempfile::Builder::new().prefix("bundle-").tempdir_in(&root).map_err(disk)?;
+        let names: Vec<String> = files.keys().cloned().collect();
+        for (path, (text, _executable)) in files {
+            let file = stage.path().join(path);
+            fs::create_dir_all(file.parent().unwrap_or(stage.path())).map_err(disk)?;
+            fs::File::create_new(&file)
+                .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+                .map_err(disk)?;
+            #[cfg(unix)]
+            if _executable {
+                fs::set_permissions(file, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(disk)?;
+            }
+        }
+        let conflict = || super::Error::No(failed("That name is already in use. Nothing was added."));
+        let mut installed = Installed {
+            folder: stage.path().file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            source: id,
+            view,
+            servers: vec![],
+            skills,
+            hooks,
+            files: names,
+        };
+        let home = skills::list(host.home.as_deref(), &root, &[]);
+        let (here, saved) = host
+            .write(super::Keep::Disk, |w| {
+                let others = w.all_kept::<Installed>(PLUGINS)?;
+                if let Some((had, _)) =
+                    others.iter().find(|(_, p)| p.source == id && p.view.parts == installed.view.parts)
+                {
+                    return Ok((*had, false));
+                }
+                if others.iter().any(|(_, p)| p.view.name == installed.view.name) {
+                    return Err(conflict());
+                }
+                let mut names: super::HashSet<_> = home
+                    .iter()
+                    .map(|s| &s.skill.name)
+                    .chain(others.iter().flat_map(|(_, p)| p.skills.iter().map(|(_, n, _)| n)))
+                    .collect();
+                if installed.skills.iter().any(|(_, n, _)| !names.insert(n)) {
+                    return Err(conflict());
+                }
+                for mut one in servers {
+                    if let Reach::Program { command, args } = &mut one.reach {
+                        for word in std::iter::once(command).chain(args) {
+                            *word = word.replace(ROOT, &stage.path().to_string_lossy());
+                        }
+                    }
+                    if one.name == nova_mcp::NOVA
+                        || w.servers()?.iter().any(|s| s.name == one.name || s.reach == one.reach)
+                    {
+                        return Err(conflict());
+                    }
+                    let id = super::ServerId::new();
+                    installed.servers.push(id);
+                    let now = nova_store::now();
+                    w.put_server(super::Server {
+                        id,
+                        rev: 0,
+                        name: one.name,
+                        reach: one.reach,
+                        keys: vec![],
+                        login: None,
+                        on: one.on,
+                        not_in: vec![],
+                        works: super::Works::Trying,
+                        tools: vec![],
+                        mail: None,
+                        agents: false,
+                        inbox: false,
+                        thinks: false,
+                        writes: false,
+                        presses: false,
+                        apart: false,
+                        brings: vec![],
+                        made: now,
+                        loading: false,
+                        trying: one.on.then(|| (now, now + host.servers.patience.start as nova_model::Ms)),
+                    })?;
+                }
+                installed.view.id = Uuid::new_v4();
+                w.keep(PLUGINS, installed.view.id, Some(&installed))?;
+                for space in w.workspaces()? {
+                    skills::changed(w, space.id)?;
+                }
+                Ok((installed.view.id, true))
+            })
+            .map_err(crate::failed)?;
+        if saved {
+            let _ = stage.keep();
+        }
+        host.servers.wake();
+        Ok(here)
     }
 
     pub(super) fn plugin_servers(self: &Arc<Self>) -> Came<super::HashSet<super::ServerId>> {

@@ -284,8 +284,10 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
         (b.says(".yes-title"), b.says(".yes-line")),
         ("Let Desk use this computer?".into(), "It can do everything here".into())
     );
-    // It comes by itself, so an Enter that was meant for something else is no yes.
-    assert_eq!(b.window.ui.focused(), Some(b.one("#yes-no")));
+    // It comes by itself, so an Enter that was meant for something else is no yes and no no.
+    b.key(Key::Enter, Modifiers::default());
+    b.run(600.0);
+    assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
     b.shots("asks-computer", &[(480.0, 800.0), (1440.0, 900.0)], 300.0);
     assert_eq!(a.window.nova.desk.own_computers().len(), 1, "nothing before that press");
     b.press("#yes");
@@ -686,7 +688,8 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(boss)));
     // The list at the side has its last words before the talk does.
     let last = |s: &Screen| s.each(".row-answer").pop().unwrap_or_default();
-    b.until("what came of it", |s| last(s).contains("Now there is all: Five, Six"));
+    // The talk of the helper, in front until now, ends with these words too. Only its session says that it heard them.
+    b.until("what came of it", |s| last(s).starts_with("Got: ") && last(s).contains("Now there is all: Five, Six"));
     b.run(1_000.0);
     b.shots("relay-session", &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
     // Before that it heard of the stop, with what was said last.

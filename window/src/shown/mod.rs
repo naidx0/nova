@@ -12,6 +12,10 @@ mod drawing;
 mod lines;
 #[cfg(test)]
 mod money_tests;
+#[cfg(test)]
+mod over_look;
+#[cfg(test)]
+mod over_tests;
 pub mod parts;
 pub mod picks;
 pub mod pictures;

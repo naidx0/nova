@@ -1,9 +1,9 @@
 //! The few words Nova writes itself: names, what is happening, what came of it.
 
-use crate::turn::{LEFT, LEFT_LONG, WITH_IT};
+use crate::turn::{LEFT_LONG, LEFT_NOW, WITH_IT};
 use nova_model::{
-    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool, Who,
-    Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
+    AtLimit, Body, Call, CallState, Ended, HELPER, Item, Lacks, Mark, RunId, Said, Sent, TRIES, Thing, ThingId, Tool,
+    Who, Why, Work, by_name, first_line, first_name, given_name, own_name, plain_line,
     tools::{What, short},
 };
 pub use nova_model::{NEW, clip};
@@ -72,8 +72,17 @@ pub fn again(why: &str, nth: Option<(u32, u32)>) -> String {
 
 /// A message waits and its program is about to begin.
 pub const STARTING: &str = "Starting";
-/// A helper for which there is no room yet, and one whose plan is used up.
-pub const WAITS_ROOM: &str = "Waits, its computer is busy";
+/// A helper for which there is no room yet: what is missing, and how many begin before it.
+pub fn waits_for(lacks: Lacks, before: usize) -> String {
+    let what = match lacks {
+        Lacks::Memory => "Waits for memory",
+        Lacks::Processor => "Waits for the processor",
+        Lacks::Room => "Waits for room",
+    };
+    if before == 0 { what.into() } else { format!("{what}, {before} before it") }
+}
+
+/// One whose plan is used up.
 pub const WAITS_LIMIT: &str = "Waits for the limit of its plan";
 
 /// It says of this moment neither what it thinks nor what it does.
@@ -198,7 +207,7 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>) -> (String, bool)
     let mut last = true;
     for item in items {
         let itself = by_itself(&item);
-        let ends = |it: &str| it == LEFT || it.starts_with(LEFT_LONG) || it.starts_with(WITH_IT);
+        let ends = |it: &str| [LEFT_NOW, LEFT_LONG, WITH_IT].iter().any(|begin| it.starts_with(begin));
         let noted = matches!(&item.body, Body::Note(it) if !ends(it));
         let part = match item.body {
             Body::Said(Said { by, text, files, sent: Sent::Taken, left_out: false, .. }) => match by {

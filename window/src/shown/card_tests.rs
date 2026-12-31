@@ -6,46 +6,46 @@ use super::tests::{answer, says};
 use crate::talk::tests::{hears, thing};
 use crate::tests::{Screen, worked};
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
+pub const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
 const BACK: Modifiers = Modifiers { shift: true, ..PLAIN };
 
 pub const EASTER: &str = "```ask\ntitle Before I begin\nWhich boxes? | any of *Small (€18), *Family (€32), Office (€58) | Nine of ten orders were for these two\nOrder until | a day, *2027-03-20 | The post needs four days before Easter\nHow many at most? | 20 to 130, *120 | You packed 104 last year\nHow do they get them? | Pick up, By post, *Both | Last year four of ten were picked up\nA picture for the top | a file | Without one I take last year's\n```\n";
 /// What Send gives when nothing was touched.
-const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
+pub const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
 
 /// And what "Not now" gives.
-const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
+pub const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
 
-const SEND: &str = "[data-does=send-card]";
-const NOT_NOW: &str = "[data-does=not-now]";
-const SKIP: &str = "[data-does=skip]";
-const NEXT: &str = "[data-does=next]";
+pub const SEND: &str = "[data-does=send-card]";
+pub const NOT_NOW: &str = "[data-does=not-now]";
+pub const SKIP: &str = "[data-does=skip]";
+pub const NEXT: &str = "[data-does=next]";
 
 /// The question that is open.
-fn open(s: &Screen) -> String {
+pub fn open(s: &Screen) -> String {
     s.each(".ask-body.is-open .ask-asks").join(" and ")
 }
 
 /// The others, each with what is filled in now.
-fn lines(s: &Screen) -> Vec<String> {
+pub fn lines(s: &Screen) -> Vec<String> {
     let all = s.all(".ask-line").into_iter();
     all.map(|it| ["b", ".ask-is"].map(|what| s.window.ui.text_content(s.part(it, what))).join(": ")).collect()
 }
 
-fn on(s: &Screen) -> Vec<String> {
+pub fn on(s: &Screen) -> Vec<String> {
     s.each(".ask-body.is-open .ask-one.on b")
 }
 
 /// All that the person said, as its agent reads it.
-fn told(s: &Screen) -> Vec<String> {
+pub fn told(s: &Screen) -> Vec<String> {
     let (desk, thing) = (&s.window.nova.desk, thing(s));
     let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
     all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.text.to_owned()) } else { None }).collect()
 }
 
 /// This press says something: what.
-fn said(s: &mut Screen, press: &str) -> String {
+pub fn said(s: &mut Screen, press: &str) -> String {
     let had = told(s);
     s.press(press);
     s.until("it was said", |s| told(s).last() != had.last());
@@ -55,11 +55,11 @@ fn said(s: &mut Screen, press: &str) -> String {
 }
 
 /// What one reads in the bubble of that.
-fn bubble(s: &Screen) -> String {
+pub fn bubble(s: &Screen) -> String {
     s.each(".row-mine .bubble").pop().unwrap()
 }
 
-fn says_it(text: &str) -> Body {
+pub fn says_it(text: &str) -> Body {
     Body::Said(nova_model::Said {
         by: nova_model::Who::Me,
         text: text.into(),
@@ -72,7 +72,7 @@ fn says_it(text: &str) -> Body {
     })
 }
 
-fn wrote(text: &str) -> Body {
+pub fn wrote(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
@@ -101,7 +101,7 @@ impl Comes {
     }
 }
 
-fn hit(s: &mut Screen, what: &str, n: usize) {
+pub fn hit(s: &mut Screen, what: &str, n: usize) {
     let node = s.all(what)[n];
     s.press_with(node, PointerButton::Primary);
     s.run(200.0);
@@ -400,7 +400,7 @@ fn ways<const N: usize>(s: &mut Screen, press: &str, all: [NodeId; N]) -> Vec<[f
 }
 
 /// Each goes to its new place in one movement, and is not there with one jump. Nobody sees one of four pixels.
-fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
+pub fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
     for n in 0..N {
         let all: Vec<_> = way.iter().map(|it| it[n]).collect();
         let far = all.iter().copied().fold(f32::MIN, f32::max) - all.iter().copied().fold(f32::MAX, f32::min);
@@ -1415,7 +1415,7 @@ fn escape_keeps_what_was_typed() {
     assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
 }
 
-const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
+pub const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
 
 /// Skipped means that it is not sent. What was typed there was thrown away with it, and who opened that line again had to type
 /// it once more.

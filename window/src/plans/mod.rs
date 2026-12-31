@@ -5,10 +5,12 @@ mod comes;
 mod glass;
 mod pull;
 #[cfg(test)]
+mod same_tests;
+#[cfg(test)]
 mod tests;
 mod view;
 
-pub use comes::{Dismissed, actions, changed, draw as comes, offered, stands, start_id};
+pub use comes::{Dismissed, actions, changed, draw as comes, offered, put_off, stands, start_id, way};
 pub use glass::list;
 pub use view::{Page, SHEET, page_id, reads};
 
@@ -202,6 +204,7 @@ fn words(it: Option<&Plan>, field: Field) -> Option<&str> {
 
 /// Before each picture. Gives when words that stand still are handed on.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
+    comes::turn(nova);
     let of = |view| if let View::Plan(thing) = view { Some(thing) } else { None };
     let shown: Vec<ThingId> =
         nova.desk.tab().map_or(vec![], |tab| tab.panes().iter().filter_map(|p| of(p.view)).collect());
