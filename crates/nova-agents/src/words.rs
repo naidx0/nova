@@ -478,8 +478,8 @@ pub(crate) fn search(matches: &Value, files: &Value) -> Option<String> {
     matches.as_u64().map(|n| count(n, "match", "matches")).or_else(|| files.as_u64().map(|n| count(n, "file", "files")))
 }
 
-/// What came of a command.
-pub(crate) fn ran(output: &str, exit: Option<i64>) -> String {
+/// What came of a command. A number of tests in what it printed is its own only when it ran some: `tail` of an old log prints it too.
+pub(crate) fn ran(_command: &str, output: &str, exit: Option<i64>) -> String {
     match (tests(output), exit) {
         (Some(tests), _) => tests,
         (None, Some(exit)) if exit != 0 => format!("exit {exit}"),
@@ -991,15 +991,27 @@ mod tests {
 
     #[test]
     fn a_command_is_told_by_its_tests_its_exit_or_its_lines() {
-        assert_eq!(ran("a\nb\n", Some(0)), "2 lines");
-        assert_eq!(ran("", None), "no output");
-        assert_eq!(ran("oh no", Some(3)), "exit 3");
-        assert_eq!(ran("Tests: 2 failed, 2 total\nThe build failed", Some(1)), "2 failed");
+        assert_eq!(ran("ls", "a\nb\n", Some(0)), "2 lines");
+        assert_eq!(ran("true", "", None), "no output");
+        assert_eq!(ran("make", "oh no", Some(3)), "exit 3");
+        assert_eq!(ran("npm test && npm run build", "Tests: 2 failed, 2 total\nThe build failed", Some(1)), "2 failed");
         let cargo = "test result: ok. 40 passed; 0 failed; 0 ignored\n\ntest result: ok. 8 passed; 0 failed";
-        assert_eq!(ran(cargo, Some(0)), "48 passed");
-        assert_eq!(ran("Summary [0.1s] 5 tests run: 3 passed, 2 failed, 0 skipped", Some(100)), "2 failed, 3 passed");
-        assert_eq!(ran("Test Files  2 passed (2)\n     Tests  9 passed (9)", Some(0)), "9 passed");
-        assert_eq!(ran("the exam was passed", Some(0)), "1 line");
+        assert_eq!(ran("cargo test", cargo, Some(0)), "48 passed");
+        assert_eq!(
+            ran("cargo nextest run", "Summary [0.1s] 5 tests run: 3 passed, 2 failed, 0 skipped", Some(100)),
+            "2 failed, 3 passed"
+        );
+        assert_eq!(ran("npx vitest run", "Test Files  2 passed (2)\n     Tests  9 passed (9)", Some(0)), "9 passed");
+        assert_eq!(ran("npm test", "the exam was passed", Some(0)), "1 line");
+    }
+
+    /// The owner saw "1 failed" in red at a command that had read an old log with `tail`, and nothing had failed.
+    #[test]
+    fn what_an_old_log_says_of_tests_is_not_what_came_of_reading_it() {
+        let log = "FAIL src/pay.test.ts\nTests: 1 failed, 3 passed";
+        assert_eq!(ran("tail -5 old.log", log, Some(0)), "2 lines");
+        assert_eq!(ran("grep -c failed old.log", log, Some(2)), "exit 2");
+        assert_eq!(ran("npm test 2>&1 | tail -5", log, Some(0)), "1 failed, 3 passed");
     }
 
     #[test]

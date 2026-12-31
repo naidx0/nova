@@ -1345,7 +1345,7 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         Tool::Run if clock => {
             nova_model::by_the_clock(details["timeoutSeconds"].as_f64().map(|it| (it * 1_000.0) as i64), LABEL)
         }
-        Tool::Run if !failed || exit.is_some() => words::ran(printed, exit),
+        Tool::Run if !failed || exit.is_some() => words::ran(&target, printed, exit),
         _ if failed => words::one_line(&words::plain(&said), 80),
         Tool::Read => words::lines(details["displayContent"]["text"].as_str().unwrap_or(&said)),
         Tool::Search => words::search(&details["matchCount"], &details["fileCount"]).unwrap_or_default(),

@@ -2799,9 +2799,9 @@ fn an_opened_turn_is_told_by_its_chapters() {
     press(&mut w, 1);
     let first = ["2 thinks Where?\n\nHm.", "2 Ran the tests 2 times, read 2 files and 2 more steps"];
     assert_eq!(told(&w), [&chapters[..2], &first, &chapters[2..]].concat());
-    // That opens into its steps, and what was done twice has its last result.
+    // That opens into its steps, and what was done twice has its last result. A number of tests counts only where tests ran.
     press(&mut w, 3);
-    let steps = ["3 Read a.ts: ", "3 Read b.ts: ", "3 Ran npm test: 2 failed", "3 Ran make: 1 failed", "3 Ran make: "];
+    let steps = ["3 Read a.ts: ", "3 Read b.ts: ", "3 Ran npm test: 2 failed", "3 Ran make: ", "3 Ran make: "];
     assert_eq!(told(&w), [&chapters[..2], &first, &steps, &chapters[2..]].concat());
     assert!(matches!(&w.rows(t)[8], Is::Work(it) if it.wrong.is_none()), "it went well in the end");
     // The head closes it.
@@ -18165,6 +18165,45 @@ fn what_the_tests_say_counts_through_a_pipe() {
         assert_eq!(after("").is_empty(), !well.contains(['|', ';']), "{bad} / {well}");
         assert_eq!(after("0 passed").is_empty(), !well.contains(['|', ';']), "{bad} / {well}");
     }
+}
+
+/// The owner saw "1 failed" in red at a command that had read an old log with `tail`, and nothing had failed. Talks from before
+/// have that in them for good.
+#[test]
+fn an_old_log_that_was_only_read_is_no_test_that_failed() {
+    let of = |tool: Tool, target: &str, says: &str| {
+        let mut w = Works::new();
+        w.says("I run the tests.");
+        went(&mut w, Tool::Run, "npm test", CallState::Done, "46 passed");
+        went(&mut w, tool, target, CallState::Done, says);
+        let passed = w.0.app.desk.tally(w.1).map(|it| it.passed);
+        let live = w.sees().join("\n");
+        w.says("That is all.");
+        shut(&mut w, Why::Done);
+        let red = !reds(&w.0, w.1).is_empty();
+        w.press(0);
+        (red || !reds(&w.0, w.1).is_empty(), live + "\n" + &w.sees().join("\n"), passed)
+    };
+    for (tool, target) in [
+        (Tool::Run, "tail old.log"),
+        (Tool::Run, "cd /w/shop && tail -5 tests/old.test.log"),
+        (Tool::Run, "/bin/zsh -lc 'grep failed test.log | head'"),
+        // So Codex calls a command that only reads.
+        (Tool::Read, "logs/old.test.log"),
+    ] {
+        for says in ["1 failed", "1 failed, 3 passed", "3 passed"] {
+            let (red, sees, passed) = of(tool.clone(), target, says);
+            assert!(!red, "{target}, {says}: {sees}");
+            assert!(!sees.contains("1 failed") && !sees.contains("3 passed"), "{target}, {says}: {sees}");
+            assert_eq!(passed, Some(46), "{target}, {says}: only a run of tests counts");
+        }
+    }
+    let (red, sees, passed) = of(Tool::Run, "npm test 2>&1 | tail -5", "2 failed");
+    assert!(red && sees.contains("2 failed"), "{sees}");
+    assert_eq!(passed, Some(0));
+    let (red, sees, passed) = of(Tool::Run, "cargo nextest run", "3 passed");
+    assert!(!red && sees.contains("3 passed"), "{sees}");
+    assert_eq!(passed, Some(3));
 }
 
 /// How a pipe ends is how its last part does, and one that searches ends with 1 when there is nothing to find.
