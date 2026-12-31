@@ -13547,6 +13547,22 @@ fn a_talk_out_of_sight_for_five_minutes_keeps_what_its_rows_say_and_has_the_rest
     }
 }
 
+/// The line that a step had while it was new is worked out from the step, and nobody sees it once its turn was put away.
+#[test]
+fn what_is_known_of_the_steps_of_a_talk_goes_with_a_rest_too() {
+    let (mut w, t, other) = talk_that_says_much();
+    let known = |w: &World| w.app.desk.weighs().iter().find(|it| it.what == "rows of talks").unwrap().bytes;
+    let (all, much) = (format!("{:?}", w.rows(t)), known(&w));
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    assert!(known(&w) * 5 < much * 3, "{} of {much} bytes", known(&w));
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    assert_eq!(format!("{:?}", w.rows(t)), all);
+}
+
 /// What somebody has open stands there whole in the first picture.
 #[test]
 fn what_is_open_in_a_talk_stays_whole_while_nobody_looks_at_it() {
