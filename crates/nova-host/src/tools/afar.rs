@@ -44,6 +44,9 @@ const LOOKS_FOR: &str = "afar step";
 /// The same for one that is to go on with the work of another there, under its id. Until then no order for it goes out.
 const GOES_TO: &str = "afar goes on";
 
+/// With which words one began there, under its id, until its talk is here.
+const FIRST: &str = "afar first";
+
 /// Of a project that another computer brought here, under its id.
 const BROUGHT: &str = "afar brought";
 
@@ -692,7 +695,15 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
     };
     wants(w, it.on.host.id, to.id, ToDo::Say(Box::new(says)))?;
     keeps(w, to.id, &it)?;
+    if first_words(w, to.id)?.is_none() && w.oldest(to.id, 1)?.is_empty() {
+        w.keep(FIRST, to.id.0, Some(&text))?;
+    }
     Ok(true)
+}
+
+/// What it was told to do, while nothing of its talk is here.
+pub fn first_words(w: &Write, thing: ThingId) -> Result<Option<String>> {
+    w.kept(FIRST, thing.0)
 }
 
 /// Somebody here waits for what comes of these words. That computer hears of it with them.
@@ -1017,6 +1028,9 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
                 && let Some(read) = &mut end.read
             {
                 crate::sources::comes(w, item.thing, read, &called(&it.on))?;
+            }
+            if matches!(item.body, Body::Said(_)) {
+                w.keep::<String>(FIRST, item.thing.0, None)?;
             }
             w.put_item(item)?;
         }

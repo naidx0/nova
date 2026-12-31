@@ -338,6 +338,22 @@ async fn a_stop_before_it_begins_there_holds() {
     assert!(it.told(1).is_empty(), "{}", it.told(1));
 }
 
+/// The line broke right after it began, before anything of its talk was here. Whoever goes on has the order all the same.
+#[tokio::test]
+async fn one_whose_talk_never_came_goes_on_here_with_its_order() {
+    let (it, mut near, _far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Prices", "say One costs 1 euro")).await;
+    let old = helper(&mut near, it.boss, "Prices").await.id;
+    it.wire.cut();
+    until_row(&mut near, old, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    does(&it, "say All of it is there");
+    let new = ThingId::new();
+    near.does(Act::GoOn { thing: old, new, on: None }).await;
+    until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
+    assert!(it.told(0).contains("say One costs 1 euro"), "{}", it.told(0));
+}
+
 /// The step of a plan goes along with its helper, and the plan hears what came of all of it.
 #[tokio::test]
 async fn a_step_of_a_plan_goes_on_with_the_next_one() {
