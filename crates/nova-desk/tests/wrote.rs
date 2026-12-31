@@ -340,6 +340,9 @@ fn who_is_known_at_either_computer_is_found_once() {
     let found = w.app.desk.names_found();
     assert_eq!(found.iter().filter(|it| it.to_lowercase().contains("<ada@example.com>")).count(), 1, "{found:?}");
     assert!(found.iter().any(|it| it.contains("Adam")) && found.len() <= 3, "{found:?}");
+    // Those of the words before go at once, and not only when the others are here.
+    w.app.desk.look_for_names("nad");
+    assert!(w.app.desk.names_found().iter().all(|it| it.contains("Nadia")), "{:?}", w.app.desk.names_found());
     w.app.desk.look_for_names("");
     assert!(w.app.desk.names_found().is_empty());
 }
