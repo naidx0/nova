@@ -4,12 +4,12 @@
 
 use crate::{Host, tools, words};
 use nova_model::{
-    Body, Call, CallState, Ended, Item, Ms, NEW_FILE, RunId, Thing, ThingId, Tool, Who,
+    Body, Call, CallState, Ended, Item, Ms, NEW_FILE, Rev, RunId, Thing, ThingId, Tool, Who,
     files::is_document,
     sources::{Against, Kept, Mark, Page, Read, Seen, changed, is_far, marks, shown},
     tools::What,
 };
-use nova_store::{Keep, Result, Turn, Write};
+use nova_store::{Finder, Keep, Result, Turn, Write};
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap, HashSet},
@@ -126,6 +126,8 @@ pub struct Rows {
     before: Option<Ms>,
     /// It has helpers, or had some.
     helped: bool,
+    /// From when on it counts, once what stands before these rows and what helpers did was read beside the writer.
+    all_since: Option<Ms>,
     /// The first of these rows. Nothing: there is none before it.
     first: Option<(u64, Ms)>,
     /// When each file was made that it wrote as a new one, by the disk.
@@ -206,16 +208,38 @@ impl Did {
         })
     }
 
-    /// All that was done in a session since then, in the rows before this one.
-    fn since(&mut self, w: &Write, thing: ThingId, mut before: u64, since: Ms) -> Result<()> {
-        loop {
-            let items = w.newest_before(thing, 0, before, BACK)?;
-            items.iter().filter(|it| it.at >= since).for_each(|it| self.takes(it));
-            match items.last().filter(|it| it.at >= since && items.len() == BACK as usize) {
-                Some(it) => before = it.n,
-                None => return Ok(()),
-            }
-        }
+    fn adds(&mut self, other: &Self) {
+        self.looked.extend(other.looked.iter().cloned());
+        self.wrote.extend(other.wrote.iter().cloned());
+    }
+
+    fn is_empty(&self) -> bool {
+        self.looked.is_empty() && self.wrote.is_empty()
+    }
+}
+
+/// What a session and all who helped it did for one answer, by their rows. The words of each helper end a turn of their own
+/// while the question is the same, so it is kept, and only a row that is new or another now is read.
+#[derive(Default)]
+pub struct Work {
+    since: Ms,
+    all: HashMap<ThingId, (Rev, HashMap<u64, Did>)>,
+}
+
+impl Work {
+    fn reads(&mut self, finder: &Finder, thing: ThingId) -> Result<&HashMap<u64, Did>> {
+        let since = self.since;
+        let (rev, all) = self.all.entry(thing).or_default();
+        *rev = finder.changed(thing, *rev, since, |item| {
+            let mut did = Did::default();
+            did.takes(&item);
+            if did.is_empty() {
+                all.remove(&item.n)
+            } else {
+                all.insert(item.n, did)
+            };
+        })?;
+        Ok(all)
     }
 }
 
@@ -227,6 +251,7 @@ pub fn rows(items: &[Item], run: RunId) -> Rows {
         said: vec![],
         before: None,
         helped: false,
+        all_since: None,
         first: items.last().filter(|_| items.len() == BACK as usize).map(|it| (it.n, it.at)),
         there: HashMap::new(),
     };
@@ -257,15 +282,50 @@ impl Rows {
         self.there = self.did.wrote.iter().filter(|it| it.3).filter_map(|it| made(&it.2)).collect();
     }
 
+    /// Whether what these rows have is not all that was done since then.
+    fn is_part(&self, since: Ms) -> bool {
+        self.helped || self.first.is_some_and(|it| it.1 >= since)
+    }
+
+    /// The same as `reads`, where something of the answer may stand elsewhere than in these rows.
+    pub fn reads_more(&mut self, host: &Host, work: &mut Work, thing: ThingId, run: RunId, at: Ms) -> Result<()> {
+        if self.helped || self.first.is_some() { self.reads(&host.finds()?, work, thing, run, at) } else { Ok(()) }
+    }
+
+    /// Reads the rest beside the writer. For sixteen helpers that can be many thousand rows, and nobody may wait for them.
+    fn reads(&mut self, finder: &Finder, work: &mut Work, thing: ThingId, run: RunId, at: Ms) -> Result<()> {
+        let all = if self.helped { finder.things()?.0 } else { vec![] };
+        let from: HashMap<_, _> = all.iter().filter_map(|it| Some((it.id, it.from?))).collect();
+        let since = self.since(thing, run, at, |id| Ok(from.get(&id) == Some(&thing)))?;
+        if since != work.since {
+            *work = Work { since, ..Work::default() };
+        }
+        if let Some((first, _)) = self.first.filter(|it| it.1 >= since) {
+            let older = work.reads(finder, thing)?.iter().filter(|it| *it.0 < first);
+            older.for_each(|it| self.did.adds(it.1));
+        }
+        let (mut next, mut known) = (vec![thing], HashSet::from([thing]));
+        while let Some(id) = next.pop() {
+            for helper in all.iter().filter(|it| it.from == Some(id) && it.touched >= since) {
+                if known.insert(helper.id) {
+                    work.reads(finder, helper.id)?.values().for_each(|it| self.did.adds(it));
+                    next.push(helper.id);
+                }
+            }
+        }
+        self.all_since = Some(since);
+        Ok(())
+    }
+
     /// From when on what was done is for this answer. With the words of a helper a turn goes on with the question for which
     /// that one worked, and one that begins by itself with what came since the turn before it.
-    fn since(&self, w: &Write, thing: ThingId, turn: &Turn) -> Result<Ms> {
+    fn since(&self, thing: ThingId, run: RunId, began: Ms, is_helper: impl Fn(ThingId) -> Result<bool>) -> Result<Ms> {
         let helps = |by: &Who| -> Result<bool> {
             let Who::Agent(id) = by else { return Ok(false) };
             // What helpers found comes in the name of the session itself.
-            Ok(*id == thing || w.thing(*id)?.is_some_and(|it| it.from == Some(thing)))
+            Ok(*id == thing || is_helper(*id)?)
         };
-        let since = match self.said.iter().find(|it| it.1 == turn.run) {
+        let since = match self.said.iter().find(|it| it.1 == run) {
             Some(it) if helps(&it.2)? => {
                 let mut asked = None;
                 for (at, _, by) in self.said.iter().rev() {
@@ -279,7 +339,7 @@ impl Rows {
             Some(_) => None,
             None => self.before,
         };
-        Ok(since.map_or(turn.at, |it| it.min(turn.at)))
+        Ok(since.map_or(began, |it| it.min(began)))
     }
 }
 
@@ -297,20 +357,14 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut 
             all.clone()
         })?;
     }
-    let since = rows.since(w, thing.id, turn)?;
+    let since = rows.all_since.map_or_else(
+        || {
+            let is_helper = |id| Ok(w.thing(id)?.is_some_and(|it| it.from == Some(thing.id)));
+            rows.since(thing.id, turn.run, turn.at, is_helper)
+        },
+        Ok,
+    )?;
     let mut did = rows.did.clone();
-    if let Some((n, _)) = rows.first.filter(|it| it.1 >= since) {
-        did.since(w, thing.id, n, since)?;
-    }
-    let (mut next, mut known) = (if rows.helped { vec![thing.id] } else { vec![] }, HashSet::from([thing.id]));
-    while let Some(id) = next.pop() {
-        for helper in w.started_by(id)?.into_iter().filter(|it| it.touched >= since) {
-            if known.insert(helper.id) {
-                did.since(w, helper.id, u64::MAX, since)?;
-                next.push(helper.id);
-            }
-        }
-    }
     let mut read = all.since(since, &cited);
     did.looked.sort_by_key(|it| it.0);
     for (_, what) in did.looked.iter().filter(|it| it.0 >= since) {
@@ -325,7 +379,9 @@ pub fn ends(w: &mut Write, thing: &Thing, turn: &Turn, rows: &Rows, ended: &mut 
         // What its commands wrote is not in a row yet.
         did.wrote
             .extend(ended.wrote.iter().map(|it| (w.now, u64::MAX, it.path.clone(), it.new && is_document(&it.path))));
-        read.stands = looked && !did.is_code(since, &rows.there);
+        // What nobody read may have been work on code.
+        let unread = rows.all_since.is_none() && rows.is_part(since);
+        read.stands = looked && !unread && !did.is_code(since, &rows.there);
         ended.read = Some(read.into());
     }
     Ok(())
@@ -394,5 +450,115 @@ mod tests {
         let numbers: Vec<_> = there.pages.iter().map(|it| it.n).collect();
         assert_eq!((numbers, there.last), ((1..=300).collect(), 300), "in the order in which they were read");
         assert!(there.pages.iter().all(|it| !it.print.is_empty()));
+    }
+
+    /// Everybody waits for the one write that ends a turn. What sixteen helpers did in a thousand steps each is read before it.
+    #[test]
+    fn the_end_of_a_turn_holds_nobody_up_however_much_its_helpers_did() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let (boss, run) = (ThingId::new(), RunId::new());
+        let row = |id, from| {
+            let kind = nova_model::Kind::Thread { pick: None };
+            Thing { from, ..Thing::new(id, nova_model::WorkspaceId::new(), kind, "One".into(), 1) }
+        };
+        store.write(Keep::Soon, |w| w.put_thing(row(boss, None))).unwrap();
+        for _ in 0..400 {
+            store.write(Keep::Soon, |w| w.put_thing(row(ThingId::new(), None))).unwrap();
+        }
+        store
+            .write(Keep::Soon, |w| {
+                for n in 0..16 {
+                    let id = ThingId::new();
+                    w.put_thing(row(id, Some(boss)))?;
+                    for step in 0..1_000 {
+                        let (tool, target) = match (n, step) {
+                            (3, 5) => (Tool::Web, "https://sea.example/a".to_owned()),
+                            _ => (Tool::Read, format!("src/{step}.rs")),
+                        };
+                        let out = "One line of what it read there. ".repeat(40);
+                        let call = Call { tool, target, out, state: CallState::Done, ..Call::default() };
+                        w.add(id, nova_model::ItemId::new(), Some(run), Body::Call(call))?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        let mut took = vec![];
+        let (finder, mut work) = (store.finder().unwrap(), Work::default());
+        for _ in 0..5 {
+            let mut rows = store.write(Keep::Soon, |w| Ok(rows(&w.newest(boss, 0, BACK)?, run))).unwrap().0;
+            rows.helped = true;
+            let began = std::time::Instant::now();
+            rows.reads(&finder, &mut work, boss, run, 1).unwrap();
+            println!("read beside in {:?}", began.elapsed());
+            let began = std::time::Instant::now();
+            let read = store
+                .write(Keep::Soon, |w| {
+                    let turn = Turn { run, agent: "a".into(), at: 1 };
+                    let mut ended = Ended::default();
+                    let boss = w.thing(boss)?.unwrap();
+                    ends(w, &boss, &turn, &rows, &mut ended)?;
+                    Ok(ended.read)
+                })
+                .unwrap()
+                .0;
+            took.push(began.elapsed());
+            assert_eq!(read.unwrap().own.many, 1);
+        }
+        let least = took.iter().min().unwrap();
+        println!("held for {took:?}");
+        assert!(least.as_millis() < 40, "everybody waited {least:?}");
+    }
+
+    /// Each helper that is done ends a turn for the same question. Only what is new or another now is read again, and it
+    /// counts once.
+    #[test]
+    fn what_a_helper_did_since_the_last_time_counts_once_and_a_new_question_begins_anew() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+        let (boss, helper, run) = (ThingId::new(), ThingId::new(), RunId::new());
+        let row = |id, from| {
+            let kind = nova_model::Kind::Thread { pick: None };
+            Thing { from, ..Thing::new(id, nova_model::WorkspaceId::new(), kind, "One".into(), 1) }
+        };
+        let looks = |target: &str| {
+            let call = Call { tool: Tool::Web, target: target.into(), state: CallState::Done, ..Call::default() };
+            Body::Call(call)
+        };
+        let first = nova_model::ItemId::new();
+        store
+            .write(Keep::Soon, |w| {
+                w.put_thing(row(boss, None))?;
+                w.put_thing(row(helper, Some(boss)))?;
+                w.add(helper, first, Some(run), looks("https://sea.example/a")).map(drop)
+            })
+            .unwrap();
+        let (finder, mut work) = (store.finder().unwrap(), Work::default());
+        let mut found = |at: Ms| {
+            let mut rows = rows(&[], run);
+            rows.helped = true;
+            rows.reads(&finder, &mut work, boss, run, at).unwrap();
+            let mut all: Vec<_> = rows.did.looked.into_iter().map(|it| it.1).collect();
+            all.sort();
+            (all, rows.did.wrote.len())
+        };
+        let is = |all: &[&str], wrote: usize| {
+            (all.iter().map(|it| format!("https://sea.example/{it}")).collect::<Vec<_>>(), wrote)
+        };
+        assert_eq!(found(1), is(&["a"], 0));
+        store
+            .write(Keep::Soon, |w| {
+                let item = w.item(first)?.unwrap();
+                w.put_item(Item { body: looks("https://sea.example/b"), ..item })?;
+                w.add(helper, nova_model::ItemId::new(), Some(run), looks("https://sea.example/c"))?;
+                let write =
+                    Call { tool: Tool::Write, target: "a.rs".into(), state: CallState::Done, ..Call::default() };
+                w.add(helper, nova_model::ItemId::new(), Some(run), Body::Call(write)).map(drop)
+            })
+            .unwrap();
+        assert_eq!(found(1), is(&["b", "c"], 1), "one changed, one came, and one file");
+        assert_eq!(found(1), is(&["b", "c"], 1), "and nothing since");
+        assert_eq!(found(nova_store::now() + 60_000), is(&[], 0), "that was for the question before");
     }
 }

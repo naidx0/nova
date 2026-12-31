@@ -1,0 +1,427 @@
+//! What proves work on code stands in one line at its end (decided 61): only what really ran, and only what ran after the
+//! last change.
+#![allow(clippy::unwrap_used)]
+
+use nova_desk::*;
+use nova_model::{proof::Measured, *};
+
+use crate::sees::World;
+
+struct Turn {
+    w: World,
+    t: ThingId,
+    run: Option<RunId>,
+    ended: Ended,
+}
+
+const BAD: &str = "✕ a basket of three breads adds up like the till (4 ms)\n✕ a whole week adds up like the till (9 ms)\n\nTests: 2 failed, 46 passed, 48 total";
+
+impl Turn {
+    fn new() -> Self {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Till");
+        let run = Some(RunId(w.all[0].id()));
+        Self { w, t, run, ended: Ended { why: Why::Done, took: 27_000, ..Ended::default() } }
+    }
+
+    fn put(&mut self, body: Body) -> &mut Self {
+        self.w.all[0].now += 2_000;
+        let item = self.w.all[0].item(self.t, self.run, body);
+        self.w.all[0].write(vec![], vec![item]);
+        self
+    }
+
+    fn call(&mut self, tool: Tool, target: &str, state: CallState, result: &str, out: &str) -> &mut Self {
+        let (target, result, out) = (target.into(), result.into(), out.into());
+        self.put(Body::Call(Call { tool, target, state, result, out, took: Some(1_200), ..Call::default() }))
+    }
+
+    /// A command that is over, with what it said.
+    fn ran(&mut self, target: &str, result: &str, out: &str) -> &mut Self {
+        let bad = result.starts_with("exit") || result.contains("failed");
+        self.call(Tool::Run, target, if bad { CallState::Failed } else { CallState::Done }, result, out)
+    }
+
+    fn wrote(&mut self, target: &str, added: u32, removed: u32, out: &str) -> &mut Self {
+        let changes = Some(Changes { files: 1, added, removed });
+        let (tool, target, out, state) = (Tool::Write, target.into(), out.into(), CallState::Done);
+        self.put(Body::Call(Call { tool, target, out, state, changes, took: Some(40), ..Call::default() }))
+    }
+
+    fn ends(&mut self) -> &mut Self {
+        self.put(Body::Words { text: "Both round in one place now.".into(), done: true });
+        let ended = self.ended.clone();
+        self.put(Body::Ended(ended));
+        self.w.rest();
+        self
+    }
+
+    fn row(&self) -> usize {
+        self.w.rows(self.t).len() - 1
+    }
+
+    fn proof(&self) -> Option<Proof> {
+        self.w.app.desk.proof(self.t, self.row()).cloned()
+    }
+
+    /// How the tests stand, in words.
+    fn tests(&self) -> Option<(Stand, String)> {
+        self.proof().unwrap().tests.map(|it| (it.is, it.says))
+    }
+
+    fn opens(&mut self, part: Part) -> Option<Proves> {
+        let end = self.w.app.desk.row(self.t, self.row()).unwrap().id.item;
+        self.w.app.desk.unfold(self.t, RowId { item: end, part });
+        self.w.act();
+        self.w.rest();
+        self.proof().unwrap().open
+    }
+
+    fn opens_tests(&mut self) -> TestRun {
+        match self.opens(Part::Tests) {
+            Some(Proves::Tests(it)) => it,
+            it => panic!("{it:?}"),
+        }
+    }
+}
+
+fn is(is: Stand, says: &str) -> Option<(Stand, String)> {
+    Some((is, says.into()))
+}
+
+#[test]
+fn tests_count_when_they_ran_after_the_last_change() {
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    let mut t = Turn::new();
+    t.ran("npm test", "48 passed", "").wrote("src/till.ts", 3, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    // Between two changes they prove nothing of the second.
+    let mut t = Turn::new();
+    t.wrote("a.ts", 3, 1, "").ran("npm test", "48 passed", "").wrote("b.ts", 1, 0, "").ends();
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    // What no test can see changes nothing in that.
+    let mut t = Turn::new();
+    t.wrote("a.ts", 3, 1, "").ran("npm test", "1 passed", "").wrote("README.md", 1, 0, "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "1 test passed"));
+}
+
+/// The folder says when a command wrote last, for no step does.
+#[test]
+fn what_a_command_wrote_after_the_tests_is_a_change_after_them() {
+    let of = |after: Option<Ms>, more: Option<&str>| {
+        let mut t = Turn::new();
+        t.ran("python3 fix.py", "1 line", "").ran("npm test", "48 passed", "");
+        let end = t.w.all[0].now + 1_200;
+        if let Some(more) = more {
+            t.ran(more, "1 line", "");
+        }
+        t.ended.wrote = vec![Wrote { path: "src/till.ts".into(), added: 3, removed: 1, new: false }];
+        t.ended.changed_at = after.map(|it| end + it);
+        t.ends().tests()
+    };
+    assert_eq!(of(Some(-2_000), Some("python3 fix.py")), is(Stand::Passed, "48 tests passed"));
+    assert_eq!(of(Some(2_000), Some("python3 fix.py")), is(Stand::Changed, "Changed after the tests"));
+    // From before Nova asked the folder: nobody knows it, so nothing is said, unless only what writes nothing came after.
+    assert_eq!(of(None, Some("python3 fix.py")), None);
+    assert_eq!(of(None, Some("git status")), is(Stand::Passed, "48 tests passed"));
+    assert_eq!(of(None, None), is(Stand::Passed, "48 tests passed"));
+}
+
+#[test]
+fn code_that_changed_without_a_test_says_so() {
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm run build", "2 lines", "").ends();
+    let it = t.proof().unwrap();
+    assert_eq!(
+        it.tests.as_ref().map(|it| (it.is, it.says.as_str(), it.opens())),
+        Some((Stand::Never, "No tests ran", false))
+    );
+    assert_eq!((it.added, it.removed, it.files), (3, 1, 1));
+    // Where some can have run, nobody says that none did.
+    for (target, result) in [("./run-tests.sh", "9 lines"), ("bash all.sh", "12 passed")] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
+        assert_eq!(t.tests(), None, "{target}");
+    }
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").call(Tool::Agent, "Try it", CallState::Done, "It is well", "").ends();
+    assert_eq!(t.tests(), None, "who helped can have run some");
+    // One that was not allowed never ran.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "npm test", CallState::Refused, "", "").ends();
+    assert_eq!(t.tests(), is(Stand::Never, "No tests ran"));
+}
+
+#[test]
+fn what_failed_and_was_not_put_right_stands_there() {
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "2 failed, 46 passed", BAD).ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+    let open = t.opens_tests();
+    assert_eq!((open.command.as_str(), open.took), ("npm test", Some(1_200)));
+    assert_eq!(open.failed, ["a basket of three breads adds up like the till", "a whole week adds up like the till"]);
+    assert_eq!((open.mended.len(), open.rest.as_str()), (0, "46 passed"));
+    // Also when the last run was of others, and when it changed something since.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("cargo test -p till", "1 failed", "").ran(
+        "cargo test -p shop",
+        "9 passed",
+        "",
+    );
+    assert_eq!(t.ends().tests(), is(Stand::Failed, "1 test failed"));
+    let mut t = Turn::new();
+    t.ran("npm test", "2 failed, 46 passed", BAD).wrote("src/till.ts", 3, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+    // One that did not even begin says no number.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("cargo test", "exit 101", "error: it does not build").ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "The tests failed"));
+}
+
+#[test]
+fn a_run_that_was_cut_off_or_hides_its_end_proves_nothing() {
+    for state in [CallState::CutOff, CallState::Running] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, "npm test", state, "", "ok 1").ends();
+        assert_eq!(t.tests(), is(Stand::Unended, "The tests did not end"), "{state:?}");
+    }
+    // A whole one from before the change does not count for one that was cut off after it.
+    let mut t = Turn::new();
+    t.ran("npm test", "48 passed", "").wrote("a.ts", 1, 0, "").call(Tool::Run, "npm test", CallState::CutOff, "", "");
+    assert_eq!(t.ends().tests(), is(Stand::Changed, "Changed after the tests"));
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("cargo test | tail -3", "3 lines", "").ends();
+    assert_eq!(t.tests(), is(Stand::Unsaid, "The tests ran"));
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("cargo test | tail -3", "9 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "9 tests passed"), "it says so itself");
+}
+
+#[test]
+fn opened_the_tests_say_what_failed_before_and_passes_now() {
+    let mut t = Turn::new();
+    t.ran("npm test", "2 failed, 46 passed", BAD)
+        .wrote("src/till.ts", 3, 1, "")
+        .ran("npm test", "48 passed", "")
+        .ends();
+    let open = t.opens_tests();
+    assert_eq!(open.mended, ["a basket of three breads adds up like the till", "a whole week adds up like the till"]);
+    assert_eq!((open.failed.len(), open.rest.as_str()), (0, "46 more, all passed before too"));
+    // Fewer than before: one of them can be gone, and then it passes nowhere.
+    let mut t = Turn::new();
+    t.ran("npm test", "2 failed, 46 passed", BAD)
+        .wrote("src/till.ts", 3, 1, "")
+        .ran("npm test", "46 passed", "")
+        .ends();
+    assert_eq!(t.opens_tests().mended, [""; 0]);
+    // Without a name in the output there is none.
+    let mut t = Turn::new();
+    t.ran("npm test", "2 failed, 46 passed", "..x.x").wrote("a.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!((t.opens_tests().mended, t.proof().unwrap().tests.unwrap().says), (vec![], "48 tests passed".into()));
+}
+
+#[test]
+fn the_names_of_what_failed_are_read_as_each_program_prints_them() {
+    for (program, out, name) in [
+        ("cargo test", "test till::rounds ... FAILED\ntest till::adds ... ok", "till::rounds"),
+        ("cargo nextest run", "        FAIL [   0.005s] (3/9) shop till::rounds", "shop till::rounds"),
+        ("go test ./...", "--- FAIL: TestRounds (0.00s)\n    till_test.go:9: off", "TestRounds"),
+        ("pytest", "FAILED tests/till.py::test_rounds - assert 1 == 2", "tests/till.py::test_rounds"),
+        ("npm test", "not ok 3 - it rounds", "it rounds"),
+        ("npm test", "   × it rounds 14ms", "it rounds"),
+    ] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran(program, "1 failed, 8 passed", out).ends();
+        assert_eq!(t.opens_tests().failed, [name], "{program}");
+    }
+}
+
+#[test]
+fn a_turn_that_changed_no_code_keeps_its_line() {
+    let mut t = Turn::new();
+    t.wrote("README.md", 3, 1, "").wrote("shop.png", 0, 0, "").ran("ls", "", "README.md").ends();
+    assert_eq!(t.proof(), None);
+    let told = t.w.app.desk.told(t.t, t.row()).unwrap();
+    assert_eq!(told.end.unwrap().says, "Done in 27 s");
+    // And one that only answers.
+    let mut t = Turn::new();
+    t.ends();
+    assert_eq!(t.proof(), None);
+}
+
+/// Who changes `Cargo.toml` or a page and then runs the tests wants to see them there, or what it measured before and after.
+#[test]
+fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() {
+    let mut t = Turn::new();
+    t.wrote("Cargo.toml", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    let proof = t.proof().unwrap();
+    assert_eq!((proof.added, proof.removed, proof.files), (3, 1, 1));
+    let told = t.w.app.desk.told(t.t, t.row()).unwrap();
+    assert_eq!((told.end, told.says_took), (None, false), "as under all work on code");
+    // Each of its files counts, for there is no other.
+    let mut t = Turn::new();
+    t.wrote("page.html", 3, 1, "").ran("npm test", "48 passed", "").wrote("page.html", 1, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+    let mut t = Turn::new();
+    t.wrote("page.html", 3, 1, "").ran("npm test", "2 failed", BAD).ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+    // Beside code a page does not: what the tests saw is as it was.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").wrote("README.md", 1, 1, "").ends();
+    assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"));
+    // A number that was measured twice is enough, and then it is said that no tests ran.
+    let mut t = Turn::new();
+    t.ended.numbers = vec![week("612", "214", [1, 3])];
+    t.ran("npm run bench", "", "Print a week: 612 ms").wrote("prices.json", 3, 1, "");
+    t.ran("npm run bench", "", "Print a week: 214 ms").ends();
+    assert_eq!((t.proof().unwrap().numbers.len(), t.tests()), (1, is(Stand::Never, "No tests ran")));
+    // Tests without a change have nothing to prove.
+    let mut t = Turn::new();
+    t.ran("npm test", "48 passed", "").ends();
+    assert_eq!(t.proof(), None);
+}
+
+/// The words of an output count only when the command ran tests. One that reads an old log ran none, whatever stands in it.
+#[test]
+fn a_command_that_only_reads_what_tests_said_ran_none() {
+    for reads in ["cat old.log", "tail -n 20 target/tests.log", "grep -n failed old.log", "gh run view 7 --log"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").call(Tool::Run, reads, CallState::Done, "1 failed", BAD).ends();
+        assert!(t.tests().is_none_or(|it| it.0 == Stand::Never), "{reads}: {:?}", t.tests());
+        // The run before it still says how the tests stand.
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "");
+        t.call(Tool::Run, reads, CallState::Done, "1 failed", BAD).ends();
+        assert_eq!(t.tests(), is(Stand::Passed, "48 tests passed"), "{reads}");
+    }
+    // Real tests are red behind a tail too.
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test | tail -n 5", "2 failed", BAD).ends();
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+}
+
+/// What stands in the one line stands in no other.
+#[test]
+fn how_it_ended_and_the_tests_are_said_once() {
+    let mut t = Turn::new();
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
+    let told = t.w.app.desk.told(t.t, t.row()).unwrap();
+    assert_eq!((told.end, told.says_took, told.took), (None, false, 27_000), "how long stands with what one points at");
+    let mut t = Turn::new();
+    t.ended.why = Why::Stopped;
+    t.wrote("src/till.ts", 3, 1, "").ran("npm test", "2 failed", "").ends();
+    let rows = t.w.rows(t.t);
+    let over = rows.iter().find_map(|it| if let Is::Over(it, _) = it { Some(it.clone()) } else { None }).unwrap();
+    assert_eq!(over.tests, "");
+    assert_eq!(t.tests(), is(Stand::Failed, "2 tests failed"));
+}
+
+fn week(before: &str, after: &str, runs: [u64; 2]) -> Measured {
+    Measured {
+        command: "npm run bench".into(),
+        name: "Print a week".into(),
+        before: before.into(),
+        after: after.into(),
+        unit: "ms".into(),
+        runs,
+    }
+}
+
+#[test]
+fn numbers_of_two_places_are_none() {
+    let of = |between: &str| {
+        let mut t = Turn::new();
+        t.ran("npm run bench", "1 line", "").wrote("a.ts", 1, 0, "").ran(between, "no output", "");
+        let first = t.w.all[0].file.items[&t.t].iter().map(|i| i.n).min().unwrap();
+        t.ran("npm run bench", "1 line", "");
+        t.ended.numbers = vec![week("612", "214", [first, first + 3])];
+        t.ends().proof().unwrap().numbers.len()
+    };
+    assert_eq!(of("git status"), 1);
+    assert_eq!(of("cd ../till"), 0, "the second one ran somewhere else");
+}
+
+#[test]
+fn one_of_the_three_is_open_at_a_time_and_a_second_press_closes_it() {
+    let mut t = Turn::new();
+    t.ran("npm run bench", "1 line", "").wrote("a.ts", 1, 0, "+one").ran("npm run bench", "1 line", "");
+    let first = t.w.all[0].file.items[&t.t].iter().map(|i| i.n).min().unwrap();
+    t.ended.numbers = vec![week("612", "214", [first, first + 2])];
+    t.ran("npm test", "4 passed", "").ends();
+    assert_eq!(t.proof().unwrap().open, None);
+    assert!(matches!(t.opens(Part::Tests), Some(Proves::Tests(_))));
+    assert_eq!(t.opens(Part::Numbers), Some(Proves::Numbers));
+    assert!(matches!(t.opens(Part::Lines), Some(Proves::Lines(..))));
+    assert_eq!(t.opens(Part::Lines), None);
+    // With the press itself: no news from the engine has to come first.
+    let end = t.w.app.desk.row(t.t, t.row()).unwrap().id.item;
+    for part in [Part::Tests, Part::Numbers, Part::Lines] {
+        t.w.app.desk.unfold(t.t, RowId { item: end, part });
+        assert!(t.proof().unwrap().open.is_some(), "{part:?}");
+    }
+}
+
+#[test]
+fn opened_the_lines_say_each_file_with_its_first_change() {
+    let mut t = Turn::new();
+    let till = "@@ Line 12\n export function total() {\n-  return old;\n+  return new;\n }\n@@ Line 40\n-later";
+    t.wrote("src/money.ts", 2, 0, "+one\n+two\n+");
+    t.wrote("src/till.ts", 1, 2, till).wrote("src/till.ts", 9, 0, "@@ Line 1\n+the second one");
+    // Codex says only how many a patch changed, and names them in it.
+    t.wrote("2 files", 3, 1, "@@ src/a.ts\n@@ Line 4\n-old\n+new\n@@ notes.md\n+x\n+y");
+    t.ended.wrote = vec![Wrote { path: "made/list.ts".into(), added: 5, removed: 0, new: false }];
+    t.ends();
+    let it = t.proof().unwrap();
+    assert_eq!((it.added, it.removed, it.files), (20, 3, 5));
+    let Some(Proves::Lines(all, 0)) = t.opens(Part::Lines) else { panic!("{:?}", t.proof()) };
+    let says: Vec<_> = all.iter().map(|it| (&*it.path, it.added, it.removed, it.first.join("|"))).collect();
+    assert_eq!(
+        says,
+        [
+            ("src/till.ts", 10, 2, "-  return old;|+  return new;".into()),
+            ("made/list.ts", 5, 0, String::new()),
+            ("src/money.ts", 2, 0, "+one|+two".into()),
+            ("src/a.ts", 1, 1, "-old|+new".into()),
+            ("notes.md", 2, 0, "+x|+y".into()),
+        ]
+    );
+}
+
+/// An old talk comes with the last line of each step. What is opened is asked for, and stands there a moment later.
+#[test]
+fn an_older_talk_says_the_same_and_gets_the_rest_when_it_is_opened() {
+    let mut t = Turn::new();
+    let much = format!("{BAD}\n{}", "Snapshots: 0 total\n".repeat(30));
+    t.ran("npm test", "2 failed, 46 passed", &much);
+    let lines = "+one\n+two\n+three\n".repeat(20);
+    t.wrote("src/till.ts", 60, 0, &lines).ran("npm test", "48 passed", &much.replace("✕", "✓")).ends();
+    let was = t.proof();
+    let ran = t.w.all[0].file.items[&t.t][0].id;
+    let said = |t: &Turn| t.w.app.desk.command(t.t, ran).map(|it| it.1.lines().count());
+    assert_eq!(said(&t), Some(34));
+    let other = t.w.thread(0, "Other");
+    t.w.app.desk.go(View::Thing(other));
+    t.w.rest();
+    t.w.app.now += 301_000;
+    t.w.rest();
+    t.w.away(0);
+    t.w.app.desk.go(View::Thing(t.t));
+    t.w.act();
+    assert_eq!(said(&t), Some(4), "it was put away for so long that its steps are cut");
+    assert_eq!(t.proof(), was);
+    // Its computer sleeps: what is not here is not said, and that there is more is.
+    let end = t.w.app.desk.row(t.t, t.row()).unwrap().id.item;
+    let tests = RowId { item: end, part: Part::Tests };
+    t.w.app.desk.unfold(t.t, tests);
+    t.w.act();
+    assert!(matches!(t.proof().unwrap().open, Some(Proves::Tests(it)) if it.mended.is_empty()));
+    assert!(t.w.app.desk.lacks_lines(t.t, tests).is_some());
+    t.w.app.link_anew(&mut t.w.all, 0);
+    t.w.rest();
+    assert!(matches!(t.proof().unwrap().open, Some(Proves::Tests(it)) if it.mended.len() == 2));
+    let Some(Proves::Lines(all, 0)) = t.opens(Part::Lines) else { panic!("{:?}", t.proof()) };
+    assert_eq!(all[0].first.len(), 6);
+}

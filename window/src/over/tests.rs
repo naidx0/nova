@@ -585,7 +585,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     assert!(s.says(".set-page").contains("See the screen"), "who was at it is");
     s.press("#settings-close");
     s.run(400.0);
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     s.press("#list-mac");
     s.run(100.0);
@@ -733,7 +733,7 @@ fn pictures_of_the_first_time() {
 }
 
 /// Two large windows of this program on one folder, the second one in front.
-fn two_large() -> [Screen; 2] {
+pub fn two_large() -> [Screen; 2] {
     let one = Screen::new();
     let other = one.second();
     let mut all = [one, other];

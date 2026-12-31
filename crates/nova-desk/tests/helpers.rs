@@ -465,3 +465,87 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(waits));
 }
+
+/// A person starts one that waits for room at once, and is told before what that means when memory is short. Where another
+/// computer has room it can begin there. Nothing is offered that would be refused.
+#[test]
+fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
+    use nova_model::{AtLimit, HostId, Lacks, Place};
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let boss = host.thread(space, "Boss");
+    let all: Vec<_> = (0..30).map(|n| host.thread(space, &format!("Part {n}"))).collect();
+    let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
+    for id in &all {
+        host.change(*id, |t| {
+            (t.from, t.mark, t.kind) = (Some(boss), Mark::Working { work: Work::Think }, kind.clone());
+            (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+        });
+    }
+    let (id, desk, studio) = (all[0], HostId::new(), HostId::new());
+    let place = |host, name: &str, why: Option<&str>| Place { host, name: name.into(), why: why.map(Into::into) };
+    let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.go(View::Thing(boss));
+    app.settle(&mut hosts, &mut rng);
+    let one = |app: &App| app.desk.helper(id).map(|it| (it.starts, it.elsewhere)).unwrap();
+    assert_eq!(one(&app), (Some("Other programs may get slow"), None), "nobody said yet where there is room");
+    assert_eq!(app.desk.stands_at(id), None, "its own line says all");
+    assert_eq!(hosts[0].asked_places, 1, "it is the same answer for all thirty");
+
+    // The other one has room a while later, and nothing here tells of that.
+    let later = |app: &mut App, hosts: &mut [Engine; 2], places: Vec<Place>| {
+        hosts[0].places = places;
+        app.now += 16_000;
+        app.settle(hosts, &mut Rng(2));
+    };
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);
+    assert_eq!(hosts[0].asked_places, 2);
+    assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))));
+    let all_have =
+        |all: Vec<nova_desk::Helper>| all.iter().filter(|it| it.starts.is_some() && it.elsewhere.is_some()).count();
+    assert_eq!(all_have(app.desk.helpers_of(boss)), 30, "every one of them");
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", Some("busy too"))]);
+    assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))), "there is only one with room");
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", None)]);
+    assert_eq!(one(&app).1, Some(("Start elsewhere".into(), None)));
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", Some("busy too"))]);
+    assert_eq!(one(&app).1, None);
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);
+
+    app.desk.start_now(id);
+    app.desk.start_now(id);
+    app.desk.go_on_at(all[1], desk);
+    app.desk.go_on_at(all[1], desk);
+    assert_eq!(one(&app), (None, None), "it was pressed");
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(hosts[0].starts, [(id, None), (all[1], Some(desk))]);
+
+    for (how, starts) in [
+        ("the processor", Some("")),
+        ("nobody knows what", Some("")),
+        ("an older Nova", None),
+        ("its plan", None),
+        ("it began", None),
+    ] {
+        hosts[0].change(id, |it| match how {
+            "the processor" => it.lacks = Some(Lacks::Processor),
+            "nobody knows what" => it.lacks = Some(Lacks::Room),
+            "an older Nova" => it.lacks = None,
+            "its plan" => (it.lacks, it.limit) = (None, Some(AtLimit { until: Some(9_000_000) })),
+            _ => (it.waits, it.limit) = (false, None),
+        });
+        app.settle(&mut hosts, &mut rng);
+        assert_eq!(one(&app).0, starts, "{how}");
+        assert_eq!(one(&app).1.is_some(), starts.is_some(), "{how}");
+    }
+    // Nobody waits in sight, so nobody asks.
+    for id in &all {
+        hosts[0].change(*id, |it| (it.waits, it.lacks) = (false, None));
+    }
+    app.settle(&mut hosts, &mut rng);
+    let asked = hosts[0].asked_places;
+    later(&mut app, &mut hosts, vec![]);
+    assert_eq!(hosts[0].asked_places, asked);
+}

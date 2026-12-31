@@ -644,6 +644,12 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
+    /// The gear, and there "General": for who has begun nothing yet the settings open at what is not set up.
+    pub fn general(&mut self) {
+        self.press("#settings");
+        self.press("#list-general");
+    }
+
     /// What is there under this node, by its place in the interface.
     pub fn part(&self, node: NodeId, what: &str) -> NodeId {
         *self.window.ui.query_all_in(node, what).unwrap().first().unwrap_or_else(|| panic!("no {what}"))
@@ -680,7 +686,8 @@ impl Screen {
                 continue;
             }
             let it = ui.rect(node).raw();
-            if ui.matches(node, ".icon > .ico") {
+            // The way out in the corner of a ribbon stands over its words, and begins no line.
+            if ui.matches(node, ".icon > .ico") && !ui.matches(node, ".on-ribbon *") {
                 words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
             }
             if ui.matches(node, "input, textarea") {
@@ -785,6 +792,24 @@ impl Screen {
         self.run(400.0);
     }
 
+    /// To the page of changes of the newest turn that changed something: the lines at its end, and in them this file, or the one
+    /// on top where none is called so. A turn that changed no code has all its files in one line.
+    pub fn to_changes(&mut self, file: &str) {
+        let line = *self.all(".proof-lines, .changed").last().expect("no turn changed something");
+        if self.window.ui.has_class(line, "changed") {
+            return self.press_with(line, PointerButton::Primary);
+        }
+        let proof = self.window.ui.closest(line, ".proof").unwrap();
+        let files = |s: &Self| s.window.ui.query_all_in(proof, ".proof-file").unwrap();
+        if files(self).is_empty() {
+            self.press_with(line, PointerButton::Primary);
+            self.run(400.0);
+        }
+        let all = files(self);
+        let named = all.iter().find(|it| !file.is_empty() && self.window.ui.text_content(**it).starts_with(file));
+        self.press_with(*named.unwrap_or(&all[0]), PointerButton::Primary);
+    }
+
     pub fn key(&mut self, key: Key, mods: Modifiers) {
         self.holds(key, mods, false);
         self.lets_go(key, mods);
@@ -858,14 +883,13 @@ impl Screen {
 
     /// Changes a routine in its open row: when, and what it does.
     pub fn rewrites(&mut self, row: &str, when: &str, what: &str) {
-        self.press(&format!("{row} [data-does=change]"));
-        self.run(100.0);
+        self.press("#routine-when");
         self.instead(when);
         self.press("#routine-what");
         self.instead(what);
         self.press(&format!("{row} [data-does=save]"));
         self.run(100.0);
-        assert!(self.all("#routine-what").is_empty(), "it is taken");
+        assert!(self.all(&format!("{row} [data-does=save]")).is_empty(), "it is taken");
     }
 
     pub fn typed(&self, field: &str) -> &str {
@@ -1583,9 +1607,9 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 #[test]
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
-    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
+    const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address \
-        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -2253,7 +2277,7 @@ fn the_same_words_have_the_same_dots_whatever_was_drawn_between() {
         let mut s = Screen::new();
         if other {
             s.window.ui.set_viewport(900.0, 700.0, 1.0);
-            s.press("#settings");
+            s.general();
             s.run(400.0);
             // A font gets its number when it is drawn first.
             s.image();
@@ -2277,7 +2301,7 @@ fn the_same_words_have_the_same_dots_whatever_was_drawn_between() {
         bytes: vec![200; 64 * 64 * 4],
     };
     let key = one.window.ui.add_mipmapped_image_for(root, picture);
-    one.press("#settings");
+    one.general();
     one.window.ui.set_viewport(900.0, 700.0, 1.0);
     one.run(400.0);
     one.image();
@@ -3523,6 +3547,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
     // that keeps what one pulls over two pictures visible on a white one, an empty box to tick: filled it looks switched off, and the ring round the chosen dot of the
     // chart, which is a mark of the drawing. So is the dark round the mark in a limit: it is seen on what is full and on what is not.
     // The edge of a switch that is off is as that of the empty box: a lighter ground looks switched on.
+    // A ribbon is a picture, and in the drawing that was chosen it has an edge inside: on Ultra black its ground is nearly that of the sheet.
     let may = [
         "1.5px solid var(--send)",
         "var(--box-rim)",
@@ -3547,7 +3572,9 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     }
                     _ => false,
                 };
-                if line && !may.iter().any(|it| one.1.contains(it)) {
+                let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
+                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
+                if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
             }
@@ -3971,7 +3998,7 @@ fn everything_larger_is_the_same_window_only_larger() {
     same(&mut s, "a menu", Some("#list-more"), &mut wrong);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
     same(&mut s, "two beside each other", None, &mut wrong);
-    s.press("#settings");
+    s.general();
     same(&mut s, "the settings", None, &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -4157,7 +4184,7 @@ fn pictures_of_the_rest() {
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
     for list in ["general", "connected", "keys"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
-            s.press("#settings");
+            s.general();
             s.press(&format!("#list-{list}"));
         });
     }
