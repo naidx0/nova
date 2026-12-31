@@ -30,7 +30,7 @@ pub trait Engine {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Behind {
-    /// Nothing waits, or the engine did not make room.
+    /// The engine is the version that counts, or it did not make room.
     Nothing,
     /// A window is open, and it is its matter.
     Window,
@@ -49,7 +49,7 @@ impl Home {
             let newer = |id: &Id| now.now.is_some_and(|now| now.version < id.version);
             now.ready.filter(|id| self.looks() && newer(id))
         };
-        let Some(id) = waits(&self.now()?) else { return Ok(Behind::Nothing) };
+        let Some(id) = waits(&self.now()?) else { return self.after_its_window(engine) };
         if engine.window() {
             return Ok(Behind::Window);
         }
@@ -89,6 +89,30 @@ impl Home {
         }
         self.say(&went_back(id.version, old.version))?;
         Ok(Behind::Back(id))
+    }
+
+    /// The version that counts showed its window, which was closed while the engine of before still worked.
+    fn after_its_window(&self, engine: &impl Engine) -> io::Result<Behind> {
+        let now = self.now()?;
+        let Some(id) = now.now.filter(|_| self.looks()) else { return Ok(Behind::Nothing) };
+        let new = system::exe(&self.program(id));
+        if engine.answers(&new) {
+            return Ok(Behind::Nothing);
+        }
+        if engine.window() {
+            return Ok(Behind::Window);
+        }
+        if !engine.leaves(&new) {
+            return Ok(Behind::Nothing);
+        }
+        let _turn = self.lock("starting")?;
+        if self.lives(engine, &new, TRIES)? {
+            return Ok(Behind::New(id));
+        }
+        match now.before {
+            Some(old) if self.lives(engine, &system::exe(&self.program(old)), BACK)? => Ok(Behind::Back(id)),
+            _ => Err(io::Error::other(format!("Nova {} does not answer.", id.version))),
+        }
     }
 
     /// Starts it until it answers. One that stays silent is ended before the next begins.
