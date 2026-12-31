@@ -50,17 +50,21 @@ class Change:
         tips = git("for-each-ref", "--merged", self.commit, "--sort=-committerdate", "--count=1", "--format=%(objectname)", "refs/remotes/origin", ok=False)
         self.base = git("rev-parse", "--verify", f"{base}^{{commit}}") if base else tips or git("merge-base", self.commit, "origin/next", ok=False)
         if not self.base: raise Red("no branch of the server is known here, so what is new cannot be told. `git fetch origin next`, or --base <commit>")
-        self.files = [it for it in git("diff", "--name-only", "--diff-filter=d", self.base, self.commit).splitlines()]
-        self.gone = git("diff", "--name-only", "--diff-filter=D", self.base, self.commit).splitlines()
-        self.on_purpose = self.subject.startswith("test(")
+        self.files = [it for it in git("diff", "--no-renames", "--name-only", "--diff-filter=d", self.base, self.commit).splitlines()]
+        self.gone = git("diff", "--no-renames", "--name-only", "--diff-filter=D", self.base, self.commit).splitlines()
+        self.on_purpose, self.red = self.subject.startswith("test("), False
 
     def added(self):
         """Each new line as (file, number, words)."""
         return self.lines(git("diff", "-U0", "--no-color", "--no-ext-diff", self.base, self.commit))
 
+    def last(self):
+        """The new lines of the last commit alone."""
+        return self.lines(git("show", "-U0", "--no-color", "--no-ext-diff", "--first-parent", "--format=", self.commit))
+
     def on_the_way(self):
         """The same for each commit that the server does not have, with its message: what is taken out again later goes up too."""
-        return self.lines(git("log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=+++ b/the message of %h%n@@ +1 @@%n%w(0,1,1)%B%w(0,0,0)", self.commit, f"^{self.base}", "--not", "--remotes=origin"))
+        return self.lines(git("log", "-p", "--cc", "-U0", "--no-color", "--no-ext-diff", "--format=+++ b/the message of %h%n@@ +1 @@%n%w(0,1,1)%B%w(0,0,0)", self.commit, f"^{self.base}", "--not", "--remotes=origin"))
 
     def lines(self, text):
         file, no = "", 0
@@ -177,7 +181,7 @@ def compiles(what, words, at, mend):
     if done and faults and all(map(not_for_linux, faults)): left_out.append(f"{', '.join(sorted(set(faults)))}: it does not build on Linux")
     elif done:
         why = next((it for it in re.finditer(r"^(\S+?):\d+:\d+: error.*$", said, re.M) if not not_for_linux(it[1])), None) or re.search(r"^error.*(?:\n.*){0,3}", said, re.M)
-        raise Red(f"{what} does not compile: {why[0].strip() if why else said[-400:]}\n  {mend}")
+        raise Red(f"{what} does not compile: {why[0].strip() if why else said[-400:]}\n  {mend}\n  Was it so before you began? Then nothing can be tested here: a line `Unchecked: <why>` in the last commit.")
     says(f"{what} compiles ({time.time() - begun:.0f} s)")
     return said
 
@@ -250,18 +254,21 @@ def guards(part, all_tests):
 
 
 def touched(change, part, all_tests):
-    """The tests nearest to the change first: new or changed ones, those in changed files, those of the same module."""
-    lines = {}
+    """The tests that the last commit made or changed, and all that lie near to the change, nearest first: new or changed ones, those
+    in changed files, those of the same module."""
+    lines, last = {}, {}
     for file, no, _ in change.added(): lines.setdefault(file, []).append(no)
+    for file, no, _ in change.last(): last.setdefault(file, []).append(no)
     by_file = {}
     for test in all_tests:
         if not test.ignored: by_file.setdefault(test.file, []).append(test)
-    new, near, module = [], [], []
+    new, newest, near, module = [], [], [], []
     for file, tests in by_file.items():
         tests.sort(key=lambda it: it.line)
         for n, test in enumerate(tests):
             end = tests[n + 1].line if n + 1 < len(tests) else 1 << 30
-            if any(test.line - 3 <= no < end - 3 for no in lines.get(file, [])): new.append(test)
+            for those, which in ((lines, new), (last, newest)):
+                if any(test.line - 3 <= no < end - 3 for no in those.get(file, [])): which.append(test)
         if file in lines: near += tests
     for file in change.files + change.gone:
         if not file.endswith((".rs", ".css")): continue
@@ -273,7 +280,7 @@ def touched(change, part, all_tests):
             start = "::".join(path[:depth]) + "::"
             module += [(len(path) - depth, it) for it in all_tests if not it.ignored and it.package == crate and it.name.startswith(start)]
     ordered = list(dict.fromkeys([*new, *near, *(it for _, it in sorted(module, key=lambda it: it[0]))]))
-    return new, ordered
+    return newest, ordered
 
 
 def the_tests(change):
@@ -310,11 +317,13 @@ def how_they_ended(said):
 
 
 def came_with_the_base(change, said, test):
-    """A guard that names files, and none of them was changed, nor the guard: whoever wrote that has to mend it, not who stands on it."""
+    """A guard that names files, and none of them was changed, nor the guard, nor anything beside it that reads files for a guard:
+    whoever wrote that has to mend it, not who stands on it."""
     text = re.search(rf"thread '{re.escape(test.name)}'.*?panicked at .*\n((?:.*\n)*?) *(?:note: run with|stack backtrace:)", said)
     names = {it.lstrip("./") for it in re.findall(r"[\w./-]*\w\.(?:rs|css|html|js|json|toml|svg)\b", text[1])} if text else set()
     ours = change.files + change.gone
-    return bool(names) and test.file not in ours and not any(f"/{one}".endswith(f"/{it}") or it.endswith(f"/{one}") for it in names for one in ours)
+    helps = lambda one: one.endswith(".rs") and os.path.dirname(one) == os.path.dirname(test.file) and (not os.path.exists(os.path.join(ROOT, one)) or READS.search(open(os.path.join(ROOT, one), encoding="utf8").read()))
+    return bool(names) and test.file not in ours and not any(map(helps, ours)) and not any(f"/{one}".endswith(f"/{it}") or it.endswith(f"/{one}") for it in names for one in ours)
 
 
 def green(change, part, at, what, those, words, known, new):
@@ -337,7 +346,9 @@ def green(change, part, at, what, those, words, known, new):
     before = [it for it in mine if it not in meant and name(it) in inherited]
     bad = [it for it in mine if it not in meant and it not in before]
     if before: left_out.append(f"RED on the commit you began with, by files that you did not change: {', '.join(map(name, before))}. GitHub is red too where it is asked")
-    if meant: left_out.append(f"red on purpose: {', '.join(map(name, meant))}")
+    if meant:
+        change.red = True
+        left_out.append(f"red on purpose: {', '.join(map(name, meant))}")
     if bad:
         why = re.search(rf"thread '{re.escape(name(bad[0]))}'.*?panicked at (.*\n.*)", said)
         crate = "" if part == "window" else f"-p {bad[0].split(' ')[0].split(':')[0]} "
@@ -358,6 +369,9 @@ def as_nobody():
     if may.returncode:
         left_out.append("the tests ran as root, because nobody else may read this folder")
         return {}
+    # Some tests make their folder in there. What was built stays root's.
+    for it in ("target", "window/target"):
+        if os.path.isdir(os.path.join(ROOT, it)): os.chmod(os.path.join(ROOT, it), 0o1777)
     home = "/tmp/before-push-home"
     os.makedirs(home, exist_ok=True)
     shutil.chown(home, "nobody", "nogroup")
@@ -375,9 +389,12 @@ def keep(change, how, words):
 
 
 def was_green(change):
-    """For exactly these files, and since a commit that is not newer than what the push begins with."""
+    """For exactly these files, and since a commit that is not newer than what the push begins with. With a red on purpose only as long
+    as the last commit says so, and what does not lie here only with the message that was read then."""
     if not os.path.exists(receipts()): return False
-    with open(receipts(), encoding="utf8") as file: kept = re.findall(rf"^{change.tree} green (\w+)", file.read(), re.M)
+    with open(receipts(), encoding="utf8") as file: kept = re.findall(rf"^{change.tree} (green|red-on-purpose) (\w+) \S+ \S+ (\w+)", file.read(), re.M)
+    here = change.tree == git("rev-parse", "HEAD^{tree}")
+    kept = [base for how, base, commit in kept if (how == "green" or change.on_purpose) and (here or change.commit.startswith(commit))]
     return any(subprocess.run(["git", "merge-base", "--is-ancestor", base, change.base], capture_output=True).returncode == 0 for base in set(kept))
 
 
@@ -418,7 +435,8 @@ def pushed(words):
     """What `git push <words>` sends: the names before the colon, or HEAD."""
     try: words = shlex.split(words)
     except ValueError: words = words.split()
-    names = [it for at, it in enumerate(words) if not it.startswith("-") and not re.match(r"\d?>", it) and words[at - 1:at] not in (["-o"], ["--push-option"], ["--repo"])][1:]
+    names = [it for at, it in enumerate(words) if not it.startswith("-") and not re.match(r"\d?>", it) and words[at - 1:at] not in (["-o"], ["--push-option"], ["--repo"])]
+    if not any(it.split("=")[0] == "--repo" for it in words): names = names[1:]
     if any(it in ("--all", "--branches", "--mirror") for it in words): raise Red("push one branch by its name, so that each can be looked at.")
     if not names: return [] if "--tags" in words else ["HEAD"]
     return [it for it in (name.lstrip("+").split(":")[0] for name in names) if it]
@@ -434,8 +452,9 @@ def for_claude():
         if "--no-verify" in push[2]: raise Red("not with --no-verify. In a hurry: a line `Unchecked: <why>` in the last commit.")
         if re.search(r"\bgit\b[^\n;&|]*\s(commit|merge|rebase|cherry-pick|am)\b", words[:push.start() + 1]): raise Red("commit first, then run .claude/skills/verify/tools/before-push.py, then push, each by itself.")
         folder = re.search(r"-C\s+(\S+)", push[1])
-        at = os.path.join(asked.get("cwd") or ".", folder[1].strip("'\"") if folder else ".")
-        if not os.path.isdir(at): continue
+        ways = [it.strip("'\"") for it in re.findall(r"(?:^|[\n;&|({])\s*cd\s+(\"[^\"]*\"|'[^']*'|[^\s;&|)]+)", words[:push.start() + 1])]
+        at = os.path.join(asked.get("cwd") or ".", *(os.path.expanduser(os.path.expandvars(it)) for it in ways + ([folder[1].strip("'\"")] if folder else [])))
+        if not os.path.isdir(at): raise Red(f"which folder is {at}? Say it in full: git -C <folder> push")
         os.chdir(at)
         top = os.path.realpath(git("rev-parse", "--show-toplevel", ok=False) or "/")
         if top != os.path.realpath(ROOT):
@@ -451,8 +470,11 @@ def for_claude():
             if not full.startswith("refs/tags/"): for_hook(name if git("rev-parse", "-q", "--verify", f"{name}^{{commit}}", ok=False) else "HEAD")
 
 
-def clean():
-    return not git("status", "--porcelain", "--", "crates", "window", "Cargo.toml", "Cargo.lock", "tools/cloud")
+def lies_here():
+    """The files that are here and how often another commit was taken out: both the same after the check as before it."""
+    if git("status", "--porcelain", "--untracked-files=no") or git("status", "--porcelain", "--", "crates", "window", "tools", ".cargo", "assets"):
+        raise Red("there is something that is not in the commit. Commit it, or take it away: what is tested has to be what is pushed.")
+    return git("rev-parse", "HEAD^{tree}"), git("rev-list", "--walk-reflogs", "--count", "HEAD", ok=False)
 
 
 def main():
@@ -468,8 +490,7 @@ def main():
     base = words[words.index("--base") + 1] if "--base" in words else None
     change = Change("HEAD", base)
     only_quick = "--quick" in words
-    if not only_quick and not clean():
-        raise Red("there is something that is not in the commit. Commit it, or take it away: what is tested has to be what is pushed.")
+    before = only_quick or lies_here()
     says(f"{change.commit[:10]} {change.subject[:60]}: {len(change.files) + len(change.gone)} files since {change.base[:10]}")
     why = unchecked(change)
     if why: return print(f"UNCHECKED: {why}")
@@ -480,8 +501,8 @@ def main():
         the_types(change)
         the_tests(change)
     if not only_quick:
-        if git("rev-parse", "HEAD^{tree}") != change.tree or not clean(): raise Red("the files were changed while they were checked. Once more, please.")
-        keep(change, "green", f"{time.time() - START:.0f} s")
+        if lies_here() != before: raise Red("the files were changed while they were checked. Once more, please.")
+        keep(change, "red-on-purpose" if change.red else "green", f"{time.time() - START:.0f} s")
     for it in left_out: print(f"  NOT checked: {it}")
     if not only_quick: print(f"  NOT checked: what only {'Windows and a Mac do' if SYSTEM == 'linux' else 'the other systems do'}, all other tests, and whether it is what a person wants")
     says("green" if not only_quick else "green, as far as one sees without a build")

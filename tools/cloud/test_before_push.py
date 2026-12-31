@@ -141,6 +141,10 @@ async fn it_waits() {}
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
         code, said = self.run_it()
         self.assertEqual((code, "not in the commit" in said), (1, True), said)
+        self.write("DESIGN.md", "a")
+        self.commit("feat: a")
+        self.write("DESIGN.md", "b")
+        self.assertEqual(self.run_it()[0], 1)
 
     def test_a_hurry_is_said_and_kept(self):
         self.write("crates/nova-a/src/more.rs", "pub fn a() {}\n")
@@ -171,6 +175,35 @@ async fn it_waits() {}
         self.commit("docs: a")
         self.refused("docs: b", "looks like a key", a="nothing")
 
+    def test_a_key_that_only_a_merge_had(self):
+        self.git("branch", "side")
+        self.write("docs/a.md", "one\n")
+        self.commit("docs: a")
+        self.git("checkout", "-q", "side")
+        self.write("docs/a.md", "two\n")
+        self.commit("docs: b")
+        with self.assertRaises(subprocess.CalledProcessError): self.git("merge", "-q", "work")
+        self.write("docs/a.md", "ghp_" + "aB3" * 12 + "\n")
+        self.commit("merge: both")
+        self.refused("docs: c", "looks like a key", a="one\ntwo\n")
+
+    def test_a_file_that_moved_away_is_gone(self):
+        self.git("mv", "crates/nova-a/src/more.rs", "more.rs")
+        self.commit("feat: a")
+        self.assertEqual(self.push()[0], 1)
+
+    def test_a_filter_of_a_branch_that_does_not_lie_here(self):
+        self.code()
+        self.assertEqual(self.run_it()[0], 0)
+        self.git("branch", "other")
+        self.write("crates/nova-a/src/more.rs", "pub fn b() {}\n")
+        self.commit("feat: b")
+        self.assertEqual(self.agent("git push origin other"), 0)
+        self.git("checkout", "-q", "other")
+        self.git("commit", "-q", "--amend", "-m", "feat: a\n\nTest: linux:engine:test(no_such_test)")
+        self.git("checkout", "-q", "work")
+        self.assertEqual(self.agent("git push origin other"), 2)
+
     def test_a_message_on_the_way(self):
         self.commit("docs: a\n\nSeen in /home/" + "jdoe/dev")
         self.refused("docs: b", "folder of a person", a="b")
@@ -187,10 +220,20 @@ async fn it_waits() {}
         self.assertEqual(says("TERM")[0], 0)
         code, said = says("TMT")
         self.assertEqual((code, "did not come to an end" in said), (0, True), said)
+        # What was green so far had only been ended by the check.
+        os.remove(os.path.join(self.at, ".git/before-push.txt"))
         self.git("commit", "-q", "--amend", "-m", "test(native): a")
         code, said = says("FAIL")
         self.assertEqual((code, "red on purpose" in said), (0, True), said)
+        self.assertEqual(self.push()[0], 0)
         self.assertEqual(says("FAIL", "tests::it_adds")[0], 1)
+        # It holds only as long as the commit says that it is meant.
+        self.git("commit", "-q", "--amend", "-m", "feat: a")
+        self.assertEqual(self.push()[0], 1)
+        # And only for the tests of that commit.
+        self.write("docs/b.md", "b")
+        self.commit("test(native): b")
+        self.assertEqual(says("FAIL")[0], 1)
 
     def test_a_fault_that_was_there_before_stops_nobody(self):
         self.write("crates/nova-a/src/rules.rs", '#[test]\nfn no_file_says_it() {\n    include_str!("more.rs");\n}\n')
@@ -224,6 +267,7 @@ async fn it_waits() {}
         # An agent whose session began in the first folder is asked too.
         self.at = first
         self.assertEqual(self.agent("git push", other), 2)
+        self.assertEqual((self.agent("git push"), self.agent(f"cd {other} && git push"), self.agent(f"git -C '{other}' push"), self.agent("cd /nowhere && git push")), (0, 2, 2, 2))
         self.at = other
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual((self.agent("git push", other), self.agent("git push", os.path.join(other, "crates"))), (0, 0))
@@ -239,7 +283,7 @@ async fn it_waits() {}
         self.code()
         self.git("branch", "bad")
         self.git("checkout", "-q", "good")
-        for words, code in (("git push", 0), ("git push origin good", 0), ("git push origin bad", 2), ("git push -u origin +bad:refs/heads/x", 2), ("git push --all origin", 2), ("git push origin :bad", 0)):
+        for words, code in (("git push", 0), ("git push origin good", 0), ("git push origin bad", 2), ("git push -u origin +bad:refs/heads/x", 2), ("git push --all origin", 2), ("git push --repo=origin bad", 2), ("git push origin :bad", 0)):
             self.assertEqual(self.agent(words), code, words)
 
     def test_what_an_agent_wants_to_run(self):
