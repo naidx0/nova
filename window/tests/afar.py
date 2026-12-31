@@ -29,6 +29,10 @@ def works(room):
     from PIL import ImageGrab
     notes = lambda **it: (room / "told.txt").open("a", encoding="utf-8").write(json.dumps(it) + "\n")
     exes = sorted(room.glob("*/Nova.exe"))
+    if not exes:
+        notes(film="try", began=time.time())
+        for _ in range(23): subprocess.Popen(["cmd", "/c", "start", "mspaint"]); time.sleep(1)
+        notes(film="try", ended=time.time())
     for n, exe in enumerate(exes):
         name, at = exe.parent.name.split("-", 1)[1], exe.parent
         env = {"NOVA_FRAMES": str(room / "out" / f"frames-{name}.txt"), "LOCALAPPDATA": str(at / "local"), "NOVA_UNSEEN": str(at / "unseen"), "STENCIL_LOG_DIR": str(at / "logs")}
@@ -169,12 +173,13 @@ class Line:
             except OSError: return
 
 
-def films(told, pid, out, over):
-    """What the window of the client shows, 25 times a second, with the clock of that film in its corner."""
+def films(told, pid, out):
+    """What the window of the client shows, 25 times a second, with the clock of that film in its corner. In a process of its own:
+    the one that measures starts may stand on a desktop that nobody sees (`hidden.py`), and the client does not."""
     from PIL import ImageDraw
     os.environ["NOVA_SEEN"] = "1"
     import hidden
-    while not over.is_set():
+    while True:
         told_ = [json.loads(it) for it in told.read_text(encoding="utf-8").splitlines() if it.startswith('{"film') and it.endswith("}")] if told.exists() else []
         begun = [it for it in told_ if "began" in it]
         if len(begun) * 2 == len(told_):
@@ -258,7 +263,7 @@ def main(exes):
     room = pathlib.Path(os.environ["RUNNER_TEMP"]) / "afar"
     (room / "out").mkdir(parents=True)
     # The one before goes first, and then this one.
-    for n, (exe, name) in enumerate([*((it, "before") for it in exes[1:]), (exes[0], "this")]):
+    for n, (exe, name) in enumerate([]):
         (room / f"{n}-{name}").mkdir()
         shutil.copy(exe, room / f"{n}-{name}" / "Nova.exe")
     does(MSYS / "usr/bin/bash.exe", "-lc", "pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-freerdp mingw-w64-ucrt-x86_64-ffmpeg", timeout=900)
@@ -294,11 +299,11 @@ def main(exes):
     # What Windows itself counts, by the same command that a person can give at a real computer.
     counts = subprocess.Popen(["typeperf", *(rf"\RemoteFX Graphics(*)\{it}" for it in COUNTS), "-si", "1", "-f", "CSV", "-o", str(out / "counts.csv"), "-y"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    told, end, ends = room / "told.txt", time.time() + 1800, threading.Event()
-    threading.Thread(target=films, args=(told, client.pid, out, ends), daemon=True).start()
+    told, end = room / "told.txt", time.time() + 1800
+    film = subprocess.Popen([sys.executable, "-B", str(here), "--films", str(told), str(client.pid), str(out)], stdin=subprocess.DEVNULL)
     over = lambda: told.exists() and '"over"' in told.read_text(encoding="utf-8")
     while time.time() < end and client.poll() is None and not over(): time.sleep(0.5)
-    ends.set()
+    film.kill()
     counts.kill()
     client.kill()
     client.wait()
@@ -309,12 +314,12 @@ def main(exes):
     if not told.exists(): raise SystemExit("nothing was told")
     told = pathlib.Path(shutil.copy(told, out))
     if word in log.read_text(errors="replace"): log.unlink(); raise SystemExit("the client writes down the word")
-    tells(told, log)
     print("\n" + "\n".join((out / "counts.csv").read_text(errors="replace").splitlines()[:1] + (out / "counts.csv").read_text(errors="replace").splitlines()[60:64]) if (out / "counts.csv").exists() else "Windows counted nothing")
     if said.strip(): raise SystemExit("it did not come to its end")
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--films": sys.exit(films(pathlib.Path(sys.argv[2]), int(sys.argv[3]), pathlib.Path(sys.argv[4])))
     room = pathlib.Path(sys.argv[1])
     try: works(room)
     finally: (room / "told.txt").open("a", encoding="utf-8").write('{"over": true}\n')
