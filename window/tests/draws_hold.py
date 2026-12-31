@@ -7,13 +7,15 @@ pretends, and reads it a minute after the start, small for a minute, back, cover
 
     reserved   what the program asked for (`private`), what the table of the owner counts
     card       what Windows says that the program holds of the graphics card, its own memory and the shared one (`GPU Process Memory`)
-    shown      the pictures that Windows shows by turns (the swapchain): width x height x 4 bytes x 3
+    shown      the pictures that Windows shows by turns (the swapchain): width x height x 4 bytes x 3. They lie in memory that the
+               program shares with the system, so they are in none of the other numbers
     frame ...  what the kit counts of itself, by what holds it (`stats`)
 
-Without a graphics card, as at GitHub, each picture lies in the program itself and so in `reserved`. With one it lies in `card`.
-`--why`: beside it Windows writes down who asked for memory and gave none back (`draws-<name>.txt.gz`, only where `xperf` is).
+Without a graphics card, as at GitHub, each picture of the kit lies in the program itself and so in `reserved`, and so does the
+program of Windows that stands in for the card (`d3d10warp.dll`). With a card neither does: then they lie in `card` and in its driver.
+`--why`: beside it Windows writes down who asked for memory and gave none back, by module and by the call (only where `xperf` is).
 """
-import csv, gzip, io, json, os, pathlib, shutil, subprocess, sys, tempfile, time
+import collections, csv, gzip, io, json, os, pathlib, shutil, subprocess, sys, tempfile, time
 
 os.environ["NOVA_SEEN"] = "1"
 import psutil
@@ -45,7 +47,7 @@ def reads(name, win, line, size):
     row["shown"] = mb(size[0] * size[1] * 4 * 3)
     row |= {kind: mb(sum(gpu[who][kind] for who in ("root", "scratch", "shown", "hidden"))) for kind in kinds}
     row |= {"spare": mb(gpu["recycler"] + gpu["freeImages"]), "letters": mb(gpu["glyphs"]), "images": mb(gpu["images"]), "by the kit": mb(gpu["counted"]), "by the device": mb(gpu["allocated"])}
-    row["the rest"] = round(row["reserved"] - row["shown"] - row["by the kit"], 1)
+    row["the rest"] = round(row["reserved"] - row["by the kit"], 1)
     TABLE.append((size, name, row))
     print(f"\n{size[0]}x{size[1]} {name}: {row}")
     print("   ", {who: {k: mb(v) if k != "count" else v for k, v in gpu[who].items() if v} for who in ("root", "scratch", "shown", "hidden")})
@@ -126,7 +128,11 @@ def once(exe, name, size, room, why):
 def keeps(etl, pid, to):
     """Of all that Windows wrote down only what this program did, for who reads it later."""
     all_ = etl.with_suffix(".txt")
-    subprocess.run(["xperf", "-i", str(etl), "-o", str(all_), "-a", "dumper"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The names of what is ours lie beside the program that was built, those of the system come from its maker.
+    here = pathlib.Path(__file__).resolve().parents[1] / "target/release"
+    names = {**os.environ, "_NT_SYMBOL_PATH": rf"{here};srv*{etl.parent / 'names'}*https://msdl.microsoft.com/download/symbols", "_NT_SYMCACHE_PATH": str(etl.parent / "cache")}
+    it = subprocess.run(["xperf", "-i", str(etl), "-o", str(all_), "-symbols", "-a", "dumper"], env=names, capture_output=True, text=True)
+    if it.returncode: print("no names:", it.stderr[-600:]); subprocess.run(["xperf", "-i", str(etl), "-o", str(all_), "-a", "dumper"], check=True, capture_output=True)
     who, threads, inside = f"({pid})".replace(" ", ""), set(), False
     with open(all_, encoding="utf-8", errors="replace") as read, gzip.open(to, "wt", encoding="utf-8") as out:
         head = True
@@ -141,6 +147,47 @@ def keeps(etl, pid, to):
                 continue
             inside = who in it.replace(" ", "") and kind in ("VirtualAlloc", "VirtualFree", "I-Start", "I-DCStart", "I-DCEnd", "I-End")
             if inside: out.write(it)
+    asked(to)
+
+
+# Whoever only passes on what another one asked for.
+PASSES = {"ntoskrnl.exe", "ntdll.dll", "kernel32.dll", "kernelbase.dll", "ucrtbase.dll", "msvcrt.dll", "unknown"}
+
+
+def asked(file):
+    """Page by page: who asked for what is still there at the end, by module, and by the call of Nova and of Windows that led to it."""
+    done, now, pages = [], None, {}
+    with gzip.open(file, "rt", errors="replace") as read:
+        for line in read:
+            part = [it.strip() for it in line.split(",", 5)]
+            if part[0] in ("VirtualAlloc", "VirtualFree") and part[1].isdigit():
+                now = (part[0], int(part[1]), int(part[3], 16) >> 12, int(part[4], 16) + 4095 >> 12, part[5], [])
+                done.append(now)
+            elif part[0] == "Stack" and now and part[1] == str(now[1]): now[5].append(part[5].strip())
+            elif part[0] != "Stack": now = None
+    module = lambda it: it.split("!")[0].strip('"').lower()
+    begins, marks, first = done[0][1], [5, 10, 20, 30, 45], []
+    for _, _, _, _, _, stack in done: first.append(next((module(it) for it in stack if module(it) not in PASSES), "not said"))
+    def tells(when):
+        by = collections.Counter(first[it] for it in pages.values())
+        print(f"    asked, {when}: {len(pages) * 4096 / 1e6:.1f}", {name: round(n * 4096 / 1e6, 1) for name, n in by.most_common(8)})
+    for n, (kind, at, a, b, how, _) in enumerate(done):
+        while marks and at - begins > marks[0] * 1e6: tells(f"{marks.pop(0)} s")
+        for page in range(a, b):
+            if kind == "VirtualFree": pages.pop(page, None)
+            elif "COMMIT" in how: pages.setdefault(page, n)
+    tells("at the end")
+    for whom in ("d3d10warp.dll", "dxgmms2.sys", "nova.exe"):
+        calls = collections.Counter()
+        for n in pages.values():
+            if first[n] != whom: continue
+            stack = [it for it in done[n][5] if module(it) not in PASSES]
+            at = next((i for i, it in enumerate(stack) if module(it) == "nova.exe"), None)
+            ours = [it.split("!", 1)[1] for it in stack if module(it) == "nova.exe" and "alloc" not in it.lower()][:9]
+            calls[(stack[at - 1] if at else "", " < ".join(it[:90] for it in ours))] += 1
+        print(f"  -- {whom}, by the call")
+        for (theirs, ours), n in calls.most_common(12): print(f"     {n * 4096 / 1e6:6.1f}  {theirs}  <  {ours}")
+    sys.stdout.flush()
 
 
 def main(exes, why):
