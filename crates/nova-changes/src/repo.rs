@@ -390,6 +390,14 @@ impl Repo {
             .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
     }
 
+    /// The same from the one tree to the other, when nothing in the folder stands in the way of that. False: nothing was written.
+    pub fn lays(&self, old: &str, new: &str) -> Result<bool> {
+        // Git looks at all of it before it writes the first file.
+        let said = self.mine.say(&["read-tree", "-m", "-u", old, new], b"", Duration::from_secs(1_800))?;
+        let _ = fs::remove_file(self.own.join(INDEX.as_path()));
+        Ok(said.status.success())
+    }
+
     /// The last commit, the files that are not as Nova's index has them or that it does not have, and what is `apart`.
     fn status(&mut self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
         let ask = "status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=all --no-renames --ignore-submodules=dirty";

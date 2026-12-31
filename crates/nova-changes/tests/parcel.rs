@@ -443,7 +443,8 @@ fn a_file_with_names_that_lead_out_is_refused_whole() {
             let file = it.file().to_string_lossy().into_owned();
             it.w.git(&["bundle", "create", "-q", &file, "refs/nova/unsaved"]);
             let packed = Packed { branch: Some("main".into()), ..Packed::default() };
-            assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err(), "{path:?} {saved}");
+            let no = it.there.unpacks(&it.file(), &packed, None, &it.at()).unwrap_err();
+            assert_eq!(no.words, "It has names that lead out of its folder.", "{path:?} {saved}");
             it.nothing_there();
             assert!(!it.w.room.path().join("out.txt").exists());
         }
@@ -488,4 +489,20 @@ fn half_a_file_leaves_nothing_behind() {
     fs::write(it.at().join("mine.txt"), "mine").unwrap();
     assert!(it.there.unpacks(&it.file(), &packed, None, &it.at()).is_err());
     assert_eq!(lies(&it.at()).len(), 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn what_was_left_when_nova_ended_in_the_middle_goes_a_month_later() {
+    let it = Two::with(World::new());
+    it.packs();
+    let home = it.w.room.path().join("one/nova");
+    let names = || fs::read_dir(&home).unwrap().map(|it| it.unwrap().file_name().into_string().unwrap());
+    assert!(names().all(|it| !it.starts_with("parcel-")));
+    let (old, new) = (home.join("parcel-old"), home.join("parcel-new"));
+    [&old, &new].map(|it| fs::create_dir_all(it.join("objects")).unwrap());
+    let month = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3_600);
+    fs::File::open(&old).unwrap().set_modified(month).unwrap();
+    it.here.sweeps(&|| true).unwrap();
+    assert!(!old.exists() && new.exists());
 }
