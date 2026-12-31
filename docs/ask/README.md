@@ -29,6 +29,35 @@ Advice: The end first, and Your sentences as the place where one makes one's own
 
 Advice: One table. What is lost: it invites less than the second. Counted: put away ten skills takes 6 presses and not 22.
 
-## 4. With you already
+## 4. A vault for passwords
+`vault.png`
+
+> Everything opens with your finger, and an agent signs in for you without ever seeing a password. Four ways: **In the line** (no page at all: type a
+> name in the address line, and it is there), **One table** (one list, search on top, what needs care first), **By site** (each site is a card with
+> everything of it), **Who used what** (what agents may do and did comes first). Which one?
+
+Advice: One table, the sister of Connections, and after it In the line over the same data. What is lost: what agents did is one press deeper. What no
+way holds off: whatever runs as you on this computer can use what is open at that moment. For several people at one computer the accounts of the Mac
+or of Windows are the only real wall, so Nova makes switching easy and has no faces of its own.
+
+## 5. Nova proposes what it could do by itself
+`proposes.png`
+
+> Nova counts what you do again and again, and offers it as a routine. Four ways: **Under your routines** (two ideas wait there until you look), **On a
+> new tab** (one line for a day), **A letter from Nova** (at most one a day in the Inbox, answered in your own words), **Right there** (on the third
+> day that you ask for the same, the box offers it). Which one?
+
+Advice: Under your routines, then Right there, and built small: on a real week it found one right idea and nothing wrong. Not every twelve hours, but
+when you have been away for half an hour, and at most every eight hours.
+
+## 6. The first start: a question stays until it is answered
+`../ideas/first-start/final.html` to press
+
+> You chose one question at a time, with the sign-in right away. Somebody who did not know the page was thrown out of a question by the sign-in. So now
+> the question stays, a small "Sign in" stands below it, and the sign-in opens by itself after the answer. All right so?
+
+Yes, or no. Advice: yes. What is lost: who walks away in the middle of a question finds the sign-in only when they are back.
+
+## 7. With you already
 - 35, lend a whole program once and not window by window.
 - 26, Remote Desktop without glides, two films. How it feels shows only the real PC.
