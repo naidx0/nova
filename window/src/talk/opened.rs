@@ -250,7 +250,7 @@ fn line(doc: &mut Document, at: NodeId, ((of, id), it): (At, &Now)) -> NodeId {
 /// lines that it changes.
 fn says(doc: &mut Document, at: NodeId, it: &Now) -> NodeId {
     let change = it.changes.is_some();
-    let of = |n: usize| if change { part(&it.last[n]) } else { ("", &*it.last[n]) };
+    let of = |n: usize| if change { part(&it.last[n]) } else { ("", &**it.inked.get(n).unwrap_or(&it.last[n])) };
     let now = !it.runs;
     let more = if it.more > 0 { words::many(it.more, "more line", "more lines") } else { String::new() };
     ui!(retain doc, at =>
@@ -292,7 +292,8 @@ pub fn says_more(doc: &mut Document, row: NodeId, it: &Now) {
     let Some(had) = doc.state_mut::<Step>(row).filter(|had| had.it.id == it.id) else { return };
     had.it.clone_from(it);
     let last = doc.query_all_in(row, ".told-says pre").unwrap_or_default();
-    last.iter().zip(&it.last).for_each(|(node, says)| clock::held(doc, *node, says));
+    let says = if it.inked.is_empty() { &it.last } else { &it.inked };
+    last.iter().zip(says).for_each(|(node, says)| clock::held(doc, *node, says));
     if let Some(open) = &it.open {
         let out = doc.query_all_in(row, ".told-out pre").unwrap_or_default();
         out.iter().for_each(|node| clock::held(doc, *node, &open.out));

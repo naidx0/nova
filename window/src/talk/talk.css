@@ -354,6 +354,14 @@
 .told-says, .told-now .told-came { margin: 0; padding: 6px 12px; border-radius: var(--r-row); background: var(--under-output); }
 .told-says pre { min-height: 19px; margin: 0; font: var(--output-type); color: var(--words3); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .told-says.wrong pre { color: var(--output); }
+/* The colours of a program are those that it has in the terminal. */
+.ink-red { color: #ff6b6b; }
+.ink-green { color: #3ecf8e; }
+.ink-yellow { color: #ff8a1f; }
+.ink-blue { color: #8facd6; }
+.ink-magenta { color: #bf9fcf; }
+.ink-cyan { color: #86bfc4; }
+.ink-quiet { color: #7d7d7d; }
 .told-says p { margin: 0; font: var(--output-type); color: var(--words3); }
 .told-says.told-code { padding: 6px 0; overflow: hidden; }
 .told-says.told-code pre { padding: 0 12px; white-space: pre; color: inherit; }

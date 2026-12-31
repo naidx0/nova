@@ -51,6 +51,8 @@ pub struct Now {
     /// What stands there: the last lines of a command, the first ones of a change, each with its sign, and of a search. How many
     /// more lines the change has.
     pub last: Vec<String>,
+    /// The same lines of a command in the colours of its program: `nova_model::inks`. Empty where it gave none.
+    pub inked: Vec<String>,
     pub more: usize,
     /// Somebody opened it, and sees all of it.
     pub open: Option<Opened>,
@@ -115,7 +117,7 @@ impl Now {
             && now.runs
             && self.last.len() == now.last.len()
             && one(&self.open, &now.open)
-            && *now == Self { last: now.last.clone(), open: now.open.clone(), ..self.clone() }
+            && *now == Self { last: now.last.clone(), inked: now.inked.clone(), open: now.open.clone(), ..self.clone() }
     }
 }
 
@@ -264,6 +266,7 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
         since: item.at,
         under,
         last,
+        inked: vec![],
         more,
         open,
         many,
@@ -313,6 +316,7 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, under: OpenPlace, ope
     }
     if broken || under != OpenPlace::No {
         (it.last, it.more) = lines(item);
+        it.inked = inked(item, &it.last);
     }
     (it.broken, it.under) = (broken, under);
     let all = match &item.body {
@@ -495,6 +499,15 @@ fn lines(item: &Item) -> (Vec<String>, usize) {
         }
         _ => Default::default(),
     }
+}
+
+/// The colours of these lines, when they are those that its program coloured.
+fn inked(item: &Item, last: &[String]) -> Vec<String> {
+    let Body::Call(call) = &item.body else { return vec![] };
+    let bare = |line: &String| nova_model::inks(line).iter().map(|it| it.1).collect::<String>();
+    let same = call.inked.len() == last.len()
+        && call.inked.iter().zip(last).all(|(ink, line)| line.starts_with(bare(ink).trim_end()));
+    if call.tool == Tool::Run && same { call.inked.clone() } else { vec![] }
 }
 
 fn many(says: &str, n: usize) -> String {

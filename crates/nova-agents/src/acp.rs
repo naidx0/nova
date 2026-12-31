@@ -1368,7 +1368,10 @@ impl Speaks {
                 words::ran(said, exit)
             };
             let unheard = clock && update["will_wake"] != true;
-            desk.call(id, Call { state, report_exit, unheard, result, out: words::said(said), ..call });
+            desk.call(
+                id,
+                Call { state, report_exit, unheard, result, out: words::said(said), inked: words::inked(said), ..call },
+            );
         }
         desk.runs_on(&self.background);
     }
@@ -1736,9 +1739,14 @@ fn describe(call: &Value, desk: &Desk) -> Call {
         }
         _ => words::found(&said),
     };
+    let inked = match (&tool, state) {
+        (Tool::Run, CallState::Running) if said.is_empty() => words::inked(text(&call["rawOutput"]["stdout"])),
+        (Tool::Run, _) => words::inked(&printed),
+        _ => vec![],
+    };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
+    Call { out, inked, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that
