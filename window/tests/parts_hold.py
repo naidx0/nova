@@ -18,7 +18,7 @@ So each page is one of the three and never two. One whose tab was closed is none
 No address and no title is printed.
 
 After the minute it waits for `AWAY` seconds more, which stand for half an hour out of sight. With `--heavy` each page holds 60 MB and 200
-pictures.
+pictures. With `--tabs 30` so many are opened as somebody has at the end of a day, and it ends after that half hour.
 
 With `--ways` one program goes a shorter way once for each word to the engine of the pages in `WAYS`, so that each stands by itself.
 """
@@ -182,14 +182,14 @@ def films(win, to, does):
     print(f"FILM {to.name}: {len(shots)} pictures, empty in {len(empty)}" + (f" from {empty[0]} to {there} ms" if empty else ""), flush=True)
 
 
-def once(program, turn, port, way=None, page="page", film=None):
+def once(program, turn, port, way=None, page="page", film=None, many=MANY):
     kind = f"parts-{turn}" + (f"-{list(WAYS).index(way)}" if way else "")
     # Half an hour out of sight, in seconds. One from before does not know the word.
     win = program.start(kind, {"NOVA_PAGES_SWITCHES": WAYS[way]} if way else {"NOVA_PAGES_AWAY": str(AWAY)})
     from starts import ends
     try:
         # Whoever has the folder has the engine, too.
-        line, all_, names = Control(win.port), Part(win, win.at / "data"), [f"{program.name}-{kind}-{n}" for n in range(MANY)]
+        line, all_, names = Control(win.port), Part(win, win.at / "data"), [f"{program.name}-{kind}-{n}" for n in range(many)]
         rows = {}
         tabs = lambda: [it for it in line("tree .tab").get("nodes") or [] if "made-up-" in str(it) or "Made up" in str(it)]
         def does(*words, rest=0.3):
@@ -217,13 +217,14 @@ def once(program, turn, port, way=None, page="page", film=None):
                 if time.time() > end: raise SystemExit(f"page {n + 1} never came")
                 time.sleep(0.05)
         time.sleep(2)
-        says("five pages open", MANY)
+        says("five pages open" if many == MANY else "all pages open", many)
         time.sleep(60)
-        says("one in sight, a minute later", MANY)
+        says("one in sight, a minute later", many)
         if not way:
             # It sleeps first, and is looked at every half minute. One goes after the other.
-            time.sleep(AWAY)
-            says("one in sight, after half an hour", MANY)
+            time.sleep(AWAY + 10 * (many - MANY))
+            says("one in sight, after half an hour", many)
+            if many != MANY: return rows
             # The one that nobody looked at for the longest time.
             if film: films(win, film, lambda: does(f'click "#{tabs()[0]["id"]}"', rest=0))
         # A new tab in front, so none of the five is in sight. They sleep after 15 seconds.
@@ -293,7 +294,7 @@ def ways(program, rounds, which):
         print(f"| {way} | " + " | ".join(f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})" if (them := sums(runs, moment)) else "-" for moment in moments) + " |")
 
 
-def main(programs, rounds, page="page"):
+def main(programs, rounds, page="page", many=MANY):
     test()
     port = serves()
     got = {it.name: [] for it in programs}
@@ -301,7 +302,7 @@ def main(programs, rounds, page="page"):
         for it in programs if turn % 2 else programs[::-1]:
             # Once of each program, where the pictures are kept.
             film = pathlib.Path(out) / f"back-{page}-{it.name}" if turn == 0 and (out := os.environ.get("STARTS_OUT")) else None
-            got[it.name].append(once(it, turn, port, page=page, film=film))
+            got[it.name].append(once(it, turn, port, page=page, film=film, many=many))
     middle = lambda them: f"{statistics.median(them):.1f} ({', '.join(f'{it:.1f}' for it in them)})"
     for name, runs in got.items():
         print(f"\n== {name}: the middle, and each run")
