@@ -8999,6 +8999,7 @@ fn a_question_behind_the_page_of_a_helper_is_said_on_that_page() {
     s.until("it asks", |s| !s.window.nova.desk.questions(id).is_empty());
     s.run(400.0);
     assert_eq!(s.each(".looks-now .key-leads"), ["1 waits for you"]);
+    s.shot("behind-a-helper");
     s.press(".looks-now .key-leads");
     s.run(500.0);
     assert!(s.each(".question").concat().contains("Blue"), "{}", s.text());
@@ -9019,6 +9020,7 @@ fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
         (s.says(".talk-says").as_str(), s.each(".talk-now .stops-them")),
         ("2 helpers go on", vec!["Stop them".into()])
     );
+    s.shot("helpers-go-on");
     s.press(".talk-now .stops-them");
     s.until("nobody works any more", |s| s.window.nova.desk.waits_for_help(id).is_empty());
     s.run(400.0);
