@@ -50,26 +50,18 @@ impl Desk {
     /// What a computer is called wherever it is named: as the person says, else by one word (`nova_model::computer`). Two that
     /// would be the same are told apart by a number, the same one on every computer.
     pub fn nick(&self, at: usize) -> String {
-        let known = |h: &usize| *h == at || self.is_known(*h);
+        let known = |h: &usize| {
+            *h == at || self.hosts[*h].id.is_some() && self.hosts[*h].road.is_some() && !self.hosts[*h].over
+        };
         let mut all: Vec<usize> = (0..self.hosts.len()).filter(known).collect();
         // Their ids tell which was there first. One that has none yet comes last.
         all.sort_by_key(|h| (self.hosts[*h].id.is_none(), self.hosts[*h].id));
         let words: Vec<_> = all.iter().map(|h| self.word(*h)).collect();
-        let said = |h: usize| self.said(h);
+        let said = |h: usize| self.hosts[h].nova.and_then(|id| self.thing(id)?.nick.as_deref());
         let names = nova_model::computer::apart(
             &all.iter().zip(&words).map(|(h, word)| (said(*h), word.as_str())).collect::<Vec<_>>(),
         );
         all.iter().zip(names).find(|(h, _)| **h == at).map(|it| it.1).unwrap_or_default()
-    }
-
-    /// It answered once, and there is a road to it.
-    pub(crate) fn is_known(&self, h: usize) -> bool {
-        self.hosts[h].id.is_some() && self.hosts[h].road.is_some() && !self.hosts[h].over
-    }
-
-    /// What the person calls it.
-    pub(crate) fn said(&self, h: usize) -> Option<&str> {
-        self.hosts[h].nova.and_then(|id| self.thing(id)?.nick.as_deref())
     }
 
     /// Whole names in the same way, in the same order: "Mac mini" and "Mac mini 2". Once for each change, as every row asks.

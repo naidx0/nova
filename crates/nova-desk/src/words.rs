@@ -1535,11 +1535,6 @@ pub fn context(it: &nova_model::Fill) -> String {
     format!("{} of {}{itself}", tokens(it.used), tokens(it.all))
 }
 
-/// The same as a sentence of its own.
-pub fn context_is(it: &nova_model::Fill) -> String {
-    format!("Context {:.0}%, {}", it.part() * 100.0, context(it))
-}
-
 /// What fills an agent's memory, as far as its program says it.
 pub fn fills(it: &nova_model::Fill) -> Vec<(&'static str, u64)> {
     let all = it.parts.map(|it| [("Talk", Some(it.talk)), ("Files", it.files), ("Tools and rules", Some(it.tools))]);

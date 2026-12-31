@@ -561,17 +561,20 @@ fn elsewhere(nova: &Nova, thing: ThingId) -> Option<String> {
 /// `of`: the session under whose box it stands.
 fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<ThingId>) -> NodeId {
     let fact = it.fact;
-    let machine = of.filter(|_| fact == Fact::Computers).and_then(|it| nova.desk.machine_of(it));
+    let road = of.and_then(|it| nova.desk.road_of(it)).unwrap_or(HERE);
     let sign = match fact {
         Fact::Processor => Some(Icon::Processor),
         Fact::Memory => Some(Icon::Memory),
         Fact::Disk => Some(Icon::Disk),
         Fact::Network => Some(Icon::Network),
-        // It has more to it than a sign: `signs::computer`.
-        Fact::Computers => None,
+        Fact::Computers => {
+            let far = of.filter(|it| elsewhere(nova, *it).is_some()).and_then(|it| nova.desk.computer_for(it));
+            let at = far.or_else(|| nova.desk.computer_at(road));
+            Some(marks::computer(at.map(|it| it.made).unwrap_or_default()))
+        }
         Fact::Folder => Some(Icon::Folder),
         Fact::Branch => Some(Icon::GitBranch),
-        Fact::Talk => Some(Icon::MessageSquare),
+        Fact::Talk => None,
         Fact::Plans => Some(marks::agent(&it.agent)),
     };
     // The card says more than a name beside it would, and says it to whoever hears it, too.
@@ -581,16 +584,10 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
     let left = gone.clone();
     let by_key = on.clone();
     let key = it.key.clone();
-    let far = machine.as_ref().and_then(|it| it.absent.as_ref()).filter(|it| !it.engine);
-    // Under the box no card comes with the keys. What a sign means then stands beside it.
-    let keys = match (far, fact) {
-        (Some(it), _) => Some(it.says()),
-        (None, Fact::Computers) => Some(it.heard.clone()),
-        (None, Fact::Talk) => it.part.map(|part| format!("Context {part}%")),
-        _ => None,
-    };
+    // Under the box the computer of a session that is away has the sign for that.
+    let far = of.filter(|_| fact == Fact::Computers).and_then(|it| nova.desk.absent_from(it)).filter(|it| !it.engine);
     let node = ui!(retain doc, at =>
-        <button id={of.map_or(format!("says-{}", it.key), |of| format!("says-{}-{of}", it.key))} class={format!("foot-number says-{}", it.key)} class:nearly={it.nearly} aria-haspopup="dialog" title={of.map(|_| &*it.heard)} data-keys={keys.filter(|_| of.is_some())} aria-describedby={foot.then_some("foot-card")}
+        <button id={of.map_or(format!("says-{}", it.key), |of| format!("says-{}-{of}", it.key))} class={format!("foot-number says-{}", it.key)} class:nearly={it.nearly} aria-haspopup="dialog" title={of.map(|_| &*it.heard)} aria-describedby={foot.then_some("foot-card")}
             on:pointerenter={move |doc: &mut Document, _: &mut Event| if foot {
                 // One typed until now, and what goes by key does not move. This is a hand.
                 doc.toggle_class(doc.root(), "by-key", false);
@@ -601,15 +598,14 @@ fn number(doc: &mut Document, at: NodeId, nova: &Nova, it: &Number, of: Option<T
             on:focus={move |doc: &mut Document, ev: &mut Event| if foot && doc.matches(ev.current, ":focus-visible") { let on = by_key.clone(); soon(doc, move |n| card::over(n, on)) }}
             on:blur={move |doc: &mut Document, _: &mut Event| if foot { let key = left.clone(); soon(doc, move |n| card::out(n, &key)) }}
             aria-expanded={if foot { sheet::selected(nova, fact, &agent) } else { more::is(nova, fact, of) }.to_string()} on:click={press(move |n| pressed(n, fact, of, &agent, &key))}>
-            if let Some(it) = &machine { {|doc: &mut Document, at| signs::computer(doc, at, it, far.is_some())} } else if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
-            if let Some(part) = it.part { {|doc: &mut Document, at| signs::fills(doc, at, part)} }
+            if let Some(it) = &far { {|doc: &mut Document, at| signs::gone(doc, at, it, true)} } else if let Some(sign) = sign { <i:{sign}/> } else if !it.name.is_empty() { <span>{&it.name}</span> }
             // Those two are names, and a number in a name does not change.
-            if machine.is_some() {} else if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
+            if far.is_some() {} else if !matches!(fact, Fact::Folder | Fact::Branch) && !it.words.is_empty() {
                 <span class="fades">{|doc: &mut Document, at| crate::count::awake(doc, at, &it.words)}</span>
             } else if !it.words.is_empty() { <span class="fades">{&it.words}</span> }
             for (n, (name, says)) in it.parts.iter().enumerate(), key = (n, name.clone()) { <span class="foot-part">{name}<em>{|doc: &mut Document, at| crate::count::awake(doc, at, says)}</em></span> }
         </button>
     );
-    signs::hears_gone(doc, node, it.heard.clone(), far);
+    signs::hears_gone(doc, node, it.heard.clone(), far.as_ref());
     node
 }

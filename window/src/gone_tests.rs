@@ -102,14 +102,17 @@ impl Lacks {
                 mark[2] <= 8.0 && icon[2] >= 13.0 && icon[2] <= 17.0,
                 (icon, mark),
             );
-            let name = s.part(it, ".gone-in > :last-child");
+            // One line of the list has only the sign, as there the name of the session needs the room.
+            let (name, one) = (s.part(it, ".gone-in > :last-child"), place.ends_with(".end"));
+            self.so(&format!("the name in {place}"), (s.seen(name)[2] > 0.0) != one, s.seen(name));
+            let name = if one { s.part(it, ".gone-is") } else { name };
             let end = |it: NodeId| s.seen(it)[0] + s.seen(it)[2];
             let style = &ui.node(name).style().computed;
             let air = style.length(stencil_ui::css::Property::PaddingRight);
             let past = air.map_or(0.0, |it| it.resolve(&style.length_context(0.0)));
             self.so(
                 &format!("the end of the name in {place}"),
-                (end(name) - past - end(it)).abs() < 1.0,
+                (end(name) - past - end(it)).abs() < if one { 2.0 } else { 1.0 },
                 (end(name), end(it)),
             );
             let title = title(s, it);

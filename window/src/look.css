@@ -144,11 +144,7 @@ button.head:hover, button.head.here { background: var(--raised); }
 :is(.talk-since, .minute-does) .clock.long { min-width: 5.8em; }
 @media (prefers-reduced-motion: reduce) { :is(.talk-since, .minute-does) .clock { transition: none; } }
 .talk-gone .talk-since .clock { min-width: 3.3em; }
-/* A computer, the same everywhere: its own sign, and beside it a name only where two look the same. */
-.machine { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; vertical-align: bottom; }
-/* How full something is: `signs/fills.rs`. */
-.full-ring { flex: none; display: block; width: 14px; height: 14px; color: var(--words2); }
-/* One that is away: dimmed, and a small mark at its foot. */
+/* A computer that is away, the same everywhere: its own sign, dimmed, a small mark at its foot, and its short name. */
 .gone, .gone-in { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; vertical-align: bottom; }
 .gone-in { gap: 7px; }
 /* Its name ends where the sign does. */
