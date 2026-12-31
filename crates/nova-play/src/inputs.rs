@@ -172,6 +172,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Rename => desk.rename(work.thread, &name),
         Group => desk.put_in_group(thread(), Some(&name)),
         Nick => desk.call(home, &format!("N{}", index % 1000)),
+        Panels => {
+            let all = desk.panels();
+            let of = |n: usize| all.get(n % all.len().max(1)).map(|it| it.of.clone());
+            if let Some(of_it) = of(index) {
+                desk.put_panel(&of_it, of(index / 7).as_ref());
+            }
+        }
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),

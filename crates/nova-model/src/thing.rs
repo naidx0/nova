@@ -223,6 +223,9 @@ pub struct Thing {
     /// On Nova itself: how its face looks. Nothing: as it came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+    /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panels: Option<Sorted>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -296,6 +299,34 @@ pub struct Face {
     pub color: String,
     #[serde(default)]
     pub shape: String,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
+}
+
+/// By what the panels of what is known stand in a row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortedBy {
+    /// As the person put them.
+    Hand,
+    Newest,
+    Name,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Used,
+}
+
+/// In which order the person wants those panels.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sorted {
+    #[serde(default)]
+    pub by: SortedBy,
+    /// The names of all that stood there when the person put one of them somewhere, also while another order holds. What is
+    /// about the person is the empty one. Empty: nobody ever did.
+    #[serde(default)]
+    pub hand: Vec<String>,
     /// When the person chose it: of two the later one counts, on each of their computers.
     #[serde(default)]
     pub at: Ms,
@@ -406,6 +437,7 @@ impl Thing {
             lasting: vec![],
             nick: None,
             face: None,
+            panels: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,

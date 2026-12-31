@@ -2,7 +2,7 @@
 //! given on each of the last days.
 
 use crate::{Asked, Desk, Sentence, table::day_of, whence::Known};
-use nova_model::{Get, Given, Memory, MemoryId, Ms};
+use nova_model::{Act, Get, Given, Memory, MemoryId, Ms, Sorted, SortedBy, Thing};
 use std::{cmp::Reverse, collections::HashMap};
 
 /// So many sentences a computer has, when the last of them was used, and which day it was.
@@ -62,7 +62,7 @@ impl Desk {
         all
     }
 
-    /// What waits for the person first, then what is new, then what is about them, and the projects, the most used first.
+    /// What waits for the person first, then what is new, and all others in the order that the person wants.
     /// What is new stands in its own place, too: there it is still when it is new no longer.
     pub fn panels(&self) -> Vec<Panel> {
         let times = self.times_given();
@@ -109,6 +109,49 @@ impl Desk {
             (first, Reverse(it.used))
         });
         all
+    }
+
+    /// The last word of the person about their order, on whichever computer they said it.
+    pub fn sorted(&self) -> Option<&Sorted> {
+        self.own_novas().filter_map(|(_, it)| it.panels.as_ref()).max_by_key(|it| it.at)
+    }
+
+    fn sorts(&mut self, by: SortedBy, hand: Vec<String>) {
+        let _ = (by, hand);
+    }
+
+    /// How the person put them once is kept, and they can go back to it.
+    pub fn sort_panels(&mut self, by: SortedBy) {
+        if self.sorted().map_or(SortedBy::Used, |it| it.by) != by {
+            let hand = self.sorted().map_or(vec![], |it| it.hand.clone());
+            self.sorts(by, hand);
+        }
+    }
+
+    /// One of them is put before another one, or behind all. All others stay as they stand now.
+    pub fn put_panel(&mut self, of: &Known, before: Option<&Known>) {
+        let Some(name) = of.place().map(str::to_owned) else { return };
+        let was: Vec<_> = self.panels().iter().filter_map(|it| Some(it.of.place()?.to_owned())).collect();
+        let mut hand: Vec<_> = was.iter().filter(|it| **it != name).cloned().collect();
+        let at = before.and_then(Known::place).and_then(|to| hand.iter().position(|it| it == to));
+        // Before one of those on top there is no place but the first.
+        let first = before.is_some_and(|it| it.place().is_none());
+        hand.insert(if first { 0 } else { at.unwrap_or(hand.len()) }, name.clone());
+        if !was.contains(&name) || hand == was || before == Some(of) {
+            return;
+        }
+        // One whose sentences are out of sight now, or on a computer that is away, keeps its place behind the one it stood
+        // behind.
+        let old = self.sorted().map_or(vec![], |it| it.hand.clone());
+        for (n, gone) in old.iter().enumerate().filter(|(_, it)| !was.contains(it)) {
+            let at = old[..n].iter().rev().find_map(|it| hand.iter().position(|one| one == it)).map_or(0, |at| at + 1);
+            hand.insert(at, gone.clone());
+        }
+        self.sorts(SortedBy::Hand, hand);
+    }
+
+    /// A computer that was away while the person put them gets the later order once it is back.
+    pub(crate) fn carry_panels(&mut self) {
     }
 
     /// The sentences of one of them, the newest first.

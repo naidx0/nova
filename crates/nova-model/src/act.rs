@@ -256,6 +256,11 @@ pub enum Act {
         id: ThingId,
         face: Option<crate::Face>,
     },
+    /// In which order the panels of what this Nova knows stand.
+    Panels {
+        id: ThingId,
+        panels: crate::Sorted,
+    },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {
         id: ThingId,

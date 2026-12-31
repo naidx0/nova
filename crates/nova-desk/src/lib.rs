@@ -1472,6 +1472,9 @@ impl Desk {
                 if a.face != b.face {
                     [Show::List, Show::Tabs, Show::Control].into_iter().for_each(|it| self.show(it));
                 }
+                if a.panels != b.panels {
+                    self.show(Show::Control);
+                }
                 if a.copy != b.copy {
                     // Its line stands over the box of who asked it too.
                     b.from.into_iter().chain([thing]).for_each(|it| self.show(Show::Box(it)));

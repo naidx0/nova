@@ -992,6 +992,14 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Panels { id, panels } => {
+                self.change(id, |t| {
+                    if t.panels.as_ref().is_none_or(|it| it.at <= panels.at) {
+                        t.panels = Some(panels)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::DropLasting(it) => {
                 self.change(ThingId(self.me.id.0), |t| t.lasting.retain(|one| *one != it));
                 Outcome::Ok

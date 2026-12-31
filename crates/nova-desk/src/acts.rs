@@ -136,6 +136,7 @@ impl Sending {
                     | Act::Goal { .. }
                     | Act::Nick { .. }
                     | Act::Face { .. }
+                    | Act::Panels { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -283,6 +284,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Move { workspace, .. }, Row::Thing(thing)) => thing.workspace = *workspace,
         (Act::Group { group, .. }, Row::Thing(thing)) => thing.group.clone_from(group),
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
+        (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,

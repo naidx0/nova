@@ -111,9 +111,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Door(_) => 66,
         Act::RemoveSkill { .. } => 67,
         Act::BringSkill { .. } => 68,
+        Act::Panels { .. } => 69,
     }
 }
-const ACTS: usize = 69;
+const ACTS: usize = 70;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -249,6 +250,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         50 => Act::Nick { id: thing, nick: "Mine".into() },
         51 => Act::Face { id: thing, face: None },
         52 => Act::NameAnew { id: thing },
+        69 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
@@ -297,7 +299,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Check(_) => 8,
         Get::Names { .. } | Get::Slashes { .. } => 9,
         Get::Skills(_) => 10,
-        Get::SkillWays(_) => 31,
+        Get::SkillWays(_) => 34,
         Get::SkillLinks { .. } => 11,
         Get::Plans => 12,
         Get::Paces => 13,
@@ -323,7 +325,7 @@ fn get_kind(get: &Get) -> usize {
         Get::Given => 33,
     }
 }
-const GETS: usize = 34;
+const GETS: usize = 35;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -341,7 +343,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         8 => Get::Check([Part::Here, Part::Agent("pretend".into()), Part::Github, Part::Relay][luck.to(4)].clone()),
         9 => Get::Names { workspace: WorkspaceId(id), thing },
         10 => Get::Skills(WorkspaceId(id)),
-        31 => Get::SkillWays(WorkspaceId(id)),
+        34 => Get::SkillWays(WorkspaceId(id)),
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,

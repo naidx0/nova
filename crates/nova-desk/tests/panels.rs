@@ -5,7 +5,7 @@ use nova_desk::{
     panels::{DAYS, Panel},
     whence::Known,
 };
-use nova_model::{Came, Given, GivenDay, Memory, MemoryId, Ms, Row as Fact};
+use nova_model::{Came, Given, GivenDay, Memory, MemoryId, Ms, Row as Fact, Sorted, SortedBy};
 
 const DAY: Ms = 24 * 3_600_000;
 /// Noon on Wednesday, 30 December 2026.
@@ -51,7 +51,7 @@ fn names(w: &World) -> Vec<String> {
 }
 
 #[test]
-fn what_waits_comes_first_then_what_is_new_then_you_and_the_projects_by_use() {
+fn what_waits_comes_first_then_what_is_new_then_all_others_by_use() {
     let mut w = world(1);
     let you = knows(&mut w, 0, "Short answers", 40 * DAY, |_| ());
     let mint = knows(&mut w, 0, "Mint is out", 30 * DAY, of("/work/shop"));
@@ -63,15 +63,15 @@ fn what_waits_comes_first_then_what_is_new_then_you_and_the_projects_by_use() {
     let all: Vec<(String, Vec<String>)> = [
         ("Waiting for your yes", vec!["Pay at once"]),
         ("New this week", vec!["Count the till twice"]),
-        ("You", vec!["Short answers"]),
         ("harbour", vec!["Noon is the tide"]),
         ("shop", vec!["Count the till twice", "Mint is out"]),
+        ("You", vec!["Short answers"]),
     ]
     .map(|(name, rows)| (name.to_owned(), rows.into_iter().map(str::to_owned).collect()))
     .into();
     assert_eq!(reads(&w), all);
     let used: Vec<_> = w.app.desk.panels().iter().map(|it| it.used).collect();
-    assert_eq!(used, [0, 3, 1, 9, 5]);
+    assert_eq!(used, [0, 3, 9, 5, 1]);
 }
 
 /// What is about the person is known on both of them, and what each gave to its sessions counts together.
@@ -131,4 +131,121 @@ fn a_project_keeps_its_number_when_others_come_and_when_others_are_used_more() {
     w.all[0].times = Some(Given { of: vec![(tea, 9)], days: vec![] });
     asks(&mut w);
     assert_eq!((nth(&w, "shop"), nth(&w, "harbour"), nth(&w, "aprons")), (0, 1, 2));
+}
+
+/// Two computers, on the second one the same about the person, and three projects on the first.
+fn sorted() -> World {
+    let mut w = world(2);
+    (0..2).for_each(|at| _ = w.all[at].make_nova());
+    (0..2).for_each(|at| w.app.link_anew(&mut w.all, at));
+    w.rest();
+    let all = [
+        knows(&mut w, 0, "Short answers", 40 * DAY, |_| ()),
+        knows(&mut w, 0, "Mint is out", 20 * DAY, of("/work/shop")),
+        knows(&mut w, 0, "Noon is the tide", 30 * DAY, of("/work/harbour")),
+        knows(&mut w, 0, "Tea at four", 25 * DAY, of("/work/Aprons")),
+    ];
+    w.all[0].times = Some(Given { of: all.into_iter().zip([2, 8, 4, 6]).collect(), days: vec![] });
+    asks(&mut w);
+    w
+}
+
+fn project(name: &str) -> Known {
+    Known::Project(name.into())
+}
+
+fn puts(w: &mut World, of: Known, before: Option<Known>) {
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    w.app.desk.put_panel(&of, before.as_ref());
+    w.rest();
+}
+
+fn sorts(w: &mut World, by: SortedBy) {
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    w.app.desk.sort_panels(by);
+    w.rest();
+}
+
+/// "By used most, newest, name": and as I put them is kept beside those.
+#[test]
+fn they_stand_by_use_by_age_by_name_or_as_i_put_them() {
+    let mut w = sorted();
+    assert_eq!(names(&w), ["shop", "Aprons", "harbour", "You"]);
+    assert_eq!(w.app.desk.sorted(), None, "nobody put them anywhere");
+    sorts(&mut w, SortedBy::Newest);
+    assert_eq!(names(&w), ["shop", "Aprons", "harbour", "You"]);
+    sorts(&mut w, SortedBy::Name);
+    assert_eq!(names(&w), ["Aprons", "harbour", "shop", "You"]);
+    puts(&mut w, Known::You, Some(project("harbour")));
+    let mine = ["Aprons", "You", "harbour", "shop"];
+    assert_eq!(
+        (names(&w), w.app.desk.sorted().map(|it| it.by)),
+        (mine.map(str::to_owned).into(), Some(SortedBy::Hand))
+    );
+    puts(&mut w, project("Aprons"), None);
+    assert_eq!(names(&w), ["You", "harbour", "shop", "Aprons"]);
+    sorts(&mut w, SortedBy::Used);
+    assert_eq!(names(&w), ["shop", "Aprons", "harbour", "You"]);
+    sorts(&mut w, SortedBy::Hand);
+    assert_eq!(
+        names(&w),
+        ["You", "harbour", "shop", "Aprons"],
+        "what I did by hand is not lost by looking at it otherwise"
+    );
+}
+
+/// "The two on top stay on top."
+#[test]
+fn the_two_on_top_stay_there_and_what_comes_later_stands_behind_what_i_put() {
+    let mut w = sorted();
+    puts(&mut w, project("harbour"), Some(project("shop")));
+    knows(&mut w, 0, "Pay at once", DAY, |it| it.came = Came::Outside { what: "a letter".into(), instead: None });
+    let new = knows(&mut w, 0, "Jars are full", DAY, of("/work/honey"));
+    w.all[0].times = Some(Given { of: vec![(new, 99)], days: vec![] });
+    asks(&mut w);
+    let all = ["Waiting for your yes", "New this week", "harbour", "shop", "Aprons", "You", "honey"];
+    assert_eq!(names(&w), all);
+    let had = w.app.desk.sorted().cloned();
+    for top in [Known::Waits, Known::New] {
+        puts(&mut w, top, None);
+    }
+    puts(&mut w, project("nobody"), None);
+    puts(&mut w, project("shop"), Some(project("Aprons")));
+    assert_eq!((names(&w), w.app.desk.sorted().cloned()), (all.map(str::to_owned).into(), had), "nothing moved");
+    puts(&mut w, project("honey"), Some(Known::Waits));
+    assert_eq!(names(&w)[..4], ["Waiting for your yes", "New this week", "honey", "harbour"]);
+}
+
+/// "Stays there, on every computer of this person", and one that was off when it happened gets it when it is back.
+#[test]
+fn as_i_put_them_they_stand_on_all_my_computers() {
+    let mut w = sorted();
+    puts(&mut w, Known::You, Some(project("shop")));
+    let kept = |w: &World, at: usize| w.all[at].things().into_iter().find_map(|it| it.panels);
+    let hand = |it: Option<Sorted>| it.map(|it| it.hand).unwrap_or_default();
+    assert_eq!(hand(kept(&w, 0)), ["", "shop", "Aprons", "harbour"]);
+    assert_eq!(kept(&w, 1), kept(&w, 0));
+    w.app.cut(&mut w.all, 1);
+    puts(&mut w, project("harbour"), Some(Known::You));
+    assert_eq!(hand(kept(&w, 0)), ["harbour", "", "shop", "Aprons"]);
+    assert_eq!(hand(kept(&w, 1)), ["", "shop", "Aprons", "harbour"], "it is away");
+    w.app.link_anew(&mut w.all, 1);
+    w.rest();
+    assert_eq!(kept(&w, 1), kept(&w, 0));
+}
+
+/// The projects of a computer that is away are not there, and still they have their place.
+#[test]
+fn what_does_not_show_keeps_its_place_while_i_put_others() {
+    let mut w = sorted();
+    puts(&mut w, project("harbour"), Some(project("Aprons")));
+    let id = w.app.desk.panels().iter().find(|it| it.of == project("harbour")).unwrap().rows[0];
+    w.app.desk.reword(id, "");
+    w.rest();
+    assert_eq!(names(&w), ["shop", "Aprons", "You"]);
+    puts(&mut w, Known::You, Some(project("shop")));
+    knows(&mut w, 0, "High water at six", 9 * DAY, of("/work/harbour"));
+    assert_eq!(names(&w), ["You", "shop", "harbour", "Aprons"]);
 }
