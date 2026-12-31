@@ -98,6 +98,20 @@ pub(crate) struct Slip {
     pub h: usize,
 }
 
+/// What was given to a card and came back, as it was sent. The window reads it among what is filled into that card, and puts
+/// it into the fields as soon as it draws them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameBack {
+    pub words: String,
+    pub files: Vec<String>,
+}
+
+impl CameBack {
+    fn in_card(&self) -> String {
+        serde_json::json!({ "came": self }).to_string()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Sending {
     /// They go out in this order, whatever they are about.
@@ -405,6 +419,12 @@ impl Desk {
 
     pub fn typed(&mut self, thing: ThingId, text: &str) {
         self.typed_at(thing, text, None);
+    }
+
+    /// The window of this desk shows what an agent asks in a card, so what was given to one comes back into it. On a phone it
+    /// comes into the box, as all words do.
+    pub fn draws_cards(&mut self) {
+        self.draws_cards = true;
     }
 
     /// What is filled into the cards of this answer and not sent: which card, and what the window wrote down of it.
@@ -973,11 +993,18 @@ impl Desk {
         self.named_in(text, files.iter()).into_iter().map(|it| it.1).collect()
     }
 
-    /// Words that were taken back go where they were written: the box of the session, that of the helper they are for, or
-    /// where one tells several.
+    /// Words that were taken back go where they were written: the card of an answer, the box of the session, that of the
+    /// helper they are for, or where one tells several.
     fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
-        // What was given to a card is there, and no words that anybody typed.
-        if Back::read(said).is_some_and(|it| self.form_of(thing, item, &it).is_some()) {
+        if self.draws_cards
+            && let Some(back) = Back::read(said)
+            && let Some((row, nth, _)) = self.form_of(thing, item, &back)
+        {
+            // It is written down here, because the card can stand where nobody drew it. "Not now" gave nothing to it.
+            if !back.not_now {
+                let came = CameBack { words: said.into(), files: files.to_vec() };
+                self.fills_card(thing, row.item, nth, Some(came.in_card()));
+            }
             return;
         }
         let Some((names, _)) = nova_model::to_helpers(said) else {

@@ -96,7 +96,7 @@ pub mod words;
 pub mod works;
 
 pub use absent::Absent;
-pub use acts::LineNote;
+pub use acts::{CameBack, LineNote};
 pub use away::Back;
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
@@ -619,6 +619,7 @@ pub struct Desk {
     answered: BTreeSet<Uuid>,
     /// Messages that the person wants back and that their agent may have read. What it says comes with the message.
     wants_back: BTreeSet<ItemId>,
+    draws_cards: bool,
     /// The messages that wait and are being changed here.
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
