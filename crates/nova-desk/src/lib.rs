@@ -84,6 +84,7 @@ pub mod through;
 mod turns;
 mod usage;
 mod waits;
+mod weighs;
 pub mod went;
 pub mod words;
 
@@ -122,6 +123,7 @@ pub use takes::{Taker, memory};
 pub use turns::Leads;
 pub use usage::{Even, Extra, Limit, Model as ModelUse, Much, Other, Plan as PlanUse, Series};
 pub use waits::Waits;
+pub use weighs::Weight;
 
 use acts::Slip;
 use chat::Chat;
