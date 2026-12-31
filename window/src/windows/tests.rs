@@ -178,8 +178,8 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
     installed(&mut s, "Ledger", true);
     did(&mut s);
     borrows(&mut s, "Ledger");
-    s.until("it is found", |s| s.says(".meant") == "Ledger. It opens when you lend it.");
-    assert!(s.says(".question .pill").contains("Lend Ledger for this session"));
+    s.until("it is found", |s| s.says(".meant") == "Ledger is not open yet.");
+    assert_eq!(s.says(".question .pill"), "Open and lend\nOpen and lend Ledger for this session\nNot now");
     assert!(!did(&mut s).contains(&"starts"), "nothing opens by asking");
     s.press(".question .pill:nth-child(2)");
     s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
@@ -206,7 +206,7 @@ fn a_no_while_a_program_opens_lends_nothing() {
     let (mut s, _) = start();
     installed(&mut s, "Ledger", true);
     borrows(&mut s, "Ledger");
-    s.until("it is found", |s| s.says(".meant").contains("opens when"));
+    s.until("it is found", |s| s.says(".meant").contains("not open yet"));
     s.press(".question .pill:nth-child(1)");
     s.press(".question .pill");
     s.run(100.0);
@@ -225,7 +225,7 @@ fn a_program_that_opens_no_window_is_said_and_not_opened_again() {
     installed(&mut s, "Ledger", true);
     did(&mut s);
     borrows(&mut s, "Ledger");
-    s.until("it is found", |s| s.says(".meant").contains("opens when"));
+    s.until("it is found", |s| s.says(".meant").contains("not open yet"));
     s.press(".question .pill:nth-child(1)");
     s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
     s.window.nova.my::<Lending>().opening.hurries();
@@ -244,8 +244,8 @@ fn a_program_that_is_lent_window_by_window_opens_without_the_answer_for_all_of_i
     let (mut s, _) = start();
     installed(&mut s, "Terminal", false);
     borrows(&mut s, "Terminal");
-    s.until("it is found", |s| s.says(".meant") == "Terminal. It opens when you lend it.");
-    assert_eq!(s.all(".question .pill").len(), 2);
+    s.until("it is found", |s| s.says(".meant") == "Terminal is not open yet.");
+    assert_eq!(s.says(".question .pill"), "Open and lend\nNot now");
     s.press(".question .pill:nth-child(1)");
     s.until("it opens", |s| s.says(".meant") == "Terminal is opening.");
     lies_open(&mut s, vec![Open { of: None, ..of(22, "Prompt", "Terminal", 30) }]);
