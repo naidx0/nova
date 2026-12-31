@@ -317,21 +317,51 @@ fn the_comb_is_that_of_the_drawing() {
     }
 }
 
-/// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
-/// of them, and most were the same one.
+/// "Instead of rotating like today, it'll be the arc" (31 December). The cells stand, and a light goes round the six, one after
+/// the other. The last picture of a round goes over into the first, or one sees where it begins.
 #[test]
-fn the_system_gets_one_picture_for_each_rest() {
+fn the_light_goes_round_and_the_cells_stand() {
+    const WIDE: usize = 56;
+    let ring = super::still::Plays::Ring;
+    let (times, mut known) = (ring.times(), super::still::Covers::new());
+    let all: Vec<Vec<u8>> = times[..times.len() - 1]
+        .iter()
+        .map(|t| ring.still(*t, WIDE as f64, [0.0; 2], [WIDE; 2], Rgba::WHITE, &mut known))
+        .map(|dots| dots.chunks(4).map(|it| it[3]).collect())
+        .collect();
+    let shape = |n: usize| all[n].iter().map(|it| *it > 40).collect::<Vec<_>>();
+    assert!((1..all.len()).all(|n| shape(n) == shape(0)), "the cells stay where they are");
+    let six = |n: usize| -> [u8; 6] {
+        std::array::from_fn(|i| {
+            let (sin, cos) = ((i as f64 + 0.5) * std::f64::consts::TAU / 6.0).sin_cos();
+            let [x, y] = [0.5 + 0.34 * sin, 0.5 - 0.34 * cos].map(|it| (it * WIDE as f64) as usize);
+            all[n][y * WIDE + x]
+        })
+    };
+    let mut first: Vec<_> =
+        (0..all.len()).map(|n| (0..6).max_by_key(|i| six(n)[*i]).expect("one is the brightest")).collect();
+    first.dedup();
+    assert_eq!(first[..6], [0, 1, 2, 3, 4, 5], "by the clock: {first:?}");
+    for n in 0..all.len() {
+        let (now, next) = (six(n), six((n + 1) % all.len()));
+        let leap = now.iter().zip(next).map(|(a, b)| a.abs_diff(b)).max();
+        assert!(leap < Some(64), "a leap after picture {n} of {}: {now:?}, then {next:?}", all.len());
+    }
+}
+
+/// What the card of a Mac holds while it plays the sign by itself: one round. There were 115 pictures for six steps of the Comb.
+#[test]
+fn the_system_gets_one_round_of_the_light() {
     let times = super::still::Plays::Ring.times();
     let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
     let mut known = super::still::Covers::new();
     for t in &times[..times.len() - 1] {
         std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
     }
-    println!("COMB {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
-    assert_eq!(times.len() - 1, 115);
-    assert_eq!(known.len(), 19 * 7, "the cells of one step are those of all six");
-    assert_eq!(times.windows(2).filter(|it| it[1] - it[0] > 0.8).count(), 6);
-    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 9.0);
+    println!("ARC {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
+    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 1.25, "{times:?}");
+    assert!(times.len() - 1 <= 115, "{} pictures", times.len() - 1);
+    assert_eq!(known.len(), 7, "the cells stand, so each edge is looked at once");
 }
 
 /// So many of what one of them draws, each in its own row as in the list.
@@ -374,25 +404,23 @@ fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
     (woke, drawn, took)
 }
 
-/// The Comb turns a step of 0.63 seconds and rests until a second and a half are over. While it rests nothing is drawn and
-/// nothing wakes, and forty of them cost as many pictures as one. The numbers stand in the words of this test.
+/// The Comb turned a step and rested, and asked for 127 pictures in ten seconds. The light goes round without a rest and asks for
+/// no more than that: there are ten a second and more, evenly, and forty of them cost as many as one.
 #[test]
-fn a_session_at_work_turns_a_step_and_nothing_wakes_while_it_rests() {
-    let all = [1, 40].map(|many| {
+fn a_session_at_work_never_rests_and_asks_for_no_more_pictures_than_the_comb() {
+    let all = [1, 10, 40].map(|many| {
         let mut doc = sessions_at_work(many, |doc, at| _ = ring(doc, at, false));
         let (woke, drawn, took) = asked_for(&mut doc, 10.0);
-        println!("COMB {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
+        println!("ARC {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
         (woke, drawn)
     });
     for (woke, drawn) in &all {
-        let rests = |at: &&f64| at.rem_euclid(1500.0) > 640.0;
-        let [wakes, draws] = [woke, drawn].map(|it| it.iter().filter(rests).count());
-        assert_eq!([wakes, draws], [0, 0], "woken and drawn while it rests: {drawn:?}");
-        let steps = drawn.windows(2).filter(|it| it[1] - it[0] > 850.0).count();
-        assert!((5..=7).contains(&steps), "{steps} rests in ten seconds: {drawn:?}");
-        assert!((110..=135).contains(&drawn.len()), "{} pictures", drawn.len());
+        assert!((100..=127).contains(&drawn.len()), "{} pictures", drawn.len());
+        assert!(woke.len() <= drawn.len() + 1, "{} wakes for {} pictures", woke.len(), drawn.len());
+        let rests = drawn.windows(2).map(|it| it[1] - it[0]).fold(0.0, f64::max);
+        assert!(rests < 110.0, "it stood still for {rests:.0} ms");
+        assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "all of them go together");
     }
-    assert_eq!(all[0].1, all[1].1, "all of them turn together");
 }
 
 /// With less motion it stays in its place, and gets brighter and darker eight times a second. It stood quite still, and looked

@@ -925,6 +925,60 @@ fn the_ring_becomes_the_sign_in_one_short_move() {
     }
 }
 
+/// How bright the sign is at this part of its square, of 255, against what lies beside it.
+fn sign_at(s: &mut Screen, [x, y]: [f32; 2]) -> i32 {
+    let ([left, top, wide, high], scale) = (s.rect(s.one(".session .stands")), s.window.ui.scale);
+    let image = s.image();
+    let dot = |x: f32, y: f32| {
+        i32::from(image.pixels[(y * scale) as usize * image.width as usize + (x * scale) as usize].0[1])
+    };
+    (dot(left + x * wide, top + y * high) - dot(left - 3.0, top + y * high)).abs()
+}
+
+/// "Out of the dot of a session at rest, over into the tick": the ring was there and gone in one picture.
+#[test]
+fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
+    // The middle, and the cell at the right.
+    const MIDDLE: [f32; 2] = [0.5, 0.5];
+    const RIGHT: [f32; 2] = [0.845, 0.5];
+    for calm in [false, true] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1200.0, 800.0, 2.0);
+        s.asks_first();
+        s.say("say Good");
+        s.until("it rests", |s| !s.all(".session.read .stands .idle").is_empty());
+        s.run(600.0);
+        s.window.ui.reduced_motion = calm;
+        s.say("hold on\nask rm -r old");
+        s.until("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
+        let (dot, first) = (sign_at(&mut s, MIDDLE), sign_at(&mut s, RIGHT));
+        assert!(dot > 20, "the middle is there at once: {dot}");
+        assert_eq!(first < 8, !calm, "the others come out of it: {first}, less motion: {calm}");
+        s.run(400.0);
+        assert!(sign_at(&mut s, RIGHT) > 20, "and all of them are there");
+
+        s.goes_on("on");
+        s.until("it asks", |s| !s.all(".session.asks .stands .ico").is_empty());
+        let there = |s: &Screen| {
+            let ring = s.all(".session .stands .ring-in").first().copied()?;
+            Some(s.window.ui.node(ring).style().computed.number(Property::Opacity).unwrap_or(1.0))
+        };
+        let mut goes = vec![];
+        while let Some(it) = there(&s) {
+            assert!(goes.len() < 40, "it stays: {goes:?}");
+            goes.push(it);
+            s.frame();
+        }
+        if calm {
+            assert!(goes.is_empty(), "with less motion it is gone at once: {goes:?}");
+        } else {
+            assert!(goes.len() >= 5 && goes.is_sorted_by(|a, b| a >= b), "it goes out in its place: {goes:?}");
+            let leap = goes.windows(2).map(|it| it[0] - it[1]).fold(0.0, f32::max);
+            assert!(leap < 0.4, "without a leap: {goes:?}");
+        }
+    }
+}
+
 /// A build that runs on behind the turn, on the real engine.
 #[test]
 fn a_session_whose_command_runs_on_waits_and_is_not_done() {
