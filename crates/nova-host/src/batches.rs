@@ -1,18 +1,22 @@
 //! The helpers that one session started for one message. Each names its batch in the write that makes it, so nobody guesses
 //! later. A helper of a helper names none: it is in the batch of the one on top.
 
-use crate::{acts, foreign, plans, tools::refuse, turn::Order, words};
+use crate::{Host, acts, foreign, loops, plans, tools::refuse, turn::Order, words};
 use nova_model::{
-    Act, Batch, BatchId, Body, DoBatch, Item, ItemId, Ms, NoCode, Said, StartedBy, Thing, ThingId, Who, goals::Stage,
-    own_words, plain_line, plans::Plan,
+    Act, Batch, BatchId, Body, DoBatch, Item, ItemId, Ms, NoCode, RunId, Said, Sent, StartedBy, Thing, ThingId, Who,
+    goals::Stage, own_words, plain_line, plans::Plan,
 };
-use nova_store::{Error, Result, Write};
+use nova_store::{Error, Keep, Result, Write};
+use std::{cmp::Reverse, sync::Arc};
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 /// Under this name the store keeps for a session which message it is at, or was at last.
 const AT: &str = "at-message";
 /// So many letters of the first line go over the line.
 const LINE: usize = 160;
+/// So many of before go into one write.
+const PART: usize = 100;
 
 /// The session took this message. What only brings back what its helpers did, or lets it go on, is not another one.
 pub fn took(w: &mut Write, item: &Item) -> Result<()> {
@@ -44,13 +48,90 @@ pub fn joins(w: &mut Write, session: &Thing) -> Result<Option<BatchId>> {
     if session.from.is_some() {
         return Ok(None);
     }
-    let item = w.kept::<ItemId>(AT, session.id.0)?.map_or(Ok(None), |id| w.item(id))?;
-    let Some(item) = item else { return opens(w, session.id, session.id.0, None).map(Some) };
+    let item = match w.kept::<ItemId>(AT, session.id.0)? {
+        Some(id) => w.item(id)?,
+        // It took that one before this was written down.
+        None => {
+            let all = w.starts(session.id)?;
+            let run = w.turn(session.id)?.map_or(RunId(Uuid::max()), |it| it.run);
+            let item = message(w, session, &all, (run, u64::MAX))?;
+            item.as_ref().map_or(Ok(()), |it| w.keep(AT, session.id.0, Some(&it.id)))?;
+            item
+        }
+    };
+    batch_of(w, session, item, w.now).map(Some)
+}
+
+fn batch_of(w: &mut Write, session: &Thing, item: Option<Item>, made: Ms) -> Result<BatchId> {
+    let Some(item) = item else { return opens(w, session.id, session.id.0, None, made) };
     if let Some(plan) = plans::step_of(w, session.id, item.id)? {
-        return joins_plan(w, session, of_plan(&plan));
+        let (what, title) = of_plan(&plan);
+        return opens(w, session.id, what, Some(StartedBy::Named(title)), made);
     }
     let by = started_by(w, session, &item)?;
-    opens(w, session.id, item.id.0, by).map(Some)
+    opens(w, session.id, item.id.0, by, made)
+}
+
+/// The last message that the session had taken when it did what stands at this place in this turn. Which turn took it counts,
+/// and not when it was written: it can have waited until that was over.
+fn message(w: &Write, session: &Thing, all: &[Item], (run, place): (RunId, u64)) -> Result<Option<Item>> {
+    let at = |it: &Item| Some((it.run?, it.stands.unwrap_or(it.n)));
+    let mut said: Vec<_> = all.iter().filter_map(|it| Some((at(it)?, it))).collect();
+    said.retain(|(at, _)| *at <= (run, place));
+    said.sort_by_key(|(at, _)| Reverse(*at));
+    for (_, item) in said {
+        if let Body::Said(it) = &item.body
+            && !matches!(it.sent, Sent::Waiting | Sent::TakenBack)
+            && begins(w, session, item.id, it)?
+        {
+            return Ok(Some(item.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// Helpers of before the update, once, behind the start and in parts.
+pub async fn from_before(host: Arc<Host>) {
+    let Some(Err(e)) = loops::joined(spawn_blocking(move || puts_in(&host)).await) else { return };
+    // Whoever still has none gets it at the next start.
+    eprintln!("Helpers from before: {e}");
+}
+
+fn puts_in(host: &Arc<Host>) -> Result<()> {
+    let finder = host.core().store.finder()?;
+    for (session, helpers) in finder.unbatched()? {
+        let all = finder.starts(session)?;
+        // Within an agent's program it is the call, and else the line in the talk.
+        let line = |id: ThingId| all.iter().find(|it| matches!(&it.body, Body::Did(did) if did.thing == Some(id)));
+        let mut its = vec![];
+        for it in helpers {
+            let call = it.call.map_or(Ok(None), |id| finder.item(id))?;
+            its.push((it.id, it.made, call.as_ref().or_else(|| line(it.id)).and_then(|it| Some((it.run?, it.n)))));
+        }
+        its.sort_by_key(|(id, made, _)| (*made, *id));
+        for part in its.chunks(PART) {
+            host.write(Keep::Soon, |w| {
+                let Some(session) = w.thing(session)? else { return Ok(()) };
+                for (id, made, at) in part {
+                    let Some(row) = w.thing(*id)?.filter(|it| it.batch.is_none()) else { continue };
+                    let batch = match (plans::plan_of(w, *id)?, at) {
+                        (Some(plan), _) => {
+                            let (what, title) = of_plan(&plan);
+                            opens(w, session.id, what, Some(StartedBy::Named(title)), *made)?
+                        }
+                        (None, Some(at)) => {
+                            let item = message(w, &session, &all, *at)?;
+                            batch_of(w, &session, item, *made)?
+                        }
+                        (None, None) => batch_of(w, &session, None, *made)?,
+                    };
+                    w.put_thing(Thing { batch: Some(batch), ..row })?;
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// What a plan goes by here. Each time that it is started is one.
@@ -63,7 +144,7 @@ pub fn joins_plan(w: &mut Write, home: &Thing, (what, title): (Uuid, String)) ->
     if home.from.is_some() {
         return Ok(None);
     }
-    opens(w, home.id, what, Some(StartedBy::Named(title))).map(Some)
+    opens(w, home.id, what, Some(StartedBy::Named(title)), w.now).map(Some)
 }
 
 fn started_by(w: &Write, session: &Thing, item: &Item) -> Result<Option<StartedBy>> {
@@ -83,10 +164,13 @@ fn started_by(w: &Write, session: &Thing, item: &Item) -> Result<Option<StartedB
     })
 }
 
-fn opens(w: &mut Write, of: ThingId, what: Uuid, by: Option<StartedBy>) -> Result<BatchId> {
+fn opens(w: &mut Write, of: ThingId, what: Uuid, by: Option<StartedBy>, made: Ms) -> Result<BatchId> {
     let id = BatchId::of(of, what);
-    if w.batch(id)?.is_none() {
-        w.put_batch(Batch { id, rev: 0, of, by, made: w.now, away: vec![] })?;
+    match w.batch(id)? {
+        None => w.put_batch(Batch { id, rev: 0, of, by, made, away: vec![] })?,
+        // Another one of it was started since the update, before this one of before had its turn.
+        Some(it) if it.made > made => w.put_batch(Batch { made, ..it })?,
+        Some(_) => {}
     }
     Ok(id)
 }

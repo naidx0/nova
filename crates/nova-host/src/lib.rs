@@ -651,6 +651,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
         outside.push(Arc::new(decisions::Service::new(Arc::downgrade(&host), limits.mail, which)));

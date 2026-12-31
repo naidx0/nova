@@ -246,6 +246,11 @@ fn does(w: &Write, thing: ThingId) -> Result<Option<(Plan, Step, Behind)>> {
     Ok(step.zip(behind).map(|(step, behind)| (it, step, behind)))
 }
 
+/// The plan whose step it does.
+pub fn plan_of(w: &Write, helper: ThingId) -> Result<Option<Plan>> {
+    Ok(does(w, helper)?.map(|it| it.0))
+}
+
 /// The plan whose step begins with this message.
 pub fn step_of(w: &Write, thing: ThingId, item: ItemId) -> Result<Option<Plan>> {
     Ok(does(w, thing)?.filter(|(.., behind)| behind.first == item || behind.item == item).map(|it| it.0))

@@ -2,6 +2,7 @@
 //! next `rev`; everything a window needs to catch up is a plain read by `rev`.
 
 mod decisions;
+mod batches;
 mod drafts;
 mod find;
 mod hops;
