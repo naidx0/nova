@@ -1,7 +1,8 @@
 //! Where an answer comes from, as a person has it: one small thing in the line under it, and a press that says which pages.
 
 use nova_model::{
-    Body, Ended, Kind, Said, Sent, Who, Why,
+    AgentInfo, Body, DoAccount, Down, Ended, Get, Got, Item, ItemId, Kind, ModelInfo, Pick, Row, RunId, Said, Sent, Up,
+    Who, Why,
     sources::{Own, Page, Read, Unread},
 };
 use stencil_ui::css::Property;
@@ -317,4 +318,92 @@ fn pictures_of_where_an_answer_comes_from() {
         }
         crate::nova::WALL.set(None);
     }
+}
+
+/// The same as a person has it, with real pages: `NOVA_SIGNS=<folder>` has the sign of each site as `<site>.png`. They belong
+/// to those sites and never come into the repository.
+#[test]
+#[ignore = "it makes pictures, with the signs of real sites"]
+fn pictures_of_a_real_answer_from_the_web() {
+    let Some(folder) = std::env::var_os("NOVA_SIGNS").map(std::path::PathBuf::from) else { return };
+    let mut s = super::tests::talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
+    let thing = super::tests::thing(&s);
+    let (gov, wiki, dates) = (
+        "https://www.gov.uk/when-do-the-clocks-change",
+        "https://en.wikipedia.org/wiki/Summer_time_in_Europe",
+        "https://www.timeanddate.com/time/change/germany",
+    );
+    let gone = "https://www.rmg.co.uk/stories/time/when-do-clocks-change-spring-forward-fall-back";
+    let own = ["clocks change 2027 Berlin London", "summer time 2027 dates"];
+    let read = Read {
+        pages: vec![
+            page(1, gov, "When do the clocks change?", ""),
+            page(2, wiki, "Summer time in Europe", ""),
+            page(3, dates, "Daylight Saving Time in Germany", ""),
+            Page { no: Some(Unread::NotThere), ..page(4, gone, "Page not found", "") },
+        ],
+        own: Own { many: 2, what: own.map(String::from).into() },
+        stands: true,
+        ..Read::default()
+    };
+    let text = "In 2027 the clocks change on the same two nights in both cities:\n\n\
+        - **28 March**, one hour forward. In Berlin 2:00 becomes 3:00, in London 1:00 becomes 2:00.\n\
+        - **31 October**, one hour back. In Berlin 3:00 becomes 2:00, in London 2:00 becomes 1:00.\n\n\
+        Both change at the same moment, so a call between them stays at its time.";
+    for url in [gov, wiki, dates] {
+        let site = url.split('/').nth(2).unwrap();
+        let sign = std::fs::read(folder.join(format!("{site}.png"))).unwrap();
+        crate::pages::was_at(&mut s.window.nova, url, "A page");
+        crate::pages::is_signed(&mut s.window.nova, url, &sign);
+    }
+    crate::nova::WALL.set(Some(60_000));
+    let run = Some(RunId::new());
+    let ended = Ended { why: Why::Done, took: 34_000, read: Some(read.into()), ..Ended::default() };
+    let all = [
+        asks("When do the clocks change in 2027, here in Berlin and in London?"),
+        Body::Words { text: text.into(), done: true },
+        Body::Ended(ended),
+    ];
+    let rev = s.window.nova.desk.thing(thing).unwrap().rev + 1_000;
+    let item = |(body, n)| Item { id: ItemId::new(), thing, n, rev, at: crate::nova::now(), run, stands: None, body };
+    let items = all.into_iter().zip(1..).map(item).collect();
+    let pick = Pick { agent: "codex".into(), model: Some("gpt-6.3-astra".into()), effort: Some("high".into()) };
+    let mut row = s.window.nova.desk.thing(thing).unwrap().clone();
+    (row.rev, row.name, row.kind) = (rev, "Clocks in 2027".into(), Kind::Thread { pick: Some(pick) });
+    // The box has the name of the model as its program says it.
+    let label = "GPT-6.3 Astra".into();
+    let model = ModelInfo { id: "gpt-6.3-astra".into(), label, efforts: vec!["high".into()], usual: None, is: None };
+    let codex = AgentInfo {
+        name: "codex".into(),
+        label: "Codex".into(),
+        version: Some("1.0".into()),
+        signed_in: Some(true),
+        models: vec![model],
+        ..AgentInfo::default()
+    };
+    let desk = &mut s.window.nova.desk;
+    desk.do_account(0, DoAccount::Use { agent: "pretend".into(), account: String::new() });
+    let asked = desk.take().into_iter().find_map(|out| match out {
+        nova_desk::Out::Say { up: Up::Get { id, get: Get::Agents }, .. } => Some(id),
+        _ => None,
+    });
+    desk.hear(nova_desk::HERE, Down::Got { id: asked.unwrap(), got: Ok(Got::Agents(vec![codex])) });
+    let rows = vec![Row::Thing(row)];
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+    let items = Down::Items { thing, rev, items, older: Some(false), anew: true };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, items));
+    s.run(400.0);
+    for (name, press) in [("shut", ""), ("open", ".row-newest .read-pages"), ("all", ".read-rest")] {
+        if !press.is_empty() {
+            s.press(press);
+            s.run(600.0);
+        }
+        s.over_nothing();
+        for look in [nova_desk::Ground::Black, nova_desk::Ground::Night] {
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.shots(&format!("60-clocks-{name}-{look:?}"), &[(1440.0, 900.0)], 500.0);
+        }
+    }
+    crate::nova::WALL.set(None);
 }
