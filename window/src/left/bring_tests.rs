@@ -90,7 +90,7 @@ fn many_are_searched_and_ticked_together() {
     for i in 0..300 {
         log(&home, &format!("s{i}"), &names.get(i).map_or(format!("Task {i}"), |it| (*it).into()), i as i64 * 7 + 1);
     }
-    codex(&home, "far", "Move the shop", "/no/such/folder");
+    codex(&home, "far", "Move the shop", home.join("Old shop").to_str().unwrap());
     s.press("#bring-look");
     s.until("the list", |s| !s.all(".bring-row").is_empty());
     let made = s.all(".bring-row");
