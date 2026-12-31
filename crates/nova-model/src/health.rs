@@ -140,6 +140,9 @@ pub struct Used {
     /// Why it did not say it when it was asked last, in its own words. All else is then from `at`, when it did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub no: String,
+    /// Of whom it is, as `Who::mark`. Nothing: nobody could tell, or an older Nova asked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u16>,
 }
 
 /// The plan of another maker.
@@ -181,7 +184,7 @@ impl Whose {
 
 /// Who is signed in, as numbers that mean something only beside the key they were made with. They are in no log and go to
 /// no window and no other computer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub mail: u64,
     /// One address can be in several of them, each with a plan of its own.
@@ -189,6 +192,10 @@ pub struct Who {
     pub org: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<u64>,
+    /// This one goes to the person's own windows, for it is the same on every computer: with it two accounts of theirs are
+    /// told apart. It is so short that a name cannot be read out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<u16>,
 }
 
 impl Who {

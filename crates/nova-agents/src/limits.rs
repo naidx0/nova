@@ -47,7 +47,7 @@ impl Key {
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
     let number =
         |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty()).map(|it| key.number(&it));
-    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan) })
+    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan), mark: None })
 }
 
 pub async fn asks(program: &Path, args: &[&str], reads: Reads) -> Option<Used> {
@@ -266,6 +266,19 @@ mod tests {
         assert_eq!(reason("Signed out: someone@example.com, account 81273645 in /a/home"), "Signed out: account in");
         assert_eq!(reason(r#"{"status": "ERROR", "error": "Too old."}"#), "Too old.");
         assert_eq!(reason(" \n---\n"), "");
+    }
+
+    /// Each computer has a key of its own, so nothing else of one is found again on another.
+    #[test]
+    fn one_account_has_the_same_mark_on_every_computer_and_two_have_not() {
+        let [one, other] = [1, 2].map(|n| Key::new([Uuid::from_u128(n), Uuid::from_u128(n + 7)]));
+        let is = |key, mail: &str, org: Value| who(key, &json!(mail), &org, &Value::Null).unwrap();
+        let (here, there) = (is(one, "someone@example.com", json!("a")), is(other, " Someone@example.com", json!("A")));
+        assert!(here.mark.is_some() && here.mark == there.mark && here.mail != there.mail && here.org != there.org);
+        for another in [is(one, "someone@example.com", json!("b")), is(one, "someone@example.com", Value::Null)] {
+            assert_ne!(another.mark, here.mark, "one address can have several");
+        }
+        assert_ne!(is(one, "somebody@example.com", json!("a")).mark, here.mark);
     }
 
     #[test]
