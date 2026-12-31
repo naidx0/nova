@@ -202,17 +202,16 @@ impl nova_link::Road for Via {
 
     fn gone(&self) -> Later<'_, ()> {
         Box::pin(async {
-            // While the engine here starts anew nobody knows anything. One that never knows the question is an older one.
-            let mut tries = crate::stands::LONG.as_secs();
-            while tries > 0 {
-                if let Ok(pipe) = self.0.0.dial().await {
-                    match Control::waits(pipe, Ask::Gone(self.1)).await {
-                        Ok(true) => return,
-                        Ok(false) => {}
-                        Err(_) => tries -= 1,
-                    }
+            // While the engine here starts anew, or cannot look, nobody knows anything, and an older one never will.
+            let mut rests = 1;
+            loop {
+                if let Ok(pipe) = self.0.0.dial().await
+                    && let Ok(true) = Control::waits(pipe, Ask::Gone(self.1)).await
+                {
+                    return;
                 }
-                sleep(Duration::from_secs(1)).await;
+                sleep(Duration::from_secs(rests)).await;
+                rests = (rests * 2).min(16);
             }
         })
     }
