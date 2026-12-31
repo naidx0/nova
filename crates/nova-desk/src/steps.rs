@@ -1,0 +1,173 @@
+//! What one sets up once so that Nova can be used whole: one list for the page "Set up", for its number, and for the mark at
+//! the gear. How each of them stands is asked of what is there and kept nowhere. Kept is only what the person does not want
+//! now.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Agent,
+    Bookmarks,
+    Passwords,
+    Services,
+    /// What this computer has to allow.
+    Allows,
+    Computer,
+    Phone,
+    Work,
+}
+
+use Step::{Agent, Allows, Bookmarks, Computer, Passwords, Phone, Services, Work};
+
+/// As the cards stand there.
+pub const ALL: [Step; 8] = [Agent, Bookmarks, Passwords, Services, Allows, Computer, Phone, Work];
+/// Which one is next.
+const NEXT: [Step; 8] = [Agent, Bookmarks, Computer, Allows, Services, Passwords, Phone, Work];
+
+impl Step {
+    /// For the code, and for what is kept.
+    pub fn key(self) -> &'static str {
+        match self {
+            Agent => "agent",
+            Bookmarks => "bookmarks",
+            Passwords => "passwords",
+            Services => "services",
+            Allows => "allows",
+            Computer => "computer",
+            Phone => "phone",
+            Work => "work",
+        }
+    }
+}
+
+/// How it stands with one of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum How {
+    /// This computer has nothing of the kind, or nobody said so far how it is.
+    #[default]
+    Not,
+    Done,
+    /// It is on its way.
+    Comes,
+    Open,
+    /// It was there, and does not go on without the person.
+    Calls,
+    /// Nova cannot know it, and does not guess.
+    Unknown,
+}
+
+/// What stands at the gear.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    Calls,
+    Open,
+}
+
+/// What the person does not want now. What a newer Nova wrote stays in it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct Kept {
+    #[serde(default)]
+    later: BTreeSet<String>,
+}
+
+impl Kept {
+    pub fn later(&mut self, step: Step) {
+        self.later.insert(step.key().into());
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Steps {
+    how: [How; 8],
+    later: [bool; 8],
+}
+
+impl Steps {
+    pub fn new(kept: &Kept, how: impl Fn(Step) -> How) -> Self {
+        Self { how: ALL.map(how), later: ALL.map(|it| kept.later.contains(it.key())) }
+    }
+
+    pub fn how(&self, step: Step) -> How {
+        self.how[step as usize]
+    }
+
+    /// It counts: something is to be done, and the person did not say "Not now".
+    pub fn is_open(&self, step: Step) -> bool {
+        match self.how(step) {
+            How::Calls => true,
+            How::Open => !self.later[step as usize],
+            _ => false,
+        }
+    }
+
+    pub fn open(&self) -> usize {
+        ALL.into_iter().filter(|it| self.is_open(*it)).count()
+    }
+
+    /// The one that stands large: what the person pressed, else the first that is open.
+    pub fn next(&self, chosen: Option<Step>) -> Option<Step> {
+        // Whoever presses one that they had put off wants it now.
+        let wants = chosen.filter(|it| matches!(self.how(*it), How::Open | How::Calls));
+        wants.or_else(|| NEXT.into_iter().find(|it| self.is_open(*it)))
+    }
+
+    pub fn mark(&self) -> Option<Mark> {
+        let calls = self.how.contains(&How::Calls);
+        if calls { Some(Mark::Calls) } else { (self.open() > 0).then_some(Mark::Open) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all(open: &[Step]) -> impl Fn(Step) -> How {
+        move |it| if open.contains(&it) { How::Open } else { How::Done }
+    }
+
+    #[test]
+    fn each_stands_where_its_number_says() {
+        for (n, step) in ALL.into_iter().enumerate() {
+            assert_eq!(step as usize, n);
+            assert!(NEXT.contains(&step));
+        }
+    }
+
+    #[test]
+    fn the_next_one_is_the_first_that_is_open_or_the_one_that_was_pressed() {
+        let steps = Steps::new(&Kept::default(), all(&[Services, Computer, Work]));
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Computer), 3, Some(Mark::Open)));
+        assert_eq!(steps.next(Some(Work)), Some(Work));
+        assert_eq!(steps.next(Some(Bookmarks)), Some(Computer), "that one is done meanwhile");
+    }
+
+    #[test]
+    fn what_is_put_off_is_out_of_the_count_and_can_still_be_pressed() {
+        let mut kept = Kept::default();
+        kept.later(Computer);
+        kept.later(Agent);
+        let steps = Steps::new(&kept, all(&[Computer]));
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (None, 0, None));
+        assert_eq!(steps.next(Some(Computer)), Some(Computer));
+        // Who is signed out is not put off by what one said before there was anybody.
+        let steps = Steps::new(&kept, |it| if it == Agent { How::Calls } else { How::Done });
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Agent), 1, Some(Mark::Calls)));
+    }
+
+    #[test]
+    fn what_nobody_knows_and_what_is_on_its_way_asks_for_nothing() {
+        for how in [How::Not, How::Unknown, How::Comes, How::Done] {
+            let steps = Steps::new(&Kept::default(), |_| how);
+            assert_eq!((steps.next(None), steps.open(), steps.mark()), (None, 0, None), "{how:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_newer_nova_put_off_is_kept() {
+        let mut kept: Kept = serde_json::from_str(r#"{"later":["ribbons"],"step":"plan"}"#).unwrap();
+        kept.later(Phone);
+        assert_eq!(serde_json::to_string(&kept).unwrap(), r#"{"later":["phone","ribbons"]}"#);
+    }
+}

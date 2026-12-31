@@ -57,7 +57,7 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
-mod set_up;
+pub mod set_up;
 #[cfg(test)]
 pub mod set_up_tests;
 pub mod signed;
@@ -93,7 +93,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{large, lines, rests, shows};
-pub use brings::{brings, ends, imported, marked, marks};
+pub use brings::{Came, brings, came, ends, imported, marked, marks};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};

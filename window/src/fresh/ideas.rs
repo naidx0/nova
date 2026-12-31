@@ -39,7 +39,7 @@ pub fn draw(doc: &mut Document, at: NodeId) -> NodeId {
 }
 
 fn takes(nova: &mut Nova, words: &str) {
-    let Some(thing) = nova.here() else { return };
+    let thing = first::page(nova);
     nova.act(|d| d.typed(thing, words));
     // Not a search in the web, whatever they look like.
     *nova.my::<Meant>() = Meant(Some((thing, Way::Ask)), false);

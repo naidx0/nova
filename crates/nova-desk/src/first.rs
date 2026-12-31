@@ -60,6 +60,14 @@ fn answers(agent: &AgentInfo) -> bool {
     !matches!(agent.is(), Is::Missing | Is::SignedOut)
 }
 
+/// The six, each with its next step.
+fn ours(all: &[AgentInfo]) -> impl Iterator<Item = Could> {
+    let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
+    // An engine without a driver for Devin could bring it and never start it.
+    let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
+    ours.map(move |it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)))
+}
+
 fn comes(it: &Known) -> Could {
     Could {
         agent: it.agent.into(),
@@ -457,16 +465,29 @@ impl Desk {
     /// Who could answer here, while nobody can. None: they are on another computer, and have to be brought to it there.
     pub fn could(&self, thing: ThingId) -> Option<Vec<Could>> {
         let all = self.agents(thing).filter(|_| self.nobody(thing) && self.at_hand(thing))?;
-        let out = |name: &str| all.iter().find(|it| it.name == name && it.is() == Is::SignedOut);
-        // An engine without a driver for Devin could bring it and never start it.
-        let ours = first_six().filter(|it| it.agent != "devin" || all.iter().any(|one| one.name == it.agent));
-        let ours = ours.map(|it| out(it.agent).and_then(could).unwrap_or_else(|| comes(it)));
+        let ours = ours(all);
         // The question does not name them, but they are here.
         let others = all
             .iter()
             .filter(|it| first_six().all(|one| one.agent != it.name) && it.is() == Is::SignedOut)
             .filter_map(could);
         Some(ours.chain(others).collect())
+    }
+
+    /// One for each plan that people have, for the computer they sit at. Nothing before it said who is there.
+    pub fn plans_for_here(&self) -> Vec<Could> {
+        self.agents_here().map(|all| ours(all).collect()).unwrap_or_default()
+    }
+
+    /// The next step of this one there.
+    pub fn plan_of(&self, agent: &str) -> Option<Could> {
+        let it = self.agents_here()?.iter().find(|it| it.name == agent)?;
+        // Of some nobody knows it before a talk. Whoever wants to sign in to one of them can.
+        could(&AgentInfo { signed_in: Some(false), ..it.clone() }).filter(|_| it.version.is_some())
+    }
+
+    fn agents_here(&self) -> Option<&[AgentInfo]> {
+        self.agents_at(crate::connected::here(self)?)
     }
 
     /// Nobody has worked here yet.

@@ -1,13 +1,13 @@
 //! The first minute: what stands in the way of the first answer, and the one press that takes it out of the way. What that
 //! is, `nova_desk` knows (`first.rs`).
 
-use nova_desk::Shape;
 use nova_desk::connected::{Gets, Row, asked};
 use nova_desk::first::{
     Could, Wrong, did_not_install, did_not_sign_in, did_not_sign_out, is_kept, is_offline, went_wrong,
 };
 use nova_desk::known::{self, Use};
 use nova_desk::works;
+use nova_desk::{Over, Shape, Strip, View};
 use nova_model::health::{Is, Part};
 use nova_model::{AgentInfo, Ms, Pick, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
@@ -563,6 +563,35 @@ fn details(nova: &mut Nova) {
     let view = if it.details { nova_desk::View::Thing(it.terminal) } else { nova_desk::View::New(it.page) };
     nova.act(|d| d.go(view));
     nova.focus_box();
+}
+
+/// Who is on its way to this computer, and whether that came to nothing.
+pub fn comes(nova: &Nova) -> Option<(&str, bool)> {
+    nova.see::<Minute>().brings.as_ref().map(|it| (&*it.agent, it.failed.is_some()))
+}
+
+/// To the page where one sees how it goes on.
+pub fn goes_there(nova: &mut Nova) {
+    let Some(page) = nova.see::<Minute>().brings.as_ref().map(|it| it.page) else { return };
+    nova.shut();
+    nova.act_then_type(|d| d.go(nova_desk::View::New(page)));
+}
+
+/// An empty page in front, out of the settings. One with words in it stays as it is.
+pub fn page(nova: &mut Nova) -> ThingId {
+    if nova.desk.over() == Over::Settings {
+        nova.shut();
+    }
+    match nova.desk.front() {
+        View::New(it) if !pages::begins(nova, it) && nova.desk.paper(it).text.trim().is_empty() => it,
+        _ => nova.act(|d| d.new_tab(Strip::Agent)),
+    }
+}
+
+/// The same press from the page "Set up". What happens then is seen where the first question stands.
+pub fn begins(nova: &mut Nova, it: Could) {
+    let page = page(nova);
+    bring(nova, page, it);
 }
 
 /// They have another plan. What runs is not stopped in the middle, it only leaves the tab.

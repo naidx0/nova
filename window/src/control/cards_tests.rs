@@ -121,6 +121,37 @@ fn the_card_that_i_press_is_the_wide_one() {
     assert_eq!(s.says(".set-head h2"), "Connections");
 }
 
+/// The buttons on the cards that lead further do it from here, also when the card is not the wide one.
+#[test]
+fn passwords_and_services_begin_at_the_button_of_their_card() {
+    let (mut s, _) = at_home_with_two();
+    for wide in [false, true] {
+        s.window.nova.shut();
+        s.run(400.0);
+        gear(&mut s);
+        s.until("the browsers", |s| !s.all("#card-passwords").is_empty());
+        if wide {
+            s.press("#card-passwords .card-whole");
+            s.run(400.0);
+            assert_eq!(s.says(".card-wide .card-head"), "Your passwords");
+        }
+        s.press(if wide { "#card-do" } else { "#card-passwords .act" });
+        s.until("the way to them", |s| s.text().contains("Paste the address in Chrome. It is copied"));
+        s.still(&format!("cards-passwords-{wide}"));
+        s.key(stencil_ui::Key::Escape, Default::default());
+        s.run(400.0);
+    }
+    gear(&mut s);
+    s.window.nova.shut();
+    s.run(400.0);
+    gear(&mut s);
+    s.press("#card-services .act");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Connections");
+    let field = s.window.ui.focused().expect("one can write at once");
+    assert_eq!(s.window.ui.attr(field, "id").and_then(|it| it.text()).as_deref(), Some("connect"));
+}
+
 /// An agent that was there and cannot go on is not the same as something that one never had.
 #[test]
 fn who_is_signed_out_has_a_blue_mark_and_signs_in_from_the_card() {

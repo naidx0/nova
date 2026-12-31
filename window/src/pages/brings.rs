@@ -28,9 +28,7 @@ macro_rules! bin {
 }
 pub(super) use bin;
 const BUTTON: &str = "bring-over";
-/// The same on a new tab, over which the settings can lie with theirs.
-const FIRST: &str = "bring-first";
-/// Something came over, or the person closed the line that offers it.
+/// Something came over. An older Nova wrote it as well when somebody closed the line that offered it.
 pub(super) const DONE: &str = "brought-over";
 
 #[derive(Default)]
@@ -234,21 +232,21 @@ pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     )
 }
 
-/// Whether a new tab offers it: to somebody who begins with Nova, until something came over or they close the line. What is
-/// open at it stays, with its ticks.
-pub(super) fn first(nova: &Nova) -> bool {
-    let web = seen(nova);
-    set_up::is_open(nova) || !web.brings.done && web.known.is_new()
+/// How it stands with what is in other browsers: it came, or the person was asked once and nothing did.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Came {
+    Not,
+    Asked,
+    Yes,
 }
 
-/// One quiet line under the kinds, where the bookmarks will stand.
-pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    ui!(retain doc, at =>
-        <div class="bring-first">
-            <button id={FIRST} class="act bare" aria-haspopup="dialog" on:click={press(|n| set_up::open(n, FIRST, false))}><i:plus/>"Set up this computer"</button>
-            <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
-        </div>
-    )
+pub fn came(nova: &Nova) -> Came {
+    let web = seen(nova);
+    match web.brings.done {
+        true if web.known.has_marks() || web.known.imported() > 0 => Came::Yes,
+        true => Came::Asked,
+        false => Came::Not,
+    }
 }
 
 /// The same, among what one can add.

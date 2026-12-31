@@ -108,6 +108,12 @@ pub fn shut_for_pages(nova: &Nova, what: May) -> bool {
     }
 }
 
+/// What comes next of the three that Nova wants of a Mac. None: this computer asks for none of them.
+#[allow(clippy::option_option)]
+pub fn lacks(nova: &Nova) -> Option<Option<Right>> {
+    cfg!(target_os = "macos").then(|| [Right::See, Right::Press, Right::Listen].into_iter().find(|it| !has(nova, *it)))
+}
+
 /// From a page that was refused: to the line of what it wanted.
 pub fn leads(nova: &mut Nova, what: May) {
     control::open(nova, List::Mac);

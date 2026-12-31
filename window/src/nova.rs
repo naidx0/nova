@@ -256,6 +256,7 @@ impl Nova {
         own.my::<plans::Dismissed>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<crate::control::whole::Whole>().knows(&kept);
+        own.my::<crate::control::cards::Cards>().knows(&kept);
         own.my::<files::kept::Kept>().knows(&kept);
         own.my::<crate::canvas::Proposals>().knows(&kept);
         own.my::<crate::canvas::replaced::Replaced>().knows(&kept);

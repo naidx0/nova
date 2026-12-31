@@ -593,3 +593,29 @@ fn pictures_of_setting_up_this_computer() {
         }
     }
 }
+
+/// The cross of the line that an older Nova had on a new tab was a "Not now", and it stays one.
+#[test]
+fn who_closed_the_line_of_an_older_nova_is_not_asked_again() {
+    let mut s = Screen::new();
+    at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    super::brings::done(&mut s.window.nova);
+    offers_quietly(&mut s);
+}
+
+/// Nor who has bookmarks of their own here. Whoever comes from an older Nova would meet a question out of nowhere.
+#[test]
+fn who_has_settled_in_is_not_asked_for_the_bookmarks_of_another_browser() {
+    let mut s = Screen::new();
+    at_home(&mut s, |home| browser(home, "Chrome", &["Default"], &["https://bread.example/"], &[]));
+    super::web(&mut s.window.nova).known.marks("https://own.example/", "My own", true);
+    offers_quietly(&mut s);
+}
+
+/// Its card is there with its button, and it is not the next thing.
+fn offers_quietly(s: &mut Screen) {
+    s.press("#settings");
+    s.until("who is here", |s| !s.all("#card-bookmarks").is_empty());
+    assert_ne!(s.says(".card-wide .card-head"), "Your bookmarks and sites");
+    assert_eq!(s.says("#card-bookmarks .act"), "Bring over");
+}

@@ -162,13 +162,27 @@ pub(super) fn waits(nova: &Nova) -> bool {
     is_open(nova) && its(nova).waits.is_some()
 }
 
-/// Under what was pressed. `short`: only what comes out of a browser.
-pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
-    let here = brings::home(nova).map(|home| others(&home)).unwrap_or_default();
-    let here: Vec<_> = here.into_iter().filter_map(|it| Some((program(nova, it.name)?, it))).collect();
-    let bare = !super::places::has_any(nova);
+/// Which browsers are here. Of each only whether it is there: nothing of it is read. Beside the window, for the disk can be
+/// slow, and the line of each comes when that is known.
+pub fn finds(nova: &mut Nova) {
+    let Some(home) = brings::home(nova) else { return };
+    let post = nova.post();
+    std::thread::spawn(move || {
+        let here = are_here(&home);
+        post.send(move |n: &mut Nova| stand(n, here));
+    });
+}
+
+fn are_here(home: &std::path::Path) -> Vec<(PathBuf, Other)> {
+    others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect()
+}
+
+fn stand(nova: &mut Nova, here: Vec<(PathBuf, Other)>) {
+    let same = its(nova).browsers.iter().map(|it| (&it.program, &it.other)).eq(here.iter().map(|it| (&it.0, &it.1)));
+    if same {
+        return;
+    }
     let all = mine(nova);
-    all.bare = bare;
     let mut was = std::mem::take(&mut all.browsers);
     // What came, and what is read now, still stands there.
     all.browsers = here
@@ -178,10 +192,61 @@ pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
             None => Browser { is: Is::Rests, other, program, sign: None },
         })
         .collect();
+    looks_for_signs(nova);
+}
+
+/// Their names, in one order.
+pub fn here(nova: &Nova) -> impl Iterator<Item = &'static str> {
+    its(nova).browsers.iter().map(|it| it.other.name)
+}
+
+/// Passwords come out of one of them that Nova knows the page of.
+pub fn has_passwords(nova: &Nova) -> bool {
+    here(nova).any(|it| saves(it).is_some())
+}
+
+pub fn reads(nova: &Nova) -> bool {
+    its(nova).reads()
+}
+
+/// One of them has a sign that could be read out of its program.
+pub fn has_signs(nova: &Nova) -> bool {
+    its(nova).browsers.iter().any(|it| matches!(it.sign, Some(Some(_))))
+}
+
+/// Why it did not come, and out of which.
+pub fn wrong(nova: &Nova) -> Option<(&'static str, &str)> {
+    its(nova)
+        .browsers
+        .iter()
+        .find_map(|it| if let Is::Wrong(why) = &it.is { Some((it.other.name, &**why)) } else { None })
+}
+
+pub fn sign_at(doc: &mut Document, at: NodeId, nova: &Nova, name: &str) -> NodeId {
+    match its(nova).browsers.iter().find(|it| it.other.name == name) {
+        Some(it) => sign(doc, at, it),
+        None => theirs(doc, at, |doc, at| ui!(retain doc, at => <i></i>)),
+    }
+}
+
+/// The glass under this button, and in it the way to the passwords of a browser, which goes over a file.
+pub fn passwords_from(nova: &mut Nova, under: &str) {
+    open(nova, under, true);
+    if its(nova).waits.is_none() {
+        asks(nova);
+    }
+}
+
+/// Under what was pressed. `short`: only what comes out of a browser.
+pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
+    let here = brings::home(nova).map(|home| are_here(&home)).unwrap_or_default();
+    stand(nova, here);
+    let bare = !super::places::has_any(nova);
+    let all = mine(nova);
+    all.bare = bare;
     all.shuts();
     let alive = Arc::new(());
     all.open = Arc::downgrade(&alive);
-    looks_for_signs(nova);
     let name = if short { SHORT } else { NAME };
     // In the settings it ends where its button ends, so it stays over them.
     let (pressed, id) = (under.to_owned(), under.to_owned());
@@ -192,9 +257,9 @@ pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
     });
 }
 
-fn program(_nova: &Nova, name: &str) -> Option<PathBuf> {
+fn program(_home: &std::path::Path, name: &str) -> Option<PathBuf> {
     #[cfg(test)]
-    return brings::home(_nova).map(|it| it.join("programs").join(name)).filter(|it| it.exists());
+    return Some(_home.join("programs").join(name)).filter(|it| it.exists());
     #[cfg(not(test))]
     nova_pages::programs::place(name)
 }
@@ -278,7 +343,7 @@ fn takes(nova: &mut Nova, name: &'static str) {
 }
 
 /// The same for all of them that did not come so far, and once all did for all again.
-fn takes_all(nova: &mut Nova) {
+pub fn takes_all(nova: &mut Nova) {
     if its(nova).reads() {
         return;
     }
