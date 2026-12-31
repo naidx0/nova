@@ -854,7 +854,7 @@ pub fn later(d: &Desk, is: Is) -> Vec<MenuItem> {
 /// Said over the foot of the page, with the way back.
 pub fn undo(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Some(it) = &nova.desk.came().just else { return ui!(retain doc, at => <div></div>) };
-    ui!(retain doc, at => <div class="glass floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.act(Desk::undo_came))))}</div>)
+    ui!(retain doc, at => <div class="glass floats centre-picked">{|doc: &mut Document, at| just(doc, at, "", &it.words, Some(press(|n| n.desk.undoes_came().into_iter().for_each(|at| super::undoes(n, at)))))}</div>)
 }
 
 /// The words go to Nova with the number of the talk, so that it reads there what it needs. Only the number: what others
