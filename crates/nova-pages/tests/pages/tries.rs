@@ -40,7 +40,7 @@ pub fn page(name: &str, port: u16) -> String {
             "<form action=/acted><label>Plan <select onchange='this.form.submit()'><option>Free<option>Large</select></label><button>Save</button></form>"
         }
         "date-sends" => {
-            "<form action=/acted><label>Day <input type=date onchange='this.form.submit()'></label><button>Save</button></form>"
+            "<form action=/acted method=post><label>Day <input type=date onchange='this.form.submit()'></label><button>Save</button></form>"
         }
         "tick-as-a-choice" => {
             "<form onsubmit='return false'><div role=combobox tabindex=0 aria-label=Size aria-expanded=false>Small</div><button>Save</button></form><label><input type=checkbox onchange=\"fetch('/acted')\">Weekly mail</label>"
@@ -59,7 +59,7 @@ pub fn page(name: &str, port: u16) -> String {
         "only-called-search" => {
             "<input aria-label='Search or write a message' id=x onkeydown=\"if(event.key==='Enter')fetch('/acted')\">"
         }
-        "form" => "<form action=/acted><label>Words <input id=x></label><button>Send</button></form>",
+        "form" => "<form action=/acted method=post><label>Words <input id=x></label><button>Send</button></form>",
         "written" => "<div contenteditable>Hello <button id=x !>Pay now</button> there</div>",
         "written-role" => "<div contenteditable>Hello <span id=x role=button !>Pay now</span> there</div>",
         "read-only" => "<input id=x readonly value='Delete all' !>",
