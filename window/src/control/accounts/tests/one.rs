@@ -68,15 +68,27 @@ fn row(s: &Screen) -> String {
     s.window.ui.attr(s.one("#program-1"), "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
 }
 
-/// While it waits the window looks every few seconds. No test waits for that.
+/// While it waits the window looks every few seconds. No test waits for that: when nobody works the time until then passes at
+/// once. While a command runs or an answer is to come it passes as always, or a slow computer had no time to give it.
 fn soon(s: &mut Screen, what: &str, so: impl Fn(&Screen) -> bool) {
-    for _ in 0..200 {
+    let works = |s: &Screen| {
+        let nova = &s.window.nova;
+        let mut all = nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
+        all.any(|it| !it.settled && !crate::terminal::rests(nova, it.id))
+            || nova.desk.asks_agents(0)
+            || nova.desk.check_ends().is_some()
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < end {
         if so(s) {
             return;
         }
-        s.jump(crate::first::AGAIN);
-        s.run(100.0);
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        if works(s) {
+            s.frame();
+        } else {
+            s.jump(crate::first::AGAIN);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let nova = &s.window.nova;
     let all = nova.desk.things().filter(|it| matches!(it.kind, nova_model::Kind::Terminal { .. }));
