@@ -406,14 +406,21 @@ fn names_are_whole_and_where_it_runs_is_a_sign() {
     assert!(called[1] < on[1] + on[3] && called[0] + called[2] <= on[0] + on[2] + 8.6, "{called:?} in {on:?}");
     s.still("names-first-keys");
     // Also where the name of the computer takes its room, the model is whole or only its sign is there.
-    for wide in [1440.0, 860.0, 480.0, 400.0] {
-        s.window.ui.set_viewport(wide, 900.0, 1.0);
-        s.run(400.0);
-        let (cell, words) = (s.all(".helpers-line .helpers-model")[1], s.all(".helpers-line .model-words")[1]);
-        let ([x, y, w, h], words) = (s.rect(cell), s.rect(words));
-        assert!(words[1] >= y + h || words[0] + words[2] <= x + w + 0.6, "{wide}: {words:?} in {:?}", [x, y, w, h]);
-        let sign = s.rect(s.all(".helpers-line .helpers-model .ico")[1]);
-        assert!(sign[1] >= y && sign[1] + sign[3] <= y + h, "{wide}: its sign stays: {sign:?}");
+    for at in [1, 2] {
+        for wide in [1440.0, 860.0, 480.0, 400.0] {
+            s.window.ui.set_viewport(wide, 900.0, 1.0);
+            s.run(400.0);
+            assert_eq!(s.window.ui.focused(), Some(s.all(".helpers-line")[at]));
+            let (cell, words) = (s.all(".helpers-line .helpers-model")[at], s.all(".helpers-line .model-words")[at]);
+            let ([x, y, w, h], words) = (s.rect(cell), s.rect(words));
+            let seen = words[1] < y + h;
+            assert!(!seen || words[0] + words[2] <= x + w + 0.6, "{wide}: {words:?} in {:?}", [x, y, w, h]);
+            // "Cloud" is short, and only its own room is taken.
+            assert!(seen || at == 1 || wide != 1440.0, "{wide}: {words:?} in {:?}", [x, y, w, h]);
+            let sign = s.rect(s.all(".helpers-line .helpers-model .ico")[at]);
+            assert!(sign[1] >= y && sign[1] + sign[3] <= y + h, "{wide}: its sign stays: {sign:?}");
+        }
+        goes(&mut s, Key::Down);
     }
 }
 
