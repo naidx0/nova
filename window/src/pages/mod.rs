@@ -84,7 +84,7 @@ mod whole;
 mod wishes;
 mod zooms;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -729,6 +729,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             || seen(nova).came.contains(t)
     };
     let gone: Vec<_> = seen(nova).open.keys().filter(|t| !known(t)).copied().collect();
+    // One press has all of a sweep back, each with its way back.
+    let most = WAS.max(nova.desk.many_swept());
     for thing in gone {
         loads::goes_on(nova, thing);
         let web = web(nova);
@@ -736,7 +738,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if let Some((pages, (id, mine))) = web.pages.as_ref().zip(page.and_then(|it| Some((it.id?, it.mine)))) {
             if let Some(was) = pages.was(id).filter(|_| mine) {
                 web.was.push((thing, was));
-                web.was.drain(..web.was.len().saturating_sub(WAS));
+                web.was.drain(..web.was.len().saturating_sub(most));
             }
             pages.close(id);
         }
@@ -1441,6 +1443,15 @@ fn sleeps_empty(web: &Web, page: &Page) -> bool {
     let there = web.pages.as_ref().zip(page.id);
     let asks = page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
     page.sleeps && !asks && !in_the_middle(web, page) && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
+}
+
+/// The pages that do something now, or in which something would be lost: a sweep of the tabs leaves them.
+pub fn needed(nova: &Nova) -> BTreeSet<ThingId> {
+    let web = seen(nova);
+    let asks = |page: &Page| page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
+    let comes = |page: &Page| page.load.as_ref().is_some_and(loads::comes);
+    let needs = |page: &Page| asks(page) || comes(page) || in_the_middle(web, page);
+    web.open.iter().filter(|(_, page)| needs(page)).map(|(it, _)| *it).collect()
 }
 
 /// Which pages could close, and nothing would be lost. `keeps`: what may not go away.

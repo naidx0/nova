@@ -713,6 +713,9 @@ pub(crate) struct Places {
     pub visited: Option<(TabId, usize)>,
     /// The last closed at the end, with the place it had.
     closed: Vec<(usize, Tab)>,
+    /// Those that the last sweep closed. All of them are kept until the next one, so that one press has them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) swept: Vec<TabId>,
     /// The groups that are open at the left, by their names, and whether the first one is not.
     pub open: BTreeSet<String>,
     pub shut: bool,
@@ -1152,7 +1155,8 @@ impl Places {
         let went = tab.by_itself;
         self.closed.push((at, tab));
         // None of the one kind pushes out one of the other.
-        let same = |it: &(usize, Tab)| it.1.by_itself == went;
+        let swept = &self.swept;
+        let same = |it: &(usize, Tab)| it.1.by_itself == went && !swept.contains(&it.1.id);
         if self.closed.iter().filter(|it| same(it)).count() > if went { WENT } else { CLOSED }
             && let Some(first) = self.closed.iter().position(same)
         {
@@ -1306,7 +1310,27 @@ impl Places {
         let Some(last) = self.closed.iter().rposition(|(_, it)| it.tidied && it.pane_of(view).is_some()) else {
             return;
         };
-        let (at, mut tab) = self.takes(last);
+        self.stands_again(last);
+    }
+
+    pub(crate) fn many_swept(&self) -> usize {
+        self.swept.iter().filter(|id| self.closed.iter().any(|it| it.1.id == **id)).count()
+    }
+
+    /// Those of the last sweep stand where they stood, and nobody goes there. What is in them.
+    pub(crate) fn unsweep(&mut self) -> Vec<View> {
+        let mut back = vec![];
+        for id in std::mem::take(&mut self.swept).into_iter().rev() {
+            if let Some(at) = self.closed.iter().position(|it| it.1.id == id) {
+                self.stands_again(at);
+                back.extend(self.tab(id).map(Tab::views).unwrap_or_default());
+            }
+        }
+        back
+    }
+
+    fn stands_again(&mut self, which: usize) {
+        let (at, mut tab) = self.takes(which);
         if self.is_left(&mut tab) {
             (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
             self.used.push(tab.id);

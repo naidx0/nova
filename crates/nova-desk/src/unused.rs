@@ -16,6 +16,8 @@ const STILL: Ms = 3_000;
 const FIRST: Ms = 10 * 60_000;
 /// Whoever did nothing for so long was away.
 const AWAY: Ms = 60 * 60_000;
+/// What somebody had in hand since then no sweep takes away.
+const JUST_NOW: Ms = 10 * 60_000;
 /// So many go at once, and then the next ones after a second.
 const FEW: usize = 3;
 const NEXT: Ms = 1_000;
@@ -26,6 +28,8 @@ pub(crate) struct Hands {
     /// Since when they are here.
     came: Ms,
     last: Option<Ms>,
+    /// How many tabs nobody had in hand for some minutes.
+    idle: usize,
     /// When the last few went.
     went: Ms,
     /// A page has the keyboard, and nobody hears here what is typed there.
@@ -45,7 +49,8 @@ pub struct WentAway {
 /// A tab that was closed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Closed<'a> {
-    pub id: TabId,
+    /// Nothing: a terminal that runs on, and no tab of it is kept.
+    pub id: Option<TabId>,
     /// What it is called after, of what comes back with it.
     pub main: View,
     pub name: &'a str,
@@ -62,6 +67,7 @@ impl Desk {
             hands.came = self.now;
         }
         hands.last = Some(self.now);
+        self.counts_rests();
     }
 
     pub fn page_has_keyboard(&mut self, has: bool) {
@@ -95,13 +101,67 @@ impl Desk {
         let long = if self.nova().is_some() { Ms::from(self.closes_tabs_after()) * 60 * 60_000 } else { 0 };
         self.places.tabs.iter().filter(move |_| long > 0).filter_map(move |tab| {
             let views = tab.views();
-            if self.places.now == Some(tab.id) || !views.iter().all(|it| self.loses_nothing(*it)) {
+            if self.places.now == Some(tab.id) || !views.iter().all(|it| self.loses_nothing(*it, &self.hands.awake)) {
                 return None;
             }
             // One that has no time yet begins to count with the next look, see `counts_tabs`.
             let used = views.iter().map(|it| self.used_or_new(*it)).collect::<Option<Vec<_>>>()?;
             Some((tab.id, used.into_iter().max()? + long))
         })
+    }
+
+    /// The tabs that nobody needs now, for whoever wants them all to go at once: not the one in front, none in which something
+    /// works, asks or was not read, none with words that were not sent, none that is pinned, none that an agent has in hand,
+    /// and none of the last ten minutes. `needed`: the pages that do something, or in which something would be lost.
+    pub fn can_sweep(&self, needed: &BTreeSet<ThingId>) -> Vec<TabId> {
+        let goes = |tab: &&Tab| {
+            let rests = |it: View| self.lies_idle(it) && self.loses_nothing(it, needed) && !self.is_lent(it);
+            self.places.now != Some(tab.id) && tab.views().into_iter().all(rests)
+        };
+        self.places.tabs.iter().filter(goes).map(|it| it.id).collect()
+    }
+
+    /// A tab that was in hand is one that a sweep may take, minutes later, and nothing else says so. No window wakes for
+    /// that: it is seen when somebody does something there.
+    fn counts_rests(&mut self) {
+        let rests = self.places.tabs.iter().filter(|tab| tab.views().into_iter().all(|it| self.lies_idle(it))).count();
+        if std::mem::replace(&mut self.hands.idle, rests) != rests {
+            self.show(crate::Show::Tabs);
+        }
+    }
+
+    /// Nobody had it in hand for some minutes.
+    fn lies_idle(&self, view: View) -> bool {
+        self.used_or_new(view).is_some_and(|at| at + JUST_NOW <= self.now)
+    }
+
+    /// An agent goes on with it: a page that it opened, or a window of another program that somebody lends to it.
+    fn is_lent(&self, view: View) -> bool {
+        let Some(it) = view.thing().and_then(|id| self.thing(id)) else { return false };
+        let by = it.from.filter(|_| !it.is_thread()).and_then(|by| self.thing(by));
+        by.is_some_and(|by| by.is_thread() && !by.settled) || self.lent.iter().any(|lent| lent.to == it.id)
+    }
+
+    /// How many of the last sweep can still be had back at once.
+    pub fn many_swept(&self) -> usize {
+        self.places.many_swept()
+    }
+
+    /// They close, and how many that were. The person did that, so each can be opened again as any that they closed.
+    pub fn sweep(&mut self, needed: &BTreeSet<ThingId>) -> usize {
+        let all = self.can_sweep(needed);
+        if !all.is_empty() {
+            self.stale = true;
+            self.places.swept.clone_from(&all);
+            all.iter().for_each(|it| self.places.puts_by(*it, self.now, false, false));
+        }
+        all.len()
+    }
+
+    /// All of the last sweep is where it stood, and the person stays where they are.
+    pub fn undo_sweep(&mut self) {
+        self.stale = true;
+        self.places.unsweep().into_iter().filter_map(View::thing).for_each(|it| self.uses(it));
     }
 
     /// When the person had it in hand last, or something new came into it.
@@ -112,21 +172,21 @@ impl Desk {
     }
 
     /// Whether nothing would be lost or missed with its tab. What is in a file or a terminal nobody here knows for sure.
-    fn loses_nothing(&self, view: View) -> bool {
+    fn loses_nothing(&self, view: View, awake: &BTreeSet<ThingId>) -> bool {
         let Some(id) = view.thing() else { return false };
         if self.has_draft(id) || self.slips.get(&id.0).is_some_and(crate::Slip::has_words) {
             return false;
         }
         match view {
             View::New(_) | View::Plan(_) | View::Changes(_) => true,
-            View::Thing(_) => self.thing(id).is_some_and(|it| !it.pinned && self.is_at_rest(it)),
+            View::Thing(_) => self.thing(id).is_some_and(|it| !it.pinned && self.is_at_rest(it, awake)),
             _ => false,
         }
     }
 
-    fn is_at_rest(&self, it: &Thing) -> bool {
+    fn is_at_rest(&self, it: &Thing, awake: &BTreeSet<ThingId>) -> bool {
         match &it.kind {
-            Kind::Page { .. } => it.kind.file().is_none() && !self.hands.awake.contains(&it.id) && !self.is_used(it.id),
+            Kind::Page { .. } => it.kind.file().is_none() && !awake.contains(&it.id) && !self.is_used(it.id),
             _ if !it.is_thread() || self.is_nova(it.id) => false,
             _ => {
                 let runs = |it: &&Job| it.state == JobState::Runs;
@@ -301,7 +361,19 @@ impl Desk {
             let Some(first) = can.next().copied() else { continue };
             let main = Some(tab.parent()).filter(|it| *it == first || can.any(|other| other == it)).unwrap_or(first);
             seen.extend(views);
-            all.push(Closed { id: tab.id, main, name: self.look(main).name, at: tab.closed, by_itself: tab.by_itself });
+            all.push(Closed {
+                id: Some(tab.id),
+                main,
+                name: self.look(main).name,
+                at: tab.closed,
+                by_itself: tab.by_itself,
+            });
+        }
+        // Whatever runs here has to be found, also when its tab was closed long ago or in another window.
+        for id in self.list.threads.iter().filter(|it| !seen.contains(&View::Thing(**it))) {
+            if let Some(it) = self.thing(*id).filter(|it| matches!(it.kind, Kind::Terminal { .. })) {
+                all.push(Closed { id: None, main: View::Thing(*id), name: &it.name, at: None, by_itself: false });
+            }
         }
         all
     }

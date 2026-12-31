@@ -4943,7 +4943,7 @@ fn where_pages_are_listed_each_has_the_sign_of_its_site() {
         let one = one.unwrap_or_else(|| panic!("no Bread in {}", s.says(what)));
         s.window.ui.query_all_in(one, ".site-mark, .site-icon").unwrap().len()
     };
-    assert_eq!(line(&s, ".pop:not(.closing) .mi"), 1, "in the list of those that have no room");
+    assert_eq!(line(&s, ".all-go"), 1, "in the list of those that have no room");
     s.key(Key::Escape, PLAIN);
     s.run(300.0);
     s.key(Key::Char('k'), CTRL);
