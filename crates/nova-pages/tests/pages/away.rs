@@ -247,6 +247,15 @@ fn what_nobody_could_get_back_stays() {
         ("one that thinks about it for longer than a second", left(&w, "/ponders", r#"press("Think")"#)),
         ("one that plays", left(&w, "/sounds", r#"press("Play")"#)),
         ("the answer to a form", left(&w, "/orders", r#"press("Send"); return read("css=h1")"#)),
+        ("an answer that one went back to", {
+            let page = left(&w, "/orders", r#"press("Send"); return read("css=h1")"#);
+            w.pages.go(page, &w.site.at("/me"));
+            w.until("the next one", || w.pages.at(page) == Some(w.site.at("/me")));
+            w.wait(Duration::from_secs(1));
+            w.pages.back(page);
+            w.until("the answer again", || w.pages.at(page) == Some(w.site.at("/answered")));
+            page
+        }),
         ("one that a page made", left(&w, "/makes", r#"press("Make"); return read("css=h1")"#)),
         ("a paper", left(&w, "/paper.pdf", "")),
         ("one with words in a part that is closed", left(&w, "/closed", r#"press("Write"); key("a")"#)),
