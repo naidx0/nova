@@ -95,7 +95,10 @@ async fn compilers_of_an_agent_wait_while_memory_is_short_and_none_of_another_no
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_ne!(other(), was, "this one is not of a session here");
 
+    // Nobody looks any more, and still nobody is forgotten.
+    drop(w);
     SHORT.store(false, SeqCst);
     until("all of them go on by themselves", |now, many| now == many).await;
+    let mut w = Window::open(folder.path());
     assert_eq!(waits(&mut w).await, None);
 }

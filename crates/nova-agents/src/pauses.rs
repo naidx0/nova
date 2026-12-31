@@ -3,10 +3,11 @@
 //! ones pause where they are. Nothing is ended, and nothing is asked of a build or put in its environment. The oldest always
 //! goes on, so no build waits for ever, and once there is room again all of them go on by themselves.
 
-use crate::runs::{self, Proc, Ran};
+use crate::runs::{self, Look, Proc, Ran};
+use nova_model::Ms;
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -15,6 +16,8 @@ const STEP: Duration = Duration::from_secs(2);
 /// When so long none of those that go on came to its end, one of them may wait for something that never comes. Then one more
 /// goes on beside them.
 const HANGS: Duration = Duration::from_secs(60);
+
+static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
 
 /// Compilers and linkers, by the names of their files. What only starts one of them holds nothing.
 const COMPILE: [&str; 17] = [
@@ -56,7 +59,16 @@ pub struct Pauses {
 
 impl Pauses {
     /// Looks at what `all` sessions run, and gives how many compilers wait from now on. `short`: memory is.
-    pub fn look(&mut self, short: bool, all: &[&Ran], cores: usize, now: Instant) -> usize {
+    pub fn look(
+        &mut self,
+        short: bool,
+        _look: &Look,
+        all: &[&Ran],
+        cores: usize,
+        at: Ms,
+        _folder: impl Fn(u32) -> Option<PathBuf>,
+    ) -> usize {
+        let now = *BEGAN + Duration::from_millis(at.max(0) as u64);
         if !short && self.most.is_none() {
             return 0;
         }
@@ -80,6 +92,11 @@ impl Pauses {
         self.went = go.iter().map(name).collect();
         self.holds(&wait.concat());
         wait.iter().filter(|it| self.held.contains(&name(it))).count()
+    }
+
+    #[cfg(test)]
+    fn stands(&self, id: u32) -> bool {
+        self.held.iter().any(|it| it.0 == id)
     }
 
     /// These pause from now on, and no other.
@@ -206,13 +223,13 @@ mod guard {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::runs::Proc;
+    use nova_model::files;
     use std::{
         fs,
         path::{Path, PathBuf},
         process::{Child, Command, Stdio},
         thread::sleep,
-        time::Duration,
+        time::{Duration, Instant},
     };
     use uuid::Uuid;
 
@@ -220,7 +237,9 @@ mod tests {
     const HERE: &str = "NOVA_TEST_GOES_ON";
     /// And whom a pretended engine lets pause.
     const WHOM: &str = "NOVA_TEST_PAUSES";
-    const STEP: Duration = Duration::from_secs(3);
+    /// And what a pretended cargo starts, with its words.
+    const STARTS: &str = "NOVA_TEST_STARTS";
+    const STEP: Ms = 3_000;
 
     fn this() -> Command {
         let mut it = Command::new(std::env::current_exe().unwrap());
@@ -233,6 +252,13 @@ mod tests {
     fn a_pretended_program() {
         let Some(on) = std::env::var_os(HERE) else { return };
         let until = Instant::now() + Duration::from_secs(60);
+        if let Ok(line) = std::env::var(STARTS) {
+            let mut words = line.split('\n');
+            let mut it = Command::new(words.next().unwrap());
+            it.args(["--exact", "pauses::tests::a_pretended_program", "--"]).args(words).env_remove(STARTS);
+            _ = it.env(HERE, Path::new(&on).with_extension("child")).spawn().unwrap().wait();
+            return;
+        }
         for n in 0u64.. {
             fs::write(&on, n.to_string()).unwrap();
             if Instant::now() > until {
@@ -343,96 +369,208 @@ mod tests {
     }
 
     #[test]
-    fn a_large_computer_keeps_a_quarter_of_its_cores_and_lets_them_come_back_by_steps() {
+    fn it_begins_gently_ends_at_a_quarter_of_the_cores_and_lets_them_come_back_by_steps() {
         let step = |most, short| next(most, short, 30, 16);
-        assert_eq!([None, Some(8), Some(4)].map(|it| step(it, true)), [Some(8), Some(4), Some(4)]);
+        assert_eq!([None, Some(16), Some(8), Some(4)].map(|it| step(it, true)), [Some(16), Some(8), Some(4), Some(4)]);
         assert_eq!([Some(4), Some(8), Some(16), None].map(|it| step(it, false)), [Some(8), Some(16), None, None]);
+        assert_eq!(next(None, true, 8, 10), Some(4), "eight large ones on ten cores");
+        assert_eq!(next(Some(4), true, 8, 10), Some(2));
         assert_eq!(next(None, true, 0, 16), None, "nobody builds");
-        assert_eq!(next(None, true, 3, 1), Some(1));
+        assert_eq!([1, 2, 4].map(|cores| next(Some(cores), true, 9, cores)), [Some(1), Some(2), Some(2)]);
+    }
+
+    /// The engine's look, of programs that this test found itself.
+    fn look(pauses: &mut Pauses, short: bool, ran: &[&Ran], cores: usize, at: Ms) -> usize {
+        pauses.look(short, &Look::now(), ran, cores, at, |_| None)
+    }
+
+    /// So many under this name, the oldest first.
+    fn some(folder: &Path, name: &str, many: usize) -> Vec<Runs> {
+        let one = |n| {
+            // Linux counts births in hundredths of a second.
+            sleep(Duration::from_millis(30));
+            Runs::new(folder, name, n)
+        };
+        (0..many).map(one).collect()
     }
 
     #[test]
     fn while_memory_is_short_the_youngest_compilers_pause_and_go_on_by_themselves() {
         let folder = tempfile::tempdir().unwrap();
-        let all: Vec<_> = (0..4)
-            .map(|n| {
-                // Linux counts births in hundredths of a second.
-                sleep(Duration::from_millis(30));
-                Runs::new(folder.path(), "rustc", n)
-            })
-            .collect();
+        let all = some(folder.path(), "rustc", 5);
         let other = Runs::new(folder.path(), "node", 0);
         let ran = builds(&all.iter().chain([&other]).collect::<Vec<_>>());
         let ran: Vec<&Ran> = ran.iter().collect();
-        let (mut pauses, now) = (Pauses::default(), Instant::now());
+        let mut pauses = Pauses::default();
 
-        assert_eq!(pauses.look(false, &ran, 4, now), 0);
-        assert_eq!(who(&all), [true; 4], "there is memory, and nothing changes");
+        assert_eq!(look(&mut pauses, false, &ran, 4, 0), 0);
+        assert_eq!(who(&all), [true; 5], "there is memory, and nothing changes");
 
-        assert_eq!(pauses.look(true, &ran, 4, now), 2);
-        assert_eq!(who(&all), [true, true, false, false], "half as many as there are cores");
+        assert_eq!(look(&mut pauses, true, &ran, 4, 0), 1);
+        assert_eq!(who(&all), [true, true, true, true, false], "as many as there are cores");
         assert!(other.goes_on(), "it compiles nothing");
         // Programs come and go, and each time there is a look.
-        assert_eq!(pauses.look(true, &ran, 4, now), 2, "at once again it is the same look");
+        assert_eq!(look(&mut pauses, true, &ran, 4, 100), 1, "at once again it is the same look");
 
-        assert_eq!(pauses.look(true, &ran, 4, now + STEP), 3);
-        assert_eq!(pauses.look(true, &ran, 4, now + 2 * STEP), 3);
-        assert_eq!(who(&all), [true, false, false, false], "the oldest always goes on");
+        assert_eq!(look(&mut pauses, true, &ran, 4, STEP), 3);
+        assert_eq!(look(&mut pauses, true, &ran, 4, 2 * STEP), 3, "two go on, however short it is");
+        assert_eq!(who(&all), [true, true, false, false, false]);
 
-        // The oldest is done, so the next one is the oldest.
-        assert_eq!(pauses.look(true, &ran[1..], 4, now + 3 * STEP), 2);
-        assert_eq!(who(&all)[1..], [true, false, false]);
+        // The oldest is done, and who stood longest has its place.
+        assert_eq!(look(&mut pauses, true, &ran[1..], 4, 2 * STEP + 100), 2);
+        assert_eq!(who(&all)[1..], [true, false, false, true]);
 
-        assert_eq!(pauses.look(false, &ran[1..], 4, now + 4 * STEP), 1);
-        assert_eq!(pauses.look(false, &ran[1..], 4, now + 5 * STEP), 0);
-        assert_eq!(who(&all)[1..], [true; 3], "there is room again");
+        assert_eq!(look(&mut pauses, false, &ran[1..], 4, 3 * STEP), 0);
+        assert_eq!(who(&all)[1..], [true; 4], "there is room again");
     }
 
-    /// One that waits for its input, or for something else that never comes, is the oldest one day.
+    /// An agent ends its command after a time of its own, and one that is the oldest may wait for what never comes.
     #[test]
-    fn behind_one_that_never_ends_the_others_do_not_wait_for_ever() {
+    fn nobody_is_always_the_one_that_waits() {
         let folder = tempfile::tempdir().unwrap();
-        let all: Vec<_> = (0..3)
-            .map(|n| {
-                sleep(Duration::from_millis(30));
-                Runs::new(folder.path(), "rustc", n)
-            })
-            .collect();
+        let all = some(folder.path(), "cc1plus", 5);
         let ran = builds(&all.iter().collect::<Vec<_>>());
         let ran: Vec<&Ran> = ran.iter().collect();
-        let (mut pauses, now) = (Pauses::default(), Instant::now());
-        let after = |seconds| now + Duration::from_secs(seconds);
-        assert_eq!(pauses.look(true, &ran, 2, now), 2);
-        assert_eq!(pauses.look(true, &ran, 2, after(55)), 2);
-        assert_eq!(pauses.look(true, &ran, 2, after(65)), 1, "for a minute none came to its end");
-        assert_eq!(who(&all), [true, true, false]);
-        // That one ends, and the next has its place at once.
-        let left = [ran[0], ran[2]];
-        assert_eq!(pauses.look(true, &left, 2, after(100)), 0);
-        assert!(all[2].goes_on());
-        // While they do come to their end it stays as it is.
-        assert_eq!(pauses.look(true, &ran, 2, after(110)), 1);
-        assert_eq!(pauses.look(true, &ran, 2, after(155)), 1);
+        let mut pauses = Pauses::default();
+        let (mut stood, mut longest, mut went) = ([0; 5], 0, [0; 5]);
+        // Two minutes with one look in two seconds, and none of them ever ends.
+        for at in (0..120_000).step_by(2_000) {
+            assert_eq!(look(&mut pauses, true, &ran, 2, at), 3);
+            for (n, it) in all.iter().enumerate() {
+                if pauses.stands(it.child.id()) {
+                    stood[n] += 2_000;
+                    longest = longest.max(stood[n]);
+                } else {
+                    (stood[n], went[n]) = (0, went[n] + 2_000);
+                }
+            }
+        }
+        assert!(longest <= 24_000, "one stood still for {longest} ms");
+        assert!(went.iter().all(|it| (36_000..=60_000).contains(it)), "each has its share: {went:?}");
+        let says: Vec<bool> = all.iter().map(|it| !pauses.stands(it.child.id())).collect();
+        assert_eq!(who(&all), says, "and so it is");
     }
 
     #[test]
     fn one_that_is_no_command_of_an_agent_any_more_goes_on_and_so_do_all_with_the_end_of_it() {
         let folder = tempfile::tempdir().unwrap();
-        let all: Vec<_> = (0..3)
-            .map(|n| {
-                sleep(Duration::from_millis(30));
-                Runs::new(folder.path(), "cc1plus", n)
-            })
-            .collect();
+        let all = some(folder.path(), "cc1plus", 4);
         let ran = builds(&all.iter().collect::<Vec<_>>());
         let ran: Vec<&Ran> = ran.iter().collect();
-        let (mut pauses, now) = (Pauses::default(), Instant::now());
-        assert_eq!(pauses.look(true, &ran, 2, now), 2);
-        assert_eq!(who(&all), [true, false, false]);
-        assert_eq!(pauses.look(true, &ran[..2], 2, now), 1);
-        assert_eq!(who(&all), [true, false, true]);
+        let mut pauses = Pauses::default();
+        assert_eq!(look(&mut pauses, true, &ran, 2, 0), 2);
+        assert_eq!(who(&all), [true, true, false, false]);
+        assert_eq!(look(&mut pauses, true, &ran[..3], 2, 100), 1);
+        assert_eq!(who(&all), [true, true, false, true]);
         drop(pauses);
-        assert_eq!(who(&all), [true; 3]);
+        assert_eq!(who(&all), [true; 4]);
+    }
+
+    /// Between two looks there are two seconds while somebody waits. More: the computer slept, and what was true before it
+    /// says nothing any more. A clock that was set back does not hold anybody either.
+    #[test]
+    fn after_a_sleep_nobody_stands_still_from_before_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let all = some(folder.path(), "rustc", 4);
+        let ran = builds(&all.iter().collect::<Vec<_>>());
+        let ran: Vec<&Ran> = ran.iter().collect();
+        for later in [8 * 3_600_000, -3_600_000] {
+            let mut pauses = Pauses::default();
+            assert_eq!(look(&mut pauses, true, &ran, 2, 0), 2);
+            assert_eq!(look(&mut pauses, true, &ran, 2, 2_000), 2);
+            assert_eq!(look(&mut pauses, false, &ran, 2, later), 0, "at the first look");
+            assert_eq!(who(&all), [true; 4]);
+        }
+    }
+
+    /// A cargo that starts this one with these words, in this folder.
+    fn cargo(folder: &Path, place: &Path, n: usize, words: &[&str], target: Option<&Path>) -> Runs {
+        fs::create_dir_all(place).unwrap();
+        let rustc = folder.join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+        if !rustc.exists() {
+            fs::copy(std::env::current_exe().unwrap(), &rustc).unwrap();
+        }
+        let file = folder.join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
+        if !file.exists() {
+            fs::copy(&rustc, &file).unwrap();
+        }
+        let on = folder.join(format!("cargo-{n}"));
+        let mut it = Command::new(file);
+        it.args(["--exact", "pauses::tests::a_pretended_program"]).env(HERE, &on).current_dir(place);
+        it.env("PWD", place).env_remove("OLDPWD").env_remove("CARGO_TARGET_DIR");
+        it.envs(target.map(|it| ("CARGO_TARGET_DIR", it)));
+        let on = if words.is_empty() {
+            on
+        } else {
+            it.env(STARTS, [&[rustc.to_str().unwrap()], words].concat().join("\n"));
+            on.with_extension("child")
+        };
+        let it = Runs { child: it.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(), on };
+        let until = Instant::now() + Duration::from_secs(20);
+        while !it.goes_on() {
+            assert!(Instant::now() < until, "it never began");
+        }
+        it
+    }
+
+    /// While one cargo builds in a folder every other one waits for its end there. Its compilers hold nothing themselves, but
+    /// if they stood still the other would stand still with them.
+    #[test]
+    fn compilers_never_pause_while_another_cargo_may_wait_for_their_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = files::real(folder.path()).unwrap();
+        let [shop, site] = ["shop", "site"].map(|it| root.join(it));
+        let out = |of: &Path| of.join("target/debug/deps").display().to_string();
+        let all: Vec<Runs> = [&shop, &site]
+            .into_iter()
+            .enumerate()
+            .map(|(n, it)| cargo(&root, it, n, &["--out-dir", &out(it)], None))
+            .collect();
+        // Each with the compiler that its cargo started.
+        let ran = || -> Vec<Ran> {
+            let look = Look::now();
+            all.iter()
+                .map(|it| runs::within(&look, Uuid::nil(), (it.child.id(), it.proc().born), true).unwrap())
+                .collect()
+        };
+        let ran = ran();
+        assert!(ran.iter().all(|it| it.all.len() == 2), "{ran:?}");
+        let ran: Vec<&Ran> = ran.iter().collect();
+        let pause = |at| {
+            let mut pauses = Pauses::default();
+            // One core, so one of the two has to wait.
+            let waits = pauses.look(true, &Look::now(), &ran, 1, at, where_it_is);
+            (waits, who(&all))
+        };
+        assert_eq!(pause(0), (1, vec![true, false]), "each has a folder of its own");
+        // A third one in the folder of the second, for which nothing runs: it may wait for that one.
+        let third = cargo(&root, &site.join("src"), 2, &[], None);
+        sleep(Duration::from_millis(2_500));
+        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![false, true]) });
+        drop(third);
+        // From elsewhere, and only its environment says that it builds there.
+        let fourth = cargo(&root, &root.join("copy"), 3, &[], Some(&shop.join("target")));
+        sleep(Duration::from_millis(2_500));
+        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![true, false]) });
+        drop(fourth);
+        // One of which one knows that it builds somewhere else.
+        let fifth = cargo(&root, &root.join("other"), 4, &[], None);
+        sleep(Duration::from_millis(2_500));
+        assert_eq!(pause(0), if cfg!(windows) { (0, vec![true, true]) } else { (1, vec![true, false]) });
+        drop(fifth);
+    }
+
+    /// Where a program is, as `nova-terminal` finds it out.
+    fn where_it_is(id: u32) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return None;
+        }
+        if cfg!(target_os = "linux") {
+            return fs::read_link(format!("/proc/{id}/cwd")).ok();
+        }
+        let said =
+            Command::new("/usr/sbin/lsof").args(["-a", "-d", "cwd", "-Fn", "-p", &id.to_string()]).output().ok()?;
+        String::from_utf8_lossy(&said.stdout).lines().find_map(|it| it.strip_prefix('n')).map(Into::into)
     }
 
     /// No test by itself: an engine that lets one pause and is ended before it can let it go on.
@@ -445,7 +583,7 @@ mod tests {
         };
         let ran: Vec<Ran> = whom.split(' ').map(one).collect();
         let mut pauses = Pauses::default();
-        pauses.look(true, &ran.iter().collect::<Vec<_>>(), 2, Instant::now());
+        look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0);
         fs::write(std::env::var_os(HERE).unwrap(), "paused").unwrap();
         sleep(Duration::from_secs(60));
     }

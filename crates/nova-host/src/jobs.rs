@@ -435,7 +435,14 @@ impl Host {
         let ours = all.iter().filter(|it| it.1.is_none() && of.contains_key(&ThingId(it.0.session)));
         let cores = std::thread::available_parallelism().map_or(1, |it| it.get());
         let ours: Vec<&Ran> = ours.map(|it| &it.0).collect();
-        let waits = crate::lock(&self.jobs.pauses).look(self.is_short(), &ours, cores, std::time::Instant::now());
+        let waits = crate::lock(&self.jobs.pauses).look(
+            self.is_short(),
+            &look,
+            &ours,
+            cores,
+            nova_store::now(),
+            nova_terminal::pty::folder,
+        );
         self.jobs.waits.store(waits as u32, Relaxed);
 
         let now = nova_store::now();
