@@ -10352,6 +10352,25 @@ fn a_project_is_renamed_and_taken_off_where_it_is_chosen() {
     assert_eq!((chosen(&s), s.says("button.word")), (None, other), "none is chosen, and it goes into what is left");
 }
 
+/// Nova tells its own folder by what it is. A person can call one of theirs by any word.
+#[test]
+fn a_folder_that_is_called_no_project_is_chosen_by_its_own_name() {
+    let mut s = Screen::new();
+    let all = tempfile::tempdir().unwrap();
+    let folder = all.path().join(nova_desk::words::NO_PROJECT);
+    std::fs::create_dir(&folder).unwrap();
+    let id = super::projects::of(&mut s.window.nova, &folder);
+    let new = thing(&s);
+    s.window.nova.act(|d| d.choose_project(new, id));
+    s.run(64.0);
+    assert_eq!(s.says("button.word"), "No project");
+    s.press("button.word");
+    assert_eq!(s.each(".folder-name")[0], "No project");
+    s.types("home");
+    s.run(64.0);
+    assert!(!s.each(".folder-name").contains(&"No project".to_owned()), "{:?}", s.each(".folder-name"));
+}
+
 /// Older messages come while one goes up. What one reads stays where it is, and nobody has to go down again for more.
 #[test]
 fn a_throw_goes_up_to_the_first_word_of_a_long_talk_and_never_jumps() {

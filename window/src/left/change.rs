@@ -331,7 +331,7 @@ struct Renames {
 impl Area for Renames {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, _: &News) {
         let Some(it) = nova.desk.project(self.id) else { return };
-        ui!(retain doc, self.at => <div class="renames">{|doc: &mut Document, at| field(doc, at, Named::Project(it.id), words::folder(it.name))}</div>);
+        ui!(retain doc, self.at => <div class="renames">{|doc: &mut Document, at| field(doc, at, Named::Project(it.id), it.reads)}</div>);
     }
 }
 

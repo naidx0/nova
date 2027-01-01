@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use nova_desk::words::{FIRST_SPACE, NO_PROJECT, OWN_FOLDER, folder};
+use nova_desk::words::{FIRST_SPACE, NO_PROJECT, OWN_FOLDER};
 use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
 use nova_model::{Thing, ThingId, WorkspaceId};
@@ -52,6 +52,8 @@ enum Row {
 struct Typed {
     words: String,
     thing: Option<ThingId>,
+    /// The word for the folder that was pressed.
+    place: String,
     /// What the last picture showed, without the line of the system.
     picture: RefCell<Vec<Row>>,
     /// The line that it lit, or to which the keys went since. Enter opens this one and no other.
@@ -116,7 +118,7 @@ pub fn chosen<'a>(paper: &Paper<'a>) -> Option<&'a str> {
 
 /// In which folder a new session works when it is sent now. The box says it, and is the way to another one.
 pub fn goes_into(nova: &Nova, thing: ThingId) -> &str {
-    nova.desk.goes_into(thing).map_or(FIRST_SPACE, |it| folder(it.name))
+    nova.desk.goes_into(thing).map_or(FIRST_SPACE, |it| it.reads)
 }
 
 /// Under the word that says it: where one worked last, and any folder of this computer by a word of its name.
@@ -129,7 +131,7 @@ pub fn open(nova: &mut Nova, group: Option<String>) {
 }
 
 fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {
-    *nova.my() = Typed { thing, group, ..Typed::default() };
+    *nova.my() = Typed { thing, group, place: place.clone(), ..Typed::default() };
     if far(nova, thing).is_none() {
         let here = nova.desk.projects().into_iter().filter(|it| is_here(nova, it));
         let known = here.filter_map(|it| it.folder.map(PathBuf::from)).collect();
@@ -283,7 +285,7 @@ fn rows(nova: &Nova, thing: Option<ThingId>) -> Vec<Row> {
         found.extend(query.paths.iter().map(|it| line(it)));
     } else {
         let plain = words(typed).0;
-        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(folder(it.name), &plain).is_some());
+        let fits = projects.iter().filter(|it| !plain.is_empty() && fits(it.reads, &plain).is_some());
         found.extend(fits.take(MOST).map(|it| Row::Project(it.id)));
         if far(nova, thing).is_none() {
             found.extend(folders.find(typed, MOST).into_iter().map(|it| line(Path::new(it))));
@@ -459,7 +461,7 @@ fn one(
                 None if it.name == NO_PROJECT => OWN_FOLDER.into(),
                 its => its.map(folders::lies).unwrap_or_default(),
             };
-            (Icon::Folder, folder(it.name).to_owned(), on.unwrap_or_else(lies))
+            (Icon::Folder, it.reads.to_owned(), on.unwrap_or_else(lies))
         }
         Row::Folder(path) => {
             let whole = path.to_string_lossy();
@@ -533,7 +535,8 @@ fn enter(nova: &mut Nova, thing: Option<ThingId>) {
 }
 
 fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
-    let group = nova.see::<Typed>().group.clone();
+    let Typed { group, place, .. } = nova.see();
+    let (group, place) = (group.clone(), place.clone());
     nova.shut();
     let apply = move |n: &mut Nova, id| match thing {
         Some(thing) => take(n, thing, id),
@@ -546,7 +549,7 @@ fn takes(nova: &mut Nova, thing: Option<ThingId>, row: &Row) {
             apply(nova, id);
         }
         Row::System => {
-            if thing.is_some_and(|thing| super::elsewhere::open(nova, thing)) {
+            if thing.is_some_and(|thing| super::elsewhere::open(nova, thing, place)) {
                 return;
             }
             let dialog = OpenDialog { pick: Pick::Directories, ..OpenDialog::default() };
@@ -583,7 +586,7 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 
-fn take(nova: &mut Nova, thing: ThingId, id: WorkspaceId) {
+pub(super) fn take(nova: &mut Nova, thing: ThingId, id: WorkspaceId) {
     let begun = nova.desk.thing(thing).is_some();
     nova.act_then_type(|d| {
         if begun {
