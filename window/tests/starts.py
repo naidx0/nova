@@ -489,6 +489,67 @@ def holds(program, kind, rounds=3, many=10):
     finally: ends(win.at)
 
 
+def heap(programs):
+    """A trial: who holds the heap of a window that rests, and what it would be otherwise."""
+    for it in programs:
+        filled = False
+        for kind, tries in (("warm", ""), ("warm", ""), ("warm", "nohold"), ("warm", "noprobe"), ("warm", "nohold,noprobe"), ("warm", "ownold"), ("warm", "ownnew"), ("warm", "plain"), ("warm", "late"), ("warm", "plain,late"), ("warm", ""), ("warm-2000", ""), ("warm-2000", "ownold"), ("warm-2000", "ownnew")):
+            if kind == "warm-2000" and not filled: fills(it, kind); filled = True
+            name = f"{it.name} {kind} with {tries or 'nothing else'}"
+            win = it.start(kind, {"NOVA_TRY": tries or "marks"})
+            try:
+                time.sleep(15)
+                says(name, win, Control(win.port))
+                owned(name, win)
+                print((win.at / "data/memory.txt").read_text(encoding="utf-8", errors="replace"), flush=True)
+            except Exception as why: print(f"{name}: {why!r}", flush=True)
+            finally: ends(win.at)
+
+
+def who(program):
+    """A trial: who asked for each piece of the heap, as Windows notes it when it is told to, read with one of its own debugging tools."""
+    kits, out = pathlib.Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Windows Kits/10/Debuggers/x64", pathlib.Path(os.environ["STARTS_OUT"])
+    print("TOOLS", kits, sorted(it.name for it in kits.glob("*.exe")) if kits.is_dir() else "are not there", flush=True)
+    umdh = kits / "umdh.exe"
+    if not umdh.exists(): return
+    # FLG_USER_STACK_TRACE_DB, for programs of this name alone.
+    key = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Nova.exe"
+    subprocess.run(["reg", "add", key, "/v", "GlobalFlag", "/t", "REG_DWORD", "/d", "0x1000", "/f"], check=True)
+    env = {**os.environ, "_NT_SYMBOL_PATH": rf"srv*{out.parent}\symbols*https://msdl.microsoft.com/download/symbols"}
+    win = program.start("warm", {"NOVA_TRY": "marks"})
+    try:
+        time.sleep(15)
+        says("with who asked noted", win, Control(win.port))
+        raw = out / "heap-raw.txt"
+        said = subprocess.run([umdh, f"-p:{win.pid}", f"-f:{raw}"], capture_output=True, text=True, errors="replace", env=env, timeout=300)
+        print("UMDH", said.returncode, said.stdout[-800:], said.stderr[-800:], flush=True)
+        # Which library lies where, for paths that stay numbers.
+        (out / "libraries.txt").write_text("\n".join(f"{it.addr} {it.rss} {it.path}" for it in psutil.Process(win.pid).memory_maps(grouped=False) if it.path.lower().endswith((".dll", ".exe"))), encoding="utf-8")
+        named = out / "heap-named.txt"
+        said = subprocess.run([umdh, "-d", raw, f"-f:{named}"], capture_output=True, text=True, errors="replace", env=env, timeout=900)
+        print("UMDH", said.returncode, said.stdout[-800:], said.stderr[-800:], flush=True)
+    finally:
+        ends(win.at)
+        subprocess.run(["reg", "delete", key, "/f"])
+    whose(named if named.exists() else raw)
+
+
+def whose(file):
+    """By library and by what it did: the first call that is not one of the heap's own."""
+    helpers = re.compile(r"^(ntdll|kernelbase|kernel32|ucrtbase|msvcrt|msvcp\w*|vcruntime\w*|combase|ole32|oleaut32|rpcrt4)!|!(malloc|operator new|_?calloc|_?realloc)", re.I)
+    sums, calls, now = collections.Counter(), collections.Counter(), None
+    for it in file.read_text(encoding="utf-8", errors="replace").splitlines():
+        if (head := re.match(r"\+?\s*([0-9a-fA-F]+)\s.*alloc.*BackTrace", it)) and not it.startswith("//"):
+            size = re.match(r"\+?\s*(\d+)\s", it)
+            now = int(size[1]) if size and "0x" not in it else int(head[1], 16)
+        elif now and "!" in it and not helpers.search(it.strip()):
+            at = it.strip()
+            sums[at.split("!")[0]] += now; calls[at.split("+")[0]] += now
+            now = None
+    print("WHO " + ", ".join(f"{name} {n / 1e6:.2f}" for name, n in sums.most_common(20)), flush=True)
+    for name, n in calls.most_common(40): print(f"WHO   {n / 1e6:6.2f} MB  {name}", flush=True)
+
+
 def kits_page(room):
     """The program by which the makers of the kit measure an empty page (`bench/perf`, `startup`), built from the kit that Nova has."""
     rev = re.search(r'stencil-ui = .*rev = "(.{7})', pathlib.Path(__file__).parents[1].joinpath("Cargo.toml").read_text())[1]
@@ -629,6 +690,7 @@ def main():
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
     ask.add_argument("--opens", nargs="?", type=int, const=0, help="so many rounds, without a number 8 at the most")
+    ask.add_argument("--heap", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -677,7 +739,11 @@ def main():
             import opens
             opens.by_turns(programs, ask.opens or min(ask.rounds, 8))
             # Both in one job, so that the two programs are built once.
-            if not ask.holds: return
+            if not ask.holds and not ask.heap: return
+        if ask.heap:
+            try: who(programs[0])
+            except Exception as why: print(f"WHO failed: {why!r}", flush=True)
+            return heap(programs[:1])
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)

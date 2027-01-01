@@ -256,7 +256,9 @@ thread_local! {
 
 impl Nova {
     pub fn open(start: Start) -> Result<Self, String> {
+        crate::weighs::trial::at("before what was kept");
         let mut nova = Self::numbered(start.data, start.small, start.no)?;
+        crate::weighs::trial::at("what was kept");
         nova.pretend = start.pretend;
         if let Some(program) = &start.program {
             setup::change_engine(&nova, program.clone());

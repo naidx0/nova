@@ -14,6 +14,7 @@ use windows::{
 			Direct3D11::{
 				D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_DEBUG,
 				D3D11_CREATE_DEVICE_DISABLE_GPU_TIMEOUT, D3D11_CREATE_DEVICE_FLAG,
+				D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
 				D3D11_FEATURE_D3D11_OPTIONS, D3D11_FEATURE_D3D11_OPTIONS2,
 				D3D11_FEATURE_DATA_D3D11_OPTIONS, D3D11_FEATURE_DATA_D3D11_OPTIONS2,
 				D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET,
@@ -205,19 +206,22 @@ fn probe(raw: IDXGIAdapter1, validate: bool, headless: bool) -> Option<Adapter> 
 	if desc.VendorId == MICROSOFT && !software && name.contains("Microsoft Basic Render Driver") {
 		return None;
 	}
-	let (device, _) =
+	let device = if software && crate::tries("noprobe") {
+		None
+	} else {
 		match create(Some(&raw.cast().ok()?), D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_FLAG(0)) {
-			Ok(created) => created,
+			Ok(created) => Some(created.0),
 			Err(error) => {
 				tracing::debug!(adapter = %name, %error, "no Direct3D 11 feature level 11_0");
 				return None;
 			},
-		};
+		}
+	};
 	let kind = if software {
 		AdapterKind::Cpu
 	} else if VIRTUAL.contains(&desc.VendorId) {
 		AdapterKind::Virtual
-	} else if unified_memory(&device) {
+	} else if device.as_ref().is_some_and(unified_memory) {
 		AdapterKind::Integrated
 	} else {
 		AdapterKind::Discrete
@@ -255,6 +259,7 @@ pub(super) fn adapters(validate: bool) -> Vec<Adapter> {
 			return Vec::new();
 		},
 	};
+	crate::trial("before the cards are looked at");
 	let owners = output_owner_luids(&factory);
 	let mut adapters: Vec<Adapter> = enumerate(&factory)
 		.into_iter()
@@ -268,6 +273,7 @@ pub(super) fn adapters(validate: bool) -> Vec<Adapter> {
 	{
 		adapters.push(adapter);
 	}
+	crate::trial("the cards were looked at");
 	let discrete = adapters
 		.iter()
 		.any(|adapter| adapter.info.kind == AdapterKind::Discrete);
@@ -435,6 +441,8 @@ impl Adapter {
 		};
 		let untimed = if self.software {
 			D3D11_CREATE_DEVICE_DISABLE_GPU_TIMEOUT
+		} else if crate::tries("plain") {
+			D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS
 		} else {
 			D3D11_CREATE_DEVICE_FLAG(0)
 		};
@@ -453,7 +461,9 @@ impl Adapter {
 		let fail = |what: &str, error: windows::core::Error| {
 			Error::Device(format!("{}: {what}: {error}", self.info.name))
 		};
+		crate::trial("before a card is opened");
 		let (device, context) = self.device().map_err(|e| fail("D3D11CreateDevice", e))?;
+		crate::trial("a card is open");
 		let device1 = device
 			.cast::<ID3D11Device1>()
 			.map_err(|e| fail("ID3D11Device1", e))?;
