@@ -567,8 +567,9 @@ impl Service {
             }
         };
         let said = timeout(WAIT, send(&mut *local, Answer::line(&words.text()))).await;
+        let is_open = || matches!(device.invited(), Ok((last, Invited::Open)) if last == mine);
         let open = async {
-            while matches!(device.invited(), Ok((last, Invited::Open)) if last == mine) {
+            while is_open() {
                 sleep(LOOKS).await;
             }
         };
@@ -577,7 +578,7 @@ impl Service {
                 tokio::select! { () = open => {}, _ = local.read_u8() => {} }
             }
         };
-        teller.tells(over).await;
+        teller.tells(over, is_open).await;
         Ok(())
     }
 

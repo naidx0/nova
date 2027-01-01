@@ -163,7 +163,7 @@ impl Teller {
     }
 
     /// Until `over`. Then nothing is left of it.
-    pub async fn tells(self, over: impl Future<Output = ()>) {
+    pub async fn tells(self, over: impl Future<Output = ()>, _open: impl Fn() -> bool) {
         let (mut called, mut told) = (VecDeque::<Instant>::new(), JoinSet::new());
         tokio::pin!(over);
         loop {
@@ -323,7 +323,7 @@ mod key_tests {
         let words = Words::new();
         let teller = Teller::listens(&host, words, DAY, link).await.expect("listens");
         let (end, over) = oneshot::channel::<()>();
-        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
         for day in [DAY, DAY + 1, DAY - 1] {
             assert_eq!(finds(&window, words, day).await.expect("link").as_str(), offer.link(), "{day}");
         }
@@ -354,7 +354,7 @@ mod key_tests {
         );
         let teller = Teller::listens(&host, words, DAY, link).await.expect("listens");
         let (end, over) = oneshot::channel::<()>();
-        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
         let from = window.aside(SecretKey::generate(), vec![], crate::dial::limits().build()).await.expect("end");
         for road in [crate::ALPN, crate::wire::SINGLE] {
             assert!(from.connect(id, road).await.is_err(), "it does not speak the road of Nova");
@@ -380,7 +380,7 @@ mod key_tests {
         let at = teller.at.bound_sockets()[0];
         assert!(UdpSocket::bind(at).is_err(), "it listens there");
         let (end, over) = oneshot::channel::<()>();
-        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
         let addr = EndpointAddr::new(words.key(DAY).expect("key").public()).with_ip_addr(at);
         let from = window.aside(SecretKey::generate(), vec![], hears_one()).await.expect("end");
         for _ in 0..CALLS {
@@ -398,6 +398,19 @@ mod key_tests {
         };
         timeout(Duration::from_secs(10), free).await.expect("nobody listens there");
         tokio::join!(from.close(), host.close(), window.close());
+    }
+
+    /// Somebody calls in the moment after the code was used, before anything here looked at it again.
+    #[tokio::test]
+    async fn a_code_that_was_just_used_is_given_to_nobody() {
+        let book = MemoryLookup::new();
+        let (host, window) = tokio::join!(device(&book), device(&book));
+        let words = Words::new();
+        let teller = Teller::listens(&host, words, DAY, "a link".into()).await.expect("listens");
+        let tells = tokio::spawn(teller.tells(std::future::pending(), || false));
+        assert!(finds(&window, words, DAY).await.is_err(), "it is used");
+        timeout(Duration::from_secs(5), tells).await.expect("and that ends it").expect("well");
+        tokio::join!(host.close(), window.close());
     }
 
     /// Through a real relay and no other way: neither end has a socket that is open to its own network.
@@ -419,7 +432,7 @@ mod key_tests {
         let teller = Teller::listens(&host, words, DAY, "a link".into()).await.expect("listens");
         assert!(teller.at.bound_sockets().is_empty(), "nothing of the own network leads there");
         let (end, over) = oneshot::channel::<()>();
-        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
         assert_eq!(finds(&window, words, DAY).await.expect("link").as_str(), "a link");
         assert_eq!(finds(&window, words, DAY + 1).await.expect("link").as_str(), "a link");
         end.send(()).expect("still there");
