@@ -3,7 +3,7 @@
 //! every password is made up.
 use super::*;
 use nova_keys::Key;
-use nova_model::passwords::{AskPasswords, Gives, GotPasswords, Passwords, PasswordsAsk, Sealed, Wish};
+use nova_model::passwords::{AskPasswords, Gives, GotPasswords, Marks, Passwords, PasswordsAsk, Sealed, Wish};
 use std::fs;
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ type Said = std::result::Result<GotPasswords, No>;
 fn wants() -> (Key, Wish) {
     let key = Key::of(Uuid::new_v4().as_bytes());
     let lock = coded(key.lock().bytes());
-    (key, Wish { id: Uuid::new_v4(), lock })
+    (key, Wish { id: Uuid::new_v4(), lock, only: vec![] })
 }
 
 fn coded(bytes: &[u8]) -> String {
@@ -219,6 +219,57 @@ async fn how_many_there_are_says_the_window_that_knows_of_most() {
     assert_eq!(gets(&mut beside, knows(&ask, 3)).await, Ok(GotPasswords::Heard));
     closes(far);
     assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(3)));
+}
+
+fn marks(all: &[u64], left: &[u64]) -> Marks {
+    Marks { of: "the first".into(), all: all.into(), left: left.into() }
+}
+
+fn shows(ask: &PasswordsAsk, all: &[u64], left: &[u64]) -> AskPasswords {
+    AskPasswords::Says { id: ask.id, gives: Some(Gives::Which(marks(all, left))) }
+}
+
+/// Which there are is a number for each. Every window may know of some that the others do not know of.
+#[tokio::test]
+async fn which_there_are_say_all_windows_together() {
+    let (it, mut near, mut far) = Two::new().await;
+    let mut beside = it.seat(1).await;
+    let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
+    let ask = question(&mut far, 0).await;
+    question(&mut beside, 0).await;
+    assert_eq!((ask.which, &ask.wish), (true, &None), "nobody is asked for that");
+    assert_eq!(gets(&mut beside, shows(&ask, &[7, 3], &[3])).await, Ok(GotPasswords::Heard));
+    assert_eq!(gets(&mut far, shows(&ask, &[9, 7], &[9])).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Which(marks(&[3, 7, 9], &[3, 9]))));
+    // One window knows of none, and that takes nothing away.
+    let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
+    let ask = question(&mut far, 1).await;
+    question(&mut beside, 1).await;
+    assert_eq!(gets(&mut far, shows(&ask, &[9], &[])).await, Ok(GotPasswords::Heard));
+    assert_eq!(gets(&mut beside, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Which(marks(&[9], &[]))));
+
+    // They are no yes, and the question stays.
+    let (_, _, id) = brings(&near);
+    let ask = question(&mut far, 2).await;
+    assert!(!ask.which);
+    assert_eq!(gets(&mut far, shows(&ask, &[7], &[])).await.unwrap_err().code, NoCode::Invalid);
+    assert_eq!(gets(&mut far, yes(&ask)).await, Ok(GotPasswords::Heard));
+    assert!(matches!(said(&mut near, id).await, Ok(GotPasswords::Sealed(_))));
+}
+
+/// An older Nova hangs up on the word for the marks, and says how many there are. One that asks that way hears no mark.
+#[tokio::test]
+async fn an_older_nova_says_how_many_there_are_and_hears_it() {
+    let (it, mut near, mut far) = Two::new().await;
+    *it.wire.knows_no.lock().unwrap() = Some("passwords_which");
+    let id = asks(&near, AskPasswords::Count { road: ROAD.into() });
+    let ask = question(&mut far, 0).await;
+    assert!(!ask.which);
+    assert_eq!(gets(&mut far, shows(&ask, &[7], &[])).await.unwrap_err().code, NoCode::Invalid);
+    assert_eq!(gets(&mut far, knows(&ask, 187)).await, Ok(GotPasswords::Heard));
+    assert_eq!(said(&mut near, id).await, Ok(GotPasswords::Count(187)));
+    assert_eq!(questions(&far).len(), 1, "the other word never came so far");
 }
 
 /// A key store that cannot be read is no empty one. What another window could read counts more, and "none" counts less.

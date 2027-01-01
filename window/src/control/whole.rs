@@ -76,7 +76,7 @@ fn there(d: &Desk) -> Option<String> {
     (!all.is_empty()).then_some(line)
 }
 
-/// The passwords that the other computers have, each with its press: only what one can press, or what came just now.
+/// The passwords that the other computers have, each with its press: only what is new, or what came just now.
 pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let mut all = crossing::lines(nova);
     all.retain(is_over);
@@ -93,7 +93,7 @@ pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 fn is_over(it: &crossing::Line) -> bool {
-    it.knows && (it.next.is_some() || it.came)
+    it.knows && !it.old && (it.next.is_some() || it.came)
 }
 
 pub fn has_over(nova: &Nova) -> bool {

@@ -54,6 +54,8 @@ struct Wire {
     slow: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
+    /// Or it knows all but this word.
+    knows_no: Mutex<Option<&'static str>>,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
     /// After so many more things with their files the second one is away. Zero: it stays.
@@ -132,6 +134,10 @@ impl Road for Way2 {
                     let mut some = [0; 4096];
                     while let Ok(n @ 1..) = a.read(&mut some).await {
                         wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        let new = *wire.knows_no.lock().unwrap();
+                        if new.is_some_and(|new| some[..n].windows(new.len()).any(|it| it == new.as_bytes())) {
+                            break;
+                        }
                         if some[..n].windows(7).any(|it| it == b"\"yours\"") {
                             yours.store(wire.yours.load(SeqCst) == 2, SeqCst);
                             if wire.yours.load(SeqCst) == 1 {
@@ -407,6 +413,7 @@ impl Two {
             dialed: AtomicUsize::new(0),
             slow: AtomicUsize::new(0),
             old: AtomicBool::new(false),
+            knows_no: Mutex::default(),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
