@@ -1640,12 +1640,14 @@ impl Area for Talk {
             doc.set_scroll(self.scroll, 0.0, self.stood);
         }
         // What it does now has one place, as high as a thought of two lines. A step of one line leaves the rest of it free, and what
-        // comes there next moves nothing.
-        #[cfg(test)]
-        ASKS.set(ASKS.get() + usize::from(doc.max_scroll(self.scroll).y > 0.5));
-        let works = doc.max_scroll(self.scroll).y > 0.5 && nova.desk.at_work(self.thing).is_some();
-        let newest = if works { self.newest(doc) } else { 0.0 };
-        let free = if newest > 0.0 { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };
+        // comes there next moves nothing. Who works is asked last: to the desk it is a whole row of the list, for each picture.
+        let works = || {
+            #[cfg(test)]
+            ASKS.set(ASKS.get() + 1);
+            nova.desk.at_work(self.thing).is_some()
+        };
+        let newest = if doc.max_scroll(self.scroll).y > 0.5 { self.newest(doc) } else { 0.0 };
+        let free = if newest > 0.0 && works() { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };
         let least = dock + free;
         let mut high = least;
         if high < self.air && self.at_once != f64::INFINITY {
