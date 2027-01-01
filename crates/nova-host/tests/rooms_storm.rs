@@ -434,7 +434,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         }),
         42 => Get::Passwords(match luck.to(4) {
             0 => AskPasswords::Count { road: "the second".into() },
-            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
+            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new(), only: vec![] } },
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
