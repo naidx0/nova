@@ -555,6 +555,25 @@ fn an_answer_is_whole_when_git_is_over_though_another_program_holds_its_pipe() {
     assert_eq!((said.status.success(), said.out.len()), (true, 3_000_000));
 }
 
+/// Scoop puts one more small program before it. The one here is none at all, so nothing but git itself can answer.
+#[cfg(windows)]
+#[test]
+fn a_git_that_scoop_brought_is_started_without_its_small_programs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (real, small) = (find("git").unwrap(), folder.path().join("git.exe"));
+    std::fs::write(&small, "").unwrap();
+    let answers = |words: String| {
+        std::fs::write(small.with_extension("shim"), words).unwrap();
+        let said = Program::new(small.clone(), folder.path()).say(&["--version"], b"", Duration::from_secs(20));
+        said.is_ok_and(|it| it.out.starts_with(b"git version"))
+    };
+    assert!(answers(format!("path = \"{}\"\r\n", real.display())));
+    assert!(answers(format!("path = {}", real.display())), "the first ones wrote no quotes");
+    // Who has more to say to git there wants it said each time.
+    assert!(!answers(format!("path = \"{}\"\r\nargs = -c core.pager=cat\r\n", real.display())));
+    assert!(!answers("path = \"C:\\not there\\cmd\\git.exe\"".into()));
+}
+
 /// One that is left alone, one that is dropped, and one that cannot open what it is asked for.
 #[test]
 fn a_git_that_stays_is_over_when_nobody_needs_it() {
