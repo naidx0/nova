@@ -122,10 +122,10 @@ impl Desk {
         let stood: HashMap<_, _> = self.hits.iter().enumerate().map(|(at, it)| (it.thing, at)).collect();
         known.sort_unstable_by_key(|t| (stood.get(&t.id).copied().unwrap_or(MOST), Reverse(t.touched), t.id));
         let (named, rest): (Vec<_>, Vec<_>) = known.into_iter().partition(|t| has(&t.name));
-        let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_of(t)));
+        let (inside, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|t| has(self.folder_names(t).1));
         let said = rest.into_iter().filter(|t| has(&t.line));
         // Who is found by its project says so: nothing else in the line has the words.
-        let inside = inside.into_iter().map(|t| (t.id, None, Some(self.folder_of(t).to_owned())));
+        let inside = inside.into_iter().map(|t| (t.id, None, Some(self.folder_names(t).1.to_owned())));
         let of = |t: &Thing| (t.id, None, None);
         let known = named.into_iter().map(of).chain(inside).chain(said.map(of));
         // What was found for the beginning of a word stands until the rest is looked for, if one can see that it fits.

@@ -212,7 +212,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         // Its sign says what a fact is, so none has a word for that. A computer that is away has its own line.
                         let on = if gone.is_some() { "" } else { it.on };
                         let unsent = unsent.as_ref().map_or((Icon::Pencil, ""), |it| (it.sign, &*it.says));
-                        let facts = [(Icon::Folder, words::folder(it.project)), (marks::computer(it.made), on), (maker, &*model), (Icon::Diff, &*wrote), unsent];
+                        let facts = [(Icon::Folder, it.reads), (marks::computer(it.made), on), (maker, &*model), (Icon::Diff, &*wrote), unsent];
                         ui!(retain doc, at =>
                             <div class="about-in">
                                 <p class="about-name">{it.name}</p>

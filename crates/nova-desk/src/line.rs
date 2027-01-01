@@ -154,7 +154,7 @@ impl Desk {
             all.push(plain(Fact::Computers, "computers", it.name.into(), format!("Runs on {}", it.name)));
         }
         let Some(row) = self.thing(thing) else { return all };
-        if let Some(folder) = self.entry(thing).map(|it| words::folder(it.project)) {
+        if let Some(folder) = self.entry(thing).map(|it| it.reads) {
             let whole = row.works.as_deref().or_else(|| self.space(row.workspace)?.0.folder.as_deref());
             all.push(plain(Fact::Folder, "folder", folder.into(), format!("Works in {}", whole.unwrap_or(folder))));
         }

@@ -301,11 +301,6 @@ pub const FIND_MODEL: &str = "Find a model";
 pub const FOR_NEW: &str = "Use for new chats";
 pub const FIND: &str = "Find anything";
 
-/// The folder in which something works, as a person reads it: also in no project there is one.
-pub fn folder(project: &str) -> &str {
-    if project == NO_PROJECT { FIRST_SPACE } else { project }
-}
-
 /// Where something counts, a project by its name.
 pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
