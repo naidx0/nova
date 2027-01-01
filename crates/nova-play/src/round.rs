@@ -319,6 +319,14 @@ async fn play(world: &mut World, steps: &[Step], day: Weather, plant: &str) -> R
     }
     let read = |world: &World| world.hosts.iter().map(Book::read).collect::<Result<Vec<_>>>();
     let mut books = read(world)?;
+    // The pretended clock can run ahead of the agents that go on. What never comes is red after that, too.
+    for _ in 0..30 {
+        if world.players.iter().all(|it| check::over_a_new_start(it, &books).is_ok()) {
+            break;
+        }
+        world.pass(500).await?;
+        books = read(world)?;
+    }
     if on_its_way(world, &books) {
         for player in &world.players[..=GUEST] {
             check::received(player, &books)?;

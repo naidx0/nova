@@ -299,16 +299,24 @@ pub fn received(player: &Player, books: &[Book]) -> Result<()> {
     receipts(player, books)
 }
 
+/// Each press that was on its way when the engine ended, and what came of it.
+pub fn over_a_new_start(player: &Player, books: &[Book]) -> Result<()> {
+    for (id, (home, act)) in player.sent.iter().filter(|it| player.cut_off.contains(it.0)) {
+        let (verb, outcome) = (Verb::act(act), player.done.get(id));
+        if outcome.is_none() || outcome != books[*home].receipts.get(id) {
+            return Err(issue("answer", format!("no receipt after the new start for {verb:?}")));
+        }
+        let late = outcome != Some(&Outcome::Ok);
+        after_start(&books[*home], act, late).map_err(|why| issue("answer", format!("{verb:?}: {why}")))?;
+    }
+    Ok(())
+}
+
 pub fn receipts(player: &Player, books: &[Book]) -> Result<()> {
+    over_a_new_start(player, books)?;
     let who = player.who;
     for (id, (home, act)) in &player.sent {
         if player.cut_off.contains(id) {
-            let (verb, outcome) = (Verb::act(act), player.done.get(id));
-            if outcome.is_none() || outcome != books[*home].receipts.get(id) {
-                return Err(issue("answer", format!("no receipt after the new start for {verb:?}")));
-            }
-            let late = outcome != Some(&Outcome::Ok);
-            after_start(&books[*home], act, late).map_err(|why| issue("answer", format!("{verb:?}: {why}")))?;
             continue;
         }
         if let Act::Know(it) = act {
@@ -546,7 +554,12 @@ fn after_start(book: &Book, act: &Act, late: bool) -> std::result::Result<(), &'
     };
     let said = |item: nova_model::ItemId| {
         book.items.iter().find_map(|i| match &i.body {
-            Body::Said(it) if i.id == item => Some((it.sent, book.heard.iter().filter(|l| **l == it.text).count())),
+            Body::Said(it) if i.id == item => {
+                // Nova may write a line of its own below it. "Later 8" is not "Later 80".
+                let whole = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_digit());
+                let has = |l: &&String| l.split(&it.text).skip(1).any(whole);
+                Some((it.sent, book.heard.iter().filter(has).count()))
+            }
             _ => None,
         })
     };
