@@ -2395,7 +2395,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
-    let later = if helps.is_none() && !early { nova.desk.goes_on_later(thing) } else { None };
+    let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));

@@ -436,8 +436,18 @@ impl Screen {
         self.run(48.0);
     }
 
+    /// What a test did by itself since the last picture is not to be seen yet, and who asks the page then is told of the one
+    /// before. So it is drawn first, while next to no time goes by in here.
+    fn draws_what_was_done(&mut self) {
+        if self.window.nova.is_stirred() {
+            self.pictures.invalidate();
+            self.frame_at(self.now + 0.001);
+        }
+    }
+
     /// Goes on until it is so. The engine works in real time.
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}\n{:?}", self.text(), self.window.nova.note());
@@ -456,6 +466,7 @@ impl Screen {
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}", self.text());
@@ -1504,6 +1515,22 @@ fn what_is_said_is_answered_in_the_talk() {
     s.until("an answer", |s| !s.says(".answer").is_empty());
     assert_eq!(s.says(".bubble p"), "hello");
     assert_eq!(s.all(".session").len(), 1, "it stands at the left");
+}
+
+/// A test that goes somewhere by itself and waits for words right behind it is told of the page to which it went.
+#[test]
+fn who_waits_for_words_reads_the_page_that_comes_of_what_was_done() {
+    let mut s = Screen::new();
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}"));
+        s.until("the answer", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(both[0])));
+    s.until("an answer", |s| !s.says(".pane.on .answer").is_empty());
+    assert!(s.says(".pane.on .answer").contains("One"), "{}", s.text());
 }
 
 #[test]

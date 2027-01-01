@@ -193,9 +193,14 @@ fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64, long: u64) {
         *at += 1;
         WALL.set(Some(begun + *at * 60_000));
         s.over_nothing();
-        s.say(&format!("clock {at}"));
-        s.run(100.0);
-        s.until("it rests", |s| s.window.nova.desk.running().is_empty());
+        s.say(&format!("clock {at}\nsay It is minute {at}."));
+        // What is said leaves once the disk has it, with another picture, and here none is drawn any more. A minute that its
+        // engine hears late comes together with the next one, and both are one leap.
+        let minute = format!("It is minute {at}.");
+        s.until("its engine has that minute, and it rests", |s| {
+            let last = s.all(".pane.on .answer").last().map(|it| s.window.ui.text_content(*it));
+            last.is_some_and(|it| it.contains(&minute)) && s.window.nova.desk.running().is_empty()
+        });
         // This engine looks each 200 ms. More than one of these minutes between two looks is a leap of its clock.
         std::thread::sleep(std::time::Duration::from_millis(long));
     }

@@ -2,7 +2,7 @@
 //! The buttons and the keys take it from here, so that both always do the same.
 
 use crate::{
-    Desk,
+    Desk, Is,
     list::{Entry, Need},
     words,
 };
@@ -452,13 +452,25 @@ impl Desk {
 
     /// This session goes on by itself when its plan opens: the person said so, and can still take that back.
     pub fn goes_on_later(&self, thing: ThingId) -> Option<(DecisionId, String)> {
+        self.chosen_for_later(thing).map(|(it, label, _)| (it.id, self.chosen(it, label)))
+    }
+
+    /// The same under the last line of its talk. Where that says the hour already it is not said twice.
+    pub fn goes_on_then(&self, thing: ThingId) -> Option<(DecisionId, String)> {
+        let (it, label, until) = self.chosen_for_later(thing)?;
+        let opens = words::opens(until, self.now, self.ahead);
+        let last = self.rows(thing).checked_sub(1).and_then(|last| self.row(thing, last));
+        let said = last.is_some_and(|row| matches!(&row.is, Is::Over(end, _) if end.says.ends_with(&opens)));
+        Some((it.id, if said { words::THEN_BY_ITSELF.into() } else { self.chosen(it, label) }))
+    }
+
+    fn chosen_for_later(&self, thing: ThingId) -> Option<(&Decision, &str, Ms)> {
         self.thing(thing)?.limit?;
         self.rows.values().find_map(|held| {
             let Row::Decision(it) = &held.row else { return None };
             let Decided::Chosen { choice, .. } = it.state else { return None };
-            let label = &it.choices.get(choice as usize)?.label;
-            let later = label == words::GO_ON_THEN && it.is_about(thing) && it.until? > self.now;
-            later.then(|| (it.id, self.chosen(it, label)))
+            let (label, until) = (&it.choices.get(choice as usize)?.label, it.until?);
+            (label == words::GO_ON_THEN && it.is_about(thing) && until > self.now).then_some((it, &**label, until))
         })
     }
 

@@ -42,9 +42,11 @@
 .told-by { opacity: var(--points, 0); }
 /* Copy and the time lie in the room under an answer. Where an old one keeps them in sight, what comes next stands as far from them. */
 .row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) { --stays: 22px; }
-/* Where a line says how the turn ended it stands at the end of that. */
-.row-ended > div { display: flex; align-items: flex-start; gap: 10px; }
-.row-ended .told { position: static; flex: 1 1 0; min-width: 0; height: 28px; padding-left: 5px; margin-left: -5px; }
+/* Where a line says how the turn ended it stands at the end of that, and why it did stands under both. */
+.row-ended > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 10px; }
+.row-ended .told { position: static; grid-row: 1; grid-column: 2; height: 28px; padding-left: 5px; margin-left: -5px; }
+.ended-by { display: contents; }
+.ended-by > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
 /* Its picture begins where the words do. */
 .told-copy { margin: 0 -5px; }
 .told-copy > :last-child, .told-copy.copied > :first-child { display: none; }

@@ -398,6 +398,31 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     shop.until("it was tried again", |it| it.steps[1].before.len() == 1 && !it.at_work());
 }
 
+/// When that was and the sign for copying belong to the word that it stopped, and not to the why under it, however long that is.
+#[test]
+fn what_is_told_of_a_turn_that_stopped_stands_right_behind_that_word() {
+    let why = "src/button.ts is open in another session, which changes it too";
+    let stops = format!("call plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [{"words": stops}, {"words": "say Written down"}]}));
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[0].state, State::Stopped(_)));
+    let thing = shop.plan().thing;
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    for wide in [1_200.0, 480.0] {
+        shop.s.window.ui.set_viewport(wide, 800.0, 2.0);
+        shop.s.run(600.0);
+        shop.s.shot(&format!("stopped-{wide}"));
+        let [word, copy, under] =
+            [".row-ended .told-end", ".row-ended .told-copy", ".row-ended .ended"].map(|it| shop.s.rect(shop.s.one(it)));
+        let gap = copy[0] - word[0] - word[2];
+        assert!((0.0..16.0).contains(&gap), "{gap} between them at {wide}: {word:?}, {copy:?}");
+        assert!((copy[1] + copy[3] / 2.0 - word[1] - word[3] / 2.0).abs() <= 1.0, "on one line: {word:?}, {copy:?}");
+        assert!(under[1] >= word[1] + word[3] && under[2] > word[2], "why stands under both: {word:?}, {under:?}");
+        assert!(under[0] + under[2] <= wide, "and is not cut: {under:?}");
+    }
+}
+
 /// Nobody wrote these words to the agent but the plan. So none of them is a bubble of the person: each stands as a quiet line at
 /// the left, where the work is, and one that is tried again says that.
 #[test]
