@@ -21,7 +21,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
-    sync::mpsc,
+    sync::{broadcast, mpsc},
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -45,6 +45,8 @@ pub struct Device {
     relays: RelayMap,
     access: Arc<Access>,
     failed: Arc<Failed>,
+    /// Who just said that it is awake.
+    awake: broadcast::Sender<EndpointId>,
 }
 
 impl Identity {
@@ -64,7 +66,13 @@ impl Identity {
             .bind()
             .await
             .map_err(gone)?;
-        Ok(Device { endpoint, relays: map, access: Access::new(self), failed: Arc::default() })
+        Ok(Device {
+            endpoint,
+            relays: map,
+            access: Access::new(self),
+            failed: Arc::default(),
+            awake: broadcast::channel(64).0,
+        })
     }
 }
 
@@ -205,12 +213,40 @@ impl Device {
         Checked { live, from, to, progress }
     }
 
+    /// This computer goes to sleep, or the engine ends. Who is connected hears it at once, and nobody has to find out by
+    /// waiting. It takes no time: what has to be sent is on its way when this returns or a moment later.
+    pub fn leaves(&self) {
+        self.access.leave();
+    }
+
+    /// It is awake again. What was open before is asked at once, all that are looked for are dialled at once, and the
+    /// person's own computers hear of it.
+    pub async fn back(&self) {
+        self.access.back();
+        for peer in self.devices().unwrap_or_default().into_iter().filter(|p| p.outgoing) {
+            let _ = self.awake.send(peer.id);
+        }
+        self.comes_back().await;
+    }
+
+    /// Whether this computer takes its own way out for open.
+    fn is_up(&self) -> bool {
+        self.relays.is_empty() || dial::seems(&self.endpoint)
+    }
+
+    /// Whether it is, asked for real. Without any relay there is nobody to ask, and its own address stays when the way out is
+    /// gone, so then nobody knows. One that was given other ways than sockets takes those for good.
+    async fn works(&self) -> bool {
+        if self.relays.is_empty() { self.endpoint.bound_sockets().is_empty() } else { dial::any(&self.relays).await }
+    }
+
     // On startup, tell our own paired computers once. Guests never receive a presence signal.
     async fn tells(&self, id: EndpointId, what: u8) -> io::Result<()> {
         self.says(dial::half(&self.endpoint, self.relays.urls(), id).await?, id, what).await
     }
 
     async fn says(&self, peer: Connection, id: EndpointId, what: u8) -> io::Result<()> {
+        self.access.meets(&peer);
         let (mut to, _from) = peer.open_bi().await.map_err(gone)?;
         // Paired again meanwhile.
         if what == wire::REMOVED && self.is_own(id)? {
@@ -248,6 +284,10 @@ impl Device {
     /// It is in a network again, after sleep or somewhere else. The other ones still go to where it was, and what is open here
     /// may be dead: nobody would know before the next question on it.
     pub async fn comes_back(&self) {
+        // It said goodbye, and is there again only when it is awake.
+        if self.access.leaves() {
+            return;
+        }
         let mut all = JoinSet::new();
         for peer in self.devices().unwrap_or_default() {
             let device = self.clone();
@@ -257,7 +297,7 @@ impl Device {
         if !self.look().await {
             for id in self.access.own_windows().unwrap_or_default() {
                 let device = self.clone();
-                all.spawn(async move { drop(device.tells(id, wire::AWAKE).await) });
+                all.spawn(async move { drop(timeout(ANSWERS, device.tells(id, wire::AWAKE)).await) });
             }
         }
         all.join_all().await;
@@ -394,6 +434,7 @@ impl Device {
                                 peer=timeout(ASKS,incoming)=>peer.ok()?.ok()?,
                                 Ok(())=back.changed(),if beside=>return None,
                             };
+                            device.access.meets(&peer);
                             // To drop the line without a no lets the other side try again.
                             let stream=match device.accept(peer.clone()).await? {
                                 Ok(stream)=>stream,
@@ -467,6 +508,8 @@ impl Device {
             wire::AWAKE => {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
+                    self.access.stand(id).here();
+                    let _ = self.awake.send(id);
                     self.access.wake_readers(id).await?;
                 }
                 return Err(refused(()));
@@ -524,6 +567,26 @@ impl nova_link::Road for Road {
 
     fn patience(&self) -> Duration {
         crate::dial::PATIENCE
+    }
+
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            let (device, stand) = (&self.device, self.device.access.stand(self.host));
+            stand.gone(|| device.access.heard(self.host), || device.is_up(), || device.works()).await;
+        })
+    }
+
+    fn calls(&self) -> Later<'_, ()> {
+        let mut awake = self.device.awake.subscribe();
+        Box::pin(async move {
+            loop {
+                match awake.recv().await {
+                    Ok(id) if id != self.host => {}
+                    Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+                    _ => return,
+                }
+            }
+        })
     }
 
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {

@@ -503,7 +503,7 @@ pub fn turn(nova: &mut Nova) {
     let long = |it: &(&ThingId, &Pane)| it.1.left.is_some_and(|at| now > at + STAYS);
     // Nobody could bring its lines again while its computer is away.
     let rest = nova.see::<Changes>().panes.iter().filter(long).map(|it| *it.0);
-    for thing in rest.filter(|it| nova.desk.comes_when(*it).is_none()).collect::<Vec<_>>() {
+    for thing in rest.filter(|it| nova.desk.reaches(*it)).collect::<Vec<_>>() {
         if let Some(pane) = nova.quiet::<Changes>().panes.get_mut(&thing) {
             pane.left = None;
             pane.rests();

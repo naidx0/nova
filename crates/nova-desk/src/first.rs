@@ -2,11 +2,10 @@
 //! command takes it out of the way.
 
 use nova_model::health::{Is, Span};
-use nova_model::{AgentInfo, DEFAULT, Kind, Listed, Ms, Pick, ThingId, of_account};
+use nova_model::{AgentInfo, DEFAULT, Kind, Listed, Ms, Pick, ThingId, model_name, of_account};
 
 use crate::known::{KNOWN, Known, Use, first_seven, known, signs_in, signs_in_itself, takes_others, under};
 use crate::sorts::Named;
-use crate::usage::model_name;
 use crate::{Desk, Reach, command_name, models, words};
 
 /// Why the agent that would answer here cannot, and what the one button does.

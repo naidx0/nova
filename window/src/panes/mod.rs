@@ -302,6 +302,7 @@ impl Area for Panes {
             matches!(show, Show::Tabs | Show::Edge | Show::List) || *show == Show::Control && nova.desk.at_nova()
         }) || news.about(&nova.desk, &self.shown)
             || crate::first::changed(news)
+            || crate::control::cards::changed(nova, news)
             || news.own::<left::Mine>()
             || news.own::<pages::Web>()
             || news.own::<Files>()

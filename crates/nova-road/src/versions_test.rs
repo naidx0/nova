@@ -53,15 +53,31 @@ async fn only_a_paired_host_can_wake_a_waiting_window() {
     let book = MemoryLookup::new();
     let (host, window) = tokio::join!(device(&book), device(&book));
     let (_host, _window) = (host.door(), window.door());
-    let mut awake = window.access.anew.subscribe();
+    let mut awake = window.awake.subscribe();
     host.tells(window.id(), crate::wire::AWAKE).await.expect("unpaired knock");
-    assert!(awake.is_empty());
+    assert!(matches!(awake.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
     let offer = host.invite().await.expect("offer");
     let _road = window.pair(offer.link(), offer.digits()).await.expect("pair");
     assert_eq!(host.access.own_windows().expect("paired"), [window.id()]);
-    assert!(awake.is_empty(), "to pair says nothing of being there anew");
     host.tells(window.id(), crate::wire::AWAKE).await.expect("paired knock");
     assert_eq!(awake.try_recv().expect("ready"), host.id());
+    tokio::join!(host.close(), window.close());
+}
+
+/// The lid is shut, and with it the network goes or changes. Whoever said goodbye is not there before it is awake.
+#[tokio::test]
+async fn who_said_goodbye_is_not_there_again_because_its_network_changed() {
+    let book = MemoryLookup::new();
+    let (host, window) = tokio::join!(device(&book), device(&book));
+    let (_host, _window) = (host.door(), window.door());
+    let offer = host.invite().await.expect("offer");
+    let _road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let mut awake = window.awake.subscribe();
+    host.leaves();
+    host.comes_back().await;
+    assert!(awake.is_empty(), "it is asleep");
+    host.back().await;
+    assert_eq!(timeout(Duration::from_secs(5), awake.recv()).await.expect("in time").expect("heard"), host.id());
     tokio::join!(host.close(), window.close());
 }
 
@@ -98,4 +114,13 @@ async fn a_line_that_is_let_go_after_a_removal_carries_the_reason_itself() {
         assert_eq!(nova_link::Refusal::notice(&heard).is_some(), removed, "{heard:?}");
     }
     tokio::join!(host.close(), window.close());
+}
+
+/// Its own address stays while the way out is gone. Nobody can be asked without a relay, so nobody is away for being silent.
+#[tokio::test]
+async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
+    let device = device(&MemoryLookup::new()).await;
+    assert!(!device.endpoint.bound_sockets().is_empty());
+    assert!(!device.works().await);
+    device.close().await;
 }
