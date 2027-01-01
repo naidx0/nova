@@ -322,11 +322,18 @@ impl Number {
         if !same(&it.before, &self.before) || !same(&it.after, &self.after) {
             return None;
         }
-        let fits = |it: &f64| (self.low..=self.high).contains(it);
-        // `1.125` is more than a thousand, and where that is too much it is a little more than one.
-        let digits: String = words.chars().filter(|it| it.is_ascii_digit() || ",.-".contains(*it)).collect();
-        let point = || digits.replace(',', ".").parse().ok().filter(fits);
-        Some(Some(it.is).filter(fits).or_else(point).unwrap_or(it.is))
+        let Some((little, sign)) = little(&joined(words).0) else { return Some(it.is) };
+        let little = if it.is < 0.0 { -little } else { little };
+        // It knows its own point, and how many digits it shows.
+        let is_point = match self.writes.parts {
+            // No thousands have four digits before them.
+            _ if little.abs() >= 1e3 => true,
+            Some(parts) if parts == sign => false,
+            _ => self.behind > 2 || self.behind > 0 && self.writes.point == sign,
+        };
+        let fits = |it: f64| (self.low..=self.high).contains(&it);
+        // Where more than a thousand is too much it is a little more than one, and never the other way round.
+        Some(if is_point || !fits(it.is) && fits(little) { little } else { it.is })
     }
 
     /// So many steps further, and never past its ends. From between two steps it goes to the next one.
@@ -793,6 +800,17 @@ pub(crate) fn numbers(all: &[&str]) -> Option<(Vec<Amount>, Writes)> {
     parted |= all.iter().any(|it| it.is.abs() >= 1e4);
     let (sign, point) = if commas { ('.', ',') } else { (',', '.') };
     Some((all, Writes { parts: gap.or(parted.then_some(sign)), point, apart }))
+}
+
+/// `1.125` and `1,125` are more than a thousand or a little more than one: what the little one is, and its sign. None: nobody
+/// has to ask that.
+fn little(words: &str) -> Option<(f64, char)> {
+    let sign = |it: char| matches!(it, '.' | ',');
+    let from = words.find(|it: char| it.is_ascii_digit())?;
+    let digits = words[from..].split(|it: char| !it.is_ascii_digit() && !sign(it)).next()?.trim_end_matches(sign);
+    let (whole, rest) = digits.split_once(sign)?;
+    let asks = rest.len() == 3 && !rest.contains(sign);
+    Some((format!("{whole}.{rest}").parse().ok().filter(|_| asks)?, digits.chars().find(|it| sign(*it))?))
 }
 
 /// `1 240` and `1'240` without what parts the thousands there, and what that is.

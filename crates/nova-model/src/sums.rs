@@ -830,6 +830,11 @@ impl Reads<'_> {
     }
 }
 
+/// What is read of a part: all of it, or its whole lines.
+fn there(text: &str, whole: bool) -> &str {
+    if whole { text } else { &text[..text.rfind('\n').map_or(0, |it| it + 1)] }
+}
+
 impl Sums {
     /// All of a whole answer.
     pub fn of(text: &str) -> Self {
@@ -842,7 +847,8 @@ impl Sums {
     /// `n`: which part of its answer this is. `whole`: nothing more of it comes. None: it stands there as it was written.
     pub fn read(&mut self, n: usize, kind: Kind, text: &str, whole: bool) -> Option<Sheet> {
         if let Some(it) = self.parts.get(n) {
-            if it.kind == kind && it.text == text && it.whole == whole {
+            // While more comes its last line is not looked at, so a letter more in it changes nothing.
+            if it.kind == kind && it.whole == whole && there(&it.text, whole) == there(text, whole) {
                 return it.sheet.clone();
             }
             // What was read behind it hangs on it.
