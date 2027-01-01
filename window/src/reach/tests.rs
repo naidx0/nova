@@ -137,7 +137,7 @@ fn nova_opens_a_list_of_the_settings_for_me_and_its_key_leads_back() {
         s.run(300.0);
         assert_eq!(s.all(".from-nova .row-mine").len(), n + 1);
         let front = if what == "connections" { "In front: Connections." } else { "In front: Settings." };
-        assert!(s.says(".from-nova .answer").contains(front), "{}", s.says(".from-nova .answer"));
+        s.until("its answer", |s| s.says(".from-nova .answer").contains(front));
     }
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);

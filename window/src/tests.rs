@@ -224,11 +224,22 @@ impl Screen {
         self.moment_of(|_| ())
     }
 
-    /// The first one after something was done, which counts from there.
-    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+    /// The same, worked out and not drawn, for who asks only where things stand. How much was laid out for it.
+    pub fn laid(&mut self) -> u64 {
+        self.hand_is_there();
+        self.goes_to_picture(self.now + 1000.0 / 120.0);
+        self.window.ui.take_flush_times().laid_out
+    }
+
+    fn hand_is_there(&mut self) {
         let policy = self.window.ui.frame_policy();
         self.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
         self.window.ui.take_flush_times();
+    }
+
+    /// The first one after something was done, which counts from there.
+    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+        self.hand_is_there();
         let from = Instant::now();
         does(self);
         self.goes_to_picture(self.now + 1000.0 / 120.0);
