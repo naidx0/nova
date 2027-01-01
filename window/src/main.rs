@@ -13,6 +13,8 @@ mod areas;
 mod at_once;
 #[cfg(windows)]
 mod beat;
+#[cfg(test)]
+mod begins_tests;
 mod broke;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code, reason = "only looked at"))]
