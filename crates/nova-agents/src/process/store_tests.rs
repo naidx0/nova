@@ -234,7 +234,8 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    under.iter().for_each(|id| _ = ends.with(*id));
+    // Not the Terminal itself: it is one program for all its windows, and others can be in it. It closes with its shell.
+    under[1..].iter().for_each(|id| _ = ends.with(*id));
     // That one is in no job of ours and nobody stands over it, as with any of the Store that `start` has opened.
     until("its window is not there", || shown(session).contains(&under[2])).await;
     let helper = starts(&mut it, "goes", &mut ends).await;
