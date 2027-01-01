@@ -452,9 +452,13 @@ mod tests {
         let mut run = Command::new(shell);
         run.args(say.split('|')).arg(&script).stdin(Stdio::piped()).stdout(Stdio::null());
         let run = Runs(run.spawn().unwrap());
+        // Whoever runs these tests may be an agent of Nova. Then nothing that they start comes from outside: it goes on for the
+        // session of that agent.
+        let session = std::env::var(runs::SESSION).ok().and_then(|it| it.parse().ok()).filter(|_| cfg!(unix));
+        let seen = Who { left: Vec::from_iter(session), others: session.is_none(), ..Who::default() };
         // On a busy computer its line is not there the moment it began.
         let end = Instant::now() + Duration::from_secs(15);
-        while runs::who(there.it.folder()) != (Who { others: true, ..Who::default() }) {
+        while runs::who(there.it.folder()) != seen {
             assert!(Instant::now() < end, "nobody saw it");
             std::thread::sleep(Duration::from_millis(20));
         }

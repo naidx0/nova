@@ -39,6 +39,8 @@ class Window:
         self.heard, self.done = collections.deque(maxlen=4000), {}
         threading.Thread(target=self.hears, daemon=True).start()
         self.up({"hello": {"protocol": 1, "window": "rest"}}); self.up({"watch": {"since": None}})
+        # It looks for the agents that are there only when a window asks.
+        self.up({"get": {"id": 1, "get": "agents"}})
 
     def up(self, words):
         words = json.dumps(words).encode(); self.s.sendall(len(words).to_bytes(4, "little") + words)

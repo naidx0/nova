@@ -67,6 +67,8 @@ impl Asked {
 
 /// Its page, if it has one.
 fn ask(port: u16) -> Option<Served> {
+    #[cfg(test)]
+    tests::ASKED.lock().unwrap().push(port);
     site::ask(&format!("http://localhost:{port}/"), SOON).map(|name| Served { port, name })
 }
 
@@ -125,50 +127,51 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
 
-    fn serve(says: &'static str) -> (u16, Arc<AtomicUsize>) {
+    /// Which doors this program asked, each time. The Nova that somebody has open on this computer asks a new server too, in
+    /// the same words, so the server cannot say who it was.
+    pub static ASKED: Mutex<Vec<u16>> = Mutex::new(vec![]);
+
+    fn serve(says: &'static str) -> u16 {
         serve_at("127.0.0.1:0", says)
     }
 
-    fn serve_at(at: &str, says: &'static str) -> (u16, Arc<AtomicUsize>) {
-        let (door, asked) = (TcpListener::bind(at).unwrap(), Arc::new(AtomicUsize::new(0)));
-        let (port, count) = (door.local_addr().unwrap().port(), asked.clone());
+    fn serve_at(at: &str, says: &'static str) -> u16 {
+        let door = TcpListener::bind(at).unwrap();
+        let port = door.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for mut one in door.incoming().flatten() {
-                count.fetch_add(1, SeqCst);
                 let _ = one.read(&mut [0; 1024]);
                 let _ = one.write_all(says.as_bytes());
             }
         });
-        (port, asked)
+        port
     }
 
     #[test]
     fn what_shows_a_page_here_is_found_with_its_name_and_asked_once() {
-        let (shop, asked) =
-            serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<TITLE>The\n shop &amp; more</title>");
-        let (data, _) = serve("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}");
-        let (other, _) = serve("SSH-2.0-something\r\n\r\n");
-        let (closed, _) = serve("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n<title>No</title>");
-        let (six, _) = serve_at("[::1]:0", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Six</title>");
+        let shop = serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<TITLE>The\n shop &amp; more</title>");
+        let data = serve("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}");
+        let other = serve("SSH-2.0-something\r\n\r\n");
+        let closed = serve("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\n\r\n<title>No</title>");
+        let six = serve_at("[::1]:0", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>Six</title>");
         let all = Asked::default().look();
         let name = |port| all.all().into_iter().find(|it| it.port == port).map(|it| it.name.clone());
         assert_eq!(name(shop).as_deref(), Some("The shop & more"));
         assert_eq!(name(six).as_deref(), Some("Six"), "it stands on the newer address only");
         assert_eq!([name(data), name(other), name(closed)], [None, None, None]);
-        all.look();
-        assert_eq!(asked.load(SeqCst), 1);
+        (0..5).fold(all, |it, _| it.look());
+        assert_eq!(ASKED.lock().unwrap().iter().filter(|it| **it == shop).count(), 1);
 
         // A name that stands far down, and the newest first. Here, because a second test would ask the doors of this one.
         let late = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<script>// <title>Not this</title> {}</script><!-- <title>Nor this</title> --><title>Late</title>",
             "x".repeat(30 << 10)
         );
-        let (first, _) = serve(late.leak());
+        let first = serve(late.leak());
         let all = Asked::default().look();
-        let (second, _) = serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>New</title>");
+        let second = serve("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<title>New</title>");
         let all = all.look();
         let mine: Vec<_> =
             all.all().into_iter().filter(|it| [first, second].contains(&it.port)).map(|it| it.name.as_str()).collect();

@@ -232,14 +232,42 @@ fn comes(doc: &mut Document, next: Ms) {
         doc.cancel_timer_for(root, before);
     }
     if is_seen {
-        let left = (next - now()).max(0) as f64;
-        let left = left + if left > 1_000.0 { LATER } else { 0.0 };
-        let asked = (doc.now + left, doc.after_for(root, left, beats));
+        let (begun, wall) = together(doc);
+        let left = (next - wall).max(0) as f64;
+        let at = begun + left + if left > 1_000.0 { LATER } else { 0.0 };
+        let asked = (at, doc.after_for(root, at - doc.now, beats));
         doc.state_mut::<Beat>(root).expect("it was just there").asked = Some(asked);
     }
 }
 
+/// When the picture began, by the clock of the document and by the one at the wall. The first stands still while a picture is
+/// worked out, and the other goes on: what is left until a second is reckoned from here.
+#[derive(Clone, Copy)]
+struct Begun(f64, Ms);
+
+/// As early as can be in each picture.
+pub fn begins(doc: &mut Document) {
+    let (root, it) = (doc.root(), Begun(doc.now, now()));
+    if doc.state::<Begun>(root).is_none_or(|before| before.0 != it.0) {
+        doc.set_state(root, it);
+    }
+}
+
+/// Two moments that are the same one, for both clocks.
+fn together(doc: &mut Document) -> (f64, Ms) {
+    let (root, wall) = (doc.root(), now());
+    match doc.state::<Begun>(root) {
+        Some(&Begun(at, then)) if (then..then + MINUTE).contains(&wall) => (at, then),
+        // There was no picture yet, or the clock at the wall was put right since then.
+        _ => {
+            doc.set_state(root, Begun(doc.now, wall));
+            (doc.now, wall)
+        }
+    }
+}
+
 fn beats(doc: &mut Document) {
+    begins(doc);
     let (root, wall) = (doc.root(), now());
     let Some(mut beat) = doc.take_state::<Beat>(root) else { return };
     if let Some((_, before)) = beat.asked.take() {
@@ -248,6 +276,14 @@ fn beats(doc: &mut Document) {
     if doc.occluded() {
         doc.set_state(root, beat);
         return;
+    }
+    // The clock of the pictures was a little ahead of the wall. To draw what is due now would be to draw twice for one second.
+    // Where the wall stands still nothing is waited for.
+    if wall > beat.wall && (1..=AHEAD).contains(&(beat.next - wall)) {
+        let next = std::mem::replace(&mut beat.next, Ms::MAX);
+        beat.wall = wall;
+        doc.set_state(root, beat);
+        return comes(doc, next);
     }
     // It was put back, so what was to come next comes later.
     let back = wall < beat.wall;
@@ -400,15 +436,15 @@ fn lasts(long: Ms, words: &str, says: &dyn Fn(Ms) -> String) -> Ms {
 /// Before each picture. The window wakes for the next of them, and not while nobody sees it. A computer that slept and a clock
 /// that was put right are found here too: only the clock at the wall counts.
 pub fn turn(doc: &mut Document) {
-    let (root, wall, clock) = (doc.root(), now(), doc.now);
     if doc.occluded() {
         return;
     }
+    let (root, wall, clock, (begun, then)) = (doc.root(), now(), doc.now, together(doc));
     if let Some(it) = doc.state_mut::<Beat>(root) {
         // Its second is over, or the clock was put back.
         if wall < it.wall || wall >= it.next {
             beats(doc);
-        } else if it.next < Ms::MAX && it.asked.is_none_or(|(at, _)| at - clock > (it.next - wall) as f64 + LATER) {
+        } else if it.next < Ms::MAX && it.asked.is_none_or(|(at, _)| at - begun > (it.next - then) as f64 + LATER) {
             // It is right until then, only the window would wake too late: nobody saw it, the computer slept, or the clock was
             // put forward a little. So it asks anew, and what is held goes on waiting for its second.
             let next = std::mem::replace(&mut it.next, Ms::MAX);
@@ -443,7 +479,7 @@ pub fn turn(doc: &mut Document) {
         passes.first = first;
         passes.wakes = next.into_iter().filter(|it| *it - first <= together).max().unwrap_or(first);
     }
-    let wakes = clock + (passes.wakes - wall) as f64 + LATER;
+    let wakes = begun + (passes.wakes - then) as f64 + LATER;
     if passes.asked.is_none_or(|(at, _)| at <= clock || (at - wakes).abs() > 1_000.0) {
         if let Some((_, before)) = passes.asked {
             doc.cancel_timer_for(root, before);
@@ -471,6 +507,8 @@ pub fn sleeps(doc: &mut Document) {
 
 /// The two clocks do not go by the same milliseconds, and to wake a little too early would be to wake twice.
 const LATER: f64 = 20.0;
+/// What wakes the window no more than this before its second was meant for that second.
+const AHEAD: Ms = 50;
 
 /// Count the same wall-clock boundaries while running and when the final duration arrives.
 pub fn seconds(start: Ms, end: Ms) -> Ms {

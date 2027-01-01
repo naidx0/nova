@@ -91,12 +91,16 @@ pub enum View {
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
     Allow(ServerId),
+    /// What the person has connected, and what they could. It belongs to no session. An older window does not know it, so it is
+    /// never kept.
+    #[serde(skip)]
+    Connections,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)
@@ -1501,22 +1505,14 @@ impl Places {
         self.tabs.iter().find(|t| t.id == tab)?.from
     }
 
-    /// The empty page is that thing now, and a tab that was only this page stands where such things do.
+    /// The empty page is that thing now, and a tab that was only this page is on the side of such things. It stands between
+    /// the two sides, so it stays where it is.
     pub fn begun(&mut self, thing: ThingId, strip: Option<Strip>) {
         let new = View::New(thing);
-        let mut last = None;
-        for tab in self.every().filter(|t| t.tree.any(&|v| v == new)) {
-            if let Some(strip) = strip.filter(|_| tab.is_only(new)) {
-                if strip == Strip::Browser && tab.strip != strip {
-                    last = Some(tab.id);
-                }
-                tab.strip = strip;
-            }
+        if let Some(strip) = strip {
+            self.every().filter(|tab| tab.is_only(new)).for_each(|tab| tab.strip = strip);
         }
         self.becomes(new, View::Thing(thing));
-        if let Some(id) = last {
-            self.reorder(id, None);
-        }
     }
 
     /// Where this one stands is that one now.
@@ -1551,7 +1547,10 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
+        // One that has no word for the disk would take all others with it.
+        let goes = |view| {
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+        };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

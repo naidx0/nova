@@ -1,6 +1,7 @@
 use nova_desk::Is;
 use nova_model::Body;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
+use stencil_window::perf::thread_cpu_ms;
 
 use super::tests::{answer, says};
 use crate::talk::tests::{hears, thing};
@@ -361,12 +362,14 @@ fn not_now_puts_it_away_and_it_can_be_opened_again() {
     assert!(s.all(SEND).is_empty());
 }
 
-/// With an agent that says so and takes its time then, in a window of this size.
+/// With an agent that says so and takes its time then, in a window of this size. Put away, its agent works until it is told to go
+/// on, and then it says something.
 fn asks_in([wide, high]: [f32; 2]) -> Screen {
     let text = format!("I looked at last year's orders. I filled in what I would take.\n\n{EASTER}");
     let plays = serde_json::json!({
         "Easter": format!("say {}", text.replace('\n', "\\n")),
-        AWAY: "sleep 5000\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
+        // By the clock its words came before a slow computer had drawn how the card goes.
+        AWAY: "hold\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
         AGREES: "sleep 20000",
     });
     let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
@@ -424,6 +427,7 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         assert!(way[48][1] >= from, "{size:?}: its line is out of sight: {way:?}");
         if way[0][1] >= from {
             if size == SIZES[0] {
+                s.goes_on("go");
                 s.until("its agent goes on", |s| s.window.nova.desk.running().is_empty());
                 s.run(600.0);
             }
@@ -435,6 +439,25 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         let ([_, top, _, tall], to) = (s.rect(all[1]), s.rect(s.one(".dock"))[1]);
         assert!(top >= from, "{size:?}: its head is at {top}, over {from}");
         assert!(top + tall <= to || top < from + 13.0, "{size:?}: {top} and {tall} go under {to}");
+    }
+}
+
+/// Opened again it stands over the box as a whole wherever it has the room, with some air between the two, also when it would
+/// end only a few points under it: once its agent goes on, a line over the box takes some of the room that it had.
+#[test]
+fn opened_again_all_of_it_stands_over_the_box() {
+    for high in [790.0, 770.0, 760.0] {
+        let mut s = asks_in([400.0, high]);
+        let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
+        ways(&mut s, NOT_NOW, all);
+        s.until("its agent goes on", |s| !s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        let way = ways(&mut s, ".ask-away", all);
+        no_jump(&way, &format!("{high}"));
+        let ([_, top, _, tall], from) = (s.rect(all[1]), s.rect(s.one(".talk-scroll"))[1]);
+        let to = s.rect(s.one(".dock"))[1];
+        assert!(from + 12.0 + tall + 8.0 <= to, "{high}: it has room: {from}, {tall}, {to}");
+        assert!(top >= from + 11.0 && top + tall <= to - 7.0, "{high}: {top} and {tall} in {from} to {to}");
     }
 }
 
@@ -882,6 +905,9 @@ fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
         b.run(300.0);
         assert!(lines(&b).contains(&"How do they get them?: A courier".into()), "{about}: {:?}", lines(&b));
         assert_eq!((open(&b), on(&b)), ("Which boxes?".into(), vec!["Small".into()]), "{about}");
+        // With the head of the talk on top the foot of the card can lie behind the box.
+        b.wheel(".talk-scroll", 120.0);
+        b.run(300.0);
         assert_eq!(said(&mut b, SEND), given, "{about}");
     }
 }
@@ -1222,33 +1248,36 @@ fn fifty_cards_stand_quickly_and_cost_nothing_while_they_stand() {
     let first = worked() - begun;
     assert!(!s.all(".ask-card").is_empty() && first < 0.1, "the first took {first} s of work");
     s.run(600.0);
-    // The first one draws what stands there.
-    s.moment();
-    for n in 0..10 {
-        let it = s.moment();
-        assert_eq!((it.drawn, it.laid), (false, 0), "picture {n}");
+    // The first one draws what stands there, and what its engine says late is drawn as well. A card that draws by itself never
+    // lets ten in a row be.
+    let mut late = vec![];
+    while let Some(it) = (0..10).map(|n| (n, s.moment())).find(|it| it.1.drawn || it.1.laid > 0) {
+        late.push((it.0, it.1.laid));
+        assert!(late.len() < 5, "it never stands still: {late:?}");
     }
-    // A busy computer holds up any picture, but not the same one in three new windows.
+    // Only what this thread worked: the clock on the wall counts the tests beside this one, too. And a busy computer holds up any
+    // picture, but not the same one in three new windows.
     let many: String =
         (0..50).map(|n| EASTER.replace("Before I begin", &format!("Card {n}")) + "\nAnd then.\n\n").collect();
-    let mut all = [std::time::Duration::MAX; 100];
+    let mut all = [f64::INFINITY; 100];
     for _ in 0..3 {
         let mut s = answer(&many);
         assert_eq!(s.all(".ask-card").len(), 50);
         let scroll = s.one(".talk-scroll");
         for (n, frame) in all.iter_mut().enumerate() {
-            let begun = std::time::Instant::now();
+            let begun = thread_cpu_ms();
             s.window.ui.set_scroll(scroll, 0.0, n as f32 * 40.0);
             s.frame();
-            *frame = begun.elapsed().min(*frame);
+            *frame = (thread_cpu_ms() - begun).min(*frame);
         }
     }
-    all.sort();
-    println!(
-        "the first card {first} s; a picture of 100 while scrolling, middle and worst: {:?} {:?}",
+    all.sort_by(f64::total_cmp);
+    let words = format!(
+        "the first card {first} s; a picture of 100 while scrolling, middle and worst: {:.1} and {:.1} ms",
         all[50], all[99]
     );
-    assert!(all[99].as_millis() < 50, "{:?}", all[99]);
+    crate::tests::notes("fifty-cards", &words);
+    assert!(all[99] < 50.0, "{words}");
 }
 
 /// The round arrow of an empty box is not white beside the button of a card, and a card that one went past is not either.

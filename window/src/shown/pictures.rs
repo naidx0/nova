@@ -331,7 +331,7 @@ pub fn weighs(nova: &Nova) -> Weight {
 
 /// Drawings that nobody asked for from one of these times to the next go, in seconds. A little less than from one time that a
 /// window at rest is woken to the next: `start::rules_go`.
-const DRAWINGS: f64 = 290.0;
+pub const DRAWINGS: f64 = 290.0;
 
 /// When they were looked through last.
 #[derive(Default)]

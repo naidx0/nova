@@ -94,6 +94,12 @@ fn each_time(mut sees: impl FnMut(&mut Screen, usize)) {
     sees(&mut s, 13);
 }
 
+/// So high that there is room for all that these tests ask for. How many there are with less is in `middle_tests`.
+fn has_room(s: &mut Screen, wide: f32) {
+    s.window.ui.set_viewport(wide, 1400.0, 1.0);
+    s.run(400.0);
+}
+
 fn names(s: &Screen) -> Vec<String> {
     s.each(".now-on .goes-first")
 }
@@ -102,6 +108,7 @@ fn names(s: &Screen) -> Vec<String> {
 #[test]
 fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
     each_time(|s, many| {
+        has_room(s, 1440.0);
         let all = names(s);
         if many == 3 {
             assert_eq!(all, ["Tea page", "Shop", "Garden"]);
@@ -129,11 +136,9 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             s.run(500.0);
             assert_eq!(names(s).len(), 10);
             // One column has no room for more than five.
-            s.window.ui.set_viewport(480.0, 900.0, 1.0);
-            s.run(400.0);
+            has_room(s, 480.0);
             assert_eq!((names(s).len(), s.says(".now-on-more")), (5, "8 more".to_owned()));
-            s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-            s.run(400.0);
+            has_room(s, 1440.0);
             let shop = s.all(".now-on .goes")[names(s).iter().position(|it| it == "Shop").unwrap()];
             s.press_with(shop, PointerButton::Primary);
             s.run(300.0);
@@ -229,18 +234,19 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
     fresh(&mut s);
     s.say("called Old talk\nsay Hello");
     s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    has_room(&mut s, 1440.0);
     // What has a tab is not offered.
     let tab = s.window.nova.desk.tab().unwrap().id;
     let some = |n: u16| (1..=n).map(|it| runs(&format!("site {it}"), Some((4000 + it, "")), None)).collect::<Vec<_>>();
     fresh(&mut s);
     s.window.nova.act(|d| d.close_tab(tab));
-    hears(&mut s, vec![], some(5));
+    hears(&mut s, vec![], some(3));
     let third = s.all(".now-on .goes")[2];
     let was = s.rect(third);
     s.over(third);
     s.run(100.0);
-    hears(&mut s, vec![], some(6));
-    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (6, 1, was));
+    hears(&mut s, vec![], some(4));
+    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (4, 1, was));
     s.over_nothing();
     s.run(100.0);
     assert_eq!(s.all(".now-on-column").len(), 2);
@@ -259,6 +265,7 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
 #[test]
 fn each_server_is_called_something_and_nova_ends_only_its_own() {
     let mut s = Screen::new();
+    has_room(&mut s, 1440.0);
     fresh(&mut s);
     let all = vec![
         runs("shop", Some((5173, "Shop")), None),

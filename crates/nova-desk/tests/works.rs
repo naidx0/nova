@@ -909,3 +909,17 @@ fn one_that_is_wanted_is_found_again_after_it_came() {
     two.asks_again("codex");
     assert!(works::is_in(&two.app.desk, &want));
 }
+
+/// 93: with one computer, too, one press signs in to all that ran out. There is still nothing to sum up.
+#[test]
+fn one_computer_alone_knows_what_one_press_can_sign_in_to() {
+    let mut alone = Two::new(&["Mac"]);
+    alone.set(MAC, Kind::Agent("grok"), SignedOut);
+    alone.set(MAC, Kind::Agent("codex"), Good);
+    alone.set(MAC, Kind::Service, SignedOut);
+    alone.rest();
+    let lacks = alone.list.lacks(&alone.app.desk);
+    assert_eq!(lacks.len(), 2, "{lacks:?}");
+    assert!(lacks.iter().all(|it| !it.comes), "nothing is installed that nobody asked for");
+    assert_eq!(alone.list.sum(&alone.app.desk), None);
+}

@@ -174,10 +174,10 @@ pub fn row_height(ended: &Ended) -> f32 {
     }
     let previews = match pictures {
         0 => 0.,
-        1 => 48.,
-        _ => 130.,
+        1 => 36.,
+        _ => 118.,
     };
-    24. + previews + if names && pictures < BESIDE { 28. } else { 0. }
+    previews + if names && pictures < BESIDE { 28. } else { 0. }
 }
 
 pub fn sign(url: &str) -> Icon {

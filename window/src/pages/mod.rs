@@ -34,6 +34,8 @@ pub mod look_tests;
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
 #[cfg(test)]
+mod shop_tests;
+#[cfg(test)]
 pub mod storm;
 #[cfg(test)]
 pub mod tests;
@@ -244,6 +246,16 @@ pub struct Web {
     doing: HashMap<PageId, (nova_pages::Doing, Option<u64>, Option<std::time::Duration>)>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Named {
+    #[default]
+    Its,
+    /// Of the page before.
+    Before,
+    /// Of the page before, and that was another site.
+    Elsewhere,
+}
+
 /// One page as the window knows it.
 #[derive(Default)]
 struct Page {
@@ -253,6 +265,8 @@ struct Page {
     /// An answer that stands large: whose it is, and the file that it names. It is shut in here too.
     whole: Option<whole::Whole>,
     title: String,
+    /// Whose name that is, while the next page comes.
+    named: Named,
     /// The address and title that its computer knows, and when it can be told the next.
     told: (String, String),
     tell_at: f64,
@@ -414,6 +428,17 @@ pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> boo
 #[cfg(test)]
 pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
     web(nova).known.has_icon(url, png);
+}
+
+/// The person was there then.
+#[cfg(test)]
+pub fn was_then(nova: &mut Nova, address: &str, at: nova_model::Ms) {
+    _ = web(nova).known.came(address, "", at);
+}
+
+/// On how many of the last fourteen days the person was at a page that is one of these.
+pub fn days_at(nova: &Nova, is: impl Fn(&str) -> bool) -> u32 {
+    seen(nova).known.days(nova.desk.now(), is)
 }
 
 pub fn has_sign(nova: &Nova, url: &str) -> bool {
@@ -958,7 +983,9 @@ fn fill_screen(nova: &mut Nova, page: Option<ThingId>) {
 /// Its computer hears where a page went, so that it opens there again. Not each time a title counts up.
 fn remember(nova: &mut Nova) -> Option<f64> {
     let (clock, mut next) = (nova.clock, None);
-    let other = |p: &Page| !p.loading && !p.title.is_empty() && (p.told.0 != p.address || p.told.1 != p.title);
+    // Until it has a name an engine can give the address for one.
+    let is_named = |p: &Page| !p.loading || p.named == Named::Its && words::address(&p.title).is_none();
+    let other = |p: &Page| is_named(p) && !p.title.is_empty() && (p.told.0 != p.address || p.told.1 != p.title);
     let went: Vec<_> = seen(nova)
         .open
         .iter()
@@ -1227,7 +1254,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     }
     // What the engine calls a page of another computer is nobody's word for it.
     let says = match says {
-        Says::Address(at) => Says::Address(files::far::at(nova, thing, &at).unwrap_or(at)),
+        Says::Address(at) if files::far::is_written(&at) => return,
+        Says::Address(at) => {
+            files::far::goes(nova, id, &at);
+            Says::Address(files::far::at(nova, thing, &at).unwrap_or(at))
+        }
         Says::Link { address, front } if far_page::is(&address) => {
             if let Some(path) = files::far::named(nova, thing, &address) {
                 crate::press::in_a_tab(nova, Some(front), move |n| files::far::open(n, thing, path, true));
@@ -1236,6 +1267,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         }
         says => says,
     };
+    if let Says::Loading = says {
+        files::far::loads(nova, id);
+    }
     if let Says::Gives(given) = says {
         return gives::gives(nova, thing, given);
     }
@@ -1262,12 +1296,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             // A question of the site that one has left.
             if known::site(&page.address) != known::site(&address) {
                 (page.starts, page.icon) = (None, None);
+                if page.named == Named::Before {
+                    page.named = Named::Elsewhere;
+                }
             }
             page.address = address;
             zooms::arrives(nova, thing);
             goes_on_there(nova, thing);
         }
-        Says::Title(title) => page.title = title,
+        Says::Title(title) => (page.title, page.named) = (title, Named::Its),
         Says::Icon(icon) => {
             page.icon = icon.as_deref().and_then(pixels);
             if page.mine && (page.loading || !page.has_kept) {
@@ -1280,12 +1317,13 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             page.load = page.load.take().filter(|_| page.came).and_then(loads::Load::stays);
             (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
-            page.took = None;
+            (page.took, page.named) = (None, Named::Before);
         }
         Says::Unproven => page.unproven = page.mine,
         Says::Loaded { ok } => {
             page.loading = false;
             page.came |= ok;
+            page.named = Named::Its;
             // It is there, and nobody asked for a sign-in.
             if ok && web.bound.get(&thing).is_some_and(|it| near::origin(&it.0) == near::origin(&page.address)) {
                 web.bound.remove(&thing);

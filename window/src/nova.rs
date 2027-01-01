@@ -551,6 +551,12 @@ impl Nova {
         self.post.clone()
     }
 
+    /// How many may still say something: what reads a file or a picture is one of them until it has done so.
+    #[cfg(test)]
+    pub fn posts(&self) -> usize {
+        Arc::strong_count(&self.post.wake)
+    }
+
     /// Words for the person that go away by themselves.
     pub fn tell(&mut self, words: impl Into<String>) {
         let words = words.into();

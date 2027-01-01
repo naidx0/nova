@@ -729,3 +729,64 @@ async fn a_file_of_the_person_is_not_written_over_by_one_of_the_same_name() {
         letter.attachments().map(|it| String::from_utf8_lossy(&it.decoded()).trim().to_owned()).collect();
     assert_eq!(files, ["My own page two.", "Page two has a mistake."]);
 }
+
+/// Whether a name is free only the disk knows: some take "ü" in both spellings, or "A" and "a", for one. A file of the letter
+/// that is called so is never written over, and both go.
+#[tokio::test]
+async fn a_name_that_the_disk_has_is_not_free() {
+    let folder = tempfile::tempdir().unwrap();
+    let (one, two) = ("Ueber U\u{308}bung.txt", "Ueber \u{dc}bung.txt");
+    let post = PostOffice::open("abcd", &[&PROOF.replace("proof.txt", two)]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    post.goes_away(true);
+    let it = s.begins(Begins::Forward, Some(talk)).await;
+    let put = |name: &str, words: &str| {
+        let own = folder.path().join(format!("own {words}"));
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join(name), words).unwrap();
+        DoLetter::File { id: it.id, path: own.join(name).display().to_string(), gift: false }
+    };
+    s.does(put(one, "mine")).await.unwrap();
+    post.goes_away(false);
+    let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
+    s.does(again).await.unwrap();
+    s.comes(it.id, |it| !it.comes && it.files.len() == 2).await;
+    // It lies there, though no list names it: the letter did not hear of it yet.
+    let lies = folder.path().join("letters").join(it.id.simple().to_string());
+    fs::write(lies.join("plan.txt"), "of the letter").unwrap();
+    s.does(put("plan.txt", "another")).await.unwrap();
+    assert_eq!(fs::read_to_string(lies.join("plan.txt")).unwrap(), "of the letter");
+    let it = s.letter(it.id).await.unwrap();
+    let words: Vec<_> = it.files.iter().map(|it| fs::read_to_string(lies.join(&it.name)).unwrap()).collect();
+    assert_eq!(words.iter().map(|it| it.trim()).collect::<Vec<_>>(), ["mine", "Page two has a mistake.", "another"]);
+}
+
+/// With a mailbox the files of letters that came go. Those of a letter that somebody writes are none of them.
+#[tokio::test]
+async fn a_look_for_new_letters_leaves_the_files_of_a_letter_that_one_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Desk::open(at, &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let prices = folder.path().join("prices.txt");
+    fs::write(&prices, "Plums 3").unwrap();
+    s.does(DoLetter::File { id: it.id, path: prices.display().to_string(), gift: false }).await.unwrap();
+    let lies = || {
+        let all = walkdir(at);
+        all.iter().any(|it| it.ends_with("prices.txt") && *it != prices)
+    };
+    assert!(lies(), "Nova has its own copy");
+    for _ in 0..2 {
+        s.ask(AskBrain::Now).await.unwrap();
+    }
+    assert!(lies(), "the look took the file out of the letter");
+}
+
+fn walkdir(at: &Path) -> Vec<std::path::PathBuf> {
+    let all = fs::read_dir(at).into_iter().flatten().flatten().map(|it| it.path());
+    all.flat_map(|it| if it.is_dir() { walkdir(&it) } else { vec![it] }).collect()
+}

@@ -237,6 +237,8 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             }
             for (i, words) in card.speaks.iter().enumerate(), key = i { <p class="need-why">{words}</p> }
             <div class="need-shows">{|doc: &mut Document, host| shows(doc, host, nova, through, at, card, reply.is_some())}</div>
+            // Where the letter itself is read, they stand under that.
+            if let (At::Need(Need::Decision(id)), false) = (at, matches!(page.open, Some(super::At::Talk(_)))) && super::attached::has(nova, id) { <div>{|doc: &mut Document, at| super::attached::of_card(doc, at, nova, id)}</div> }
             if let Some((head, lines)) = card.checked.split_first() {
                 <div class="need-checked" role="status">
                     <p class="need-would">if reads { {|doc: &mut Document, at| signs::reads(doc, at)} }<span>{&head.1}</span></p>

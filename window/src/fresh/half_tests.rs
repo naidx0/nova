@@ -155,6 +155,23 @@ fn of_many_tabs_six_stand_there_and_the_rest_one_press_away() {
     assert!(is[1] + is[3] < s.window.nova.wide.max(700.0), "the box is still in sight: {is:?}");
 }
 
+/// The open tabs grow upwards from the box, which is in the middle of its half as in the middle of a page (decided 116).
+#[test]
+fn the_box_is_in_the_middle_of_its_half() {
+    let mut s = Screen::new();
+    sessions(&mut s, &["Labels", "Prices", "Receipt"]);
+    splits(&mut s);
+    for (wide, high) in [(1440.0, 900.0), (1100.0, 800.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(400.0);
+        let (page, paper) = (s.one(".pane.on .fresh .dock"), s.one(".pane.on .fresh .box"));
+        let (page, paper) = (s.rect(page), s.rect(paper));
+        let off = paper[1] + paper[3] / 2.0 - page[1] - page[3] / 2.0;
+        assert!(off.abs() < 1.0, "{off} beside the middle at {wide}: {paper:?} in {page:?}");
+        s.shot(&format!("half-{wide}x{high}"));
+    }
+}
+
 #[test]
 fn a_new_tab_is_as_it_was() {
     let mut s = Screen::new();

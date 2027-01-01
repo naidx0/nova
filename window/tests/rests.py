@@ -10,13 +10,14 @@ One Nova of each program, a pretended agent, and the clocks that people have (th
     woken      how often Windows gave a processor to one of its threads
     writes     how often it handed something to the disk or to a pipe, and `KB` how much
 
-Under each stand its threads that were woken most, by the name that they have, with the same two numbers, and under a window when
-it drew.
+Under each stand its threads that were woken most, by the name that they have, with the same two numbers, under a window when
+it drew, and under an engine what it wrote into its databases and in which second.
 """
 import ctypes, json, os, pathlib, struct, sys, time
 
 import psutil
 from hidden import Control, kernel, user, w
+from new_pages import Pages
 
 for f, a, r in [
     (kernel.OpenProcess, [w.DWORD, w.BOOL, w.DWORD], w.HANDLE), (kernel.CloseHandle, [w.HANDLE], w.BOOL),
@@ -121,12 +122,14 @@ def rest(programs, seconds, states):
             time.sleep(45)
             them = {"engine": engine(at, win.pid), **({"window": psutil.Process(win.pid)} if win.pid else {})}
             had = {who: threads(it.pid) for who, it in them.items()}
+            pages, wrote = Pages(at / "data"), []
             began, was = time.time(), {who: counts(it) for who, it in them.items()}
             while time.time() - began < seconds:
                 # It has a place on this thread, so this thread has to hear what Windows says to it.
                 message = w.MSG()
                 while user.PeekMessageW(ctypes.byref(message), None, 0, 0, 1): user.DispatchMessageW(ctypes.byref(message))
                 time.sleep(0.5)
+                wrote += [f"{time.time() - began:5.1f}  {it}" for it in pages.new()]
             hours = (time.time() - began) / 3600
             for who, it in them.items():
                 now = counts(it)
@@ -137,6 +140,8 @@ def rest(programs, seconds, states):
                 each = [(name, woken - had[who].get(tid, (0, 0, 0))[1], took - had[who].get(tid, (0, 0, 0))[2]) for tid, (name, woken, took) in threads(it.pid).items()]
                 for name, woken, took in sorted(each, key=lambda it: -it[1])[:6]:
                     if woken: print(f"{'':12}{name[:28]:30}ms {took / hours / ms:,.0f} woken {woken / hours:,.0f}", flush=True)
+                if who == "engine":
+                    for it in wrote: print(f"{'':12}{it}", flush=True)
                 if who == "window":
                     drawn = [float(line.split()[3]) - began for line in program.frames.read_text().splitlines() if line.startswith("frame ")]
                     drawn = [at for at in drawn if 0 <= at < hours * 3600]
