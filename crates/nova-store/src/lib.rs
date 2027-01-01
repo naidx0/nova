@@ -328,7 +328,9 @@ impl Store {
         let start = StartId::new();
         tx.execute("UPDATE host SET rev = max(rev, (SELECT coalesce(max(rev), 0) FROM rows))", [])?;
         tx.execute("UPDATE starts SET last = (SELECT rev FROM host) WHERE last IS NULL", [])?;
-        tx.execute("INSERT INTO starts VALUES (?, NULL)", [start.0])?;
+        // In two steps, so that `words_wait_over` takes it for no earlier version: damage to the index must not cost a start.
+        tx.execute("INSERT INTO starts VALUES (?, 0)", [start.0])?;
+        tx.execute("UPDATE starts SET last = NULL WHERE id = ?", [start.0])?;
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
         let (host, rev) = tx.query_row("SELECT id, rev FROM host", [], |r| Ok((HostId(r.get(0)?), r.get(1)?)))?;
         tx.execute("DELETE FROM acts WHERE at < ?", [now() - 90 * 24 * 3600 * 1000])?;
@@ -336,7 +338,7 @@ impl Store {
         moments::tidies(&tx, now())?;
         // Touches what a start needs, so that damage there shows now and not in the middle of the work.
         tx.query_row("SELECT count(*), (SELECT count(*) FROM items WHERE open = 1) FROM rows", [], |_| Ok(()))?;
-        let waits: usize = tx.query_row("SELECT count(*) FROM words_left", [], |r| r.get(0))?;
+        let waits: usize = tx.query_row("SELECT count(*) FROM words_wait", [], |r| r.get(0))?;
         tx.commit()?;
         let (pieces, left) = Pieces::open(&PathBuf::from(format!("{}-words", file.display())))?;
         let growing = HashMap::new();
@@ -721,20 +723,8 @@ impl Store {
         // They stay marked as long as they are not in the index, so this never waits for the disk.
         self.keeps(Keep::Soon)?;
         let tx = self.db.transaction()?;
-        {
-            let mut left = tx.prepare_cached("SELECT key FROM words_left")?;
-            let mut item = tx.prepare_cached("SELECT json FROM items WHERE key = ?")?;
-            for key in left.query_map([], |r| r.get(0))? {
-                let key: i64 = key?;
-                match item.query_row([key], column::<Item>) {
-                    Ok(item) => write::looked_for(&item.body).map_or(Ok(()), |text| write::index(&tx, key, text))?,
-                    // It is gone, or damaged, and that must not cost the others.
-                    Err(e) if is_damage(&e) || matches!(e, rusqlite::Error::QueryReturnedNoRows) => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        }
-        tx.execute("DELETE FROM words_left", [])?;
+        tx.execute("INSERT OR REPLACE INTO words (rowid, text) SELECT key, text FROM words_wait", [])?;
+        tx.execute("DELETE FROM words_wait", [])?;
         tx.commit()?;
         self.left = 0;
         Ok(())

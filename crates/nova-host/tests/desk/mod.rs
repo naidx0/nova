@@ -120,7 +120,7 @@ pub fn program(folder: &Path) -> Command {
 pub fn wait_for_the_index(folder: &Path) -> i64 {
     let db = rusqlite::Connection::open(folder.join("nova.db")).unwrap();
     db.busy_timeout(Duration::from_secs(5)).unwrap();
-    db.query_row("SELECT count(*) FROM words_left", [], |r| r.get(0)).unwrap()
+    db.query_row("SELECT count(*) FROM words_wait", [], |r| r.get(0)).unwrap()
 }
 
 /// What the agent was told so far, a line each.
