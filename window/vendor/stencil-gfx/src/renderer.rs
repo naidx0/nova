@@ -594,7 +594,7 @@ pub struct Raster {
 	comp_knockout:      gpu::Pipeline,
 	comp_mask:          gpu::Pipeline,
 	comp_plus:          gpu::Pipeline,
-	pub(crate) filter:  gpu::Pipeline,
+	filter:             gpu::Pipeline,
 	/// The primitive pipelines of the registered paint kinds, by
 	/// [`PaintKind::slot`]. Each slot is `None` only while Direct3D 11
 	/// phase-2 background warming is still compiling it (the pipeline lives
@@ -1755,7 +1755,7 @@ impl Pipelines {
 	pub(crate) fn filter(&self, device: &gpu::Device, kind: Option<FilterKind>) -> &gpu::Pipeline {
 		kind
 			.and_then(|k| self.filters.get(k.slot()))
-			.map_or(&self.base.filter, |filter| filter.pipeline(device, &self.filter_layout))
+			.map_or_else(|| self.base.filter(), |filter| filter.pipeline(device, &self.filter_layout))
 	}
 
 	/// The liquid glass pass ([`Op::Glass`], `shaders/glass.wgsl`), built
@@ -3093,6 +3093,13 @@ impl Raster {
 		for build in jobs {
 			build();
 		}
+	}
+
+	/// Nova: the program that has all filters in it. It is large.
+	pub(crate) fn filter(&self) -> &gpu::Pipeline {
+		#[cfg(all(test, native))]
+		crate::nova_small_tests::went_over("all filters");
+		&self.filter
 	}
 
 	/// The pipelines a draw with `p` takes, one pass each: its first

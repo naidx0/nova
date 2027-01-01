@@ -2,24 +2,35 @@
 
 use std::{borrow::Cow, cell::RefCell, f32::consts::FRAC_PI_4, sync::Arc};
 
+use parking_lot::Mutex;
 use stencil_color::{Rgba, Rgba8};
 use stencil_math::Affine2;
 
 use crate::{
 	BlendMode, Dash, FillRule, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, Gradient,
 	GradientGeometry, Image, Layer, Mask, Paint, PaintDesc, Path, PathBuilder, Radii, Rect,
-	Renderer, Scene, Shape, ShapeSet, Stop, Vec2, register_paint, renderer::Pipe,
+	Renderer, Scene, Sense, SenseSink, Shape, ShapeSet, Stop, Vec2, register_paint, renderer::Pipe,
 };
 
 thread_local! {
 	/// Each program that this thread drew with.
 	static DREW: RefCell<Vec<Pipe>> = const { RefCell::new(Vec::new()) };
+	/// The same of what goes over a whole part.
+	static WENT_OVER: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn drew(pipe: Pipe) {
 	DREW.with_borrow_mut(|all| {
 		if !all.contains(&pipe) {
 			all.push(pipe);
+		}
+	});
+}
+
+pub fn went_over(with: &'static str) {
+	WENT_OVER.with_borrow_mut(|all| {
+		if !all.contains(&with) {
+			all.push(with);
 		}
 	});
 }
@@ -304,6 +315,67 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 	println!("{most} of 255 at most");
 }
 
+/// Nine boxes, one of them where it says, and what asks how bright it is behind
+/// it.
+fn boxes(ground: Rgba8, one: Rect, asks: Option<&SenseSink>) -> Scene {
+	let mut scene = Scene::new(ground);
+	for n in 0..8 {
+		let it = Rect::new(20.0 + 30.0 * n as f32, 90.0, 20.0, 40.0 + n as f32);
+		scene.fill(it, Radii::all(4.0), &Paint::Solid(color(0x3050ff >> n, 0.9)));
+	}
+	scene.fill(one, Radii::ZERO, &Paint::Solid(color(0xff8000, 1.0)));
+	if let Some(sink) = asks {
+		let over = Rect::new(60.0, 80.0, 120.0, 70.0);
+		let mut layer = Layer::new(over);
+		layer.sense = Some(Sense { id: 1, revision: 0, sink: sink.clone() });
+		scene.push_layer(layer);
+		scene.fill(over, Radii::ZERO, &Paint::Solid(color(0xffffff, 0.1)));
+		scene.pop_layer();
+	}
+	scene
+}
+
+/// What changed is emptied before it is drawn anew, and a menu asks how bright
+/// it is behind it. Both are a few lines of the program of all filters, and
+/// Windows without a card translated all of that for them, four times over.
+#[test]
+fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
+	let gpu = Gpu::new().unwrap();
+	if !gpu.device.info().uses_compact_pipelines() {
+		return;
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let told = Arc::new(Mutex::new(Vec::new()));
+	let sink = SenseSink::new({
+		let told = Arc::clone(&told);
+		move |it| told.lock().push(it.stats)
+	});
+	let [r, g, b] = GROUNDS[1];
+	let ground = Rgba8([r, g, b, 255]);
+	let mut frames = |whole| {
+		renderer.draws_whole(&gpu, whole);
+		[(20.0, None), (90.0, None), (90.0, Some(&sink))].map(|(at, asks)| {
+			let scene = boxes(ground, Rect::new(at, 20.0, 40.0, 30.0), asks);
+			let it = renderer
+				.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [300, 230], 1.0, ground.into())
+				.unwrap();
+			while sink.pending() > 0 {
+				std::thread::yield_now();
+			}
+			(WENT_OVER.take(), it)
+		})
+	};
+	let (small, whole) = (frames(false), frames(true));
+	let with = |all: &[(Vec<&'static str>, _)]| all.iter().map(|it| it.0.clone()).collect::<Vec<_>>();
+	assert_eq!(with(&whole), [vec![], vec!["all filters"], vec!["all filters"]]);
+	assert_eq!(with(&small), [vec![], vec!["one color"], vec!["how bright"]]);
+	for n in 0..3 {
+		assert!(small[n].1 == whole[n].1, "picture {n} is another one");
+	}
+	let told = told.lock();
+	assert!(told.len() == 2 && told[0].is_some() && told[0] == told[1], "{told:?}");
+}
+
 /// How many pieces of 64 KB stand alone in the memory of this program: Windows
 /// without a card keeps one for about each 1,100 bytes of a program that it
 /// translated.
@@ -344,4 +416,39 @@ fn nova_what_windows_translates_without_a_card_is_little() {
 	}
 	let takes = pieces() - before;
 	assert!(takes < 500, "{takes} pieces of 64 KB");
+}
+
+/// Parts of several sizes, one after the other, as a window has them from its
+/// first second on. With the program of all filters that was 80 after two of
+/// them, and 160 in the end.
+#[cfg(windows)]
+#[test]
+fn nova_what_windows_translates_for_a_part_without_a_card_is_little() {
+	let gpu = Gpu::new().unwrap();
+	let info = gpu.device.info();
+	if info.api != crate::gpu::Api::Direct3D11 || info.kind != crate::gpu::AdapterKind::Cpu {
+		return;
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let sink = SenseSink::new(|_| ());
+	let [r, g, b] = GROUNDS[1];
+	let ground = Rgba8([r, g, b, 255]);
+	let mut before = None;
+	for (x, y, w, h, asks) in [
+		(20.0, 20.0, 40.0, 30.0, false),
+		(90.0, 20.0, 40.0, 30.0, false),
+		(0.0, 10.0, 300.0, 64.0, false),
+		(3.0, 5.0, 7.0, 190.0, false),
+		(100.0, 20.0, 1.0, 1.0, true),
+		(0.0, 0.0, 256.0, 64.0, true),
+	] {
+		let scene = boxes(ground, Rect::new(x, y, w, h), asks.then_some(&sink));
+		renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [300, 230], 1.0, ground.into())
+			.unwrap();
+		let before = *before.get_or_insert_with(pieces);
+		println!("{} pieces after {w} by {h}", pieces() - before);
+	}
+	let takes = pieces() - before.unwrap();
+	assert!(takes < 30, "{takes} pieces of 64 KB");
 }
