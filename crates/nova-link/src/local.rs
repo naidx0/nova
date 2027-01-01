@@ -2,7 +2,12 @@ use crate::{Door, Later, Road, Stream};
 use std::{
     io,
     path::{Path, PathBuf},
+    time::Duration,
 };
+use tokio::time::sleep;
+
+/// So long until the next try when nobody could be let in, as when the system has no number left for one more line.
+const AGAIN: Duration = Duration::from_millis(100);
 
 /// The way to the host that owns a data folder on this computer. Only the person who runs it gets in, and only a host
 /// that this same person runs is trusted.
@@ -33,9 +38,17 @@ impl Road for Local {
 
 pub struct LocalDoor(system::Listener);
 
+/// It is open as long as it is there. What goes wrong is between it and one who came, and says nothing about the next.
 impl Door for LocalDoor {
     fn next(&mut self) -> Later<'_, io::Result<Box<dyn Stream>>> {
-        Box::pin(system::next(&mut self.0))
+        Box::pin(async {
+            loop {
+                match system::next(&mut self.0).await {
+                    Err(_) => sleep(AGAIN).await,
+                    came => return came,
+                }
+            }
+        })
     }
 }
 
@@ -65,7 +78,8 @@ mod system {
     pub async fn next(door: &mut Listener) -> io::Result<Box<dyn Stream>> {
         loop {
             let (stream, _) = door.0.accept().await?;
-            if stream.peer_cred()?.uid() == door.1 {
+            // Of who has left before this, a Mac says no name.
+            if stream.peer_cred().is_ok_and(|it| it.uid() == door.1) {
                 return Ok(Box::new(stream));
             }
         }
@@ -236,7 +250,7 @@ mod system {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::fd::AsFd, os::unix::fs::MetadataExt, time::Duration};
+    use std::{fs, os::fd::AsFd, os::unix::fs::MetadataExt};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{UnixListener, UnixSocket, UnixStream},
