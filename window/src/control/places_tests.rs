@@ -203,6 +203,10 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
     let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
     assert_eq!(signs.iter().filter(|it| it.starts_with("Sign in")).count(), 1, "one at a time: {signs:?}");
+    b.run(600.0);
+    let (card, row) = (b.rect(b.one("#whole-card")), b.rect(b.all(".minute-lends .minute-plan")[0]));
+    assert!(card[1] + card[3] + 20.0 <= row[1], "the card lies over the first row: {card:?} {row:?}");
+    assert!(b.all(".minute-ribbon").iter().all(|it| b.rect(*it)[3] == 0.0), "the ribbon lies over the card");
     b.press("#lends-all");
     b.run(300.0);
     assert!(!under(&b, THERE).is_empty(), "all of the same list");
