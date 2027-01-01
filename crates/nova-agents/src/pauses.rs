@@ -749,14 +749,35 @@ mod tests {
 
     /// Measured: with fewer than there are cores the builds took twice as long, held as much, and each waited longer.
     #[test]
-    fn half_of_them_go_on_but_never_fewer_than_before_and_with_room_they_come_back_by_steps() {
-        let of = |many| next(None, true, many, 10).unwrap_or(0);
-        assert_eq!([0, 1, 2, 3, 8, 9, 20, 80].map(of), [0, 2, 2, 2, 4, 5, 10, 10]);
+    fn as_many_go_on_as_there_are_cores_and_with_room_they_come_back_by_steps() {
+        let of = |many| next(None, true, many, 10);
+        assert_eq!([0, 1, 2, 9, 10].map(of), [None; 5], "a core for each");
+        assert_eq!([11, 12, 20, 80].map(of), [Some(10); 4]);
         assert_eq!([1, 2, 4].map(|cores| next(None, true, 9, cores)), [Some(1), Some(2), Some(4)]);
-        assert_eq!([9, 3, 0].map(|many| next(Some(5), true, many, 10)), [Some(5); 3], "the others have their places");
-        assert_eq!(next(Some(5), true, 30, 10), Some(10));
+        assert_eq!([9, 3, 0].map(|many| next(Some(10), true, many, 10)), [Some(10); 3], "the others have their places");
+        assert_eq!(next(Some(20), true, 30, 10), Some(10), "it was short, there was room, and it is short again");
         assert_eq!([4, 8, 16].map(|most| next(Some(most), false, 30, 16)), [Some(8), Some(16), None]);
         assert_eq!(next(None, false, 30, 16), None);
+    }
+
+    /// Measured: one build alone took 456 s in place of 261, for two of its four compilers stood. They keep their places in that
+    /// cargo, which starts no others for them, and half of the computer had nothing to do.
+    #[test]
+    fn a_build_that_runs_alone_never_pauses() {
+        for cores in [1_usize, 2, 4, 10] {
+            let mut pauses = Pauses::default();
+            // Crates end and others begin, and it has never more than there are cores.
+            for (n, many) in [cores, 1, cores.div_ceil(2), cores, 2.min(cores), cores].into_iter().enumerate() {
+                let at = n as Ms * super::STEP;
+                let builds: Vec<Build> = (0..many as u32).map(|it| one(10 * n as u32 + it, 100, false)).collect();
+                pauses.most = next(pauses.most, true, many, cores);
+                if let Some(most) = pauses.most {
+                    pauses.turns(&builds, most, at, super::STEP);
+                }
+                let still = pauses.known.values().filter(|it| it.still).count();
+                assert_eq!(still, 0, "of {many} compilers on {cores} cores");
+            }
+        }
     }
 
     /// The engine's look, of programs that this test found itself. A cargo of somebody else that waits just then would let all
@@ -839,21 +860,21 @@ mod tests {
         let ran: Vec<&Ran> = ran.iter().collect();
         let mut pauses = Pauses::default();
 
-        assert_eq!(look(&mut pauses, false, &ran, 4, 0), 0);
+        assert_eq!(look(&mut pauses, false, &ran, 3, 0), 0);
         assert_eq!(who(&all), [true; 5], "there is memory, and nothing changes");
 
-        assert_eq!(look(&mut pauses, true, &ran, 4, 0), 2);
+        assert_eq!(look(&mut pauses, true, &ran, 3, 0), 2);
         assert_eq!(who(&all), [true, true, true, false, false]);
         assert!(other.goes_on(), "it compiles nothing");
         // Programs come and go, and each time there is a look.
-        assert_eq!(look(&mut pauses, true, &ran, 4, 100), 2);
-        assert_eq!(look(&mut pauses, true, &ran, 4, STEP), 2);
+        assert_eq!(look(&mut pauses, true, &ran, 3, 100), 2);
+        assert_eq!(look(&mut pauses, true, &ran, 3, STEP), 2);
 
         // The oldest is done, and who stood longest has its place.
-        assert_eq!(look(&mut pauses, true, &ran[1..], 4, STEP + 100), 1);
+        assert_eq!(look(&mut pauses, true, &ran[1..], 3, STEP + 100), 1);
         assert_eq!(who(&all)[1..], [true, true, true, false]);
 
-        assert_eq!(look(&mut pauses, false, &ran[1..], 4, 2 * STEP), 0);
+        assert_eq!(look(&mut pauses, false, &ran[1..], 3, 2 * STEP), 0);
         assert_eq!(who(&all)[1..], [true; 4], "there is room again");
     }
 
@@ -965,8 +986,12 @@ mod tests {
         pauses.look(true, &sees(&look, &all.iter().collect::<Vec<_>>(), |_| None), 1, at)
     }
 
-    fn until(what: &str, mut is: impl FnMut() -> bool) {
-        let until = Instant::now() + Duration::from_secs(20);
+    fn until(what: &str, is: impl FnMut() -> bool) {
+        within(20, what, is);
+    }
+
+    fn within(seconds: u64, what: &str, mut is: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(seconds);
         while !is() {
             assert!(Instant::now() < until, "never: {what}");
             sleep(Duration::from_millis(20));
@@ -1396,6 +1421,6 @@ mod tests {
         assert!(writes(&folder.path().join("rustc-0")) && !writes(&folder.path().join("rustc-1")));
         engine.kill().unwrap();
         engine.wait().unwrap();
-        until("it goes on", || writes(&folder.path().join("rustc-1")));
+        within(5, "it goes on", || writes(&folder.path().join("rustc-1")));
     }
 }

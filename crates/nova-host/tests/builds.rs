@@ -51,7 +51,8 @@ async fn compilers_of_an_agent_wait_while_memory_is_short_and_none_of_another_no
     let thing = w.thread_with(pick_of("a")).await;
     let name = format!("rustc{}", std::env::consts::EXE_SUFFIX);
     std::fs::copy(std::env::current_exe().unwrap(), folder.path().join(&name)).unwrap();
-    let many = std::thread::available_parallelism().unwrap().get() / 2 + 2;
+    // More than there are cores, else there is a core for each and none waits.
+    let many = std::thread::available_parallelism().unwrap().get() + 2;
     // The shell stays over it, as cargo does.
     let line =
         format!("{}{name} --exact builds::a_pretended_compiler --nocapture", if cfg!(windows) { "" } else { "./" });
