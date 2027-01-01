@@ -87,6 +87,10 @@ pub struct Plans {
     held: Option<pull::Held>,
     /// The steps that show all of their words, and what tells that they are done.
     open: HashSet<StepId>,
+    /// The lists that show what is done, step by step.
+    done: HashSet<ThingId>,
+    /// The step of an agent's list that shows all of its words.
+    opened: Option<(ThingId, usize)>,
     /// The plans that say all of what they are for.
     whole: HashSet<ThingId>,
     /// Where the person writes one of their own, also while the agent keeps a list for itself.
@@ -247,31 +251,51 @@ fn unfold(nova: &mut Nova, step: StepId) {
     }
 }
 
-/// Every place of the page from the top to the end, as it is read.
+/// It stands with what is done, in one line that one can open. Not where there is still something to decide, nor the one that
+/// somebody writes in or has in the hand.
+fn is_past(nova: &Nova, it: &Plan, step: &Step) -> bool {
+    let plans = nova.see::<Plans>();
+    let held = || {
+        plans.held.is_some_and(|held| held.step == step.id)
+            || matches!(plans.at(it.thing), Some(Field::Step(at) | Field::Done(at)) if at == step.id)
+    };
+    step.state == State::Done
+        && step.wishes.is_empty()
+        && step.old.is_none()
+        // With the last step those that one sees there stay where they are.
+        && (plans.done.contains(&it.thing) || !it.over() && !held())
+}
+
+/// Every place of the page from the top to the end, as it is read: what is done comes first, when one opened that.
 fn fields(nova: &Nova, thing: ThingId) -> Vec<Field> {
     let plans = nova.see::<Plans>();
     let place = plans.pages.get(&thing).map_or(Place::End, |page| page.new);
     let at = plans.at(thing);
-    let mut all = vec![Field::Title, Field::Why];
+    let (mut all, mut left) = (vec![Field::Title, Field::Why], vec![]);
     if place == Place::Top {
-        all.push(Field::New);
+        left.push(Field::New);
     }
-    for step in nova.desk.plan(thing).into_iter().flat_map(|it| &it.steps) {
-        all.push(Field::Step(step.id));
-        // One only reads what is proposed.
-        if step.proposed() {
-            continue;
-        }
-        if !step.done_when.is_empty() && plans.open.contains(&step.id) || at == Some(Field::Done(step.id)) {
-            all.push(Field::Done(step.id));
+    for (it, step) in nova.desk.plan(thing).into_iter().flat_map(|it| it.steps.iter().map(move |step| (it, step))) {
+        let is_past = is_past(nova, it, step);
+        let to = if is_past { &mut all } else { &mut left };
+        if !is_past || plans.done.contains(&thing) {
+            to.push(Field::Step(step.id));
+            // One only reads what is proposed.
+            if step.proposed() {
+                continue;
+            }
+            if !step.done_when.is_empty() && plans.open.contains(&step.id) || at == Some(Field::Done(step.id)) {
+                to.push(Field::Done(step.id));
+            }
         }
         if place == Place::Behind(step.id) {
-            all.push(Field::New);
+            left.push(Field::New);
         }
     }
-    if !all.contains(&Field::New) {
-        all.push(Field::New);
+    if !left.contains(&Field::New) {
+        left.push(Field::New);
     }
+    all.extend(left);
     all
 }
 
@@ -613,13 +637,22 @@ fn place(it: &Plan, step: StepId, after: Option<StepId>) -> Option<Option<StepId
     (after != Some(step) && after != above).then_some(after)
 }
 
+/// This step among those that one sees beside it, in their order.
+fn among(nova: &Nova, it: &Plan, step: StepId) -> Vec<StepId> {
+    it.steps.iter().filter(|other| other.id == step || !is_past(nova, it, other)).map(|it| it.id).collect()
+}
+
 /// One place up or down.
 fn moved(nova: &mut Nova, thing: ThingId, step: StepId, down: bool) {
-    let ids: Vec<StepId> = nova.desk.plan(thing).map_or(vec![], |it| it.steps.iter().map(|step| step.id).collect());
+    let Some(it) = nova.desk.plan(thing) else { return };
+    let ids = among(nova, it, step);
     let Some(at) = ids.iter().position(|id| *id == step) else { return };
     let after = match (down, at) {
         (true, at) if at + 1 < ids.len() => Some(ids[at + 1]),
-        (false, at) if at > 0 => at.checked_sub(2).map(|at| ids[at]),
+        (false, at) if at > 0 => {
+            let above = it.steps.iter().position(|it| it.id == ids[at - 1]);
+            above.and_then(|at| at.checked_sub(1)).map(|at| it.steps[at].id)
+        }
         // It is at the end already.
         _ => return,
     };

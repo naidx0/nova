@@ -3,7 +3,7 @@
 
 use nova_desk::{Doing, Far, Show, Sign, words};
 use nova_model::{
-    StepId, ThingId,
+    StepId, ThingId, called_in_a_row,
     plans::{By, DoPlan, MOST_AT_ONCE, Plan, Set, State, Step, Then},
 };
 use stencil_ui::{Document, Event, Key, NodeId, ui};
@@ -17,6 +17,7 @@ use crate::nova::Nova;
 use crate::press::{drawn, press, taken};
 use crate::rove::several;
 use crate::start::Icon;
+use crate::{marks, signs};
 
 pub const STEP: &str = "Step";
 const RULES: &str = "At a time";
@@ -76,6 +77,7 @@ impl Area for Glass {
             return;
         }
         let it = nova.desk.plan(thing);
+        let head = |doc: &mut Document, at: NodeId| ui!(retain doc, at => <div class="plan-head"><span>{words::OWN_LIST}</span>{|doc: &mut Document, at| makes(doc, at, nova, thing)}</div>);
         ui!(retain doc, self.at =>
             <div class="plan-glass" class:of-rules={matches!(self.what, What::Rules(_))} on:keydown={|doc: &mut Document, ev: &mut Event| arrows(doc, ev)}>
                 match self.what {
@@ -85,7 +87,9 @@ impl Area for Glass {
                     What::Rules(_) => <div class="plan-items">if let Some(it) = it { <div>{|doc: &mut Document, at| of_rules(doc, at, it)}</div> }</div>,
                     What::List(_) => <div class="plan-list-all">
                         // How far it is stands right below, in the line that it was opened from.
-                        if nova.desk.doing(thing).is_some_and(|it| !it.page) { {|doc: &mut Document, at| crate::talk::head::named(doc, at, thing, words::OWN_LIST, "")} }
+                        if nova.desk.doing(thing).is_some_and(|it| !it.page) {
+                            {|doc: &mut Document, at| crate::talk::head::draw(doc, at, thing, words::OWN_LIST, None, &head)}
+                        }
                         <div class="plan-items scrolls"><div>{|doc: &mut Document, at| of_list(doc, at, nova, thing)}</div></div></div>,
                 }
             </div>
@@ -225,7 +229,7 @@ fn of_step(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step) 
     let some = !after.is_empty();
     let after = if some { format!("After {}", words::and(after)) } else { "After other steps".into() };
     let choose = settles && !open && !could(it, step).is_empty();
-    let does = does(it, step);
+    let does = does(nova, it, step);
     ui!(retain doc, at =>
         <div>
             if settles {
@@ -281,8 +285,9 @@ struct Does {
 }
 
 /// What one can do with it now.
-fn does(it: &Plan, step: &Step) -> Vec<Does> {
+fn does(nova: &Nova, it: &Plan, step: &Step) -> Vec<Does> {
     let (thing, id) = (it.thing, step.id);
+    let among = super::among(nova, it, id);
     let set = |set| Act::Plan(DoPlan::Step { thing, step: id, set });
     let mut all = vec![];
     let mut add = |could: bool, key, name, keys, act| {
@@ -297,8 +302,8 @@ fn does(it: &Plan, step: &Step) -> Vec<Does> {
     let stops = (step.at_work() && step.then.is_none()) || step.due;
     add(stops, "stop-step", "Stop this step", "", Act::Plan(DoPlan::Stop { thing, step: Some(id), seen: None }));
     add(step.state != State::Todo && step.then != Some(Then::Again), "again-step", "Do it again", "", Act::Again);
-    add(it.steps.first().is_some_and(|it| it.id != id), "move-up", "Move up", up, Act::Moves(false));
-    add(it.steps.last().is_some_and(|it| it.id != id), "move-down", "Move down", down, Act::Moves(true));
+    add(among.first() != Some(&id), "move-up", "Move up", up, Act::Moves(false));
+    add(among.last() != Some(&id), "move-down", "Move down", down, Act::Moves(true));
     add(rests && !done, "mark-done", "Mark as done", "", set(Set::Done));
     add(rests, "remove-step", "Remove this step", "", set(Set::Gone));
     all
@@ -323,37 +328,103 @@ fn of_rules(doc: &mut Document, at: NodeId, it: &Plan) -> NodeId {
     )
 }
 
-/// The name of the part that begins with this step, and how much of it is done.
-fn part<'a>(it: &Doing<'a>, step: usize) -> Option<(&'a str, String)> {
-    let nth = it.parts.iter().position(|(from, _)| *from == step)?;
-    let end = it.parts.get(nth + 1).map_or(it.steps.len(), |(from, _)| *from);
-    let done = it.steps[step..end].iter().filter(|(far, _)| *far == Far::Done).count();
-    Some((it.parts[nth].1, format!("{done}/{}", end - step)))
+/// Somebody is at this step. At one of an agent's list nobody is while no turn runs.
+pub fn is_now(nova: &Nova, thing: ThingId, it: &Doing, step: usize) -> bool {
+    match it.page {
+        true => matches!(it.steps[step].0, Far::Works | Far::Waits),
+        false => nova.desk.doing(thing).is_some_and(|now| !now.page && now.at == step) && it.steps[step].0 != Far::Done,
+    }
 }
 
-/// The list that the agent keeps for itself, also when all of it is done. Nobody is at a step while no turn runs.
+/// How far a step is, in one sign, the same in the small list and in the opened one.
+pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Doing, step: usize) -> NodeId {
+    if it.page
+        && let Some(own) = nova.desk.plan(thing).and_then(|it| it.real().nth(step))
+    {
+        return super::view::sign(doc, at, nova, thing, own, step + 1);
+    }
+    match is_now(nova, thing, it, step) {
+        true if nova.desk.waits_for_plan(thing).is_some() => marks::draw(doc, at, Sign::Limit, Icon::Limit),
+        true => signs::one_of_many(doc, at, false),
+        false if it.steps[step].0 == Far::Done => ui!(retain doc, at => <i:check/>),
+        false => ui!(retain doc, at => <i class="pl-nth digits">{(step + 1).to_string()}</i>),
+    }
+}
+
+/// All that is done, in one line. A press shows them.
+pub fn done_opens(doc: &mut Document, at: NodeId, thing: ThingId, many: usize, open: bool) -> NodeId {
+    ui!(retain doc, at =>
+        <button id={format!("done-{thing}")} class="plan-of-list past plan-done" aria-expanded={open.to_string()} on:click={press(move |n| {
+            let all = &mut n.my::<Plans>().done;
+            if !all.remove(&thing) { all.insert(thing); }
+        })}><span class="plan-tick"><i:check/></span><span>{words::done(many)}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span></button>
+    )
+}
+
+/// All the words of a step.
+fn words_of<'a>(nova: &'a Nova, thing: ThingId, it: &'a Doing, step: usize) -> &'a str {
+    let plan = || Some(&*nova.desk.plan(thing)?.real().nth(step)?.words);
+    let list = || Some(&*nova.desk.own_list(thing)?.1.phases.iter().flat_map(|it| &it.steps).nth(step)?.text);
+    if it.page { plan() } else { list() }.unwrap_or(&it.steps[step].1)
+}
+
+/// What it is called in a row. What does not fit there fades.
+pub fn name(nova: &Nova, thing: ThingId, it: &Doing, step: usize) -> String {
+    called_in_a_row(words_of(nova, thing, it, step))
+}
+
+/// The list that the agent keeps for itself, also when all of it is done.
 pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let it = nova.desk.list_of(thing);
-    let at_step = nova.desk.doing(thing).filter(|it| !it.page).map(|it| it.at);
-    let limit = nova.desk.waits_for_plan(thing).is_some();
-    let guest = nova.desk.is_guest(thing);
+    let plans = nova.see::<Plans>();
+    let left = it.as_ref().map_or(vec![], Doing::left);
+    let past: Vec<usize> =
+        it.iter().flat_map(|it| (0..it.steps.len()).filter(|at| it.steps[*at].0 == Far::Done)).collect();
+    let (many, open) = (past.len(), left.is_empty() || plans.done.contains(&thing));
+    let rows = |doc: &mut Document, at: NodeId, steps: &[usize]| {
+        let Some(it) = &it else { return at };
+        ui!(retain doc, at =>
+            <ol class="plan-list">
+                for (n, i) in steps.iter().copied().enumerate(), key = i {
+                    <li>
+                        if let Some((name, count)) = part(it, steps, n) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
+                        <button class="plan-of-list" class:past={it.steps[i].0 == Far::Done} class:now={is_now(nova, thing, it, i)} class:whole={plans.opened == Some((thing, i))} on:click={press(move |n| {
+                            let it = &mut n.my::<Plans>().opened;
+                            *it = Some((thing, i)).filter(|_| *it != Some((thing, i)));
+                        })}>
+                            <span class="plan-tick">{|doc: &mut Document, at| mark(doc, at, nova, thing, it, i)}</span>
+                            if plans.opened == Some((thing, i)) { <span>{words_of(nova, thing, it, i)}</span> } else { <span class="fades">{name(nova, thing, it, i)}</span> }
+                        </button>
+                    </li>
+                }
+            </ol>
+        )
+    };
     ui!(retain doc, at =>
         <div>
-            if let Some(it) = &it {
-                <ol class="plan-list">
-                    for (i, (far, words)) in it.steps.iter().enumerate(), key = i {
-                        <li>
-                            if let Some((name, count)) = part(it, i) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
-                            <div class="plan-of-list" class:past={*far == Far::Done} class:now={Some(i) == at_step}>
-                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if Some(i) == at_step && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if Some(i) == at_step { {|doc: &mut Document, at| crate::signs::one_of_many(doc, at, false)} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
-                                <span>{words}</span>
-                            </div>
-                        </li>
-                    }
-                </ol>
-                // Then one can change it, and it goes on step by step.
-                if !guest && !it.over() { <button id="make-plan" class="row" on:click={press(move |n| { n.shut(); take_list(n, thing); })}><span class="fades">{words::MAKE_PLAN}</span></button> }
-            }
+            if many > 0 && !left.is_empty() { {|doc: &mut Document, at| done_opens(doc, at, thing, many, open)} }
+            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| rows(doc, at, &past))}
+            if !left.is_empty() { <div>{|doc: &mut Document, at| rows(doc, at, &left)}</div> }
         </div>
     )
+}
+
+/// Then one can change it, and it goes on step by step.
+pub fn makes(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let could = !nova.desk.is_guest(thing) && nova.desk.list_of(thing).is_some_and(|it| !it.over());
+    ui!(retain doc, at =>
+        <div class="plan-makes">if could { <button id="make-plan" class="act bare" on:click={press(move |n| { n.shut(); take_list(n, thing); })}>{words::MAKE_PLAN}</button> }</div>
+    )
+}
+
+/// The name of the part that begins here, among the steps that are shown, and how much of it is done.
+fn part<'a>(it: &Doing<'a>, shown: &[usize], nth: usize) -> Option<(&'a str, String)> {
+    let of = |step: usize| it.parts.iter().rposition(|(from, _)| *from <= step);
+    let here = of(shown[nth])?;
+    if nth > 0 && of(shown[nth - 1]) == Some(here) {
+        return None;
+    }
+    let ((from, name), end) = (it.parts[here], it.parts.get(here + 1).map_or(it.steps.len(), |(from, _)| *from));
+    let done = it.steps[from..end].iter().filter(|(far, _)| *far == Far::Done).count();
+    Some((name, format!("{done}/{}", end - from)))
 }
