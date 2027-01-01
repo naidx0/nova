@@ -426,6 +426,7 @@ pub fn paper() -> Document {
         let body = ui.body();
         ui.toggle_class(body, "retina-type", true);
     }
+    ui.sheets_are_in();
     ui
 }
 
