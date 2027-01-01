@@ -803,6 +803,7 @@ impl Chat {
                     said.reads = None;
                 }
                 (said.note, said.again, said.back) = match typed.map(|it| &it.state) {
+                    Some(State::Comes) => (None, false, true),
                     Some(State::Away(computer)) => (Some(words::waits_for(computer)), false, true),
                     Some(State::Lost(computer, is)) => (Some(words::lost(computer, is)), false, false),
                     Some(State::Refused(why)) => (Some(words::not_sent(why)), true, true),

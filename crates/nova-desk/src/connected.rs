@@ -943,8 +943,9 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Reach::Away => {
             let says = &d.hosts[at].trouble;
-            // One that answers and lets nobody in says why. One that is silent is mostly asleep.
-            let why = !says.is_empty() && ![nova_model::AWAY, words::SILENT].contains(&&**says);
+            // One that answers and lets nobody in says why, and of one to which no line came about that is all there is to say. One
+            // that is away is mostly asleep.
+            let why = !says.is_empty() && **says != *nova_model::AWAY;
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),

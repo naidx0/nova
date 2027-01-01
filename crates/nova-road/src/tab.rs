@@ -228,6 +228,7 @@ fn unsent(desk: &Desk, thread: ThingId) -> bool {
     let paper = desk.paper(thread);
     !paper.text.is_empty()
         || !paper.files.is_empty()
+        || desk.waits_to_go(thread)
         || desk.talk(thread).any(|row| matches!(row.is, Is::Said(m) if *m.by == Who::Me && m.note.is_some()))
 }
 
@@ -972,6 +973,8 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         Some(Reach::Coming) => "Connecting",
         _ => "Away",
     };
+    // Of one that only does not answer nobody knows that it is away. The word for it is for people, and `reach` for the page.
+    let silent = computers.first().is_some_and(|it| it.reach == Reach::Away && it.words == words::SILENT);
     let current = desk.front().thing();
     let owner = desk.nova().is_some();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
@@ -989,13 +992,13 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let rest = json!({
         "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
         // For the sign of one that is away: the short name, what it is, and when it was here last. A guest hears nothing of that.
-        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen, "silent":c.words == words::SILENT})),
+        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen})),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
         "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
-        "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
+        "reach":reach, "silent":silent, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
         "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         // It rests, and what it waits for can be ended.

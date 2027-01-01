@@ -735,8 +735,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let same = entry.line.trim().trim_end_matches('.') == entry.name.trim().trim_end_matches('.');
     // The sign of its computer says that it is away, and nothing else does.
     let gone = entry.absent.as_ref().filter(|it| !it.engine);
-    let does =
-        if same || entry.line == state || gone.is_some() && entry.line == words::AWAY { "" } else { &*entry.line };
+    let says_it = |word: &str| gone.is_some_and(|it| it.word() == word);
+    let does = if same || entry.line == state || says_it(&entry.line) { "" } else { &*entry.line };
     let waits = nova.desk.waits_for(id);
     // The person's turn: the sign says how it stands, and the thing itself has the second line.
     let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
@@ -746,8 +746,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
     // With one line that sign is at the end, for what was at work.
     let at_end = gone.filter(|_| lines == Lines::One && entry.seen.is_some() && !turn);
-    let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
-    let word = if gone.is_some() && word == words::AWAY { "" } else { word };
+    let stands = if says_it(stands) { "" } else { stands };
+    let word = if says_it(word) { "" } else { word };
     // What it asks and what went wrong say that themselves.
     let says = if wants.is_some() && sign != Sign::New { "" } else { word };
     let stays = if pinned { "Pinned" } else { "" };

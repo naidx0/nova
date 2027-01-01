@@ -419,6 +419,8 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
         }
         return;
     }
+    // One that comes too late is that also before the next picture says so.
+    gives_up(nova);
     let far = &nova.see::<Files>().far;
     if let Some(pending) = far.opens.get(&id) {
         if pending.road != road {

@@ -192,6 +192,8 @@ const LEFT: Ms = 60_000;
 const RESTS: Ms = 300_000;
 /// So long a line may take to come about. Nearly all do in a few seconds, also in a bad net.
 const COMES: Ms = 60_000;
+/// Nobody looks so much later than it wanted to unless this computer slept.
+const LATE: Ms = 5_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -1014,8 +1016,8 @@ impl Desk {
 
     /// The time now. Say it before anything else that happened.
     pub fn time(&mut self, now: Ms) {
-        let slept = now - std::mem::replace(&mut self.now, now) > 2 * COMES;
-        self.comes_no_more(slept);
+        self.now = now;
+        self.comes_no_more();
         self.again_is_over();
         self.comes_back();
         self.tell_edits();
@@ -1343,17 +1345,18 @@ impl Desk {
     }
 
     /// A line that is not there after so long ends the waiting: that computer does not answer, and why nobody knows. Nova goes on
-    /// trying. While this one slept it did not try, so after that it counts anew.
-    fn comes_no_more(&mut self, slept: bool) {
+    /// trying. The window comes back for that moment. Whoever comes much later slept in between and did not try, so it counts
+    /// anew.
+    fn comes_no_more(&mut self) {
         for h in 0..self.hosts.len() {
             let (now, host) = (self.now, &mut self.hosts[h]);
             if host.reach != Reach::Coming || host.road.is_none() {
                 continue;
             }
-            if slept {
-                host.coming = now;
-            } else if now - host.coming >= COMES {
-                self.bye(h, words::SILENT.into());
+            match now - host.coming - COMES {
+                ..0 => {}
+                0..LATE => self.bye(h, words::SILENT.into()),
+                _ => host.coming = now,
             }
         }
     }

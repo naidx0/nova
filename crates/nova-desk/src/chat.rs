@@ -373,6 +373,8 @@ pub(crate) struct Typed {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum State {
     Going,
+    /// It waits for a line that is being made, and there is nothing to say of that yet.
+    Comes,
     /// The name of the computer it waits for.
     Away(String),
     /// It was on its way when the line to this computer broke, so nobody here knows whether it came there.

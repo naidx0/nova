@@ -93,10 +93,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let does = waits.map_or(&*it.line, |it| it.text);
                         let gone = it.absent.as_ref().filter(|it| !it.engine);
                         // Its last line says that whole.
-                        let does = if gone.is_some() && does == words::AWAY { "" } else { does };
+                        let does = if gone.is_some_and(|it| it.word() == does) { "" } else { does };
                         // It says how it stands before what is in it, as the row does: "not just an icon".
                         let stands = if matches!(it.sign, Sign::Works(_)) { "" } else { it.stands(it.sign) };
-                        let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
+                        let stands = if gone.is_some_and(|it| it.word() == stands) { "" } else { stands };
                         let does = if stands.is_empty() && does.is_empty() { words::sign(it.sign) } else { does };
                         let model = match it.kind {
                             Kind::Thread { .. } => marks::listed(&{ let (model, effort) = nova.desk.pick_words(it.id); [model, effort, nova.desk.account_of(it.id).unwrap_or_default().to_owned()] }.each_ref().map(|w| &**w)),
@@ -124,7 +124,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(_, it)| !it.1.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
-                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
+                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
                                 </div>
                             </div>
                         )

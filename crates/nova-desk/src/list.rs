@@ -186,7 +186,7 @@ impl Entry<'_> {
             Sign::Limit => self.limit.as_deref().unwrap_or_default(),
             Sign::Waits => &self.waits,
             Sign::NeedsYou | Sign::Stopped => words::sign(sign),
-            Sign::None | Sign::Seen if self.seen.is_some() => words::AWAY,
+            Sign::None | Sign::Seen if self.seen.is_some() => self.absent.as_ref().map_or(words::AWAY, Absent::word),
             Sign::None | Sign::Seen => {
                 if self.halted {
                     nova_model::STOPPED
@@ -600,10 +600,11 @@ impl Desk {
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.nobody_hears(thing, h);
-        let line = if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
+        let absent = self.absent_from(id);
+        let line = if away && self.waits_to_go(id) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
-            words::AWAY.into()
+            absent.as_ref().map_or(words::AWAY, Absent::word).into()
         } else if self.shows_draft(thing) {
             words::DRAFT.into()
         } else if self.stopping(id) {
@@ -646,7 +647,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
-            absent: self.absent_from(id),
+            absent,
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,

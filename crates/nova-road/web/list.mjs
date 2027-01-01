@@ -1,10 +1,11 @@
+import {reachWord} from "./again.mjs"
 import {absent, ago, asleep, button, clock, close, el, icon, keep, lower, node, reduce, sheet, shut, sign, slides, watcher} from "./kit.mjs"
 
 export function entry(thread, open, gone) {
     const item = button("", () => open(thread.id), "entry")
     item.dataset.state = thread.state
     // The sign of its computer says that it is away, and no word does as well.
-    const word = it => gone && thread.far && it === "Away" ? "" : it
+    const word = it => gone && thread.far && it === reachWord("Away", gone.silent) ? "" : it
     const end = node("span", "edge"), under = node("small", "clip", word(thread.line))
     end.append(sign(thread.state), word(thread.stands) || (thread.then == null ? "" : ago(thread.then)))
     if (thread.since != null) {

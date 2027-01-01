@@ -244,9 +244,10 @@ pub fn face(doc: &mut Document, at: NodeId, mood: Mood, (colour, form): (&str, F
     node
 }
 
-/// What a computer is, dimmed, and the mark that it is away.
-pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind) -> NodeId {
-    ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/><i:{Icon::Away} class="gone-mark"/></span>)
+/// What a computer is, dimmed, and the small mark that it sleeps. Of one that only does not answer nobody knows that, so it has
+/// no mark.
+pub fn asleep(doc: &mut Document, at: NodeId, made: nova_model::computer::Kind, silent: bool) -> NodeId {
+    ui!(retain doc, at => <span class="gone-is"><i:{marks::computer(made)}/>if !silent { <i:{Icon::Away} class="gone-mark"/> }</span>)
 }
 
 /// A computer that is away, the same wherever that is said: its own sign, dimmed, with one small mark, and its short name.
@@ -257,9 +258,8 @@ pub fn gone(doc: &mut Document, at: NodeId, it: &Absent, tells: bool) -> NodeId 
         return ui!(retain doc, at => <span class="fades">{it.says()}</span>);
     }
     let mut heard = NodeId::default();
-    // The small mark says that it sleeps. Of one that only does not answer nobody knows that.
     let node = ui!(retain doc, at =>
-        <span class="gone"><span ref={&mut heard} class="gone-in" role={tells.then_some("img")}>if it.silent { <span class="gone-is"><i:{marks::computer(it.made)}/></span> } else { {|doc: &mut Document, at| asleep(doc, at, it.made)} }<span class="fades">{&it.nick}</span></span></span>
+        <span class="gone"><span ref={&mut heard} class="gone-in" role={tells.then_some("img")}>{|doc: &mut Document, at| asleep(doc, at, it.made, it.silent)}<span class="fades">{&it.nick}</span></span></span>
     );
     if tells {
         for (node, attribute) in [(node, "title"), (heard, "aria-label")] {

@@ -29,6 +29,11 @@ impl Absent {
         if self.engine { words::ENGINE_AWAY.into() } else { format!("{} {}", self.nick, words::is_gone(self.silent)) }
     }
 
+    /// The same in one word, where its name stands already.
+    pub fn word(&self) -> &'static str {
+        if self.silent { words::SILENT } else { words::AWAY }
+    }
+
     /// Beside that, what it means: the reason that it gave, or that what one sends waits.
     pub(crate) fn means(&self) -> &str {
         match () {
