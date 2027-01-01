@@ -2264,7 +2264,8 @@ impl Desk {
             let shown = &self.rows;
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
-                row = apply(&sending.act, row, sending.at);
+                // All times in the row are by the clock of its computer.
+                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));
