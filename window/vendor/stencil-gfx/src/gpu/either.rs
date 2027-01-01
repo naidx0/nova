@@ -574,6 +574,10 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 		each!(&self.raw, device => device.allocated(), device.allocated())
 	}
 
+	fn trim(&self) {
+		each!(&self.raw, device => device.trim(), device.trim());
+	}
+
 	unsafe fn surface(
 		&self,
 		target: SurfaceTarget,

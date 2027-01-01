@@ -25,7 +25,7 @@ use windows::{
 				DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
 				DXGI_ERROR_DRIVER_INTERNAL_ERROR, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
 				DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1,
-				IDXGIAdapter3, IDXGIFactory2,
+				IDXGIAdapter3, IDXGIDevice3, IDXGIFactory2,
 			},
 		},
 	},
@@ -999,6 +999,18 @@ impl backend::Device<Direct3D11> for Device {
 			total += info.CurrentUsage;
 		}
 		Some(total)
+	}
+
+	fn trim(&self) {
+		let mut immediate = self.0.immediate.lock();
+		immediate.clear_state();
+		// SAFETY: the context's lock is held, and no frame is under way
+		// under it.
+		unsafe { immediate.context.Flush() };
+		if let Ok(device) = self.0.device.cast::<IDXGIDevice3>() {
+			// SAFETY: a hint to the driver, allowed at any time.
+			unsafe { device.Trim() };
+		}
 	}
 
 	unsafe fn surface(&self, target: SurfaceTarget) -> Result<Surface, Error> {

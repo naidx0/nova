@@ -999,6 +999,10 @@ const LARGE: u64 = 1 << 20;
 const LARGE_FRAMES: u64 = 4;
 /// Nova: [`SPARE_AGE`] of a [`LARGE`] target.
 pub(crate) const LARGE_AGE: Duration = Duration::from_secs(1);
+/// Nova: how long after the last frame a driver is told that nothing is drawn
+/// for now. It takes back tens of megabytes then, and makes them anew for the
+/// next frame.
+pub(crate) const TRIM_AGE: Duration = Duration::from_secs(30);
 /// Idle frames before releasing a canvas's idle frame streams (~2.5s at
 /// 120Hz).
 const STREAM_IDLE_FRAMES: u64 = 300;

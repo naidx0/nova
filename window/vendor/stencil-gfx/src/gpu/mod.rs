@@ -864,6 +864,12 @@ impl<B: Backend> Device<B> {
 		self.0.raw.allocated()
 	}
 
+	/// Nova: tells the driver that nothing is drawn for now, so it gives
+	/// back what it keeps for the next picture.
+	pub fn trim(&self) {
+		self.0.raw.trim();
+	}
+
 	/// A surface presenting to `target`.
 	///
 	/// # Safety

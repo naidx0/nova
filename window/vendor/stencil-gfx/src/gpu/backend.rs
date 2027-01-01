@@ -316,6 +316,10 @@ pub trait Device<B: Backend>: Threaded + Debug + 'static {
 		None
 	}
 
+	/// Nova: nothing was drawn for a while. A driver keeps what it once
+	/// needed the most for a picture until it is told that.
+	fn trim(&self) {}
+
 	/// A surface presenting to `target`.
 	///
 	/// # Safety

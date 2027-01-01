@@ -39,7 +39,7 @@ use crate::{
 	atlas::{Atlas, AtlasGeometry, GlyphPass},
 	canvas::{
 		Access, Canvas, Compose, Encoding, Env, FragViews, Fragments, LARGE_AGE, Piece, Published,
-		Recorded, Recycler, Rendered, View, spare_for,
+		Recorded, Recycler, Rendered, TRIM_AGE, View, spare_for,
 	},
 	custom::{FilterDesc, FilterKind, PaintDesc, PaintKind},
 	damage::mix,
@@ -1151,6 +1151,9 @@ pub struct Renderer {
 	/// When the last window frame was handed over, until its canvases were
 	/// put to rest ([`Self::trim_pools`]).
 	ended:                    Option<web_time::Instant>,
+	/// Nova: when the last window frame was handed over, until the driver is
+	/// told that this window rests ([`Self::trim_driver`]).
+	untold:                   Option<web_time::Instant>,
 	/// GPU frame timer ([`Renderer::set_gpu_timing`]).
 	gpu_timer:                Option<crate::timing::GpuTimer>,
 	/// Target of [`Renderer::render_offscreen`].
@@ -3665,6 +3668,7 @@ impl Renderer {
 			scratch: Vec::new(),
 			fragments: Fragments::default(),
 			ended: None,
+			untold: None,
 			gpu_timer: None,
 			offscreen: None,
 			drawn: None,
@@ -4085,7 +4089,29 @@ impl Renderer {
 			.and_then(crate::gpu::metal::Spares::trim);
 		#[cfg(not(target_os = "macos"))]
 		let surfaces = None;
-		[hidden, rest, spare, surfaces].into_iter().flatten().min()
+		let driver = self.trim_driver(now);
+		[hidden, rest, spare, surfaces, driver]
+			.into_iter()
+			.flatten()
+			.min()
+	}
+
+	/// Nova: [`TRIM_AGE`] after the last window frame, tells the driver that
+	/// this window rests. Returns how long until then (`None`: done).
+	fn trim_driver(&mut self, now: web_time::Instant) -> Option<std::time::Duration> {
+		let rests = now.saturating_duration_since(self.untold?);
+		let age = std::env::var("NOVA_TRIM")
+			.ok()
+			.and_then(|it| it.parse().ok())
+			.map_or(TRIM_AGE, std::time::Duration::from_secs);
+		let left = age.checked_sub(rests).filter(|left| !left.is_zero());
+		if left.is_none() {
+			self.untold = None;
+			let begins = web_time::Instant::now();
+			self.root.device.trim();
+			eprintln!("TRIM took {:?}", begins.elapsed());
+		}
+		left
 	}
 
 	/// Once no window frame was handed over for [`crate::canvas::SPARE_AGE`] at `now`, puts
@@ -5310,6 +5336,7 @@ impl Renderer {
 	fn end_canvases(&mut self, at: web_time::Instant) {
 		let frame = self.sh.frame;
 		self.ended = Some(at);
+		self.untold = cfg!(windows).then_some(at);
 		self.trim_spares(web_time::Instant::now());
 		self.root.end_frame(&self.sh, frame, at);
 		self.fragments.end_frame(&self.sh, frame, at, true);
