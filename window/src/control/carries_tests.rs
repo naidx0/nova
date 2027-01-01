@@ -180,7 +180,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert_eq!(line(&b).1, ["Choose", "Sync"]);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Sync 9");
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Sync 8", "of tea both stay, so nothing comes");
     // All of it has no room at once, so one sees what kinds there are and opens the one that matters. Of two that differ one
     // sees both.
     assert_eq!((b.all(".yes-group-in").len(), b.each(".differs .yes-pick-name")), (1, vec!["tea".to_owned()]));
@@ -429,7 +429,7 @@ fn whoever_chooses_sees_both_sides_and_takes_the_other_one() {
     visits(&mut b, "1 only on Studio, 3 different");
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.says(".yes-title"), b.says("#yes")), ("Sync with Studio".into(), "Sync 4".into()));
+    assert_eq!((b.says(".yes-title"), b.says("#yes")), ("Sync with Studio".into(), "Sync 3".into()));
     assert_eq!(b.each(".differs-heads > span"), ["Laptop", "Studio"]);
     assert_eq!(b.each(".differs .yes-pick-name"), ["soup", "tea", "Lines per session"]);
     let whys = ["Newer, changed today", "Newer, changed today", "Same age, both stay"];
@@ -448,12 +448,22 @@ fn whoever_chooses_sees_both_sides_and_takes_the_other_one() {
     b.press("#side-0-0-here");
     b.run(300.0);
     assert_eq!((lit(&b)[0].as_str(), b.each(".differs .yes-pick-under")[0].as_str()), ("", "Both stay"));
-    let there = b.one("#side-0-2-there");
-    b.window.ui.scroll_into_view(there, ScrollBlock::Nearest);
-    b.run(200.0);
-    b.press_with(there, PointerButton::Primary);
-    b.run(300.0);
-    assert_eq!(b.says("#yes"), "Sync 4");
+    let reaches = |b: &mut Screen, what: &str| {
+        let it = b.one(what);
+        b.window.ui.scroll_into_view(it, ScrollBlock::Nearest);
+        b.run(200.0);
+        b.press_with(it, PointerButton::Primary);
+        b.run(300.0);
+    };
+    assert_eq!(b.says("#yes"), "Sync 2", "tea goes and stock comes");
+    // That all stays as it is can be said too, and then no number promises anything.
+    reaches(&mut b, "#side-0-1-here");
+    reaches(&mut b, "#yes-pick-1-0");
+    assert_eq!((b.says("#yes"), b.window.ui.attr(b.one("#yes"), "disabled").is_none()), ("Sync".into(), true));
+    reaches(&mut b, "#side-0-1-here");
+    reaches(&mut b, "#yes-pick-1-0");
+    reaches(&mut b, "#side-0-2-there");
+    assert_eq!(b.says("#yes"), "Sync 3");
     b.press("#yes");
     b.until("all of it", |s| line(s).0 == "Lines per session and stock came from Studio, tea went there");
     b.until("the setting", |s| is(s, "lines") == "3");
