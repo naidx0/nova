@@ -223,6 +223,25 @@ fn nothing_in_the_list_moves_when_a_session_begins_or_ends_its_work() {
     }
 }
 
+/// The pointer goes over the slim list, and the keys make it whole under it. A tile is 36 high, and no row stays as high as that.
+#[test]
+fn a_list_that_becomes_whole_under_the_pointer_has_both_lines() {
+    let mut s = a_list(false);
+    s.window.nova.act(|d| d.make_slim(true));
+    s.run(600.0);
+    let tile = s.all(".list .session")[3];
+    s.over(tile);
+    s.run(300.0);
+    s.window.nova.act(|d| d.make_slim(false));
+    s.run(600.0);
+    s.over(row(&s, "Token usage of last week"));
+    s.run(300.0);
+    for it in MINE.iter().chain(&DESKTOP).filter(|it| !matches!(it.2, Mark::Asks) && it.1 != SETTLED) {
+        let high = s.rect(row(&s, it.1))[3];
+        assert_eq!((high, words(&s, it.1, ".works-in").len()), (58.0, 1), "{}", it.1);
+    }
+}
+
 /// Who helps stood alone at the right, with nothing before them.
 #[test]
 fn where_no_folder_is_named_the_computer_begins_the_line_also_beside_those_who_help() {
