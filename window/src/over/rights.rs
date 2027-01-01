@@ -252,6 +252,11 @@ pub fn changed(news: &News) -> bool {
     news.own::<Page>()
 }
 
+/// To the first line there that asks for something.
+pub fn to_what_lacks(nova: &mut Nova) {
+    control::to_row(nova, List::Computers, false, ".right-line button".into());
+}
+
 /// Over the box of that talk.
 pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let what = nova.see::<Page>().wants.iter().find(|it| it.0 == thing && !has(nova, it.1)).map(|it| it.1);
@@ -261,7 +266,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <div class="lacks" role="status"><i:{if what == Right::See { Icon::Monitor } else { Icon::Pointer }}/>
                     <span class="fades lacks-says right-says">{if what == Right::See { "This Mac does not show Nova the screen yet" } else { "This Mac does not let Nova press in programs yet" }}</span>
                     <div class="lacks-acts">
-                        <button class="act main right-shows" on:click={press(|n| control::open(n, List::Computers))}>"Allow it"</button>
+                        <button class="act main right-shows" on:click={press(to_what_lacks)}>"Allow it"</button>
                         <button class="act bare" on:click={press(move |n| n.my::<Page>().wants.retain(|it| it.0 != thing))}>"Not now"</button>
                     </div>
                 </div>
@@ -273,13 +278,13 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 /// Nova starts. A Mac opens it anew for a yes, and whoever was at that finds the page again.
 pub fn again(nova: &mut Nova) {
     if cfg!(target_os = "macos") && both(|b| b.set.allows) {
-        control::open(nova, List::Computers);
+        to_what_lacks(nova);
     }
 }
 
 /// From the small window, when something is missing.
 pub fn shows(nova: &mut Nova) {
-    then(nova, |_, host| large(host, |n| control::open(n, List::Computers)));
+    then(nova, |_, host| large(host, to_what_lacks));
 }
 
 /// The page is in front of the person, so the keys are tried there.

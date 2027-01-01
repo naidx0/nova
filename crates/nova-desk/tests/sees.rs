@@ -14584,6 +14584,9 @@ fn nothing_stays_of_a_computer_that_i_took_away() {
     assert!(desk.thing(there).is_none() && desk.rows(there) == 0 && desk.thing(here).is_some());
     assert!(!desk.tabs().iter().any(|tab| tab.look.name == "Refunds"), "its tab");
     assert_eq!(desk.own_computers().len(), 1);
+    // Nobody asks for it on each new tab from then on.
+    let steps = nova_desk::steps::Steps::new(desk.later_steps(), |_| nova_desk::steps::How::Open);
+    assert!(!steps.is_open(nova_desk::steps::Step::Computer), "taken away is \"Not now\"");
     let kept: Vec<_> = w.app.disk.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
     assert!(!kept.iter().any(|k| k.contains("Refunds") || k.contains("goes out when")));
     let learned = String::from_utf8_lossy(&w.app.disk["habits"]);

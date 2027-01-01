@@ -247,6 +247,10 @@ impl Desk {
             self.put(id, h, None);
         }
         self.asked.retain(|_, (at, _)| *at != h);
+        // Whoever takes their other computer away wants none now.
+        if !self.hosts[h].room() && !self.hosts[h].over {
+            self.taste.put_off.later(crate::steps::Step::Computer);
+        }
         let host = &mut self.hosts[h];
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
         let id = host.id.take();

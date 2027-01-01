@@ -16,6 +16,7 @@ use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
 use crate::over::rights::{self, ALLOWS};
+use crate::pages::IMPORTED;
 use crate::press::{choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
 use crate::setup::OFF;
@@ -28,7 +29,7 @@ const SHOW: &str = "Show in Finder";
 const SHOW: &str = "Show in Explorer";
 
 /// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
-const OTHERS: [(&str, &str, List, bool, &str); 12] = [
+const OTHERS: [(&str, &str, List, bool, &str); 14] = [
     ("Set up", "start begin onboarding", List::SetUp, false, ""),
     (
         "Connections",
@@ -38,7 +39,10 @@ const OTHERS: [(&str, &str, List, bool, &str); 12] = [
         "",
     ),
     ("Keys", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
-    ("Computers", "computer mac pc", List::Computers, false, ""),
+    // As it was called before its pages had names of their own.
+    ("General", "", List::Appearance, false, ""),
+    ("Computers", "computer this mac pc nova", List::Computers, false, ""),
+    (IMPORTED, "forget remove brought visits pages", List::Browser, false, "#forget-imported"),
     (
         ALLOWS,
         "permissions screen recording accessibility microphone camera press listen allow",
@@ -94,6 +98,16 @@ pub fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
     node
 }
 
+/// Whoever pressed something that they found is still in what they looked for, and leaves that first.
+pub fn leaves_what_was_found(doc: &mut Document, ev: &mut Event) {
+    let field = crate::press::drawn(doc, "#settings-find").filter(|it| !doc.input_value(*it).is_empty());
+    if let Some(field) = field.filter(|_| ev.key == Some(Key::Escape)) {
+        doc.focus(field);
+        hand(doc, |n| change(n, |page, _| page.seeks.clear()));
+        ev.prevent();
+    }
+}
+
 /// All that fits what is looked for, from every page: a setting as it can be pressed there, and of the rest the way to it.
 pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let all = nova.desk.settings_for(&page.seeks);
@@ -109,13 +123,14 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
             && (name != ALLOWS || cfg!(target_os = "macos"))
             && (name != OFF || crate::setup::can_go())
+            && (name != IMPORTED || crate::pages::has_imported(nova))
     };
     let ways: Vec<_> = OTHERS.into_iter().filter(|it| there(it.2, it.0) && fits(it.0, it.1)).collect();
     ui!(retain doc, at =>
         <div class="settings-page">
             for it in all.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
             for (name, _, list, rare, what) in ways.iter().copied(), key = name {
-                <button class="row settings-goes-there" on:click={press(move |n| if what.is_empty() { super::open(n, list) } else { super::to_row(n, list, rare, format!(".settings-page {what}")) })}>
+                <button class="row settings-goes-there" on:click={press(move |n| super::to_row(n, list, rare, if what.is_empty() { ".set-list.on".into() } else { format!(".settings-page {what}") }))}>
                     <span class="fades">{name}</span><i:{Icon::ChevronRight12} class="caret"/></button>
             }
             if all.is_empty() && ways.is_empty() { <p class="settings-none" role="status">"Nothing by that name"</p> }
