@@ -128,6 +128,29 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-side"));
 }
 
+/// The page opens where the pointer lies, and a service asks for its sign-in only a moment after it came. Its line comes all
+/// the same: the head said "needs you", and there was nothing to press until the pointer went away.
+#[test]
+fn what_one_just_connected_gets_its_line_also_under_a_pointer_that_rests() {
+    let site: Arc<Orchard> = Orchard::open();
+    let mut s = arrives(0);
+    site.holds(true);
+    super::tests::connects(&mut s, &site.link());
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet that it wants a sign-in: {}", s.says(".shop-side"));
+    site.holds(false);
+    s.until("its sign-in waits", |s| {
+        s.window.nova.desk.servers()[0].login == Some(nova_model::servers::Login::Waiting)
+    });
+    s.run(400.0);
+    assert_eq!(s.each(".shop-needs .shop-need .act"), ["Cancel"], "{}", s.says(".shop-side"));
+}
+
 /// At most one screen, also with six that need the person and with all that could help.
 #[test]
 fn the_first_page_is_one_screen() {
