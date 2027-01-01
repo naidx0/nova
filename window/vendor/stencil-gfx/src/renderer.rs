@@ -3712,6 +3712,17 @@ impl Renderer {
 		self.gpu_timer.is_some()
 	}
 
+	/// Nova: draws all of it anew, with the whole programs on every card or as
+	/// this one wants it again. For a test that puts both side by side.
+	#[doc(hidden)]
+	pub fn draws_whole(&mut self, gpu: &Gpu, whole: bool) {
+		self.finish_shown();
+		gpu::WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
+		self.root = Canvas::new(&gpu.device);
+		self.scratch.clear();
+		self.fragments = Fragments::default();
+	}
+
 	/// Every canvas: the root, the scratch canvases and the fragments'.
 	fn canvases_mut(&mut self) -> impl Iterator<Item = &mut Canvas> {
 		std::iter::once(&mut self.root)

@@ -1142,6 +1142,15 @@ impl Screen {
         drawn(&mut self.window.ui, gpu, renderer)
     }
 
+    /// The same picture again, drawn with the large programs that only a graphics card gets.
+    pub fn image_of_a_card(&mut self) -> stencil_ui::gfx::Image {
+        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
+        renderer.draws_whole(gpu, true);
+        let image = drawn(&mut self.window.ui, gpu, renderer);
+        renderer.draws_whole(gpu, false);
+        image
+    }
+
     /// The first sign of this line, where it lies on the screen. It stands on the ground of the line, and in no box of its own.
     pub fn bare_sign(&mut self, line: NodeId) -> [f32; 4] {
         let says = self.window.ui.text_content(line);

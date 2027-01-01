@@ -118,6 +118,8 @@ mod six;
 mod sleeps_tests;
 #[cfg(test)]
 mod slides;
+#[cfg(test)]
+mod small_tests;
 mod start;
 mod stood;
 mod table;

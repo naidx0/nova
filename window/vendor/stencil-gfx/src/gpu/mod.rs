@@ -116,6 +116,7 @@ use stencil_math::Rect;
 pub use self::either::{Draws, Either, Pairable};
 #[cfg(target_os = "linux")]
 pub use self::types::NativeDisplay;
+pub(crate) use self::types::WHOLE;
 pub use self::{
 	backend::{Sendable, Threaded},
 	faults::Faults,
