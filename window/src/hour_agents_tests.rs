@@ -552,9 +552,6 @@ fn at_its_limit(wide: f32, words: &str) {
         h.press_says("button", "Use the id for the card and the voucher");
         h.step("its-steps");
     }
-    h.press_says("button", "Go on at");
-    h.lives(1500.0);
-    h.step("told-to-go-on");
     h.time_goes(15);
     // The engine looks at what is due twice a minute.
     h.lives(34_000.0);

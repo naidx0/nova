@@ -706,6 +706,12 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/watches" => page("<h1>Here</h1><script>const says=()=>fetch('/is-'+document.visibilityState+'-'+document.hasFocus(),{keepalive:true});says();document.addEventListener('visibilitychange',says);onfocus=onblur=says</script>"),
         // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
         "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
+        "/pass-late" => {
+            std::thread::sleep(Duration::from_secs(3));
+            answer("/pass", query, body, cookie, port)
+        }
+        // The same, and it keeps its pass where this entry of the tab's history is.
+        "/pass-in-history" => page("<p id=out></p><button onclick=\"history.replaceState('4711','');location.reload()\">Sign in</button><script>out.textContent=history.state??'nobody'</script>"),
         // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
         "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
         // One finger-wide target as large as the page, and a picture that comes late.

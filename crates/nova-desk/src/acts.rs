@@ -171,6 +171,7 @@ impl Sending {
                     | Act::Panels { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
+                    | Act::Resumes { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
                     | Act::AgentMay { .. }
@@ -323,6 +324,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
+        (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
         (Act::Nick { nick, .. }, Row::Thing(thing)) => thing.nick = (!nick.is_empty()).then(|| nick.clone()),
@@ -477,8 +479,12 @@ impl Desk {
         }
         // A link to a service that could help has a line over the box.
         let link = asked(&slip.text) != asked(text);
-        // An answer is given by its number or its name, which shows.
-        let gives = |text: &str| text.trim().parse::<u8>().is_ok() || answers.contains(&text.trim().to_lowercase());
+        // An answer is given by its number or its name, of more than nine also by its first letters, and that shows.
+        let gives = |text: &str| {
+            let text = text.trim().to_lowercase();
+            let begins = |it: &String| *it == text || answers.len() > 9 && it.starts_with(&text);
+            text.parse::<u8>().is_ok() || !text.is_empty() && answers.iter().any(begins)
+        };
         let gives = gives(&slip.text) || gives(text);
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);

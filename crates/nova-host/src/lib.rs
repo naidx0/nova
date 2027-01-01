@@ -269,6 +269,8 @@ pub struct Limits {
     pub gives: Duration,
     /// How long a window has to say how many are saved here. It asks nobody.
     pub counts: Duration,
+    /// How long the programs of an engine before this one may take to be gone.
+    pub before: Duration,
 }
 
 impl Limits {
@@ -328,6 +330,7 @@ impl Default for Limits {
             paired: Duration::from_secs(60),
             gives: Duration::from_secs(3 * 60),
             counts: Duration::from_secs(10),
+            before: GONE,
         }
     }
 }
@@ -444,6 +447,9 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The programs of an engine that was killed have ended, see `those_before_are_gone`.
+    #[cfg(unix)]
+    gone: tokio::sync::OnceCell<()>,
     /// The person stopped it, and nothing comes in its place.
     stops: AtomicBool,
     control: decisions::Control,
@@ -750,6 +756,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        #[cfg(unix)]
+        gone: Default::default(),
         stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -770,14 +778,17 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         errands: AtomicBool::new(true),
         _lock: lock,
     });
+    let mut running = JoinSet::new();
+    {
+        let host = host.clone();
+        running.spawn(async move { host.those_before_are_gone().await });
+    }
     host.clean_plugins();
     host.settle_skills();
     host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    #[cfg(unix)]
-    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
     there::says(&host.folder);
@@ -785,7 +796,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     servers::cut(&host);
     awake::tells(&host);
 
-    let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
@@ -1907,9 +1917,10 @@ impl Host {
                 | Get::Elsewhere(_)
                 | Get::Show { .. }
                 | Get::Sessions
+                | Get::SessionsThere
         );
         let here = |w: &Window| w.is_here() && !w.command;
-        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+        if matches!(get, Get::Sessions | Get::SessionsThere) && !self.core().windows.get(&window).is_some_and(here) {
             return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
         }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -2044,6 +2055,9 @@ impl Host {
             }),
             Get::Sessions => {
                 spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
+            }
+            Get::SessionsThere => {
+                spawn_blocking(move || give(Ok(Got::SessionsThere(host.old_ones_are_there()))));
             }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
@@ -2399,20 +2413,29 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    /// Until the programs of an engine that was killed have ended. Each session waits for it before it has one of its own, else a
+    /// talk would run twice for a moment. Nobody else has to.
     #[cfg(unix)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let until = Instant::now() + GONE;
-        loop {
-            // Another engine on this computer has sessions of its own.
-            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
-            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
-            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
-                return;
+        let look = async || {
+            let until = Instant::now() + self.limits.before;
+            loop {
+                // Another engine on this computer has sessions of its own.
+                let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+                let ours =
+                    |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+                if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
             }
-            sleep(Duration::from_millis(10)).await;
-        }
+        };
+        self.gone.get_or_init(look).await;
     }
+
+    /// Its job ended them with it.
+    #[cfg(windows)]
+    async fn those_before_are_gone(self: &Arc<Self>) {}
 
     fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
@@ -2505,6 +2528,7 @@ impl Host {
     /// One session at work. When that breaks its program is gone with it. The session says so, or begins again once with a
     /// message that nobody has had, and it holds no place and no engine any more.
     async fn runs_worker(self: Arc<Self>, thing: ThingId, worker: Worker) {
+        self.those_before_are_gone().await;
         if loops::whole(worker.work()).await.is_none() {
             // On a full disk, for example.
             while self.goes_on_after(thing).is_err() {

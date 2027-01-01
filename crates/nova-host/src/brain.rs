@@ -159,8 +159,9 @@ pub struct Inbox {
     sits: Mutex<(Vec<Sits>, Option<(HostId, Ms)>)>,
 }
 
-/// Goes up when a mailbox says something more of each letter. 1: whether it is important there.
-const MARKS: u8 = 1;
+/// Goes up when a mailbox says something more of each letter. 1: whether it is important there. 2: who else got it, and
+/// where its answers go.
+const MARKS: u8 = 2;
 
 /// How far a mailbox was read.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -194,6 +195,8 @@ fn letters_in(came: &Value) -> Vec<Came> {
             auto: one["auto"] == true,
             important: one["important"].as_bool(),
             aside: one["aside"] == true,
+            others: one["others"].as_u64().and_then(|it| it.try_into().ok()),
+            back: text(one, "back"),
             url: one["url"].as_str().map(str::to_owned),
             to: one["tos"].as_array().into_iter().flatten().filter_map(|it| Some(it.as_str()?.to_owned())).collect(),
             ..Came::default()

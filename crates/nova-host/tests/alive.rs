@@ -197,6 +197,41 @@ async fn five_stay_ready_also_of_agents_that_do_not_say_what_they_left() {
     assert!(all.iter().all(|(thing, _)| w.notes(*thing).is_empty()), "nothing ended with them");
 }
 
+/// A program of an engine that was killed takes a moment to end. A talk has to wait for that, else two are at work in it. But
+/// the person waited, too, with an empty list, and at each other start until all programs of the computer were looked at.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_list_does_not_wait_for_what_an_engine_before_left_and_each_talk_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let limits = || Limits { before: LONG_ENOUGH * 10, ..Limits::default() };
+    let host = Here::with(folder.path(), &[&a], limits());
+    let mut w = Window::open(folder.path());
+    let (thing, _) = worked(&mut w, &mut programs).await;
+    w.close().await;
+    drop(host);
+    // It ends when the other end of its line does.
+    let mut left = std::process::Command::new("/bin/sh")
+        .args(["-c", "read -r _; true", "nova-watch", "1", &thing.to_string()])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let _host = Here::with(folder.path(), &[&a], limits());
+    let mut w = Window::open(folder.path());
+    w.until("the list", |w| w.things.contains_key(&thing)).await;
+    w.look_at(thing).await;
+    w.say(thing, "and now?").await;
+    w.wait(300).await;
+    assert!(programs.none(), "two at once");
+    drop(left.stdin.take());
+    left.wait().unwrap();
+    let mut p = programs.next().await;
+    assert_eq!(p.resume.as_deref(), Some("a-talk"));
+    p.answer("Here.").await;
+    w.ended(thing, 2).await;
+}
+
 /// The same for the one that nobody looks at.
 #[tokio::test]
 async fn an_agent_that_does_not_say_what_it_left_leaves_its_folder_as_soon_as_the_others() {

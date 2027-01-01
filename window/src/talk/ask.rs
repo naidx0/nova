@@ -6,15 +6,15 @@ use std::collections::HashMap;
 
 use nova_desk::{Question, words};
 use nova_model::{Answer, AskId, ThingId};
-use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
+use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ScrollBlock, ui};
 
 use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
-use crate::press::{focus, opens, press};
+use crate::press::{drawn, focus, opens, press};
 use crate::shown::card::{self, Over};
 use crate::start::Icon;
-use crate::{helpers, plans, windows};
+use crate::{helpers, plans, rove, windows};
 
 /// An answer longer than this is a sentence and has a line of its own.
 const SHORT: usize = 32;
@@ -216,9 +216,9 @@ fn has_numbers(nova: &Nova, thing: ThingId, q: &Question) -> bool {
     !q.many && !q.allows && (q.choices.len() > 1 || nova.desk.nova() == Some(thing))
 }
 
-/// The answer that is typed as it is called, or by its number, and to a step that asks for leave a yes or a no in words. It
-/// lights up, and Enter gives it: not the digit itself, because "21:30 is better" begins with one too. Where the answers are
-/// numbers themselves only their names count.
+/// The answer that is typed as it is called, or by its number, of more than have a number by its first letters as soon as no
+/// other begins so, and to a step that asks for leave a yes or a no in words. It lights up, and Enter gives it: not the digit
+/// itself, because "21:30 is better" begins with one too. Where the answers are numbers themselves only their names count.
 fn typed(nova: &Nova, thing: ThingId, to: ThingId, q: &Question) -> Option<Answer> {
     if q.wants.is_some() {
         return q.means(nova.desk.paper(to).text);
@@ -233,7 +233,12 @@ fn typed(nova: &Nova, thing: ThingId, to: ThingId, q: &Question) -> Option<Answe
         text.parse::<usize>()
             .ok()?
             .checked_sub(1)
-            .filter(|at| has_numbers(nova, thing, q) && *at < all.len() && !names())
+            .filter(|at| has_numbers(nova, thing, q) && *at < all.len().min(rove::NUMBERED) && !names())
+    });
+    let at = at.or_else(|| {
+        let mut fits = (0..all.len()).filter(|at| all[*at].0.to_lowercase().starts_with(&text));
+        let one = fits.next().filter(|_| all.len() > rove::NUMBERED);
+        one.filter(|_| fits.next().is_none())
     })?;
     Some(all.swap_remove(at).2)
 }
@@ -249,8 +254,14 @@ pub fn enter(doc: &mut Document, id: AskId) -> bool {
     first.inspect(|it| doc.focus(*it)).is_some()
 }
 
-/// Behind the last answer comes the box again, and before the first one too.
+/// Behind the last answer comes the box again, and before the first one too. The arrows go from one to the next.
 fn leave(doc: &mut Document, ev: &mut Event, thing: ThingId) {
+    if rove::along(doc, ev, ev.current, ".answers .act", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]]) {
+        if let Some(it) = doc.focused() {
+            comes_into_sight(doc, it);
+        }
+        return;
+    }
     if ev.key != Some(Key::Tab) || ev.mods.alt || ev.mods.primary || ev.mods.secondary {
         return;
     }
@@ -275,6 +286,25 @@ pub fn began(nova: &mut Nova, to: ThingId, open: Option<AskId>, anew: bool) {
     match open {
         Some(open) => _ = all.insert(to, open),
         None => _ = all.remove(&to),
+    }
+}
+
+/// The answer that the words in this box lit may be further down in a long list.
+pub fn shows_lit(nova: &mut Nova) {
+    nova.later(|doc, _| {
+        if let Some(lit) = drawn(doc, ".pane.on .question .lit-one, .reach-place-of .question .lit-one") {
+            comes_into_sight(doc, lit);
+        }
+    });
+}
+
+/// With the ones beside it, because the list ends softly and one at its edge could not be read.
+fn comes_into_sight(doc: &mut Document, answer: NodeId) {
+    let all = doc.parent(answer).map(|it| doc.children(it).to_vec()).unwrap_or_default();
+    let at = all.iter().position(|it| *it == answer).unwrap_or(0);
+    let beside = [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|at| all.get(at).copied());
+    for it in beside.chain([answer]) {
+        doc.scroll_into_view(it, ScrollBlock::Nearest);
     }
 }
 
@@ -365,14 +395,14 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
             <div class="answers scrolls" class:soft-end={!line} class:line={line} class:two={two} class:writes-own={writes}>
                 for (i, (says, why, is)) in (0..).zip(all), key = i {
                     <button class="act pill" class:main={two && i == 0} class:likely={!many && i == 0} class:lit-one={lit.as_ref() == Some(&is)} class:on={ticks.contains(&i)} role={if many { "checkbox" } else { "button" }}
-                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={leave_to.then_some(&*says)}
+                        aria-checked={many.then(|| ticks.contains(&i).to_string())} title={if leave_to { Some(&*says) } else { (numbers && i >= rove::NUMBERED as u32).then_some(rove::LETTERS) }}
                         on:click={press(move |n| {
                             if !many { return give.answer(n, is.clone()); }
                             let ticks = n.my::<Mine>().ticks.entry(id).or_default();
                             if ticks.contains(&i) { ticks.retain(|it| *it != i) } else { ticks.push(i) }
                         })}>
                         <span class:fades={line}>{says}</span>
-                        if numbers && i < 9 { <kbd>{(i + 1).to_string()}</kbd> }
+                        if numbers && i < rove::NUMBERED as u32 { <kbd>{(i + 1).to_string()}</kbd> }
                         if !why.is_empty() { <span class="why">{why}</span> }
                     </button>
                 }

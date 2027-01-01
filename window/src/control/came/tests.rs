@@ -2814,6 +2814,36 @@ fn every_line_goes_to_an_agent_or_off_the_page_with_one_press() {
     s.until("its session", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
 }
 
+/// It waits for the person, so another agent has nothing to do with it. Where it comes from is one press away.
+#[test]
+fn over_the_question_of_an_agent_nothing_sends_it_to_another_one() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    some(&mut s);
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2 && s.says(".mail-list").contains("rm -r"));
+    let row = row_of(&s, "rm -r");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("rm -r"));
+    s.run(300.0);
+    assert!(!s.says(".mail-open .mail-bar").contains("Send to agent"), "{}", s.says(".mail-open .mail-bar"));
+    assert!(!s.says(".mail-row.here").contains("Send to agent"), "{}", s.says(".mail-row.here"));
+    presses(&mut s, ".mail-open [data-does=\"more\"]");
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    assert!(!all.is_empty() && !all.iter().any(|it| it.contains("Send ")), "{all:?}");
+    plain(&mut s, Key::Escape);
+    s.run(400.0);
+    for more in [false, true] {
+        s.key(Key::Char('s'), Modifiers { shift: more, ..Modifiers::default() });
+        s.run(600.0);
+        assert_eq!(s.window.nova.desk.front(), View::Control, "{more}");
+        assert!(!s.log().contains(nova_model::FROM_INBOX), "no second session");
+    }
+    presses(&mut s, ".mail-open .mail-bar [data-does=\"agent\"]");
+    s.until("where it was asked", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
+    assert!(s.says(".question, .ask").contains("rm -r"), "{}", s.says(".centre, .talk"));
+}
+
 #[test]
 fn the_keys_send_clear_and_take_back_on_every_kind_of_line() {
     let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));

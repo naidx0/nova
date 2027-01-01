@@ -23,6 +23,8 @@ pub enum Doable {
     Weighs,
     /// Which version this is, and whether there is a newer one.
     Updates,
+    /// Sessions that other programs began on this computer.
+    Import,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,9 @@ pub const BROKE: &str = "Tell us what broke on GitHub";
 
 /// The name of `Doable::Weighs`.
 const WEIGHS: &str = "What Nova keeps in memory";
+
+/// The name of `Doable::Import`, wherever one can begin with it.
+pub const IMPORT: &str = "Import sessions";
 
 /// They say nothing about what is meant.
 const QUIET: [&str; 18] = [
@@ -132,6 +137,7 @@ fn also(setting: &str) -> &'static str {
         "search-with" => "google duckduckgo bing engine default",
         "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
+        "resumes" => "limit plan reset continue resume wait night",
         "renews" => "update updates upgrade",
         "calls" | "calls-for-all" => "notifications notify alerts sounds mute silent quiet disturb banner",
         "help-words" => "while you write autocomplete completion suggestions",
@@ -226,6 +232,7 @@ impl Desk {
             })
             .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
             .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
+            .chain(plain(Doable::Import, IMPORT, "old continue resume history bring over move earlier previous past t3 code"))
             .chain(plain(Doable::Terminal, "New terminal", "shell console command open"))
             .chain(
                 PLUGS

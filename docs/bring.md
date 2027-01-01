@@ -1,15 +1,23 @@
-# Sessions brought over from other programs
+# Sessions imported from other programs
 
 A person who worked in T3 Code, Claude Code, Codex, OMP or Grok Build goes on in Nova. The rules, and where each one lives.
 
 **The original is never written to.** Logs are opened to read. The list of sessions of T3 Code is a SQLite file and is opened to
 read as well. No sign-in file is opened, and nothing leaves the computer.
 
-**Nothing is looked at before a press.** `Get::Sessions` goes only to a window that sits at this computer, not to a phone, a guest
+**No log is opened before a press.** `Get::Sessions` goes only to a window that sits at this computer, not to a phone, a guest
 or a command. It reads the first 64 KiB and the last 16 KiB of each log (`crates/nova-host/src/bring.rs`, `glance`) and keeps what it
 found in memory, by size and time of the file. Where a first line is longer, it reads on until it knows which session it is, 8 MiB
 at most. Links are not followed. Helpers that an agent started are left out. What is larger than 200 MB, unzipped, does not come,
 and the list says how many those are.
+
+**The word is Import.** "Import sessions" stands in the menu of the list, in an empty list, in "Set up this computer", in the
+settings of the agents and in the search. Before one imports the sheet says that each goes on with its agent and its whole talk at
+the next message, and how many of those that are ticked can only be read.
+
+**One line at the foot of the list, until it was used.** Once at its start the window asks with `Get::SessionsThere` whether other
+programs left sessions here and none was ever imported. That goes by the names of the files alone: no log is opened, and what the
+programs wrote down for Nova itself does not count. The first import takes the line away, and so does its cross, for good.
 
 **What comes is what was chosen.** `Act::Bring` names the session, its folder and its size, never a path. When one of these is
 another one by now, that session does not come and says why, and the others still do.

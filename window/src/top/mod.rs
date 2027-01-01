@@ -820,7 +820,7 @@ impl Top {
                 }
                 if !plays.is_empty() { <div class="out-plays">{|doc: &mut Document, at| sound(doc, at, &plays)}</div> }
                 if pages::listens(nova, None) { <div class="anyone">{|doc: &mut Document, at| pages::live(doc, at, nova, None)}</div> }
-                <button id="new-tab" class="new" title="New tab" aria-label="New tab"
+                <button id="new-tab" class="new" title={format!("New tab, {}", crate::keys::here("Ctrl+T"))} aria-label="New tab"
                     on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, pages::expects)}
                     on:click={press(|n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}><i:plus/></button>
                 if self.place && hidden.is_empty() { <span id="closed-place" class="closed-place">if stands_all {

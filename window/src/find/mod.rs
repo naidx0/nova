@@ -376,6 +376,7 @@ fn go(nova: &mut Nova, hit: Hit) {
             Doable::Broke => return crate::broke::tell(nova),
             Doable::Weighs => return crate::weighs::show(nova),
             Doable::Updates => return crate::setup::to_line(nova),
+            Doable::Import => return crate::left::bring::open_alone(nova),
         },
         Hit::Connect(it) => return connect::go(nova, it),
         Hit::Nova => {

@@ -797,11 +797,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
     let ((name, kind), here) = (name(it), d.is_here(it.thing) && it.on.is_none());
     let url = if let Made::File(url) = &it.is { Some(url.as_str()) } else { None };
     let path = url.and_then(files::file_path);
-    let sign = match &it.is {
-        Made::File(_) => path.as_deref().map_or(Icon::FileText, shown::icon_of),
-        Made::Shown { shape: Shape::Table | Shape::Cards, .. } => Icon::Table,
-        Made::Shown { .. } => Icon::Usage,
-    };
     let (thing, item, is) = (it.thing, it.item, it.is.clone());
     let host = host_of(d, h, it);
     let on = it.on.as_ref().map(|it| it.1.clone());
@@ -814,7 +809,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, h: usize, it: &Piece, waits:
     let node = ui!(retain doc, at =>
         <div class="piece made-upper">
             <button ref={&mut button} class="piece-one" data-piece={it.id.0.to_string()} title={path.as_ref().map(|it| nova_desk::words::short_path(it))} on:click={opens(move |n| goes(n, thing, &is, item, side, host.clone()))}>
-                <span class="made-picture"><i:{sign}/><span ref={&mut room} id={&id} class="made-small"></span></span>
+                <span class="made-picture"><span class="made-none"><b>{&name}</b><span>{kind}</span></span><span ref={&mut room} id={&id} class="made-small"></span></span>
                 <span class="piece-name fades">{&name}</span>
                 <span class="piece-about"><span class="piece-from fades">{&from}</span><span class="piece-when">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span></span>
             </button>

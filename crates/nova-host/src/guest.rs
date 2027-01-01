@@ -525,8 +525,8 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
-            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, stays, renews,
+            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
             elsewhere,
             task,
         } = got;
@@ -546,7 +546,7 @@ mod tests {
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, stays, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };

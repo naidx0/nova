@@ -147,7 +147,7 @@ impl Repo {
     }
 
     pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
-        let plain = Program::new(git.into(), folder);
+        let plain = Program::new(git.into(), folder).reads_none();
         let ask =
             "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
         let ask: Vec<&str> = ask.split(' ').collect();
@@ -192,13 +192,6 @@ impl Repo {
             .with("GIT_OBJECT_DIRECTORY", &store)
             .with("GIT_INDEX_FILE", own.join(INDEX.as_path()))
             .with("GIT_OPTIONAL_LOCKS", "1");
-        // Git for Windows starts another process in cmd. Only our plumbing can skip that wrapper.
-        #[cfg(windows)]
-        if let Some(cmd) = git.path.parent().filter(|path| path.ends_with("cmd"))
-            && let Some(bin) = cmd.parent().map(|p| p.join("mingw64/bin/git.exe")).filter(|p| p.is_file())
-        {
-            mine.path = bin;
-        }
         for setting in
             ["core.longpaths=true", "core.ignorecase=false", "core.looseCompression=1", "core.quotePath=true"]
         {
@@ -208,10 +201,15 @@ impl Repo {
         if git_dir.is_none() {
             let dir = own.join("git");
             if !dir.join("HEAD").is_file() {
-                Program::new(mine.path.clone(), &own).run(&["init", "--quiet", "--bare", "git"], b"")?;
+                let makes = Program::new(mine.path.clone(), &own).reads_none();
+                makes.run(&["init", "--quiet", "--bare", "git"], b"")?;
             }
             set = mine.clone().closes(&dir, dir.join("config"));
             mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
+            #[cfg(windows)]
+            {
+                mine = mine.filters_as(&set);
+            }
         }
         // What it knew died with the last host.
         for old in fs::read_dir(&own)

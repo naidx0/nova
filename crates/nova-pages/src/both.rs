@@ -1245,6 +1245,9 @@ pub struct Page {
     giving: RefCell<Option<Value>>,
     /// How often all of that was let go of. An answer that was asked for before that is none any more.
     pub let_go: Cell<u32>,
+    /// Whether what stands there is from before the person signed out of its site, and whether what comes next is. Of that no
+    /// picture is kept, and nothing that it kept for itself.
+    from_before: Cell<[bool; 2]>,
     profile_epoch: Cell<u64>,
     /// Its view has a store of its own, and nothing of the person: see `shut`.
     pub apart: Cell<bool>,
@@ -1321,6 +1324,7 @@ impl Page {
             storage: Default::default(),
             giving: Default::default(),
             let_go: Default::default(),
+            from_before: Default::default(),
             profile_epoch: Cell::new(0),
             apart: Default::default(),
             own: Own::default(),
@@ -1464,6 +1468,8 @@ impl Page {
     }
 
     pub fn starts_to_load(self: &Rc<Self>) {
+        // What comes next is asked for now.
+        self.from_before.set([self.is_from_before(), false]);
         self.load_begins();
         self.steps_back.set(false);
         self.shared.note(|board| {
@@ -1634,10 +1640,19 @@ impl Page {
         self.has_drawn();
     }
 
+    pub fn signed_out(&self) {
+        self.lets_go_of_what_it_kept();
+        self.from_before.set([true; 2]);
+    }
+
+    pub fn is_from_before(&self) -> bool {
+        self.from_before.get()[0]
+    }
+
     /// `found`: `origin` and `all`, as the page has them.
     pub fn keeps(&self, found: Value) {
-        if self.giving.borrow().is_some() {
-            // It never came back, so what it had before is still what counts.
+        // It never came back, so what it had before is still what counts.
+        if self.giving.borrow().is_some() || self.is_from_before() {
             return;
         }
         let any = found["all"].as_object().is_some_and(|all| !all.is_empty());
@@ -1658,7 +1673,8 @@ impl Page {
     /// What the person saw of it is worth keeping: it can be put away and come back.
     #[cfg(windows)]
     pub fn has_last_look(&self) -> bool {
-        self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again() && !self.draws_again.get()
+        let worth = self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again();
+        worth && !self.draws_again.get() && !self.is_from_before()
     }
 
     /// The person leaves it, and what they saw is kept. Now, while it is drawn: later the engine draws it only when it is shown
@@ -1687,7 +1703,8 @@ impl Page {
     /// True: it ends when that is there, or when it takes too long.
     #[cfg(target_os = "macos")]
     fn looks_once_more(self: &Rc<Self>) -> bool {
-        if !self.is_persons() || !self.may_be_put_away() || self.draws_again.get() || self.looked.replace(true) {
+        let worth = self.is_persons() && self.may_be_put_away() && !self.draws_again.get() && !self.is_from_before();
+        if !worth || self.looked.replace(true) {
             return false;
         }
         self.answers_within(DRAWS);
@@ -1893,6 +1910,7 @@ impl Page {
         self.paper.set(false);
         self.answer.set(answer);
         self.left_at.take();
+        self.from_before.set([self.from_before.get()[1]; 2]);
     }
 
     /// For how long a file that it was given keeps it awake.

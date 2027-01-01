@@ -312,7 +312,11 @@ impl Area for Left {
             Show::Box(id) => nova.desk.thing(*id).is_some() && !unsent::is_seen(nova, *id),
             _ => false,
         };
-        let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
+        let own = news.own::<Mine>()
+            || news.own::<bring::Offers>()
+            || news.own::<pages::Web>()
+            || news.own::<edge::Edges>()
+            || turned;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
         if !self.over && (changed || news.own::<card::Rests>()) {
@@ -396,6 +400,12 @@ impl Area for Left {
                     </div>
                 }
                 <div class="left-rest"></div>
+                if !tiles && !lines.is_empty() && bring::is_offered(nova) {
+                    <div class="bring-offers">
+                        <button id="bring-old" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/><span class="fades">{bring::NAME}</span></button>
+                        <button id="bring-never" class="icon small" title="Do not show this again" aria-label={format!("Do not show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
+                    </div>
+                }
                 if many > 0 {
                 if tiles {
                     <button id="settled" class="head" aria-haspopup="dialog" title={words::SETTLED} aria-label={heard.clone()}

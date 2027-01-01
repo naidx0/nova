@@ -708,6 +708,7 @@ impl Engine {
                 }
                 let got = match get {
                     Get::Sessions => Got::Sessions(Default::default()),
+                    Get::SessionsThere => Got::SessionsThere(false),
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
                     Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -1156,6 +1157,11 @@ impl Engine {
             }
             Act::NameAnew { id } => self.with(id, |t| t.name = "Named anew".into()),
             Act::Names { id, on } => self.with(id, |t| t.unnamed = !on),
+            Act::Resumes { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
+                self.change(id, |t| t.stays = !on);
+                Outcome::Ok
+            }
+            Act::Resumes { .. } => no(NoCode::Missing),
             // The main session is deliberately absent from things(), which with() searches.
             Act::Renews { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
                 self.change(id, |t| t.renews = on);

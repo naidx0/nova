@@ -16,6 +16,7 @@ use crate::float::Under;
 use crate::marks;
 use crate::nova::Nova;
 use crate::press::{hand, item, press, soon, taken, typing};
+use crate::rove;
 use crate::signs;
 use crate::start::Icon;
 
@@ -254,7 +255,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             }
             if reply.is_none() && !card.busy && !late {
                 <div class="need-acts" class:tall={card.tall}>
-                    <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows}>
+                    <div class="need-answers" class:tall={card.tall} class:long={long} class:need-bare={card.allows} on:keydown={|doc: &mut Document, ev: &mut Event| goes_through(doc, ev)}>
                         for (n, it) in card.answers.iter().enumerate(), key = key_of(&it.does, n) {
                             <div>{|doc: &mut Document, at| answer(doc, at, card, n, it, ticked.map(|it| it.1.contains(&(n as u32))))}</div>
                         }
@@ -326,6 +327,15 @@ pub fn leave(nova: &mut Nova) {
     nova.later(beside::keeps_keys);
 }
 
+/// Of more answers than have a number the others are reached with the arrows, or by their first letters.
+fn goes_through(doc: &mut Document, ev: &mut Event) {
+    let all = doc.query_all_in(ev.current, ".need-answer").unwrap_or_default();
+    let on = doc.closest(ev.target, ".need-answer").is_some();
+    if on && all.len() > rove::NUMBERED && rove::spelled(doc, ev, &all).is_none() {
+        rove::along(doc, ev, ev.current, ".need-answer", [&[Key::Left, Key::Up], &[Key::Right, Key::Down]]);
+    }
+}
+
 /// An answer, as large as what it answers. The likely one is lighter, and its number is white.
 fn answer(doc: &mut Document, at: NodeId, card: &Card, n: usize, it: &Button, ticked: Option<bool>) -> NodeId {
     let (button, likely) = (it.clone(), ticked.unwrap_or(it.main));
@@ -336,7 +346,7 @@ fn answer(doc: &mut Document, at: NodeId, card: &Card, n: usize, it: &Button, ti
             role={if ticked.is_some() { "checkbox" } else { "button" }} aria-checked={ticked.map(|it| it.to_string())}
             on:click={press(move |n| presses(n, &button))}>
             <span class="need-answer-words"><span>{&it.words}</span>if !it.note.is_empty() { <span class="need-note">{&it.note}</span> }</span>
-            if n < 9 && !card.allows { <kbd>{(n + 1).to_string()}</kbd> }
+            if n < rove::NUMBERED && !card.allows { <kbd>{(n + 1).to_string()}</kbd> }
         </button>
     )
 }

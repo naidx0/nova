@@ -1,6 +1,8 @@
 //! A row of many is one stop for Tab, and the arrows go through it: with three hundred sessions nobody presses Tab nine
 //! hundred times to come from the box to the head of the pane.
 
+use std::cell::RefCell;
+
 use stencil_ui::css::TimingFunction;
 use stencil_ui::{Document, Event, Flip, Key, NodeId, ScrollBlock, ui};
 
@@ -94,6 +96,43 @@ pub fn several_drawn<T: Copy + PartialEq + 'static>(
 pub fn goes(doc: &mut Document, to: NodeId) {
     doc.focus(to);
     doc.scroll_into_view(to, ScrollBlock::Nearest);
+}
+
+/// So many of a list have a number to press. A key of two digits is hard to write, so the others have none.
+pub const NUMBERED: usize = 9;
+/// What one of the others says to who points at it.
+pub const LETTERS: &str = "Type its first letters, or use the arrows";
+
+thread_local! {
+    /// The one that was last reached by letters, and those letters.
+    static SPELLED: RefCell<Option<(NodeId, String)>> = const { RefCell::new(None) };
+}
+
+/// In a list of more than have a number a letter goes to the next one that begins with it, and more letters to the one that
+/// begins with all of them. None: the key is not for that.
+pub fn spelled(doc: &mut Document, ev: &mut Event, all: &[NodeId]) -> Option<NodeId> {
+    let Some(Key::Char(letter)) = ev.key.filter(|_| all.len() > NUMBERED) else { return None };
+    if ev.mods.primary || ev.mods.secondary || ev.mods.alt || !letter.is_alphabetic() {
+        return None;
+    }
+    let letter: String = letter.to_lowercase().collect();
+    let names: Vec<_> = all
+        .iter()
+        .map(|it| doc.text_content(*it).trim().trim_start_matches(|it: char| it.is_ascii_digit()).trim().to_lowercase())
+        .collect();
+    let at = doc.focused().and_then(|has| all.iter().position(|it| *it == has));
+    let before = SPELLED.take().filter(|it| at.is_some_and(|at| all[at] == it.0));
+    let longer = before.map(|it| it.1 + &letter);
+    let from = at.unwrap_or(0);
+    let found = |text: &str, from: usize| (from..all.len()).chain(0..from).find(|it| names[*it].starts_with(text));
+    let (to, text) = match longer.and_then(|it| Some((found(&it, from)?, it))) {
+        Some(it) => it,
+        None => (found(&letter, at.map_or(0, |at| (at + 1) % all.len()))?, letter),
+    };
+    taken(ev);
+    goes(doc, all[to]);
+    SPELLED.set(Some((all[to], text)));
+    Some(all[to])
 }
 
 /// Whether Tab comes to this one.

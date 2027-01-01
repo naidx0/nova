@@ -578,6 +578,12 @@ impl Finder {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Whether for anything there is a word of this kind that begins so.
+    pub fn has_kept(&self, kind: &str, begins: &str) -> Result<bool> {
+        let mut any = self.0.prepare_cached("SELECT EXISTS (SELECT 1 FROM kept WHERE kind = ?1 AND instr(json, ?2) = 1)")?;
+        Ok(any.query_row([kind, &format!("\"{begins}")], |r| r.get(0))?)
+    }
+
     /// From then on Nova knows every session that it had.
     pub fn named_since(&self) -> Result<Ms> {
         Ok(self.0.query_row("SELECT since FROM named", [], |r| r.get(0))?)

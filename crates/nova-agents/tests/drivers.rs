@@ -619,6 +619,29 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
 }
 
 /// Told by a person, 31 December: 92% stood there since the day before, of an account that was gone by then, and it was 17%.
+/// Which file it is stands in the first letters of what a tool is given. All of the file comes behind them, a few letters at a
+/// time, and says nothing to anybody until it is whole: each piece was taken apart and woke the driver, which let it go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_goes_into_a_file_wakes_nobody_once_it_is_known_which_file() {
+    for (name, program) in [FAKES[0], FAKES[3]] {
+        let mut talk = Talk::new(name, program).await;
+        let before = talk.session.straight.went();
+        talk.say("writes 300").await;
+        let mut lines = talk.until(|line| line.starts_with("w1 Write src/long.rs")).await;
+        // Claude Code says in time which file it is. OMP says it only once the file is whole.
+        assert!(name != "claude" || lines.last().unwrap().contains("Running"), "{lines:?}");
+        lines.extend(talk.turn().await);
+        assert!(lines.iter().any(|it| it.starts_with("w1 Write src/long.rs Done")), "{name}: {lines:?}");
+        assert_eq!(lines.last().unwrap(), "ended Done", "{name}");
+        let went = talk.session.straight.went() - before;
+        assert!(went < 60, "{name}: {went} lines were taken apart for a file that came in 300 pieces");
+        // And the next one is heard from its first letter.
+        talk.say("writes 3").await;
+        let next = talk.turn().await;
+        assert!(next.iter().any(|it| it.starts_with("w1 Write src/long.rs Done")), "{name}: {next:?}");
+    }
+}
+
 /// A word in their settings lets the program ask nobody by itself, and then it says what it heard last.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() {

@@ -6410,6 +6410,170 @@ fn a_page_that_plays_sound_stays_until_it_is_quiet() {
     assert_eq!((was, open(&s)), (vec![true, true, false], vec![true, false, false]), "the first one is in sight");
 }
 
+/// So many pages of the person's, or of this agent's, that no window has loaded yet.
+fn not_loaded(s: &mut Screen, by: Option<ThingId>, many: u128) -> Vec<ThingId> {
+    use nova_model::{Down, Row, Thing};
+    let desk = &s.window.nova.desk;
+    let space = desk.thing(desk.nova().unwrap()).unwrap().workspace;
+    let ids: Vec<_> = (1..=many).map(|n| ThingId(uuid::Uuid::from_u128(n))).collect();
+    let row = |id: &ThingId| {
+        let profile = if by.is_some() { Profile::Agents } else { Profile::Mine };
+        let kind = Kind::Page { url: format!("https://site-{}.example", id.0.as_u128()), profile };
+        let new = Thing::new(*id, space, kind, "Site".into(), crate::nova::now() - 95_000);
+        Row::Thing(Thing { from: by, behind: by.is_some(), ..new })
+    };
+    let rows = ids.iter().map(row).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+    ids
+}
+
+/// The pages that began to load, in the order in which they did.
+fn begun(s: &Screen) -> Vec<u128> {
+    super::did(&s.window.nova).iter().filter(|it| it.1 == "opens").map(|it| it.0.0.as_u128()).collect()
+}
+
+/// It is there, or it did not come.
+fn came_or_not(s: &mut Screen, thing: ThingId, news: News) {
+    is_numbered(s, thing);
+    super::hear(&mut s.window.nova, ID, news);
+    s.run(32.0);
+}
+
+/// Four pages side by side, as a window has them that opens again.
+fn four_in_sight() -> (Screen, Vec<ThingId>) {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1800.0, 1000.0, 1.0);
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let all = not_loaded(&mut s, None, 4);
+    s.window.nova.act(|d| {
+        d.go(View::Thing(all[0]));
+        for it in &all[1..] {
+            let pane = d.tab().unwrap().at;
+            d.put_down(nova_desk::Hold::Thing(*it), nova_desk::Onto::Pane(pane, nova_desk::Side::Right));
+        }
+        d.go(View::Thing(all[2]));
+    });
+    s.run(300.0);
+    (s, all)
+}
+
+/// "When you load a lot of websites in, they kind of shove-load so it's all at once." (110)
+#[test]
+fn of_many_pages_two_load_at_once_and_the_one_in_front_is_first() {
+    let (mut s, all) = four_in_sight();
+    let first = begun(&s);
+    assert_eq!((first[0], first.len()), (3, 2), "{first:?}");
+    came_or_not(&mut s, all[2], News::Loaded { ok: true });
+    assert_eq!(begun(&s).len(), 3, "one is there, and the next one begins");
+    let third = ThingId(uuid::Uuid::from_u128(begun(&s)[2]));
+    came_or_not(&mut s, third, News::Failed("This site cannot be found.".into()));
+    assert_eq!(begun(&s).len(), 4, "one that does not come holds up nobody");
+}
+
+/// Each says that it loads, also while it waits for its turn.
+#[test]
+fn a_page_that_waits_for_its_turn_looks_as_one_that_loads() {
+    let (s, _) = four_in_sight();
+    assert_eq!(begun(&s).len(), 2);
+    assert_eq!(s.all(".page-address[aria-label$=loading]").len(), 4);
+}
+
+#[test]
+fn one_that_is_stopped_before_its_turn_does_not_begin_until_it_is_asked_to() {
+    let (mut s, all) = four_in_sight();
+    let waits = *all.iter().find(|it| !begun(&s).contains(&it.0.as_u128())).unwrap();
+    let press = |s: &mut Screen, name: &str| {
+        let pane = s.window.nova.desk.tab().unwrap().panes().into_iter().find(|it| it.view == View::Thing(waits));
+        s.press(&format!("#pane-{} [aria-label={name}]", pane.unwrap().id));
+    };
+    press(&mut s, "Stop");
+    s.jump(5.0);
+    assert_eq!(begun(&s).len(), 3, "all but this one");
+    press(&mut s, "Reload");
+    s.run(300.0);
+    assert_eq!(begun(&s).len(), 4);
+}
+
+#[test]
+fn one_that_hangs_does_not_hold_up_the_next_for_long() {
+    let (mut s, _) = four_in_sight();
+    assert_eq!(begun(&s).len(), 2);
+    s.jump(4.5);
+    assert_eq!(begun(&s).len(), 4);
+}
+
+/// Each tab that one only passed loaded as well, and the one that they wanted had to share with all of them.
+#[test]
+fn what_one_flips_past_does_not_load_and_what_one_stays_on_does() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    s.run(1_000.0);
+    let all = not_loaded(&mut s, None, 12);
+    s.window.nova.act(|d| d.go(View::Thing(all[0])));
+    s.run(16.0);
+    assert_eq!(begun(&s), [1], "one press, and it loads at once");
+    for it in &all[1..] {
+        s.window.nova.act(|d| d.go(View::Thing(*it)));
+        s.run(80.0);
+    }
+    assert_eq!(begun(&s), [1]);
+    s.run(300.0);
+    assert_eq!(begun(&s), [1, 12]);
+    // Two are on their way. Whoever goes to a third one does not wait for them.
+    s.run(600.0);
+    s.window.nova.act(|d| d.go(View::Thing(all[5])));
+    s.run(16.0);
+    assert_eq!(begun(&s), [1, 12, 6]);
+}
+
+/// Each page that comes tells its name and its sign. Its tab has both already, so nothing in the row goes anywhere.
+#[test]
+fn the_row_stands_still_while_the_pages_come() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let all = not_loaded(&mut s, None, 5);
+    for it in &all {
+        s.window.nova.act(|d| d.go(View::Thing(*it)));
+        s.run(500.0);
+    }
+    let stand = |s: &mut Screen| s.all("#tabs .tab").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+    let before = stand(&mut s);
+    assert_eq!((before.len(), begun(&s).len()), (5, 5));
+    for it in &all {
+        for news in [News::Loading, News::Title("Site".into()), News::Loaded { ok: true }] {
+            came_or_not(&mut s, *it, news);
+            assert_eq!(stand(&mut s), before);
+        }
+    }
+}
+
+/// Its window opens while it works on ten. It waits for the one that it asks for, and nobody waits for the others.
+#[test]
+fn the_pages_of_an_agent_at_work_come_one_after_the_other_and_the_one_it_asks_for_at_once() {
+    use nova_model::{Down, PageAsk, PageWant};
+    let mut s = Screen::new();
+    let talk = talk_at_work(&mut s);
+    let all = not_loaded(&mut s, Some(talk), 10);
+    s.run(300.0);
+    assert_eq!(begun(&s).len(), 2, "{:?}", begun(&s));
+    let wants = *all.iter().find(|it| !begun(&s).contains(&it.0.as_u128())).unwrap();
+    let ask = PageAsk {
+        id: uuid::Uuid::from_u128(77),
+        page: wants,
+        by: talk,
+        limit: 1_000,
+        want: PageWant::Look,
+        given: vec![],
+        person: false,
+        alone: None,
+    };
+    s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
+    assert_eq!(begun(&s).last(), Some(&wants.0.as_u128()));
+    s.run(32.0);
+    assert_eq!(begun(&s).len(), 3, "and no other one with it");
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a session while its agent reads five pages, and a moment after that.
 #[test]
 #[ignore = "it makes pictures"]
