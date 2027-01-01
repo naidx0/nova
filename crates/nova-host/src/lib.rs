@@ -405,6 +405,8 @@ struct Host {
     grown: Notify,
     /// Something was deleted, and is still to be cleared away.
     deleted: Notify,
+    /// Of sessions that did not come, what lies there and could not even be left to be cleared away.
+    still_there: Mutex<Vec<nova_store::Coming>>,
     tools: Option<(PathBuf, Vec<String>)>,
     passes: tools::Passes,
     hands: tools::Hands,
@@ -719,6 +721,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         tasks,
         grown: Notify::new(),
         deleted: Notify::new(),
+        still_there: Mutex::default(),
         tools,
         passes: tools::Passes::default(),
         hands: tools::Hands::default(),
@@ -970,6 +973,9 @@ async fn clear_away(host: Arc<Host>) {
     let mut step = 0;
     loop {
         step = (step + 1) % EVERY;
+        while !host.leaves_old() {
+            sleep(Duration::from_secs(2)).await;
+        }
         let began = Instant::now();
         // The step is over before the pause begins: the lock is not held.
         let more = host.core().store.clear();
