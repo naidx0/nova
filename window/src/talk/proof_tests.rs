@@ -55,8 +55,10 @@ pub fn hears_work(s: &mut Screen, of: ThingId, last: Last) {
         ran("npm run bench", "2 lines", &bench(214, 46), 4_200),
     ];
     let test = wrote("test/receipt.test.ts", "@@ +40\n+  expect(total(week)).toBe(till(week));\n+", 2, 0);
+    // Numbers count only from after the last change, and tests only when nothing but looking came after them.
+    let measured = ran("npm run bench", "2 lines", &bench(214, 46), 4_200);
     match last {
-        Last::Passed => all.extend([test, ran("npm test", "48 passed", good, 3_200)]),
+        Last::Passed => all.extend([test, measured.clone(), ran("npm test", "48 passed", good, 3_200)]),
         Last::Failed => all.extend([test, ran("npm test", "2 failed, 46 passed", bad, 3_200)]),
         Last::Before => all.extend([ran("npm test", "48 passed", good, 3_200), test]),
         Last::Never => {
@@ -64,16 +66,16 @@ pub fn hears_work(s: &mut Screen, of: ThingId, last: Last) {
             all.push(test);
         }
     }
-    // Numbers count only from after the last change.
-    if last != Last::Never {
-        all.push(ran("npm run bench", "2 lines", &bench(214, 46), 4_200));
+    if !matches!(last, Last::Never | Last::Passed) {
+        all.push(measured);
     }
     let answer = "The receipt and the till round in one place now. Both call `roundCents`, and nobody else does.";
     all.push(Body::Words { text: answer.into(), done: true });
     all.push(Body::Ended(Ended { took: 27_000, ..Ended::default() }));
     let now = crate::nova::now();
     let items = all.into_iter().zip(1..).map(|(body, n)| {
-        let at = now - 60_000 + n as i64 * 3_000;
+        // Each begins when the one before it is over.
+        let at = now - 90_000 + n as i64 * 6_000;
         Item { id: ItemId::new(), thing: of, n, rev, at, run, stands: None, body }
     });
     let mut items = items.collect::<Vec<_>>();

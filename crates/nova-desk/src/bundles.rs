@@ -173,6 +173,11 @@ impl Desk {
         self.places.now != Some(tab) && self.bundle_in(tab).is_some_and(|it| self.is_folded(&it))
     }
 
+    /// The tab in front has the page that opened this one.
+    pub fn is_opened_here(&self, tab: TabId) -> bool {
+        self.places.now.is_some_and(|here| self.places.opened_by(tab) == Some(here))
+    }
+
     /// Closes all its tabs, and keeps it.
     pub fn close_bundle(&mut self, it: &Bundle) {
         let tabs = self.bundled(it);

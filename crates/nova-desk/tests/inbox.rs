@@ -1508,3 +1508,21 @@ fn a_letter_that_asks_the_person_stands_with_what_needs_them_and_the_others_are_
     w.app.desk.put_need_off(Need::Decision(friend), Some(w.app.desk.now() + 60_000));
     assert_eq!((w.app.desk.needs_me(), w.app.desk.is_news(Need::Decision(friend))), (1, true));
 }
+
+/// An agent asks for old sessions. A yes in the Inbox answers nothing yet: the list opens, and the question stands until some came.
+#[test]
+fn a_yes_to_old_sessions_opens_the_list_first() {
+    let mut w = World::new();
+    let space = w.all[0].space("Shop");
+    let thread = w.all[0].thread(space, "Orders");
+    let options = ["Choose sessions", "Not now"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+    let kind = AskKind::Choice { options, many: false, free: false };
+    let ask = w.asks(thread, kind, |it| (it.why, it.wants) = ("checkout".into(), nova_model::Wants::Sessions));
+    let mut t = Through::default();
+    let answer = |n| Press::Answer(thread, ask, Answer::Picked(vec![n]));
+    assert_eq!(t.press(&mut w.app.desk, &answer(0)), Then::Sessions(thread, ask));
+    w.rest();
+    assert!(w.app.desk.questions(thread)[0].open, "nobody answered it");
+    assert_eq!(t.press(&mut w.app.desk, &answer(1)), Then::Nothing);
+    assert_eq!(t.justs().count(), 1, "that one is an answer");
+}

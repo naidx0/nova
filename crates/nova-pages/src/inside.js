@@ -32,8 +32,9 @@
     return [...all].reverse().reduce((sum, it, n) => sum + (n % 2 ? twice(+it) : +it), 0) % 10 === 0;
   };
   const NUMBER = /card(number|num|nr|no$)|kartennummer|(^|[^a])cc(number|num)/;
+  const isTyped = (el) => el.localName === "input" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type);
   const isCard = (el) => {
-    if (el.localName !== "input" || /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type)) return false;
+    if (!isTyped(el)) return false;
     if (cards.has(el)) return true;
     if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") || calls(el, NUMBER) ||
       calls(el, /card(code|verification)|cccsc|cvc|cvv|^csc|^securitycode/) || (el.type !== "password" && isNumber(el.value))) cards.add(el);
@@ -484,7 +485,7 @@
   addEventListener("focusout", () => {
     if (keys) queueMicrotask(() => {
       const at = active();
-      if (!keys || !/^(iframe|frame|object|embed)$/.test(at?.localName)) return;
+      if (!keys || !holdsPage(at)) return;
       Object.assign(keys, { strayed: true, frame: at });
       at.blur();
     });
@@ -500,6 +501,18 @@
     const name = el.getAttribute?.("aria-label") || words(el).slice(0, 40);
     return name ? `"${name}"` : `a ${el.localName}`;
   };
+  // An object can also show a picture, and that is a part of this page.
+  const holdsPage = (el) => /^(iframe|frame|embed)$/.test(el?.localName) || (el?.localName === "object" && !!el.contentWindow);
+  // Whether a page of its own lies there. What is pressed there is felt by that one alone.
+  const framed = (el, x, y) => {
+    let hit = null;
+    for (let root = el.getRootNode(); root; root = hit?.shadowRoot) {
+      const next = root.elementFromPoint?.(x, y);
+      if (!next || next === hit) break;
+      hit = next;
+    }
+    return holdsPage(hit);
+  };
   const hits = (el, x, y) => {
     for (let root = el.getRootNode(), want = el; ; want = root.host, root = want.getRootNode()) {
       const hit = root.elementFromPoint?.(x, y);
@@ -507,6 +520,69 @@
       if (!root.host) return null;
     }
   };
+
+  // For a run of a routine, which only reads. The page hears nothing of what stands from here to `FIELDS`.
+  // Up through the parts that a site made itself, each of which has a tree of its own.
+  const over = (el) => el.parentElement ?? el.getRootNode().host ?? null;
+  // Where a link leads, one in a drawing too. One that only wakes a script has no address.
+  const address = (el) => {
+    if (!/^(a|area)$/i.test(el.localName)) return null;
+    const raw = el.getAttribute("href") ?? el.getAttribute("xlink:href");
+    if (!raw?.trim() || raw.trim() === "#") return null;
+    try { return new URL(raw, document.baseURI).href; } catch { return null; }
+  };
+  const CONTROL = `button, input, select, textarea, label, summary, [role=button], [role=switch], [role=checkbox], [role=radio],
+    [role=option], [onclick], [contenteditable]:not([contenteditable=false])`;
+  // It has a way of its own that is no address: it deletes, asks first, or keeps a file.
+  const OWN_WAY = /^(download|formaction|(data-(turbo-|ujs-)?)(method|confirm|remote|action)|(data-)?hx-(post|put|patch|delete))$/;
+  const linkOf = (el) => {
+    for (let at = el; at; at = over(at)) {
+      const to = address(at);
+      if (to) return /^(button|switch|checkbox)$/.test(at.getAttribute("role")) || [...at.attributes].some((it) => OWN_WAY.test(it.name)) ? null : at;
+      if (at.matches(CONTROL)) return null;
+    }
+    return null;
+  };
+  const isSend = (el) => /^(submit|image)$/.test(el.type) && /^(button|input)$/.test(el.localName);
+  // What one sees on it beside its name: the words of a picture, and those that only the style writes.
+  const styled = (el) => ["::before", "::after"].flatMap((at) =>
+    [...getComputedStyle(el, at).content.matchAll(/"((?:[^"\\]|\\.)*)"|attr\(([\w-]+)/g)].map((it) => it[1] ?? el.getAttribute(it[2])));
+  const besides = (el) => [el, ...everywhere("*", el), ...(el.shadowRoot ? everywhere("*", el.shadowRoot) : [])].slice(0, 200)
+    .flatMap((it) => [it.getAttribute("title"), it.getAttribute("aria-label"), it.getAttribute("alt"), isSend(it) ? it.value : "",
+      it.localName === "title" ? it.textContent : "", it.shadowRoot ? plain(it.shadowRoot) : "", ...styled(it)])
+    .concat(words(el)).map((it) => mask((it ?? "").trim())).filter(Boolean);
+  // The words of a part that nobody drew, with the address of each link.
+  const plain = (root) => {
+    const all = [];
+    const walk = (it) => {
+      if (it.nodeType === 3) return all.push(it.data.replace(/\s+/g, " "));
+      if (it.nodeType !== 1 && it.nodeType !== 11) return;
+      if (it.nodeType === 1 && it.matches("script, style, template, noscript, input, select, textarea")) return;
+      for (const child of [...(it.shadowRoot?.childNodes ?? []), ...it.childNodes]) walk(child);
+      const to = it.nodeType === 1 && address(it);
+      if (to) all.push(` (${to})`);
+      if (it.nodeType === 1 && it.matches("p, div, li, tr, br, section, article, summary, h1, h2, h3, h4, h5, h6, dt, dd")) all.push("\n");
+    };
+    walk(root);
+    return mask(all.join("")).split("\n").map((it) => it.trim()).filter(Boolean).join("\n").slice(0, 20_000);
+  };
+  // What a run unfolded. It is as folded as before, and only the run reads it.
+  const unfolded = new Set();
+  const folds = (el) => {
+    for (let at = el; at; at = over(at)) {
+      if (at.localName === "summary" && at.parentElement?.localName === "details") return [at.parentElement];
+      if (at.localName === "details") return [at];
+      if (at.matches("[role=tab], [aria-expanded]")) {
+        const ids = (at.getAttribute("aria-controls") ?? "").split(/\s+/).filter(Boolean);
+        return ids.map((id) => at.getRootNode().getElementById?.(id)).filter(Boolean);
+      }
+      if (address(at) || at.matches(CONTROL)) return [];
+    }
+    return [];
+  };
+  let seeks = null;
+  // What a form hands over beside the words. A page hears it when a `FormData` is made of its form, so this reads the fields.
+  const goesAlong = (it) => it.name && /^(input|select|textarea)$/.test(it.localName) && !/^(button|submit|reset|image|file)$/.test(it.type) && !it.matches(":disabled");
 
   const FIELDS = "input:not([type=hidden], [type=button], [type=submit], [type=reset], [type=image]), textarea, select";
   const titled = (el) => {
@@ -688,6 +764,10 @@
       if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
       return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
     },
+    // Whether it wants a code that was sent, for which it can have a name that no browser knows.
+    asksCode: () => everywhere("input").some((el) => !el.disabled && isTyped(el) && isSeen(el) && (/one-time-code/.test(el.autocomplete || "") ||
+      !isCard(el) && (isCode(el) || calls(el, /^code$|(confirmation|login|signin|access|digit|enter(the|your)?)code$/) &&
+      !calls(el, /promo|coupon|gift|discount|voucher|zip|post|country|area|referral|(product|item|article|model|serial|order|booking|tracking|invit(e|ation)|class|course|partner|bank|sort|tax)code/)))),
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,
@@ -749,13 +829,17 @@
         room = [...el.getClientRects()].find((r) => r.width > 0 && r.height > 0) || room;
       }
       const place = { x: room.left, y: room.top, w: room.width, h: room.height };
-      let over = null;
+      let over = null, frame = null;
       for (const [dx, dy] of touch ? [...besideWords(el, room), [0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]] : [[0.5, 0.5]]) {
         const x = room.left + room.width * dx, y = room.top + room.height * dy;
         const other = touch && hits(el, x, y);
-        if (!other) return { x, y, place };
+        if (!other) {
+          if (!touch || !framed(el, x, y)) return { x, y, place };
+          frame ??= { x, y, place, framed: true };
+        }
         over ??= other;
       }
+      if (frame) return frame;
       return { why: `${called(over)} lies over it` };
     },
 
@@ -936,7 +1020,38 @@
       (pass || first).focus();
       return "done";
     },
-    text: () => document.body?.innerText ?? "",
+    text: () => [document.body?.innerText ?? "", ...[...unfolded].filter((it) => it.isConnected).map(plain)].join("\n").trimEnd(),
+    unfolded: (el) => [...unfolded].filter((it) => el.contains(it)).map((it) => "\n" + plain(it)).join(""),
+    // Where a press on it leads, for who does not press: an address, or words that lie folded there.
+    leads(el) {
+      if (el.nodeType !== 1) el = el.parentElement;
+      const parts = folds(el), folded = parts.map(plain).filter(Boolean).join("\n");
+      if (folded) { parts.forEach((it) => unfolded.add(it)); return { folded }; }
+      if (seeks && isSend(el) && el.form === seeks.form && !["formaction", "formmethod", "name"].some((it) => el.hasAttribute(it))) return { finds: true };
+      const link = linkOf(el);
+      return link ? { to: address(link), says: besides(link) } : {};
+    },
+    // The address that this search opens for these words, and the same without them. Nothing is written into it.
+    finds(el, wanted) {
+      const form = el.form, fields = form ? [...form.elements].filter((it) => nova.what(it).field || /^(checkbox|radio|file)$/.test(it.type)) : [];
+      const label = [el.getAttribute("aria-label"), el.placeholder, ...[...(el.labels ?? [])].map((it) => it.textContent)].join(" ");
+      const looks = el.type === "search" || el.closest?.("search, [role=search]") || el.getAttribute("role") === "searchbox" ||
+        /^(q|s|p|wd|query|search|keywords?|terms?)$/i.test(el.name ?? "") || /search|find|such|recherch|busc|cerc|zoek|pesquis/i.test(label);
+      if (!form || fields.length !== 1 || fields[0] !== el || el.localName !== "input" || !/^(text|search)$/.test(el.type) || !el.name || !looks) return {};
+      if ((form.getAttribute("method") ?? "get").trim().toLowerCase() !== "get") return {};
+      const to = new URL(form.getAttribute("action") || location.href, document.baseURI), kept = [...form.elements].filter((it) => goesAlong(it) && it.name !== el.name).map((it) => [it.name, it.value]);
+      if (to.origin !== location.origin) return {};
+      const by = (more) => { to.search = new URLSearchParams([...kept, ...more]); to.hash = ""; return to.href; };
+      const says = [label, ...[...form.elements].filter(isSend).flatMap(besides)].filter((it) => it.trim());
+      seeks = { form };
+      return { bare: by([]), to: by([[el.name, wanted]]), says };
+    },
+    // Of the whole page, for a run that reads a list and opens one after the other.
+    links: () => [...new Set([...document.links].map(address).filter(Boolean))].slice(0, 5000),
+    rolls(x, y, way) {
+      scrolls(document.elementFromPoint(x, y)).scrollBy({ top: way, behavior: "instant" });
+      return true;
+    },
     // What the page says of itself, and its words without what stands around them, for whoever names it as a source.
     source() {
       const one = (path) => document.querySelector(path), about = [];

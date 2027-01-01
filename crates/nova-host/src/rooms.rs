@@ -153,6 +153,12 @@ pub fn has_any(w: &Write, things: &HashSet<ThingId>) -> Result<bool> {
     Ok(!talks.is_disjoint(things))
 }
 
+/// Whether somebody was invited to this project and can still come, or is there.
+pub fn is_shared(w: &Write, project: WorkspaceId) -> Result<bool> {
+    let of = |it: &Grant| it.space.as_ref().is_some_and(|(id, _)| *id == project);
+    Ok(w.all_kept::<Grant>(GRANT)?.iter().any(|(_, it)| of(it) && it.holds(w.now)))
+}
+
 /// What an agent in a room may know of the talk: what comes after this place. Nothing: it is no room.
 pub fn table(w: &Write, thing: ThingId) -> Result<Option<u64>> {
     let all = w.all_kept::<Grant>(GRANT)?;
@@ -756,9 +762,8 @@ pub fn allows(store: &mut Store, me: PersonId, act: &Act) -> bool {
                 grant.cutoff(*thing).is_some() && files.is_empty() && grant.may >= May::Write
             }
             Act::Seen { id: thing } => grant.cutoff(*thing).is_some(),
-            Act::Stop { thing } | Act::StopCall { thing, .. } => {
-                grant.cutoff(*thing).is_some() && grant.may >= May::Ask
-            }
+            Act::StopCall { thing, .. } => grant.cutoff(*thing).is_some() && grant.may >= May::Ask,
+            act if let Some((thing, false)) = act.halts() => grant.cutoff(thing).is_some() && grant.may >= May::Ask,
             Act::Answer { ask, .. } => {
                 grant.may >= May::Ask
                     && visible(ItemId(ask.0))?

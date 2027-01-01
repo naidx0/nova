@@ -187,6 +187,7 @@ impl Inner {
             now: None,
             pictures: Vec::new(),
             seen: None,
+            left: None,
             sign_in: None,
             read: Vec::new(),
         };
@@ -208,7 +209,11 @@ impl Inner {
             state.run += 1;
             state.asked = Some((state.run, done));
             let run = state.run;
-            let fresh = self.shared.note(|board| board.begin(run, Holder::Agent(by)));
+            let fresh = self.shared.note(|board| {
+                let fresh = board.begin(run, Holder::Agent(by));
+                board.nobody.clone_from(&ask.alone);
+                fresh
+            });
             (run, fresh.then(|| state.changed()))
         };
         if let Some(change) = change {
@@ -503,12 +508,12 @@ mod tests {
             let second = matches!(change, Change::InDone).then(|| {
                 next.give_back();
                 let want = Want::Look { all: false, picture: false };
-                next.ask_run(Ask { by, want, limit }, |answer| assert_eq!(answer.end, End::Cut))
+                next.ask_run(Ask { by, want, limit, alone: None }, |answer| assert_eq!(answer.end, End::Cut))
                     .expect("the same agent can start B")
             });
             done.send(second).expect("completion receiver");
         };
-        let first = tab.ask_run(Ask { by, want, limit }, finish).expect("A starts");
+        let first = tab.ask_run(Ask { by, want, limit, alone: None }, finish).expect("A starts");
         ready.recv_timeout(limit).expect("A asks for the person");
         let job = jobs.next().expect("first job");
         assert!(matches!(job, Job::YourTurn { run, .. } if run == first));

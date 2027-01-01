@@ -797,7 +797,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     );
     let sign = shop.s.one(".plan-comes .asked .plan-strokes");
     assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [0, 0, 4], "nothing of it is done");
-    let buttons: Vec<_> = shop.s.all(".plan-comes button").into_iter().map(|it| name(&shop.s, it)).collect();
+    let buttons: Vec<_> = shop.s.all(".plan-starts button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
     // It is one shape with the box and as wide as a question.
@@ -1892,6 +1892,32 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     assert_eq!((is_narrow(&mut shop), steps(&shop, ".past")), (true, 2));
 }
 
+/// In the talk the card "The agent's list" still stood when the list was at the side (99, LEAD of 31 December). There it is said
+/// once, and it stands in the talk again when the side is closed.
+#[test]
+fn a_list_at_the_side_is_no_card_in_its_talk() {
+    let mut s = Screen::new();
+    s.say("plan say Swept, say Mopped\nhold\nplan +say Swept, +say Mopped\nsay Clean.");
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    let mut shop = Shop { s, home };
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{home}"));
+    std::fs::write(shop.s.folder().join("go"), "").unwrap();
+    shop.s.until("it is done", |s| s.says(".answer").contains("Clean.") && s.window.nova.desk.running().is_empty());
+    shop.s.say("say Next.");
+    shop.s.until("the next turn", |s| s.text().contains("Next.") && s.window.nova.desk.running().is_empty());
+    shop.s.run(1_600.0);
+    let cards = |shop: &mut Shop| {
+        let all = shop.s.all(".row-plan .card");
+        all.into_iter().filter(|it| shop.s.rect(*it)[3] > 0.0).count()
+    };
+    assert_eq!((is_narrow(&mut shop), cards(&mut shop)), (true, 0), "{}", shop.s.says(".talk"));
+    shop.s.window.nova.act(|d| d.shut_tool(View::Plan(home)));
+    shop.s.run(600.0);
+    assert_eq!((side(&mut shop), cards(&mut shop)), (None, 1), "{}", shop.s.says(".talk"));
+}
+
 /// Nothing is asked and there is no setting: who has one there gets the next one there too, until one is closed. It never comes
 /// while one reads, for it would push the words aside: it waits until one comes back to that session, and stands there in the
 /// first picture.
@@ -2032,6 +2058,63 @@ fn without_room_the_plan_goes_and_comes_back_and_the_talk_stays_where_it_is() {
     let now = first(&mut shop);
     assert!(was.0 == now.0 && (was.1 - now.1).abs() < 1.0, "it is where it was: {was:?}, now {now:?}");
     assert!(is_narrow(&mut shop), "{:?}", side(&mut shop));
+}
+
+/// Before one starts a plan one can say something about a single step, as in Grok Build (148). The agent writes it anew.
+#[test]
+fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
+    let mut shop = Shop::unopened(sundays());
+    let home = shop.home;
+    let typed = |shop: &Shop| shop.s.window.ui.input_value(shop.s.one(&format!("#{}", box_id(home)))).to_owned();
+    assert!(shop.s.says(".plan-comes").contains("People ask for it every week"), "why it is so");
+    let hint = |shop: &Shop| {
+        let field = shop.s.one(&format!("#{}", box_id(home)));
+        shop.s.window.ui.attr(field, "placeholder").and_then(|it| it.text()).unwrap().trim().to_owned()
+    };
+    assert_eq!(hint(&shop), "Or say what to change");
+    nameless(&mut shop.s);
+    shop.press(".plan-names li:nth-child(2) button");
+    shop.types("Also in the app");
+    assert_eq!(typed(&shop), "Step 2: Also in the app");
+    // One that was pressed by mistake goes, and nothing that was written does.
+    shop.press(".plan-names li:nth-child(3) button");
+    shop.press(".plan-names li:nth-child(4) button");
+    shop.types("Who looks?");
+    assert_eq!(typed(&shop), "Step 2: Also in the app\nStep 4: Who looks?");
+    shop.press(".plan-names li:nth-child(2) button");
+    assert_eq!(typed(&shop), "Step 2: Also in the app\nStep 4: Who looks?", "it is there already");
+    assert!(!shop.plan().begun(), "nothing starts by that");
+    shop.s.key(Key::Enter, NONE);
+    shop.s.until("it is said", |s| s.says(".said").contains("Step 4: Who looks?"));
+    assert!(!shop.there(".plan-comes"), "the agent answers first");
+    shop.s.run(300.0);
+    assert_ne!(hint(&shop), "Or say what to change");
+}
+
+/// In other programs the signs of steps stay behind what is done. Here each picture says what the engine last said (148).
+#[test]
+fn the_sign_of_a_step_never_stays_behind_what_is_done() {
+    let steps = ["sleep 300", "sleep 301", "sleep 302"].map(|it| json!({"words": it}));
+    let mut shop = Shop::unopened(json!({"title": "Three", "steps": steps}));
+    at(&mut shop, 1440.0);
+    let home = shop.home;
+    shop.press(&format!("#start-{home}"));
+    shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.frame();
+    let mut seen = vec![];
+    while !shop.plan().over() {
+        let done = shop.plan().steps.iter().filter(|it| it.state == State::Done).count();
+        let drawn = [".plan .pl-step.past", ".plan .pl-step .pl-tick"].map(|it| shop.s.all(it).len());
+        assert_eq!(drawn, [done, done], "{}", shop.page());
+        seen.push(done);
+        assert!(seen.len() < 4_000, "it never ends: {seen:?}");
+        shop.s.frame();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(seen.contains(&0) && seen.iter().any(|it| *it > 0), "it was seen on the way: {seen:?}");
+    shop.s.run(100.0);
+    assert_eq!(shop.s.all(".plan .pl-step .pl-tick").len(), 3);
+    assert!(!shop.there("#start-plan") && !shop.there(".plan-comes"), "nothing is left to start");
 }
 
 #[test]

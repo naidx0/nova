@@ -55,6 +55,8 @@ pub enum Is<'a> {
         took: Ms,
         /// "Read 6 files, changed 2".
         about: &'a str,
+        /// What failed in it and nothing put right: "1 failed", or nothing.
+        failed: &'a str,
         open: bool,
     },
     /// Steps that stand together, in one line: how many, one of each kind for its sign, and "Read 6 files, changed 2 files".
@@ -207,8 +209,6 @@ pub struct Line<'a> {
     pub thing: String,
     pub whole: &'a str,
     pub result: &'a str,
-    /// The kind of helper that it asked.
-    pub role: &'a str,
     /// What came out of it: what a command said, the lines of a change, or what it thought.
     pub out: Cow<'a, str>,
     /// The end of what a command said that failed, in a turn that is over.
@@ -325,6 +325,8 @@ pub struct Question<'a> {
     pub needs: bool,
     /// It wants to use a window of the computer, called about so.
     pub window: Option<&'a str>,
+    /// A yes opens the list of sessions that other programs began, with the reason in the search.
+    pub sessions: bool,
     /// What Nova would answer, and why.
     pub would: Option<&'a nova_model::Would>,
     /// It can be answered now.
@@ -483,7 +485,6 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
                 CallState::CutOff | CallState::Running | CallState::Done | CallState::Refused => None,
             },
             to: call.helper.map(View::Thing),
-            role: &call.kind,
             thing: words::purpose(call).map_or_else(|| words::short(&call.tool, &call.target), Into::into),
             ..wants(&call.tool, &call.target)
         }),
@@ -609,8 +610,9 @@ fn in_story<'a>(line: &mut Line<'a>, item: &'a Item, over: bool) {
     }
 }
 
-/// The answer that was given, in words.
-pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>) -> String {
+/// The answer that was given, in words. `allows`: it was about something the agent wants to do. A no to any other question
+/// forbids nothing, it is one that nobody answered.
+pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>, allows: bool) -> String {
     let twice = |c: &Choice| choices.iter().any(|other| other.label == c.label && other.note != c.note);
     let label = |c: &Choice| match &*c.note {
         note if !note.is_empty() && twice(c) => format!("{} ({note})", c.label),
@@ -623,7 +625,8 @@ pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>) -
         }
         Answer::AllowAlways if always == Some(words::ALLOW_LASTING) => "Always allowed, in every session".into(),
         Answer::AllowAlways => "Always allowed here".into(),
-        Answer::Deny => words::NOT_ALLOWED.into(),
+        Answer::Deny if allows => words::NOT_ALLOWED.into(),
+        Answer::Deny => words::SKIPPED.into(),
         Answer::Picked(all) => {
             all.iter().filter_map(|n| choices.get(*n as usize)).map(label).collect::<Vec<_>>().join(", ")
         }
@@ -645,7 +648,7 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
         AskKind::Choice { options, many, free } => (None, None, &options[..], *many, *free),
     };
     let answer = match &ask.state {
-        AskState::Answered(answer) => Some(chose(answer, choices, always)),
+        AskState::Answered(answer) => Some(chose(answer, choices, always, wants.is_some())),
         AskState::Open | AskState::Over => None,
     };
     Question {
@@ -660,6 +663,7 @@ pub(crate) fn question(ask: &Ask, sending: bool) -> Question<'_> {
         free,
         needs: ask.needs.is_some(),
         window: ask.window.as_deref(),
+        sessions: ask.wants == Wants::Sessions,
         would: ask.would.as_ref(),
         open: ask.state == AskState::Open && !sending,
         answer,
@@ -702,7 +706,7 @@ impl Chat {
         let (slot, item, typed) = self.slot_item(at)?;
         let (mut all, mut began) = (vec![item], None);
         let mut is = match self.made(slot.id) {
-            Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
+            Some(Made::Fold { took, about, failed, open }) => Is::Fold { took: *took, about, failed, open: *open },
             Some(Made::Rest { steps, kinds, reads, about, open }) => {
                 // Open it leaves them to the lines under it.
                 let reads = if *open { vec![] } else { self.shots(reads) };
@@ -803,8 +807,9 @@ impl Chat {
                     said.reads = None;
                 }
                 (said.note, said.again, said.back) = match typed.map(|it| &it.state) {
+                    Some(State::Comes) => (None, false, true),
                     Some(State::Away(computer)) => (Some(words::waits_for(computer)), false, true),
-                    Some(State::Lost(computer)) => (Some(words::lost(computer)), false, false),
+                    Some(State::Lost(computer, is)) => (Some(words::lost(computer, is)), false, false),
                     Some(State::Refused(why)) => (Some(words::not_sent(why)), true, true),
                     // Of one that goes out now a note would stand there for one picture and push what is under it down.
                     None if self.goes != Some(item.id) => (said.note.take(), said.again, said.back),

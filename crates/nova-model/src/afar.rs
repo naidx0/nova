@@ -157,6 +157,13 @@ pub enum ToDo {
         /// Only a turn: a guest pressed it, and what the session left running is of its owner.
         #[serde(default, skip_serializing_if = "is_false")]
         turn: bool,
+        /// The work that stood here when it was pressed: `Thing::task`. When something else is at work there by then, that goes
+        /// on. An older Nova says none and looks at none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<u32>,
+        /// As in `Act::Halt`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
     },
     /// What whoever started it may do now.
     Rights {

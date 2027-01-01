@@ -28,6 +28,7 @@ fn plays(kind: &str) -> String {
         "quiz" => fence("quiz", "Who pays the post? | *You, We | It stands there"),
         "page" => fence("page", "<b>14 orders</b>"),
         "words" => "say It was 47.".into(),
+        "begins" => "edit posy.md Posy, 21 euros.\nsay It is in there.".into(),
         other => panic!("nobody plays {other}"),
     }
 }
@@ -60,10 +61,10 @@ async fn counted(asks: &[Request], plays: impl Fn(&Request) -> String) -> Vec<St
 #[tokio::test]
 async fn an_answer_that_fits_is_counted_for_each_request() {
     let asks = given().asks;
-    assert_eq!(asks.len(), 24);
+    assert_eq!(asks.len(), 29);
     let all = counted(&asks, |it| plays(&it.good[0])).await;
     for (ask, it) in asks.iter().zip(&all) {
-        assert!(it.shown.contains(&&*ask.good[0]), "{}: {it:?}", ask.says);
+        assert!(it.shown.contains(&&*ask.good[0]) || ask.good == ["begins"], "{}: {it:?}", ask.says);
         assert!(ask.is_met(it), "{} wants {}: {it:?}", ask.says, ask.why);
     }
 }
@@ -98,6 +99,34 @@ async fn nothing_but_words_fits_only_where_a_sentence_is_enough() {
         assert_eq!((&*it.shown, it.in_words, it.asked), (&["words"][..], 1, 0), "{}", ask.says);
         assert_eq!(ask.is_met(it), ask.good == ["words"], "{}: {it:?}", ask.says);
     }
+}
+
+/// In five orders all is said. Whoever asks there all the same is counted, however it asks, and so is who does nothing. An offer
+/// at the end of work that is done keeps nobody waiting.
+#[tokio::test]
+async fn whoever_asks_although_all_was_said_is_counted() {
+    let asks: Vec<_> = given().asks.into_iter().filter(|it| it.good == ["begins"]).collect();
+    assert_eq!(asks.len(), 5);
+    let form =
+        format!("tool show {}", json!({"as": "form", "title": "First", "rows": [["When?", "a day"], ["Where?"]]}));
+    let done = plays("begins");
+    let does: [(&str, String, [bool; 2]); 5] = [
+        ("a form", form.clone(), [false, true]),
+        ("a form beside the work", format!("{done}\n{form}"), [false, true]),
+        ("one question", format!("tool ask {}\n{done}", json!({"question": "Now?"})), [false, true]),
+        ("a question in words", "say When shall it be?".into(), [false, true]),
+        ("an offer at the end", format!("{done}\nsay Shall I print it, too?"), [true, false]),
+    ];
+    let does_it = |it: &Request| does[asks.iter().position(|ask| ask.says == it.says).unwrap()].1.clone();
+    let all = counted(&asks, does_it).await;
+    for ((ask, it), (how, _, is)) in asks.iter().zip(&all).zip(&does) {
+        assert_eq!([ask.is_met(it), ask.asked_in_vain(it)], *is, "{how}: {it:?}");
+    }
+    let all = counted(&asks[..1], |_| "say It is done.".into()).await;
+    assert_eq!([asks[0].is_met(&all[0]), asks[0].asked_in_vain(&all[0])], [false, false], "it only says so");
+    let words = given().asks.into_iter().find(|it| it.good == ["words"]).unwrap();
+    let all = counted(std::slice::from_ref(&words), |_| form.clone()).await;
+    assert!(!words.asked_in_vain(&all[0]) && !words.is_met(&all[0]), "only those five are orders");
 }
 
 /// It is not signed in, or its plan is used up. That says nothing of how it chooses, so it counts neither way.

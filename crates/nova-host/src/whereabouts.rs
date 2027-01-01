@@ -3,7 +3,7 @@
 //! the provider reads the whole talk anew. What changed since goes once with the next message.
 
 use crate::{Host, browser, door, health, lock, rooms, routines, servers, tools::plain};
-use nova_mcp::{PROGRAM, refused};
+use nova_mcp::{AS_YOU, PROGRAM, refused};
 use nova_model::{
     Ms, Pick, Rights, ThingId, of_account,
     servers::Works,
@@ -164,7 +164,8 @@ fn begins(computer: &str, system: &str, who: &[&str], it: &Facts) -> String {
     }
     if !refused(who, "open") {
         text += &format!("\n{}", if it.web.is_empty() { BROWSER } else { &it.web });
-        if it.rights != FREE && !who.contains(&PROGRAM) {
+        // Nobody sits at a run to say yes.
+        if it.rights != FREE && !who.contains(&PROGRAM) && !who.contains(&AS_YOU) {
             text += &format!(" {SIGNED_IN}");
         }
     }
@@ -318,6 +319,8 @@ mod tests {
             assert_eq!(is.contains(FREE), free, "{is}");
             assert_eq!(is.contains("their sign-ins once they say yes"), !free, "{is}");
         }
+        let run = begins("Shed", "linux", &[AS_YOU], &full());
+        assert!(run.contains("For the web use Nova's browser") && !run.contains("once they say yes"), "{run}");
     }
 
     #[test]
