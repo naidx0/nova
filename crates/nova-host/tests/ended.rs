@@ -307,6 +307,87 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
     }
 }
 
+/// Also when a test failed nothing of it stays: the machine waits for it.
+#[cfg(windows)]
+struct Ends(Vec<u32>, [ThingId; 2]);
+
+#[cfg(windows)]
+impl Drop for Ends {
+    fn drop(&mut self) {
+        runs::all().iter().filter(|it| self.1.contains(&ThingId(it.session))).for_each(|it| _ = runs::stop(it));
+        for id in &self.0 {
+            _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
+        }
+    }
+}
+
+/// Windows puts a program of its Store into a job of its own, so that one does not end with the engine. An engine that leaves
+/// ends it, and after one that was killed the next one does before anything goes on. Nothing of anybody else ends with it.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_when_the_next_one_begins() {
+    let mut work = Work::begins();
+    let mut w = Window::open(&work.folder());
+    let file = program(work.home.path(), "claude").display().to_string();
+    w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
+    let talks = [w.thread_with(pick_of("claude")).await, w.thread_with(pick_of("claude")).await];
+    // One of an engine beside this one, and one that nobody marked.
+    let another = |mark: Option<uuid::Uuid>, how: &str| {
+        let mut it = Command::new(&file);
+        it.args(["store", how]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
+        let mut it = it.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // Not to the end: the one of the Store has that end of the pipe too.
+        let mut id = String::new();
+        let mut said = std::io::BufReader::new(it.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut said, &mut id).unwrap();
+        it.wait().unwrap();
+        id.trim().parse::<u32>().unwrap()
+    };
+    // What the agent opened for the person in a window. That of the Store itself stands in the tests of `nova-agents`.
+    let window = another(Some(talks[1].0), "window");
+    let others = [another(Some(uuid::Uuid::now_v7()), "goes"), another(None, "goes"), window];
+    let lives = |id: u32| runs::born(id).is_some();
+    let (mut all, mut wrong) = (Ends(others.to_vec(), talks), vec![]);
+    for (thing, leaves) in talks.into_iter().zip([true, false]) {
+        w.look_at(thing).await;
+        w.say(thing, "runs one of the store").await;
+        w.until("it runs one", |w| w.ends(thing).len() == 1).await;
+        let said = w.words(thing).concat();
+        let id: u32 = said.trim().parse().unwrap_or_else(|_| panic!("{said:?}, {:?}", w.ends(thing)));
+        all.0.push(id);
+        let began = lives(id);
+        if leaves {
+            // At rest it goes at once for another version, and any other program will do for that.
+            let mut asks = crate::leave::Asks::of(&work.folder(), Path::new(&file)).await;
+            asks.until(Stays::Leaves).await;
+            work.engine.wait().unwrap();
+        } else {
+            // The next engine ends what this one has written down, and nothing that only looks like it.
+            let left = work.folder().join("left.json");
+            let end = Instant::now() + Duration::from_secs(20);
+            while !std::fs::read_to_string(&left).is_ok_and(|it| it.contains(&id.to_string())) {
+                assert!(Instant::now() < end, "{:?} and not {id}", std::fs::read_to_string(&left));
+                w.wait(20).await;
+            }
+            work.kill();
+        }
+        let between = lives(id);
+        work.engine = engine(work.home.path());
+        w = Window::open(&work.folder());
+        w.look_at(thing).await;
+        let end = Instant::now() + Duration::from_secs(5);
+        while lives(id) && Instant::now() < end {
+            w.wait(20).await;
+        }
+        let after = [lives(id), lives(others[0]), lives(others[1]), lives(window)];
+        // Killed it can end nothing, and that is why the next one looks.
+        if (began, between, after) != (true, !leaves, [false, true, true, true]) {
+            wrong.push((leaves, began, between, after));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 /// What an agent waits for behind its turn: a command, one of its own helpers, a command in a terminal that is to wake it, both
 /// of the first two, and another session. Seen on 30 December: it was forgotten, and each rested until the person wrote.
 #[tokio::test]

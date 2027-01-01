@@ -351,6 +351,9 @@ type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 const PART: usize = 1 << 17;
 const STARTS: usize = 4;
 const HELLO: Duration = Duration::from_secs(10);
+/// What an engine on Windows has outside of the jobs of its programs, in its folder.
+#[cfg(windows)]
+pub(crate) const LEFT: &str = "left.json";
 const LOOK: Duration = Duration::from_secs(20);
 
 /// Who wants to know how an agent is.
@@ -458,7 +461,6 @@ struct Host {
     short: AtomicBool,
     left: Notify,
     /// The programs of an engine that was killed have ended, see `those_before_are_gone`.
-    #[cfg(unix)]
     gone: tokio::sync::OnceCell<()>,
     /// The person stopped it, and nothing comes in its place.
     stops: AtomicBool,
@@ -776,7 +778,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
-        #[cfg(unix)]
         gone: Default::default(),
         stops: AtomicBool::new(false),
         control: decisions::Control::default(),
@@ -2497,9 +2498,20 @@ impl Host {
         self.gone.get_or_init(look).await;
     }
 
-    /// Its job ended them with it.
+    /// The programs of an engine that was killed ended with it, but for what Windows had in jobs of its own. That engine has
+    /// written down which those are. Once, and before a session has a program of its own: from then on this engine writes there.
     #[cfg(windows)]
-    async fn those_before_are_gone(self: &Arc<Self>) {}
+    async fn those_before_are_gone(self: &Arc<Self>) {
+        let ends = async || {
+            let file = self.folder.join(LEFT);
+            let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
+            if let Some((_, left)) = left.filter(|it| it.0 == self.folder && !it.1.is_empty()) {
+                _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
+                _ = fs::remove_file(file);
+            }
+        };
+        self.gone.get_or_init(ends).await;
+    }
 
     fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
