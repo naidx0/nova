@@ -452,10 +452,11 @@ fn one_in_a_list(s: &mut Screen) {
 }
 
 /// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every
-/// look at the screen the sign is there, where it was or where it goes. By itself it is there once. Under a hand the picture
-/// does not wait for the system, so for a moment it may be there twice.
+/// look at the screen the sign is there, where it was or where it goes. In both places it is for no longer than two refreshes:
+/// nothing of what is there for its way home lies over the pictures behind that one, in which the list goes on.
 #[test]
 fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
+    const TWO: f64 = 40.0;
     // Only a window that has drawn says which signs the system may have.
     let Some(mut it) = Real::with(1.0, |_| ()) else { return };
     one_in_a_list(&mut it.s);
@@ -513,20 +514,23 @@ fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
     let all = ends();
     let [_, middle, _] = lights(&all);
     let (mut told, mut wrong) = (format!("{} looks at the screen, {turns} times it came home\n", all.len()), vec![]);
-    for (what, _, _, hand) in ways {
-        let of = |at: f64| when.iter().rfind(|it| it.1 <= at).filter(|it| it.0 == what).map(|it| (at - it.1) * 1000.0);
-        let its: Vec<_> = all.iter().filter_map(|(at, light)| Some((of(*at)?, light / middle))).collect();
-        let (least, most) = its.iter().fold((f64::MAX, 0.0_f64), |(a, b), it| (a.min(it.1), b.max(it.1)));
-        let at = |twice: bool| {
-            let all = its.iter().filter(|it| if twice { it.1 > 1.2 } else { it.1 < 0.8 });
-            all.map(|it| it.0.round()).collect::<Vec<_>>()
-        };
-        let (none, twice) = (at(false), at(true));
-        told += &format!(
-            "{what}: {} looks, {least:.2} to {most:.2} of the usual light; not there {none:?}, twice {twice:?} ms after it\n",
-            its.len()
-        );
-        if !none.is_empty() || !hand && !twice.is_empty() && !what.starts_with("glides") {
+    for (what, ..) in ways {
+        let (mut looks, mut least, mut most, mut none, mut twice) = (0, f64::MAX, 0.0_f64, vec![], vec![]);
+        for (n, (_, from)) in when.iter().enumerate().filter(|it| it.1.0 == what) {
+            let until = when.get(n + 1).map_or(f64::MAX, |it| it.1);
+            let its = all.iter().filter(|it| (*from..until).contains(&it.0));
+            let its: Vec<_> = its.map(|(at, light)| ((at - from) * 1000.0, light / middle)).collect();
+            looks += its.len();
+            least = its.iter().fold(least, |a, it| a.min(it.1));
+            most = its.iter().fold(most, |a, it| a.max(it.1));
+            none.extend(its.iter().filter(|it| it.1 < 0.8).map(|it| it.0.round()));
+            // From the first look that shows both to the last.
+            let both: Vec<_> = its.iter().filter(|it| it.1 > 1.2).map(|it| it.0).collect();
+            twice.extend(both.first().map(|first| (both[both.len() - 1] - first).round()));
+        }
+        told += &format!("{what}: {looks} looks, {least:.2} to {most:.2} of the usual light; ");
+        told += &format!("not there {none:?} ms after it began, twice for {twice:?} ms\n");
+        if !none.is_empty() || twice.iter().any(|it| *it > TWO) {
             wrong.push(what);
         }
     }
