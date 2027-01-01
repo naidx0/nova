@@ -77,6 +77,19 @@ fn name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Whether the folder has it, and not only another branch.
+fn here(shown: &Shown, file: &File) -> Result<()> {
+    let path = &file.path;
+    match shown.away.as_ref().and_then(|away| away.of(file)) {
+        None => Ok(()),
+        Some("") => no(NoCode::Late, format!("{path} is another one in this folder now, so nothing was changed.")),
+        Some(branch) => {
+            let words = format!("{path} is in the branch {branch} and not in this folder, so nothing was changed.");
+            no(NoCode::Late, words)
+        }
+    }
+}
+
 fn what_of(what: &What, found: &Found) -> String {
     let file = name(&what.path);
     match (found.whole, what.lines) {
@@ -92,6 +105,9 @@ impl Book {
     pub fn keep(&self, thing: ThingId, span: Span, what: &What, kept: bool) -> Result<()> {
         let shown = self.shown(thing, span)?;
         let found = find(&shown, what)?;
+        if kept {
+            here(&shown, found.file)?;
+        }
         let mut it = self.inner();
         let mut before = BTreeMap::new();
         for part in &found.parts {
@@ -132,6 +148,7 @@ impl Book {
         // All lines of a new file are the file, and so with one that is gone.
         let whole = found.whole || rows.len() == every && matches!(file.became, Became::New | Became::Gone);
         let mut it = self.inner();
+        it.still_here(&shown, file)?;
         let files = if whole { it.whole(&shown, file)? } else { vec![it.some(&shown, file, &rows)?] };
         let words = format!("Drop {}", what_of(what, &found));
         let dropped = found.parts.len().max(1) as u32;
@@ -301,6 +318,29 @@ impl Inner {
             }
         }
         Ok(out)
+    }
+
+    /// What the turn found may be a file of another branch. It is brought back where all that the turn made of it is in this
+    /// branch or in no commit yet, or where this branch has the very same.
+    fn still_here(&self, shown: &Shown, file: &File) -> Result<()> {
+        let Some(away) = &shown.away else { return Ok(()) };
+        here(shown, file)?;
+        let head = self.repo.head();
+        let has = |path: &str| self.repo.in_tree(head.as_deref()?, path);
+        let old = |path: &str| file.old.as_ref().filter(|_| path == file.from()).map(|it| it.id.clone());
+        let strange = |path: &str| match away.by.get(path) {
+            Some(all) => all.iter().any(|it| away.strange.contains_key(it)),
+            // A file that is gone looks the same in a branch that never had it.
+            None => {
+                let ended = away.ended.as_ref().filter(|it| away.strange.contains_key(*it));
+                let gone = file.new.is_none() || path != file.path;
+                gone && ended.is_some_and(|it| self.repo.in_tree(it, path).is_some()) && has(path).is_none()
+            }
+        };
+        if [file.from(), &*file.path].into_iter().all(|path| !strange(path) || has(path) == old(path)) {
+            return Ok(());
+        }
+        no(NoCode::Late, format!("{} is another one on this branch, so nothing was changed.", file.path))
     }
 
     /// The whole file as it was.

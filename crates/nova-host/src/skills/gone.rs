@@ -73,6 +73,11 @@ fn refused(e: &io::Error) -> No {
     no(NoCode::Failed, words)
 }
 
+/// On Windows a folder stays while one of its files is open, and what looks for viruses opens each for a moment.
+fn moves(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(windows) { nova_first::patient(|| fs::rename(from, to)) } else { fs::rename(from, to) }
+}
+
 fn there(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
 }
@@ -312,10 +317,10 @@ impl Away {
 
     fn goes(&self) -> io::Result<()> {
         fs::create_dir_all(&self.room)?;
-        match fs::rename(&self.whole, &self.skill) {
+        match moves(&self.whole, &self.skill) {
             Err(e) if e.kind() == ErrorKind::CrossesDevices => {
                 // First out of sight, so nobody writes into it while it is copied.
-                fs::rename(&self.whole, &self.beside)?;
+                moves(&self.whole, &self.beside)?;
                 let over = carry(&self.beside, &self.room.join("part"), &self.skill);
                 match over {
                     Ok(()) => _ = clear(&self.beside),

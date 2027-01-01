@@ -113,6 +113,30 @@ fn goes_by(s: &mut Screen, seconds: f64) {
     draws(s);
 }
 
+/// What is alive once nothing is under way any more. A picture that somebody still read when five minutes went by in one step
+/// came after them, whole, and stood there for its own four minutes: megabytes that no rule had let go yet. `posts`: how many
+/// may say something while all rests, which the first call finds out.
+#[cfg(not(windows))]
+fn settled(s: &mut Screen, posts: &mut Option<usize>) -> usize {
+    let (end, looks) = (std::time::Instant::now() + Duration::from_secs(20), if posts.is_some() { 10 } else { 30 });
+    let (mut was, mut same) = ((0, 0), 0);
+    while same < looks && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        draws(s);
+        // Words that were set in letters are kept for the whole window, up to 2 MB, and of those half go at once when it is
+        // full. Counted here that was up to 200,000 bytes for a talk, now more and now less.
+        s.window.ui.fonts.forget_shapes();
+        // A Mac keeps large pieces that were let go of for the next one who asks, and counts them.
+        crate::weighs::gives_back();
+        let is = (s.window.nova.posts(), holds());
+        let rests = is.0 == was.0 && posts.is_none_or(|it| is.0 <= it) && is.1.abs_diff(was.1) < 10_000;
+        (was, same) = (is, if rests { same + 1 } else { 0 });
+    }
+    println!("{} may say something, {} bytes, the same for {same} looks", was.0, was.1);
+    posts.get_or_insert(was.0);
+    was.1
+}
+
 /// So many sessions with so many turns each, all in tabs, and each was looked at. What the agent does lies in a file, or the
 /// talk would hold the script too.
 fn tabs(s: &mut Screen, from: usize, many: usize, turns: usize) -> Vec<ThingId> {
@@ -194,9 +218,10 @@ fn a_file_that_nobody_looks_at_holds_little_more_than_its_words() {
     let row = |n: usize| format!("{n},Tea {n},12.50,Shop {n},2026-12-31,paid\n");
     let (folder, from) = (s.folder().to_owned(), tabs(&mut s, 0, 1, 1)[0]);
     // The first five only fill what is there once for all.
+    let mut posts = None;
     let sizes = [("ts", 20_000), ("ts", 30_000), ("csv", 30_000), ("ts", 1_000_000), ("csv", 1_000_000)];
     for (end, large) in sizes {
-        let mut was = 0;
+        let (mut was, mut is, mut each) = (0, 0, vec![]);
         for n in 0..5 {
             let mut all = String::new();
             for at in 0.. {
@@ -211,18 +236,17 @@ fn a_file_that_nobody_looks_at_holds_little_more_than_its_words() {
             assert!(crate::files::open(&mut s.window.nova, from, &path.to_string_lossy(), true));
             s.until("its rows", |s| !s.all(".file-rows > *").is_empty());
             s.press("#new-tab");
+            settled(&mut s, &mut posts);
             goes_by(&mut s, 301.0);
-            for _ in 0..5 {
-                std::thread::sleep(Duration::from_millis(50));
-                draws(&mut s);
-            }
+            is = settled(&mut s, &mut posts);
+            each.push(is);
             if n == 0 {
-                was = holds();
+                was = is;
             }
         }
-        let one = holds().saturating_sub(was) / 4;
+        let one = is.saturating_sub(was) / 4;
         if large > 20_000 {
-            assert!(one < MOST.max(2 * large), "a .{end} of {large} bytes holds {one}");
+            assert!(one < MOST.max(2 * large), "a .{end} of {large} bytes holds {one}: {each:?}");
         }
         writeln!(says, "a .{end} of {large} bytes behind another tab holds {one} bytes").unwrap();
     }
@@ -493,23 +517,17 @@ const MOST: usize = 300_000;
 #[test]
 fn a_talk_that_nobody_looked_at_for_five_minutes_holds_next_to_nothing() {
     let (mut s, _engine) = apart();
-    // What the last picture needed goes a few pictures later.
-    let settled = |s: &mut Screen| {
-        for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(50));
-            draws(s);
-        }
-        holds()
-    };
+    let mut posts = None;
     let mut rests = |from: usize, many: usize| {
         tabs(&mut s, from, many, 8);
         s.press("#new-tab");
-        let at_once = settled(&mut s);
+        let at_once = settled(&mut s, &mut posts);
         goes_by(&mut s, 301.0);
-        [at_once, settled(&mut s)]
+        [at_once, settled(&mut s, &mut posts)]
     };
-    // The first ones also fill what is there once for all.
-    let [_, was, is] = [(0, 4), (4, 4), (8, 8)].map(|(from, many)| rests(from, many));
+    // The first ones also fill what is there once for all, like the pictures that are kept for the whole window. After eight
+    // talks that still went on: of the next eight each held 266,000 bytes, and of the eight after those 210,000.
+    let [_, was, is] = [(0, 8), (8, 8), (16, 8)].map(|(from, many)| rests(from, many));
     let [at_once, later] = [0, 1].map(|n| is[n].saturating_sub(was[n]) / 8);
     println!("each talk holds {at_once} bytes at once, and {later} after five minutes");
     assert!(later < MOST, "each talk holds {later} bytes after five minutes, and {at_once} before");

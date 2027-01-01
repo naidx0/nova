@@ -345,6 +345,9 @@ impl Agent for Second {
     }
 }
 
+/// Only what is asked for behind this counts. A Nova that runs on this computer asks every new server for the name of its page.
+const OURS: &str = "/of-this-test";
+
 /// Whatever is asked for a package, this is what the registry has.
 type Offers = Arc<Mutex<Value>>;
 
@@ -388,30 +391,29 @@ impl There {
         fs::write(at.join("npm.js"), NPM).unwrap();
         let offers = Offers::default();
         let site = TcpListener::bind("127.0.0.1:0").unwrap();
-        let registry = format!("http://{}", site.local_addr().unwrap()).leak();
+        let registry = format!("http://{}{OURS}", site.local_addr().unwrap()).leak();
         let has = offers.clone();
         let looks = Arc::new(AtomicUsize::new(0));
         let looked = looks.clone();
         std::thread::spawn(move || {
             for mut line in site.incoming().flatten() {
-                looked.fetch_add(1, SeqCst);
                 let mut asked = [0; 4096];
                 let many = line.read(&mut asked).unwrap_or(0);
                 let asked = String::from_utf8_lossy(&asked[..many]).into_owned();
+                let Some(at) = asked.split(' ').nth(1).and_then(|it| it.strip_prefix(OURS)) else { continue };
+                looked.fetch_add(1, SeqCst);
                 let doc = has.lock().unwrap().clone();
                 if doc == AWAY {
                     continue;
                 }
-                let (status, said) = match asked.split(' ').nth(1) {
+                let (status, said) = match at {
                     _ if doc.is_null() => (500, String::new()),
-                    Some(at) if at.starts_with("/makers/") => {
-                        (200, doc["makers"].as_str().unwrap_or_default().to_owned())
-                    }
-                    Some("/-/package/@made%2fup/dist-tags" | "/-/package/shop-mcp/dist-tags") => {
+                    at if at.starts_with("/makers/") => (200, doc["makers"].as_str().unwrap_or_default().to_owned()),
+                    "/-/package/@made%2fup/dist-tags" | "/-/package/shop-mcp/dist-tags" => {
                         (200, doc["dist-tags"].to_string())
                     }
-                    Some("/@made%2fup" | "/@openai%2fcodex" | "/shop-mcp") => (200, doc.to_string()),
-                    Some("/pypi/shop-mcp/json") => {
+                    "/@made%2fup" | "/@openai%2fcodex" | "/shop-mcp" => (200, doc.to_string()),
+                    "/pypi/shop-mcp/json" => {
                         let all = doc["time"].as_object().unwrap().iter();
                         let all: serde_json::Map<_, _> = all
                             .map(|(version, at)| {
@@ -420,7 +422,7 @@ impl There {
                             .collect();
                         (200, json!({"info": {"version": doc["dist-tags"]["latest"]}, "releases": all}).to_string())
                     }
-                    Some(at) if at.starts_with("/repos/cli/cli/releases/tags/v") => {
+                    at if at.starts_with("/repos/cli/cli/releases/tags/v") => {
                         (200, json!({"published_at": doc["time"][at.rsplit('v').next().unwrap()]}).to_string())
                     }
                     _ => (404, String::new()),

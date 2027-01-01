@@ -3,7 +3,7 @@ use stencil_ui::css::Property;
 use stencil_ui::gfx::{FrameTimings, Gpu, Image, Radii, Rect, Renderer, Scene};
 use stencil_ui::{Document, NodeId, Plugin, Tag};
 
-use super::numbers::{Ask, Words, record};
+use super::numbers::{Ask, NAMES, Words, record};
 use super::{RESTS, Ribbon, drawn_by, filled};
 use crate::start::Icon;
 
@@ -427,7 +427,7 @@ fn words_can_be_read_on_every_ribbon() {
     let bare = image([232.0, 148.0], Words::Nowhere);
     let mut wrong = vec![];
     for (what, image, ink, at) in [
-        ("a head", &head, 1, [48.0, 168.0, 560.0, 96.0]),
+        ("a head", &head, 1, [48.0, 168.0, 2.0 * NAMES - 48.0, 96.0]),
         ("a narrow head", &narrow, 1, [48.0, 168.0, 784.0, 96.0]),
         ("a card", &card, 2, [28.0, 192.0, 408.0, 80.0]),
         ("a card that invites", &invites, 1, [48.0, 368.0, 1328.0, 108.0]),
@@ -448,7 +448,7 @@ fn words_can_be_read_on_every_ribbon() {
 
 /// One ribbon without a window around it.
 fn lies((gpu, draws): (&Gpu, &mut Renderer), [wide, high]: [f64; 2], scale: f64, words: Words, grain: bool) -> Image {
-    let rows = record(&Ask { wide, high, scale, words, samples: 2.0, whole: 1.0, grain });
+    let rows = record(&Ask { wide, high, scale, words, leaves: false, samples: 2.0, whole: 1.0, grain });
     let mut scene = Scene::new(Rgba8([0x26, 0x26, 0x26, 255]));
     scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(&rows));
     let [w, h] = [wide, high].map(|it| (it * scale) as u32);
@@ -487,7 +487,16 @@ fn what_a_ribbon_takes() {
                         if let Some((samples, whole)) = fills {
                             // Each a hair wider, or the kit sees that it has it already.
                             let wide = wide + f64::from(n) / 1000.0;
-                            let ask = Ask { wide, high, scale, words: Words::Beside, samples, whole, grain: true };
+                            let ask = Ask {
+                                wide,
+                                high,
+                                scale,
+                                words: Words::Beside,
+                                leaves: false,
+                                samples,
+                                whole,
+                                grain: true,
+                            };
                             let ribbon = filled(&record(&ask));
                             scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &ribbon);
                         }
@@ -644,6 +653,8 @@ fn the_head_of_the_settings_can_be_read_in_every_look() {
             };
             let (words, sign) = (ink(&s, ".set-head h2"), ink(&s, "#settings-close"));
             let places = [(".set-head h2", words, 4.5), ("#settings-close", sign, 3.0)];
+            let name = s.rect(s.one(".set-head h2"));
+            assert!(across < 520.0 || name[0] + name[2] <= s.rect(ribbon)[0] + NAMES as f32, "{name:?}");
             let boxes = places.map(|(what, ..)| s.rect(s.one(what)).map(|it| f64::from(it) * 2.0));
             let hidden = places.map(|(what, ..)| s.one(what));
             hidden.iter().for_each(|it| s.window.ui.set_style(*it, "visibility: hidden"));
@@ -677,7 +688,7 @@ fn a_low_window_and_the_other_pages_keep_their_plain_head() {
     assert!(tall(&mut s) < 64.0, "{}", tall(&mut s));
     assert!(s.all(".set-head > .ribbon").iter().all(|it| s.rect(*it)[3] == 0.0));
     s.window.ui.set_viewport(860.0, 900.0, 2.0);
-    crate::control::open(&mut s.window.nova, crate::control::List::Connected);
+    crate::control::open(&mut s.window.nova, crate::control::List::Keys);
     s.run(600.0);
     assert!(s.all(".set-head > .ribbon").is_empty() && tall(&mut s) < 64.0);
 }
@@ -981,7 +992,8 @@ fn each_place(mut does: impl FnMut(&mut crate::tests::Screen, &str, &str)) {
 }
 
 /// "Make sure it matches the color they're on": in each look the dark end of a ribbon is what it lies on. No dot is darker than it is
-/// without the ribbon, and along the edge of its place nothing changes, so nowhere a rectangle stands out.
+/// without the ribbon, and along the edge of its place nothing changes, so nowhere a rectangle stands out. Only where the page
+/// itself ends it goes out, in the heads of the settings, and there its place ends with the page to the px.
 #[test]
 fn the_dark_end_of_a_ribbon_is_what_it_lies_on_in_every_look() {
     let mut wrong = vec![];
@@ -1005,7 +1017,14 @@ fn the_dark_end_of_a_ribbon_is_what_it_lies_on_in_every_look() {
                 };
                 let all = || (y..y + tall).flat_map(|y| (x..x + across).map(move |x| (x, y)));
                 let darker = all().filter(|(x, y)| change(*x, *y).iter().any(|it| *it < -3)).count();
-                let edge = all().filter(|(a, b)| *a == x || *a == x + across - 1 || *b == y || *b == y + tall - 1);
+                let leaves = place.starts_with(".set-head");
+                if leaves {
+                    let [left, _, sheet, _] = s.rect(s.one(".set"));
+                    let short = left + sheet - (x + across) as f32;
+                    assert!((0.0..1.6).contains(&short), "{name} at {wide}: it ends {short} before its page");
+                }
+                let edge =
+                    all().filter(|(a, b)| *a == x || !leaves && *a == x + across - 1 || *b == y || *b == y + tall - 1);
                 let edge = edge.flat_map(|(x, y)| change(x, y)).map(i16::abs).max().unwrap();
                 println!("{name}, {} at {wide}: {darker} dots are darker, its edge by {edge}", look.name());
                 if darker > 0 || edge > 6 {

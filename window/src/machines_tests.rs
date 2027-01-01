@@ -220,7 +220,7 @@ fn beside_words_the_sign_of_a_computer_has_the_size_that_it_is_drawn_for() {
     look(&mut s, ".foot-under-box .says-computers .ico");
     crate::control::open(&mut s.window.nova, crate::control::List::Connected);
     s.run(900.0);
-    look(&mut s, ".centre-scroll .plug-computer .ico");
+    look(&mut s, ".shop-yours [id^=\"computer-\"] .ico");
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 

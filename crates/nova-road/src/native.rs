@@ -2,16 +2,17 @@ use crate::{
     Identity, Invitation, Invited, Peer,
     access::{ACTIVE, Access, Change, Live},
     dial::{self, parse},
-    exchange::{Handle, Verifier, binding, refused},
+    exchange::{Handle, Unpaired, Verifier, binding, refused},
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
-    Endpoint, EndpointId, RelayMap, RelayMode, SecretKey, Watcher,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr, Watcher,
     endpoint::{Builder, Connection, IncomingAddr, RecvStream, RelayStatus, SendStream, Side, presets},
 };
 use nova_link::{Later, Stream};
 use nova_model::ThingId;
 use std::{
+    collections::BTreeSet,
     io,
     net::SocketAddr,
     pin::Pin,
@@ -45,6 +46,7 @@ pub struct Device {
     relays: RelayMap,
     access: Arc<Access>,
     failed: Arc<Failed>,
+    /// Who just said that it is awake.
     awake: broadcast::Sender<EndpointId>,
 }
 
@@ -73,6 +75,15 @@ impl Identity {
             awake: broadcast::channel(64).0,
         })
     }
+}
+
+/// In which networks it is. Without the ports: some routers give another one each time somebody looks.
+fn places(addr: &EndpointAddr) -> BTreeSet<TransportAddr> {
+    let place = |it: &TransportAddr| match it {
+        TransportAddr::Ip(at) => TransportAddr::Ip(SocketAddr::new(at.ip(), 0)),
+        other => other.clone(),
+    };
+    addr.addrs.iter().map(place).collect()
 }
 
 impl Device {
@@ -223,15 +234,9 @@ impl Device {
     pub async fn back(&self) {
         self.access.back();
         for peer in self.devices().unwrap_or_default().into_iter().filter(|p| p.outgoing) {
-            let _ = self.access.wake_readers(peer.id);
             let _ = self.awake.send(peer.id);
         }
-        let mut told = JoinSet::new();
-        for id in self.access.own_windows().unwrap_or_default() {
-            let device = self.clone();
-            told.spawn(async move { timeout(ANSWERS, device.tells(id, wire::AWAKE)).await });
-        }
-        told.join_all().await;
+        self.comes_back().await;
     }
 
     /// Whether this computer takes its own way out for open.
@@ -251,6 +256,7 @@ impl Device {
     }
 
     async fn says(&self, peer: Connection, id: EndpointId, what: u8) -> io::Result<()> {
+        self.access.meets(&peer);
         let (mut to, _from) = peer.open_bi().await.map_err(gone)?;
         // Paired again meanwhile.
         if what == wire::REMOVED && self.is_own(id)? {
@@ -285,6 +291,28 @@ impl Device {
         true
     }
 
+    /// It is in a network again, after sleep or somewhere else. The other ones still go to where it was, and what is open here
+    /// may be dead: nobody would know before the next question on it.
+    pub async fn comes_back(&self) {
+        // It said goodbye, and is there again only when it is awake.
+        if self.access.leaves() {
+            return;
+        }
+        let mut all = JoinSet::new();
+        for peer in self.devices().unwrap_or_default() {
+            let device = self.clone();
+            all.spawn(async move { drop(device.access.wake_readers(peer.id).await) });
+        }
+        // With another line to the relay they hear it over that one.
+        if !self.look().await {
+            for id in self.access.own_windows().unwrap_or_default() {
+                let device = self.clone();
+                all.spawn(async move { drop(timeout(ANSWERS, device.tells(id, wire::AWAKE)).await) });
+            }
+        }
+        all.join_all().await;
+    }
+
     /// The way to the relay can go while the addresses here stay as they are: the router is there, the internet is not. The
     /// kit then asks less and less often, and nobody finds this computer until it does. While there is a line this waits.
     async fn stays_found(&self) {
@@ -314,21 +342,32 @@ impl Device {
     }
 
     async fn reopen(&self, host: EndpointId) -> io::Result<Connection> {
-        let mut awake = self.awake.subscribe();
+        let mut anew = self.access.anew.subscribe();
         let mut network = self.endpoint.watch_addr();
-        let before = network.get();
-        let call = || dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
-        let attempt = call();
-        tokio::pin!(attempt);
+        let before = places(&network.get());
+        let mut moved = false;
         loop {
-            tokio::select! {
-                biased;
-                result = &mut attempt => return result,
-                Ok(id) = awake.recv() => if id == host { break },
-                Ok(addr) = network.updated() => if addr != before && !addr.addrs.is_empty() { break },
+            if self.access.astray(host) {
+                tokio::time::sleep(crate::access::FORGETS).await;
             }
+            {
+                let attempt = dial::reopen(&self.endpoint, &self.relays, host, &self.access.broke);
+                tokio::pin!(attempt);
+                loop {
+                    tokio::select! {
+                        biased;
+                        result = &mut attempt => return result,
+                        Ok(id) = anew.recv() => if id == host { break },
+                        Ok(addr) = network.updated(), if !moved => if places(&addr) != before && !addr.addrs.is_empty() {
+                            moved = true;
+                            break;
+                        },
+                    }
+                }
+            }
+            // The call that ends here also kept the old address.
+            tokio::time::sleep(crate::access::FORGETS).await;
         }
-        call().await
     }
 
     pub fn door(&self) -> Door {
@@ -353,7 +392,7 @@ impl Device {
             let mut waiting = JoinSet::new();
             let mut known = JoinSet::new();
             let mut network = device.endpoint.watch_addr();
-            let mut before = network.get();
+            let mut before = places(&network.get());
             let mut relay = device.endpoint.home_relay_status();
             let stands = |all: &Vec<RelayStatus>| all.iter().any(RelayStatus::is_connected);
             // A line present when the door opened may have gone before this task got its first turn.
@@ -378,9 +417,9 @@ impl Device {
                     }
                     Some(_) = announcements.join_next(), if !announcements.is_empty() => {}
                     // Another network, or the same one again after the lid was closed. Without any there is nothing to ask.
-                    Ok(addr) = network.updated() => if std::mem::replace(&mut before, addr.clone()) != addr && !addr.addrs.is_empty() {
+                    Ok(addr) = network.updated() => if std::mem::replace(&mut before, places(&addr)) != places(&addr) && !addr.addrs.is_empty() {
                         let device = device.clone();
-                        announcements.spawn(async move { timeout(ANSWERS, async { device.look().await; Ok(()) }).await });
+                        announcements.spawn(async move { timeout(ANSWERS, async { device.comes_back().await; Ok(()) }).await });
                     },
                     Some(_) = known.join_next(), if !known.is_empty()=>{}
                     Some(done) = waiting.join_next(), if !waiting.is_empty()=>{
@@ -405,12 +444,17 @@ impl Device {
                                 peer=timeout(ASKS,incoming)=>peer.ok()?.ok()?,
                                 Ok(())=back.changed(),if beside=>return None,
                             };
+                            device.access.meets(&peer);
                             // To drop the line without a no lets the other side try again.
-                            let Ok(stream)=device.accept(peer.clone()).await? else {
-                                if peer.close_reason().is_none() {
-                                    peer.close(1u32.into(),b"");
+                            let stream=match device.accept(peer.clone()).await? {
+                                Ok(stream)=>stream,
+                                Err(error)=>{
+                                    if peer.close_reason().is_none() {
+                                        let spent=Unpaired::of(&error)==Some(Unpaired::Spent);
+                                        peer.close(1u32.into(),if spent {wire::SPENT} else {b""});
+                                    }
+                                    return None;
                                 }
-                                return None;
                             };
                             queue.send(stream).await.ok()?;
                             (peer.alpn()==ALPN).then_some(peer)
@@ -475,8 +519,8 @@ impl Device {
                 let id = peer.remote_id();
                 if self.devices()?.iter().any(|p| p.id == id && p.outgoing) {
                     self.access.stand(id).here();
-                    self.access.wake_readers(id)?;
                     let _ = self.awake.send(id);
+                    self.access.wake_readers(id).await?;
                 }
                 return Err(refused(()));
             }

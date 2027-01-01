@@ -448,20 +448,23 @@ mod tests {
     fn a_program_that_draws_web_pages_belongs_to_the_window_that_shows_them() {
         use std::process::{Command, Stdio};
         let room = tempfile::tempdir().unwrap();
-        let parent = |name: &str| {
+        let started = |name: &str| {
             let program = room.path().join(name);
             std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
             let mut run = Command::new(program);
             run.args(["--ignored", "--exact", "takes::tests::waits_for_a_line"]);
             let mut runs = run.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
             let it = system::programs().into_iter().find(|it| it.id == runs.id());
+            let says = system::works_for(runs.id() as i32);
             drop(runs.stdin.take());
             runs.wait().unwrap();
-            it.expect("it waits for a line").parent
+            (it.expect("it waits for a line").parent, says)
         };
-        // The system says the same of this test and of all that it starts.
-        let me = std::process::id();
-        assert_eq!([parent("com.apple.WebKit.Test"), parent("another")], [system::works_for(me as i32), me]);
+        // Whose it is the system says. That need not be what it says of this test: where the one who stood behind all of them
+        // has gone, each works for itself.
+        let (parent, says) = started("com.apple.WebKit.Test");
+        assert_eq!(parent, says);
+        assert_eq!(started("another").0, std::process::id(), "every other one is of whoever started it");
     }
 
     /// `cargo nextest run -p nova-host --run-ignored only -E 'test(what_one_look_costs)' --no-capture`

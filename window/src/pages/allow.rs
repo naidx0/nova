@@ -176,12 +176,7 @@ fn ends(nova: &mut Nova, id: ServerId, back: bool) -> Option<String> {
     let it = web(nova).allows.all.remove(&id)?;
     let (visit, over) = (it.visit.clone(), if back { it.over } else { Over::Nothing });
     closes(nova, it);
-    let was = nova.desk.over();
     nova.act_then_type(|d| d.ends_allow(id, over));
-    if was != Over::Settings && nova.desk.over() == Over::Settings {
-        // They begin with their first page, and it was pressed on this one.
-        control::open(nova, control::List::Connected);
-    }
     Some(visit)
 }
 

@@ -30,12 +30,39 @@ pub fn piece(folder: &Path, id: Uuid, name: &str, at: u64, piece: &str, last: bo
     Ok(last.then(|| path.to_string_lossy().into_owned()))
 }
 
-/// Only a name, on every system, and never a way to another folder. Of a long one the end stays: it says what kind it is.
+/// So long a name may be, in letters and in bytes: more no disk takes, with a number behind it.
+const LONG: (usize, usize) = (120, 200);
+
+/// Only a name, on every system, and never a way to another folder. A long one keeps its beginning and its end, which says
+/// what kind it is. What Windows takes for a device gets a line before it.
 pub fn plain(name: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c };
     let name: String = name.chars().map(safe).collect();
-    let name = name.char_indices().rev().nth(59).map_or(&*name, |(at, _)| &name[at..]).trim_matches(['.', ' ']);
-    if name.is_empty() { "file".into() } else { name.into() }
+    let name = name.trim_matches(['.', ' ']);
+    let all: Vec<char> = name.chars().collect();
+    let mut keeps = all.len().min(LONG.0);
+    let mut name = name.to_owned();
+    while keeps < all.len() || name.len() > LONG.1 {
+        let end = keeps / 3;
+        name = all[..keeps - end - 1].iter().chain(&['…']).chain(&all[all.len() - end..]).collect();
+        if name.len() <= LONG.1 {
+            break;
+        }
+        keeps -= 5;
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    let numbered = |of: &str| {
+        let n = stem.strip_prefix(of).map(|it| it.chars().collect::<Vec<_>>());
+        matches!(n.as_deref(), Some(['0'..='9' | '¹' | '²' | '³']))
+    };
+    if name.is_empty() {
+        "file".into()
+    } else if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&&*stem) || numbered("COM") || numbered("LPT")
+    {
+        format!("_{name}")
+    } else {
+        name
+    }
 }
 
 #[cfg(test)]
@@ -68,6 +95,13 @@ mod tests {
             assert_eq!(Path::new(&path).parent(), Some(&*home), "{name} went to {path}");
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-        assert!(plain(&format!("{}.png", "\u{1f375}".repeat(300))).ends_with(".png"));
+        for long in ["\u{1f375}".repeat(300), "a".repeat(300), "\u{1f375}".repeat(51)] {
+            let name = plain(&format!("{long}.png"));
+            assert!(name.ends_with(".png") && name.len() <= LONG.1 && name.contains('…'), "{name}");
+        }
+        assert_eq!(
+            ["nul", "Com1 .txt", "lpt²", "console.txt", "com10"].map(plain),
+            ["_nul", "_Com1 .txt", "_lpt²", "console.txt", "com10"]
+        );
     }
 }

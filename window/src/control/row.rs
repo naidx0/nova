@@ -8,8 +8,8 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, Mine, Page, What, change, connected, memory, skills, written};
-use crate::areas::few_spare;
+use super::{At, Field, Gone, Mine, Page, What, change, connected, links, memory, skills, write, written};
+use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -64,8 +64,9 @@ pub fn ways_more(doc: &mut Document, at: NodeId, id: String, all: &[Way], more: 
 }
 
 pub fn undo_just(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
-    let id = it.id;
-    just(doc, at, &it.title, it.chose, Some(press(move |n| change(n, |page, d| page.undo(d, id)))))
+    let (id, its) = (it.id, matches!(it.what, What::Server(_)));
+    let back = move |page: &mut Page, d: &mut nova_desk::Desk| page.undo(d, id);
+    just(doc, at, &it.title, it.chose, Some(press(move |n| if its { links(n, back) } else { change(n, back) })))
 }
 
 pub fn switch_line(
@@ -538,7 +539,10 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
 pub fn field<'a>(what: Field, name: &'a str, begins: &'a str) -> impl Fn(&mut Document, NodeId) -> NodeId + 'a {
     move |doc, at| {
         let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
-        let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
+        let leave: fn(&mut Nova) = match what {
+            Field::Nick(_) => |n| links(n, |page, _| page.unwrite()),
+            _ => |n| change(n, |page, _| page.unwrite()),
+        };
         let fresh = stands(doc, at, WORDS).is_none();
         let node =
             Entry { id: WORDS, name, begins, secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at);

@@ -770,6 +770,8 @@ impl Chat {
         let last = |is: fn(&Item) -> bool| self.items.iter().rposition(is);
         let spoken_of = [
             self.wish().and_then(|it| self.place(it.id)),
+            // Who left further up comes back to that row, with some of what stands over it.
+            self.reads_where().flatten().and_then(|(id, _)| self.place(id)).map(|it| it.saturating_sub(20)),
             last(|i| matches!(&i.body, Body::Said(it) if it.by == Who::Me)),
             last(|i| matches!(i.body, Body::Words { done: true, .. })),
             last(|i| matches!(i.body, Body::Plan(_))),
@@ -820,6 +822,9 @@ impl Chat {
         self.made.shrink_to_fit();
         let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
         self.kept.rests(self.items.iter().take_while(|i| i.n < over));
+        // A map on a Mac keeps twice the room after a few of its rows were made anew.
+        self.slots.shrink_to_fit();
+        self.made.shrink_to_fit();
     }
 
     /// What it let go of was not all that lies before its first item.
@@ -3603,14 +3608,20 @@ impl Chat {
         let words = |i: &Item| matches!(i.body, Body::Words { .. }) && !is_blank(i);
         let none = |i: &Item, part| self.made(RowId { item: i.id, part }).is_none();
         let bare = |i: &&Item| none(i, Part::Files) && none(i, Part::Saw);
+        // A line of its own says how it ended, and has the rest of it at its end.
+        let says = |i: &Item| matches!(self.made(RowId { item: i.id, part: Part::Item }), Some(Made::Ends(..)));
         let (slot, item, _) = self.slot_item(at)?;
         let end = match slot.id.part {
             Part::Files => item,
             Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
-            Part::Made => Some(item).filter(bare)?,
+            Part::Made => Some(item).filter(bare).filter(|i| !says(i))?,
+            Part::Item if says(item) => Some(item).filter(bare)?,
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
-                Some(end).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+                Some(end)
+                    .filter(bare)
+                    .filter(|it| !says(it))
+                    .filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
             }
             _ => return None,
         };

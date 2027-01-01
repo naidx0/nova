@@ -270,9 +270,13 @@ fn the_other_agents_stand_under_the_accounts() {
     // Where nobody stands at a limit one chooses there who goes on each time.
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
     s.run(300.0);
-    super::connected(&mut s);
-    let row = s.all("[id^=\"does-program-\"]").into_iter().find(|it| s.window.ui.text_content(*it) == "Switch account");
-    s.press_with(row.unwrap(), PointerButton::Primary);
+    s.press("#settings");
+    s.press("#to-connections");
+    s.until("both agents", |s| s.all("[id^=\"program-\"]").len() == 2);
+    let first = s.all("[id^=\"program-\"]")[0];
+    s.press_with(first, PointerButton::Primary);
+    s.until("the button", |s| s.says(super::SWITCH) == "Switch account");
+    s.press(super::SWITCH);
     s.run(300.0);
     assert_eq!((names(&s).len(), s.each(".agent-one b"), each(&s)), (2, vec!["Codex".into()], false));
 }
