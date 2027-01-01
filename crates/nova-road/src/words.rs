@@ -162,8 +162,8 @@ impl Teller {
         Ok(Self { at, link: Zeroizing::new(link) })
     }
 
-    /// Until `over`. Then nothing is left of it.
-    pub async fn tells(self, over: impl Future<Output = ()>, _open: impl Fn() -> bool) {
+    /// Until `over`, and to nobody from the moment on when the code is no longer `open`. Then nothing is left of it.
+    pub async fn tells(self, over: impl Future<Output = ()>, open: impl Fn() -> bool) {
         let (mut called, mut told) = (VecDeque::<Instant>::new(), JoinSet::new());
         tokio::pin!(over);
         loop {
@@ -172,7 +172,7 @@ impl Teller {
                 () = &mut over => break,
                 Some(_) = told.join_next(), if !told.is_empty() => {}
                 next = self.at.accept() => {
-                    let Some(next) = next else { break };
+                    let Some(next) = next.filter(|_| open()) else { break };
                     while called.front().is_some_and(|at| at.elapsed() >= MINUTE) {
                         called.pop_front();
                     }
