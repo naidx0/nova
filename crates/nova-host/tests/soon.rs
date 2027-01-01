@@ -617,8 +617,7 @@ async fn an_answer_from_long_ago_or_one_that_was_read_starts_nobody() {
 async fn a_new_answer_takes_no_agent_from_who_writes() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let (fresh, unseen) = (Duration::from_millis(200), Duration::from_secs(60));
-    let _host = Here::with(folder.path(), &[&a], Limits { fresh, unseen, ..limits() });
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen: Duration::from_secs(4), ..limits() });
     let mut w = Window::open(folder.path());
     let news = unread(&mut w, &mut programs).await;
     let soon = tab(&mut w, pick_of("a")).await;

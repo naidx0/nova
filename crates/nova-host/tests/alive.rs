@@ -774,7 +774,7 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
 }
 
 /// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there. One
-/// whose answer nobody has seen has twenty seconds, for it is back when somebody opens that within half an hour.
+/// whose answer nobody has seen has twenty seconds where they come late, for it is back when somebody opens that within half an hour.
 #[test]
 fn out_of_sight_an_agent_rests_for_two_minutes() {
     let Limits { unseen, fresh, news, .. } = Limits::default();
@@ -782,21 +782,55 @@ fn out_of_sight_an_agent_rests_for_two_minutes() {
     assert_eq!((fresh, news), (Duration::from_secs(20), Duration::from_secs(30 * 60)));
 }
 
-/// Ten sessions are at work and one person goes from one to the next: most of those that had ended rested for nothing, and went
-/// before anybody came. Now only one that somebody has read stays for who comes back to it.
+/// Twenty seconds and two minutes, for a test.
+fn comes_late() -> Limits {
+    let (fresh, unseen) = (Duration::from_millis(300), Duration::from_secs(4));
+    Limits { fresh, unseen, idle: Duration::from_secs(60), ..Limits::default() }
+}
+
+/// An answer that nobody opened before its agent went.
+async fn read_late(w: &mut Window, programs: &mut Programs) -> ThingId {
+    let (thing, p) = worked(w, programs).await;
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for who never comes");
+    w.ok(Act::Seen { id: thing }).await;
+    thing
+}
+
+/// Ten sessions are at work and one person goes from one to the next. Where they came too late for the last answer, the next agent
+/// would rest for nothing, too, and goes soon. Only one that somebody has read stays for who comes back to it.
 #[tokio::test]
 async fn an_agent_whose_answer_nobody_has_seen_goes_soon() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
-    let (fresh, long) = (Duration::from_millis(500), Duration::from_secs(60));
-    let _host = Here::with(folder.path(), &[&a], Limits { fresh, unseen: long, idle: long, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], comes_late());
     let mut w = Window::open(folder.path());
+    read_late(&mut w, &mut programs).await;
+    // This one came while they looked at it, and that says nothing of when they come to one.
     let (read, reads) = worked(&mut w, &mut programs).await;
     w.ok(Act::Seen { id: read }).await;
     let (_, unread) = worked(&mut w, &mut programs).await;
-    timeout(LONG_ENOUGH, unread.events.closed()).await.expect("it rests for who never comes");
-    w.wait(1_000).await;
+    timeout(Duration::from_secs(2), unread.events.closed()).await.expect("it rests for who never comes");
     assert!(!reads.events.is_closed(), "whoever read it and comes back finds nobody");
+}
+
+/// Somebody answers each within a minute or two. Each agent went after twenty seconds and began again when they came: fourteen starts
+/// more in three quarters of an hour, and no program fewer.
+#[tokio::test]
+async fn an_agent_waits_for_who_is_quick_to_open_its_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], comes_late());
+    let mut w = Window::open(folder.path());
+    let (_, p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "nobody knows yet when they come");
+    read_late(&mut w, &mut programs).await;
+    let (quick, _p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    w.ok(Act::Seen { id: quick }).await;
+    let (_, p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "it begins anew for each answer that they open");
 }
 
 /// Two agents talk to each other, and the person looks at neither. What one says next comes within a minute and opens nothing before,
@@ -805,12 +839,9 @@ async fn an_agent_whose_answer_nobody_has_seen_goes_soon() {
 async fn an_agent_that_another_one_asks_rests_as_long_as_ever() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
-    let (fresh, long) = (Duration::from_millis(300), Duration::from_secs(60));
-    let limits = Limits { fresh, unseen: long, idle: long, ..Limits::default() };
-    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let _host = Here::by(folder.path(), &[&a], comes_late(), Some(("nova".into(), vec!["mcp".into()])));
     let mut w = Window::open(folder.path());
-    let (other, p) = worked(&mut w, &mut programs).await;
-    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for who never comes");
+    let other = read_late(&mut w, &mut programs).await;
     let asks = w.thread_with(pick_of("a")).await;
     w.say(asks, "ask the other one").await;
     let mut it = programs.next().await;
