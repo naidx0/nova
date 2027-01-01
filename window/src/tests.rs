@@ -3849,6 +3849,9 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/command.rs") {
                 // What the programs of others are given is read there, and nothing of it is said.
                 &["--test-threads", "--threads", "cargo +nightly test -p till adds -- --nocapture --test-threads=1"][..]
+            } else if path.ends_with("nova-host/src/tools/meant.rs") {
+                // What the person typed is read there, also with the old word, and nothing of it is said.
+                &["thread", "threads", "ASK THE ARCHITECTURE THREAD OF Q3!"][..]
             } else if path.ends_with("nova-road/src/picture.rs") {
                 // The name of a part of the page on the phone, between its two programs.
                 &["threads"][..]
