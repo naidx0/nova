@@ -105,6 +105,14 @@ struct Window {
     void: HashSet<ThingId>,
     /// What was asked and what came last, for one that waits in vain.
     last: VecDeque<String>,
+    /// How far the list is that it has.
+    rev: Rev,
+}
+
+/// Ids begin with the time, so those of one round differ only further back.
+fn end_of(id: &ThingId) -> String {
+    let all = id.to_string();
+    all[all.len() - 4..].into()
 }
 
 impl Window {
@@ -112,8 +120,8 @@ impl Window {
         let mut desk = Desk::open([], 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "storm");
-        let mut it =
-            Self { desk, up, down, seen: [0; 3], end: 0, older: [0; 3], void: HashSet::new(), last: VecDeque::new() };
+        let (void, last) = (HashSet::new(), VecDeque::new());
+        let mut it = Self { desk, up, down, seen: [0; 3], end: 0, older: [0; 3], void, last, rev: 0 };
         it.says();
         it
     }
@@ -123,11 +131,9 @@ impl Window {
             if let Out::Say { up, .. } = out {
                 match &up {
                     Up::Get { id, get: Get::Older { thing, before, count, .. } } if !thing.0.is_nil() => {
-                        self.notes(format!("asks {id} for {count} before {before} of {}", &thing.to_string()[..4]))
+                        self.notes(format!("asks {id} for {count} before {before} of {}", end_of(thing)))
                     }
-                    Up::Open { thing, since, .. } => {
-                        self.notes(format!("opens {} since {since:?}", &thing.to_string()[..4]))
-                    }
+                    Up::Open { thing, since, .. } => self.notes(format!("opens {} since {since:?}", end_of(thing))),
                     _ => {}
                 }
                 self.up.send(up).unwrap();
@@ -151,11 +157,12 @@ impl Window {
             Down::Got { id, got: Err(why) } => self.notes(format!("got {id}: {why:?}")),
             Down::Items { thing, items, anew, .. } => {
                 let [first, last] = [items.first(), items.last()].map(|it| it.map_or(0, |it| it.n));
-                self.notes(format!("hears {first} to {last} of {}, anew {anew}", &thing.to_string()[..4]));
+                self.notes(format!("hears {first} to {last} of {}, anew {anew}", end_of(thing)));
             }
-            Down::Rows { rows, anew, .. } => {
+            Down::Rows { rev, rows, anew } => {
+                self.rev = *rev;
                 let mark = |row: &Row| match row {
-                    Row::Thing(it) => Some(format!("{} {:?}", &it.id.to_string()[..4], it.mark)),
+                    Row::Thing(it) => Some(format!("{} {:?}", end_of(&it.id), it.mark)),
                     _ => None,
                 };
                 let marks: Vec<_> = rows.iter().filter_map(mark).collect();
@@ -184,7 +191,7 @@ impl Window {
             match &down {
                 Down::Items { thing, items, anew, older, rev } => {
                     let all = (items.first().map(|it| it.n), items.last().map(|it| it.n), items.len());
-                    println!("{} {all:?} anew {anew} older {older:?} rev {rev}", &thing.to_string()[..4]);
+                    println!("{} {all:?} anew {anew} older {older:?} rev {rev}", end_of(thing));
                 }
                 Down::Got { got: Ok(Got::Older { items, .. }), .. } => {
                     println!("page {:?} {:?}", items.last().map(|it| it.n), items.first().map(|it| it.n))
@@ -212,7 +219,20 @@ impl Window {
         }
     }
 
+    /// Each session as this window has it.
+    fn has(&self) -> String {
+        let one = |it: &nova_model::Thing| {
+            format!("\n  {} {:?}, at it {:?}, rev {}", end_of(&it.id), it.mark, it.at_it, it.rev)
+        };
+        format!("a list up to rev {}{}", self.rev, self.desk.things().map(one).collect::<String>())
+    }
+
     async fn until(&mut self, what: &str, is: impl Fn(&Self) -> bool) {
+        self.until_as(what, is, None).await;
+    }
+
+    /// One that waits in vain says what it has, and what the other one has.
+    async fn until_as(&mut self, what: &str, is: impl Fn(&Self) -> bool, other: Option<&Self>) {
         let wait = async {
             while !is(self) {
                 let down = self.down.recv().await.unwrap();
@@ -221,7 +241,9 @@ impl Window {
         };
         if timeout(Duration::from_secs(30), wait).await.is_err() {
             let last = self.last.iter().map(|it| format!("\n  {it}")).collect::<String>();
-            panic!("still waiting for {what}. What was asked and what came last:{last}");
+            let other = other.map(|it| format!("\nThe other window has {}", it.has())).unwrap_or_default();
+            let has = self.has();
+            panic!("still waiting for {what}. What was asked and what came last:{last}\nIt has {has}{other}");
         }
     }
 
@@ -238,7 +260,7 @@ impl Window {
         self.rests(150).await;
         while self.desk.around(thing).older {
             let had = self.rows(thing).len();
-            self.notes(format!("shows {had} rows of {}", &thing.to_string()[..4]));
+            self.notes(format!("shows {had} rows of {}", end_of(&thing)));
             self.desk.scrolled_up(thing);
             self.says();
             self.until("what is before it", |w| w.rows(thing).len() != had || !w.desk.around(thing).older).await;
@@ -412,7 +434,7 @@ async fn round(seed: u64) -> [usize; 4] {
     }
     other.rests(50).await;
     let mut fresh = Window::new(Local::of(folder.path()).unwrap(), 3);
-    fresh.until("the end of all turns in a new window", idle).await;
+    fresh.until_as("the end of all turns in a new window", idle, Some(&w)).await;
     fresh.rests(100).await;
     let mut there = things.map(|id| w.desk.thing(id).is_some());
     assert_eq!(there, things.map(|id| fresh.desk.thing(id).is_some()), "which of them are there");
