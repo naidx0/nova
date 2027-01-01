@@ -872,6 +872,45 @@ async fn git_looks_while_the_turn_goes_to_the_disk() {
     assert_eq!((look.files.len(), &*look.files[0].path, look.notes.len()), (1, "pay.ts", 0), "{:?}", look.notes);
 }
 
+/// A message is taken back in the moment in which its turn begins. Git has looked already, and that turn never was: what the person
+/// writes then is theirs, and no agent's to step back from.
+#[tokio::test]
+async fn what_a_person_writes_as_a_message_is_taken_back_is_no_turn_of_an_agent() {
+    let room = tempfile::tempdir().unwrap();
+    let nova = room.path().join("nova");
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    // A turn before it, or the thread shows all that is in no commit.
+    w.say(thing, "edit first.ts free\\n").await;
+    w.ended(thing, 1).await;
+    let first = look(&mut w, thing).await.files;
+    assert_eq!((first.len(), &*first[0].path), (1, "first.ts"));
+    let befores = || {
+        let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
+        let files = books.flat_map(|it| fs::read_dir(it.path()).into_iter().flatten().flatten().map(|it| it.path()));
+        files.filter_map(|it| fs::read_to_string(it).ok()).map(|it| it.matches("\"before\"").count()).sum::<usize>()
+    };
+    let was = befores();
+    fs::write(nova.join("holds-claims"), thing.to_string()).unwrap();
+    let item = w.say(thing, "edit pay.ts free\\n").await;
+    w.until("its turn is about to go to the disk", |_| nova.join("held-claims").exists()).await;
+    // Where git looks only behind the disk, it never does here.
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while befores() == was && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    w.ok(Act::TakeBack { item }).await;
+    fs::write(room.path().join("shop/pay.ts"), "of the person\n").unwrap();
+    fs::remove_file(nova.join("holds-claims")).unwrap();
+    // Git looks once more when that turn is let go, and nobody says when that is over.
+    let mut paths = vec![];
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        paths = look(&mut w, thing).await.files.into_iter().map(|it| it.path).collect();
+    }
+    assert!(paths.contains(&"first.ts".to_owned()), "its last turn is not shown any more, only {paths:?}");
+    assert_eq!(times_told(&nova, "edit"), 1, "nobody was told");
+}
+
 /// Every turn waited 20 s for it, and "Waiting for the model" stood there.
 #[cfg(unix)]
 #[tokio::test]
