@@ -1504,6 +1504,35 @@ fn the_name_of_a_page_gets_shorter_word_by_word() {
     assert_eq!(session[..3], ["Weekly prices of all the shops", "Weekly prices of all", "Weekly prices"]);
 }
 
+/// Half an hour with ten tabs: "Lamp 3" beside "Lamp 7" said "3". That tells which one it is, and not what.
+#[test]
+fn what_differs_only_by_its_number_says_what_it_is_too() {
+    let names = ["Lamp 3", "Lamp 7 with a very long name", "Lamp and Linen", "Page 12 of the order"];
+    let said = names.map(|it| super::Said::new(it, it.split(" with").next().unwrap()));
+    let ways = |at: usize| said[at].from_there(&said).map(|it| it.ways().collect::<Vec<_>>());
+    assert_eq!(ways(0).unwrap().first(), Some(&"Lamp 3"));
+    assert_eq!(ways(0).unwrap().last(), Some(&"3"), "where nothing else fits");
+    let seven = ways(1).unwrap();
+    assert!(seven.contains(&"Lamp 7") && seven.iter().all(|it| it.contains('7')), "{seven:?}");
+    assert_eq!(ways(2).unwrap().first(), Some(&"Linen"), "a word says enough");
+    assert_eq!(ways(3), None);
+}
+
+/// "Results - 2025" beside "Results - 2026" said "- 2025", and "Week of 3" said "of 3". A dash and a small word say as little
+/// as nothing.
+#[test]
+fn the_word_before_a_number_is_one_that_says_what_it_is() {
+    let first = |names: [&'static str; 2]| {
+        let said = names.map(|it| super::Said::new(it, it));
+        said[0].from_there(&said).unwrap().ways().next().unwrap().to_owned()
+    };
+    assert_eq!(first(["Results - 2025", "Results - 2026"]), "Results - 2025");
+    assert_eq!(first(["Plan for the week of 3", "Plan for the week of 10"]), "week of 3");
+    assert_eq!(first(["Lamp 3 4", "Lamp 3 5"]), "Lamp 3 4");
+    assert_eq!(first(["The lamps 3", "The lamps 4"]), "lamps 3");
+    assert_eq!(first(["3 - 1", "3 - 2"]), "1", "nothing there says what it is");
+}
+
 /// Read an hour with 25 tabs: "This week -", "Accounts -", and "Harbour" for three new letters.
 #[test]
 fn a_page_says_what_it_is_about_before_its_site_and_never_ends_with_a_dash() {

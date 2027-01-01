@@ -297,6 +297,7 @@ async fn words_that_nobody_has_got_yet_are_not_written_over() {
         pick: Some(pick("slow")),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     host.kill();
     {
@@ -570,6 +571,7 @@ async fn a_dead_engine_loses_nothing_of_a_change_and_sends_nothing() {
         pick: Some(pick("slow")),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     w.ok(say).await;
     let hold = DoWaiting::Hold { item, by, draft: words("say hello th") };

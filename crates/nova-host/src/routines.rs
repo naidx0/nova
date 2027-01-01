@@ -540,7 +540,7 @@ pub async fn keep(host: Arc<Host>) {
 }
 
 /// "at 8:00", or "on Monday at 8:00" when that was another day.
-fn said(at: Ms, now: Ms) -> String {
+pub fn said(at: Ms, now: Ms) -> String {
     let clock = time(clock::minute(at, &here));
     let day = clock::day(at, &here);
     if day == clock::day(now, &here) {

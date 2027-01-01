@@ -10,7 +10,7 @@ use nova_model::files::{FileKind, file_url};
 use nova_model::{Along, How, ThingId, tools::NAMED};
 use nova_pages::others::{Holds, archive_holds, holds};
 use stencil_image::Bitmap;
-use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, PointerButton, ui};
+use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, NodeId, PointerButton, ui};
 use stencil_window::read_clipboard;
 use stencil_window::system::OpenDialog;
 
@@ -231,7 +231,7 @@ pub fn paste(doc: &mut Document, nova: &Nova, clipboard: &dyn Clipboard) -> bool
     let folder = nova.data.join("pasted");
     let lands = move |doc: &mut Document, got| match got {
         Got::Files(all) => hand(doc, move |n| put(n, thing, all)),
-        Got::Words(text) if focus(doc, &box_id(thing)) => _ = doc.handle_input(InputEvent::Paste(text)),
+        Got::Words(text) if focus(doc, &box_id(thing)) => super::helps::pastes(doc, text),
         Got::Words(_) | Got::Nothing => {}
         Got::Lost => hand(doc, |n| n.tell("Not kept. Is the disk full?")),
     };

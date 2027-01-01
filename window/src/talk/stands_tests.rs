@@ -143,6 +143,99 @@ fn a_line_keeps_its_place_however_high_what_it_opens_is() {
     }
 }
 
+/// A step that one shut waits under the pointer, and goes into the line over it when that leaves. All over it stays where it is then
+/// (99, 130, #743): it came down by the height of the step, also under a press on that line.
+#[test]
+fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
+    // The pointer only goes, it presses that line, or it goes and presses in the next picture, as a finger does.
+    for (goes, presses) in [(true, false), (false, true), (true, true)] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, Body::Call(read("src/first.ts")));
+        hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+        t.s.run(1_000.0);
+        let says = |t: &Told, it| t.s.window.ui.text_content(it);
+        let press = |t: &mut Told| {
+            let step = t.s.all(".told-does").into_iter().find(|it| says(t, *it).contains("npm run shop"));
+            t.s.press_with(step.expect("it stands there"), PointerButton::Primary);
+            t.s.run(1_000.0);
+        };
+        press(&mut t);
+        // The next step comes while nobody is at this one, and it stays, for it is open.
+        t.s.over_nothing();
+        hears(&mut t, Body::Call(read("src/second.ts")));
+        t.s.run(1_000.0);
+        press(&mut t);
+        let line = |t: &Told| t.s.all(".told-quiet")[0];
+        let was = t.s.rect(line(&t))[1];
+        assert_eq!(says(&t, line(&t)), "Read first.ts", "what one shut waits under the pointer");
+        if goes {
+            t.s.over_nothing();
+        }
+        if presses {
+            let line = line(&t);
+            t.s.press_with(line, PointerButton::Primary);
+        }
+        for picture in 0..60 {
+            let now = t.s.rect(line(&t))[1];
+            assert!((now - was).abs() <= 1.0, "goes: {goes}, presses: {presses}, picture {picture}: {was} -> {now}");
+            t.s.frame();
+        }
+        assert_eq!(says(&t, line(&t)), "Read 1 file, ran 1 command", "and then it is in its line");
+    }
+}
+
+/// Who opened a step under a line and shuts that line keeps the line under the pointer (130, #743). The step stays open over it, as a
+/// row of its own, and how high that is now the list knows a picture later: the line came down by that much.
+#[test]
+fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    let ends = |t: &mut Told, next: &str| {
+        hears(t, words("All of it works."));
+        hears(t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+        t.run = Some(RunId::new());
+        hears(t, super::film_tests::said(next));
+    };
+    (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    // Under what the person said the first of the steps has more room over it than the others.
+    ends(&mut t, "Look at the shop.");
+    hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    hears(&mut t, Body::Call(ran("npm run mill", "29 passed")));
+    // The newest one has its line for itself.
+    hears(&mut t, Body::Call(ran("npm run bakery", "19 passed")));
+    t.s.run(1_000.0);
+    let find = |t: &mut Told, says: &str| {
+        let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
+        let found = all.into_iter().find(|it| t.s.window.ui.text_content(*it).contains(says));
+        found.unwrap_or_else(|| panic!("no line says {says}: {:?}", t.s.each(".talk-row")))
+    };
+    for says in ["Ran 2 commands, read 1 file", "npm run shop"] {
+        let line = find(&mut t, says);
+        t.s.press_with(line, PointerButton::Primary);
+        t.s.run(1_000.0);
+        // While the end is out of sight its round button lies over the middle of the last lines.
+        t.s.wheel(".talk-scroll", 50_000.0);
+        t.s.run(600.0);
+    }
+    // What one opened stays open when the turn ends, and more than a page comes under it.
+    ends(&mut t, "And now the next thing.");
+    (0..20).for_each(|n| hears(&mut t, words(&format!("Part {n} of it is right."))));
+    t.s.run(2_500.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    let [_, y, ..] = t.s.rect(line);
+    t.s.wheel(".talk-scroll", y - 300.0);
+    t.s.run(600.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    assert!(lines(&mut t).contains(&line), "one can press it: {:?}", t.s.rect(line));
+    let mut worst = Worst::default();
+    presses(&mut t, line, &mut worst, "shut");
+    find(&mut t, "Read 1 file, ran 1 command");
+    assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+}
+
 /// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
 /// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
 #[test]
@@ -252,11 +345,11 @@ fn storm(seed: u64, worst: &mut Worst) {
                     let line = all[any(all.len() as u64) as usize];
                     let end = follows(&t) || shut || opened && from_end;
                     from_end = end;
+                    let open = |t: &Told| t.s.all(".talk-scroll [aria-expanded=true]").len();
+                    let was = open(&t);
                     presses(&mut t, line, worst, &when);
-                    let opens = Some(line)
-                        .filter(|it| t.s.window.ui.is_attached(*it))
-                        .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
-                    opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
+                    // A line with one step alone gives its place to that step, which then is open in place of it.
+                    opened = open(&t) > was;
                     shut = end && !opened && under(&t) < 24.0;
                 }
             }

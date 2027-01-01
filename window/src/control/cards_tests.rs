@@ -183,7 +183,9 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
 fn the_ribbon_of_the_card_never_runs_through_its_words() {
     let mut s = knows(Screen::new());
     s.until("it was looked", |s| !s.all(".start-card").is_empty());
-    for (wide, high, has) in [(1440.0, 900.0, true), (480.0, 1000.0, true), (1440.0, 780.0, false), (480.0, 800.0, false)] {
+    for (wide, high, has) in
+        [(1440.0, 900.0, true), (480.0, 1000.0, true), (1440.0, 780.0, false), (480.0, 800.0, false)]
+    {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
         let ribbon = s.rect(s.one(".start-card > .ribbon"));

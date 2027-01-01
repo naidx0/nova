@@ -1205,6 +1205,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     if whole::hear(nova, thing, &says) {
         return;
     }
+    match says {
+        Says::Focus(true) | Says::Held(Holder::Person) => nova.act(|d| d.takes_hold(nova_desk::View::Thing(thing))),
+        Says::Held(Holder::Agent(_)) => nova.act(|d| d.works_again(thing)),
+        _ => {}
+    }
     #[cfg(target_os = "macos")]
     if let Says::Focus(true) = says {
         return webkit_pressed(nova, thing, id);
@@ -1313,6 +1318,8 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
             (page.took, page.named) = (None, Named::Before);
+            // Only a page that counts in its title waits before it is told of again.
+            page.tell_at = 0.0;
         }
         Says::Unproven => page.unproven = page.mine,
         Says::Loaded { ok } => {

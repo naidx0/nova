@@ -224,6 +224,8 @@ struct Live {
     taken_back: u64,
     /// The account that it began with has gone, see `Order::SignedOut`.
     signed_out: bool,
+    /// As it was when it began, see `Core::others`.
+    others: u64,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
     /// The name that Nova made of the first words, as long as its program may have a better one.
@@ -1547,6 +1549,10 @@ impl Worker {
                 }
                 // Whoever gives it a place wakes it again.
                 Ok(Some(_)) => self.rest().await,
+                Ok(None) if self.goes_elsewhere() => {
+                    self.wants = Wants::default();
+                    self.rest().await
+                }
                 Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
                 Ok(None) if let Some(soon) = self.wants.soon.take() => self.early(soon).await,
@@ -1959,6 +1965,13 @@ impl Worker {
     fn next(&self) -> Result<Option<(Item, Said, PathBuf)>> {
         self.host.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(self.thing)? else { return Ok(None) };
+            // It goes on at another computer, and what waits goes along.
+            if tools::moves::holds(w, self.thing)? {
+                if thing.busy() {
+                    rests(w, self.thing)?;
+                }
+                return Ok(None);
+            }
             let folder = tools::works_in(&self.host, w, &thing)?;
             let waits = |item: Item| match &item.body {
                 Body::Said(said) => Some((said.clone(), item)),
@@ -1996,6 +2009,10 @@ impl Worker {
             }
             Ok(next.map(|(said, item)| (item, said, folder)))
         })
+    }
+
+    fn goes_elsewhere(&self) -> bool {
+        self.host.write(Keep::Soon, |w| tools::moves::holds(w, self.thing)).unwrap_or(false)
     }
 
     /// Whether another session started this one to help it.
@@ -2538,6 +2555,7 @@ impl Worker {
             self.let_go();
             return no(nova_model::rooms::tells_own(&name));
         }
+        let others = host.core().others.get(&pick.agent).copied().unwrap_or_default();
         let same = |l: &Live| {
             l.agent == pick.agent
                 && l.folder == folder
@@ -2546,6 +2564,7 @@ impl Worker {
                 && l.rights == rights
                 && l.taken_back == taken_back
                 && !l.signed_out
+                && l.others == others
         };
         if !began && !since && self.live.as_ref().is_some_and(same) && !self.is_stale().await {
             let early = self.live.as_mut().and_then(|l| {
@@ -2814,6 +2833,7 @@ impl Worker {
                         rights,
                         taken_back,
                         signed_out,
+                        others,
                         pass,
                         named: None,
                         at: None,

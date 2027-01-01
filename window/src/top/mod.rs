@@ -260,7 +260,23 @@ impl<'a> Said<'a> {
         while let Some((_, more)) = rest.split_once(' ').filter(|it| nova_model::is_small(it.0)) {
             rest = more;
         }
-        (!rest.is_empty()).then(|| Said::new(rest, first_word(rest)))
+        if rest.is_empty() {
+            return None;
+        }
+        let word = first_word(rest);
+        // A number tells which one it is, and the last word before it that is neither small nor a dash tells what.
+        let at = self.name.len() - rest.len();
+        let tells = |it: &str| it.contains(char::is_alphabetic) && !nova_model::is_small(it);
+        let back = self.name[..at].split_inclusive(' ').rev().scan(at, |from, it| {
+            *from -= it.len();
+            Some((*from, it.trim_end()))
+        });
+        let before = back.filter(|it| tells(it.1)).map(|it| it.0).next();
+        let Some(before) = before.filter(|_| !word.contains(char::is_alphabetic)) else {
+            return Some(Said::new(rest, word));
+        };
+        let (name, short) = (&self.name[before..], &self.name[before..at + word.len()]);
+        Some(Said { name, short, first: first_word(short), word })
     }
 }
 

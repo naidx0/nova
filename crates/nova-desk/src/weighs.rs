@@ -106,7 +106,9 @@ impl Desk {
         self.rows.values().for_each(|it| to.add(row(&it.row), 1, room::<Held>(1) + written(&it.row)));
         let under = self.under.values().flatten();
         under.for_each(|it| to.add("rows under what is on its way", 1, room::<Row>(1) + written(it)));
-        self.slips.values().for_each(|it| to.add("what is typed", 1, written(it) + it.hand.capacity()));
+        self.slips
+            .values()
+            .for_each(|it| to.add("what is typed", 1, written(it) + it.hand.capacity() + it.by_hand.weighs()));
         for (_, files) in self.names.values() {
             to.add("names of files", files.paths.len(), files.bytes());
         }

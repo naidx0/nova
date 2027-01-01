@@ -24,6 +24,7 @@ mod brain;
 mod bring;
 mod browser;
 mod busy;
+mod by_word;
 mod changes;
 mod copies;
 mod cuts;

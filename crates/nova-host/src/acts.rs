@@ -372,7 +372,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how, chosen } => {
+        Act::Say { thing, item, text, files, pick, how, chosen, by_hand } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -383,6 +383,7 @@ pub fn perform(
                 again::written(w, *thing)?;
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
+                tools::meant::said(w, *thing, *item, text, by_hand)?;
                 if how.uses_draft() {
                     drafts::sent(w, *thing, text)?;
                 } else {
@@ -756,6 +757,7 @@ pub fn perform(
         | Act::BringSkill { .. }
         | Act::Bring { .. }
         | Act::GoOn { .. }
+        | Act::GoElsewhere { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
@@ -1024,7 +1026,7 @@ pub fn by_itself<T>(w: &mut Write, thing: ThingId, goes: impl FnOnce(&mut Write)
     Ok(out)
 }
 
-fn starting(thing: &mut Thing) {
+pub fn starting(thing: &mut Thing) {
     if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();
@@ -1074,6 +1076,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             pick: None,
             how: How::Next,
             chosen: vec![],
+            by_hand: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {
