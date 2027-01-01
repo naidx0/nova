@@ -19,7 +19,8 @@ def run(*args, **more):
 
 def built(commit, room):
     """The two programs of this commit, or of what lies here."""
-    at, target = ROOT, ROOT / "target/starts-git"
+    # A folder for each: in one for both, cargo takes what the other built last for its own, for that is newer than the files here.
+    at, target = ROOT, ROOT / "target/starts-git" / (commit or "here")[:8]
     if commit:
         at = room / f"at-{commit[:8]}"
         if subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=ROOT, capture_output=True).returncode:
@@ -70,6 +71,7 @@ def main():
     room = pathlib.Path(tempfile.mkdtemp())
     names = [it[:8] for it in ask.commits] + ["here"]
     exes = [built(it, room) for it in [*ask.commits, None]]
+    if len({next(it.glob("starts*")).read_bytes() for it in exes}) < len(exes): sys.exit("Two of these are one and the same program. That would say that nothing is gained.")
     there = shutil.which("git", path=as_a_person_has_it()["PATH"])
     print(run(there, "--version", capture_output=True, text=True).stdout.strip(), "|", there, "|", sys.platform, "|", os.cpu_count(), "processors")
 
