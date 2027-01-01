@@ -1606,7 +1606,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
+    // Of two things with one name the later one wins.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
