@@ -1079,6 +1079,28 @@ fn the_panels_stand_in_rows_what_was_given_most_first_and_widest() {
     assert_eq!((of("svg"), of(".digits"), of("[style*=color]")), (0, 0, 0));
 }
 
+/// "It just looks super dense": a panel says what matters most and leaves room around it. All of it is one press away.
+#[test]
+fn a_panel_says_a_few_sentences_and_all_of_them_when_it_is_open() {
+    let mut s = Screen::new();
+    drawn_then(&mut s, 0);
+    let says = |s: &Screen| -> Vec<usize> {
+        let all = s.all(".panel-place").into_iter();
+        all.map(|it| s.window.ui.query_all_in(it, ".panel-says > span").unwrap().len()).collect()
+    };
+    assert_eq!(says(&s), [4, 4, 3, 3, 3, 2, 2, 2, 2]);
+    // None of them is cut off by the end of its panel.
+    for place in s.all(".panel-place") {
+        let [_, y, _, high] = s.rect(place);
+        for it in s.window.ui.query_all_in(place, ".panel-says > span").unwrap() {
+            let [_, top, _, its] = s.rect(it);
+            assert!(top + its <= y + high, "{}", s.window.ui.text_content(it));
+        }
+    }
+    super::memory::panel(&mut s, "Tea shop");
+    assert_eq!(s.all(".knows-says").len(), 9);
+}
+
 /// "Seen as Picture, Words, Use": how one looks at it is kept, and all waves have one measure.
 #[test]
 fn use_says_how_often_sessions_were_given_it_and_how_it_is_seen_is_kept() {

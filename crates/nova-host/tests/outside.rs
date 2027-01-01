@@ -1113,6 +1113,65 @@ impl Place {
     }
 }
 
+/// "Memory is only for NovaBot." A session hears nothing of it and nobody reads what was said there. Asked for, it is there.
+#[tokio::test]
+async fn only_nova_is_told_what_is_remembered_and_learns_from_its_talk() {
+    let mut p = Place::with(Limits { rest: Duration::from_millis(200), ..Limits::default() }).await;
+    let (wish, fact) = ("Answer me in French.", "Invoices carry the number of the order.");
+    for one in [wish, fact] {
+        p.writes(one).await;
+    }
+    p.keeps(json!([{"from": 1, "says": "Never by night.", "all": true}]));
+    let words = "Write an invoice for Ada, and never by night";
+    let talk = p.says(words).await;
+    assert!(!talk.p.about.contains("emembered") && !talk.p.about.contains(wish), "{}", talk.p.about);
+    assert_eq!(talk.heard, words);
+    // What its agent looks for it finds, and what it was asked to keep is kept.
+    assert!(p.does(&talk, json!({"find": {"words": "French"}})).await.unwrap().contains(wish));
+    assert!(p.remembers(&talk, "The till is slow").await);
+    p.settles(&talk).await;
+    p.w.wait(1_500).await;
+    assert_eq!((p.asked(), p.w.memories.len()), (vec![], 3), "nobody reads what was said to a session");
+
+    let nova = p.w.nova.unwrap();
+    p.w.say_to(nova, words, "a").await;
+    let talk = p.begins(nova).await;
+    assert!(talk.p.about.contains(wish), "{}", talk.p.about);
+    assert!((talk.p.about.clone() + &talk.heard).contains(fact), "{}", talk.heard);
+    p.ends(&talk).await;
+    p.w.until("Nova learned it", |w| w.memories.values().any(|it| it.text == "Never by night.")).await;
+    assert_eq!(p.known("Never by night.").from, Some(nova));
+}
+
+/// An older Nova told each session what is remembered. Such a talk begins with the very same words as before, or its provider
+/// reads all of it anew. It hears nothing more, and not what was forgotten since.
+#[tokio::test]
+async fn a_session_from_before_keeps_what_it_was_told_and_hears_nothing_more() {
+    let mut p = Place::new().await;
+    let id = p.writes("Answer me in French.").await;
+    let talk = p.says("Look").await;
+    p.ends(&talk).await;
+    let folder = p.folder.path().to_owned();
+    p.host = None;
+    let mut store = nova_store::Store::open(&folder.join("nova.db")).unwrap();
+    let wording = uuid::Uuid::new_v5(&id.0, b"Answer me in French.");
+    store.write(nova_store::Keep::Disk, |w| w.keep("told", talk.thing.0, Some(&json!({"a": [wording]})))).unwrap();
+    drop(store);
+    p.host = Some(Here::tools(&folder, &[&p.agent]));
+    p.w = Window::open(&folder);
+    p.writes("Never use tabs.").await;
+    for (forgets, knows) in [(false, true), (true, false)] {
+        if forgets {
+            p.w.ok(Act::Forget { id, at: None }).await;
+        }
+        p.w.say(talk.thing, "Go on").await;
+        let talk = p.begins(talk.thing).await;
+        assert_eq!((talk.p.about.contains("French"), &*talk.heard), (knows, "Go on"));
+        assert!(talk.p.resume.is_some() && !talk.p.about.contains("tabs"), "{}", talk.p.about);
+        p.ends(&talk).await;
+    }
+}
+
 #[tokio::test]
 async fn what_i_wished_in_a_talk_is_noted_when_i_put_it_away() {
     let mut p = Place::new().await;

@@ -118,6 +118,40 @@ pub fn reads(s: &mut Screen) {
     s.run(200.0);
 }
 
+/// "I love the three hexagons for the memory icon": three shapes, each full to its middle, and none touches another.
+#[test]
+fn the_sign_of_memory_is_three_full_hexagons() {
+    let mut s = Screen::new();
+    memory(&mut s);
+    s.window.ui.set_viewport(1440.0, 900.0, 4.0);
+    s.run(400.0);
+    let sign = s.part(s.one("#came-memory"), ".ico");
+    let [x, y, wide, high] = s.rect(sign).map(|it| (it * 4.0).round() as usize);
+    let image = s.image();
+    let light = |x: usize, y: usize| f32::from(image.pixel(x as u32, y as u32).rgb().0[1]);
+    let (ground, all) = (light(x, y), (0..high).flat_map(|down| (0..wide).map(move |along| (along, down))));
+    let far = |(along, down): (usize, usize)| (light(x + along, y + down) - ground).abs();
+    let most = all.clone().map(far).fold(0.0, f32::max);
+    let mut left: std::collections::BTreeSet<_> = all.filter(|it| far(*it) > most / 2.0).collect();
+    let mut shapes = vec![];
+    while let Some(first) = left.pop_first() {
+        let (mut next, mut shape) = (vec![first], vec![]);
+        while let Some((along, down)) = next.pop() {
+            shape.push((along, down));
+            let beside =
+                [(along + 1, down), (along.wrapping_sub(1), down), (along, down + 1), (along, down.wrapping_sub(1))];
+            next.extend(beside.into_iter().filter(|it| left.remove(it)));
+        }
+        shapes.push(shape);
+    }
+    assert_eq!(shapes.len(), 3, "of {:?} points", shapes.iter().map(Vec::len).collect::<Vec<_>>());
+    for shape in &shapes {
+        let middle = |of: fn(&(usize, usize)) -> usize| shape.iter().map(of).sum::<usize>() / shape.len();
+        assert!(shape.contains(&(middle(|it| it.0), middle(|it| it.1))), "it is only an outline");
+        assert!(shape.len().abs_diff(shapes[0].len()) * 10 < shape.len(), "all three are as large");
+    }
+}
+
 /// "It begins with what is new: New this week, then You, then each project. Not by kinds, for nobody knows what kind a
 /// sentence is."
 #[test]

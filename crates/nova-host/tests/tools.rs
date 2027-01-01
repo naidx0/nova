@@ -3858,6 +3858,16 @@ fn the_standing_text_is_short() {
     assert!(words(include_str!("../src/thread.md")) < 160);
 }
 
+/// "Stop collecting so much memory": a session keeps a sentence when the person asks for that, and Nova as it sees fit.
+#[test]
+fn a_session_is_told_to_keep_only_what_it_is_asked_to() {
+    let (first, nova) = (include_str!("../src/thread.md"), include_str!("../src/nova.md"));
+    assert!(
+        first.contains("Only when they ask you to remember something: remember.") && !first.contains("How they want")
+    );
+    assert!(nova.contains("How they want things, and your role, goes into remember."));
+}
+
 /// A question waits a week for a reply without keeping a program running.
 #[tokio::test]
 async fn a_question_waits_a_week_with_no_window_and_no_program() {
