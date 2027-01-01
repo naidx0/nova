@@ -566,6 +566,9 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 part.map_or((0, usize::MAX), |it| (it.0.parse().unwrap_or(0), it.1.parse().unwrap_or(0)));
             Some((number, section, from, many))
         }) {
+            while section == "HEADER" && lock(post).holds {
+                thread::sleep(Duration::from_millis(5));
+            }
             let letter = lock(post).folder(&folder).get(number.parse::<usize>().unwrap_or(0).wrapping_sub(1)).cloned();
             if let Some(it) = letter {
                 let all = self::section(&it, section);
