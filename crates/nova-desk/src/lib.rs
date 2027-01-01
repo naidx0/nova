@@ -3531,6 +3531,11 @@ impl Desk {
         }
     }
 
+    /// What its computer has to tell of this talk is still on its way.
+    pub fn catches_up(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::lacks)
+    }
+
     /// Whether anything stands in this talk at that place or behind it.
     pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
         self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
@@ -4584,7 +4589,8 @@ impl Desk {
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            if !near[..front].contains(&thing) {
+            // Who reads further up finds it as they left it. What is over folds where they read the end.
+            if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].left();
                 self.chats[at].hand(Hand::Away);
             }

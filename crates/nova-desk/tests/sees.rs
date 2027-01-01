@@ -1008,6 +1008,47 @@ fn work_that_stands_together_is_a_line_for_each_step() {
     assert_eq!(w.sees(), all);
 }
 
+/// Who reads further up and leaves finds what they read when they come back, as if they had stayed (130). Who read the end finds
+/// the work folded.
+#[test]
+fn the_work_that_somebody_was_reading_stands_when_they_come_back() {
+    for above in [true, false] {
+        let mut w = World::new(1);
+        let (t, other) = (w.thread(0, "Till"), w.thread(0, "Other"));
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        w.app.desk.typed(t, "Mend it");
+        w.app.desk.send(t, None);
+        w.rest();
+        let run = Some(RunId(w.all[0].id()));
+        let add = |w: &mut World, body| {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        };
+        add(&mut w, call(Tool::Write, "a.ts", None));
+        add(&mut w, call(Tool::Write, "b.ts", None));
+        // The window says from where on it is read, which row is on top, and whether that is further up.
+        let from = w.app.desk.stands_from(t, 1).unwrap();
+        w.app.desk.stand(t, from.min(1));
+        w.app.desk.reads_above(t, above);
+        w.app.desk.hand_at(t, if above { Hand::Above } else { Hand::Away });
+        w.app.desk.on_top(t, 1);
+        w.rest();
+        let read = w.app.desk.row_ids(t).nth(1).unwrap().0;
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        add(&mut w, call(Tool::Write, "c.ts", None));
+        add(&mut w, Body::Words { text: "It is mended.".into(), done: true });
+        add(&mut w, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let folds = w.rows(t).iter().filter(|it| matches!(it, Is::Fold { .. })).count();
+        let stands = w.app.desk.row_ids(t).any(|it| it.0 == read);
+        assert_eq!((folds, stands), if above { (0, true) } else { (1, false) }, "{above}: {:?}", w.rows(t));
+    }
+}
+
 /// "Nothing folds after finishing" was wrong (99, #743). Until 0.0.11 it folded with the next message; now the window can put it away
 /// with its end, and it is folded for whoever comes back later.
 #[test]

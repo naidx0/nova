@@ -768,6 +768,8 @@ impl Chat {
         let last = |is: fn(&Item) -> bool| self.items.iter().rposition(is);
         let spoken_of = [
             self.wish().and_then(|it| self.place(it.id)),
+            // Who left further up comes back to that row, with some of what stands over it.
+            self.reads_where().flatten().and_then(|(id, _)| self.place(id)).map(|it| it.saturating_sub(20)),
             last(|i| matches!(&i.body, Body::Said(it) if it.by == Who::Me)),
             last(|i| matches!(i.body, Body::Words { done: true, .. })),
             last(|i| matches!(i.body, Body::Plan(_))),
