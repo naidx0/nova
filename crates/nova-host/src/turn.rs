@@ -590,8 +590,6 @@ fn end_turn(
     let end = turn.at + ended.took;
     // It worked only until it asked, and from the answer on. All else of it lies between the same two moments.
     ended.took = (ended.took - w.thing(thing)?.map_or(0, |it| it.times.waited(end))).max(ended.took.min(1));
-    let now = w.now;
-    w.change_thing(thing, |it| it.times.next_turn(now))?;
     w.keep::<Stood>(STOOD, thing.0, None)?;
     // Somebody else was to go on with it, so it does not matter how this one came to its end, unless it was through.
     if ended.why == Why::Done {
@@ -709,6 +707,8 @@ fn end_turn(
         tools::answers_on(w, &thing, turn.run, &ended)?;
     }
     thing.touched = w.now;
+    // Said with all else of it. By itself it would go to every window as one that still works.
+    thing.times.next_turn(w.now);
     let (id, rests) = (thing.id, thing.mark == Mark::Stopped && !hands_on);
     if stopped {
         tools::stopped_summary(w, &thing)?;

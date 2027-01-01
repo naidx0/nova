@@ -4142,10 +4142,16 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
+    /// Whether the turn that did this is over.
+    pub fn is_of_past(&self, thing: ThingId, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
+    }
+
     /// Since when its turn goes on, without the time in which it waited for the person.
     pub fn began(&self, thing: ThingId) -> Option<Ms> {
-        let times = self.thing(thing).map(|it| &it.times).filter(|it| it.turn.is_some());
-        times.and_then(nova_model::Times::works_since).or_else(|| self.chat(thing)?.began())
+        let waited = self.thing(thing).and_then(|it| it.times.turn).map_or(0, |it| it.1);
+        // Where nobody knows the beginning it stays so.
+        self.chat(thing)?.began().map(|at| if at > 0 { at + waited } else { at })
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

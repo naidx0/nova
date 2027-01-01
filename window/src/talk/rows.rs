@@ -87,7 +87,7 @@ struct Shown {
     last_step: bool,
     /// The first and the last of those that lie in one block.
     ends: [bool; 2],
-    /// It is the only step under its head, and that says the same of it.
+    /// The turn is over, and it is the only step under its head, which says the same of it.
     said_above: bool,
     /// How deep it stands in a turn that was opened.
     inside: u8,
@@ -767,14 +767,16 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         },
         said_above: {
             let came = match &row.is {
-                Is::Work(it) if row.inside == nova_desk::BLOCK => it.came(),
-                Is::Live { it, .. } => Some(&*it.came).filter(|it| !it.is_empty()),
+                // While it goes on another one may come, and then this would have to say it again.
+                Is::Live { it, .. } if nova.desk.is_of_past(thing, row.id.item) => {
+                    Some(&*it.came).filter(|it| !it.is_empty())
+                }
                 _ => None,
             };
             let near = |i: Option<usize>| i.filter(|_| came.is_some()).and_then(|i| nova.desk.row(thing, i));
             let only = near(Some(i + 1)).is_none_or(|it| it.inside < row.inside);
             near(i.checked_sub(1)).filter(|_| only).is_some_and(|it| match it.is {
-                Is::Head { figure, .. } | Is::Chapter { figure, .. } | Is::Quiet { figure, .. } => Some(figure) == came,
+                Is::Head { figure, .. } | Is::Chapter { figure, .. } => Some(figure) == came,
                 _ => false,
             })
         },
@@ -1234,7 +1236,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = ui!(retain doc, node => <div class="made-routine">{|doc: &mut Document, at| control::settings::piece(doc, at, nova, set, &key)}</div>);
         }
         Is::Work(it) if shown.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => {
-            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends, shown.said_above)
+            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
         }
         Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
         Is::Service { key, name, says, figure, open, .. } => {
