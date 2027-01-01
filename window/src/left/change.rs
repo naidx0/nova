@@ -126,7 +126,7 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
         bundles::tab_of(nova, id)
             .filter(|_| own)
             .map(|_| item(Icon::Layout, "Put in a group", move |n| bundles::into(n, id, bundled.clone()))),
-        leaving::line(nova, id, Under::Node(line_of(nova, id))),
+        leaving::line(nova, id, line_of(nova, id)),
         to.map(|name| {
             item(Icon::Folder, format!("Move to the project {name}"), move |n| {
                 n.act(|d| d.move_to_its_work(id));

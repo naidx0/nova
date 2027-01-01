@@ -676,6 +676,8 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
         _ => None,
     });
     assert!(a.s.all(".leaving-to:not(:disabled)").is_empty(), "nobody knows yet how it is there");
+    let [sheet, row] = [".leaving", ".left .on"].map(|it| a.s.one(it)).map(|it| a.s.rect(it));
+    assert!(sheet[1] >= row[1] + row[3], "it covers nothing above its session: {sheet:?} {row:?}");
     let (desk, attic, barn) = (HostId::new(), HostId::new(), HostId::new());
     let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
     let places = vec![

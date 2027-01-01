@@ -16,15 +16,15 @@ use crate::press::{item, press};
 use crate::start::Icon;
 
 /// The line in the menus of a session, where there is another computer.
-pub fn line(nova: &Nova, thing: ThingId, under: Under) -> Option<MenuItem> {
+pub fn line(nova: &Nova, thing: ThingId, pressed: String) -> Option<MenuItem> {
     nova.desk
         .can_go_elsewhere(thing)
-        .then(|| item(marks::computer(Kind::Desktop), ELSEWHERE, move |n| open(n, thing, under.clone())))
+        .then(|| item(marks::computer(Kind::Desktop), ELSEWHERE, move |n| open(n, thing, pressed.clone())))
 }
 
-fn open(nova: &mut Nova, thing: ThingId, under: Under) {
+fn open(nova: &mut Nova, thing: ThingId, pressed: String) {
     nova.act(|d| d.look_elsewhere(thing));
-    nova.sheet(under, ELSEWHERE, move |_, at, _| Box::new(Sheet { at, thing }));
+    nova.sheet(Under::Below(pressed), ELSEWHERE, move |_, at, _| Box::new(Sheet { at, thing }));
 }
 
 fn goes(nova: &mut Nova, thing: ThingId, on: HostId) {
