@@ -1313,6 +1313,8 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
             (page.took, page.named) = (None, Named::Before);
+            // Only a page that counts in its title waits before it is told of again.
+            page.tell_at = 0.0;
         }
         Says::Unproven => page.unproven = page.mine,
         Says::Loaded { ok } => {
