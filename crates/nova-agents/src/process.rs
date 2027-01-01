@@ -955,6 +955,21 @@ impl Tree {
     fn is_over(&self) -> bool {
         self.members().is_ok_and(|all| all.is_empty())
     }
+
+    /// Whether this program is in the job itself, so that it ends with the last handle of that.
+    pub(crate) fn has(&self, program: &std::os::windows::io::OwnedHandle) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        let mut is = 0;
+        // SAFETY: both are open, and the answer goes into a local.
+        let said = unsafe {
+            windows_sys::Win32::System::JobObjects::IsProcessInJob(
+                program.as_raw_handle(),
+                self.0.as_raw_handle(),
+                &raw mut is,
+            )
+        };
+        said != 0 && is != 0
+    }
 }
 
 /// The program and everything it started. Agents give their commands a group of their own, so the group is not enough.

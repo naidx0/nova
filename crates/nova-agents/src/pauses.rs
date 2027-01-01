@@ -67,7 +67,7 @@ struct Build {
     /// The groups that somebody has to keep tied while it pauses.
     #[cfg_attr(windows, allow(dead_code, reason = "Windows has none"))]
     groups: Vec<u32>,
-    /// Others may wait for what it holds, so it never pauses.
+    /// Others may wait for what it holds, or nobody would let it go on after this engine. So it never pauses.
     needed: bool,
 }
 
@@ -592,8 +592,9 @@ mod guard {
     }
 
     impl Drop for Tie {
+        /// Not by a word: where somebody made its whole group stand still it hears none, and all that pause would wait with it.
         fn drop(&mut self) {
-            drop(self.0.stdin.take());
+            _ = self.0.kill();
             _ = self.0.wait();
         }
     }
@@ -610,9 +611,13 @@ mod guard {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use crate::process::Tree;
+    #[cfg(unix)]
+    use std::process::Child;
     use std::{
         fs,
-        process::{Child, Command, Stdio},
+        process::{Command, Stdio},
         thread::sleep,
     };
     use uuid::Uuid;
@@ -620,7 +625,6 @@ mod tests {
     /// Where a pretended program writes that it goes on.
     const HERE: &str = "NOVA_TEST_GOES_ON";
     /// And where a pretended engine says which two it started.
-    #[cfg(unix)]
     const WHOM: &str = "NOVA_TEST_PAUSES";
     /// And where a pretended engine with commands of its own says that one of them pauses.
     #[cfg(windows)]
@@ -656,6 +660,55 @@ mod tests {
         }
     }
 
+    /// As an agent starts it: on Windows all of that is in a job, and nothing else pauses there.
+    fn starts(it: Command) -> Child {
+        #[cfg(windows)]
+        return Child::of(it, true);
+        #[cfg(unix)]
+        outside(it)
+    }
+
+    /// As what runs in a program of the Store of Windows, for that is in no job of Nova.
+    fn outside(mut it: Command) -> Child {
+        it.stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        return Child::of(it, false);
+        #[cfg(unix)]
+        it.spawn().unwrap()
+    }
+
+    #[cfg(windows)]
+    struct Child(tokio::process::Child, #[allow(dead_code, reason = "held for its end")] Option<Arc<Tree>>);
+
+    #[cfg(windows)]
+    impl Child {
+        fn of(mut it: Command, in_a_job: bool) -> Self {
+            static ROOM: std::sync::LazyLock<tokio::runtime::Runtime> =
+                std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
+            let _in = ROOM.enter();
+            it.stdout(Stdio::null()).stderr(Stdio::null());
+            let it = tokio::process::Command::from(it).spawn().unwrap();
+            let job = in_a_job.then(|| Arc::new(Tree::apart(&it).unwrap()));
+            job.iter().for_each(|it| _ = runs::begins(Some(Uuid::now_v7()), it));
+            Self(it, job)
+        }
+
+        fn id(&self) -> u32 {
+            self.0.id().unwrap()
+        }
+
+        fn kill(&mut self) -> std::io::Result<()> {
+            self.0.start_kill()
+        }
+
+        fn wait(&mut self) -> std::io::Result<()> {
+            while self.0.try_wait()?.is_none() {
+                sleep(Duration::from_millis(1));
+            }
+            Ok(())
+        }
+    }
+
     /// One that runs under this name, and says all the time that it goes on.
     struct Runs {
         child: Child,
@@ -664,6 +717,10 @@ mod tests {
 
     impl Runs {
         fn new(folder: &Path, name: &str, n: usize) -> Self {
+            Self::by(starts, folder, name, n)
+        }
+
+        fn by(starts: fn(Command) -> Child, folder: &Path, name: &str, n: usize) -> Self {
             let file = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             if !file.exists() {
                 fs::copy(std::env::current_exe().unwrap(), &file).unwrap();
@@ -671,8 +728,7 @@ mod tests {
             let on = folder.join(format!("{name}-{n}"));
             let mut it = Command::new(file);
             it.args(["--exact", "pauses::tests::a_pretended_program"]).env(HERE, &on);
-            let child = it.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-            let it = Self { child, on };
+            let it = Self { child: starts(it), on };
             let until = Instant::now() + Duration::from_secs(20);
             while !it.goes_on() {
                 assert!(Instant::now() < until, "it never began");
@@ -842,10 +898,14 @@ mod tests {
 
     /// So many under this name, the oldest first.
     fn some(folder: &Path, name: &str, many: usize) -> Vec<Runs> {
+        some_by(starts, folder, name, many)
+    }
+
+    fn some_by(starts: fn(Command) -> Child, folder: &Path, name: &str, many: usize) -> Vec<Runs> {
         let one = |n| {
             // Linux counts births in hundredths of a second.
             sleep(Duration::from_millis(30));
-            Runs::new(folder, name, n)
+            Runs::by(starts, folder, name, n)
         };
         (0..many).map(one).collect()
     }
@@ -1250,7 +1310,7 @@ mod tests {
             it.env(STARTS, [&[rustc.to_str().unwrap()], words].concat().join("\n"));
             on.with_extension("child")
         };
-        let it = Runs { child: it.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap(), on };
+        let it = Runs { child: starts(it), on };
         let until = Instant::now() + Duration::from_secs(20);
         while !it.goes_on() {
             assert!(Instant::now() < until, "it never began");
@@ -1341,16 +1401,18 @@ mod tests {
         String::from_utf8_lossy(&said.stdout).lines().find_map(|it| it.strip_prefix('n')).map(Into::into)
     }
 
-    /// No test by itself: an engine that lets one pause and is ended before it can let it go on.
-    #[cfg(unix)]
+    /// No test by itself: an engine that lets one pause and is ended before it can let it go on. What it starts does not end
+    /// with it.
     #[test]
     fn a_pretended_engine() {
         let Some(folder) = std::env::var_os(WHOM).map(PathBuf::from) else { return };
-        let all = some(&folder, "rustc", 2);
+        let all = some_by(outside, &folder, "rustc", 2);
         let ran = builds(&all.iter().collect::<Vec<_>>());
         let mut pauses = Pauses::default();
-        assert_eq!(look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0), 1);
-        fs::write(folder.join("paused"), "").unwrap();
+        look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0);
+        let all: Vec<String> = all.iter().map(|it| it.child.id().to_string()).collect();
+        fs::write(folder.join("is"), all.join(" ")).unwrap();
+        fs::rename(folder.join("is"), folder.join("paused")).unwrap();
         sleep(Duration::from_secs(60));
     }
 
@@ -1405,6 +1467,124 @@ mod tests {
             assert!(Instant::now() < until, "it is still there");
             sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Windows puts what is of its Store, PowerShell 7 among it, into a job of its own, and all that runs in it. So that does not
+    /// end with the engine, and nobody is there any more who lets it go on. Here the two are in no job of the engine either.
+    #[cfg(windows)]
+    #[test]
+    fn a_killed_engine_leaves_no_compiler_asleep_that_is_not_in_its_job() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut engine = this();
+        engine.args(["--exact", "pauses::tests::a_pretended_engine"]).env(WHOM, folder.path());
+        let mut engine = engine.spawn().unwrap();
+        until("it looked", || folder.path().join("paused").exists());
+        engine.kill().unwrap();
+        engine.wait().unwrap();
+        let on = [0, 1].map(|n| writes(&folder.path().join(format!("rustc-{n}"))));
+        for id in fs::read_to_string(folder.path().join("paused")).unwrap().split(' ') {
+            let id = id.parse().unwrap();
+            let it = runs::born(id).map(|born| Ran::of(Proc { id, parent: 0, group: 0, born }));
+            it.iter().for_each(|it| _ = runs::stop(it));
+        }
+        assert_eq!(on, [true; 2], "one of them stands still for good");
+    }
+
+    /// A cargo makes a job for itself and all that it starts, inside of that of its agent. With that one it ends all the same.
+    #[cfg(windows)]
+    #[test]
+    fn a_compiler_in_a_job_of_its_cargo_pauses_too() {
+        use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        let folder = tempfile::tempdir().unwrap();
+        let all = some(folder.path(), "rustc", 2);
+        // SAFETY: the job is checked and then owned here, and the program is open as long as `all`.
+        let _inner = unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            assert!(!job.is_null());
+            let job = OwnedHandle::from_raw_handle(job);
+            assert_ne!(AssignProcessToJobObject(job.as_raw_handle(), all[1].child.0.raw_handle().unwrap()), 0);
+            job
+        };
+        let ran = builds(&all.iter().collect::<Vec<_>>());
+        let mut pauses = Pauses::default();
+        assert_eq!(look(&mut pauses, true, &ran.iter().collect::<Vec<_>>(), 1, 0), 1);
+        assert_eq!(who(&all), [true, false]);
+    }
+
+    /// Waits for each shell as an agent does for its command, so that nothing of it is left behind in the list.
+    #[cfg(unix)]
+    fn waits_for(shell: &Shell) {
+        let id = shell.0.id() as i32;
+        // SAFETY: waits for a child of this program.
+        thread::spawn(move || unsafe { libc::waitpid(id, std::ptr::null_mut(), 0) });
+    }
+
+    /// A Stop of one that pauses is over as soon as that of any other, and says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_of_a_command_that_pauses_is_over_at_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = Uuid::now_v7();
+        let _ends = Ends(session);
+        let took = |name: &str| {
+            let second = shell(folder.path(), session, &format!("(starts {name} cargo rustc) & wait"));
+            waits_for(&second);
+            until("the second", || writes(&folder.path().join(format!("{name}.child"))));
+            second
+        };
+        let stops = |of: &Shell| {
+            let (_, all) = of_session(session);
+            let ran = all.into_iter().find(|it| it.root.group == of.0.id()).unwrap();
+            let began = Instant::now();
+            (runs::stop(&ran), began.elapsed() < Duration::from_millis(500), began.elapsed())
+        };
+        let _first = took("a");
+        let usual = stops(&took("b"));
+        assert!(usual.0 && usual.1, "one that goes on: {usual:?}");
+        let second = took("c");
+        let mut pauses = Pauses::default();
+        assert_eq!(pause_all(&mut pauses, session, 0), 1);
+        let still = stops(&second);
+        assert!(still.0 && still.1, "one that pauses: {still:?}");
+    }
+
+    /// A command lets its whole group stand still, as `kill -STOP 0` does. Whoever pauses elsewhere still goes on again.
+    #[cfg(unix)]
+    #[test]
+    fn a_group_that_was_stopped_holds_up_nobody_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let session = Uuid::now_v7();
+        let _ends = Ends(session);
+        let all: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|name| {
+                let it = shell(folder.path(), session, &format!("(starts {name} cargo rustc) & wait"));
+                until("it began", || writes(&folder.path().join(format!("{name}.child"))));
+                it
+            })
+            .collect();
+        let (over, hears) = channel();
+        let (to, asks) = channel::<(bool, Ms)>();
+        thread::spawn(move || {
+            let mut pauses = Pauses::default();
+            for (short, at) in asks {
+                let (look, all) = of_session(session);
+                let seen = sees(&look, &all.iter().collect::<Vec<_>>(), |_| None);
+                _ = over.send(pauses.look(short, &seen, 1, at));
+            }
+        });
+        let looks = |short: bool, at: Ms| {
+            to.send((short, at)).unwrap();
+            hears.recv_timeout(Duration::from_secs(5)).ok()
+        };
+        assert_eq!(looks(true, 0), Some(3));
+        all[1].signals(libc::SIGSTOP);
+        // There is room again, and they come back by steps.
+        let steps: Vec<_> = (1..4).map(|n| looks(false, n * 2_000)).collect();
+        let on = writes(&folder.path().join("d.child"));
+        all.iter().for_each(|it| it.signals(libc::SIGCONT));
+        assert!(on, "the last one stands for good: {steps:?}");
     }
 
     /// On Windows it takes them along.

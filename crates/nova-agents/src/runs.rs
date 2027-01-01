@@ -361,10 +361,12 @@ impl Look {
         tied.iter().all(ours).then_some(tied)
     }
 
-    /// Windows has no such groups.
+    /// Windows has no such groups. What pauses there ends with the job of its agent when this program is killed, and what is in
+    /// none would stand still for good: so is all that runs in a program of the Store, which has a job of its own.
     #[cfg(windows)]
-    pub(crate) fn ties(&self, _: &[Proc]) -> Option<Vec<u32>> {
-        Some(vec![])
+    pub(crate) fn ties(&self, all: &[Proc]) -> Option<Vec<u32>> {
+        let jobs: Vec<_> = trees().into_iter().filter(|it| it.0.is_some()).map(|it| it.1).collect();
+        all.iter().all(|it| system::is_in(it, &jobs)).then(Vec::new)
     }
 
     /// Where this one listens, the lowest first.
@@ -1324,6 +1326,12 @@ mod system {
             // SAFETY: the handle is open, and it is the same program that was found.
             unsafe { TerminateProcess(open.as_raw_handle(), 1) };
         }
+    }
+
+    /// Whether it is in one of these jobs itself, also in one of its own inside of that.
+    pub fn is_in(it: &Proc, jobs: &[Arc<Tree>]) -> bool {
+        let Some(open) = open(it.id, PROCESS_QUERY_LIMITED_INFORMATION) else { return false };
+        born(&open) == Some(it.born) && jobs.iter().any(|job| job.has(&open))
     }
 
     #[link(name = "ntdll")]
