@@ -3500,6 +3500,7 @@ fn a_session_says_as_much_as_one_wants() {
     s.works_in(&folder.path().file_name().unwrap().to_string_lossy());
     s.say("say In a project");
     s.until("its answer", |s| s.says(".answer").contains("In a project"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     let looks = |s: &mut Screen, says: &str| {
         let line = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains(says)).unwrap();
         let high = s.window.ui.rect(line).raw().h;

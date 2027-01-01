@@ -680,6 +680,8 @@ fn who_has_been_to_twenty_pages_has_settled_in() {
             ..Default::default()
         };
         web(&mut s.window.nova).known.brought((0..many).map(page).collect(), 0);
+        // Until the engine has said who is here nothing is left to set up, and the gear leads to the looks.
+        s.until("what is left", |s| !s.all("#settings .step-mark").is_empty());
         if !asked {
             offers_quietly(&mut s);
             continue;
