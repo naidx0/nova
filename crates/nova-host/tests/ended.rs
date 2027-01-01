@@ -309,11 +309,12 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
 
 /// Also when a test failed nothing of it stays: the machine waits for it.
 #[cfg(windows)]
-struct Ends(Vec<u32>);
+struct Ends(Vec<u32>, [ThingId; 2]);
 
 #[cfg(windows)]
 impl Drop for Ends {
     fn drop(&mut self) {
+        runs::all().iter().filter(|it| self.1.contains(&ThingId(it.session))).for_each(|it| _ = runs::stop(it));
         for id in &self.0 {
             _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
         }
@@ -346,8 +347,9 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
     let window = Command::new("charmap").env(runs::SESSION, talks[1].to_string()).spawn().unwrap().id();
     let others = [another(Some(uuid::Uuid::now_v7())), another(None), window];
     let lives = |id: u32| runs::born(id).is_some();
-    let (mut all, mut wrong) = (Ends(others.to_vec()), vec![]);
+    let (mut all, mut wrong) = (Ends(others.to_vec(), talks), vec![]);
     for (thing, leaves) in talks.into_iter().zip([true, false]) {
+        w.look_at(thing).await;
         w.say(thing, "runs one of the store").await;
         w.until("it runs one", |w| w.ends(thing).len() == 1).await;
         let said = w.words(thing).concat();
