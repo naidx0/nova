@@ -2292,8 +2292,8 @@ fn many_sites(s: &mut Screen) {
     for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
         super::signed::came(&mut s.window.nova, &format!("https://{site}.example/home"), None, vec!["sid".into()]);
     }
-    for it in &mut web(&mut s.window.nova).signed.all {
-        it.signed = !matches!(&*it.site, "bank.example" | "shop.example");
+    for site in ["bank.example", "shop.example"] {
+        super::signed::stands(&mut s.window.nova, site, false);
     }
 }
 
@@ -2341,7 +2341,9 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     // All are in again: one line.
     s.press("#all-on");
     s.run(600.0);
-    web(&mut s.window.nova).signed.all.iter_mut().for_each(|it| it.signed = true);
+    for site in ["bank.example", "shop.example"] {
+        super::signed::stands(&mut s.window.nova, site, true);
+    }
     s.window.nova.act(|_| ());
     s.run(300.0);
     assert!(rows(&s).is_empty());
@@ -2500,8 +2502,7 @@ fn pictures_of_a_site_that_wants_a_new_sign_in() {
 
 /// The site threw the person out: what says that they are in is gone.
 fn thrown_out(s: &mut Screen) {
-    let all = &mut web(&mut s.window.nova).signed.all;
-    all.iter_mut().find(|it| it.site == "shop.example").unwrap().signed = false;
+    super::signed::stands(&mut s.window.nova, "shop.example", false);
     says(s, News::Loaded { ok: true });
     s.run(300.0);
 }

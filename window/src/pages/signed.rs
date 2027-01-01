@@ -163,6 +163,9 @@ pub struct Signed {
     /// The sites that were asked whether one is still signed in.
     #[cfg(test)]
     pub asked: Vec<String>,
+    /// The sites at which the browser signed one out.
+    #[cfg(test)]
+    pub left: Vec<String>,
 }
 
 /// Whether this computer has Windows Hello.
@@ -691,16 +694,17 @@ pub fn looks_at(nova: &mut Nova, address: &str) {
     seen(nova).pages.iter().for_each(|pages| {
         let (site, post) = (it.site.clone(), post.clone());
         pages.still_signed(&it.address, it.marks.clone(), move |still| {
-            post.send(move |n: &mut Nova| {
-                let Some(still) = still else { return };
-                let it = web(n).signed.all.iter_mut().find(|it| it.site == site && it.signed != still);
-                if let Some(it) = it {
-                    it.signed = still;
-                    changed(n);
-                }
-            });
+            post.send(move |n: &mut Nova| still.iter().for_each(|still| stands(n, &site, *still)));
         });
     });
+}
+
+/// The browser says whether the person is signed in there.
+pub(super) fn stands(nova: &mut Nova, site: &str, on: bool) {
+    if let Some(it) = web(nova).signed.all.iter_mut().find(|it| it.site == site && it.signed != on) {
+        it.signed = on;
+        changed(nova);
+    }
 }
 
 /// A password lies here for somewhere.
@@ -1089,13 +1093,8 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     changed(nova);
 }
 
-/// The same for a test, which has no row to press.
-#[cfg(test)]
+/// The person signs out of it on this computer.
 pub(super) fn signs_out(nova: &mut Nova, site: &str) {
-    sign_out(nova, site);
-}
-
-fn sign_out(nova: &mut Nova, site: &str) {
     #[cfg(target_os = "macos")]
     super::sign_ins::is_theirs(site);
     let (all, mut address) = (logins(nova), String::new());
@@ -1109,6 +1108,8 @@ fn sign_out(nova: &mut Nova, site: &str) {
         (it.signed, it.agents, it.quiet) = (false, false, true);
         address.clone_from(&it.address);
     });
+    #[cfg(test)]
+    web(nova).signed.left.push(site.into());
     // Nobody may have opened a page since Nova started.
     super::start(nova);
     seen(nova).pages.iter().for_each(|pages| pages.sign_out(&address));
@@ -1291,7 +1292,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
             }
             <div class="centre-ways">
                 <span>{|doc: &mut Document, at| { let address = it.address.clone(); can(doc, at, "open", "Open it", move |n| _ = goes(n, &address)) }}</span>
-                if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| sign_out(n, &site)) }}</span> }
+                if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| signs_out(n, &site)) }}</span> }
                 if it.is_out() { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "stays-out", "Stay signed out", move |n| sets(n, &site, |it| it.quiet = true)) }}</span> }
                 if never { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "ask-again", "Offer to keep the password again", move |n| sets(n, &site, |it| it.never = false)) }}</span> }
             </div>
