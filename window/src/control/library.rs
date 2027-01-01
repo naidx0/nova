@@ -599,7 +599,6 @@ pub fn stands_at(nova: &mut Nova, at: Option<PieceId>) {
 const NONE: &str = "Nothing like it.";
 
 const NOTHING: Invites = Invites {
-    member: "files",
     sign: Icon::Folder,
     name: "Nothing made yet",
     says: "What agents make for you is kept here",

@@ -42,7 +42,7 @@ pub fn steps(nova: &Nova) -> &Steps {
 
 /// The ribbon of the set up, as whole as it is: with each thing a strand comes to it.
 pub(super) fn grows(doc: &mut Document, at: NodeId, words: Words, (some, all): (usize, usize)) -> NodeId {
-    crate::ribbon::grows(doc, at, "start", words, some as f64 / all.max(1) as f64)
+    crate::ribbon::grows(doc, at, words, some as f64 / all.max(1) as f64)
 }
 
 /// No start asks for it: it comes over its dark ground when all was looked at.
