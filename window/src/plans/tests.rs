@@ -2091,6 +2091,32 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
     assert_ne!(hint(&shop), "Or say what to change");
 }
 
+/// In other programs the signs of steps stay behind what is done. Here each picture says what the engine last said (148).
+#[test]
+fn the_sign_of_a_step_never_stays_behind_what_is_done() {
+    let steps = ["sleep 300", "sleep 301", "sleep 302"].map(|it| json!({"words": it}));
+    let mut shop = Shop::unopened(json!({"title": "Three", "steps": steps}));
+    at(&mut shop, 1440.0);
+    let home = shop.home;
+    shop.press(&format!("#start-{home}"));
+    shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.frame();
+    let mut seen = vec![];
+    while !shop.plan().over() {
+        let done = shop.plan().steps.iter().filter(|it| it.state == State::Done).count();
+        let drawn = [".plan .pl-step.past", ".plan .pl-step .pl-tick"].map(|it| shop.s.all(it).len());
+        assert_eq!(drawn, [done, done], "{}", shop.page());
+        seen.push(done);
+        assert!(seen.len() < 4_000, "it never ends: {seen:?}");
+        shop.s.frame();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(seen.contains(&0) && seen.iter().any(|it| *it > 0), "it was seen on the way: {seen:?}");
+    shop.s.run(100.0);
+    assert_eq!(shop.s.all(".plan .pl-step .pl-tick").len(), 3);
+    assert!(!shop.there("#start-plan") && !shop.there(".plan-comes"), "nothing is left to start");
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_plan_over_the_box_and_at_the_side() {
