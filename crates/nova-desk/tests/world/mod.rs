@@ -877,6 +877,21 @@ impl Engine {
                             return true;
                         }
                         self.wrote_did.push(it.clone());
+                        // It was written long ago, and it went: a second press on Send says so.
+                        if let (wrote::DoLetter::Send { .. }, Some(had)) = (&it, had)
+                            && let wrote::Stage::Sent(_) = had.stage
+                        {
+                            let it = Got::Inbox(brain::GotBrain::Letter(Box::new(had.clone())));
+                            line.down.push_back(Down::Got { id, got: Ok(it) });
+                            return true;
+                        }
+                        if let wrote::DoLetter::Send { says, .. } = &it
+                            && let Some(who) = says.to.iter().find(|it| !it.contains('@'))
+                        {
+                            let no = No { code: NoCode::Invalid, words: format!("{who} is no address.") };
+                            line.down.push_back(Down::Got { id, got: Err(no) });
+                            return true;
+                        }
                         let all = self.wrote.get_or_insert_default();
                         Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute))
                     }

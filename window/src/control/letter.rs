@@ -365,14 +365,16 @@ fn key(
     taken(ev);
 }
 
-/// What stands in this field of the document is no longer what the letter says: it was changed elsewhere, or came just now.
-fn fills(doc: &mut Document, at: NodeId, turn: u64, says: &str, same: impl Fn(&str) -> bool) {
-    let turned = doc.attr(at, "data-turn").and_then(|it| it.text()).is_none_or(|it| *it != *turn.to_string());
+/// What stands in this field of the document is no longer what the letter says: it was changed elsewhere, or came just now,
+/// or the field was that of another letter.
+fn fills(doc: &mut Document, at: NodeId, of: &Letter, says: &str, same: impl Fn(&str) -> bool) {
+    let turn = format!("{} {}", of.it.id, of.turn);
+    let turned = doc.attr(at, "data-turn").and_then(|it| it.text()).is_none_or(|it| *it != *turn);
     if turned {
         if !same(doc.input_value(at)) {
             doc.set_input_value(at, says);
         }
-        doc.set_attr(at, "data-turn", turn.to_string());
+        doc.set_attr(at, "data-turn", turn);
     }
 }
 
@@ -412,7 +414,7 @@ fn line(
             }
         </div> }
     </div>);
-    fills(doc, at, it.turn, &text, |had| all.as_ref().map_or_else(|| had == text, |all| people(had) == *all));
+    fills(doc, at, it, &text, |had| all.as_ref().map_or_else(|| had == text, |all| people(had) == *all));
     node
 }
 
@@ -494,7 +496,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             <button class="icon" data-does="throw-letter" title="Throw it away" aria-label="Throw it away" on:click={press(move |n| throws(n, id))}><i:{Icon::Trash}/></button>
         </div>
     </div>);
-    fills(doc, text, it.turn, &says.text, |had| had == says.text);
+    fills(doc, text, it, &says.text, |had| had == says.text);
     node
 }
 
