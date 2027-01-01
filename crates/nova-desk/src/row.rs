@@ -55,6 +55,8 @@ pub enum Is<'a> {
         took: Ms,
         /// "Read 6 files, changed 2".
         about: &'a str,
+        /// What failed in it and nothing put right: "1 failed", or nothing.
+        failed: &'a str,
         open: bool,
     },
     /// Steps that stand together, in one line: how many, one of each kind for its sign, and "Read 6 files, changed 2 files".
@@ -702,7 +704,7 @@ impl Chat {
         let (slot, item, typed) = self.slot_item(at)?;
         let (mut all, mut began) = (vec![item], None);
         let mut is = match self.made(slot.id) {
-            Some(Made::Fold { took, about, open }) => Is::Fold { took: *took, about, open: *open },
+            Some(Made::Fold { took, about, failed, open }) => Is::Fold { took: *took, about, failed, open: *open },
             Some(Made::Rest { steps, kinds, reads, about, open }) => {
                 // Open it leaves them to the lines under it.
                 let reads = if *open { vec![] } else { self.shots(reads) };

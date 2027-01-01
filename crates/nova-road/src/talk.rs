@@ -146,13 +146,27 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})
         }
-        Is::Fold { took, about, open } => json!({"fold":words::worked(took), "about":about, "open":open}),
+        // What it did, and what came of that or how long it took. In Nova's own talk only that.
+        Is::Fold { took, about, failed, open } if desk.nova() != Some(thread) && !about.is_empty() => {
+            let took = words::took(took).unwrap_or_default();
+            let result = [failed, &*took].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
+            json!({"fold":about, "result":result, "wrong":!failed.is_empty(), "open":open})
+        }
+        Is::Fold { took, open, .. } => json!({"fold":words::worked(took), "open":open}),
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        // Its words, as they stood there before they were the head of anything. The phone folds no chapter yet.
-        Is::Head { says, .. } => {
-            json!({"text":desk.by_name(thread, &words::citations(says, false)), "md":true, "live":false})
+        // What it says before it begins is the line of what it did then, and opens into that.
+        Is::Head { says, works, wrong, figure, changes, open } => {
+            let says = nova_model::plain_line(&desk.by_name(thread, &words::citations(says, false)));
+            let sign = if works {
+                "works"
+            } else if wrong {
+                "cross"
+            } else {
+                "check"
+            };
+            json!({"line":says, "sign":sign, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "head":true, "folds":true, "open":open})
         }
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})

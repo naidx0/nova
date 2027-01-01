@@ -786,7 +786,9 @@ fn of_a_kind(tool: &Tool, calls: &[&Call], counts: bool) -> String {
     let all =
         calls.iter().filter_map(|it| lines_of(it)).fold([0, 0], |sum, it| [sum[0] + it.added, sum[1] + it.removed]);
     let figures = if counts && all != [0, 0] { format!(" {}", lines(all[0], all[1])) } else { String::new() };
-    format!("{verb} {}{figures}", many_of(tool, calls)).trim_start().into()
+    // "Searched, read 4 files", and not "searched 1 time" (99, #743).
+    let many = if *tool == Tool::Search && calls.len() == 1 { String::new() } else { many_of(tool, calls) };
+    format!("{verb} {many}{figures}").trim().into()
 }
 
 /// What was done with Nova's own tools, those with one verb: "worked on shop.html 3 times", "told Till and 2 more".

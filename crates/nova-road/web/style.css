@@ -374,7 +374,12 @@ pre :is(.where,.comes) {color:var(--hint)}
 #history>[data-inside]+[data-inside] {margin-top:0}
 /* What one allows is read to its end. */
 .whole,:is(.card,.question) pre {white-space:pre-wrap;overflow-wrap:anywhere}
-.worked {display:flex;align-items:center;gap:6px;min-height:44px;font:var(--goes);color:var(--quiet)}
+.worked {display:flex;align-items:center;gap:6px;width:100%;min-height:44px;font:var(--goes);text-align:left;color:var(--quiet)}
+.worked>.came {flex:none;margin-left:auto;color:var(--hint)}
+.worked .cross {rotate:45deg;color:var(--alert)}
+/* What it said before it began stands over it, and all of it is read. */
+.step.head>button {padding:10px 0;white-space:normal;color:var(--ink)}
+.step.head>button>.clip {overflow:visible;overflow-wrap:anywhere;white-space:normal;text-overflow:clip}
 #history>:is(.worked,.changed) {margin-block:4px -10px}
 .made {display:flex;align-items:center;gap:8px}
 .made>*,.ends>* {display:flex;align-items:center;font:var(--name);text-align:left;text-decoration:none;color:inherit}

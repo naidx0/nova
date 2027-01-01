@@ -1,6 +1,6 @@
 //! The tab shows one agent thread at a time. All decisions and drafts still live in the desk.
 use nova_desk::{
-    Arrived, Desk, Doing, Far, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
+    Arrived, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
@@ -1010,10 +1010,28 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "runs":current.filter(|_| owner).and_then(|id| runs(desk, id)),
         "letters":current.and_then(|id| letters(desk, id)),
         "older":around.as_ref().is_some_and(|a|a.older),
+        // A turn that is over and still open, and whether another has begun behind it.
+        "over":current.and_then(|id| desk.ends_from(id).map(|from| (from, desk.went_on(id, from)))),
         "memory":around.and_then(|a|a.memory).map(|it|(it.used,it.all)).filter(|&(_,total)|owner && total>0),
     });
     let Value::Object(rest) = rest else { unreachable!("an object is made above") };
     Picture { rest, threads, settled, rows }
+}
+
+/// Where somebody is in this talk. Nothing that is done folds under a hand, and a turn that is over does when the page says
+/// that its time is there.
+pub fn reads(desk: &mut Desk, thread: ThingId, above: bool, held: bool, rests: Option<f64>) {
+    desk.reads_above(thread, above);
+    // What is over when the talk opens is in its line from the first picture. From then on a turn stays open until its time.
+    if desk.steps_from(thread) == Some(u64::MAX)
+        && let Some(from) = desk.stands_from(thread, 0)
+    {
+        desk.stand(thread, from);
+    }
+    desk.hand_at(thread, if above || held { Hand::Above } else { Hand::Away });
+    if let Some(from) = desk.ends_from(thread).filter(|from| rests == Some(*from as f64)) {
+        desk.stand(thread, from);
+    }
 }
 
 /// Those that the page shows as put away, the last one first.

@@ -1428,7 +1428,7 @@ async fn a_cold_tab_can_read_its_last_messages_without_claiming_it_is_live() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|row| row["text"] == "The bridge is open" && row["live"] == false)
+                .any(|row| row["line"] == "The bridge is open" && row["head"] == true)
     })
     .await;
     assert!(with_saved(&win.desk, &mut kept).1, "what it said is lost until it is done");
@@ -1719,6 +1719,8 @@ async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
     open(&mut phone, &|it| it["fold"].is_string());
     open(&mut phone, &|it| it["line"] == "Build it");
     open(&mut phone, &|it| it["line"] == "Built it");
+    // Each part is shut until one opens it (99, #743).
+    open(&mut phone, &|it| it["line"] == "Look at the page");
     let rows = rows(&mut phone);
     println!("ROWS {}", json!(rows));
     let step = rows.iter().find(|it| it["thing"] == "npm run build").unwrap();
@@ -1766,7 +1768,8 @@ async fn what_failed_is_red_on_the_phone_while_it_works() {
         let rows = phone.screen()["rows"].as_array().unwrap().clone();
         rows.into_iter().filter(|it| it["wrong"] == true).map(|it| it["result"].clone()).collect::<Vec<_>>()
     };
-    assert_eq!(red(&mut phone), ["exit 2"]);
+    // It is in the line that counts what is done, and that says so (99, #743).
+    assert_eq!(red(&mut phone), ["1 failed"]);
     let again = vec![item((7, ran("npm run deploy --silent", CallState::Done, "")))];
     phone.desk.hear("web", Down::Items { thing, rev: 907, items: again, older: Some(false), anew: false });
     assert_eq!(red(&mut phone), Vec::<Value>::new());
@@ -2167,15 +2170,21 @@ async fn on_the_phone_a_message_in_the_middle_of_steps_is_one_row_beside_them() 
     hears(&mut phone, 900, work);
     let rows = sees(&mut phone);
     let lines = rows.iter().filter(|it| it["line"].is_string()).count();
-    // What it read is one line, which opens into its steps (#730): "read this and this file". What it said before is there whole.
-    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (1, 0), "{rows:?}");
-    let line = |it: &Value| it["line"] == "Read a.ts, b.ts and 3 more" && it["folds"] == true;
-    assert!(rows.iter().any(line) && rows.iter().any(|it| it["text"] == "I look at the prices."), "{rows:?}");
+    // What it read is one line, which opens into its steps, and the newest under it (99, #743). What it said before is there whole.
+    assert_eq!((lines, rows.iter().filter(|it| it["verb"].is_string()).count()), (2, 1), "{rows:?}");
+    let line = |it: &Value| it["line"] == "Read 4 files" && it["folds"] == true;
+    // And it is the head of that, which folds as it does in the window (99, #743).
+    let head = |it: &Value| it["line"] == "I look at the prices." && it["head"] == true && it["open"] == true;
+    assert!(rows.iter().any(line) && rows.iter().any(head), "{rows:?}");
     hears(&mut phone, 901, over);
     phone.desk.stand(thing, u64::MAX);
     let rows = sees(&mut phone);
     let fold = rows.iter().find(|it| it["fold"].is_string()).unwrap_or_else(|| panic!("{rows:?}"));
     phone.press(json!({"action":"unfold","thread":thread,"row":fold["id"]}));
+    let rows = sees(&mut phone);
+    // Its part is shut until one opens it (99, #743).
+    let part = rows.iter().find(|it| it["inside"] == 1).unwrap_or_else(|| panic!("{rows:?}"));
+    phone.press(json!({"action":"unfold","thread":thread,"row":part["id"]}));
     let rows = sees(&mut phone);
     let line = |it: &&Value| it["line"] == "Read 5 files";
     assert_eq!(rows.iter().filter(line).count(), 1, "{rows:?}");
@@ -2767,4 +2776,46 @@ async fn a_command_that_runs_shows_no_key() {
     let of = |v: &Value, what: &str| v["runs"][what][0]["is"].as_str().unwrap_or_default().to_owned();
     let screen = phone.until("both", |v| !of(v, "front").is_empty() && !of(v, "behind").is_empty()).await;
     assert_eq!([of(&screen, "front"), of(&screen, "behind")], ["deploy --token ***", "serve --token ***"]);
+}
+
+/// "After a step is done it should be folded, right?" (99, #743): a second after the end the work of a turn is one line on the
+/// phone as well, and not under a finger or where somebody reads further up. The page knows the second, and says so.
+#[tokio::test]
+async fn a_turn_that_is_over_folds_on_the_phone_and_not_under_a_finger() {
+    use nova_model::{Body, Call, CallState, Ended, Item, ItemId, RunId, Tool};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 47);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let words = |text: &str| Body::Words { text: text.into(), done: true };
+    let ran =
+        |target: &str, state| Body::Call(Call { tool: Tool::Run, target: target.into(), state, ..Call::default() });
+    let mut all = vec![words("Let me build it."), ran("make", CallState::Done), ran("npm test", CallState::Running)];
+    let hears = |phone: &mut Window, rev: u64, all: &[Body]| {
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all.iter().cloned()).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+    };
+    hears(&mut phone, 900, &all);
+    tab::reads(&mut phone.desk, thing, false, false, None);
+    all[2] = ran("npm test", CallState::Done);
+    all.extend([words("It is built."), Body::Ended(Ended { took: 90_000, ..Ended::default() })]);
+    hears(&mut phone, 901, &all);
+    let folds = |phone: &mut Window| phone.screen()["rows"].as_array().unwrap().iter().any(|it| it["fold"].is_string());
+    let over = phone.screen()["over"].clone();
+    assert!(!folds(&mut phone) && over[0].is_u64() && over[1] == false, "it waits for its second: {over}");
+    let rests = over[0].as_f64();
+    tab::reads(&mut phone.desk, thing, false, true, None);
+    assert!(!folds(&mut phone), "under a finger");
+    tab::reads(&mut phone.desk, thing, true, false, None);
+    assert!(!folds(&mut phone), "where one reads further up");
+    tab::reads(&mut phone.desk, thing, false, false, rests);
+    assert!(folds(&mut phone), "{}", phone.screen()["rows"]);
+    assert!(phone.screen()["over"].is_null());
 }
