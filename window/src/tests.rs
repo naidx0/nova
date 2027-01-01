@@ -224,11 +224,22 @@ impl Screen {
         self.moment_of(|_| ())
     }
 
-    /// The first one after something was done, which counts from there.
-    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+    /// The same, worked out and not drawn, for who asks only where things stand. How much was laid out for it.
+    pub fn laid(&mut self) -> u64 {
+        self.hand_is_there();
+        self.goes_to_picture(self.now + 1000.0 / 120.0);
+        self.window.ui.take_flush_times().laid_out
+    }
+
+    fn hand_is_there(&mut self) {
         let policy = self.window.ui.frame_policy();
         self.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
         self.window.ui.take_flush_times();
+    }
+
+    /// The first one after something was done, which counts from there.
+    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+        self.hand_is_there();
         let from = Instant::now();
         does(self);
         self.goes_to_picture(self.now + 1000.0 / 120.0);
@@ -2035,11 +2046,11 @@ fn twenty_signs(s: &mut Screen) {
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
-    (0..4).for_each(|_| _ = signs::ring(doc, all, false));
+    (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
-    signs::line(doc, all);
+    signs::over_box(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -3548,8 +3559,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
-    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
+    // Two lines are chosen, and one that rests has both.
+    assert_eq!(both(&mut s), ((58.0, 1), (58.0, 1)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
@@ -4304,6 +4315,23 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
 }
 
+/// The outlines of its signs lie there too. Each window had room for 4 MB of them from its first picture on, on every system. All
+/// pages together need 0.2, and half of that are the signs of other makers on the page Connections.
+#[test]
+fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    let draws = |s: &mut Screen| (0..8).for_each(|_| _ = s.draw());
+    draws(&mut s);
+    s.general();
+    draws(&mut s);
+    s.press("#to-connections");
+    s.run(600.0);
+    s.every();
+    draws(&mut s);
+    let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
+    assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
+}
+
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
 /// `cargo test -- --ignored --exact --nocapture tests::what_the_glass_costs`
 #[test]
@@ -4373,7 +4401,7 @@ fn what_thirty_at_work_cost() {
                     doc.toggle_class(name, "talk-says", true);
                     crate::clock::shine(doc, Some(name), crate::clock::Light::Words);
                 }
-                "thirty rings" => _ = crate::signs::ring(doc, name, false),
+                "thirty rings" => _ = crate::signs::one_of_many(doc, name, false),
                 "thirty rings and passes" => {
                     ["session", "busy"].into_iter().for_each(|it| doc.toggle_class(name, it, true));
                     let title = doc.create(stencil_ui::Tag::Span);
@@ -4381,7 +4409,7 @@ fn what_thirty_at_work_cost() {
                     doc.append_text(title, "Why the nightly build is slow");
                     doc.append(name, title);
                     crate::clock::passes(doc, Some(title), true);
-                    _ = crate::signs::ring(doc, name, false);
+                    _ = crate::signs::one_of_many(doc, name, false);
                 }
                 _ => {}
             }

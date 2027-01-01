@@ -1042,7 +1042,7 @@ fn draw(
                 }
             }}>
             <span class="sign">
-                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span> }
                 else { {|doc: &mut Document, at| picture(doc, at, nova, tab)} }
             </span>
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }

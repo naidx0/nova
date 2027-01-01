@@ -41,7 +41,8 @@ fn nova_says_why_a_page_did_not_come_and_it_comes_when_somebody_answers() {
             _ = write!(one, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{words}", words.len());
         }
     });
-    w.until("the page", || w.heard(page, |n| *n == News::Loaded { ok: true }));
+    // The engine tries again after 1, 5 and 30 seconds. On a busy computer two of them are over before somebody answers.
+    w.until_within(Duration::from_secs(60), "the page", || w.heard(page, |n| *n == News::Loaded { ok: true }));
     let all = w.news.borrow();
     let at = |so: &News| all.iter().position(|(id, n)| *id == page && n == so);
     assert!(at(&News::Loading) < at(&News::Loaded { ok: true }), "the window hears that it loads: {all:?}");

@@ -873,13 +873,19 @@ impl Desk {
         self.thing(front.thing()?)?.group.clone()
     }
 
+    /// The project that a new thread is made in: what was chosen or where the person came from, or the first one of its
+    /// computer. Nothing: that has none yet. The box says it, so nobody else decides it.
+    pub(crate) fn begins_in(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let all = self.all_listed();
+        let there = |s: &WorkspaceId| self.rows.contains_key(&s.0) || !all;
+        self.project_of(thing).filter(there).or_else(|| self.usual_space(self.host_for(thing)))
+    }
+
     /// Where a new thread goes, and on which computer. Before a computer has said what is there, that can be nowhere yet.
     pub(crate) fn space_for(&mut self, thing: ThingId) -> Option<(usize, WorkspaceId)> {
         let first = self.host_for(thing);
         let listed = self.hosts.get(first)?.listed();
-        let all = self.all_listed();
-        let there = |s: &WorkspaceId| self.rows.contains_key(&s.0) || !all;
-        match self.project_of(thing).filter(there).or_else(|| self.usual_space(first)) {
+        match self.begins_in(thing) {
             Some(space) => Some((self.host_of(space.0).unwrap_or(first), space)),
             None if listed => Some((first, self.make_project(first, words::FIRST_SPACE, None))),
             None => Some((first, NOWHERE)),
@@ -1595,9 +1601,15 @@ impl Desk {
         self.act(id.0, Act::RenameWorkspace { id, name: name.into() });
     }
 
-    /// It is not offered any more. Its threads stay.
+    /// It is not offered any more. Its threads stay. A new one for which it was chosen has no choice any more.
     pub fn close_project(&mut self, id: WorkspaceId, closed: bool) {
         self.act(id.0, Act::CloseWorkspace { id, closed });
+        let chose = |it: &(&Uuid, &Slip)| closed && it.1.project == Some(id) && !self.rows.contains_key(it.0);
+        for about in self.slips.iter().filter(chose).map(|it| ThingId(*it.0)).collect::<Vec<_>>() {
+            self.slip(about).project = None;
+            self.soon(about);
+            self.show(Show::Box(about));
+        }
     }
 
     /// Writes a sentence down that later threads get to see: those in this folder, or all. `computer` is its place in

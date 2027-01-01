@@ -29,7 +29,10 @@ impl Folds {
 impl Desk {
     /// Whether the rows of this block stand there.
     pub fn is_block_open(&self, thing: ThingId, row: RowId) -> bool {
-        self.folds.chosen(row.item).unwrap_or_else(|| self.folds.open.contains(&(thing, row.item)))
+        // Who worked for Nova is a part of what it says, and stays there.
+        self.folds
+            .chosen(row.item)
+            .unwrap_or_else(|| self.is_nova(thing) || self.folds.open.contains(&(thing, row.item)))
     }
 
     /// The first block of this talk that is over and still stands open. The window folds it when nobody is at it.
@@ -39,7 +42,8 @@ impl Desk {
 
     /// It is over and still stands open, and the person did not want that.
     pub fn may_fold(&self, thing: ThingId, row: RowId) -> bool {
-        self.folds.open.contains(&(thing, row.item))
+        !self.is_nova(thing)
+            && self.folds.open.contains(&(thing, row.item))
             && self.folds.chosen(row.item).is_none()
             && !self.block_works(thing, row)
             && !self.block_failed(thing, row)

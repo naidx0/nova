@@ -36,7 +36,10 @@
 .pl-plus { color: var(--words3); }
 .pl-nth { font: var(--second); color: var(--words3); }
 .pl-nth.due { color: var(--words); }
-.pl-tick { color: var(--words2); }
+/* What is done is one blue wherever a plan is drawn: here, in the list and in the strokes (`strokes.rs`), whoever did it. */
+.pl-tick, .plan-of-list.past > .plan-tick { color: var(--plan-done); }
+/* The sign of a helper that is done is green where nobody counts steps. */
+.pl-sign { --good: var(--plan-done); }
 .pl-cross { color: var(--stopped); }
 .pl-what { flex: 1; min-width: 0; }
 .pl-words { font: var(--talk); color: inherit; }

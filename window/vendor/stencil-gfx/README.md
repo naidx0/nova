@@ -12,6 +12,8 @@ it can go to a newer kit, or to them.
 - Textures of a quarter of a megabyte and more that nothing uses go after four pictures or a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`). After one picture alone nobody asked before five seconds were over, and on a Mac that kept the second surface too (`REST` in `renderer.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
+- Glass on an opaque page is drawn once, too, when its brightness and saturation are a matrix of colours, as CSS says them
+  (`opaque_backdrop` there). Theirs takes that part of the page out first, with a second draw.
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
 - Round dots around a box stand three widths apart, not one (`shaders/prim.wgsl`), so one sees each of them.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac and on
@@ -36,6 +38,8 @@ it can go to a newer kit, or to them.
   screen's stripes there, and everywhere else they are grey.
 - A canvas has room for the frames that it draws (`FIRST_CAPS` in `canvas.rs`). Theirs begins with room for a thousand boxes, 220 KB
   for each, and a sign of 14 by 14 points is a canvas.
+- The store for the outlines that more than one picture draws begins with half a megabyte, and a full one is followed by one twice as
+  large (`STORE_FIRST` in `path.rs`). Theirs takes 4 MB from the first picture on, and all pages of Nova together use 0.2.
 - Windows without a graphics card draws with the small programs that theirs keeps for llvmpipe and Adreno (`is_warp` in `gpu/types.rs`),
   also into a window of another order of the colours, and with the small one of a registered paint. It translates each program at its
   first draw and keeps that: 129 pieces of 64 KB for the large one. Three more are small now, for what Nova draws: an edge in a

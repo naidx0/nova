@@ -8,6 +8,9 @@ pictures drawn, what one costs the thread that draws (middle, 19 of 20 within), 
 took in that time, and those of the engine behind it. GitHub's Windows draws on its processor, so there the window's seconds are
 mostly that. One program against itself came within 2 of 100 after 40 rounds. Under that stands what the middle goes into, part by
 part, and how much was styled, laid out, recorded and drawn for it.
+
+The engine has the clocks that people have (the file `at-rest`, as in `rests.py`). Without it one with a pretended agent looks for
+mail ten times a second, and until 1 January 2027 nine tenths of its seconds here were that and not the words.
 """
 import argparse, os, pathlib, shutil, statistics, sys, tempfile, time, traceback
 
@@ -15,16 +18,19 @@ import psutil
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control
+from rests import cycles, pace
 from starts import Program, ends
 
 
 # What one picture goes into, as the kit tells it: first milliseconds, then counts.
 PARTS = ("input", "tick", "update", "style", "layout", "paint", "plan", "fragments", "encode", "present")
 COUNTS = ("restyled", "laidOut", "emitted", "flushes", "fragmentsRecorded", "fragmentsReused", "canvases", "draws", "passes", "backdrops")
+PACE = pace()
 
 
 def seconds(all_):
-    return sum(it.user + it.system for it in (one.cpu_times() for one in all_))
+    """From the cycles that Windows counts for each: its own clock goes on by 16 ms at a time, and an engine takes little more."""
+    return sum(cycles(it.pid) for it in all_) / PACE / 1000
 
 
 def engines(program, window):
@@ -34,6 +40,9 @@ def engines(program, window):
 
 
 def streams(program):
+    data = program.at / "streams" / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "at-rest").touch()
     win = program.start("streams")
     try:
         time.sleep(4)

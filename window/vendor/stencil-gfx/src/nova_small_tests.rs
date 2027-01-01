@@ -550,6 +550,111 @@ fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
 	assert!(told.len() == 2 && told[0].is_some() && told[0] == told[1], "{told:?}");
 }
 
+/// A star with so many points: many lines on little room.
+fn star(at: Vec2, size: f32, points: usize) -> Path {
+	let mut it = PathBuilder::new();
+	for n in 0..2 * points {
+		let (sin, cos) = (n as f32 * std::f32::consts::PI / points as f32).sin_cos();
+		let to = at + Vec2::new(cos, sin) * size * if n % 2 == 0 { 0.5 } else { 0.3 };
+		if n == 0 {
+			it.move_to(to);
+		} else {
+			it.line_to(to);
+		}
+	}
+	it.close();
+	it.finish().expect("a path")
+}
+
+/// The outlines that more than one picture draws lie on the card. That store
+/// begins small and grows with them, and meanwhile every picture is the same as
+/// one of a card that never saw them.
+#[test]
+fn nova_outlines_that_outgrow_their_store_look_the_same() {
+	let _alone = ALONE.lock();
+	let gpu = Gpu::new().unwrap();
+	let draws = |renderer: &mut Renderer, picture: usize| {
+		let mut scene = Scene::new(Rgba8([236, 236, 240, 255]));
+		for n in 0..300_u32 {
+			let at = Vec2::new(30.0 + (n % 20) as f32 * 30.3, 30.0 + (n / 20) as f32 * 26.7);
+			let paint = Paint::Solid(color(0x3050ff >> (n % 16), 0.9));
+			scene.fill_path(&star(at, 50.0 + n as f32 * 0.03, 80), FillRule::EvenOdd, Affine2::IDENTITY, &paint);
+		}
+		// No picture is the one before.
+		let at = Rect::new(12.0 * picture as f32, 1.0, 9.0, 9.0);
+		scene.fill(at, Radii::ZERO, &Paint::Solid(color(0xff8000, 1.0)));
+		renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [640, 440], 1.0, Rgba::WHITE)
+			.unwrap()
+	};
+	let mut renderer = Renderer::new(&gpu);
+	let mut sizes = vec![renderer.memory(0).outlines];
+	if sizes[0] < 1 << 10 {
+		// This card reads none of its own in a picture.
+		return;
+	}
+	for picture in 0..8 {
+		let (it, fresh) = (draws(&mut renderer, picture), draws(&mut Renderer::new(&gpu), picture));
+		let most = it.iter().zip(&fresh).flat_map(|(a, b)| (0..4).map(|i| a.0[i].abs_diff(b.0[i]))).max();
+		assert!(most <= Some(1), "picture {picture} is off by {most:?} of 255");
+		sizes.push(renderer.memory(0).outlines);
+	}
+	sizes.dedup();
+	assert!(sizes.len() > 2 && sizes.is_sorted(), "{sizes:?} bytes");
+}
+
+/// Glass on an opaque page lies over it as it is. Only where something comes
+/// through the window it takes that part of the page out first. CSS says how
+/// bright it is and how rich in colors as a matrix, and nobody knew that this
+/// one leaves the page opaque: so each glass of a window was drawn twice.
+#[test]
+fn nova_glass_on_an_opaque_page_is_drawn_once() {
+	let _alone = ALONE.lock();
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let [r, g, b] = GROUNDS[1];
+	let ground = Rgba8([r, g, b, 255]);
+	let times = |by: f32, alpha: f32| {
+		let row = |n, by| std::array::from_fn(|i| if i == n { by } else { 0.0 });
+		Filter::ColorMatrix([row(0, by), row(1, by), row(2, by), row(3, alpha)])
+	};
+	let mut draws = |alpha, hole| {
+		let mut scene = boxes(ground, Rect::new(90.0, 20.0, 40.0, 30.0), None);
+		if hole {
+			// One that is shut again at once, so nobody sees it.
+			let at = Rect::new(2.0, 2.0, 9.0, 9.0);
+			scene.push_mask(at, BlendMode::DestinationOut, false);
+			scene.fill(at, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+			scene.pop_layer();
+			scene.fill(at, Radii::ZERO, &Paint::Solid(ground.into()));
+		}
+		for x in [30.3, 160.0] {
+			let at = Rect::new(x, 30.8, 110.0, 150.0);
+			let mut glass = Layer::new(at);
+			glass.backdrop = vec![Filter::Blur(9.0), times(1.8, 1.0), times(0.5, alpha)];
+			glass.backdrop_shape = Some((at, Radii::all(12.0)));
+			glass.mask = (x > 100.0).then(|| Mask::Linear {
+				start:     Vec2::ZERO,
+				end:       Vec2::new(0.0, at.h),
+				stops:     vec![(0.0, 1.0), (1.0, 0.1)],
+				repeating: false,
+			});
+			scene.push_layer(glass);
+			scene.fill(at, Radii::all(12.0), &Paint::Solid(color(0xffffff, 0.08)));
+			scene.pop_layer();
+		}
+		let it = renderer.render_to_image(&gpu, &scene, &mut Letters, 300, 230, 1.0, ground.into());
+		(DREW.take().into_iter().filter(|it| it.lowers_alpha()).collect::<Vec<_>>(), it)
+	};
+	let (once, twice) = (draws(1.0, false), draws(1.0, true));
+	assert!(once.0.is_empty(), "{:?} took something out of the page", once.0);
+	assert!(!twice.0.is_empty());
+	let (by, at) = differs(&once.1, &twice.1);
+	assert!(by <= 1, "another picture, by {by} of 255 at {at:?}");
+	// One that lets half of the page through takes it out first.
+	assert!(!draws(0.5, false).0.is_empty());
+}
+
 /// How many pieces of 64 KB stand alone in the memory of this program: Windows
 /// without a card keeps one for about each 1,100 bytes of a program that it
 /// translated.

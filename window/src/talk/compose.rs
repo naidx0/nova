@@ -301,14 +301,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             if !reads { <div class="with">
                 if own { <button id={format!("plus-{thing}")} class="icon mid with-tool with-plus" title="Add" aria-label="Add" aria-haspopup="menu" on:click={press(move |n| plus(n, thing))}><i:plus/></button> }
                 if new && !page {
-                    // Only what was chosen has words here. As long as the box is empty "Project" stands under it.
-                    if let Some(name) = super::projects::chosen(&paper) {
-                        <button id={format!("project-{thing}")} class="act bare word" aria-haspopup="dialog" title={name}
-                            on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><span class="fades">{name}</span></button>
-                    } else if super::projects::in_box(nova, thing) {
-                        <button id={format!("project-{thing}")} class="icon mid with-tool" aria-haspopup="dialog" title="Choose a project" aria-label="Choose a project"
-                            on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><i:{Icon::Folder}/></button>
-                    }
+                    {|doc: &mut Document, at| {
+                        let name = super::projects::goes_into(nova, thing);
+                        ui!(retain doc, at => <button id={format!("project-{thing}")} class="act bare word" aria-haspopup="dialog" title={name}
+                            on:click={press(move |n| super::projects::choose(n, thing, format!("project-{thing}")))}><span class="fades">{name}</span></button>)
+                    }}
                     if let Some((name, it)) = computer(nova, thing) {
                         {|doc: &mut Document, at| {
                             let gone = it.road.and_then(|road| nova.desk.absent_at(road)).filter(|it| !it.engine);
@@ -602,7 +599,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 } else if room {
                                     {|doc: &mut Document, at| marks::draw(doc, at, Sign::Waits, Icon::Waits)}
                                 } else {
-                                    {|doc: &mut Document, at| signs::line(doc, at)}
+                                    {|doc: &mut Document, at| signs::over_box(doc, at)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                                 }
                                 // Nobody works at a limit, and that can be so for hours: no second is counted for it.
@@ -641,7 +638,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             } else {
                                 signs::helper(doc, at, who, far)
                             }}</span> }
-                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.steps.iter().map(|it| it.0).collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
+                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
                             <button id={format!("remove-plan-{thing}")} class="icon small step-gone" title="Remove the plan" aria-label="Remove the plan"

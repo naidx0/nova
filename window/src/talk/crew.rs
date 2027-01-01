@@ -222,9 +222,9 @@ impl Crew {
         Self { all, field: vec![], gone: vec![], parts: vec![], opened: None, lines }
     }
 
-    /// Those of a block that have a line.
+    /// Those of a block that have a line. One without a page has none of its own, and is said all the same.
     fn in_block(&self) -> Vec<Stand<'_>> {
-        let has = |it: &&Helper| it.thing.is_some_and(|it| self.lines.contains(&it));
+        let has = |it: &&Helper| it.thing.is_none_or(|it| self.lines.contains(&it));
         self.all.iter().filter(has).map(Stand::One).collect()
     }
 
@@ -777,17 +777,28 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     let far = match fares {
         _ if it.asks => Far::Waits,
         _ if it.took.is_some() && it.failed => Far::Stopped,
+        Fares::Waits | Fares::Stopped { failed: false } if it.limit && it.away.is_none() => Far::Limit,
+        // As its turn has it in the talk. Its own drawing would be pale here, and one of these looks like a warning.
         Fares::Aside | Fares::Stopped { failed: false } if it.took.is_some() => {
-            return signs::who(doc, at, it.who, true);
+            return ui!(retain doc, at => <i:{Icon::Stopped} class="sign-shape sign-stopped"/>);
         }
         _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
         _ if it.took.is_some() => Far::Done,
         // It has nothing in hand itself, as a session that waits, and has the same sign.
         Fares::Waits if it.away.is_none() => return ui!(retain doc, at => <i:waits class="sign-shape"/>),
-        _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
+        _ if it.away.is_some() || rests(fares) => return its(doc, at, it, true),
+        _ if it.alone => return its(doc, at, it, false),
         _ => return signs::works(doc, at, it.who),
     };
     signs::helper(doc, at, it.thing, far)
+}
+
+/// Whose work it is. A session that helps nobody has the sign of one, as where it says something (`passed`).
+fn its(doc: &mut Document, at: NodeId, it: &Helper, rests: bool) -> NodeId {
+    if it.alone {
+        return ui!(retain doc, at => <i:{Icon::MessageSquare} class="sign-shape"/>);
+    }
+    signs::who(doc, at, it.who, rests)
 }
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
@@ -964,8 +975,8 @@ fn goes_on(
     let (again, without) = (next.first().copied(), next.get(1).copied());
     ui!(retain doc, at =>
         <div class="helper-acts goes-on">
-            if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
-            if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+            if let Some(again) = again { <button class="act" class:main={without.is_some()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
+            if let Some(says) = without { <button class="act bare or-sign" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}><i:x/><span>{says}</span></button> }
             if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, false, "card", name)} }
         </div>
     )
@@ -992,12 +1003,12 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
         <div class="helper-acts">
             if changed {
                 <button class="act" aria-label={format!("Take over what {name} changed")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Take over"</button>
-                <button class="act bare" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}>"Look"</button>
+                <button class="act bare or-sign" title="Look" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}><i:{Icon::Diff}/><span>"Look"</span></button>
             } else {
                 <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open its folder"</button>
             }
-            <button id={away.clone()} class="act bare" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
-                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}>"Throw away"</button>
+            <button id={away.clone()} class="act bare or-sign" title="Throw away" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
+                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}><i:{Icon::Trash}/><span>"Throw away"</span></button>
         </div>
     )
 }

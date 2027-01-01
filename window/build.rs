@@ -92,6 +92,7 @@ const CHOSEN: &[(&str, &str)] = &[
     ("tower", "own/tower"),
     ("server", "own/server"),
     ("away", "own/away"),
+    ("unheard", "own/unheard"),
     ("monitor", "own/monitor"),
     ("git-branch", "carbon/branch"),
     ("layout", "own/workspace"),

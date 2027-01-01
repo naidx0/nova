@@ -27,8 +27,8 @@ pub struct Looks {
     no: Option<String>,
 }
 
-/// False when it is this computer that the session is for.
-pub fn open(nova: &mut Nova, thing: ThingId) -> bool {
+/// Above the word for the folder that was pressed. False when it is this computer that the session is for.
+pub fn open(nova: &mut Nova, thing: ThingId, word: String) -> bool {
     let far =
         nova.desk.computer_for(thing).and_then(|it| it.road).filter(|road| *road != nova_desk::HERE).map(str::to_owned);
     let all = nova.desk.own_computers();
@@ -41,8 +41,7 @@ pub fn open(nova: &mut Nova, thing: ThingId) -> bool {
     let it = nova.my::<Looks>();
     *it = Looks { thing: Some(thing), road, name, computer, asked: it.asked, ..Looks::default() };
     look(nova, "");
-    let button = if super::projects::in_box(nova, thing) { format!("project-{thing}") } else { "new-project".into() };
-    nova.sheet(Under::Node(button), NAME, |_, at, _| Box::new(Sheet { at, shown: String::new() }));
+    nova.sheet(Under::Node(word), NAME, |_, at, _| Box::new(Sheet { at, shown: String::new() }));
     true
 }
 
@@ -73,7 +72,7 @@ fn takes(nova: &mut Nova) {
     let (computer, folder) = (it.computer, there.at.clone());
     nova.shut();
     let project = nova.act(|d| d.project_for(computer, folder));
-    nova.act_then_type(|d| d.choose_project(thing, project));
+    super::projects::take(nova, thing, project);
 }
 
 struct Sheet {

@@ -483,6 +483,27 @@ async fn nonsense_at_the_door_is_dropped_and_the_next_window_gets_in() {
     assert!(matches!(timeout(SOON, down.recv()).await.unwrap(), Some(Down::Welcome { .. })));
 }
 
+/// A window that closes while it comes in has left before it is let in. A Mac then knows nobody any more on that line, and that
+/// says nothing about the door: who comes next gets in.
+#[tokio::test]
+async fn who_leaves_before_they_are_let_in_does_not_shut_the_door() {
+    let (_folder, local) = folder();
+    let mut door = local.listen().unwrap();
+    for _ in 0..3 {
+        drop(local.dial().await.unwrap());
+        // Some systems still hand over who has left.
+        if let Ok(came) = timeout(Duration::from_millis(50), door.next()).await {
+            came.map(drop).unwrap();
+        }
+    }
+    let mut stays = local.dial().await.unwrap();
+    let mut came = timeout(SOON, door.next()).await.unwrap().unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut stays, b"here").await.unwrap();
+    let mut words = [0; 4];
+    timeout(SOON, tokio::io::AsyncReadExt::read_exact(&mut came, &mut words)).await.unwrap().unwrap();
+    assert_eq!(&words, b"here");
+}
+
 /// Not only that we may come in: that nobody else can. The nobody is the system's own anonymous person.
 #[cfg(windows)]
 #[tokio::test]
