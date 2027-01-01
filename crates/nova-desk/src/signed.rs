@@ -247,6 +247,7 @@ impl Desk {
         match what {
             What::All => vec![(OutOf::All, 0)],
             What::GitHub => vec![(OutOf::Github, 0)],
+            What::Agent(_) if !self.can_sign_out(what, h) => vec![],
             What::Agent(name) => {
                 let accounts = self.accounts(h, name).map(|it| it.all.iter().map(|it| &*it.id).collect());
                 let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
@@ -259,6 +260,12 @@ impl Desk {
                 vec![(OutOf::Site(name.clone()), since.unwrap_or_default())]
             }
         }
+    }
+
+    /// Nobody but its maker signs out of an agent's program, and not each has a command for it.
+    pub fn can_sign_out(&self, what: &What, h: usize) -> bool {
+        let What::Agent(name) = what else { return true };
+        self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out)
     }
 
     /// The person signs out of this on these computers. Each does it as soon as it has heard it.
@@ -286,12 +293,15 @@ impl Desk {
         self.say_outs(all);
     }
 
-    /// The engine here keeps it and gives it on. A device that has none tells the first computer that is there.
+    /// The engine here keeps it and gives it on. An older one would refuse it, so then the first computer that is there and
+    /// knows it does, or else the one that it is for.
     fn say_outs(&mut self, all: Vec<SignOut>) {
         let Some(one) = all.first().map(|it| it.on) else { return };
-        let first = || self.hosts.iter().position(|it| it.listed() && !it.room());
-        let itself = || self.hosts.iter().position(|it| it.id == Some(one));
-        if let Some(to) = here(self).or_else(first).or_else(itself) {
+        let there = self.hosts.iter().enumerate().filter(|(_, it)| it.listed() && !it.room()).map(|it| it.0);
+        let itself = self.hosts.iter().position(|it| it.id == Some(one));
+        let mut all_of_them = here(self).into_iter().chain(there).chain(itself);
+        let knows = |h: &usize| self.hosts[*h].signed.is_some();
+        if let Some(to) = all_of_them.clone().find(knows).or_else(|| all_of_them.next()) {
             self.tell_do(to, Act::SignOuts(all));
             self.show(Show::Control);
         }
