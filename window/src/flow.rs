@@ -1056,47 +1056,44 @@ mod tests {
         }
     }
 
-    /// Not every agent sends in pieces. What is whole with its first one was there at once, and it stays so.
+    /// Not every agent sends in pieces. What is whole with its first one is written like the rest: until 0.0.13 it was there at
+    /// once, and the owner does not want that ("seeing inline fat pastes sometimes instead of smooth streaming").
     #[test]
-    fn an_answer_of_one_piece_is_there_with_its_end() {
-        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
-        let line = "The reader takes a piece as soon as it is there and never waits for a second one.";
-        let items = |n, id, text: &str, done| {
+    fn an_answer_of_one_piece_flows_and_its_end_waits() {
+        let line = "The reader takes a piece as soon as it is there and never waits for a second one. ";
+        let items = |thing, n, id, text: &str, done| {
             let items = vec![item(thing, n, id, Body::Words { text: text.into(), done })];
             Down::Items { thing, rev: n, items, older: None, anew: false }
         };
-        flow.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
-        assert_eq!(flow.take(HERE, vec![items(2, id, line, false)], 5.0).len(), 1);
-        assert_eq!(kinds(&flow.take(HERE, vec![items(2, id, line, true)], 5.0)), [&line[4..], "items"]);
-        assert!(flow.next().is_none(), "and nothing is waited for");
-        // One that goes on ends as all do.
-        let id = ItemId::new();
-        flow.take(HERE, vec![items(3, id, line, false)], 9.0);
-        assert!(say(&mut flow, (thing, id), line.len() as u64, " And more of it.", 9.1).is_empty());
-        assert!(flow.take(HERE, vec![items(3, id, "All.", true)], 9.1).is_empty(), "the end waits");
-        // Words that still come before it are not thrown for it.
-        let (long, next) = (ItemId::new(), ItemId::new());
-        flow.out();
-        say(&mut flow, (thing, long), 0, line, 20.0);
-        assert!(flow.take(HERE, vec![items(4, next, line, false)], 20.0).is_empty());
-        assert!(flow.take(HERE, vec![items(4, next, line, true)], 20.0).is_empty(), "all of it at once");
-        let (mut clock, mut most, mut seen) = (20.0, 0, String::new());
-        while flow.next().is_some() {
-            let now: String = flow.step(clock).iter().map(|it| text(&it.1)).collect();
-            most = most.max(now.len());
-            seen += &now;
-            clock += 1.0 / 60.0;
+        for (lines, seconds) in [(1, 0.6), (3, 1.0), (16, 2.0), (80, 2.8)] {
+            let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+            let all = line.repeat(lines);
+            flow.take(HERE, vec![items(thing, 1, ItemId::new(), "Before.", true)], 1.0);
+            let now = flow.take(HERE, vec![items(thing, 2, id, &all, false)], 5.0);
+            let [Down::Items { items: first, .. }] = &now[..] else { panic!("{now:?}") };
+            assert!(
+                matches!(&first[0].body, Body::Words { text, .. } if text == "The "),
+                "its first word is there at once"
+            );
+            assert!(flow.take(HERE, vec![items(thing, 2, id, &all, true)], 5.0).is_empty(), "its end waits");
+            let (mut left, mut out, mut clock) = (vec![(5.0, 4)], "The ".to_owned(), 5.0);
+            let ended = loop {
+                clock += 1.0 / 60.0;
+                let now: Vec<_> = flow.step(clock).into_iter().map(|it| it.1).collect();
+                let ends = now.iter().any(|it| matches!(it, Down::Items { .. }));
+                let more: String = now.iter().map(|it| text(it)).collect();
+                out += &more;
+                left.extend((!more.is_empty()).then_some((clock, out.len())));
+                if ends {
+                    break clock - 5.0;
+                }
+                assert!(clock < 9.0, "it never ends");
+            };
+            assert_eq!(out, all, "nothing twice and nothing missing, and all of it before its end");
+            let (most, may) = (at_once(&left), if lines < 16 { 100 } else { all.len() / 7 });
+            assert!(most <= may && ended < seconds, "{lines} lines: {most} letters at once, over after {ended:.2} s");
+            assert!(flow.next().is_none(), "and nothing is waited for");
         }
-        assert!(
-            most <= 40 && clock < 20.5 && seen == line.to_owned() + &line[4..],
-            "{most} letters, {clock:.2}, {seen}"
-        );
-        // And a whole block at once is enough to read.
-        let block = "It is long. ".repeat(40);
-        let mut other = Flow::default();
-        other.take(HERE, vec![items(1, ItemId::new(), "Before.", true)], 1.0);
-        other.take(HERE, vec![items(2, ItemId::new(), &block, false)], 1.0);
-        assert!(other.next().is_none());
     }
 
     #[test]
@@ -1149,7 +1146,7 @@ mod tests {
         let [Down::Items { items: there, .. }] = &now[..] else { panic!("{now:?}") };
         assert!(matches!(&there[0].body, Body::Words { text, .. } if text == head), "{there:?}");
         assert_eq!(flow.waits(id), rows);
-        assert_eq!(kinds(&flow.take(HERE, vec![whole(3, id)], 5.9)), [rows.trim(), "items"], "it was all of it");
+        assert!(flow.take(HERE, vec![whole(3, id)], 5.9).is_empty(), "the others follow before its end");
         // It never overtakes what stands before it.
         let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
         assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 4, next, begins)], 6.0).is_empty());
