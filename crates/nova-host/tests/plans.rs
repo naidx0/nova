@@ -432,7 +432,7 @@ async fn pending_tell(case: AfterTell) {
     w.until("claimed", |w| w.sent(item) == Some(Sent::Starting)).await;
 
     if matches!(case, AfterTell::Cancel) {
-        w.ok(Act::Plan(DoPlan::Stop { thing, step: None })).await;
+        w.ok(Act::Plan(DoPlan::Stop { thing, step: None, seen: None })).await;
         assert!(matches!(p.hear().await, Tell::Stop));
         p.tell(Event::Steered { key, taken: true }).await;
         p.end(first, Why::Stopped).await;
@@ -442,8 +442,11 @@ async fn pending_tell(case: AfterTell) {
     }
 
     if let AfterTell::BeforeResult { again, taken } = case {
-        let act =
-            if again { DoPlan::Again { thing, step, times: 0 } } else { DoPlan::Stop { thing, step: Some(step) } };
+        let act = if again {
+            DoPlan::Again { thing, step, times: 0 }
+        } else {
+            DoPlan::Stop { thing, step: Some(step), seen: None }
+        };
         w.ok(Act::Plan(act)).await;
         assert!(matches!(p.hear().await, Tell::Stop), "the original turn must hear Stop first");
         // The program reports success after hearing Stop. Its own start and receipt arrive together.
@@ -516,7 +519,7 @@ async fn pending_tell(case: AfterTell) {
     assert!(w.plans[&plan].steps[0].at_work());
     match case {
         AfterTell::StopBeforeRefusal | AfterTell::StopBeforeIdleConfirmation | AfterTell::StopBeforeExpiry => {
-            w.ok(Act::Plan(DoPlan::Stop { thing, step: Some(step) })).await;
+            w.ok(Act::Plan(DoPlan::Stop { thing, step: Some(step), seen: None })).await;
             let idle = matches!(case, AfterTell::StopBeforeIdleConfirmation);
             if !matches!(case, AfterTell::StopBeforeExpiry) {
                 p.tell(Event::Steered { key, taken: idle }).await;
@@ -537,8 +540,11 @@ async fn pending_tell(case: AfterTell) {
         }
         AfterTell::StopBeforeReplay | AfterTell::AgainBeforeReplay => {
             let again = matches!(case, AfterTell::AgainBeforeReplay);
-            let act =
-                if again { DoPlan::Again { thing, step, times: 0 } } else { DoPlan::Stop { thing, step: Some(step) } };
+            let act = if again {
+                DoPlan::Again { thing, step, times: 0 }
+            } else {
+                DoPlan::Stop { thing, step: Some(step), seen: None }
+            };
             w.ok(Act::Plan(act)).await;
             // The result came first. The same Claude program can still accept the steer.
             p.tell(Event::Began(None)).await;
@@ -784,7 +790,7 @@ async fn stop_ends_what_runs_and_what_would_come() {
     shop.start().await;
     shop.both_began().await;
     let (thing, one) = (shop.home, shop.step(0).id);
-    shop.does(DoPlan::Stop { thing, step: Some(one) }).await;
+    shop.does(DoPlan::Stop { thing, step: Some(one), seen: None }).await;
     let by_you = State::Stopped("You stopped it.".into());
     shop.until("the first", |it| it.steps[0].state == by_you).await;
     assert_eq!((&shop.step(1).state, shop.step(2).due), (&State::Works, true), "only that one");
@@ -821,6 +827,29 @@ async fn a_step_that_is_cut_off_goes_on_by_itself_and_is_told_once() {
     shop.w.wait(200).await;
     assert!(shop.w.decisions.iter().all(|it| it.state != Decided::Open), "nobody has to help: {:?}", shop.w.decisions);
     crate::drafts::check_generated_go_on(&mut shop.w, first).await;
+}
+
+/// A Stop that was pressed before is for what goes on by itself then.
+#[tokio::test]
+async fn a_step_that_was_cut_off_is_still_the_same_work() {
+    let mut shop = Shop::open().await;
+    shop.written(json!({"steps": [{"words": "wait", "helper": true}]})).await;
+    shop.start().await;
+    let first = shop.thread_of(0).await;
+    shop.w.until("it is at it", |w| w.thing(first).busy() && w.thing(first).task > 0).await;
+    let id = tools::short(shop.step(0).id.0);
+    let at = shop.at().to_owned();
+    shop.w.until("it began", |_| told(&at).contains(&format!("began {id}"))).await;
+    let press = shop.w.thing(first).halt(false);
+    let began = shop.w.starts.len();
+    shop.host.kill();
+    // So that its agent waits again.
+    std::fs::remove_file(at.join("pretend.log")).unwrap();
+    shop.host.start_again();
+    shop.w.until("the engine again", |w| w.starts.len() > began).await;
+    shop.w.until("it is at it again", |_| told(&at).contains(&format!("began {id}"))).await;
+    shop.w.ok(press).await;
+    shop.w.until("it stopped", |w| !w.thing(first).busy()).await;
 }
 
 #[tokio::test]
@@ -1033,7 +1062,7 @@ async fn stop_after_refused_tell(withdraw: bool) {
     assert_eq!((current.thing, &current.state), (Some(helper), &State::Works));
     assert!(current.before.is_empty());
 
-    w.ok(Act::Plan(DoPlan::Stop { thing, step: None })).await;
+    w.ok(Act::Plan(DoPlan::Stop { thing, step: None, seen: None })).await;
     assert!(matches!(p.hear().await, Tell::Stop));
     p.end(first, Why::Stopped).await;
     w.ended(helper, 1).await;
@@ -1075,7 +1104,7 @@ async fn stop_reaches_a_step_that_waits_behind_a_turn_of_its_agents_own() {
     p.words("w", "The build is through").await;
     w.until("the agent's own turn", |w| w.words(thing) == ["The build is through"]).await;
 
-    w.ok(Act::Plan(DoPlan::Stop { thing, step: Some(step) })).await;
+    w.ok(Act::Plan(DoPlan::Stop { thing, step: Some(step), seen: None })).await;
     p.words("w", ".").await;
     w.until("its own turn goes on", |w| w.words(thing) == ["The build is through."]).await;
     p.tell(Event::Ended(None, Why::Done)).await;

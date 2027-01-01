@@ -364,10 +364,13 @@ impl Desk {
         others.filter(|it| seen.insert((it.agent.clone(), it.model.clone()))).collect()
     }
 
-    pub fn do_plan(&mut self, act: DoPlan) {
+    pub fn do_plan(&mut self, mut act: DoPlan) {
         let (thing, about) = (act.thing(), PlanId::of(act.thing()).0);
         let Some(h) = self.host_of(thing.0) else { return };
-        if matches!(act, DoPlan::Stop { .. }) {
+        if let DoPlan::Stop { step, seen, .. } = &mut act {
+            // Its computer does not have this one yet, so it cannot have begun anew there.
+            let new = matches!(self.under.get(&about), Some(None));
+            *seen = self.plan(thing).filter(|_| !new).map(|it| it.run(*step));
             if self.away(h) {
                 return self.say_note(&words::no_stop(self.who_is_away(h)));
             }

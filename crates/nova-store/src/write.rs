@@ -87,6 +87,15 @@ impl Write<'_> {
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.lacks = thing.lacks.filter(|_| thing.waits);
         thing.did = thing.did.filter(|_| matches!(thing.mark, nova_model::Mark::Working { .. }) && !thing.waits);
+        // Of one that works elsewhere that computer counts. A new one has a number before it works, so that a window can say
+        // which one comes with its first message.
+        let begins = match &before {
+            Some(it) => thing.busy() && !it.busy() && it.task == thing.task,
+            None => thing.is_thread() && thing.task == 0,
+        };
+        if begins && thing.on.is_none() {
+            thing.next_task();
+        }
         // Windows only hear of what is different.
         if let Some(before) = &before {
             thing.rev = before.rev;

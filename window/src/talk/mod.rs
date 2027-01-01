@@ -28,6 +28,8 @@ mod goal;
 #[cfg(test)]
 mod goal_tests;
 pub mod going;
+#[cfg(test)]
+mod halts_tests;
 pub mod head;
 mod held;
 #[cfg(test)]
@@ -93,6 +95,7 @@ mod waits_tests;
 mod walk_tests;
 pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
+pub use head::{folds, is_open_over};
 pub use links::follow;
 pub use rows::say;
 pub use waits::uncovered;
@@ -346,6 +349,8 @@ pub struct Talk {
     eye: Rc<Eye>,
     /// The line that was pressed just now, where it stood and how high it was.
     pressed: Option<(NodeId, f32, f32)>,
+    /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
+    line_row: Option<RowId>,
     /// Until then the line that was shut gets lower, and what it leaves free under the talk stays free: else all would come down,
     /// and the line would go from under the pointer.
     shuts: f64,
@@ -403,6 +408,8 @@ pub struct Talk {
     folds: [u64; 2],
     /// The last row that stood there when something folded, and where one saw it: there it stays.
     keeps: Option<(RowId, f32)>,
+    /// The same for who reads at a line that they opened, until the picture is drawn: what is over it can still turn out higher.
+    held: Option<(f64, RowId, f32)>,
     /// It was all of a turn that folded, and not a step of it.
     whole: bool,
     /// So much room is over the first row of a talk that got shorter than its page, until new words fill it.
@@ -683,22 +690,6 @@ impl Talk {
         opened::joined(doc, self.list, opened::LINE * part);
     }
 
-    /// Whether one sees the row of what it does now, or did last: then the line over the box does not say it again.
-    fn sees_step(&self, doc: &mut Document, nova: &Nova) {
-        let is = |id: &RowId| matches!(id.part, nova_desk::Part::Live);
-        let step = nova.desk.row_ids(self.thing).map(|it| it.0).filter(is).last();
-        let seen = step.and_then(|step| self.row_at(doc, step)).is_some_and(|row| {
-            let (row, top, ends) = (doc.rect(row).raw(), doc.rect(self.scroll).raw().y, doc.rect(self.dock).raw().y);
-            self.eye.follows.get() && self.eye.opened.get().is_none()
-                || row.y >= top - 1.0 && row.y + opened::LINE * nova.larger() <= ends + 1.0
-        });
-        if doc.state::<compose::StepSeen>(self.dock).map(|it| it.0) != Some(seen) {
-            doc.set_state(self.dock, compose::StepSeen(seen));
-            let thing = self.thing;
-            soon(doc, move |n| n.changed(Show::Box(thing)));
-        }
-    }
-
     /// What it said becomes the head of what it does now: its sign comes, and its words make room for it.
     fn names(&self, doc: &mut Document) {
         for node in doc.children(self.list).to_vec() {
@@ -760,6 +751,27 @@ impl Talk {
         all.into_iter().rev().find(stands).map(|it| (it.0, it.2))
     }
 
+    /// The line that was pressed last, in the row that took the place of its own.
+    fn finds_line(&mut self, doc: &Document) {
+        let gone = |it: NodeId| !doc.is_attached(it);
+        let (pressed, opened) = (self.pressed.map(|it| it.0), self.eye.opened.get());
+        if !pressed.or(opened).is_some_and(gone) {
+            return;
+        }
+        let Some(id) = self.line_row else { return };
+        let all = || doc.children(self.list).iter().filter_map(|it| Some((*it, rows::line_of(doc, *it)?.0)));
+        let Some((row, _)) = all().find(|it| it.1 == id).or_else(|| all().find(|it| it.1.item == id.item)) else {
+            return;
+        };
+        let line = doc.query_all_in(row, "[aria-expanded]").ok().and_then(|it| it.first().copied()).unwrap_or(row);
+        if let Some(it) = self.pressed.as_mut().filter(|it| gone(it.0)) {
+            it.0 = line;
+        }
+        if opened.is_some_and(gone) {
+            self.eye.opened.set(Some(line));
+        }
+    }
+
     /// How high the last line of what it does stands there, and nothing when words or a card are behind it.
     fn newest(&self, doc: &Document) -> f32 {
         self.lines(doc).last().filter(|it| is_work(doc, it.1)).map_or(0.0, |it| it.3)
@@ -798,7 +810,7 @@ impl Talk {
                 doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
                 doc.rect(self.scroll);
                 let over = doc.max_scroll(self.scroll).y - under - to;
-                if over > 0.5 && short > 0.0 {
+                if over > 0.5 && short > 0.0 || over < -0.5 {
                     self.air -= over / part;
                     doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
                 }
@@ -1061,6 +1073,7 @@ impl Area for Talk {
             }
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
+            self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
             // A key opens without movement, but a card is answered by key as by hand.
             let still =
                 crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") && !did.is_some_and(|it| it.leaves);
@@ -1403,6 +1416,7 @@ impl Area for Talk {
         if let Some(it) = opened::fit(doc, self.list, part) {
             self.thought = (nova.clock, Some(it));
         }
+        self.finds_line(doc);
         // All that a turn did went into one line, and nothing is left where it stood, whatever came in the same picture.
         let steps = nova.desk.steps_from(self.thing);
         let falls = std::mem::take(&mut self.falls);
@@ -1415,7 +1429,7 @@ impl Area for Talk {
             || self.pressed.is_none() && (opened::goes_on(doc) || nova.clock < self.shuts);
         self.gives(doc, nova);
         self.names(doc);
-        self.sees_step(doc, nova);
+        compose::fits(doc, nova, self.thing);
         self.rolls(doc, nova);
         // A new question may cover an answer, but must leave pending messages within reach.
         let clear =
@@ -1518,6 +1532,12 @@ impl Area for Talk {
             } else {
                 self.pressed = None;
             }
+        }
+        if self.keeps.is_none() {
+            self.keeps = self.held.filter(|it| it.0 == nova.clock).map(|it| (it.1, it.2));
+        } else {
+            let opened = self.eye.opened.get().is_some();
+            self.held = self.keeps.filter(|_| opened).map(|it| (nova.clock, it.0, it.1));
         }
         self.stays(doc, end, part, nova.clock < self.shuts);
         let end = doc.max_scroll(self.scroll).y - covers * room;

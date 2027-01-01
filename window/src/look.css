@@ -179,10 +179,9 @@ button.head:hover, button.head.here { background: var(--raised); }
    (`what_thirty_at_work_cost` in tests.rs has thirty). As a strip that moves by itself it would need the words twice. */
 .shone { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 250% 100%; background-clip: text; animation: lit var(--shines); }
 @keyframes appears { from { opacity: 0; } }
-/* The place of a ribbon has its ground, and `ribbon::lies` puts the picture on it. It comes in the time of what it lies in: a sheet that
-   is closed goes only when all that moves in it is over. The first picture of all comes later, over the ground. */
-.ribbon { position: absolute; inset: 0; border-radius: var(--r-pane); background: #0b0b0c; }
-.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 var(--thin) rgb(255 255 255 / 8%); }
+/* The place of a ribbon, and `ribbon::lies` puts the picture into it. It has no ground and no edge: what it lies on is seen. It comes in
+   the time of what it lies in: a sheet that is closed goes only when all that moves in it is over. The first picture of all comes later. */
+.ribbon { position: absolute; inset: 0; }
 .ribbon, .ribbon > .came, .over-ribbon { animation: appears var(--unrolls) var(--lands); }
 @media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
@@ -241,6 +240,16 @@ button.head:hover, button.head.here { background: var(--raised); }
 .mark .rests { color: var(--words3); }
 /* The own picture of a site, see pages::mark. */
 .mark .site-mark { display: block; width: 16px; height: 16px; border-radius: 3px; }
+/* A page that comes: its sign steps back and breathes, but a quick one never does. Where nothing may move it only stands back.
+   It is no ring: that means an agent at work. */
+.mark.comes { opacity: 0.33; animation: whole var(--quick), breathes var(--breathes) var(--quick); }
+/* The light edge of a dark sign lies outside of its box, and would stay out of what steps back. */
+.mark.comes::after { content: ""; position: absolute; inset: -1px; }
+@keyframes whole { from, to { opacity: 1; } }
+@keyframes breathes { from { opacity: 0.33; } to { opacity: 0.67; } }
+.unseen .mark.comes { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .mark.comes { animation: whole var(--quick); } }
+:root.afar .mark.comes { animation: whole var(--quick); }
 /* The same small, on the shoulder of what keeps its picture: Nova's face, and the list of the tabs that have no room. */
 .calls { position: absolute; }
 .calls .ico { width: var(--sign, 12px); height: var(--sign, 12px); }

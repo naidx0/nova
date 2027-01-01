@@ -356,10 +356,12 @@ pub(crate) struct Typed {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum State {
     Going,
+    /// It waits for a line that is being made, and there is nothing to say of that yet.
+    Comes,
     /// The name of the computer it waits for.
     Away(String),
     /// It was on its way when the line to this computer broke, so nobody here knows whether it came there.
-    Lost(String),
+    Lost(String, &'static str),
     Refused(String),
 }
 
@@ -1774,9 +1776,18 @@ impl Chat {
         self.stands
     }
 
+    /// Nobody sees this talk any more. Who comes back finds all that is over in its line.
+    pub fn left(&mut self) {
+        self.stands_or_stays(u64::MAX, false);
+    }
+
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
     /// a turn that nobody looked at may have ended since.
     pub fn stand(&mut self, from: u64) {
+        self.stands_or_stays(from, true);
+    }
+
+    fn stands_or_stays(&mut self, from: u64, seen: bool) {
         let away = if self.stands == u64::MAX {
             self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n + 1)
         } else {
@@ -1786,8 +1797,9 @@ impl Chat {
         let was = std::mem::replace(&mut self.stands, from);
         // "What one opened by hand stays open" (99, #743), also over the turns that come.
         let ends = self.items.iter().map(|i| (i.n, is_end(i))).filter(|it| it.1 && (was..from).contains(&it.0));
-        let ends: Vec<_> = ends.map(|it| it.0).filter(|end| self.reads_turn(*end)).collect();
-        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !self.reads_turn(*end)).collect();
+        let reads = |end: &u64| seen && self.reads_turn(*end);
+        let ends: Vec<_> = ends.map(|it| it.0).filter(reads).collect();
+        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !reads(end)).collect();
         self.read_turns.extend(ends);
         for end in shut {
             self.read_turns.remove(&end);
@@ -3467,6 +3479,12 @@ impl Chat {
         self.newest().find(|i| is_end(i)).map(|i| i.id)
     }
 
+    /// The person stopped its last turn, and nothing began since.
+    pub fn was_stopped(&self) -> bool {
+        let last = self.newest().find(|i| is_end(i) || matches!(&i.body, Body::Said(it) if it.by == Who::Me));
+        last.is_some_and(|i| matches!(&i.body, Body::Ended(it) if it.why == Why::Stopped))
+    }
+
     /// The turn that runs, its newest first.
     fn turn(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().rev().take_while(|i| !is_end(i))
@@ -3492,16 +3510,6 @@ impl Chat {
     /// What came of the turn that goes on, until now.
     pub fn tally(&self) -> crate::story::Tally {
         crate::story::tally(self.turn())
-    }
-
-    /// What the agent said before it began with what it does now, without its full stop.
-    pub fn sets_out(&self) -> Option<String> {
-        self.slots.iter().rev().find_map(|it| match self.made.get(&it.id) {
-            Some(Made::Head { says, works: true, .. }) => {
-                Some(nova_model::plain_line(says).trim_end_matches(['.', ':', '\u{2026}']).to_owned())
-            }
-            _ => None,
-        })
     }
 
     pub fn began(&self) -> Option<Ms> {

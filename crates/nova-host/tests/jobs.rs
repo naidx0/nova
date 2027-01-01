@@ -300,13 +300,13 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     let own: Vec<_> =
         own.into_iter().filter(|it| it.0.is_some() || it.1.is_some_and(|port| ours.contains(&port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
-    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
+    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false, since: None };
     assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Late, "no such terminal");
     // I stop it by itself, and start it again in the same terminal.
-    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
     p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
         .await;
-    p.w.ok(Act::Job { thing: one, job: job.id, on: true }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
     p.w.until("runs", |w| on(w, one) == [till.port()]).await;
     assert_eq!((p.w.jobs[0].id, p.w.jobs[0].terminal), (job.id, Some(made[0])));
     p.settle(one, true).await;
@@ -316,7 +316,32 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.ok(stops(made[1])).await;
     p.w.until("it is gone", |_| !mine.open()).await;
     // One that nobody knows.
-    assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false }).await, NoCode::Late);
+    assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false, since: None }).await, NoCode::Late);
+}
+
+/// The press waited for the line, and meanwhile somebody stopped that server and started it again at another window.
+#[tokio::test]
+async fn a_stop_for_a_server_leaves_the_one_that_began_since() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    p.w.until("it runs", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
+    let job = p.w.jobs[0].clone();
+    let stop = |job: &Job| Act::Job { thing: one, job: job.id, on: false, since: Some(job.since) };
+    // The clock of a computer can be put right by a moment, and it is the same server for that.
+    p.w.wait(2_500).await;
+    p.w.ok(stop(&Job { since: job.since - 900, ..job.clone() })).await;
+    p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped) && !till.open()).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
+    p.w.until("runs again", |w| on(w, one) == [till.port()]).await;
+    let Outcome::No(no) = p.w.act(stop(&job)).await else { panic!("it stopped the new one") };
+    assert_eq!((no.code, &*no.words), (NoCode::Late, "This was started again since then, so it goes on."));
+    p.w.wait(500).await;
+    assert!(till.open());
+    let now = p.w.jobs[0].clone();
+    p.w.ok(stop(&now)).await;
+    p.w.until("that one stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped) && !till.open()).await;
 }
 
 /// What a person started themselves, in no terminal of Nova. It goes with this.
@@ -698,7 +723,7 @@ async fn a_server_that_ends_late_was_stopped_all_the_same() {
     // The press on Stop alone, too.
     let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().id;
     std::fs::write(&holds, "").unwrap();
-    p.w.ok(Act::Job { thing: one, job, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job, on: false, since: None }).await;
     p.w.until("that it stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopping)).await;
     std::fs::remove_file(&holds).unwrap();
     p.w.until("that it is stopped", |w| {
@@ -829,7 +854,7 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
             p.w.ok(Act::Delete { id: terminal }).await;
             p.w.until("gone", |w| !w.things.contains_key(&terminal)).await;
         } else {
-            p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+            p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
             p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
         }
         let starts = p.w.starts.len();
@@ -934,7 +959,7 @@ async fn what_ends_with_an_agent_is_named() {
     p.w.wait(RESTS).await;
     assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
     let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
-    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
     p.w.until("it stands there as stopped", |w| {
         w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
     })
