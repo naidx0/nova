@@ -438,11 +438,12 @@ fn is_well(page: &Page, it: &Line) -> bool {
     quiet && !own && matches!(it.mark, Mark::Is(..))
 }
 
-/// How all of it stands, in the largest words of the page.
-fn state(needs: &[Line], goes: bool, well: bool) -> Option<String> {
+/// How all of it stands, in the largest words of the page. `through`: how much of it works through another computer, as the
+/// card on the first page says it.
+fn state(needs: &[Line], goes: bool, well: bool, through: Option<String>) -> Option<String> {
     match needs {
         [] if goes => Some("Signing in".into()),
-        [] => well.then(|| "All of this works".into()),
+        [] => well.then(|| through.unwrap_or_else(|| "All of this works".into())),
         [it] => Some(format!("{} needs you", it.name)),
         all => Some(format!("{} need you", all.len())),
     }
@@ -461,7 +462,8 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let (before, over, apart, next) = (&held.before, held.over, held.apart, &held.next);
     let there: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
     let well = lines(held.well.iter().copied().filter(|at| there.contains(at)).collect());
-    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty());
+    let through = page.connected.sum(d).filter(|it| !it.through.is_empty()).map(|it| it.says(d));
+    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty(), through);
     // While one types, what fits stands under the field.
     let quiet = page.plugs.words.trim().is_empty();
     // What would help stands above already.

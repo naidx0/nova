@@ -1,7 +1,7 @@
 //! How this computer stands beside the others of the person, in numbers, with one press for all that is missing: once,
 //! as a card on the first page after this computer was paired. After that the page Connections says it.
 
-use nova_desk::works::{self, Lack, Sum};
+use nova_desk::works::{self, Lack};
 use nova_desk::{Desk, Over, View, words};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
@@ -65,16 +65,6 @@ pub fn first(all: &[Lack]) -> Option<String> {
     (!comes.is_empty()).then(|| format!("{} {is} installed first", words::and(comes)))
 }
 
-/// What works through the other computers, in one line. With one that is away it waits.
-fn through(d: &Desk, it: &Sum) -> Option<String> {
-    let one = |&(at, n): &(usize, usize)| {
-        let ends = if n == 1 { "s" } else { "" };
-        let does = if d.absent(at).is_some() { format!("wait{ends} for") } else { format!("work{ends} through") };
-        format!("{n} {does} {}", d.nick(at))
-    };
-    (!it.through.is_empty()).then(|| words::and(it.through.iter().map(one).collect()))
-}
-
 /// What is simply there. Only what the person has.
 fn there(d: &Desk) -> Option<String> {
     let projects = d.projects().iter().any(|it| it.name != words::NO_PROJECT);
@@ -116,13 +106,13 @@ pub fn card(doc: &mut Document, at: NodeId, nova: &Nova, signs: bool) -> NodeId 
     let Some(sum) = super::sum(nova) else { return at };
     let d = &nova.desk;
     let goes = round::of_all(nova);
-    let lines = [through(d, &sum), first(&sum.lacks).filter(|_| !goes), there(d)];
+    let lines = [first(&sum.lacks).filter(|_| !goes), there(d)];
     let one = sum.lacks.first().filter(|_| sum.lacks.len() == 1);
     ui!(retain doc, at =>
         <div id="whole-card" class="whole-place whole-card" role="group" aria-label="This computer">
             <div class="whole-in">
                 <div class="whole-top">
-                    <p class="whole-sums digits" role="status">{sum.says()}</p>
+                    <p class="whole-sums digits" role="status">{sum.says(d)}</p>
                     if !goes && !signs && sum.lacks.len() > 1 {
                         <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button>
                     } else if let Some(it) = one.filter(|_| !goes && !signs) {
