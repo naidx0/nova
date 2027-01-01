@@ -56,8 +56,11 @@ use crate::{
 
 /// Internal render target format; drawables may use BGRA instead.
 /// Nova: a Mac shows BGRA surfaces and no others, and the root canvas of its
-/// windows draws into one of them ([`Compose::Surface`]).
-pub const TARGET_FORMAT: Format = if cfg!(target_os = "macos") {
+/// windows draws into one of them ([`Compose::Surface`]). On Windows a window
+/// is BGRA too, and what it shows is drawn partly into it and partly into
+/// parts of it: in two orders each program was translated twice there
+/// ([`gpu::AdapterInfo::is_warp`]).
+pub const TARGET_FORMAT: Format = if cfg!(any(target_os = "macos", windows)) {
 	Format::Bgra8
 } else {
 	Format::Rgba8

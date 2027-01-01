@@ -17,6 +17,7 @@ it can go to a newer kit, or to them.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
+  On Windows too, where each program that drew into both was translated twice without a graphics card.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 - The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on
