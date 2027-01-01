@@ -1307,7 +1307,7 @@ impl Host {
         }
     }
 
-    pub(super) async fn paired(&self) -> std::result::Result<Vec<Computer>, ()> {
+    async fn paired(&self) -> std::result::Result<Vec<Computer>, ()> {
         let Some(outside) = &self.outside else { return Ok(vec![]) };
         timeout(ASK, outside.paired()).await.map_err(drop)?.map_err(drop)
     }
@@ -3210,6 +3210,17 @@ impl Host {
             Some(it) => Ok(it),
             None => refuse(NoCode::Failed, "That computer is not paired with this one any more."),
         }
+    }
+
+    /// Whether the person took that computer away from here. Then it is written down, for nobody else may look.
+    pub(super) async fn is_lost(self: &Arc<Self>, id: HostId) -> bool {
+        let Ok(peers) = self.paired().await else { return false };
+        let known = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, id.0)).ok().flatten();
+        let lost = known.is_none_or(|it| it.gone || !peers.iter().any(|peer| tag(peer) == it.route));
+        if lost {
+            let _ = self.change(|w| self::lost(w, id));
+        }
+        lost
     }
 
     /// The same, and how it is there now. It has to be the one that is meant.

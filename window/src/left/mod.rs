@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::{Desk, Far, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
-use nova_model::{Fares, Kind, Ms, STOPPED, ThingId, WorkspaceId};
+use nova_model::{Fares, Kind, Leaving, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -234,6 +234,8 @@ const TWO: u32 = 58;
 fn has(nova: &Nova, id: ThingId, alike: &[bool]) -> Says {
     let Some(sign) = nova.desk.sign_of(id) else { return Says::One };
     match marks::stands(nova, id, sign) {
+        // Where it went.
+        _ if nova.desk.is_left(id) => Says::Two,
         Sign::NeedsYou => Says::Whole,
         Sign::Works(_) | Sign::Waits | Sign::New | Sign::Stopped => Says::Two,
         // The name of its computer has that line, because the sign alone does not say which of the two it is.
@@ -944,7 +946,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     };
     // With three lines, and with two when nothing better is to be said. With one the sign says it alone (decided 88), and the card
     // has the word. What works has a light that goes round, and what rests has its dot.
+    let left = Some(&*entry.left).filter(|it| !it.is_empty() && !settled);
     let word = match sign {
+        _ if let Some(left) = left => left,
         Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Waits if !settled => stands,
         _ => "",
     };
@@ -969,6 +973,19 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
     let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
+    // With one line there is no more room for it.
+    let is_there =
+        || nova.desk.thing(id).and_then(|it| it.elsewhere.as_ref()).is_some_and(|it| it.way == Leaving::Went);
+    let stands = match left {
+        Some(_) if lines == Lines::One && !tile => {
+            if is_there() {
+                "Went on"
+            } else {
+                "Goes"
+            }
+        }
+        _ => stands,
+    };
     let word = if gone.is_some() && word == words::AWAY { "" } else { word };
     // What it asks, what went wrong and its last words say that themselves.
     let says = if wants.is_some() { "" } else { word };
@@ -984,7 +1001,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
     let two = gone.is_some() && nova.desk.stands_alike(id, &alike);
-    let works_there = two || sign != Sign::Waits && wants.is_none();
+    // It has all of the line, or a long name would leave half a word of it.
+    let whole_line = sign == Sign::Waits || left.is_some();
+    let works_there = two || !whole_line && wants.is_none();
     let whole_asks = wants.filter(|_| as_much == Says::Whole && !two);
     let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
@@ -1093,7 +1112,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 if lines == Lines::Three {
                     <span class="works-in">
                         // For whom it waits has all of the line.
-                        if sign == Sign::Waits && !word.is_empty() { <span class="comes-for grows fades">{word}</span> }
+                        if whole_line && !word.is_empty() { <span class="comes-for grows fades">{word}</span> }
                         else {
                             <span class="grows fades">{project.unwrap_or_default()}</span>
                             if !word.is_empty() { <span class="comes-for">{word}</span> }
@@ -1115,9 +1134,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 } else if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">
-                            if !says.is_empty() { <span class="how" class:fades={sign == Sign::Waits}>{says}</span> }
-                            // For whom it waits has all of the line, or a long name would leave half a word of it.
-                            if sign == Sign::Waits {}
+                            if !says.is_empty() { <span class="how" class:fades={whole_line}>{says}</span> }
+                            if whole_line {}
                             else if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                         </span> }

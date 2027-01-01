@@ -5,6 +5,7 @@ use super::{afar, *};
 use nova_model::{
     Call, HostId, Plan, Relay, StartAt,
     listed::{Is, Part, Parts},
+    plans::DoPlan,
     sources::Read,
 };
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,9 @@ pub fn refuses(w: &Write, act: &Act) -> Result<()> {
         Act::SendAgain { item } | Act::SendAgainWith { item, .. } | Act::SendNow { item } => of(item)?,
         Act::Answer { ask, .. } => of(&ItemId(ask.0))?,
         Act::Goal { ask, .. } => of(&ItemId(ask.0))?,
+        // What was at work can stop, and what stands there can go.
+        Act::Plan(DoPlan::Stop { .. } | DoPlan::Remove { .. } | DoPlan::PutOff { .. }) => None,
+        Act::Plan(it) => Some(it.thing()),
         _ => None,
     };
     match thing.map_or(Ok(None), |it| is_over(w, it))? {

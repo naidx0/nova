@@ -156,6 +156,9 @@ pub struct Moved {
     /// What did not go along and lies in no project.
     #[serde(default)]
     pub stays: Vec<String>,
+    /// It has a plan that is not done, and that did not go along.
+    #[serde(default)]
+    pub plan: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

@@ -110,9 +110,16 @@ impl Desk {
         self.thing(id).and_then(|it| it.elsewhere.as_deref()).is_some_and(Elsewhere::is_shut)
     }
 
-    /// Nobody writes here any more, so there is no box.
+    /// Nobody writes here any more, so there is no box. What was still typed in it when it went stays to be read and copied.
     pub fn hides_box(&self, id: ThingId) -> bool {
-        self.is_left(id)
+        let paper = self.paper(id);
+        self.is_left(id) && paper.text.trim().is_empty() && paper.files.is_empty()
+    }
+
+    /// The same as in the line over its box, for the list. Empty while one writes here.
+    pub(crate) fn left_for(&self, it: &Thing) -> String {
+        let shut = it.elsewhere.as_ref().is_some_and(|it| it.is_shut());
+        self.stands_elsewhere(it).filter(|_| shut).map_or(String::new(), |it| it.head)
     }
 
     /// Where it went, or that it goes there.
@@ -147,5 +154,5 @@ fn way(it: &Place) -> Way {
     } else {
         format!("With {} from its commits", afar::some_of(&it.along, 0, 1))
     };
-    Way { host: it.host, name: it.name.clone(), says, stays, along, plan: false, goes: it.why.is_none() }
+    Way { host: it.host, name: it.name.clone(), says, stays, along, plan: it.plan, goes: it.why.is_none() }
 }

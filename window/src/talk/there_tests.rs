@@ -744,6 +744,15 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.run(100.0);
     assert_eq!(sent(&a), Some((talk, None)));
 
+    // What one typed in the second in which it went is kept nowhere else, so it stays to be marked and copied.
+    a.s.window.nova.act(|d| d.typed(talk, "half a word"));
+    a.s.run(400.0);
+    assert!(height(&mut a, &field) > 10.0 && a.s.all(&format!("{field}:disabled")).is_empty());
+    a.s.shot("elsewhere-7-words-left");
+    a.s.window.nova.act(|d| d.typed(talk, ""));
+    a.s.run(400.0);
+    assert!(height(&mut a, &field) < 1.0);
+
     mine(&mut a, 11, Some((Leaving::Went, desk, "Desk")));
     a.s.in_all_looks("elsewhere-4-went");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);

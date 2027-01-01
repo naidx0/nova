@@ -62,6 +62,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let over = rooms::shut(nova, thing);
     // It goes on at another computer, and the line over the box leads there.
     let left = nova.desk.is_left(thing);
+    // What was typed when it went can still be marked and copied. Nobody takes it.
+    let readable = left && !nova.desk.hides_box(thing);
     let reads = over || left || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
     let hint = if over { rooms::ENDED } else { hint };
     // In somebody else's room their files and their plan are theirs, and only words go there.
@@ -139,7 +141,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-left={left} class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -184,7 +186,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             <div ref={&mut names}></div>
             <div class="writes" retain="fragment">
             <div ref={&mut grounds} class="grounds"></div>
-            <textarea ref={&mut field} id={box_id(thing)} class="field" rows="1" placeholder={if hint.is_empty() { String::new() } else { format!(" {hint}") }} aria-label={label} disabled={reads}
+            <textarea ref={&mut field} id={box_id(thing)} class="field" rows="1" placeholder={if hint.is_empty() { String::new() } else { format!(" {hint}") }} aria-label={label} disabled={reads && !readable}
                 on:input={move |doc: &mut Document, ev: &mut Event| {
                     helps::typed(doc, ev.current);
                     let text = doc.input_value(ev.current).to_owned();

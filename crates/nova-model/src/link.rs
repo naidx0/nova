@@ -687,7 +687,7 @@ pub struct Place {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub along: Vec<String>,
     /// It has a plan that is not done, and that stays here.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan: bool,
 }
 

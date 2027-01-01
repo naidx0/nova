@@ -594,7 +594,10 @@ impl Desk {
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.nobody_hears(thing, h);
-        let line = if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
+        let left = self.left_for(thing);
+        let line = if !left.is_empty() {
+            left.clone()
+        } else if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
             words::AWAY.into()
@@ -652,7 +655,7 @@ impl Desk {
             limit,
             until,
             waits: if sign == Sign::Waits { self.waits_on(thing) } else { String::new() },
-            left: String::new(),
+            left,
             nick,
         })
     }

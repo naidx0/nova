@@ -11,7 +11,7 @@ use crate::health;
 use nova_changes::is_key;
 use nova_link::{Computer, Ear, Out};
 use nova_model::{
-    Elsewhere, HostId, Leaving, Place, Stage,
+    Elsewhere, HostId, Leaving, Place, PlanId, Stage,
     afar::{Arrives, Between, Comes, HasAgent, Helps, Load, Looked, Moved, On, Piece, Project, Takes},
     of_account,
 };
@@ -90,12 +90,16 @@ fn went(w: &Write, thing: ThingId) -> Result<Option<Box<Elsewhere>>> {
 
 /// Why nobody can say anything here any more.
 pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
-    let Some(it) = w.thing(thing)?.and_then(|it| it.elsewhere).filter(|it| it.is_shut()) else { return Ok(None) };
+    let Some(row) = w.thing(thing)? else { return Ok(None) };
+    // Whoever helped it works in the folder that it left.
+    let of = row.from.filter(|_| row.elsewhere.is_none()).map_or(Ok(None), |it| w.thing(it))?;
+    let Some(it) = row.elsewhere.or(of.and_then(|it| it.elsewhere)).filter(|it| it.is_shut()) else { return Ok(None) };
     let name = plain(it.nick.as_deref().unwrap_or(&it.host.name));
     Ok(Some(match it.way {
         Leaving::Lost => format!("This was given to {name}, which is not paired any more."),
-        _ if it.may_stay() => format!("This is on its way to {name}."),
-        _ => format!("This went on at {name}."),
+        Leaving::Closed => format!("This goes on at {name} as soon as it answers."),
+        Leaving::Went => format!("This went on at {name}."),
+        Leaving::Waits | Leaving::Goes => format!("This is on its way to {name}."),
     }))
 }
 
@@ -166,7 +170,18 @@ fn empties(w: &mut Write, thing: ThingId) -> Result<()> {
     for it in w.drafts(thing)? {
         w.delete_draft(it.id)?;
     }
-    w.change_thing(thing, |it| it.waiting = Default::default())
+    // It asks for nobody here any more, and the one over there stands in its place.
+    w.change_thing(thing, |it| {
+        (it.waiting, it.pinned) = (Default::default(), false);
+        if matches!(it.mark, Mark::Fresh | Mark::Asks) {
+            it.mark = Mark::Seen;
+        }
+    })
+}
+
+/// It has a plan that is not done. Plans stay.
+fn has_plan(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.plan(PlanId::of(thing))?.is_some_and(|it| !it.blank() && !it.over()))
 }
 
 /// It is here as it was.
@@ -186,7 +201,8 @@ pub fn hurries(w: &mut Write, host: &Host, thing: ThingId) -> Result<bool> {
 /// Its turn is over, and whatever it waits for has come.
 fn rests(w: &Write, thing: ThingId, now: bool) -> Result<bool> {
     let Some(it) = w.thing(thing)? else { return Ok(true) };
-    let works = it.busy() || w.turn(thing)?.is_some();
+    // One that helps it works in the folder that goes, also when nobody waits for it any more.
+    let works = it.busy() || w.turn(thing)?.is_some() || w.started_by(thing)?.iter().any(Thing::busy);
     let goal = it.goal.as_ref().is_some_and(|it| !it.over() && it.is != Stage::Stopped);
     let helped = w.awaits_helper(thing)? || w.started_by(thing)?.iter().any(|it| it.busy() || it.waits());
     Ok(!works && (now || !it.waits() && !goal && !helped))
@@ -433,7 +449,7 @@ impl Host {
                     return self.stays_here(thing, &format!("{} has lost it.", whose(&it.to)));
                 }
                 _ => {
-                    let is = if self.is_unpaired(it.to.host.id).await { Leaving::Lost } else { Leaving::Closed };
+                    let is = if self.is_lost(it.to.host.id).await { Leaving::Lost } else { Leaving::Closed };
                     if is != now.is {
                         let _ = self.write(Keep::Disk, |w| {
                             if still(w)?.is_some() { stands(w, thing, &Goes { is, ..it.clone() }) } else { Ok(()) }
@@ -454,11 +470,6 @@ impl Host {
             w.add(thing, ItemId::new(), None, Body::Note(format!("It stayed here. {}", sentence(why))))?;
             Ok(((), vec![(thing, Order::Look)]))
         });
-    }
-
-    /// The person took it off the list. Not when nobody knows who is on it.
-    async fn is_unpaired(self: &Arc<Self>, host: HostId) -> bool {
-        self.paired().await.is_ok() && self.peer_of(host).await.is_err()
     }
 
     async fn tells_there(self: &Arc<Self>, it: &Goes, what: Arrives) -> Result<()> {
@@ -542,6 +553,7 @@ impl Host {
                 space: name,
                 project: None,
                 stays: vec![],
+                plan: has_plan(w, thing)?,
             };
             Ok((more, project.map(|it| (it.name, at)), own))
         })?;
@@ -611,7 +623,7 @@ impl Host {
 
     /// The computers at which it can go on, with what stands in the way and what of its folder would stay here.
     pub(crate) async fn elsewhere_for(self: &Arc<Self>, thing: ThingId) -> Result<Vec<Place>> {
-        let (agent, folder, own, mut items) = self.write(Keep::Soon, |w| {
+        let (agent, folder, own, mut items, plan) = self.write(Keep::Soon, |w| {
             let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
             can_go(w, self.nova, &it)?;
             let agent = if let Kind::Thread { pick: Some(it) } = &it.kind {
@@ -622,7 +634,8 @@ impl Host {
             let has = w.workspace(it.workspace)?.is_some_and(|it| it.folder.is_some());
             let folder = works_in(self, w, &it)?;
             let items = w.oldest(thing, u32::MAX)?;
-            Ok(if has { (agent, Some(folder), None, items) } else { (agent, None, Some(folder), items) })
+            let (folder, own) = if has { (Some(folder), None) } else { (None, Some(folder)) };
+            Ok((agent, folder, own, items, has_plan(w, thing)?))
         })?;
         let (given, project) = (self.folder.join("pasted"), folder.clone());
         let back = spawn_blocking(move || keeps_back(&given, project.as_deref(), &mut items)).await.unwrap_or_default();
@@ -656,7 +669,7 @@ impl Host {
                     }
                 },
             };
-            let mut place = Place::new(host, name, None);
+            let mut place = Place { plan, ..Place::new(host, name, None) };
             match (why, weighs) {
                 (Err(why), _) | (_, Some(Err(why))) => place.why = Some(why),
                 (Ok(free), Some(Ok((bytes, ..)))) if !fits(bytes, free, self.limits.room) => {
@@ -974,6 +987,9 @@ impl Host {
         }
         if !stayed.is_empty() {
             note += &format!(" {} there: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
+        }
+        if moved.plan {
+            note += " Its plan stayed there.";
         }
         let Kind::Thread { pick: Some(pick) } = &old_row.kind else { return odd() };
         let pick = crate::accounts::plain(pick);
