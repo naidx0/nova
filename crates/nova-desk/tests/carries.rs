@@ -626,6 +626,30 @@ fn a_skill_that_one_changed_since_stays_and_nobody_says_that_it_went() {
     assert_eq!(two.app.notes, says);
 }
 
+/// A look that is faster than the engine finds what goes still here. Once it has gone there is another look, so whoever took it
+/// back can choose it again.
+#[test]
+fn what_one_took_back_can_be_chosen_again_once_it_has_gone() {
+    let mut two = Two::new();
+    let (road, tea) = (two.app.road(1), || missing(carried(Carries::Skill, "tea")));
+    two.looks(vec![tea()]);
+    two.brings();
+    two.rest();
+    two.asked();
+    two.app.desk.carry_back(&road, &[]);
+    two.app.desk.carry_from(&road, fits(), false);
+    two.all[MAC].carries = Ok(vec![]);
+    while two.all[MAC].carry_asked.is_empty() {
+        two.app.act(&mut two.all);
+        two.app.step(&mut two.all, MAC, &mut two.rng);
+    }
+    two.all[MAC].carries = Ok(vec![tea()]);
+    two.rest();
+    assert_eq!(two.app.notes, ["tea is gone again. Studio keeps its own."]);
+    assert_eq!(two.now().lines().iter().map(|it| &*it.it.key).collect::<Vec<_>>(), ["tea"]);
+    assert_eq!(two.line(), (String::new(), None), "and it is no news");
+}
+
 /// What the person took away themselves is not there any more, so it does not go a second time.
 #[test]
 fn what_one_took_away_oneself_is_not_said_to_go_again() {
