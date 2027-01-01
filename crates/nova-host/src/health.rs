@@ -636,7 +636,7 @@ impl Host {
             let programs = self.core().programs;
             let who = self.who_is_in(&*agent).await;
             let mut core = self.core();
-            if core.programs == programs {
+            if core.programs == programs || core.programs != programs {
                 let asks = hears(&mut core, who);
                 drop(core);
                 if asks {
