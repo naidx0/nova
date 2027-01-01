@@ -433,6 +433,9 @@ impl Page {
             // A computer went, and another one that has the same letter stands for it now.
             let shown = |at: At| if let At::Talk(id) = at { At::Talk(d.came().shown(id)) } else { at };
             (self.at, self.open) = (self.at.map(shown), self.open.map(shown));
+            self.first = self
+                .first
+                .map(|is| if let table::Is::Talk(id) = is { table::Is::Talk(d.came().shown(id)) } else { is });
             let agents = self.places(d);
             let written = self.writes_to.as_ref().map(|it| At::Talk(it.id));
             let writes = |at: &At| matches!(at, At::Letter(id) if d.letter(*id).is_some_and(|it| it.is_draft()));

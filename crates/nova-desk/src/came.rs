@@ -492,6 +492,12 @@ impl Came {
         (all().count(), talks + open + places)
     }
 
+    /// What stands there is what is looked for now, and not what was looked for before. More of it can be on its way.
+    pub fn shows_looked(&self) -> bool {
+        let is_on = |it: &&Part| self.only.is_none_or(|on| on == it.on);
+        self.parts.iter().filter(is_on).any(|it| it.stream.is_some() && is_alike(&it.look, &self.look))
+    }
+
     /// All that is said beside the talks, of all computers together.
     pub fn stream(&self) -> Option<&Stream> {
         self.whole.as_ref()
@@ -526,7 +532,7 @@ impl Came {
         // Who has not answered yet what one looks for now is not among those who have.
         let now = |it: &Part| it.stream.is_some() && is_alike(&it.look, &self.look);
         let is_on = |it: &Part| self.only.is_none_or(|on| on == it.on);
-        let some = self.parts.iter().filter(|it| is_on(it)).any(now);
+        let some = self.shows_looked();
         let shown: Vec<_> =
             (0..self.parts.len()).filter(|n| is_on(&self.parts[*n]) && (!some || now(&self.parts[*n]))).collect();
         let mut at = vec![0; self.parts.len()];
