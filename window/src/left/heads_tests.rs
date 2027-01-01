@@ -119,9 +119,16 @@ fn the_head_stays_under_the_hand_while_the_list_folds() {
     for many in [24, 400] {
         let of = ["Kitchen", "Shop", "Taxes", "Website"];
         let mut s = open(with(many, |n, it| it.group = Some(of[n as usize % 4].into())), 5);
+        let list = s.one(".left .list");
+        // Of a long list only what one sees is made.
+        while s.all("[id=\"group-Shop\"]").is_empty() {
+            let down = s.window.ui.node(list).scroll.y;
+            s.window.ui.set_scroll(list, 0.0, down + 500.0);
+            s.run(50.0);
+            assert!(s.window.ui.node(list).scroll.y > down, "no Shop down to {down}");
+        }
         let node = head(&s, "Shop");
-        let list = s.window.ui.closest(node, ".list").unwrap();
-        let down = s.rect(node)[1] - s.rect(list)[1] - 200.0;
+        let down = s.window.ui.node(list).scroll.y + s.rect(node)[1] - s.rect(list)[1] - 200.0;
         s.window.ui.set_scroll(list, 0.0, down.max(0.0));
         s.run(200.0);
         let from = at(&mut s, "Shop");
@@ -288,7 +295,9 @@ fn menu(s: &mut Screen, name: &str) -> Vec<String> {
     s.press_with(node, PointerButton::Secondary);
     s.run(300.0);
     let all = s.each(".pop:not(.closing) .mi");
-    all.into_iter().filter(|it| it.starts_with("Move ")).map(|it| it[..9].trim().to_owned()).collect()
+    // Its keys stand behind it, and each system writes them in its own way.
+    let says = |it: String| ["Move up", "Move down"].into_iter().find(|says| it.starts_with(says)).map(str::to_owned);
+    all.into_iter().filter_map(says).collect()
 }
 
 fn chooses(s: &mut Screen, says: &str) {
