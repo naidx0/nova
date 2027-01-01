@@ -1617,6 +1617,18 @@ impl Brain {
             .exists(params![words, MANY as i64])
     }
 
+    /// All that this look finds without words and that waits for nobody, however many they are.
+    pub fn all_of(&self, look: &Look, now: Ms) -> Result<Vec<Talk>> {
+        if !look.words.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let (ways, mut given) = self.ways(look, now)?;
+        let (fits, sifts) = sifted(&look.sift);
+        given.extend(sifts);
+        let mut asks = self.db.prepare(&format!("{TALK} WHERE {ways} AND ({fits}) AND t.waits = 0"))?;
+        asks.query_map(params_from_iter(given), talk)?.collect()
+    }
+
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
         let count = look.count.clamp(1, MOST) as usize;
         let (ways, given) = self.ways(look, now)?;

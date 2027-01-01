@@ -594,6 +594,19 @@ pub struct How {
     /// An agent did it then, on another computer. What the person did with a talk since counts more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sorted: Option<Ms>,
+    /// And with all the others that this finds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Box<Rest>>,
+}
+
+/// All that a look finds and that needs nobody, beside what whoever asks has before them already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    pub look: Look,
+    /// These they have, and leave.
+    pub but: Vec<i64>,
+    /// Up to when it came, of what was written to them and of what went to many. What is newer they have not seen.
+    pub upto: [Ms; 2],
 }
 
 impl How {
@@ -724,6 +737,11 @@ pub enum GotBrain {
     Names(Vec<String>),
     /// With this number it is taken back.
     Did(i64),
+    /// The same with all the rest, and how many more of each source that were.
+    DidAll {
+        batch: i64,
+        rest: Vec<(String, u32)>,
+    },
     /// The newest talks that are open or put off, and of these the words of as many as there is room for. The same turn: it
     /// is what the window has.
     Copy {

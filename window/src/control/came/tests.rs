@@ -3119,10 +3119,10 @@ fn clear_all_takes_also_what_the_list_has_not_loaded() {
     assert_eq!(open(&s), MANY + 1);
     assert!(s.window.nova.desk.came().many() < MANY, "the list has only the first of them");
     s.press("#clear-all");
-    s.until("only who waits is left", |s| s.each(".mail-title") == ["Pears"]);
+    s.until("only who waits is left", |s| s.each(".mail-who") == ["Cleo"]);
     s.until("how many it were", |s| s.says(".centre-picked").contains("300 things"));
     s.run(1_500.0);
-    assert_eq!((s.each(".mail-title"), open(&s)), (vec!["Pears".to_owned()], 1), "no more of them come after that");
+    assert_eq!((s.each(".mail-who"), open(&s)), (vec!["Cleo".to_owned()], 1), "no more of them come after that");
     s.shot("clear-all-300");
     plain(&mut s, Key::Char('z'));
     s.until("they are back", |s| s.all(".mail-one").len() > 5);
