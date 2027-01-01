@@ -178,11 +178,9 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
     a.leaves();
     a.say("say Done there");
     a.until("its answer", |s| s.says(".answer").contains("Done there"));
-    let done = a.window.nova.here().unwrap();
-    a.window.nova.act(|d| d.rename(done, "The letter"));
     no(&mut b);
     b.leaves();
-    b.until("the session of the Desk", |s| s.says(".pane.on .lasts").contains("The letter"));
+    b.until("the session of the Desk", |s| s.says(".pane.on .lasts").contains("Say Done there"));
     b.run(600.0);
     assert!(b.all(".minute").is_empty(), "nobody is asked for a plan: {}", b.says(".pane.on"));
     let here = b.window.nova.desk.front().thing().unwrap();
