@@ -1666,6 +1666,7 @@ impl Host {
                 Ok(GotBrain::Stream(it))
             }
             AskBrain::Talk(id) | AskBrain::Whole(id) => {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
                 host.inbox.with(|b| b.talk(id).map(|(entries, facts)| GotBrain::Talk { id, entries, facts }))
             }
             AskBrain::Copy { had } => host.inbox_copy(had),
