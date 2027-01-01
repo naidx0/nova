@@ -88,7 +88,9 @@ pub fn hold() {
     // The driver reads its cache when the first device opens. Give the helper time to finish writing it.
     stencil_window::perf::launch_mark("main");
     beside(|| {
-        let Some((device, _)) = device() else { return };
+        crate::weighs::trial::at("before the held card");
+        let Some((device, _)) = device() else { return crate::weighs::trial::at("no card to hold") };
+        crate::weighs::trial::at("a card is held");
         stencil_window::perf::launch_mark("driver");
         let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*held, Held::No) {

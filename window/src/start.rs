@@ -199,7 +199,9 @@ pub fn options_of((size, position, ground): (Size, Option<Vec2>, Ground)) -> Win
 
 /// Windows compiles every shader at every start unless it finds them in a folder: 33 s.
 pub fn gpu() -> GpuOptions {
+    crate::weighs::trial::at("before the programs are looked for");
     keeps_shaders();
+    crate::weighs::trial::at("programs looked for");
     #[cfg(windows)]
     crate::card::drawn();
     #[cfg(target_os = "macos")]
@@ -417,7 +419,9 @@ pub fn paper() -> Document {
     });
     let mut ui = Document::new();
     stencil_window::perf::launch_mark("fonts_begin");
+    crate::weighs::trial::at("before the letters");
     stencil_kit::install_with(&mut ui, &[&THEME], &of_the_kit());
+    crate::weighs::trial::at("letters");
     stencil_window::perf::launch_mark("fonts_installed");
     Theme::Dark.apply(&mut ui);
     stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
@@ -433,6 +437,7 @@ pub fn paper() -> Document {
         ui.toggle_class(body, "retina-type", true);
     }
     ui.sheets_are_in();
+    crate::weighs::trial::at("sheets");
     ui
 }
 
@@ -479,6 +484,7 @@ impl Window {
         let mut areas = if small { over::areas(root) } else { areas::all(root) };
         crate::signs::knows(&mut ui, &nova.desk);
         areas.iter_mut().for_each(|area| area.draw(&mut ui, &nova, &News::first()));
+        crate::weighs::trial::at("the window is laid out");
         Self {
             ui,
             nova,

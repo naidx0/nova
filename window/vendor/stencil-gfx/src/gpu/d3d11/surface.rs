@@ -550,10 +550,12 @@ impl backend::Surface<Direct3D11> for Surface {
 			})?;
 			self.seal = Some(Arc::new(seal));
 		}
+		crate::trial("before the pictures of the window");
 		// Swapchain calls are serialized with the immediate context's calls.
 		let mut immediate = shared.immediate.lock();
 		let swap = self.swap(config, alpha, &mut immediate);
 		drop(immediate);
+		crate::trial("the pictures of the window");
 		self.swap = Some(swap.map_err(|error| shared.error("surface configuration", &error))?);
 		Ok(())
 	}
@@ -708,8 +710,10 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	let flags = DXGI_PRESENT(chain.flags.load(Ordering::Relaxed));
 	// SAFETY: the swapchain's back buffer was rendered into by the work just
 	// replayed.
+	crate::trial_picture("before");
 	let code = unsafe { chain.raw.Present(interval, flags) };
 	chain.waited.store(false, Ordering::Release);
+	crate::trial_picture("shown");
 	// Nova: each buffer moved up by one then. With any other answer nobody
 	// says whether they did.
 	let mut holds = chain.holds.lock();

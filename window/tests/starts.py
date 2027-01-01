@@ -489,6 +489,24 @@ def holds(program, kind, rounds=3, many=10):
     finally: ends(win.at)
 
 
+def heap(programs):
+    """A trial: who holds the heap of a window that rests, and what it would be otherwise."""
+    for it in programs:
+        filled = False
+        for kind, tries in (("warm", ""), ("warm", ""), ("warm", "nohold"), ("warm", "noprobe"), ("warm", "nohold,noprobe"), ("warm", "ownold"), ("warm", "ownnew"), ("warm", "plain"), ("warm", "late"), ("warm", "plain,late"), ("warm", ""), ("warm-2000", ""), ("warm-2000", "ownold"), ("warm-2000", "ownnew")):
+            os.environ["NOVA_TRY"] = tries
+            if kind == "warm-2000" and not filled: fills(it, kind); filled = True
+            name = f"{it.name} {kind} with {tries or 'nothing else'}"
+            win = it.start(kind, {"NOVA_TRY": tries})
+            try:
+                time.sleep(15)
+                says(name, win, Control(win.port))
+                owned(name, win)
+                print((win.at / "data/memory.txt").read_text(encoding="utf-8", errors="replace"), flush=True)
+            except Exception as why: print(f"{name}: {why!r}", flush=True)
+            finally: ends(win.at)
+
+
 def kits_page(room):
     """The program by which the makers of the kit measure an empty page (`bench/perf`, `startup`), built from the kit that Nova has."""
     rev = re.search(r'stencil-ui = .*rev = "(.{7})', pathlib.Path(__file__).parents[1].joinpath("Cargo.toml").read_text())[1]
@@ -629,6 +647,7 @@ def main():
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
     ask.add_argument("--opens", action="store_true")
+    ask.add_argument("--heap", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -673,6 +692,7 @@ def main():
         if ask.streams:
             import streams
             return streams.by_turns(programs, ask.rounds)
+        if ask.heap: return heap(programs)
         if ask.opens:
             import opens
             return opens.by_turns(programs, min(ask.rounds, 8))
