@@ -488,7 +488,10 @@ fn add_a_computer_shows_the_link_and_the_digits_at_once_and_says_who_came() {
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
     let (head, at) = (a.rect(a.one("#this-computer")), a.rect(a.one("#add-computer")));
-    assert!(at[1] >= head[1] + head[3] && at[1] < head[1] + 2.0 * head[3], "right under the computers: {head:?} {at:?}");
+    assert!(
+        at[1] >= head[1] + head[3] && at[1] < head[1] + 2.0 * head[3],
+        "right under the computers: {head:?} {at:?}"
+    );
     a.press("#add-computer");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
@@ -555,7 +558,7 @@ fn four_words_and_six_digits_are_all_that_one_carries_over() {
     b.types(" ");
     b.run(64.0);
     assert_eq!(b.says(".device-trouble"), "\"mapel\" is none of these words");
-    (0..6).for_each(|_| b.key(Key::Backspace, Modifiers::default()));
+    (0..6).for_each(|_| b.backspace());
     b.run(64.0);
     assert!(b.all(".device-trouble").is_empty());
     b.types(&all[..3].join(" "));
@@ -605,8 +608,9 @@ fn words_that_lead_nowhere_are_typed_again() {
 fn where_there_are_no_words_the_link_stands_in_their_place() {
     let mut a = screen("Desk", &MemoryLookup::new());
     let (link, digits) = shown(&mut a);
+    a.until("the words", |s| !s.all("#device-words").is_empty());
     if let Step::Offer { words, .. } = &mut a.window.nova.my::<Devices>().step {
-        *words = None;
+        *words = Lead::No;
     }
     a.run(64.0);
     assert!(a.says("#device-link").contains(&link) && a.all("#device-words").is_empty());
@@ -647,7 +651,7 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
 fn words_that_are_no_link_are_sent_to_nobody() {
     let mut s = screen("Desk", &MemoryLookup::new());
     joins_with(&mut s, "https://example.com", "123456");
-    assert_eq!(s.says(".device-trouble"), "Paste the link and all six digits");
+    assert_eq!(s.says(".device-trouble"), "Fill in the words or the link, and all six digits");
     assert!(matches!(s.window.nova.see::<Devices>().step, Step::Join { busy: false }));
     let (says, link) = (s.one(".device-trouble"), s.one("#join-link"));
     assert!(s.rect(says)[1] < s.rect(link)[1], "in sight, over the fields that it is about");

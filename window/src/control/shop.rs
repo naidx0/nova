@@ -681,7 +681,8 @@ fn computers(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
             if rests || came || devices::is_shown(nova) {
                 <div class="centre-ways shop-others">
                     if rests || came { <button id="add-device" class="act" class:bare={came} class:need-quiet={came} on:click={press(|n| devices::offer(n, None))}>{if came { "Add another one" } else { "Show a new link" }}</button> }
-                    if !came { <button id="join" class="act bare need-quiet" on:click={press(devices::join)}>"I have a link"</button> }
+                    if let Some(link) = devices::link_aside(nova) { <button id="device-link" class="act bare need-quiet" on:click={press(move |n| devices::copies(n, link.clone()))}>"Copy the link"</button> }
+                    if !came { <button id="join" class="act bare need-quiet" on:click={press(devices::join)}>"I have words or a link"</button> }
                     if let Some((words, does)) = phone.as_ref().filter(|_| !came) { <span id="no-phone"><button id="does-no-phone" data-does="does" class="act bare need-quiet" on:click={Press::clone(does)}>{words}</button></span> }
                 </div>
             }

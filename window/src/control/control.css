@@ -383,6 +383,7 @@
 .device-squares svg { display: block; width: 100%; height: 100%; fill: #000; }
 /* They are read out to somebody, across a room. */
 .device-digits { display: flex; gap: 16px; padding: 6px 0; font: var(--aloud); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; color: var(--words); user-select: text; }
+.device-words { flex-wrap: wrap; gap: 0; padding-bottom: 0; letter-spacing: 0; overflow-wrap: anywhere; animation: appears var(--changes) var(--lands); }
 .device .centre-ways > .act.bare:first-child { margin-left: -10px; }
 /* The dots begin where the words do, and not the room around them. */
 .plug-more .icon.mid:first-child { margin-left: -6px; }

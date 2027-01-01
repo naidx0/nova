@@ -266,7 +266,7 @@ fn pairs(t: &mut Two, looks: bool) {
     t.a.press("#connections");
     shot(t, false, "connections");
     t.a.press("#add-computer");
-    assert!(t.both("the digits", |a, _| !a.all("#device-digits").is_empty()));
+    assert!(t.both("the words", |a, _| !a.all("#device-words").is_empty()));
     t.goes(200.0);
     shot(t, false, "add-a-computer");
     let words = t.a.s.says("#device-words");
