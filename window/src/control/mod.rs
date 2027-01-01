@@ -46,6 +46,8 @@ mod programs;
 #[cfg(test)]
 mod programs_tests;
 pub(crate) mod row;
+#[cfg(test)]
+mod shop_read;
 pub mod skill_table;
 #[cfg(test)]
 mod skill_table_tests;
