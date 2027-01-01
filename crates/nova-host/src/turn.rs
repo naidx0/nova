@@ -3006,6 +3006,9 @@ impl Worker {
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let rights = self.live.as_ref().map(|it| it.rights);
+        // Git looks while the turn goes to the disk: the message waits for both.
+        let place = self.live.as_ref().map(|it| it.folder.clone()).unwrap_or_default();
+        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, place));
         crate::loops::held(&host, "claims", || self.thing.to_string());
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
@@ -3108,7 +3111,6 @@ impl Worker {
             let asks = host.write(Keep::Soon, |w| Ok(names(&host, w))).unwrap_or_default();
             (asks && words::is_from(&is, said)).then(|| (is.name, said.text.clone()))
         });
-        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, folder.clone()));
         if let Some(diary) = &mut diary
             && !diary.is_noted(changes::QUIET).await
         {
