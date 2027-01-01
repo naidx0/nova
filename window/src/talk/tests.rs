@@ -9428,10 +9428,14 @@ fn what_nova_has_in_hand_stands_over_its_box_and_each_result_under_its_wish() {
         });
     }
     s.watch();
-    s.until("Nova rests, and three go on", |s| s.all(".helps").len() == 3 && !s.window.nova.desk.paper(thing(s)).works);
+    s.until("Nova rests, and three go on", |s| {
+        s.all(".crew-glass .helps").len() == 3 && !s.window.nova.desk.paper(thing(s)).works
+    });
     let says = s.says(".crew-glass");
     assert!(says.contains("Hotel in Oslo") && says.contains("Taxes") && says.contains("Piano"), "{says}");
-    s.until("one is done", |s| s.all(".helps").len() == 2 && s.says(".messenger").contains("They are due in April"));
+    s.until("one is done", |s| {
+        s.all(".crew-glass .helps").len() == 2 && s.says(".messenger").contains("They are due in April")
+    });
     assert!(!s.says(".crew-glass").contains("Taxes"));
     let quote = s.one(".answers-to");
     assert!(s.window.ui.text_content(quote).contains("Look after this: Taxes"));
@@ -9439,7 +9443,7 @@ fn what_nova_has_in_hand_stands_over_its_box_and_each_result_under_its_wish() {
     let answer = s.all(".bubbles").into_iter().last().unwrap();
     assert!(s.rect(quote)[1] < s.rect(answer)[1], "the wish stands over the answer");
     let nova = thing(&s);
-    s.goes_to(s.all(".helper")[0]);
+    s.goes_to(s.all(".crew-glass .helper")[0]);
     s.until("its session", |s| {
         s.window
             .nova
