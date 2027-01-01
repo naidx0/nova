@@ -1935,6 +1935,39 @@ fn the_log_gets_small_again_after_a_big_write() {
     assert!(before > 25 && log() < 10, "{before} MB, and then still {} MB", log());
 }
 
+/// The log is emptied when nobody reads in it. A search was under way, and with this step everybody waited five seconds for it,
+/// again and again until it was over.
+#[test]
+fn what_is_cleared_away_waits_for_nobody_who_reads() {
+    let Place(folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let thing = thread(&mut store, "Zugzwang");
+    words(&mut store, thing, "my password is xylophone", true);
+    let is_there = || {
+        let files = std::fs::read_dir(folder.path()).unwrap().map(|it| it.unwrap().path());
+        // The one of the locks has no words in it.
+        let mut files = files.filter(|it| !it.to_string_lossy().ends_with("-shm")).map(|it| std::fs::read(it).unwrap());
+        files.any(|all| all.windows(9).any(|it| it == b"xylophone"))
+    };
+    store.write(Keep::Disk, |w| w.delete_thing(thing)).unwrap();
+    let reads = rusqlite::Connection::open(&file).unwrap();
+    reads.execute_batch("BEGIN").unwrap();
+    let _: i64 = reads.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
+    let (began, mut steps) = (std::time::Instant::now(), 0);
+    while !store.is_read() {
+        assert!(store.clear().unwrap(), "it was emptied under somebody who reads");
+        steps += 1;
+    }
+    assert!(began.elapsed().as_secs() < 3, "{steps} steps took {:?}", began.elapsed());
+    // So it is not over, and the next step says so again.
+    assert!(is_there() && store.clear().unwrap() && store.is_read());
+    reads.execute_batch("COMMIT").unwrap();
+    while store.clear().unwrap() {
+        assert!(!store.is_read());
+    }
+    assert!(!is_there());
+}
+
 /// To move the log into the file took a busy disk more than three seconds, and an act of the person waited for the step of
 /// the clearing that did it.
 #[test]

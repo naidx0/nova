@@ -193,6 +193,8 @@ pub struct Store {
     /// What it was when the start before this one ended, and the rows that changed after it.
     began: Rev,
     lately: Lately,
+    /// Somebody read in the log when it was to be emptied, see `clear`.
+    read: bool,
     keep: Keep,
     growing: HashMap<ItemId, Growing>,
     pieces: Pieces,
@@ -337,6 +339,7 @@ impl Store {
             noted: rev,
             began: rev - SKIP,
             lately: Lately::default(),
+            read: false,
             keep: Keep::Disk,
             growing,
             pieces,
@@ -564,12 +567,17 @@ impl Store {
             // Words of it that streamed until just now, too.
             self.save_words()?;
             // The log is the last place that has it. It cannot be emptied while someone searches.
-            let busy: bool = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-            if !busy {
+            self.read = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+            if !self.read {
                 self.db.execute("DELETE FROM clearing WHERE key = 0", [])?;
             }
         }
         Ok(true)
+    }
+
+    /// Somebody reads in the log, so the last step of `clear` has to come again, and at once it would find the same.
+    pub fn is_read(&self) -> bool {
+        self.read
     }
 
     /// Moves what is in the log into the file, beside whoever writes.
