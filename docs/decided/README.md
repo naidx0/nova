@@ -3,15 +3,129 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 176. A computer that was updated shows its models with their numbers
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [the piece](https://github.com/naidx0/nova/issues/753#issuecomment-8289263271)
+
+> [it] still shows this […] thing with no […] differentiator
+
+**So:** It goes on from 109. When another computer has a new Nova, its list of models is asked for anew by itself, and nobody has to open Nova again for it.
+
+**Where it stands:** In 0.0.14
+
+## 175. The first version beside the newest, and what it means
+
+**Asked for**, 1 January 2027. In their chat
+
+> just make sure we have a 0.0.11 vs the current version […] quantitative and visual as well please […] show me what that all looks like and means for me, what im looking at, understanding and everything that comes with it
+
+**So:** One page with the same screens of both versions side by side, each with what one looks at and what it means, and the measurements as bars. What got worse stands there like all else. With each version the right side becomes the new one.
+
+**Where it stands:** The page is there since 1 January. It shows 0.0.14 once that is out
+
+## 174. Nova says which tasks it gave out, and who worked on them
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> make sure i can trace also the nova background task builders as novabot should put it in the message dispatched tasks or who worked
+
+**So:** Nova's own message names each task, who is at it, how it stands and what came of it, one press away. Nova writes that from what really happened, and no model does. A guest sees nothing of it.
+
+**Where it stands:** In 0.0.14, [#754](https://github.com/naidx0/nova/issues/754)
+
+## 173. The view of helpers shows when they were at work
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> seeing helpers from the total view is also all title weird in my opinion, should be deployment based, like when you used them and so on so you can actually see them being used […] propose me please some helper view things […] maybe just the icons of those helpers (like provider icons) I'd love to see some nice proposals for that
+
+**So:** Three or four drawings to choose from: by the time they worked, with the signs of their makers (28, 71). It is built once one is chosen.
+
+**Where it stands:** The drawings come after 0.0.14
+
+## 172. What was stopped looks like every other row, and what is done in a plan is one light blue
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> these stopped views are also getting weird if we can somehow fix those up!, and better color on the plan bars, like a lighter blue when done maybe
+
+**So:** Two lines and the press at the right, as with all others. Only what failed is red. What a person stopped and what waits for a plan is quiet. Done is the same light blue wherever a plan stands.
+
+**Where it stands:** In 0.0.14, #754
+
+## 171. One sees what an agent has in front of it, live and in one thin line
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> bit cleaner of outlines please on these things for me for computer use live, and them also more frequent updates
+
+**So:** One thin line round each picture, also round a black page, and one left edge. A new picture whenever something changes, up to four in a second, and none while it rests. What one types into a field for passwords, cards and codes is covered, and what the person takes over is not shown.
+
+**Where it stands:** In 0.0.14, #754
+
+## 170. A computer whose line broke is never silently gone
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> desktop sleeping icon is also not showing and its also kind of strange i sent a prompt it showed on the computer like it started the work and a subagent and then almost like disconnected and is not showing any more
+
+**So:** The list says of each session at which computer it is, and when that one sleeps or does not answer its sign says so (31, 119). The line comes again by itself.
+
+**Where it stands:** In 0.0.14. The cause was a door of the engine on a Mac that closed for good
+
+## 169. Who opens a part while the agent works sees what comes after it
+
+**Liked, and asked for more**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287126406)
+
+> i like this folded section thing its actually teall nice, just what happens when its unfolded is a little flawesed sometimes with test being ran and so on, otherwise its good, and good work
+
+**So:** It goes on from 99. The line that one pressed stays under the pointer, and what comes next is in sight with it as long as both have room. What failed is said once. Whoever reads further up, marks words or turns the wheel is moved by nothing (130).
+
+**Where it stands:** In 0.0.14
+
+## 168. The running line in the list, the seven cells over the box
+
+**Decided**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> this is my current copy im saying that these should be swapped, hexagon arc in list and the other one into the chat here instead! / for the spinners the arc spinner should go in the list, and the hexagon rotation thing in list should come above the chatbox
+
+**So:** It ends 122. The running line stands wherever a session is one of many: in the list, on tabs, beside helpers and in a plan. The seven cells stand over the box.
+
+**Where it stands:** In 0.0.14
+
+## 167. Words flow, also when an agent sends them whole
+
+**Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [their words](https://github.com/naidx0/nova/issues/668#issuecomment-8287126406)
+
+> seeing inline when working fat pastes sometimes instead of smooth streaming workflows […] 0.0.9 or 0.0.10 had some really good streaming
+
+**So:** It goes on from 139. An agent often sends a note whole, in one moment. Such a one comes about a line at a time, and what follows it waits for that, two seconds and a half at the most. Whoever sends small and often is not touched.
+
+**Where it stands:** Right behind 0.0.14. In 0.0.10 such a note was there at once, too
+
+## 166. Every session has two lines, with the folder it is in
+
+**Decided**, 1 January 2027. Nova 0.0.13 on their own computers, [their](https://github.com/naidx0/nova/issues/668#issuecomment-8287126406) [words](https://github.com/naidx0/nova/issues/668#issuecomment-8287543750)
+
+> turned double lines on here, and for some reason im seeing single lines on my other computer lines / even if your in no folder that your still in some directory or folder in general (no project should have a default folder name still)
+
+**So:** It goes on from 29. Who chose two lines gets them for every session, at work or at rest, here and at every other computer: its name, and under it the folder and the computer. What is in no project says Home.
+
+**Where it stands:** In 0.0.14
+
 ## 165. Signed in on all of one's computers, and out of all of them
 
 **Asked for**, 1 January 2027. The page with all that is new in 0.0.12
 
 > When I talked about logins across devices, unified logins, sign out, stuff like that
 
+And once more on the same day, of Nova 0.0.13:
+
+> some clear computer syncing if possible for browser stuff and auto log ins and stuff like that if possible at all
+
 **So:** Where one is signed in stands in one place for all computers, and one press signs out everywhere. It goes on from 113 and stays the first wish. What is a secret of one computer stays there.
 
-**Where it stands:** Its first part is in 0.0.13, "Your computers alike": plugins, skills, extensions and settings come over with one press. Sign-ins come next.
+**Where it stands:** Its first part is in 0.0.13, "Your computers alike": plugins, skills, extensions and settings come over with one press. Sign-ins come next. Four ways with pictures are before the owner. What fills in a sign-in by itself comes with the vault (164), in three steps ([8290142818](https://github.com/naidx0/nova/issues/753#issuecomment-8290142818)).
 
 ## 164. The vault comes next
 
