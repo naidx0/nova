@@ -3,6 +3,7 @@
 //! (`surface`), and [`SurfaceConfig::opaque`](crate::gpu::types::SurfaceConfig)
 //! promises that what a frame left in the drawable's alpha does not show.
 
+use naga::ShaderStage;
 use windows::Win32::{
 	Foundation::E_FAIL,
 	Graphics::{
@@ -14,7 +15,13 @@ use windows::Win32::{
 	},
 };
 
-use super::{context::Immediate, device::Shared, fxc, resources::Texture};
+use super::{
+	context::Immediate,
+	device::Shared,
+	fxc,
+	hlsl::{Hlsl, profile},
+	resources::Texture,
+};
 
 /// One triangle over the whole target, writing 1.
 const HLSL: &str = "
@@ -36,11 +43,19 @@ pub(super) struct Seal {
 
 impl Seal {
 	pub(super) fn new(shared: &Shared) -> windows::core::Result<Self> {
-		let compile = |entry, profile| {
-			fxc::compile(HLSL, entry, profile)
+		// Nova: from the disk, as all others, once they were compiled.
+		let compile = |entry: &str, stage| {
+			let hlsl = Hlsl {
+				source:         HLSL.into(),
+				entry:          entry.into(),
+				vertex_index:   None,
+				instance_index: None,
+			};
+			fxc::bytecode(&hlsl, profile(stage))
 				.map_err(|error| windows::core::Error::new(E_FAIL, error))
 		};
-		let (vs, ps) = (compile("vs", "vs_5_0")?, compile("ps", "ps_5_0")?);
+		let vs = compile("vs", ShaderStage::Vertex)?;
+		let ps = compile("ps", ShaderStage::Fragment)?;
 		let mut desc = D3D11_BLEND_DESC::default();
 		desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
 			RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALPHA.0 as u8,
