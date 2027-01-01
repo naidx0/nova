@@ -189,14 +189,16 @@ async fn an_account_that_cannot_be_signed_out_is_said_to_stay() {
     let at = folder.path();
     let none = with(one("none"), "can", json!({"signs_out": false}));
     let fails = |it: &str| with(one("fails"), "leaves", it);
-    agents(at, &[none.clone(), with(one("never"), "leaves", "never"), fails("fails")]);
+    let absent = with(one("absent"), "version", Value::Null);
+    agents(at, &[none.clone(), with(one("never"), "leaves", "never"), fails("fails"), absent]);
     let _engine = Engine::start(at);
     let mut w = open(at).await;
-    for name in ["none", "never", "fails", "nobody"] {
+    for name in ["none", "never", "fails", "absent", "nobody"] {
         says(&mut w, account(name), nova_store::now()).await;
     }
     w.until("two stay", |w| ["none", "never"].iter().all(|it| order(w, &account(it)).is_some_and(|it| it.stays))).await;
-    done(&mut w, &[account("nobody")]).await;
+    // Nobody is signed in to one that is not here, or that Nova does not know.
+    done(&mut w, &[account("absent"), account("nobody")]).await;
     while !left(at).contains(&"fails".into()) {
         w.wait(20).await;
     }
