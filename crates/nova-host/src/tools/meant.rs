@@ -228,8 +228,6 @@ impl Names {
 struct Heard {
     names: Names,
     said: Vec<Sentence>,
-    /// Whatever stands in their last messages, also what they pasted.
-    all: Vec<String>,
 }
 
 fn lower(text: &str) -> Vec<String> {
@@ -244,7 +242,7 @@ impl Heard {
         let mut others = w.thread_names()?;
         others.retain(|it| it.0 != thing);
         let names = Names::that_have(others, said.iter().flat_map(|it| &it.words).chain(&what));
-        Ok(Self { names, said, all: last.iter().flat_map(|it| lower(&it.0)).collect() })
+        Ok(Self { names, said })
     }
 }
 
@@ -434,11 +432,11 @@ impl Host {
             needs_no_answer(w, thing, one)?;
             return Ok(Far::Goes(one.0.to_string()));
         }
-        // Who guesses a name hears nothing of it, and an id nobody guesses.
+        // Who guesses a name that the person did not type hears nothing of it, and an id nobody guesses.
         if nova_model::tools::end_of(to).is_none() {
             let mentions = |it: &Thing| {
                 let strong = heard.names.of(it.id).iter().filter(|it| !WEAK.contains(&&***it));
-                strong.into_iter().any(|word| heard.all.iter().any(|it| same(it, word)))
+                strong.into_iter().any(|word| heard.said.iter().flat_map(|it| &it.words).any(|it| same(it, word)))
             };
             all.retain(mentions);
         }

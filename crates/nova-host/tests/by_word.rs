@@ -153,17 +153,17 @@ async fn it_counts_for_the_last_three_messages_and_two_sessions_can_be_meant_at_
     let mut p = Place::by(Engine::start).await;
     let (shop, kitchen) = (p.shop, p.project("Kitchen").await);
     let (far, ovens) = (p.thread(kitchen, NAME).await, p.thread(kitchen, "Summer ovens").await);
-    let one = p.thread(shop, "Till").await;
-    p.writes(one, "Ask the Q3 architecture chat and the one about the ovens in summer.").await;
-    p.writes(one, "say One").await;
-    p.writes(one, "say Two").await;
+    // The third message is the one in which the agent does it.
     for to in [far, ovens] {
+        let one = p.thread(shop, "Till").await;
+        p.writes(one, "Ask the Q3 architecture chat and the one about the ovens in summer.").await;
+        p.writes(one, "say One").await;
         let said = p.does(one, &tells(&short(to.0))).await;
         assert!(said.starts_with("Told "), "{said}");
     }
     let two = p.thread(shop, "Shelf").await;
     p.writes(two, ASKS).await;
-    for n in 0..3 {
+    for n in 0..2 {
         p.writes(two, &format!("say {n}")).await;
     }
     p.is_asked(two, &tells(&short(far.0))).await;
@@ -278,7 +278,8 @@ async fn a_no_stays_a_no_until_i_name_it() {
         let ask = p.is_asked(thing, &tells(&short(far.0))).await;
         assert_eq!((&*ask.text, labels(&ask)), (&*format!("May this session write to \"{NAME}\"?"), vec!["Yes", "No"]));
         assert_eq!(ask.why, "It is in \"Kitchen\".");
-        assert!(!ask.is_for_a_room() && p.w.thing(thing).mark == Mark::Asks);
+        assert!(!ask.is_for_a_room());
+        p.w.until("its row says so", |w| w.thing(thing).mark == Mark::Asks).await;
         let said = p.answers(thing, &ask, 1).await;
         assert!(said.starts_with("No: ") && said.contains("said no"), "{said}");
         for to in [short(far.0), short(far.0)] {
@@ -325,8 +326,9 @@ async fn a_yes_that_comes_late_counts_also_over_a_kill() {
     let said = p.does(one, &tells(&short(far.0))).await;
     assert!(said.starts_with("Told ") && p.w.asks(one).len() == 1, "{said}");
     // They took it back: the question stands again, and the yes is none any more.
+    let ends = p.w.ends(one).len();
     p.w.ok(Act::Control(nova_model::DoControl::AskAgain { ask })).await;
-    p.w.until("the question again", |w| w.asks(one).len() == 2).await;
+    p.w.until("the question again", |w| w.asks(one).len() == 2 && w.ends(one).len() > ends).await;
     let heard = p.heard(far);
     let said = p.does_until_rest(one, &tells(&short(far.0))).await;
     assert!(said.contains("has not answered yet") && p.heard(far) == heard, "{said}");
@@ -362,6 +364,9 @@ async fn who_guesses_a_name_that_i_never_said_hears_nothing_of_it() {
     p.writes(one, "say The till is new.").await;
     let there = p.does(one, &tells(NAME)).await;
     let none = p.does(one, &tells("Q9 Agent arch and plan")).await;
+    // What they pasted can come from the agent, so it is as if they had not said it.
+    p.does(one, &format!("say {ASKS}")).await;
+    assert_eq!(p.does(one, &tells(NAME)).await, there);
     assert_eq!(there.replace("Q3", "Q9"), none);
     assert!(there.starts_with("No: ") && p.w.asks(one).is_empty(), "{there}");
 }
