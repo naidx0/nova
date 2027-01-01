@@ -49,6 +49,7 @@ mod kept;
 mod keys;
 pub mod known;
 mod leans;
+pub mod leaving;
 mod letters;
 mod line;
 mod list;
@@ -589,6 +590,8 @@ enum Asked {
     Hops(ThingId, Option<u64>),
     /// Where the work of this helper can go on.
     Places(ThingId),
+    /// Where all of this session can go on.
+    Elsewhere(ThingId),
 }
 
 /// Ids out of the time and the luck the app gave.
@@ -630,6 +633,7 @@ pub struct Desk {
     /// Where the work of those in sight can go on, as the engine says, with how all stood when it was asked.
     goes_to: HashMap<ThingId, ((u64, Vec<Reach>), Option<Vec<nova_model::Place>>)>,
     rooms: relay::Rooms,
+    goes_where: leaving::Where,
     /// Of those that work on another computer: which one has the session that sent them, how far it knows them to be, and since
     /// when it hears nothing from there.
     sent_far: HashMap<ThingId, (usize, nova_model::Relay, Option<Ms>)>,
@@ -1736,8 +1740,13 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if (a.again, a.plan_off) != (b.again, b.plan_off) {
+                if (a.again, a.plan_off, &a.elsewhere) != (b.again, b.plan_off, &b.elsewhere) {
                     self.show(Show::Box(thing));
+                }
+                if a.elsewhere != b.elsewhere {
+                    // Its row says where it went, and can be another height for that.
+                    self.stale = true;
+                    self.show(Show::Thing(thing));
                 }
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
@@ -2055,6 +2064,7 @@ impl Desk {
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
             (Asked::Places(thing), got) => self.places_came(thing, got),
+            (Asked::Elsewhere(thing), got) => self.elsewhere_came(thing, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
             (Asked::Whole(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };

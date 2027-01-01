@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod moves;
 pub mod relay;
 mod repo;
 
@@ -3467,6 +3468,7 @@ impl Host {
             return;
         }
         self.swarm.hears(&news.rows);
+        self.moves_on(&news.rows);
         #[cfg(feature = "pretend")]
         if let Some(record) = crate::WRITTEN.get() {
             for row in &news.rows {

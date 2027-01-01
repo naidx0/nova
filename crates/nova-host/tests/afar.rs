@@ -29,6 +29,7 @@ use tokio::{
 
 /// What of these computers meets the other pieces of Nova.
 mod carries;
+mod elsewhere;
 mod folders;
 mod goes_on;
 mod line_ends;
@@ -66,6 +67,11 @@ struct Wire {
     twin_dialed: AtomicUsize,
     /// Nobody knows whether the second one is away, or its line only broke.
     unsure: AtomicBool,
+    /// The second one has the first one among its computers too, and this is the door of that one.
+    both: AtomicBool,
+    first: Mutex<Option<mpsc::Sender<Accepted>>>,
+    /// That a whole session is its own now never gets to the second one (1), or what it answers is lost (2).
+    yours: AtomicUsize,
     /// All that went over it between the first two, in both directions.
     heard: Mutex<Vec<u8>>,
 }
@@ -118,6 +124,7 @@ impl Road for Way2 {
             }
             let (far, far_end) = tokio::io::duplex(1 << 16);
             let (mut cuts, wire) = (self.0.cuts.subscribe(), self.0.clone());
+            let yours = Arc::new(AtomicBool::new(false));
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
@@ -125,6 +132,12 @@ impl Road for Way2 {
                     let mut some = [0; 4096];
                     while let Ok(n @ 1..) = a.read(&mut some).await {
                         wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        if some[..n].windows(7).any(|it| it == b"\"yours\"") {
+                            yours.store(wire.yours.load(SeqCst) == 2, SeqCst);
+                            if wire.yours.load(SeqCst) == 1 {
+                                break;
+                            }
+                        }
                         if to_b.write_all(&some[..n]).await.is_err() {
                             break;
                         }
@@ -139,6 +152,9 @@ impl Road for Way2 {
                             break;
                         }
                         wire.heard.lock().unwrap().extend_from_slice(&body);
+                        if yours.load(SeqCst) {
+                            break;
+                        }
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
                             continue;
                         }
@@ -228,7 +244,32 @@ impl Outside for Nobody {
 /// The second one: whether the first one may still come in.
 struct LetsIn(Arc<Wire>);
 
+/// The way from the second one to the first one, where both are paired with each other.
+struct Back(Arc<Wire>);
+
+impl Road for Back {
+    fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+        Box::pin(async {
+            let away = || io::Error::from(io::ErrorKind::NotConnected);
+            let door = self.0.first.lock().unwrap().clone().filter(|_| self.0.up.load(SeqCst)).ok_or_else(away)?;
+            let (near, far) = tokio::io::duplex(1 << 16);
+            let active = Box::new(|| true);
+            let far = Accepted { stream: Box::new(far), thread: None, who: Some("the second".into()), active };
+            door.send(far).await.map_err(|_| away())?;
+            Ok(Box::new(near) as Box<dyn Stream>)
+        })
+    }
+}
+
 impl Outside for LetsIn {
+    fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
+        Box::pin(async {
+            let both = self.0.both.load(SeqCst);
+            let first = || Computer { id: "the first".into(), road: Box::new(Back(self.0.clone())) };
+            Ok(both.then(first).into_iter().collect())
+        })
+    }
+
     fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
         Box::pin(async { Ok(None) })
     }
@@ -266,7 +307,12 @@ impl nova_agents::Agent for Other {
         Box::pin(async {
             let model =
                 |id: &String| ModelInfo { id: id.clone(), label: id.clone(), efforts: vec![], usual: None, is: None };
-            AgentInfo { name: self.0.clone(), models: self.1.iter().map(model).collect(), ..self.2.look().await }
+            AgentInfo {
+                name: self.0.clone(),
+                models: self.1.iter().map(model).collect(),
+                signed_in: Some(!self.0.starts_with("Out")),
+                ..self.2.look().await
+            }
         })
     }
 
@@ -368,6 +414,9 @@ impl Two {
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
             unsure: AtomicBool::new(false),
+            both: AtomicBool::new(false),
+            first: Mutex::default(),
+            yours: AtomicUsize::new(0),
             heard: Mutex::default(),
         });
         let mut it = Self {
@@ -407,6 +456,7 @@ impl Two {
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
+            *self.wire.first.lock().unwrap() = Some(door.clone());
             self.comes = Some(door);
         }
         self.hosts[which] = Some(host);

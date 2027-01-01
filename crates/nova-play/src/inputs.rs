@@ -263,6 +263,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        // It goes nowhere, so there is nothing to call back.
+        GoElsewhere => {
+            return send(act(Act::GoElsewhere { thing: work.thread, new: ThingId::new(), on: None }), late);
+        }
         BatchStop | BatchPutAway | BatchBringBack => {
             let does = match verb {
                 BatchStop => DoBatch::Stop,
@@ -427,6 +431,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Inbox(AskBrain::Feed { key: "meetings".into(), does })), invalid);
         }
         GetPlaces => return send(get(Get::Places(work.thread)), None),
+        GetElsewhere => return send(get(Get::Elsewhere(work.thread)), None),
         GetShow => {
             let what = nova_model::InFront::Page(nova_model::ThingId::new());
             return send(get(Get::Show { thing: work.thread, what }), missing);

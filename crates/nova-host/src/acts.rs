@@ -756,6 +756,7 @@ pub fn perform(
         | Act::BringSkill { .. }
         | Act::Bring { .. }
         | Act::GoOn { .. }
+        | Act::GoElsewhere { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
@@ -1024,7 +1025,7 @@ pub fn by_itself<T>(w: &mut Write, thing: ThingId, goes: impl FnOnce(&mut Write)
     Ok(out)
 }
 
-fn starting(thing: &mut Thing) {
+pub fn starting(thing: &mut Thing) {
     if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();

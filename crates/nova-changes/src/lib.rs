@@ -19,6 +19,7 @@ mod lines;
 mod noted;
 mod out;
 mod pairs;
+mod parcel;
 mod patch;
 pub mod pull;
 mod repo;
@@ -27,6 +28,7 @@ mod settings;
 mod steps;
 
 pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, find};
+pub use parcel::{Weighs, is_key};
 pub use patch::is_picture;
 pub use repo::LARGE;
 
