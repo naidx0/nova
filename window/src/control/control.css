@@ -46,9 +46,6 @@
 .card-plan:hover { background: var(--soft-on); }
 .card-plan > svg { width: 24px; height: 24px; margin-bottom: 6px; }
 .card-plan-name { font: var(--name); }
-.card-ideas > * > button { background: var(--under); }
-.card-ideas > * { gap: 6px; padding-top: 0; }
-.card-ideas > * > button:hover { background: var(--soft-on); }
 .card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr)); gap: 12px; }
 .card-grid:empty { display: none; }
 .card-small { position: relative; display: flex; flex-direction: column; min-height: 112px; padding: 14px; border-radius: var(--r-pane); background: var(--fill-1); }
@@ -76,12 +73,14 @@
    window too low for both it is a head like any other. */
 @container set (min-height: 480px) {
   .set-head.on-ribbon { position: relative; align-items: flex-end; height: 148px; margin: 12px 0 0 -28px; padding: 0 0 20px 38px; color: #f5f5f5; }
+  /* The cards stand under it from edge to edge. */
+  .set .cards { margin-left: -28px; }
   .on-ribbon > h2 { position: relative; flex: none; }
   .on-ribbon > .icon { position: absolute; top: 8px; right: 8px; color: #f5f5f5; }
 }
 @container set (max-height: 479.9px) { .on-ribbon > .ribbon { display: none; } }
-@container set (min-height: 480px) and (min-width: 800px) { .set-head.on-ribbon { margin: 16px -4px 0 -24px; padding-left: 34px; } }
-@container set (min-height: 480px) and (max-width: 560px) { .set-head.on-ribbon { margin: 8px 0 0 -18px; padding-left: 28px; } .on-ribbon > .icon { top: 4px; right: 4px; } }
+@container set (min-height: 480px) and (min-width: 800px) { .set-head.on-ribbon { margin: 16px -4px 0 -24px; padding-left: 34px; } .set .cards { margin: 0 -4px 0 -24px; } }
+@container set (min-height: 480px) and (max-width: 560px) { .set-head.on-ribbon { margin: 8px 0 0 -18px; padding-left: 28px; } .set .cards { margin-left: -18px; } .on-ribbon > .icon { top: 4px; right: 4px; } }
 /* What goes on fades, above as in a talk. The first row begins below that and the last one has as much air, so nothing fades that is all there. */
 .set .centre-scroll { width: auto; margin: 4px -12px 0 -40px; padding: 0 12px 0 40px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); scroll-timeline-name: --set; animation: goes-up both; animation-timeline: --set; }
 /* The thumb has the air at the right for itself. Further down it fades above, too. */

@@ -1,5 +1,5 @@
-//! What an agent does this second: seven cells of a honeycomb. The arithmetic is that of sign 8 in
-//! `docs/ideas/signs/second.html`.
+//! What says that an agent is at work: a light that goes round seven cells in every list, a line that runs along a hexagon
+//! over the box, and in the talk seven cells that show what is done this second.
 
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
@@ -92,24 +92,54 @@ fn fill(cx: &mut PaintCx<'_>, all: &[Bit]) {
     }
 }
 
-/// A session at work: seven cells that turn one step, rest, and turn again. The clock is the same for all, so thirty of them
-/// turn as one and cost the same few pictures, and while they rest nobody asks for any. Still it asks for none. With less
-/// motion it stays in its place and only gets brighter and darker.
+/// A session at work: seven cells that stand, and a light with a tail that goes round the outer six. The clock is the same for
+/// all, so forty of them go as one and cost the same few pictures. With less motion it only gets brighter and darker.
 pub struct Ring {
     pub still: bool,
     pub ink: Rgba,
+    /// When it came into the place of a dot, by the clock of the document.
+    pub came: Option<f64>,
 }
 
-/// One step of it with its rest, in seconds, and how much of that it moves.
-pub const STEP: f64 = 1.5;
-pub const MOVES: f64 = 0.42;
+/// What stands over the box while an agent is at work: a line that runs along a hexagon round a cell.
+pub struct Line {
+    pub ink: Rgba,
+    pub came: Option<f64>,
+}
 
-/// A cell of half a width of 1. Every one is this, only turned, sized and moved, so forty signs cost no edge more than one.
+/// Once round, in seconds.
+pub const LAP: f64 = 1.25;
+/// Milliseconds that a picture of the light stays at least where we paint it: so it asks for no more than the Comb that turned
+/// before it. Whatever else brings a picture shows it as it is then.
+const ARCS: f64 = 1000.0 / 12.0;
+/// So many milliseconds a sign takes to come out of the dot. The system has none before that (`lent::CALM`).
+pub const COMES: f64 = 250.0;
+/// Half the dot of a session at rest, in the width of a sign.
+const DOT: f64 = 0.25;
+
+/// A cell of half a width of 1. Every one is this, only sized and moved, so forty signs cost no edge more than one.
 static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| {
     let mut path = PathBuilder::with_capacity(12);
     path.push_polyline(&blunt([0.0; 2], 1.0, 0.0).map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
     path.finish()
 });
+
+fn cell(cx: &mut PaintCx<'_>, ([x, y], half, light): Bit, ink: Rgba) {
+    let (Some(edge), place) = (&*EDGE, cx.content.raw()) else { return };
+    let [x, y, half] = [x, y, half].map(|it| it as f32 * place.w);
+    let at = Affine2::from_scale_angle_translation(Vec2::splat(half), 0.0, Vec2::new(place.x + x, place.y + y));
+    cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
+}
+
+/// How far a sign is that came out of a dot: its middle, and all that stands round it. Each is 1 once it is there.
+fn comes(cx: &mut PaintCx<'_>, came: &mut Option<f64>, calm: bool) -> [f64; 2] {
+    let Some(since) = came.map(|it| cx.now - it).filter(|it| !calm && *it < COMES) else {
+        *came = None;
+        return [1.0; 2];
+    };
+    cx.request_frame();
+    [out(since / 200.0), soft((since - 50.0) / 200.0)]
+}
 
 impl Painted for Ring {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -118,57 +148,143 @@ impl Painted for Ring {
         }
         let calm = self.still || cx.doc.reduced_motion;
         let held = under::holds(cx);
-        let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
+        let ink = cx.style.color(Property::Color);
         if lent::is(cx, &mut self.ink) {
             return;
         }
         // One that waits is still for everybody.
         let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
         let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
-        for ((([x, y], half, light), turn), n) in comb(t).into_iter().zip(0..) {
-            let Some(edge) = &*EDGE else { break };
-            let light = if self.still && n != MIDDLE { 0.32 } else { light * breath };
-            let [x, y, half] = [x, y, half].map(|it| it as f32 * place.w);
-            let at = Affine2::from_scale_angle_translation(
-                Vec2::splat(half),
-                turn as f32,
-                Vec2::new(place.x + x, place.y + y),
-            );
-            cx.scene.fill_path(edge, FillRule::NonZero, at, &Paint::Solid(ink.with_alpha(light as f32)));
+        let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
+        for ((at, half, light), n) in arc(t).into_iter().zip(0..) {
+            let it = match (self.still, n) {
+                (true, MIDDLE) => (at, half, 1.0),
+                (true, _) => (at, half, 0.32),
+                (false, MIDDLE) => (at, mix(DOT, half, middle), light * breath),
+                (false, _) => (at, half, light * breath * others),
+            };
+            cell(cx, it, ink);
         }
         if !calm && !cx.doc.occluded() && held.is_none() {
-            let apart = crate::pace::signs(cx.doc);
-            cx.request_frame_at(next_of_comb(t, apart / 1000.0) * 1000.0 - EARLY);
+            // Every third of the pictures that the other signs have, or it wakes the window between them.
+            let signs = crate::pace::signs(cx.doc);
+            let every = (ARCS / signs - 1e-3).ceil().max(1.0);
+            cx.request_frame_at(next(t, signs / 1000.0, every) * 1000.0 - EARLY);
         }
     }
 }
 
-/// When it looks another way next, with pictures that lie so far `apart`, all in seconds. The first of a step is the one in
-/// which it has begun to move, and the last the one in which it rests.
-pub fn next_of_comb(t: f64, apart: f64) -> f64 {
-    let step = (t / STEP).floor();
-    let from = if t / STEP - step < MOVES { t } else { (step + 1.0) * STEP };
+impl Painted for Line {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        if !cx.in_view(cx.content) {
+            return;
+        }
+        let calm = cx.doc.reduced_motion;
+        let held = under::holds(cx);
+        let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
+        if lent::is(cx, &mut self.ink) {
+            return;
+        }
+        let breath = if calm { breathes(cx, held) } else { 1.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
+        let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
+        let ((at, half, light), runs) = line(t);
+        cell(cx, (at, mix(DOT, half, middle), light * breath), ink);
+        for run in runs {
+            let edge = edge(run).map(|[x, y]| Vec2::new(place.x + x as f32 * place.w, place.y + y as f32 * place.w));
+            let mut path = PathBuilder::with_capacity(edge.len());
+            path.push_polyline(&edge, true);
+            if let Some(path) = path.finish() {
+                let ink = ink.with_alpha((run[2] * breath * others) as f32);
+                cx.scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(ink));
+            }
+        }
+        if !calm && !cx.doc.occluded() && held.is_none() {
+            cx.request_frame_at(next(t, crate::pace::signs(cx.doc) / 1000.0, 1.0) * 1000.0 - EARLY);
+        }
+    }
+}
+
+/// When the next picture comes, with pictures that lie so far `apart`, all in seconds, and of those only one in so many. All
+/// count the same ones, or two that mean one moment wake the window twice for it.
+pub fn next(t: f64, apart: f64, every: f64) -> f64 {
     // A hair more, so that one that lies on the very moment is not the one before it.
-    ((from / apart + 1e-6).floor() + 1.0) * apart
+    (((t / apart + 1e-6).floor() + 1.0) / every).ceil() * every * apart
 }
 
 /// Which one of them lies in the middle.
 const MIDDLE: usize = 6;
+/// From the middle to each of the six, and from the middle of a cell to its corner. So a line of a whole dot stays between
+/// two of them at 14 points.
+const WAY: f64 = 0.345;
+const CORNER: f64 = 0.148;
 
-/// The cells at this second in a square of 1, and how far each is turned. The arithmetic is that of the Comb in
-/// `docs/ideas/signs/at-work.html`.
-pub fn comb(t: f64) -> [(Bit, f64); 7] {
-    let (step, part) = ((t / STEP).floor(), (t / STEP).rem_euclid(1.0) / MOVES);
-    // After six steps it is where it began, also after a week.
-    let turn = (step.rem_euclid(6.0) + soft(part)) * TAU / 6.0;
-    let pull = (part.min(1.0) * TAU / 2.0).sin();
+/// The cells at this second in a square of 1: the six by the clock, and the middle.
+pub fn arc(t: f64) -> [Bit; 7] {
+    // After a round it is where it began, also after a week.
+    let head = t.rem_euclid(LAP) / LAP * 6.0;
     std::array::from_fn(|i| {
         if i == MIDDLE {
-            return (([0.5; 2], HALF * (1.0 - 0.35 * pull), 1.0), -turn);
+            return ([0.5; 2], CORNER, 0.5);
         }
-        let ((sin, cos), way) = ((turn + (i as f64 + 0.5) * TAU / 6.0).sin_cos(), 0.335 - 0.045 * pull);
-        (([0.5 + way * sin, 0.5 - way * cos], HALF, 0.5 + 0.1 * i as f64), turn)
+        let (sin, cos) = ((i as f64 + 0.5) * TAU / 6.0).sin_cos();
+        // So many places the light is past this one. It comes softly before it, too: else there is a seam.
+        let past = (head - i as f64).rem_euclid(6.0);
+        let light = if past > 4.5 { soft((past - 4.5) / 1.5) } else { (1.0 - past / 3.6).max(0.0).powf(1.4) };
+        ([0.5 + WAY * sin, 0.5 - WAY * cos], CORNER, 0.22 + 0.78 * light)
     })
+}
+
+/// From the middle of the hexagon to its corners, how round those are, and how wide the line is.
+const FAR: f64 = 0.41;
+const BENDS: f64 = 0.16;
+pub const WIDE: f64 = 0.115;
+
+/// A part of the way: where it begins and how long it is, both in rounds, and its light.
+pub type Run = [f64; 3];
+
+/// Where one is after so much of a round, and so far outside of the way, in a square of 1: first the corner, then the side.
+fn along(part: f64, beside: f64) -> [f64; 2] {
+    // So long is a side, and so far from the middle lies what a corner bends round.
+    let side = FAR - BENDS * 2.0 / 3f64.sqrt();
+    let bend = BENDS * TAU / 6.0;
+    let at = part.rem_euclid(1.0) * 6.0;
+    let far = at.fract() * (side + bend);
+    let (over, corner) = ((far - bend).max(0.0), at.floor() * TAU / 6.0);
+    let turn = corner + ((far / bend).min(1.0) - 0.5) * TAU / 6.0;
+    let ((sin, cos), (out, up), bends) = (turn.sin_cos(), corner.sin_cos(), BENDS + beside);
+    [0.5 + side * out + bends * sin + over * cos, 0.5 - side * up - bends * cos + over * sin]
+}
+
+/// The points of a part, near enough to each other for a round corner.
+pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
+    std::array::from_fn(|n| along(from + long * n as f64 / 60.0, 0.0))
+}
+
+/// The edge of the line on that part, with round ends. The kit makes those of a few straight pieces, and at 14 points one sees it.
+pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+    let at = |n: usize, beside: f64| along(from + long * n as f64 / 60.0, beside * WIDE / 2.0);
+    // Half round an end, from one side of the line to the other.
+    let end = |of: usize, n: usize, beside: f64| {
+        let (sin, cos) = (n as f64 / 12.0 * TAU / 2.0).sin_cos();
+        let ([x, y], [side_x, side_y]) = (at(of, 0.0), at(of, beside));
+        let [dx, dy] = [side_x - x, side_y - y];
+        [x + dx * cos - dy * sin, y + dy * cos + dx * sin]
+    };
+    std::array::from_fn(|n| match n {
+        0..=60 => at(n, 1.0),
+        61..=71 => end(60, n - 60, 1.0),
+        72..=132 => at(132 - n, -1.0),
+        _ => end(0, n - 132, -1.0),
+    })
+}
+
+/// The cell in the middle at this second in a square of 1, the whole way, and the line on it.
+pub fn line(t: f64) -> (Bit, [Run; 2]) {
+    // It grows and shrinks once in two rounds, and then it is where it began, also after a week.
+    let head = t.rem_euclid(2.0 * LAP) / LAP;
+    let long = 0.4 + 0.12 * (head * TAU / 2.0).sin();
+    (([0.5; 2], 0.15, 0.5), [[0.0, 1.0, 0.14], [head - long, long, 1.0]])
 }
 
 impl Painted for Cells {

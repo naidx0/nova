@@ -3,7 +3,7 @@
 
 use nova_desk::notice::{self, About, Reply};
 use nova_desk::through::{At, Then, Through, Writes};
-use nova_desk::{Button, Card, Desk, Need, Press, Shape, Shows, Sign, View, sends, services};
+use nova_desk::{Button, Card, Desk, Need, Press, Shows, Sign, View, sends, services};
 use nova_model::{Answer, Checked, DecisionId, MAIL, SERVICES};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
@@ -239,7 +239,7 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             <div class="need-shows">{|doc: &mut Document, host| shows(doc, host, nova, through, at, card, reply.is_some())}</div>
             if let Some((head, lines)) = card.checked.split_first() {
                 <div class="need-checked" role="status">
-                    <p class="need-would">if reads { {|doc: &mut Document, at| signs::work(doc, at, Shape::Read)} }<span>{&head.1}</span></p>
+                    <p class="need-would">if reads { {|doc: &mut Document, at| signs::reads(doc, at)} }<span>{&head.1}</span></p>
                     for (i, (good, says)) in lines.iter().enumerate(), key = i {
                         <p class="need-said" class:need-good={*good == Some(true)}><i:{if *good == Some(true) { Icon::Check12 } else { Icon::X12 }}/><span>{says}</span></p>
                     }
