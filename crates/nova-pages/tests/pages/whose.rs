@@ -241,6 +241,22 @@ fn what_a_site_ends_with_the_browser_lasts_for_me_whatever_it_is_called() {
     }
 }
 
+/// A computer can have so much to do that the engine gets no turn for a while. When my last page goes just then, what other
+/// sites keep only as long as the browser is open is there afterwards: I closed a page, and Nova is open.
+#[cfg(windows)]
+#[test]
+fn a_last_page_that_goes_on_a_full_computer_signs_me_out_nowhere() {
+    let (_data, w) = world();
+    // An agent works on, so the engine stays.
+    w.open_as(ACCOUNT, "/plans");
+    let mine = w.open_as(Profile::Mine, "/quiet");
+    w.engine_waits(Duration::from_secs(2));
+    w.pages.close(mine);
+    w.wait(Duration::from_secs(5));
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "room=8c1");
+}
+
 /// The person signs in where they are asked to, and does not think of whose page it is.
 #[cfg_attr(windows, test)]
 fn who_signs_in_on_a_page_of_an_agent_is_signed_in_everywhere() {
