@@ -125,7 +125,7 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
     let (more, page) = match path {
-        "/key" => new_key(&cookie, &mut *all.lock().ok()?),
+        "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
         _ => answer(path, query, &body, &cookie, port),
     };
     let mut stream = stream;
@@ -547,8 +547,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/anmelden" => page("<h1>Willkommen</h1><form><label>Kennwort <input type=password></label><button>Weiter</button></form>"),
         "/kode" => page("<h1>Fast da</h1><form><label>Ziffern <input autocomplete=one-time-code></label><button>Weiter</button></form>"),
         // It asks for news all the time, and each answer brings the next key.
-        "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
-        "/key-once" => page("<script>fetch('/key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
+        "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/next-key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
+        "/key-once" => page("<script>fetch('/next-key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
         "/onsite" => page("<button onclick=\"fetch('/quiet')\">Sign in</button>"),
         "/plans" => page("<h1>Your account</h1><label>Plan <input id=plan></label><button>Choose</button>"),
         "/browser" => page("<p id=who></p><script>who.textContent=[navigator.userAgent,navigator.language,navigator.platform,screen.width,devicePixelRatio,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join()</script>"),
