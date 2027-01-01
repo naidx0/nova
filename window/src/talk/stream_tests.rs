@@ -121,9 +121,9 @@ fn what_came_of_a_step_stands_at_its_end_as_soon_as_it_is_there() {
     assert_eq!(of(&t, "roundCents"), "3 matches");
     assert_eq!(of(&t, "till.ts"), "", "what was read says nothing more");
     assert_eq!(of(&t, "receipt.ts"), "+14\u{2212}9");
-    assert_eq!(t.part(t.step("Running the tests"), ".told-result"), "", "nothing came of it yet");
+    assert_eq!(t.part(t.step("Running tests"), ".told-result"), "", "nothing came of it yet");
     t.says(id, n, Body::Call(ran("npm test", "46 passed")), 0);
-    let step = t.step("Ran the tests");
+    let step = t.step("Ran tests");
     assert_eq!(t.part(step, ".told-figure"), "46 passed");
     let right = |t: &mut Told, says: &str| {
         let step = t.step(says);
@@ -131,7 +131,7 @@ fn what_came_of_a_step_stands_at_its_end_as_soon_as_it_is_there() {
         let it = t.s.rect(figure);
         it[0] + it[2]
     };
-    assert!((right(&mut t, "Ran the tests") - right(&mut t, "receipt.ts")).abs() < 0.6, "they end at one edge");
+    assert!((right(&mut t, "Ran tests") - right(&mut t, "receipt.ts")).abs() < 0.6, "they end at one edge");
 }
 
 /// "What failed is red in its line for good" (#730). What it said is there until the same goes well.
@@ -142,7 +142,7 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
     // The next one begins once this one is over.
     let failed = Call { out: "two fail".into(), ..call(Tool::Run, "npm test", CallState::Failed, "2 failed") };
     t.puts(Body::Call(failed), 3_000);
-    let step = t.step("Ran the tests");
+    let step = t.step("Ran tests");
     assert_eq!(t.part(step, ".told-figure"), "2 failed");
     let red = |t: &Told, it: &str| t.s.window.ui.node(t.s.one(it)).style().computed.color(Property::Color);
     assert_ne!(
@@ -175,7 +175,7 @@ fn a_step_that_failed_is_red_at_its_end_for_good() {
 fn a_step_that_runs_says_how_long_it_does() {
     let mut t = Told::new();
     t.puts(Body::Call(runs("npm test")), 5_000);
-    let says = t.part(t.step("Running the tests"), ".clock");
+    let says = t.part(t.step("Running tests"), ".clock");
     assert!(says == "5 s" || says == "6 s", "{says:?}");
     t.n += 1;
     let (id, n) = (ItemId::new(), t.n);
@@ -186,7 +186,7 @@ fn a_step_that_runs_says_how_long_it_does() {
     let down = Down::Items { thing, rev: item.rev, items: vec![item], older: None, anew: false };
     t.s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
     t.s.run(30.0);
-    let quick = t.s.window.ui.query_all_in(t.step("Building it"), ".clock").unwrap();
+    let quick = t.s.window.ui.query_all_in(t.step("Building"), ".clock").unwrap();
     let seen = |s: &Screen, it: NodeId| s.window.ui.node(it).style().computed.number(Property::Opacity).unwrap_or(1.0);
     assert!(quick.iter().all(|it| seen(&t.s, *it) < 0.05), "it only just began");
 }
@@ -204,7 +204,7 @@ fn what_a_step_prints_stands_under_it_while_it_runs_and_stays_when_it_failed() {
     assert_eq!(says(&t), [""; 0], "not after 600 ms");
     t.s.run(700.0);
     assert_eq!(says(&t), ["ok 1", "ok 2", "ok 3", "ok 4", "ok 5"]);
-    let step = t.step("Running the tests");
+    let step = t.step("Running tests");
     assert_eq!(t.s.window.ui.query_all_in(step, ".told-says").unwrap().len(), 1, "under its own line");
     t.says(id, n, Body::Call(Call { out: prints(7), ..runs("npm test") }), 600);
     t.s.run(1_000.0);
@@ -267,13 +267,13 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
     let out = |of: &str| (1..=5).map(|n| format!("{of} {n}\n")).collect::<String>();
     t.puts(Body::Call(Call { out: out("first"), ..ran("npm run build", "") }), 3_000);
     assert_eq!(t.s.each(".told-says pre").len(), 5);
-    let first = t.step("Built it");
+    let first = t.step("Built");
     let ends = |t: &mut Told, says: &str| {
         let last = t.step(says);
         let it = t.s.rect(last);
         it[1] + it[3]
     };
-    let was = ends(&mut t, "Built it");
+    let was = ends(&mut t, "Built");
     assert!(t.s.window.ui.is_attached(first));
     let (id, n) = (ItemId::new(), t.n + 1);
     t.n += 1;
@@ -285,7 +285,7 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
     for _ in 0..80 {
         t.s.run(8.0);
         // "The card keeps its height until the next one is there, so the page moves once and not twice" (99, #743).
-        let end = ends(&mut t, "Running the tests");
+        let end = ends(&mut t, "Running tests");
         assert!(end <= page + 0.6, "the end went from {was} to {end}, under the box at {page}");
     }
     t.s.run(1_000.0);
@@ -293,11 +293,7 @@ fn the_open_place_goes_on_to_the_next_step_and_nothing_above_moves() {
     // The first words of the answer close the last one.
     t.puts(words("It is built."), 0);
     assert!(t.s.all(".told-says").is_empty(), "{}", t.s.text());
-    assert_eq!(
-        (t.steps().len(), t.s.each(".told-quiet")),
-        (1, vec!["Built it".to_owned()]),
-        "the work stays as it stood"
-    );
+    assert_eq!((t.steps().len(), t.s.each(".told-quiet")), (1, vec!["Built".to_owned()]), "the work stays as it stood");
 }
 
 /// One that somebody opened goes on under them, at its end as in a terminal. Who went up in it stays where they read.
@@ -307,7 +303,7 @@ fn what_an_opened_step_prints_goes_on_at_its_end_until_somebody_goes_up_in_it() 
     let prints =
         |lines: usize| Body::Call(Call { out: (1..=lines).map(|n| format!("ok {n}\n")).collect(), ..runs("npm test") });
     let (id, n) = t.puts(prints(60), 0);
-    let step = t.step("Running the tests");
+    let step = t.step("Running tests");
     let button = t.s.window.ui.query_all_in(step, "button").unwrap()[0];
     t.s.press_with(button, stencil_ui::PointerButton::Primary);
     t.s.run(1_200.0);
@@ -361,7 +357,7 @@ fn a_step_opens_while_it_runs_and_stays_open_whatever_comes() {
     let (id, n) = t.does(Call { out: "one 1 passed\n".into(), ..runs("npm test") });
     let open = |t: &Told| t.s.each(".told-now .told-came");
     assert!(open(&t).is_empty());
-    let line = t.s.window.ui.query_all_in(t.step("Running the tests"), "button").unwrap()[0];
+    let line = t.s.window.ui.query_all_in(t.step("Running tests"), "button").unwrap()[0];
     t.s.press_with(line, stencil_ui::PointerButton::Primary);
     t.s.run(400.0);
     let says = open(&t).join("");
@@ -505,7 +501,7 @@ fn the_row_over_the_box_says_what_runs_now_and_never_the_heading() {
     t.s.run(900.0);
     assert_eq!(row(&t), "Reading till.ts", "further up as well");
     t.puts(Body::Words { text: "They".into(), done: false }, 0);
-    assert_eq!(row(&t), "Writing the answer");
+    assert_eq!(row(&t), "Writing");
 }
 
 /// The end is beyond doubt: what became of the turn, how long it took and a sign of its own, under its last words, however
@@ -516,7 +512,7 @@ fn how_a_turn_ended_stands_under_it_with_a_sign() {
     for (why, says) in [
         (Why::Done, "Done in 2 min 10 s"),
         (Why::Stopped, "Stopped after 2 min 10 s"),
-        (Why::Failed("The model did not answer.".into()), "Failed after 2 min 10 s"),
+        (Why::Failed("The model didn't respond.".into()), "Failed after 2 min 10 s"),
     ] {
         let mut t = Told::new();
         t.does(ran("npm test", "46 passed"));

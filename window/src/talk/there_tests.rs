@@ -147,11 +147,11 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     a.press("Order form");
     let (id, get) = a.asks().expect("Studio is asked");
     assert_eq!(get, Get::Show { thing: talk, what: InFront::Lent(lent) });
-    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "In front on Studio now");
+    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Opened on Studio");
     // It is lent from a window of Nova at a third one.
     a.press("Order form");
     let id = a.asks().unwrap().0;
-    assert_eq!(a.hears(id, Ok(Got::Shown(Some("Till".into())))), "In front on Till now");
+    assert_eq!(a.hears(id, Ok(Got::Shown(Some("Till".into())))), "Opened on Till");
 
     // A sign-in is needed there: the page comes in front there, and nothing is asked for here.
     a.press("Bank");
@@ -184,7 +184,7 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     a.s.run(48.0);
     for step in ["notes.md", "Order form", "Bank"] {
         a.press(step);
-        assert_eq!((a.asks(), a.note()), (None, "Studio is away".into()), "{step}");
+        assert_eq!((a.asks(), a.note()), (None, "Studio is offline".into()), "{step}");
     }
     assert_eq!(a.s.window.nova.desk.things().count(), things, "nothing was made here");
 }
@@ -202,8 +202,8 @@ fn a_press_waits_for_a_new_line_and_not_for_a_computer_that_is_away() {
     assert_eq!(get, Get::Show { thing: a.talk, what: InFront::Lent(a.lent) });
     a.s.window.nova.hear(ROAD, vec![Down::Bye { words: nova_model::AWAY.into() }]);
     a.s.run(48.0);
-    assert_eq!(a.note(), "Studio is away");
-    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Studio is away", "nobody waits for it any more");
+    assert_eq!(a.note(), "Studio is offline");
+    assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Studio is offline", "nobody waits for it any more");
 }
 
 /// The lid was closed right after the press, or this computer had no net, so nobody knew whether Studio is away. Hours later the
@@ -238,9 +238,9 @@ fn a_press_counts_for_half_a_minute_and_then_it_is_over_and_says_so() {
                 let (id, get) = a.asks().expect("the link says it no second time, so the window does");
                 assert_ne!(id, first, "{case}");
                 assert_eq!(get, Get::Show { thing: a.talk, what: InFront::Lent(a.lent) }, "{case}");
-                assert_eq!(a.hears(id, Ok(Got::Shown(None))), "In front on Studio now", "{case}");
+                assert_eq!(a.hears(id, Ok(Got::Shown(None))), "Opened on Studio", "{case}");
             } else {
-                assert_eq!((a.asks(), a.note()), (None, "Studio is not answering".into()), "{case}");
+                assert_eq!((a.asks(), a.note()), (None, "Studio isn't responding".into()), "{case}");
             }
         }
     }
@@ -261,7 +261,7 @@ fn a_press_without_an_answer_says_so_also_when_no_new_line_comes() {
     assert_eq!(a.note(), "");
     WALL.set(Some(pressed + 30_000));
     a.s.run(48.0);
-    assert_eq!(a.note(), "Studio is not answering");
+    assert_eq!(a.note(), "Studio isn't responding");
     WALL.set(None);
 }
 
@@ -279,7 +279,7 @@ fn where_there_is_no_way_to_its_computer_the_name_of_that_is_said() {
     a.s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev: 9, rows: vec![row], anew: false }));
     a.s.run(48.0);
     for (step, says) in
-        [("notes.md", "Its files lie on Barn. Open it there"), ("Order form", "It is on Barn. Open it there")]
+        [("notes.md", "Its files are on Barn. Open it there"), ("Order form", "It's on Barn. Open it there")]
     {
         a.press(step);
         assert_eq!((a.asks(), a.note()), (None, says.to_owned()), "{step}");
@@ -331,7 +331,7 @@ fn with_one_other_computer_a_press_goes_on_and_with_two_one_chooses() {
     assert_eq!(a.s.says(".talk-relay .lacks-says"), says);
 
     stopped(&mut a, id, 10, &[studio, (attic, "Attic", None)]);
-    assert_eq!(a.s.each(".talk-relay button"), ["Go on elsewhere"]);
+    assert_eq!(a.s.each(".talk-relay button"), ["Continue on another computer"]);
     for wide in [480.0, 860.0, 1440.0] {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
@@ -366,7 +366,7 @@ fn that_the_computer_of_a_helper_is_away_stands_over_the_box_once() {
     it.rev = 10;
     a.s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev: 10, rows: vec![Row::Thing(it)], anew: false }));
     a.s.run(400.0);
-    assert_eq!((a.s.says(".talk-relay b"), a.s.all(".talk-relay .gone-mark").len()), ("Barn is away".into(), 1));
+    assert_eq!((a.s.says(".talk-relay b"), a.s.all(".talk-relay .gone-mark").len()), ("Barn is offline".into(), 1));
     assert!(a.s.all(".talk-gone").is_empty(), "the same sign again: {}", a.s.text());
 }
 
@@ -459,11 +459,11 @@ fn one_that_waits_says_what_is_missing_and_starts_with_a_press() {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
         a.s.still(&format!("waits-{wide}"));
-        assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waits for memory, 2 before it");
+        assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waiting for free memory, 2 ahead");
         // The sign that it has in every list, and it stands still: nobody works.
         let sign = [".held", ".talk-does .glyph"].map(|it| a.s.all(&format!("{line} {it}")).len());
         assert_eq!((sign, a.s.all(&format!("{line} .talk-says.rests")).len()), ([1, 0], 1));
-        assert_eq!(a.s.says(&format!("{line} .starts-cost")), "Other programs may get slow");
+        assert_eq!(a.s.says(&format!("{line} .starts-cost")), "Other apps may slow down");
         assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now"]);
         let all = [".talk-says", ".starts-cost", ".helper-starts button"]
             .map(|it| a.s.rect(a.s.one(&format!("{line} {it}"))));
@@ -484,7 +484,7 @@ fn one_that_waits_says_what_is_missing_and_starts_with_a_press() {
     // The processor costs nothing that one has to know.
     wait(&mut a, &who, 10, Lacks::Processor, &[]);
     opens(&mut a, who[1]);
-    assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waits for the processor, 1 before it");
+    assert_eq!(a.s.says(&format!("{line} .talk-says")), "Waiting for the processor, 1 ahead");
     assert!(a.s.all(".starts-cost").is_empty());
 }
 
@@ -514,7 +514,7 @@ fn one_that_waits_starts_on_a_computer_with_room() {
     for wide in [400.0, 480.0, 1440.0] {
         a.s.window.ui.set_viewport(wide, 900.0, 1.0);
         a.s.run(400.0);
-        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start elsewhere"]);
+        assert_eq!(a.s.each(&format!("{line} .helper-starts button")), ["Start now", "Start on another computer"]);
         let [x, _, w, _] = a.s.rect(a.s.one(".box"));
         for it in a.s.all(&format!("{line} .helper-starts *")) {
             let it = a.s.rect(it);
@@ -564,12 +564,12 @@ fn whoever_waits_says_the_same_in_every_list() {
                 a.s.rect(it)
             };
             let before = if many == 1 { String::new() } else { format!(", {} before it", many - 1) };
-            assert_eq!(text(&a, says), format!("Waits for memory{before}"), "{wide} {list}");
+            assert_eq!(text(&a, says), format!("Waiting for free memory{before}"), "{wide} {list}");
             let stood = [at(&mut a, says)[0], at(&mut a, name)[0]];
             a.s.over(last);
             a.s.run(300.0);
             a.s.still(&format!("waits-{many}-{list}-{wide}"));
-            assert_eq!(text(&a, ".starts-cost"), "Other programs may get slow");
+            assert_eq!(text(&a, ".starts-cost"), "Other apps may slow down");
             assert_eq!([at(&mut a, says)[0], at(&mut a, name)[0]], stood, "{wide} {list}: nothing moves");
             let [x, y, w, h] = a.s.rect(last);
             let all = within(&a, ".helper-starts button, .starts-cost");
@@ -622,7 +622,7 @@ fn the_list_in_the_talk_has_the_presses_as_soon_as_they_are_known() {
     });
     assert_eq!(started(&mut a), [(who[1], None)]);
     assert!(presses(&a).is_empty(), "it was pressed");
-    let words = "It does not wait any more.";
+    let words = "It's no longer queued.";
     let outcome = nova_model::Outcome::No(No { code: NoCode::Late, words: words.into() });
     a.s.window.nova.hear(ROAD, vec![Down::Done { id: id.unwrap(), outcome }]);
     a.s.run(200.0);
@@ -667,7 +667,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     crate::left::change::session(&mut a.s.window.nova, talk, crate::float::Under::Point(300.0, 200.0));
     a.s.run(400.0);
     let lines = a.s.all(".pop:not(.closing) .mi");
-    let line = lines.into_iter().find(|it| a.s.window.ui.text_content(*it).contains("Go on elsewhere"));
+    let line = lines.into_iter().find(|it| a.s.window.ui.text_content(*it).contains("Continue on another computer"));
     a.s.shot("elsewhere-1-menu");
     a.s.press_with(line.expect("it stands in the menu"), stencil_ui::PointerButton::Primary);
     a.s.run(400.0);
@@ -696,9 +696,9 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
     assert_eq!(
         a.s.each(".leaving-to .room-more"),
-        ["Without .env and 3 more", "With server.key from its commits", "Codex is not signed in there", "Away"]
+        ["Without .env and 3 more", "Includes server.key from its commits", "Codex is not signed in there", "Away"]
     );
-    assert_eq!(a.s.says(".leaving .room-words"), "Its plan stays here.");
+    assert_eq!(a.s.says(".leaving .room-words"), "The plan stays on this computer.");
     assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);
     let seen = |it: &str| {
         let style = &a.s.window.ui.node(a.s.all(it)[0]).style().computed;
@@ -725,7 +725,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.in_all_looks("elsewhere-3-waits");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
-    assert_eq!(a.s.says(".talk-relay b"), "Goes to Desk when it is done");
+    assert_eq!(a.s.says(".talk-relay b"), "Moving to Desk when it's done");
     assert!(height(&mut a, &field) > 10.0, "one can still write");
     a.s.window.nova.asked.clear();
     a.s.press(".talk-relay [data-does=\"stays\"]");
@@ -737,7 +737,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.in_all_looks("elsewhere-5-lost");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
-    assert!(a.s.says(".talk-relay").contains("Desk is not paired any more. It may go on there too"));
+    assert!(a.s.says(".talk-relay").contains("Desk is no longer connected. It may still run there"));
     assert!(height(&mut a, &field) < 1.0, "nobody writes until the person lets it go on here");
     a.s.window.nova.asked.clear();
     a.s.press(".talk-relay [data-does=\"here\"]");
@@ -763,7 +763,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
         a.s.window.nova.act(|d| d.show_lines(lines));
         a.s.run(400.0);
         let (row, says) =
-            (format!(".left .on {place}"), if lines == Lines::One { "Went on" } else { "Went on at Desk" });
+            (format!(".left .on {place}"), if lines == Lines::One { "Continued" } else { "Went on at Desk" });
         assert_eq!(a.s.says(&row), says, "{lines:?}");
         a.s.shot(&format!("elsewhere-6-list-{lines:?}"));
     }

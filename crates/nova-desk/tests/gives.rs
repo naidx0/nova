@@ -217,7 +217,7 @@ fn those_within_the_program_of_novas_agent_stand_there_as_well() {
     w.ends();
     assert_eq!(
         w.lines(0),
-        [line("Hotels in Oslo", "Read hotels.md", false), line("Letters of the tax office", "At work", false)]
+        [line("Hotels in Oslo", "Read hotels.md", false), line("Letters of the tax office", "Working", false)]
     );
     assert_eq!(w.blocks()[0].1[0].thing, Some(page), "a press leads to its page");
     assert_eq!(w.blocks()[0].0, "2 tasks");

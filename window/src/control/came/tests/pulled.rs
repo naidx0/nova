@@ -172,7 +172,7 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     let (mut s, _far) = with_a_far_letter();
     Beside::goes(&mut s);
     pulls_it_in(&mut s);
-    assert!(s.says(".pane.on .box").contains("Studio is away"), "{}", s.says(".pane.on .box"));
+    assert!(s.says(".pane.on .box").contains("Studio is offline"), "{}", s.says(".pane.on .box"));
     both_looks(&mut s, "pull-far-away", &[(1440.0, 900.0), (480.0, 900.0)]);
     s.say("What does it want?");
     s.run(3_000.0);

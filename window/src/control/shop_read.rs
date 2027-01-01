@@ -292,5 +292,5 @@ fn the_bar_says_how_many_chosen_skills_a_search_hides() {
     s.takes_all();
     s.backspace();
     s.run(500.0);
-    assert!(!s.says(".centre-picked").contains("not in sight"), "{}", s.says(".centre-picked"));
+    assert!(!s.says(".centre-picked").contains("not visible"), "{}", s.says(".centre-picked"));
 }

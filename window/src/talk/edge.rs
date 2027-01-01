@@ -33,7 +33,7 @@ pub fn draw(doc: &mut Document, place: NodeId, nova: &Nova, thing: ThingId) {
         <div>
             // When the marks are hidden, their opacity must not hide the system light.
             <div class="edge" class:edge-quiet={quiet} class:edge-full={part >= FULL && !quiet} class:edge-little={part < LITTLE} class:edge-hidden={hidden} style:--part={part} role="img" title={says.clone()}
-                aria-label={says.unwrap_or_else(|| "Context: not known yet".into())}
+                aria-label={says.unwrap_or_else(|| "Context: no data yet".into())}
                 // A press on it leaves the keyboard in the box.
                 on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}>
                 <i class="edge-free" retain="fragment"></i>

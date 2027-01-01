@@ -37,7 +37,7 @@ fn menu(s: &mut Screen) -> String {
 
 fn opens(s: &mut Screen) {
     menu(s);
-    s.choose("Keep how we did this");
+    s.choose("Save as a skill");
     s.run(200.0);
 }
 
@@ -125,8 +125,8 @@ fn nothing_is_offered_before_an_agent_has_finished_something() {
     s.say("sleep 1500\nsay Now it is done.");
     s.until("it works", |s| s.window.nova.desk.running().contains(&thing));
     let all = menu(&mut s);
-    assert!(all.contains("Rename") && !all.contains("Keep how"), "{all}");
+    assert!(all.contains("Rename") && !all.contains("Save as a skill"), "{all}");
     s.key(Key::Escape, Modifiers::default());
     s.until("it is done", |s| answered(s, thing, "Now it is done."));
-    assert!(menu(&mut s).contains("Keep how we did this"));
+    assert!(menu(&mut s).contains("Save as a skill"));
 }

@@ -18,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
 
-pub const NAME: &str = "What it says so far";
+pub const NAME: &str = "Output so far";
 
 pub fn button(thing: ThingId) -> String {
     format!("runs-{thing}")
@@ -258,7 +258,7 @@ impl Prints {
             <div class="prints" class:thinks={thinks}>
                 for (i, it) in self.said.iter().enumerate(), key = i {
                     <div class="prints-one">
-                        if i == 0 && thinks { {|doc: &mut Document, at| super::head::named(doc, at, thing, "What it thinks", "")} }
+                        if i == 0 && thinks { {|doc: &mut Document, at| super::head::named(doc, at, thing, "Thinking", "")} }
                         if i == 0 && !thinks { {|doc: &mut Document, at| super::head::draw(doc, at, thing, NAME, Some(&it.of), &|doc: &mut Document, at: NodeId| self.head(doc, at, it))} }
                         else { {|doc: &mut Document, at| self.head(doc, at, it)} }
                         if thinks {

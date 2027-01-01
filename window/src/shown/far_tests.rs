@@ -321,7 +321,7 @@ fn one_whose_computer_only_does_not_answer_does_not_say_that_it_is_away() {
         (0..14).for_each(|n| d.time(now + n * 5_000));
     });
     a.s.run(400.0);
-    assert_eq!(a.says_why(), ["On Studio, which is not answering"]);
+    assert_eq!(a.says_why(), ["On Studio, which isn't responding"]);
     comes_back(&mut a.s, a.host);
     let (id, _) = a.asked();
     a.gives_whole(id, &png(480, 300));
@@ -352,7 +352,7 @@ fn only_its_own_computer_says_that_one_is_gone() {
     assert_eq!((a.gone(), a.says_why().len()), (1, 0));
     let (id, _) = a.asked();
     a.no(id, NoCode::Failed);
-    assert_eq!((a.gone(), a.says_why()), (1, vec!["This cannot be shown as a picture".to_owned()]));
+    assert_eq!((a.gone(), a.says_why()), (1, vec!["Can't show this as an image".to_owned()]));
     a.s.run(300.0);
     assert!(a.asks().is_empty(), "nobody asks on");
 }
@@ -388,7 +388,7 @@ fn from_a_nova_before_this_question_the_whole_file_comes_and_is_made_small_here(
     }
     a.s.until("two stand there", |s| stand(s) == 2);
     assert_eq!(super::pictures::copies(&a.s.window.nova), [[480, 300]; 2]);
-    let why = ["This cannot be shown as a picture", "Large. Press to see it"];
+    let why = ["Can't show this as an image", "Large file. Tap to open"];
     assert_eq!((a.says_why(), a.gone()), (why.map(str::to_owned).to_vec(), 0));
     assert!(a.asks().is_empty());
     a.s.press_with(a.s.all(".part-open")[3], PointerButton::Primary);
@@ -414,7 +414,7 @@ fn a_shared_room_is_never_asked_for_a_picture() {
     let mut a = of("```pictures\n/shop/one.png\n```\n", ThingId(Default::default()));
     a.s.run(500.0);
     assert_eq!((a.asks().len(), a.gone()), (0, 0));
-    assert_eq!(a.says_why(), ["Its owner has to share it"]);
+    assert_eq!(a.says_why(), ["The owner needs to share it"]);
 }
 
 /// `NOVA_PICTURES=<folder>`: as one sees them at the other computer.

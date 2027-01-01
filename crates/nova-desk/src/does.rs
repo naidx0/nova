@@ -52,10 +52,10 @@ pub struct CanDo {
 }
 
 /// The name of `Doable::Broke`, in the search and in the settings.
-pub const BROKE: &str = "Tell us what broke on GitHub";
+pub const BROKE: &str = "Report a problem on GitHub";
 
 /// The name of `Doable::Weighs`.
-const WEIGHS: &str = "What Nova keeps in memory";
+const WEIGHS: &str = "Nova's memory use";
 
 /// The name of `Doable::Import`, wherever one can begin with it.
 pub const IMPORT: &str = "Import sessions";
@@ -78,7 +78,7 @@ const PLACES: &[(Where, &str, &str)] = &[
         "sign signin login log out logout account accounts github services integrations computers phone devices pair agents skills plugins mcp servers connectors",
     ),
     (Where::Routines, "Routines", "schedule scheduled automations automation cron repeat every daily weekly reminder"),
-    (Where::Keys, "Keys", "shortcuts keyboard hotkeys keybindings"),
+    (Where::Keys, "Keyboard shortcuts", "shortcuts keyboard hotkeys keybindings"),
     #[cfg(target_os = "macos")]
     (Where::Mac, "Computers", "this mac permissions privacy screen recording accessibility microphone"),
 ];
@@ -224,14 +224,13 @@ impl Desk {
             .chain(plain(Doable::CloseAll, "Close all tabs", "everything"))
             .chain({
                 // "github" alone is the service.
-                let fit =
-                    fits("Tell us what broke", "bug issue report feedback problem help wrong crash error support");
+                let fit = fits("Report a problem", "bug issue report feedback problem help wrong crash error support");
                 let can =
                     |fit| (fit, CanDo { does: Doable::Broke, name: BROKE.into(), end: String::new(), is_key: false });
                 fit.map(can)
             })
             .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
-            .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
+            .chain(plain(Doable::Updates, "Nova updates", "version newest check release changelog what is new"))
             .chain(plain(
                 Doable::Import,
                 IMPORT,

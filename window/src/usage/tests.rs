@@ -657,7 +657,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     before.iter_mut().for_each(|it| it.at -= 20 * 86_400_000);
     spent(&mut s, before.clone());
     assert!(s.all(".usage-total, .usage-counts > span").is_empty(), "one sentence and no zero");
-    assert!(s.says(".usage-week").contains("No agent used any in the last 7 days."), "{}", s.says(".usage-week"));
+    assert!(s.says(".usage-week").contains("No usage in the last 7 days."), "{}", s.says(".usage-week"));
     assert!(s.all(".usage-chart").is_empty());
     for (theme, name) in [("night", "night"), ("ultra", "ultra")] {
         s.window.nova.act(|d| _ = d.set("frame", theme));
@@ -771,7 +771,7 @@ fn usage_holds_with_nothing_with_one_and_with_many() {
     told(&mut s, before, nova_model::health::Logged { read: 40, ..Default::default() });
     s.run(200.0);
     let says = s.says(".usage-week");
-    assert!(says.contains("Reading the logs, 40%") && !says.contains("No agent used any"), "{says}");
+    assert!(says.contains("Reading the logs, 40%") && !says.contains("No usage in the last"), "{says}");
 }
 
 #[test]
@@ -1495,7 +1495,7 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     let words = s.each(".usage-word");
     assert_eq!(
         words,
-        ["Read again from cache58.8B", "Read new241M", "Kept in cache1B", "Written241M60.3M of it thinking"],
+        ["Input from cache58.8B", "Read new241M", "Kept in cache1B", "Written241M60.3M of it thinking"],
         "the thinking is a part of one of them and no kind beside it"
     );
     let bar = s.rect(s.one(".usage-bar"));
@@ -1513,7 +1513,10 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     let free = |it: &String| matches!(it.split(' ').next(), Some("$0" | "$0.00"));
     assert!(!s.each(".usage-cost, .usage-costs").iter().any(free), "{costs:?}");
     let plan = s.window.ui.attr(s.one(".usage-costs"), "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(plan, "Price by the token, without a plan. 1.5B tokens are not in it, as nobody knows their price.");
+    assert_eq!(
+        plan,
+        "What this would cost at pay-per-use prices. 1.5B tokens are not in it, as nobody knows their price."
+    );
     assert_eq!(s.says(".usage-costs"), "at least $23,317 at list prices", "it does not look as if that was all");
     assert!(s.all(".usage-where").is_empty(), "all of it from elsewhere says the sum once more");
     // The same by days, the last one first, and where there is one of the other list nothing of it is left.
@@ -1585,7 +1588,7 @@ fn what_reading_letters_took_has_a_name_of_its_own() {
     let mut s = opened();
     let now = s.window.nova.desk.now();
     spent(&mut s, daily(now, &[("claude", "claude-opus-5-6", 9_000), ("letters", "claude-haiku-5-5", 1_000)], 1));
-    assert_eq!(s.each(".usage-who"), ["Claude Code", "Reading letters"]);
+    assert_eq!(s.each(".usage-who"), ["Claude Code", "Reading emails"]);
     assert_eq!(s.each(".usage-provider .usage-amount"), ["9k", "1k"]);
     assert!(s.each(".usage-made")[1].starts_with("Haiku 5.5"), "{:?}", s.each(".usage-made"));
 }
@@ -1865,12 +1868,12 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
         "Sign in again",
         "Change account",
         "Sign out",
-        "Name this account",
+        "Rename account",
         "Switch account",
-        "When this plan is used up",
+        "When this plan reaches its limit",
         "Add another account",
-        "Look for an update",
-        "Show where it is kept",
+        "Check for updates",
+        "Show in folder",
         "Remove",
     ];
     for (who, dots) in DOTS {
@@ -1886,13 +1889,13 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
             "codex" => &["Sign in", "Change account", "Switch account"],
             // Their programs keep one sign-in: another one takes its place.
             "antigravity" | "devin" => {
-                &["Sign in", "Sign in again", "Name this account", "Switch account", "Add another account"]
+                &["Sign in", "Sign in again", "Rename account", "Switch account", "Add another account"]
             }
             "grok" => &[
                 "Sign in again",
                 "Change account",
                 "Sign out",
-                "Name this account",
+                "Rename account",
                 "Switch account",
                 "Add another account",
             ],
@@ -1902,7 +1905,7 @@ fn the_same_menu_is_behind_the_dots_of_all_six_and_the_keys_reach_it() {
                 "Sign in again",
                 "Change account",
                 "Sign out",
-                "Name this account",
+                "Rename account",
                 "Switch account",
                 "Add another account",
             ],
@@ -1923,7 +1926,7 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
     for (who, dots) in DOTS {
         s.window.nova.went.clear();
         s.press(dots);
-        s.choose("Show where it is kept");
+        s.choose("Show in folder");
         let place =
             if who == "claude-2" { s.folder().join("accounts/claude-2") } else { ["/made-up", who].iter().collect() };
         // As the system writes it: on Windows each stroke goes the other way.
@@ -1940,7 +1943,7 @@ fn what_is_behind_the_dots_shows_the_folder_names_and_removes() {
         s.run(300.0);
     }
     s.press(DOTS[1].1);
-    s.choose("Name this account");
+    s.choose("Rename account");
     s.run(400.0);
     assert_eq!(s.all("#account-name").len(), 1, "one writes at once");
     s.key(Key::Escape, Modifiers::default());
@@ -1984,11 +1987,11 @@ fn the_dots_of_a_card_switch_add_sign_out_and_remove() {
         [
             "Look again",
             "Sign in again",
-            "Name this account",
+            "Rename account",
             "Switch account",
-            "When this plan is used up",
+            "When this plan reaches its limit",
             "Add another account",
-            "Look for an update",
+            "Check for updates",
             "Remove"
         ],
         "its command to sign out is empty"
@@ -2118,7 +2121,7 @@ fn pictures() {
                         ..Default::default()
                     }];
                 }
-                "grok" => (it.no, it.at) = ("You are signed out of Grok.".into(), now - 3 * 3_600_000),
+                "grok" => (it.no, it.at) = ("You're signed out of Grok.".into(), now - 3 * 3_600_000),
                 _ => {}
             }
         }

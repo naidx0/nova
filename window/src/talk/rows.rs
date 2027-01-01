@@ -1474,7 +1474,7 @@ pub fn pictures<'a>(nova: &Nova, thing: ThingId, text: &'a str) -> Cow<'a, str> 
                 && !place.contains("://")
                 && crate::files::find(nova, thing, place).is_none_or(|it| !it.exists());
             let name = if name.is_empty() { short(place) } else { name };
-            out += &if gone { format!("![{name} is not there]({to})") } else { format!("[{name}]({to})") };
+            out += &if gone { format!("![Can't find {name}]({to})") } else { format!("[{name}]({to})") };
             rest = &more[1..];
         }
         out.push_str(rest);
@@ -2172,7 +2172,7 @@ fn work(
                     } else {
                         if !came.trim().is_empty() { <pre class="gave-out scrolls">{came}</pre> }
                     }
-                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"Nothing came out of it"</p> }
+                    if came.trim().is_empty() && !it.thought && !it.live && it.wrong.is_none() { <p class="gave-none">"No output"</p> }
                 </div>
             ))} }
         </div>
@@ -2241,7 +2241,7 @@ fn answers(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Lin
 /// A session that Nova put on something, as it stands in its words when they name it.
 fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, helps: bool) -> NodeId {
     ui!(retain doc, node =>
-        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>if helps { {|doc: &mut Document, at| crate::signs::named(doc, at, to)} } else { <i:{Icon::MessageSquare}/> }<span class="fades">{name}</span></button>
+        <button class="act bare session-link" title="Open" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>if helps { {|doc: &mut Document, at| crate::signs::named(doc, at, to)} } else { <i:{Icon::MessageSquare}/> }<span class="fades">{name}</span></button>
     )
 }
 
@@ -2478,8 +2478,8 @@ mod tests {
         super::say(&mut doc, node, "One more **word**", Some(""));
         assert_eq!(doc.text_content(at), "One more word");
         assert_eq!(doc.query_all_in(at, "strong").unwrap().len(), 1);
-        super::say(&mut doc, node, "Only this", None);
-        assert_eq!(doc.text_content(at), "Only this");
+        super::say(&mut doc, node, "Expand pane", None);
+        assert_eq!(doc.text_content(at), "Expand pane");
     }
 
     #[test]

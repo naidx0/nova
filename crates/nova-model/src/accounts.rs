@@ -51,7 +51,7 @@ impl Accounts {
 }
 
 /// Why the only account of an agent stays where it is.
-pub const KEEPS_ACCOUNT: &str = "A session works with this account. Stop it, or wait until it is done.";
+pub const KEEPS_ACCOUNT: &str = "A session is using this account. Stop it, or wait until it's done.";
 
 /// `agent` is what `Pick::agent` holds, `account` the id. Only the owner does any of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,7 +123,7 @@ pub fn gone(agent: &str) -> Option<&'static str> {
 }
 
 pub fn no_longer(label: &str) -> String {
-    format!("Nova does not run {label} any more. Choose another agent.")
+    format!("Nova no longer supports {label}. Choose another agent.")
 }
 
 /// The agent, and the id of the account.

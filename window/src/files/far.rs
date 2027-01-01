@@ -27,7 +27,7 @@ pub const LARGE: u64 = 32 << 20;
 const KEEPS: usize = 64 << 20;
 /// And the largest that comes only for its place in an answer, from an engine that does not make it small.
 const SHOT: u64 = 8 << 20;
-const NO_PICTURE: &str = "This cannot be shown as a picture";
+const NO_PICTURE: &str = "Can't show this as a picture";
 /// So many small ones are on their way from one computer at once.
 const TWO: usize = 2;
 
@@ -219,11 +219,11 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
-            let is = nova.desk.computer_for(from).map_or("is away", |it| it.is_gone());
+            let is = nova.desk.computer_for(from).map_or("is offline", |it| it.is_gone());
             nova.tell(if nova.desk.road_to(from).is_some() {
                 format!("{name} {is}")
             } else {
-                format!("Its files lie on {name}. Open it there")
+                format!("Its files are on {name}. Open it there")
             });
         }
     }
@@ -231,7 +231,7 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
 
 /// That computer is away after all. What was pressed there is over, also once it is back.
 pub fn away(nova: &mut Nova, road: &str) {
-    drops(nova, |it| it.road == road, "is away");
+    drops(nova, |it| it.road == road, "is offline");
 }
 
 /// A press counts for half a minute. Hours later its file would come in front of what one does then, and take the keyboard.
@@ -240,7 +240,7 @@ pub fn gives_up(nova: &mut Nova) -> Option<f64> {
     let now = now();
     let late = |it: &Opening| it.at + STOP_WAITS <= now;
     if nova.see::<Files>().far.opens.values().any(late) {
-        drops(nova, late, "is not answering");
+        drops(nova, late, "isn't responding");
     }
     let next = nova.see::<Files>().far.opens.values().map(|it| it.at + STOP_WAITS).min()?;
     Some(nova.clock + (next - now) as f64 / 1_000.0)
@@ -354,7 +354,7 @@ fn shot_came(nova: &mut Nova, road: &str, is: Small, got: Result<Answer, No>) {
     if pictures::kind(&all).is_none() || bytes.is_empty() {
         pictures::is_not(nova, wants, NO_PICTURE);
     } else if piece.size > SHOT {
-        pictures::is_not(nova, wants, "Large. Press to see it");
+        pictures::is_not(nova, wants, "Large file. Click to load");
     } else if (all.len() as u64) < piece.size {
         asks(nova, road.into(), Small::Whole(wants, now, all));
     } else {
@@ -515,7 +515,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
         _ if id.is_some() || !none || stands => None,
         Some(it) if it.room => Some((OWNER.into(), nova.desk.away_from(thing))),
         Some(it) => Some((format!("{} {}", it.name, it.is_gone()), nova.desk.away_from(thing))),
-        None => Some(("The other computer is away".into(), nova.desk.away_from(thing))),
+        None => Some(("The other computer is offline".into(), nova.desk.away_from(thing))),
     };
     if let Some((why, short)) = why {
         not(nova, thing, why, short);
@@ -584,7 +584,7 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
             let short = match &no {
                 Err(no) if no.code == NoCode::Missing => GONE,
                 Err(no) if no.code == NoCode::Invalid => "Update Nova there",
-                _ => "It cannot be read",
+                _ => "Can't read this file",
             };
             // The arrows go past it from now on, and nobody asks again.
             let kept = shots::among(nova, thing).filter(|_| short == GONE).map(|(_, at, all)| all[at].kept.to_owned());
@@ -607,7 +607,7 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     let folder = was.as_deref().and_then(|it| it.rsplit_once('/')).map(|it| it.0);
     if folder.is_some_and(|it| far_page::below(it, &piece.path).is_none()) {
         it.shown = None;
-        return not(nova, thing, "Its name leads out of its folder now. Open it where it lies".into(), "Not here");
+        return not(nova, thing, "This file moved out of its folder. Open it at its new place".into(), "Not here");
     }
     it.real = Some(piece.path.clone());
     if it.is != is {
@@ -624,7 +624,7 @@ fn takes(nova: &mut Nova, thing: ThingId, piece: &FilePiece) {
     }
     if seen && (now > have || piece.at != have) {
         if have == 0 && it.shown.is_none() && all > 1 << 20 {
-            not(nova, thing, format!("{} MB on the way", (all >> 20).max(1)), COMES);
+            not(nova, thing, format!("Loading {} MB", (all >> 20).max(1)), COMES);
         }
         goes_on(nova, thing, now);
     }
@@ -676,7 +676,7 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
         let lies = Lies(folder.join(name));
         let wrote = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&lies.0, &*bytes));
         let got = wrote
-            .map_err(|why| format!("The file cannot be shown: {why}"))
+            .map_err(|why| format!("Can't show the file: {why}"))
             .and_then(|()| read::read(&lies.0, kind, LARGE, SIDE));
         let keeps = matches!(got, Ok(Got::Page)).then_some(lies);
         post.send(move |n| {
@@ -699,9 +699,9 @@ pub fn show(nova: &mut Nova, thing: ThingId) {
 }
 
 /// Under a picture until it is there.
-const COMES: &str = "On the way";
-const GONE: &str = "This picture is gone";
-const OWNER: &str = "Its owner has to share it";
+const COMES: &str = "Loading";
+const GONE: &str = "This picture is no longer available";
+const OWNER: &str = "The owner needs to share it";
 
 /// Nothing stands there, and why is said under it. The stage stays, and with it the keys that go on to the next one.
 fn blank(nova: &mut Nova, thing: ThingId, says: &'static str) {
@@ -924,7 +924,7 @@ pub mod tests {
         crate::talk::follow(&mut s.window.nova, talk, &files::file_url(&local.to_string_lossy()));
         assert_eq!(s.window.nova.here(), Some(talk));
         assert!(s.window.nova.see::<Files>().far.opens.is_empty());
-        assert!(s.window.nova.note().is_some_and(|it| it.contains("owner has to share it")));
+        assert!(s.window.nova.note().is_some_and(|it| it.contains("The owner needs to share it")));
         s.run(300.0);
         assert!(s.all(".file-line").is_empty());
         assert!(s.window.nova.went.is_empty());
@@ -1386,7 +1386,7 @@ pub mod tests {
         let (mut s, talk) = far();
         super::super::open(&mut s.window.nova, talk, "gone.md", false);
         let id = opening(&s);
-        let no = No { code: NoCode::Missing, words: "The file is not there any more.".into() };
+        let no = No { code: NoCode::Missing, words: "The file no longer exists.".into() };
         hear(&mut s.window.nova, id, Err(no));
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("not there any more")));
         // Its line only broke: the press is kept for the next one, and nobody is told that it is away.
@@ -1396,7 +1396,7 @@ pub mod tests {
         assert!(!s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("away")));
         s.window.nova.act(|d| d.hear("other", Down::Bye { words: String::new() }));
         super::super::open(&mut s.window.nova, talk, "notes.md", false);
-        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is away")));
+        assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is offline")));
         s.run(48.0);
         assert!(s.all(".file-line").is_empty());
     }
@@ -1425,7 +1425,7 @@ pub mod tests {
         assert!(!s.window.nova.note().is_some_and(|it| it.contains("Studio")), "it still waits for the line");
         WALL.set(Some(pressed + nova_model::STOP_WAITS));
         s.run(48.0);
-        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is not answering");
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio isn't responding");
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         assert_eq!(s.window.nova.desk.front(), front, "nobody waits for it any more");
 
@@ -1433,7 +1433,7 @@ pub mod tests {
         let id = opening(&s);
         s.window.nova.hear("other", vec![Down::Bye { words: nova_model::AWAY.into() }]);
         s.run(48.0);
-        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is away");
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is offline");
         hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
         assert_eq!(s.window.nova.desk.front(), front);
     }
@@ -1460,7 +1460,7 @@ pub mod tests {
             hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
             assert_eq!(s.window.nova.desk.front() != front, comes, "after {waits} ms");
             let note = s.window.nova.note().unwrap_or_default();
-            assert_eq!(note, "Studio is not answering", "after {waits} ms");
+            assert_eq!(note, "Studio isn't responding", "after {waits} ms");
         }
     }
 
@@ -1483,7 +1483,7 @@ pub mod tests {
         assert!(says(&mut s).contains("Connecting to Studio"), "{}", s.says(".pane.on"));
         let asked = waits(&s).expect("the question waits for the line");
         s.window.nova.hear("other", bye(nova_model::AWAY));
-        assert!(says(&mut s).contains("Studio is away"), "{}", s.says(".pane.on"));
+        assert!(says(&mut s).contains("Studio is offline"), "{}", s.says(".pane.on"));
         assert_eq!(waits(&s), None, "it asks anew once that one is back, and not for {asked}");
     }
 
@@ -1493,7 +1493,7 @@ pub mod tests {
     fn old() -> Result<Answer, No> {
         Err(No {
             code: NoCode::Invalid,
-            words: "The Nova that does the work is too old for this. Update Nova on that computer.".into(),
+            words: "That computer has an older version of Nova. Update it there first.".into(),
         })
     }
 

@@ -494,7 +494,7 @@ fn pictures_of_the_line_and_the_setting() {
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
-        let row = s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs I have not used for");
+        let row = s.all("*").into_iter().rfind(|it| s.window.ui.text_content(*it) == "Close tabs not used for");
         row.into_iter().for_each(|it| s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center));
         s.still_at(&format!("tidied-setting-{}", look.key()), 1200.0, 760.0);
     }
@@ -633,7 +633,7 @@ fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
     assert_eq!(s.all(".rest .end").len(), 2);
     let heard =
         s.window.ui.attr(s.one(&format!("#side-{}", all[0])), "aria-label").unwrap().text().unwrap().into_owned();
-    assert!(heard.contains("settled by itself"), "{heard}");
+    assert!(heard.contains("settled automatically"), "{heard}");
     s.press("#settled-today");
     s.until("both are back", |s| s.window.nova.desk.settled().is_empty());
     assert_eq!(s.window.nova.desk.front(), View::Thing(all[2]));

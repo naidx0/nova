@@ -900,7 +900,7 @@ fn a_new_tab_in_a_side_begins_with_the_terminals_of_that_session() {
     s.run(200.0);
     assert_eq!(
         (s.says(".in-side .head"), s.all(".in-side .goes").len(), s.all(".tool").len()),
-        ("Runs here".into(), 1, 2)
+        ("Running here".into(), 1, 2)
     );
     // A press goes to it, and the new tab was only the way there.
     s.press(".in-side .goes");
@@ -1068,7 +1068,7 @@ fn goes(s: &mut Screen) -> Vec<u8> {
 fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
     use crate::nova::{WALL, now};
     use nova_model::{Down, Host, HostId, PROTOCOL, Row, RunId, StartId, Thing, Workspace, terminal::*};
-    const LOST: &str = "What you typed did not go there";
+    const LOST: &str = "Your input wasn't sent";
     for (seconds, before) in [(2, true), (3_600, true), (3_600, false)] {
         let (mut s, id, space) = (Screen::new(), ThingId::new(), WorkspaceId::new());
         let (host, run) = (HostId::new(), RunId::new());

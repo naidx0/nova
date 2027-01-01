@@ -233,7 +233,7 @@ pub fn lies(data: &Path, small: bool, no: u32) -> Lies {
 }
 
 fn trouble(data: &Path, why: &std::io::Error) -> String {
-    format!("Nova cannot use the folder {}: {why}", data.display())
+    format!("Nova can't use the folder {}: {why}", data.display())
 }
 
 /// For `window/tests/starts.py`: when the first greeting of the engine here came, and the first words of a session.
@@ -558,7 +558,7 @@ impl Nova {
             let post = self.post();
             self.system(move |host| {
                 if if shows { host.reveal_path(&path) } else { host.open_path(&path) }.is_err() {
-                    post.send(|n: &mut Self| n.tell("Nothing here opens this file."));
+                    post.send(|n: &mut Self| n.tell("No app on this computer opens this file."));
                 }
             });
         }
@@ -630,7 +630,7 @@ impl Nova {
 
     /// Something was let go and is where it was to go. As long as this stands there one press takes it back.
     pub fn tell_back(&mut self, words: impl Into<String>, does: impl Fn(&mut Self) + 'static) {
-        self.tell_with(words, "Bring back", does);
+        self.tell_with(words, "Reopen", does);
         self.note.as_mut().into_iter().for_each(|it| it.1 = self.clock + BACK);
     }
 
@@ -1169,7 +1169,7 @@ impl Nova {
                 if let Err(why) = std::fs::remove_dir_all(&it)
                     && it.exists()
                 {
-                    eprintln!("The words of a window that was closed stay in {}: {why}", it.display());
+                    eprintln!("Couldn't restore drafts from a closed window. They're in {}: {why}", it.display());
                 }
             }
         }
@@ -1641,7 +1641,7 @@ mod lent_on_return {
             line.send(nova_link::Out::words(&done).expect("Done"));
             assert_eq!(posted.recv().await, Some(done));
         }
-        n.talks.remove(HERE).expect("Talk").leave();
+        n.talks.remove(HERE).expect("Messages").leave();
         line.end(None);
         n.leave();
         assert!(leaked.is_empty(), "a stale tab Turn crossed Welcome before Seen: {leaked:?}");
@@ -1919,7 +1919,7 @@ mod lent_on_return {
                 [vec![renamed.clone(), owner.clone()], vec![Lent { name: "Paid".into(), ..renamed }, owner.clone()]]
             );
             for road in [ROAD, OTHER] {
-                n.talks.remove(road).expect("Talk").leave();
+                n.talks.remove(road).expect("Messages").leave();
             }
             peer.closed().await;
             office.closed().await;
@@ -1952,7 +1952,7 @@ mod lent_on_return {
                 let seen = fence(&mut n, ROAD, to);
                 n.work();
                 assert_eq!(peer.through(seen).await, queued);
-                n.talks.remove(ROAD).expect("Talk").leave();
+                n.talks.remove(ROAD).expect("Messages").leave();
                 peer.closed().await;
                 n.leave();
             })

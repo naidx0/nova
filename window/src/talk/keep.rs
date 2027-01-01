@@ -17,7 +17,7 @@ use crate::nova::Nova;
 use crate::press::{focus, hand, press, taken, typing};
 use crate::start::Icon;
 
-pub const NAME: &str = "Keep how we did this";
+pub const NAME: &str = "Save as a skill";
 const CALLED: &str = "keep-name";
 const WHEN: &str = "keep-when";
 /// So much of the talk's own name is offered as a name.
@@ -157,8 +157,8 @@ fn done(doc: &mut Document, at: NodeId, keep: &Keep) -> NodeId {
     let name = keep.sent.as_deref().unwrap_or_default();
     ui!(retain doc, at =>
         <div class="keep-all" role="status">
-            <h2 class="keep-head keep-kept"><i:check/>{format!("Kept as {name}")}</h2>
-            <p class="keep-says">{format!("{}, agents can use it from their next message on.", words::in_project(&keep.place))}</p>
+            <h2 class="keep-head keep-kept"><i:check/>{format!("Saved as {name}")}</h2>
+            <p class="keep-says">{format!("{}. Agents can use it from their next message.", words::in_project(&keep.place))}</p>
             <div class="keep-acts">
                 <button class="act bare plug-no" on:click={press(|n| { n.shut(); control::shop::skills(n); })}>"Show in Connections"</button>
                 <button id="keep-close" class="act main" on:click={press(Nova::shut)}>"Done"</button>
@@ -171,27 +171,27 @@ fn write(doc: &mut Document, at: NodeId, keep: &Keep, stands: Stands) -> NodeId 
     let name = folder(&keep.name);
     let (says, wrong) = match stands {
         Stands::Taken => (format!("There is already a skill called {name}. Choose another name."), true),
-        _ if name.is_empty() => ("Give it a short name.".into(), false),
+        _ if name.is_empty() => ("Enter a short name.".into(), false),
         _ => (format!("{}, as {name}", words::in_project(&keep.place)), false),
     };
     let ready = stands == Stands::Writes && keep.whole();
     ui!(retain doc, at =>
         <div class="keep-all">
             <h2 class="keep-head">{NAME}</h2>
-            <label class="keep-label" for={WHEN}>"When should they use it?"</label>
-            <div>{|doc: &mut Document, at| line(doc, at, WHEN, "When I ask for the numbers of the week", &keep.when, |keep, text| keep.when = text)}</div>
+            <label class="keep-label" for={WHEN}>"When should agents use it?"</label>
+            <div>{|doc: &mut Document, at| line(doc, at, WHEN, "When I ask for the weekly numbers", &keep.when, |keep, text| keep.when = text)}</div>
             <label class="keep-label" for={CALLED}>"Name"</label>
             <div>{|doc: &mut Document, at| line(doc, at, CALLED, "weekly-numbers", &keep.name, |keep, text| keep.name = text)}</div>
             <p id="keep-place" class="keep-place" class:wrong={wrong} role="status">{says}</p>
-            <p class="keep-label">"What it keeps"</p>
-            <div class="keep-pieces scrolls" role="group" aria-label="What it keeps">
+            <p class="keep-label">"What is saved"</p>
+            <div class="keep-pieces scrolls" role="group" aria-label="What is saved">
                 for it in keep.pieces.iter(), key = it.item {
                     <div>{|doc: &mut Document, at| piece(doc, at, it, keep.ticked.contains(&it.item))}</div>
                 }
             </div>
             <div class="keep-acts">
                 <button class="act bare plug-no" on:click={press(Nova::shut)}>"Not now"</button>
-                <button id="keep-go" class="act main" disabled={!ready} on:click={press(go)}>{if stands == Stands::Keeping { "Keeping" } else { "Keep it" }}</button>
+                <button id="keep-go" class="act main" disabled={!ready} on:click={press(go)}>{if stands == Stands::Keeping { "Saving" } else { "Save" }}</button>
             </div>
         </div>
     )

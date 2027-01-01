@@ -517,7 +517,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             verb: if words::purpose(call).is_some() {
                 ""
             } else if call.result == nova_model::NEW_FILE {
-                "Made"
+                "Created"
             } else if call.is_in_nova() {
                 words::KEPT
             } else {
@@ -666,9 +666,7 @@ pub(crate) fn chose(answer: &Answer, choices: &[Choice], always: Option<&str>, a
     };
     match answer {
         Answer::Allow => "Allowed".into(),
-        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => {
-            "Always allowed, by its program's own rules".into()
-        }
+        Answer::AllowAlways if always == Some(words::ALLOW_THEIRS) => "Always allowed, by the app's own rules".into(),
         Answer::AllowAlways if always == Some(words::ALLOW_LASTING) => "Always allowed, in every session".into(),
         Answer::AllowAlways => "Always allowed here".into(),
         Answer::Deny if allows => words::NOT_ALLOWED.into(),

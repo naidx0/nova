@@ -84,7 +84,7 @@ impl<'a> Passed<'a> {
             Arrived::There | Arrived::Waits => "",
             Arrived::Late => "Not delivered yet",
             Arrived::Never => "Never delivered",
-            Arrived::Cancelled => "Cancelled",
+            Arrived::Cancelled => "Canceled",
         }
     }
 }
@@ -385,7 +385,7 @@ impl Desk {
     pub fn name_then<'a>(&'a self, id: ThingId, was: &'a str) -> &'a str {
         match self.thing(id) {
             Some(it) => &it.name,
-            None if was.is_empty() => "a session that is gone",
+            None if was.is_empty() => "a deleted session",
             None => was,
         }
     }
@@ -651,7 +651,8 @@ impl Desk {
                 (open, &job.name, job.stand, &job.messages).hash(&mut now);
                 for it in &job.crew {
                     let waits = it.stands.is_some_and(|it| it.0 == Fares::Waits);
-                    (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps).hash(&mut now);
+                    (it.thing, it.asked, it.failed, &it.does, &it.line, it.took, it.asks, waits, it.steps)
+                        .hash(&mut now);
                     (it.starts, &it.elsewhere).hash(&mut now);
                 }
             }

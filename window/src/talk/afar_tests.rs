@@ -133,7 +133,7 @@ impl Afar {
     }
 
     fn no(&mut self, id: u64, code: NoCode) {
-        self.answers(id, Err(No { code, words: "The picture is not there any more.".into() }));
+        self.answers(id, Err(No { code, words: "The no longer picture is.".into() }));
     }
 
     fn gives(&mut self, id: u64, at: u64, size: u64, bytes: &[u8]) {
@@ -165,7 +165,7 @@ impl Afar {
     fn opens(&mut self, at: usize, bytes: &[u8]) -> ThingId {
         let small = self.s.all(".read-tiny")[at];
         self.s.press_with(small, PointerButton::Primary);
-        self.s.until("its place", |s| s.says(".file-size").contains("On the way"));
+        self.s.until("its place", |s| s.says(".file-size").contains("Loading"));
         let page = self.s.window.nova.desk.tools_of(self.talk)[0];
         self.s.until("a question", |s| far::waits(&s.window.nova, page).is_some());
         let id = far::waits(&self.s.window.nova, page).unwrap();
@@ -242,7 +242,7 @@ fn one_that_is_gone_is_said_and_one_that_cannot_be_small_is_a_line_that_opens_it
     }
     a.gives_all();
     assert_eq!((a.s.all(".read-tiny").len(), a.tiny()), (1, 1));
-    assert_eq!(a.s.says(".read-gone"), "1 picture is gone", "and the other one is not");
+    assert_eq!(a.s.says(".read-gone"), "1 picture is no longer available", "and the other one is not");
     a.s.press(".told-quiet");
     a.s.run(400.0);
     // Two that are no pictures were read before these.
@@ -305,8 +305,8 @@ fn large_it_comes_with_a_press_and_who_goes_back_waits_for_nothing() {
     a.s.until("it is still here", |s| foot(s) == "1 of 31600 by 1000");
     a.s.run(2_500.0);
     assert_eq!(waits(&a.s), None, "and nobody asks whether it was written again");
-    a.s.press("[aria-label=\"Copy the picture\"]");
-    a.s.until("it is copied", |s| s.text().contains("Copied the picture"));
+    a.s.press("[aria-label=\"Copy picture\"]");
+    a.s.until("it is copied", |s| s.text().contains("Picture copied"));
     a.s.key(Key::Escape, Modifiers::default());
     a.s.until("it is closed", |s| s.all(".file-picture").is_empty());
 }
@@ -324,7 +324,7 @@ fn the_arrows_go_past_one_that_is_gone_and_back_from_one_that_is_away() {
     let id = waits(&a.s).unwrap();
     a.no(id, NoCode::Missing);
     a.s.run(100.0);
-    assert_eq!(foot(&a.s), "2 of 4This picture is gone");
+    assert_eq!(foot(&a.s), "2 of 4This picture is no longer available");
     a.s.run(2_500.0);
     std::thread::sleep(std::time::Duration::from_millis(2_100));
     a.s.run(100.0);
@@ -336,7 +336,7 @@ fn the_arrows_go_past_one_that_is_gone_and_back_from_one_that_is_away() {
     a.s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: String::new() }));
     a.s.run(100.0);
     a.s.key(Key::Right, NONE);
-    a.s.until("the third is away", |s| foot(s) == "3 of 4Its computer is away");
+    a.s.until("the third is away", |s| foot(s) == "3 of 4Its computer is offline");
     a.s.key(Key::Left, NONE);
     a.s.until("the first is here", |s| foot(s) == "1 of 41600 by 1000");
 }
@@ -417,7 +417,7 @@ fn one_that_is_gone_says_so_again_after_a_while() {
     a.s.until("the second is asked for", |s| far::waits(&s.window.nova, page).is_some());
     let id = far::waits(&a.s.window.nova, page).unwrap();
     a.no(id, NoCode::Missing);
-    let gone = |s: &Screen| s.says(".file-size") == "2 of 3This picture is gone";
+    let gone = |s: &Screen| s.says(".file-size") == "2 of 3This picture is no longer available";
     a.s.until("it is gone", gone);
     // The first time the words are its computer's, and from then on they are the same each time.
     for _ in 0..2 {
@@ -458,7 +458,7 @@ fn as_a_tab_it_goes_on_through_the_turn() {
     a.s.press(".file-line [aria-label=\"Open as a tab\"]");
     a.s.until("as a tab", |s| s.window.nova.desk.tab().is_some_and(|it| it.views().len() == 1));
     a.s.until("one of its turn", |s| s.says(".file-size").starts_with("1 of 3"));
-    a.s.press("[aria-label=\"The next picture\"]");
+    a.s.press("[aria-label=\"Next picture\"]");
     a.s.until("the next one", |s| s.says(".file-size").starts_with("2 of 3"));
     let tabs = a.s.window.nova.desk.tabs().len();
     a.s.run(50.0);
@@ -550,7 +550,7 @@ fn pictures_of_what_an_agent_saw_on_another_computer() {
         shoots(&mut a.s, "2-there");
         let first = a.s.all(".read-tiny")[0];
         a.s.press_with(first, PointerButton::Primary);
-        a.s.until("its place", |s| s.says(".file-size").contains("On the way"));
+        a.s.until("its place", |s| s.says(".file-size").contains("Loading"));
         shoots(&mut a.s, "3-on-the-way");
         let page = a.s.window.nova.desk.tools_of(a.talk)[0];
         a.s.until("a question", |s| far::waits(&s.window.nova, page).is_some());
@@ -574,6 +574,6 @@ fn a_file_of_another_computer_goes_only_to_who_works_there() {
     let r = [0.0, 0.0, 200.0, 30.0];
     let says = |at: Below| it.over(nova, &at, None).map(|it| it.says);
     assert_eq!(says(Below::Nova(r)).as_deref(), Some("On another computer"));
-    assert_eq!(says(Below::Line(a.talk, r)).as_deref(), Some("Give to Review"));
+    assert_eq!(says(Below::Line(a.talk, r)).as_deref(), Some("Send to Review"));
     assert_eq!(says(Below::Empty(r)), None, "a new session begins on this computer");
 }

@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 /// How often the thread of this name slept and was woken again.
 fn woken(name: &str) -> Option<u64> {
     let all = std::fs::read_dir("/proc/self/task").unwrap().flatten();
-    let it = all.map(|it| it.path()).find(|it| std::fs::read_to_string(it.join("comm")).is_ok_and(|it| it.trim() == name))?;
+    let it = all
+        .map(|it| it.path())
+        .find(|it| std::fs::read_to_string(it.join("comm")).is_ok_and(|it| it.trim() == name))?;
     let said = std::fs::read_to_string(it.join("status")).unwrap();
     said.lines().find_map(|it| it.strip_prefix("voluntary_ctxt_switches:")?.trim().parse().ok())
 }

@@ -149,7 +149,7 @@ fn who_agrees_presses_once() {
     assert!(s.all(".ask-card :is(button, input, textarea)").is_empty(), "{:?}", s.each(".ask-card button"));
     assert_eq!(lines(&s)[..2], ["Which boxes?: Small and Family", "Order until: Sat 20 March"]);
     assert_eq!(lines(&s)[4], "A picture for the top: Left open");
-    assert_eq!(bubble(&s), "As you guessed");
+    assert_eq!(bubble(&s), "Used the agent's guesses");
 }
 
 /// A second press comes before the next picture, as with a quick hand.
@@ -957,7 +957,7 @@ fn what_was_answered_is_there_on_every_window() {
     s.run(300.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty());
     assert_eq!(lines(&s)[2], "How many at most?: 95");
-    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most?95The rest as you guessed"]);
+    assert_eq!(s.each(".row-mine .bubble"), ["Wait.", "How many at most?95The rest as guessed"]);
     // It asks the very same once more: that one is open, and the first one stays answered.
     hears(&mut s, [wrote(EASTER), says_it(&back), wrote(EASTER)]);
     s.run(300.0);
@@ -1083,7 +1083,7 @@ fn however_it_is_fenced_it_can_be_answered() {
 fn nobody_types_a_password_into_it() {
     let mut s = asked("```ask\nPassword of the shop | words | I sign in for you\nWhich shop? | North, *South\n```\n");
     assert!(s.all(".ask-card :is(input, textarea):not(.ask-own)").is_empty());
-    assert!(s.says(".ask-body.is-open").contains("Nova has no field for passwords, cards and keys"));
+    assert!(s.says(".ask-body.is-open").contains("Nova never asks for passwords, cards or keys here."));
     assert_eq!(
         said(&mut s, SEND),
         "Password of the shop | | Nova has no field for this\nWhich shop? | South | as you guessed"
@@ -1405,7 +1405,7 @@ fn what_is_filled_in_ends_at_one_edge() {
         s.run(400.0);
         let ends: Vec<_> =
             s.all(".ask-line .ask-is").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
-        assert_eq!(s.each(".ask-line .ask-is"), ["Nothing yet", "Nothing yet", "€2,500"]);
+        assert_eq!(s.each(".ask-line .ask-is"), ["Not answered", "Not answered", "€2,500"]);
         assert!(ends.iter().all(|it| (it - ends[0]).abs() < 0.6), "{wide}: {ends:?}");
         // Its words end before they fade out.
         for it in s.all(".ask-line .ask-is") {

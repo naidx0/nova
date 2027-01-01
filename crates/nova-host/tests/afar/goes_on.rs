@@ -671,7 +671,7 @@ async fn it_is_said_before_the_press_where_the_project_is_not_the_same() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    timeout(LONG_ENOUGH, is_away).await.expect("Desk is away");
+    timeout(LONG_ENOUGH, is_away).await.expect("Desk is offline");
 }
 
 /// What the stopped one had read stays, too. Its computer says it only with the end of the turn, so after somebody else took

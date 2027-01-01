@@ -470,7 +470,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
     shop.s.run(600.0);
     let under = format!("#under-{}", shop.ids()[1]);
     assert!(!shop.there(".plan .pl-cross") && shop.there(".plan .held"), "{}", shop.page());
-    shop.s.until("it says when", |s| s.says(&under).contains("It goes on by itself at "));
+    shop.s.until("it says when", |s| s.says(&under).contains("Resumes automatically at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     assert!(!shop.s.text().contains("1 failed"), "{}", shop.s.text());
     let button = |s: &Screen, says: &str| {
@@ -482,11 +482,11 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
         let at = button(&shop.s, says).unwrap();
         shop.s.press_with(at, PointerButton::Primary);
     };
-    press(&mut shop, "Do not");
+    press(&mut shop, "Cancel");
     shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan opens at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     press(&mut shop, "Go on at ");
-    shop.s.until("it says so", |s| s.says(&under).contains("It goes on by itself at "));
+    shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
 }
 
 /// Another session met the limit, so the next step waits. Those that are done keep what came of them: each of them said "Plan
@@ -525,7 +525,7 @@ fn a_step_at_work_works_by_the_old_words_until_it_is_told_the_new_ones() {
     shop.types("say Five");
     shop.key(Key::Escape);
     shop.until("both words", |it| it.steps[0].old.is_some());
-    assert!(shop.has("Works by the old words: sleep 60000"), "{}", shop.page());
+    assert!(shop.has("Works with the earlier text: sleep 60000"), "{}", shop.page());
     nameless(&mut shop.s);
     shop.press(&tell);
     shop.until("told", |it| it.steps[0].old.is_none());
@@ -750,15 +750,15 @@ fn what_three_devices_wrote_apart_is_all_there_and_one_press_takes_the_one_that_
     }
     assert_eq!(shop.words(), ["Ten to four"]);
     for words in ["Ten to five", "Ten to six"] {
-        assert!(shop.has(&format!("Written on another device too: {words}")), "{}", shop.page());
+        assert!(shop.has(&format!("Also edited on another device: {words}")), "{}", shop.page());
     }
     nameless(&mut shop.s);
     shop.press(&format!("#take-{step}-1"));
     assert_eq!(shop.words(), ["Ten to six"]);
-    assert!(shop.has("Written on another device too: Ten to five"), "the third is still there");
+    assert!(shop.has("Also edited on another device: Ten to five"), "the third is still there");
     shop.press(&format!("#leave-{step}"));
     assert_eq!(shop.words(), ["Ten to six"]);
-    assert!(!shop.has("Written on another device too"), "{}", shop.page());
+    assert!(!shop.has("Also edited on another device"), "{}", shop.page());
 }
 
 #[test]
@@ -983,7 +983,7 @@ fn escape_says_that_one_more_stops_also_while_a_plan_stands_at_the_box() {
     s.run(100.0);
     let none = Modifiers { alt: false, alt_right: false, shift: false, primary: false, secondary: false };
     s.key(Key::Escape, none);
-    s.until("it asks", |s| s.says(".box-above").contains("Esc again to stop"));
+    s.until("it asks", |s| s.says(".box-above").contains("Press Press Esc again to stop"));
     s.run(400.0);
     let ([_, y, _, h], [_, top, _, _]) = (s.rect(s.one(".talk-does .fades")), s.rect(s.one(".question-place")));
     assert!(h > 0.0 && y + h <= top + 1.0, "{y} {h} over {top}");
@@ -1310,7 +1310,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     let field = format!("#{}", box_id(home));
     shop.press(&field);
     shop.s.say("run npm run build\nwait");
-    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building it"));
+    shop.s.until("the next turn", |s| s.says(".told-now:not(.bye)").contains("Building"));
     // Below the split breakpoint the new pane takes the place of the talk.
     shop.s.press(".side-turns");
     shop.s.window.ui.set_viewport(900.0, 710.0, 1.0);
@@ -1325,7 +1325,7 @@ fn dismiss_remains_reachable_in_a_split_with_a_running_command_and_a_long_title(
     assert!(!shop.there(".plan-starts") && shop.plan().waits());
     let [x, _, w, _] = shop.s.rect(shop.s.one(".plan-off"));
     assert!(w >= 16.0 && x >= left && x + w <= left + width + 1.0, "the way to it is in sight: {x} + {w}");
-    assert!(shop.s.says(".told-now:not(.bye)").contains("Building it"), "dismissing should never stop a turn");
+    assert!(shop.s.says(".told-now:not(.bye)").contains("Building"), "dismissing should never stop a turn");
 }
 
 #[test]
@@ -1644,7 +1644,7 @@ fn above_the_box_stand_the_helpers_and_a_press_goes_to_one() {
     shop.s.watch();
     shop.s.until("both hang there", |s| s.all(".helper").len() == 2);
     let all: Vec<String> = shop.s.all(".helper").into_iter().map(|it| name(&shop.s, it)).collect();
-    assert!(all[0].ends_with("Needs you") && all[1].ends_with("At work"), "who needs one is first: {all:?}");
+    assert!(all[0].ends_with("Needs you") && all[1].ends_with("Working"), "who needs one is first: {all:?}");
     nameless(&mut shop.s);
     let (asks, node) = (shop.plan().steps[1].thing, shop.s.all(".helper")[0]);
     shop.s.goes_to(node);
@@ -2054,7 +2054,7 @@ fn a_step_whose_helper_waits_for_its_plan_has_no_light_and_says_until_when() {
     assert!(shop.s.all(".pl-step .gleam").is_empty(), "a light says that somebody works");
     // Its limit is an hour and a half from now, which late in the day is tomorrow.
     let says = shop.s.says(".pl-step .pl-says-now");
-    assert!(says.starts_with("Plan opens ") && says.contains(" at "), "{}", shop.page());
+    assert!(says.starts_with("Plan resets ") && says.contains(" at "), "{}", shop.page());
     assert!(shop.s.all(".pl-step .pl-since").is_empty(), "no second is counted while nobody works");
     assert!(shop.s.all(".talk-now .gleam").is_empty(), "nor in the line over the box");
 }
@@ -2310,7 +2310,7 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
         let field = shop.s.one(&format!("#{}", box_id(home)));
         shop.s.window.ui.attr(field, "placeholder").and_then(|it| it.text()).unwrap().trim().to_owned()
     };
-    assert_eq!(hint(&shop), "Or say what to change");
+    assert_eq!(hint(&shop), "Or describe what to change");
     nameless(&mut shop.s);
     shop.press(".plan-names li:nth-child(2) button");
     shop.types("Also in the app");
@@ -2328,7 +2328,7 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
     // The words are on the page before the engine has them, and the plan goes when it has.
     shop.s.until("the agent answers first", |s| s.all(".plan-comes").is_empty());
     shop.s.run(300.0);
-    assert_ne!(hint(&shop), "Or say what to change");
+    assert_ne!(hint(&shop), "Or describe what to change");
 }
 
 /// In other programs the signs of steps stay behind what is done. Here each picture says what the engine last said (148).

@@ -295,7 +295,7 @@ pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
     #[cfg(not(feature = "harness"))]
     keeps_no_notes();
     let here = setup::here();
-    let data = work(args).ok_or("There is no folder for Nova to keep its work in.")?;
+    let data = work(args).ok_or("Nova can't find a folder to store its data.")?;
     // `<name>=<address>`, one or more: made-up services, for a walk that never leaves this computer.
     #[cfg(feature = "harness")]
     for (name, url) in std::env::var("NOVA_SERVICE").unwrap_or_default().split(' ').filter_map(|it| it.split_once('='))

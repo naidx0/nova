@@ -142,7 +142,7 @@ fn a_helper_on_another_computer_says_so_in_both_lists() {
     let says = s.window.ui.text_content(line);
     assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
     let heard = s.window.ui.attr(line, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
-    assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is away")), "{heard:?}");
+    assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is offline")), "{heard:?}");
     assert_eq!(s.all(".helpers-line .gone").len(), 1);
     s.shot("a-helper-away");
     // All of them there: each has the sign, for their session is here.
@@ -195,7 +195,7 @@ fn a_line_says_who_it_is_and_what_it_does_in_one_word() {
     turns(&mut s, &who[3..4], 703, |it| it.mark = Mark::Asks);
     away(&mut s);
     assert_eq!(names(&s), ["Part 4", "Part 2", "Part 3", "Part 5", "Part 1"]);
-    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waits", "Testing"]);
+    assert_eq!(s.each(".helpers-word"), ["Needs you", "Thinking", "Waiting", "Testing"]);
     let last = *s.all(".helpers-line").last().unwrap();
     let (says, over) = (s.window.ui.text_content(last), title(&s, last));
     assert!(says.contains("Part 1") && !says.contains("Done"), "{says}");
@@ -286,7 +286,7 @@ fn a_list_of_before_says_once_that_nobody_knows_where_they_ran() {
     turns(&mut s, &who, 701, |it| it.ran = vec![]);
     away(&mut s);
     let says = |s: &Screen| (s.each(".helpers-where"), s.all(".says-where").len());
-    assert_eq!(says(&s), (vec!["Where they ran is not known".into()], 0));
+    assert_eq!(says(&s), (vec!["Unknown where they ran".into()], 0));
     for wide in [1600.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.run(400.0);
@@ -326,7 +326,7 @@ fn one_that_follows_and_one_in_the_cloud_say_so() {
     assert_eq!(s.each(".helpers-on")[..2], ["DESKTOP", "Cloud"]);
     assert!(s.all(".helpers-on .ico").is_empty());
     let line = title(&s, s.all(".helpers-line")[0]);
-    assert!(line.contains("\nFollows DESKTOP\n") && line.contains("may do everything"), "{line}");
+    assert!(line.contains("\nFollows DESKTOP\n") && line.contains("full permissions"), "{line}");
 }
 
 /// Its line has the model that it ran with last, and the hover over it both, in the order in which they ran.
@@ -497,7 +497,7 @@ fn a_run_is_one_quiet_line_in_the_talk_where_it_began() {
     let line = s.all(".helpers-talk .speaks")[1];
     let over = title(&s, line);
     assert!(
-        ["Claude Code, Sonnet 5.6", "DESKTOP, Windows", "Its own copy"].iter().all(|it| over.contains(it)),
+        ["Claude Code, Sonnet 5.6", "DESKTOP, Windows", "Separate copy"].iter().all(|it| over.contains(it)),
         "{over}"
     );
     let (at, answers) = (s.rect(line), s.all(".helpers-talk .row-answer"));
@@ -594,7 +594,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
         "Office PC, Windows",
         "Folder shop",
         "Asks before commands",
-        "Its own copy",
+        "Separate copy",
         "Began",
     ];
     for it in all {
@@ -694,11 +694,11 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
         for it in &words {
             let part = match it.as_str() {
                 "Needs you" => "needs you",
-                "Waits" => "wait",
+                "Waiting" => "wait",
                 "" => "done",
                 "Failed" => "failed",
                 "Stopped" => "stopped",
-                "Set aside" => "set aside",
+                "Dismissed" => "set aside",
                 _ => "at work",
             };
             *lines.entry(part.to_owned()).or_insert(0) += 1;
@@ -726,7 +726,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
     assert!(words.contains(&"Failed".into()) && words.contains(&"Stopped".into()), "{words:?}");
     turns(&mut s, &who[2..3], 705, |it| (it.settled, it.without) = (true, true));
     let words = agree(&s);
-    assert!(words.contains(&"Set aside".into()) && !words.contains(&"Failed".into()), "{words:?}");
+    assert!(words.contains(&"Dismissed".into()) && !words.contains(&"Failed".into()), "{words:?}");
 }
 
 /// Where the talk is painted, picture by picture, for as long as it is there.
@@ -939,7 +939,7 @@ fn a_digit_chooses_an_answer_as_in_every_talk() {
 /// What wants to run a command or to use a sign-in is allowed by a press. A digit is a word in the box, as in every talk.
 #[test]
 fn no_digit_allows_what_a_helper_wants_to_do() {
-    for (signs, answers) in [(false, &["Allow", "Do not allow"][..]), (true, &nova_model::SITE_MAY[..])] {
+    for (signs, answers) in [(false, &["Allow", "Don't allow"][..]), (true, &nova_model::SITE_MAY[..])] {
         let mut s = Screen::new();
         s.asks_first();
         s.window.ui.set_viewport(1600.0, 900.0, 1.0);
@@ -1281,14 +1281,14 @@ fn who_one_goes_on_without_is_quiet_in_the_list_and_starts_again_from_its_page()
     s.frame();
     assert_eq!(
         (s.each(".helpers-word").last().cloned(), s.all(".helpers .broke").len()),
-        (Some("Set aside".into()), 0)
+        (Some("Dismissed".into()), 0)
     );
     assert!(s.all(".helpers-list :is(.sign-wrong, .sign-done)").is_empty());
     let mut s = s.again();
     // Nova begins without the list, as with every view that belongs to a talk.
     super::sees(&mut s.window.nova, of);
     s.run(400.0);
-    s.until("the same in a new window", |s| s.each(".helpers-word").last().is_some_and(|it| it == "Set aside"));
+    s.until("the same in a new window", |s| s.each(".helpers-word").last().is_some_and(|it| it == "Dismissed"));
     chooses(&mut s, "Bank");
     s.until("its page has the way", |s| s.all(".helpers-talk [data-does=again]").len() == 1);
     s.press(".helpers-talk [data-does=again]");
@@ -1378,6 +1378,6 @@ fn a_helper_is_given_by_the_keys_of_its_line() {
     s.choose(&first);
     s.run(300.0);
     let said = s.window.nova.note().unwrap_or_default().to_owned();
-    assert_eq!(said, format!("Given to {first}"));
+    assert_eq!(said, format!("Sent to {first}"));
     assert!(who.iter().all(|it| s.window.nova.desk.paper(*it).files.is_empty()), "not to itself");
 }

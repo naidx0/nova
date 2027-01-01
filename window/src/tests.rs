@@ -3260,7 +3260,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
     assert!(s.all(".find").is_empty() && s.says(".answer").contains("The first talk"));
     s.press("#find");
     s.types("split");
-    assert_eq!(s.says(".hit.on .name"), "New session beside");
+    assert_eq!(s.says(".hit.on .name"), "New session to the side");
     s.key(Key::Down, Modifiers::default());
     assert_eq!(s.says(".hit.on .name"), "New session below");
     s.key(Key::Enter, Modifiers::default());
@@ -3268,7 +3268,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
     // Nothing is left of it, and the words go into the box again.
     s.key(Key::Char('k'), ctrl);
     s.run(200.0);
-    assert_eq!(s.each(".find h3"), ["Last used", "Do"]);
+    assert_eq!(s.each(".find h3"), ["Last used", "Commands"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.types("on");
@@ -3281,7 +3281,7 @@ fn find_brings_a_thread_by_a_word_of_it_and_does_what_a_key_does() {
 fn the_line_says_that_it_writes_while_more_words_wait() {
     let mut s = Screen::new();
     s.say("stream 4");
-    s.until("it writes", |s| s.says(".talk-says") == "Writing the answer");
+    s.until("it writes", |s| s.says(".talk-says") == "Writing");
     s.say("say Two");
     s.until("they stand there", |s| s.text().contains("say Two"));
     let here = s.window.nova.here().unwrap();
@@ -3299,7 +3299,7 @@ fn the_line_says_that_it_writes_while_more_words_wait() {
             seen.push(says);
         }
     }
-    assert_eq!((seen, looks > 9), (vec!["Writing the answer".to_owned()], true), "{looks} looks");
+    assert_eq!((seen, looks > 9), (vec!["Writing".to_owned()], true), "{looks} looks");
 }
 
 /// The program sends them in jerks, with up to 190 ms of nothing between two pieces, and three do it at the same time.
@@ -3410,7 +3410,7 @@ fn a_group_of_ones_own_is_made_filled_named_and_taken_away() {
     s.types("Launch");
     s.key(Key::Enter, Modifiers::default());
     s.until("its name", |s| s.says(".group .fades") == "Launch");
-    right(&mut s, "[id^=\"side-\"]", "Put in a group");
+    right(&mut s, "[id^=\"side-\"]", "Add to group");
     s.choose("Launch");
     s.until("it is in it", |s| s.all("[id^=\"in-\"]").len() == 1 && s.all("[id^=\"side-\"]").is_empty());
     s.press(".group");
@@ -3420,7 +3420,7 @@ fn a_group_of_ones_own_is_made_filled_named_and_taken_away() {
     s.types("Release");
     s.key(Key::Enter, Modifiers::default());
     s.until("its other name", |s| s.says(".group").contains("Release"));
-    right(&mut s, ".group", "Remove the group, keep its sessions");
+    right(&mut s, ".group", "Remove group, keep sessions");
     s.until("it is in Default again", |s| s.all(".group").is_empty() && s.all("[id^=\"side-\"]").len() == 1);
 }
 
@@ -3461,7 +3461,7 @@ fn a_session_on_a_replaced_computer_can_drop_its_pending_changes() {
     s.run(300.0);
     // Not at 900: the list folds away there, and its menu with it.
     s.shots("read", &[(1440.0, 900.0)], 500.0);
-    s.choose("Forget what was not sent");
+    s.choose("Discard unsent changes");
     s.until("the original name", |s| names(s).iter().any(|name| name.contains("Review")));
 }
 
@@ -3472,7 +3472,7 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     rested(&mut s, "The second");
     s.until("both", |s| names(s).len() == 2);
     assert!(names(&s)[0].contains("second"), "what was used last: {:?}", names(&s));
-    right(&mut s, ".line:last-child .what", "Pin on top");
+    right(&mut s, ".line:last-child .what", "Pin");
     s.until("it is on top", |s| names(s)[0].contains("first"));
     assert_eq!(s.says(".pins"), "Pinned", "and says so");
     let pin = s.all(".session .pin")[0];
@@ -3512,7 +3512,7 @@ fn a_session_gets_another_name_with_two_presses_or_f2_and_its_tab_has_the_same_m
     s.types("Second");
     s.key(Key::Enter, Modifiers::default());
     s.until("its other name", |s| names(s) == ["Second"]);
-    right(&mut s, ".tab.on", "Pin on top");
+    right(&mut s, ".tab.on", "Pin");
     s.until("it is pinned", |s| s.says(".pins") == "Pinned");
 }
 
@@ -3577,9 +3577,9 @@ fn what_else_a_pane_can_do_is_under_its_three_dots() {
     choose(&mut s, "New session below");
     let [a, b] = [0, 1].map(|i| s.window.ui.rect(s.all(".pane")[i]).raw());
     assert!(b.y > a.y && a.x == b.x, "one over the other: {a:?} {b:?}");
-    choose(&mut s, "Fill the room");
+    choose(&mut s, "Expand pane");
     assert_eq!(s.all(".pane").len(), 1);
-    choose(&mut s, "Back to its place");
+    choose(&mut s, "Exit full size");
     assert_eq!(s.all(".pane").len(), 2);
     choose(&mut s, "Settle");
     s.until("it is settled", |s| s.all(".list .session").is_empty());
@@ -3628,7 +3628,7 @@ fn show_from_fill(wide: f32) {
     s.press(".side-turns");
     s.run(400.0);
     assert_eq!(s.all(".tool.on").len(), 1);
-    pane_menu(&mut s, "Fill the room");
+    pane_menu(&mut s, "Expand pane");
     s.window.ui.set_viewport(wide, 900.0, 1.0);
     s.run(400.0);
     assert!(s.window.nova.large());
@@ -3713,11 +3713,11 @@ fn leaving_fill_from_the_menu_returns_the_keyboard_to_the_talk() {
         assert_eq!(s.window.nova.large(), full);
         assert!(focused(&s));
     }
-    pane_menu(&mut s, "Fill the room");
+    pane_menu(&mut s, "Expand pane");
     assert!(s.window.nova.large());
     let filled = focused(&s);
     s.still("fill-focus-before");
-    pane_menu(&mut s, "Back to its place");
+    pane_menu(&mut s, "Exit full size");
     let restored = focused(&s);
     s.types("Next order");
     s.still("fill-focus-after");

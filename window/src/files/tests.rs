@@ -979,7 +979,7 @@ fn a_site_beside_the_talk_says_when_its_server_is_gone_and_comes_back_with_it() 
     assert!(s.all(".page-trouble").is_empty(), "what one saw stays");
     // One loads it anew, in vain.
     let page = s.window.nova.desk.things().find(|it| matches!(it.kind, Kind::Page { .. })).unwrap().id;
-    crate::pages::tests::hears(&mut s, page, nova_pages::News::Failed("The site does not answer.".into()));
+    crate::pages::tests::hears(&mut s, page, nova_pages::News::Failed("The site isn't responding.".into()));
     let again = |s: &Screen| crate::pages::did(&s.window.nova).iter().filter(|it| it.1 == "again").count();
     let was = again(&s);
     let back = serves_at(site.port);
@@ -1051,7 +1051,7 @@ fn one_thing_is_kept_over_the_box_until_one_takes_it_down() {
     let keeps = |s: &mut Screen, n: usize| {
         s.press_with(s.all(".made-go")[n], PointerButton::Secondary);
         s.run(200.0);
-        s.choose("Keep in sight");
+        s.choose("Pin");
         s.run(200.0);
     };
     keeps(&mut s, 1);
@@ -1096,9 +1096,9 @@ fn the_menu_of_a_thing_keeps_it_in_sight_and_the_pill_says_whether_it_runs() {
     let go = s.one(".made-go");
     s.press_with(go, PointerButton::Secondary);
     s.run(200.0);
-    s.choose("Keep in sight");
+    s.choose("Pin");
     s.run(200.0);
-    assert_eq!((s.says(".kept-pill .fades"), s.says(".kept-pill .helper-time")), ("Training".into(), "Runs".into()));
+    assert_eq!((s.says(".kept-pill .fades"), s.says(".kept-pill .helper-time")), ("Training".into(), "Running".into()));
     site.end();
     s.until("that it stopped", |s| s.says(".kept-pill .helper-time") == "Stopped");
 }
@@ -1414,7 +1414,7 @@ fn a_report_is_set_for_reading() {
     let text = s.one(".file-column .md");
     let wide = s.rect(text)[2];
     assert!((676.0..=720.0).contains(&wide), "a column to read in, and it is {wide}");
-    button(&mut s, "Open large");
+    button(&mut s, "Expand");
     s.run(200.0);
     assert_eq!(s.all(".file-heading").len(), 7);
     assert_eq!(s.all(".file-column table").len(), 1);
@@ -1432,7 +1432,7 @@ fn a_markdown_file_stands_in_the_middle_of_its_pane_and_begins_with_its_title() 
     let says = format!("---\nname: shop\nowner: Kim\n---\n{REPORT}");
     let (mut s, _) = opened("report.md", says.as_bytes(), ".file-column h1");
     assert!(!s.says(".file-column").contains("owner"), "{}", s.says(".file-column"));
-    button(&mut s, "Open large");
+    button(&mut s, "Expand");
     let mut beside = false;
     for wide in [900.0, 1440.0, 1700.0, 2200.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -1446,7 +1446,7 @@ fn a_markdown_file_stands_in_the_middle_of_its_pane_and_begins_with_its_title() 
         beside |= side[2] > 0.0;
     }
     assert!(beside, "in a wide one they stand there");
-    button(&mut s, "As text");
+    button(&mut s, "Source");
     s.until("its text", |s| s.says(".file-room").contains("owner: Kim"));
 }
 
@@ -1575,7 +1575,7 @@ fn escape_brings_a_large_page_back_too() {
     let (mut s, _) = opened("shop.html", b"Tea", ".file-room .web");
     let escape = nova_pages::Chord { key: 0x1b, ctrl: false, shift: false, alt: false };
     assert!(!crate::pages::ours(escape));
-    button(&mut s, "Open large");
+    button(&mut s, "Expand");
     assert!(crate::pages::ours(escape));
     crate::pages::from_page(&mut s.window.nova, escape);
     s.run(100.0);
@@ -1744,10 +1744,10 @@ fn a_link_leads_to_what_is_not_set_yet() {
 #[test]
 fn what_it_looks_like_and_its_text_are_one_press_apart() {
     let (mut s, _) = opened("report.md", REPORT.as_bytes(), ".file-column h1");
-    button(&mut s, "As text");
+    button(&mut s, "Source");
     s.until("its text", |s| s.says(".file-code").contains("# The shop in winter"));
     assert!(s.all(".file-column").is_empty());
-    button(&mut s, "As it looks");
+    button(&mut s, "Preview");
     s.until("how it looks", |s| !s.all(".file-column h1").is_empty());
     assert!(s.all(".file-code").is_empty());
 }
@@ -1921,7 +1921,7 @@ fn a_small_picture_stays_with_its_card_and_goes_a_while_after_it() {
 #[test]
 fn a_file_whose_tab_was_closed_comes_back_as_one_left_it() {
     let (mut s, _) = opened("report.md", REPORT.as_bytes(), ".file-column h1");
-    button(&mut s, "As text");
+    button(&mut s, "Source");
     s.until("its text", |s| !s.all("[aria-label=\"As it looks\"]").is_empty() && read_files(s) == 1);
     let thing = file(&s);
     let tab = s.window.nova.desk.tab().unwrap().id;
@@ -2210,7 +2210,7 @@ fn its_menu_has_what_one_does_with_a_file() {
     s.press_with(more, PointerButton::Primary);
     s.run(200.0);
     assert!(!s.says(".pop").contains("address") && !s.says(".pop").contains("browser"), "{}", s.says(".pop"));
-    s.choose("Open in its own program");
+    s.choose("Open in default app");
     s.run(32.0);
     assert_eq!(s.window.nova.went, [went("open", &work.join("report.md"))]);
 }
@@ -2267,10 +2267,10 @@ fn pictures() {
             s.run(600.0);
             s.picture(&folder.join(format!("{name}-further.png")));
             // Alone and wide its headings stand at the side.
-            button(&mut s, "Open large");
+            button(&mut s, "Expand");
             s.run(400.0);
             s.picture(&folder.join(format!("{name}-large.png")));
-            button(&mut s, "Back to its place");
+            button(&mut s, "Exit full size");
             s.window.ui.set_viewport(1920.0, 1080.0, 2.0);
             s.press(".shuts");
             s.run(400.0);

@@ -1867,7 +1867,7 @@ mod failed_lists {
     use super::*;
     use tokio::time::{Duration, Instant, sleep_until};
 
-    const NOTICE: &str = "Nova cannot see whether your command still runs.";
+    const NOTICE: &str = "Nova can't tell if your command is still running.";
 
     fn notices(desk: &Desk) -> usize {
         desk.told()

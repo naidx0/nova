@@ -32,10 +32,10 @@ fn each_kind_of_item_says_how_large_it_is() {
     w.app.desk.typed(t, &SECRET.repeat(2_000));
     w.rest();
     for (what, many, least) in [
-        ("steps in talks", 2, 20_000 * SECRET.len()),
-        ("words of agents", 1, 5_000 * SECRET.len()),
+        ("steps in sessions", 2, 20_000 * SECRET.len()),
+        ("text from agents", 1, 5_000 * SECRET.len()),
         ("thoughts", 1, 1_000 * SECRET.len()),
-        ("what is typed", 1, 2_000 * SECRET.len()),
+        ("drafts", 1, 2_000 * SECRET.len()),
     ] {
         let (had, bytes) = of(&w, what);
         // What stands around it is small beside it. What is typed is there twice: in the box, and as its computer knows it.

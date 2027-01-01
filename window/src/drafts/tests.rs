@@ -318,7 +318,7 @@ fn a_new_session_begins_where_it_can_have_what_is_given() {
     s.run(300.0);
     let View::New(new) = s.window.nova.desk.front() else { panic!("no new session") };
     let desk = &s.window.nova.desk;
-    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Given to the new session")));
+    assert_eq!((desk.paper(new).files.len(), s.window.nova.note()), (1, Some("Sent to the new session")));
     assert!(desk.on_one_computer(terminal, new) && desk.project_of(new) == desk.project_of(terminal));
 }
 

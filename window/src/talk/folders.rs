@@ -121,11 +121,13 @@ impl Folders {
             .map(|it| &**it)
             .collect();
         match &*those {
-            _ if self.walks => "Looking.".into(),
+            _ if self.walks => "Searching.".into(),
             _ if self.denied => "No access to Documents.".into(),
-            [] => "No folder has this name.".into(),
-            [one] => format!("Not found. Nova looks in {one} once you work there."),
-            [all @ .., last] => format!("Not found. Nova looks in {} and {last} once you work there.", all.join(", ")),
+            [] => "No matching folders.".into(),
+            [one] => format!("No match. Nova can search {one} once you have a session there."),
+            [all @ .., last] => {
+                format!("No match. Nova can search {} and {last} once you have a session there.", all.join(", "))
+            }
         }
     }
 }
@@ -493,7 +495,10 @@ mod tests {
         let mut none = walked(home.path());
         assert_eq!(found(&none), ["work/shop", "work/Documents/shop"], "one that is only called so asks for nothing");
         none.closed.sort();
-        assert_eq!(none.says(), "Not found. Nova looks in Desktop, Documents and Downloads once you work there.");
+        assert_eq!(
+            none.says(),
+            "No match. Nova can search Desktop, Documents and Downloads once you have a session there."
+        );
         let known = vec![home.path().join("Documents/code/tea")];
         let some = walks(vec![home.path().into()], Folders { known, ..Folders::default() });
         assert_eq!(
@@ -752,7 +757,7 @@ mod finder_tests {
         s.until("the engine", |s| s.window.nova.desk.nova().is_some());
         crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
         s.run(200.0);
-        s.choose("Open a folder");
+        s.choose("Open folder");
         s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
         s.window.nova.my::<Folders>().denied = true;
         s.run(64.0);
@@ -761,7 +766,7 @@ mod finder_tests {
         assert_eq!(s.says(".models-none"), "No access to Documents.");
         s.takes_all();
         s.does(InputEvent::Text("~/nowhere".into()));
-        s.until("the disk answers", |s| s.says(".models-none") == "This folder is not there.");
+        s.until("the disk answers", |s| s.says(".models-none") == "Can't find this folder.");
     }
 
     /// The hand is on Enter while the first walk through the disk goes on.
@@ -773,7 +778,7 @@ mod finder_tests {
         s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
         s.window.nova.my::<Folders>().walks = true;
         s.types("invoices");
-        assert_eq!(s.says(".models-none"), "Looking.");
+        assert_eq!(s.says(".models-none"), "Searching.");
         assert!(s.all(".folder-row.on").is_empty(), "only the way of the system stands there, and nobody chose it");
         let enter = |s: &mut Screen| {
             let (key, mods) = (Key::Enter, Modifiers::default());
@@ -842,7 +847,7 @@ mod finder_tests {
         s.until("the engine", |s| s.window.nova.desk.nova().is_some());
         crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
         s.run(200.0);
-        s.choose("Open a folder");
+        s.choose("Open folder");
         s.until("the disk was walked", |s| s.window.nova.see::<Folders>().done.is_some());
         let comes = |s: &mut Screen, names: &[&str]| {
             let all = names.iter().map(|it| s.folder().join("disk").join(it).display().to_string()).collect();
@@ -884,7 +889,7 @@ mod finder_tests {
         s.run(100.0);
         crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
         s.run(200.0);
-        s.choose("Open a folder");
+        s.choose("Open folder");
         s.run(200.0);
         assert!(s.window.nova.take_dialogs().is_empty());
         // The first time they stand as they are found, and then in their order.
@@ -893,7 +898,7 @@ mod finder_tests {
         s.run(300.0);
         crate::left::change::list(&mut s.window.nova, crate::float::Under::Point(60.0, 150.0));
         s.run(200.0);
-        s.choose("Open a folder");
+        s.choose("Open folder");
         s.run(200.0);
         let rows = s.each(".sheet:not(.bye) .folder-name");
         #[cfg(unix)]

@@ -206,15 +206,15 @@ pub unsafe fn heard() {
 /// The system draws this one, so it can be seen. `soon`: Nova opens by itself when nobody answers.
 pub fn question(soon: bool) -> MessageBox {
     let (message, again) = if soon {
-        ("The graphics card stopped. Nova opens again in a moment.", "Open Nova now")
+        ("The graphics card stopped responding. Nova will reopen in a moment.", "Open Nova now")
     } else {
-        ("Nova cannot draw its window, because the graphics card stopped.", "Open Nova again")
+        ("Nova can't show its window because the graphics card stopped responding.", "Reopen Nova")
     };
     MessageBox {
         kind: MessageKind::Warning,
         title: Some("Nova".into()),
         message: message.into(),
-        detail: Some("Your agents work on.".into()),
+        detail: Some("Your agents keep working.".into()),
         buttons: vec![again.into(), "Close".into()],
         default: 0,
         cancel: Some(1),
@@ -255,7 +255,7 @@ pub fn start() {
     #[cfg(all(windows, feature = "harness"))]
     crate::setup::report_release("before restart");
     if let Err(why) = nova_first::alone(|| nova_first::lean(&mut again).spawn()) {
-        eprintln!("Nova did not open again: {why}");
+        eprintln!("Nova didn't reopen: {why}");
     }
 }
 
@@ -340,7 +340,7 @@ mod tests {
         assert_eq!(turns(&[FIRST, SECOND]), [None, Some(Turn::Asks(true))]);
         assert_eq!(turns(&[FIRST, SECOND]), [None; 2], "one question is enough");
         assert_eq!(turns(&[FIRST]), [Some(Turn::Asks(true)), None]);
-        assert!(question(true).message.contains("opens again in a moment"));
+        assert!(question(true).message.contains("The graphics card stopped responding. Nova will reopen in a moment."));
     }
 
     #[test]

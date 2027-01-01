@@ -15,9 +15,9 @@ use crate::press::{Press, opens, press, soon};
 use crate::start::Icon;
 use crate::{clock, marks, pages, rove};
 
-pub const NAME: &str = "What goes on";
+pub const NAME: &str = "Activity";
 /// Of a command of which nothing else is known.
-pub const RUNS: &str = "Runs";
+pub const RUNS: &str = "Running";
 
 pub struct Line {
     pub key: String,
@@ -133,7 +133,7 @@ impl Going {
         let of = if self.pages.is_empty() { &self.earlier } else { &self.pages };
         let kinds = [
             (false, Icon::Globe, if self.pages.is_empty() { "Earlier pages" } else { "Pages" }, pages, of),
-            (true, Icon::Terminal, "Commands that run on", self.runs.len().to_string(), &self.runs),
+            (true, Icon::Terminal, "Running commands", self.runs.len().to_string(), &self.runs),
         ];
         ui!(retain doc, at =>
             <span class="over-kinds">
@@ -148,7 +148,7 @@ impl Going {
 
 /// What runs without its turn, whichever agent left it, with how much it holds and its Stop.
 fn of_job(nova: &Nova, it: &Job, name: String) -> Line {
-    let runs = || it.ports.first().map_or_else(|| RUNS.into(), |it| format!("Runs on port {}", it.port));
+    let runs = || it.ports.first().map_or_else(|| RUNS.into(), |it| format!("Running on port {}", it.port));
     let (talk, id, call, on) = (it.thing, it.id, it.call, it.state == JobState::Stopped);
     let does = press(move |n| n.act(|d| d.turn_job(talk, id, on)));
     let end = End { sign: (!on).then_some(Icon::X), says: if on { AGAIN } else { words::STOP_COMMAND }, does };
@@ -221,7 +221,7 @@ impl Area for List {
         // What was pressed stays under the pointer: the menu grows upwards, so they come over it.
         let lines: Vec<_> = now.into_iter().chain(past.into_iter().filter(|_| shown)).collect();
         let name = match (self.runs, now_any) {
-            (true, _) => "Commands that run on",
+            (true, _) => "Running commands",
             (false, true) => "Pages",
             (false, false) => "Earlier pages",
         };

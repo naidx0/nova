@@ -86,7 +86,7 @@ fn a_server_that_was_left_behind_is_stopped_from_its_line_and_started_again() {
     hears(&mut s, &[Job { state: JobState::Stopped, ..one.clone() }]);
     assert_eq!(
         (s.says(".behind-says"), s.each(".left-behind button")),
-        ("Model server stopped".into(), vec!["Start again".into()])
+        ("Model server stopped".into(), vec!["Restart".into()])
     );
     crate::nova::WALL.set(Some(began + 10_100));
     s.run(1_500.0);
@@ -118,7 +118,7 @@ fn the_list_of_a_session_says_how_much_each_holds_whichever_agent_left_it() {
     let stop = s.all(".going-end")[1];
     s.press_with(stop, PointerButton::Primary);
     hears(&mut s, &[shop, Job { state: JobState::Stopped, ..other }]);
-    assert_eq!(s.window.ui.text_content(s.all(".going-end")[1]), "Start again");
+    assert_eq!(s.window.ui.text_content(s.all(".going-end")[1]), "Restart");
 }
 
 /// What holds much and nobody uses stands first there as well, the largest above, and nothing moves under a hand.
@@ -315,7 +315,10 @@ fn what_was_left_behind_gives_way_to_a_line_that_says_why_nothing_goes_on() {
     let works = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
     let until = Some(crate::nova::now() + HOUR);
     let stands = [
-        ("room", Thing { waits: true, lacks: Some(Lacks::Memory), line: "Waits for memory".into(), ..works.clone() }),
+        (
+            "room",
+            Thing { waits: true, lacks: Some(Lacks::Memory), line: "Waiting for free memory".into(), ..works.clone() },
+        ),
         ("plan", Thing { waits: true, limit: Some(AtLimit { until }), ..works }),
         ("away", Thing { on: Some(Box::new(on)), ..was.clone() }),
     ];

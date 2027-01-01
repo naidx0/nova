@@ -179,7 +179,7 @@ pub fn show(nova: &mut Nova) {
         let wrote = std::fs::write(&to, head + &says(&owners(doc, nova), heap(), &beside()));
         post.send(move |n: &mut Nova| {
             if let Err(why) = wrote {
-                return n.tell(format!("Nova cannot write into its folder: {why}"));
+                return n.tell(format!("Nova can't write to its folder: {why}"));
             }
             let Some((url, name)) = nova_model::files::there(&to) else { return };
             n.act(|d| {
@@ -248,7 +248,7 @@ mod tests {
         s.until("an answer", |s| s.says(".answer").contains("till") && s.window.nova.desk.running().is_empty());
         s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
         s.types("what takes memory");
-        s.until("it is found", |s| s.says(".hit.on .name") == "What Nova keeps in memory");
+        s.until("it is found", |s| s.says(".hit.on .name") == "Nova's memory use");
         s.key(Key::Enter, Modifiers::default());
         let file = s.folder().join("memory.txt");
         s.until("its tab", |s| {

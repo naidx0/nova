@@ -69,10 +69,10 @@ fn a_file_from_outside_is_let_go_on_a_session_in_the_list() {
     let path = file(&s, "prices.txt");
     let at = over(&mut s, all[0]);
     comes(&mut s, at, 1);
-    assert_eq!((s.says(".gives-to"), s.all(".window-takes").len()), ("Give to Till".into(), 0));
+    assert_eq!((s.says(".gives-to"), s.all(".window-takes").len()), ("Send to Till".into(), 0));
     drops(&mut s, at, &[&path]);
     assert_eq!(files(&s, all[0]), [path.display().to_string()]);
-    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Thing(all[1]), Some("Given to Till")));
+    assert_eq!((s.window.nova.desk.front(), s.window.nova.note()), (View::Thing(all[1]), Some("Sent to Till")));
     assert_eq!(s.window.nova.desk.tabs().len(), 2, "and no new session has it too");
     nothing_is_left(&s);
     s.press("#note-undo");
@@ -170,7 +170,7 @@ fn files_go_to_whom_one_read_when_the_list_changes_in_the_middle() {
         d.front().thing().unwrap()
     });
     s.run(600.0);
-    assert_eq!(s.says(".gives-to"), "Give to Till");
+    assert_eq!(s.says(".gives-to"), "Send to Till");
     drops(&mut s, at, &[&path]);
     assert_eq!((files(&s, all[0]).len(), files(&s, all[1]).len(), files(&s, new).len()), (1, 0, 0));
     nothing_is_left(&s);
@@ -221,7 +221,7 @@ fn a_file_goes_from_an_answer_to_another_session() {
     let (from, to) = (s.middle(card), over(&mut s, other));
     s.carries(from, to);
     assert_eq!(s.says(".carried .fades:not(.gives-to)"), "notes.md");
-    assert_eq!(s.says(".gives-to"), "Give to Till on one page");
+    assert_eq!(s.says(".gives-to"), "Send to Till on one page");
     s.key(Key::Escape, Modifiers::default());
     s.run(400.0);
     assert_eq!((files(&s, other).len(), s.all(".carried").len()), (0, 0));

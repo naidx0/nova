@@ -44,15 +44,15 @@ pub fn of(nova: &Nova, id: ThingId) -> Option<Unsent> {
     let all: Vec<_> = files.iter().filter(|it| *it != ROUTINE).map(kind).collect();
     let letters = all.iter().position(|it| it.0 == Icon::Inbox);
     let Some((sign, what)) = all.get(letters.unwrap_or(0)).copied() else {
-        let says = "Words are not sent yet".into();
+        let says = "Unsent message".into();
         return (!text.trim().is_empty()).then_some(Unsent { sign: Icon::Pencil, says });
     };
     let alike = all.iter().all(|it| it.1 == what);
     let says = match all.len() {
-        1 if what.is_empty() => "Something from the Inbox is not sent yet".into(),
-        1 => format!("A {what} is not sent yet"),
-        many if alike && !what.is_empty() => format!("{many} {what}s are not sent yet"),
-        many => format!("{many} things are not sent yet"),
+        1 if what.is_empty() => "Unsent Inbox item".into(),
+        1 => format!("Unsent {what}"),
+        many if alike && !what.is_empty() => format!("{many} unsent {what}s"),
+        many => format!("{many} unsent items"),
     };
     Some(Unsent { sign, says })
 }

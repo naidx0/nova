@@ -753,11 +753,11 @@ fn a_choice_says_what_its_agent_would_take() {
     s.run(300.0);
     let all = s.each(".part-pick");
     assert_eq!(all.len(), 3, "{}", s.text());
-    assert!(all[0].contains("Loft") && all[0].contains("My advice") && !all[0].contains('*'), "{all:?}");
+    assert!(all[0].contains("Loft") && all[0].contains("Recommended") && !all[0].contains('*'), "{all:?}");
     for word in ["\u{20ac}320", "40", "until six"] {
         assert!(all[0].contains(word), "{word}: {all:?}");
     }
-    assert!(!all[1].contains("My advice") && !all[2].contains("My advice"), "{all:?}");
+    assert!(!all[1].contains("Recommended") && !all[2].contains("Recommended"), "{all:?}");
     s.press_with(s.all(".part-pick")[0], PointerButton::Primary);
     s.press("[data-does=send-picks]");
     // The first message of the talk can be in sight as well.

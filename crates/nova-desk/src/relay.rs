@@ -10,10 +10,10 @@ use std::collections::HashMap;
 
 use crate::{Asked, Desk, Reach, Said, Show, View};
 
-pub const ELSEWHERE: &str = "Go on elsewhere";
-pub const START_ELSEWHERE: &str = "Start elsewhere";
+pub const ELSEWHERE: &str = "Continue on another computer";
+pub const START_ELSEWHERE: &str = "Start on another computer";
 /// Before "Start now", where memory is what is missing.
-const MAY_SLOW: &str = "Other programs may get slow";
+const MAY_SLOW: &str = "Other apps may slow down";
 /// Another computer gets room, or loses it, and nobody tells of that.
 const ROOM_CHANGES: Ms = 15_000;
 
@@ -217,10 +217,10 @@ impl Desk {
         let (_, relay, _) = self.sent(it).filter(|_| it.from.is_some())?;
         if relay.to.is_some() {
             let now = self.at_last(it);
-            let head = now.map_or("Goes on elsewhere".into(), |now| match self.works_at(now.id) {
-                at if at.is_empty() => "Goes on elsewhere".into(),
+            let head = now.map_or("Continuing on another computer".into(), |now| match self.works_at(now.id) {
+                at if at.is_empty() => "Continuing on another computer".into(),
                 at if now.stands(Ms::MIN) == Fares::Done => format!("Finished on {at}"),
-                at => format!("Goes on on {at}"),
+                at => format!("Continuing on {at}"),
             });
             let far = now.and_then(|now| Some(progress(self.sent(now)?.1))).filter(|it| !it.is_empty());
             let far = now.map(|now| far.map_or_else(|| now.name.clone(), |far| format!("{}, {far}", now.name)));
@@ -235,9 +235,10 @@ impl Desk {
             let stands = if it.stands(Ms::MIN) == (Fares::Stopped { failed: true }) { "Failed" } else { "Stopped" };
             let away = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
             let gone = self.gone_at(id).or(away.then_some(Gone::Away));
-            let away = away.then(|| format!("{} is away", self.works_at(id)));
+            let away = away.then(|| format!("{} is offline", self.works_at(id)));
             let head = self.absent_from(id).map(|it| it.says()).or(away).unwrap_or_else(|| stands.into());
-            let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
+            let says =
+                if far.is_empty() { "It left no task list, so the next helper checks first".into() } else { far };
             // There is no press then, so the line says why.
             let says = match &self.places_for(id)[..] {
                 [Place { name, why: Some(why), .. }] => format!("{says}. {name}: {why}"),
@@ -246,7 +247,7 @@ impl Desk {
             return Some(Stands { head, says, made: self.made_like(id), gone, next: Next::Elsewhere });
         }
         if let Some((at, asks)) = self.yes_at(id) {
-            let head = format!("Waits for a yes at {at}");
+            let head = format!("Waiting for your approval on {at}");
             let (made, gone) = (self.made_like(id), self.gone_at(id));
             return Some(Stands { head, says: asks.into(), made, gone, next: Next::Waits });
         }
@@ -274,9 +275,9 @@ impl Desk {
             _ => false,
         });
         if wrote && at(old) != at(now) {
-            Some(format!("What it wrote lies on {}", self.works_at(old.id)))
+            Some(format!("Its changes are on {}", self.works_at(old.id)))
         } else {
-            (wrote && old.copy.is_some()).then(|| "What it wrote lies in its own copy".into())
+            (wrote && old.copy.is_some()).then(|| "Its changes are in a separate copy".into())
         }
     }
 
@@ -319,8 +320,8 @@ impl Desk {
         }
         match &self.places_for(id)[..] {
             [] | [Place { why: Some(_), .. }] => None,
-            [it] if here(it) => Some(("Go on here".into(), Some(it.host))),
-            [it] => Some((format!("Go on at {}", it.name), Some(it.host))),
+            [it] if here(it) => Some(("Continue here".into(), Some(it.host))),
+            [it] => Some((format!("Continue on {}", it.name), Some(it.host))),
             _ => Some((ELSEWHERE.into(), None)),
         }
     }

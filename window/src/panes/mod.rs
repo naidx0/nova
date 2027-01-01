@@ -542,7 +542,7 @@ fn head(
     let leads = several && nova.desk.leads(id);
     // A page for itself has its line up here. In a side the names stand here, and the line below them.
     let file = files::of(nova, view);
-    let shuts = if tools.is_empty() { "Close the pane" } else { HIDES };
+    let shuts = if tools.is_empty() { "Close pane" } else { HIDES };
     let floats = !several && alone(nova, pane);
     // The talk of one who helps has its own arrow, to the list of them. One is enough.
     let listed = matches!(view, View::Helpers(of) if nova.desk.looked_at(of).is_some());
@@ -611,7 +611,7 @@ fn head(
             } else if tools.is_empty() {
                 if !floats { <h2 class="fades">{title(nova, view)}</h2> }
             } else {
-                <div class="tools" style:--active={active} role="tablist" aria-label="Beside the talk">
+                <div class="tools" style:--active={active} role="tablist" aria-label="Side pane">
                     for view in tools.iter().copied(), key = format!("{view:?}") {
                         <div class="tool-place">{|doc: &mut Document, at| tool(doc, at, nova, view, of, view == pane.view)}</div>
                     }
@@ -619,7 +619,7 @@ fn head(
                         <button id={format!("more-tools-{id}")} class="more-tabs more-tools" aria-haspopup="dialog" title={more_label.clone()}
                             aria-label={more_label} on:click={press(move |n| holds::open(n, of, Under::Below(format!("more-tools-{id}"))))}>{format!("+{overflow}")}<i:{Icon::ChevronDown12} class="small"/></button>
                     }
-                    <button id={format!("adds-{id}")} class="icon mid" title="Open one more" aria-label="Open one more" on:click={press(move |n| adds(n, id))}><i:plus/></button>
+                    <button id={format!("adds-{id}")} class="icon mid" title="Open another" aria-label="Open another" on:click={press(move |n| adds(n, id))}><i:plus/></button>
                 </div>
             }
             if let Some(thing) = thing {
@@ -691,10 +691,10 @@ fn split(nova: &mut Nova, id: PaneId, side: Side) {
 }
 
 /// One name for it, wherever it stands.
-pub const BESIDE_IT: &str = "New session beside";
+pub const BESIDE_IT: &str = "New session to the side";
 
-const HIDES: &str = "Hide the side";
-const SHOWS: &str = "Show the side";
+const HIDES: &str = "Hide side pane";
+const SHOWS: &str = "Show side pane";
 
 /// The button of a session: its side goes and comes as it was. With nothing in it, it begins with a new tab.
 fn turns(nova: &mut Nova, id: PaneId, shown: bool, waiting: Option<PaneId>) {
@@ -753,22 +753,23 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
             .chain(page.map(|it| {
                 pages::was_slow(nova, it).map(|says| item(Icon::Clock, says, move |n| pages::says_why(n, it)))
             }));
-    let (larger, fills) = if full { (Icon::Smaller, "Back to its place") } else { (Icon::Larger, "Fill the room") };
+    let (larger, fills) = if full { (Icon::Smaller, "Exit full size") } else { (Icon::Larger, "Expand pane") };
     let shared = thing.is_some_and(|it| rooms::of(nova, it).is_some());
     let people = thing.filter(|it| shared || rooms::local_session(nova, *it) && talks(nova, *it));
     // What it is, where it stands, and what ends it: three kinds of things, each by itself.
     let its = [
         thing.map(|it| item(Icon::Pencil, "Rename", move |n| change::name(n, Named::Session(it)))),
         people.map(|it| {
-            let line =
-                item(Icon::Users, if shared { "People in it" } else { "Invite somebody" }, move |n| rooms::open(n, it));
+            let line = item(Icon::Users, if shared { "People in this session" } else { "Invite people" }, move |n| {
+                rooms::open(n, it)
+            });
             if shared || rooms::invites(nova, it) {
                 line
             } else {
                 let why = if nova.desk.tells_own(it).is_some() {
-                    "Shares personal instructions"
+                    "This agent's setup shares your personal instructions"
                 } else {
-                    "Can leave the folder"
+                    "This agent can access files outside the folder"
                 };
                 line.sub(why).disabled(true)
             }
@@ -795,9 +796,9 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         Some(
             item(Icon::SplitBelow, "New session below", move |n| split(n, id, Side::Down)).keys(&here("Ctrl+Shift+D")),
         ),
-        nova.desk
-            .talk_of(id)
-            .map(|_| item(Icon::Globe, "A page beside it", move |n| n.act_then_type(|d| d.open_tool(id, Opens::Page)))),
+        nova.desk.talk_of(id).map(|_| {
+            item(Icon::Globe, "Open a page to the side", move |n| n.act_then_type(|d| d.open_tool(id, Opens::Page)))
+        }),
         larges::can_part(nova, whole).then(|| {
             item(Icon::ExternalLink, if tab.panes().len() > 1 { larges::PART_ALL } else { larges::PART }, move |n| {
                 larges::part(n, whole)
@@ -810,7 +811,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         thing.map(|it| item(Icon::Settle, words::SETTLE, move |n| n.act(|d| d.settle(it, true))).keys(&here("Ctrl+E"))),
         // The side has its own button to hide it.
         view.map(|view| {
-            let closes = if tool || leads { "Close the tab" } else { "Close the pane" };
+            let closes = if tool || leads { "Close tab" } else { "Close pane" };
             let ends = item(Icon::X, closes, move |n| {
                 n.act_then_type(|d| {
                     if tool {
@@ -826,7 +827,7 @@ fn more(nova: &mut Nova, id: PaneId, under: Under) {
         }),
     ];
     let all = in_groups([first.chain(its).collect(), place.into(), ends.into()]);
-    nova.menu(under, "What to do with the pane", all);
+    nova.menu(under, "Pane options", all);
 }
 
 /// The way back to a pane that does not fit beside the others, where every way back is: first, with an arrow.
@@ -834,7 +835,7 @@ fn to_other(doc: &mut Document, at: NodeId, nova: &Nova, other: &Pane) -> NodeId
     let id = other.id;
     let name = &*called(nova, other.view);
     ui!(retain doc, at =>
-        <button class="act bare other" title={format!("Go to {name}")} on:click={press(move |n| n.act_then_type(|d| { d.unfill(); d.focus_pane(id); }))}><i:arrow-left/><span class="fades">{nova_desk::short_name(name)}</span></button>
+        <button class="act bare other" title={format!("Open {name}")} on:click={press(move |n| n.act_then_type(|d| { d.unfill(); d.focus_pane(id); }))}><i:arrow-left/><span class="fades">{nova_desk::short_name(name)}</span></button>
     )
 }
 
@@ -899,7 +900,7 @@ fn beside(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     grip(
         doc,
         at,
-        ("divider", "Between the list and the panes", false, 16.0),
+        ("divider", "Resize the sidebar", false, 16.0),
         move |_, _| now,
         |doc, _, wide| {
             soon(doc, move |n| {
@@ -926,7 +927,7 @@ fn divider(
         let room = doc.closest(grip, ".panes").map_or_else(Rect::default, |it| doc.rect(it).raw());
         (share, if down { room.h * area.h } else { room.w * area.w })
     };
-    grip(doc, at, ("divider", "Between two panes", down, 0.02), now, move |doc, _, share| {
+    grip(doc, at, ("divider", "Resize panes", down, 0.02), now, move |doc, _, share| {
         soon(doc, move |n| {
             n.act(|d| if let Some(it) = share { d.share(id, it.min(most).max(least)) } else { d.share_again(id) })
         });

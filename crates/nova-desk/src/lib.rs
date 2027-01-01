@@ -4134,7 +4134,7 @@ impl Desk {
         let (lines, no) = Some(self.lines_to_come(thing, row)).filter(|it| it.0 > 0)?;
         let away = self.comes_when(thing);
         let comes = away.is_none() && !no;
-        let why = away.unwrap_or_else(|| if no { "could not be read" } else { "are on their way" }.into());
+        let why = away.unwrap_or_else(|| if no { "couldn't be loaded" } else { "are loading" }.into());
         Some((format!("{} {why}", words::many(lines, "more line", "more lines")), comes))
     }
 
@@ -4142,7 +4142,7 @@ impl Desk {
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
         // While only its line is made anew nobody knows that it is away.
-        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
+        (host.reach == Reach::Away).then(|| format!("load when {} is back online", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.

@@ -120,7 +120,7 @@ fn at_rest_there_are_five_and_one_press_for_all() {
     s.run(200.0);
     closes(&mut s);
     assert_eq!(names(&s), (0..5).map(name).collect::<Vec<_>>());
-    assert_eq!(s.each(&format!("{PAGE} h3")), ["Go on with"], "nothing else under them");
+    assert_eq!(s.each(&format!("{PAGE} h3")), ["Continue with"], "nothing else under them");
     assert_eq!(s.each(&format!("{PAGE} .all-sessions")), ["All sessions"]);
     assert_eq!((over_the_box(&mut s), down(&s)), (stood, 0.0), "the box is where it is with five");
 }
@@ -507,7 +507,7 @@ fn two_thousand() -> (Screen, Vec<Thing>) {
         .map(|n| {
             let made = now - n as i64 * 60_000;
             let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
-            let group = Some("All of them".into());
+            let group = Some("All helpers".into());
             let kind = Kind::Thread { pick: None };
             Thing { rev: 1, mark, group, ..Thing::new(ThingId::new(), space.id, kind, name(n), made) }
         })

@@ -46,10 +46,10 @@ fn an_agent_that_cannot_be_held_says_so_before_one_sends() {
         ("both", Rights::Reads, "", ""),
         ("asks", Rights::All, "", ""),
         ("asks", Rights::Asks, "", ""),
-        ("asks", Rights::Reads, "cannot only read", "Let agents ask first"),
+        ("asks", Rights::Reads, "no read-only mode", "Let agents ask first"),
         ("none", Rights::All, "", ""),
-        ("none", Rights::Asks, "cannot ask first", "Let agents do everything"),
-        ("none", Rights::Reads, "cannot only read", "Let agents do everything"),
+        ("none", Rights::Asks, "can't ask first", "Let agents run without asking"),
+        ("none", Rights::Reads, "no read-only mode", "Let agents run without asking"),
     ] {
         begins(&mut s, agent, rights);
         let line = if s.all(LINE).is_empty() { String::new() } else { s.says(LINE) };
@@ -77,7 +77,7 @@ fn both_ways_out_of_it_are_a_press_away() {
     s.tap(".pane.on .talk-held [data-does=\"other\"]");
     s.run(500.0);
     let heads = s.each(".models-of");
-    let rests = |name: &str| heads.iter().find(|it| it.starts_with(name)).unwrap().contains("cannot only read");
+    let rests = |name: &str| heads.iter().find(|it| it.starts_with(name)).unwrap().contains("no read-only mode");
     assert_eq!((rests("Both"), rests("Asks"), rests("None")), (false, true, true), "{heads:?}");
     s.still("held-models");
     s.key(Key::Escape, Modifiers::default());

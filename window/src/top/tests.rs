@@ -2625,5 +2625,5 @@ fn the_hint_of_a_tab_says_for_whom_it_waits() {
     assert!(says("title").contains("\nWaits for npm run build"), "{}", says("title"));
     assert!(says("aria-label").ends_with(", Waits for npm run build"), "{}", says("aria-label"));
     assert_eq!(s.window.ui.query_all_in(tab, ".held .ico").unwrap().len(), 1, "and its shape");
-    assert!(!s.window.ui.text_content(tab).contains("Waits"), "no word on it");
+    assert!(!s.window.ui.text_content(tab).contains("Waiting"), "no word on it");
 }

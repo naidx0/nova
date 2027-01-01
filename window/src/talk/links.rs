@@ -15,7 +15,7 @@ use crate::press::{hand, item, open, soon, taken};
 use crate::start::Icon;
 use crate::table::Taken;
 
-const FAR: &str = "It opens only on its own computer";
+const FAR: &str = "This only opens on its own computer";
 
 pub fn address(doc: &Document, at: NodeId) -> Option<String> {
     ["data-href", "href", "data-go"].iter().find_map(|name| Some(doc.attr(at, name)?.text()?.into_owned()))
@@ -96,11 +96,11 @@ pub fn signed(doc: &mut Document, at: NodeId) {
     }
     if words::offered(&to).is_some() {
         doc.add_class(at, "offered");
-        return doc.set_attr(at, "title", "Put it in the box");
+        return doc.set_attr(at, "title", "Add to message");
     }
     if let Some(place) = place(doc, at) {
         doc.add_class(at, "helper-named");
-        doc.set_attr(at, "title", "Go to its page");
+        doc.set_attr(at, "title", "Open");
         let sign = crate::signs::who(doc, at, place, false);
         doc.insert_before(at, sign, first);
     }
@@ -260,7 +260,7 @@ pub fn follow(nova: &mut Nova, thing: ThingId, link: &str) {
 
 pub(crate) fn open_file(nova: &mut Nova, thing: ThingId, link: &str, alone: bool) {
     if !files::open(nova, thing, link, alone) {
-        nova.tell(format!("{} is not there", words::short_path(&words::file_link(link).0)));
+        nova.tell(format!("Can't find {}", words::short_path(&words::file_link(link).0)));
     }
 }
 

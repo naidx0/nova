@@ -55,7 +55,7 @@ fn read_then() -> Read {
 
 /// So many, with names that no line has room for.
 fn many() -> Read {
-    let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
+    let long = "How the ferry to the island came to be what it is, told by those who built the project and by those who go with it every day of the year";
     let one = |n: u32| {
         let site =
             if n % 3 == 0 { "a-very-long-name-of-a-site-about-boats-and-harbours.example" } else { "harbour.example" };

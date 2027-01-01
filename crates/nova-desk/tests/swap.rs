@@ -303,8 +303,8 @@ fn the_talk_has_the_name_and_nothing_of_how_it_was_handed_over() {
     assert!(w.swap().is_some_and(|it| it.3));
     let says = w.says();
     assert_eq!(says[..2], ["said Mend it ".to_owned(), says[1].clone()]);
-    assert!(says[1].starts_with("said And this") && says[1].ends_with("answers next"), "{says:?}");
-    assert!(says[2].starts_with("said And that") && !says[2].contains("answers next"), "that one is at work: {says:?}");
+    assert!(says[1].starts_with("said And this") && says[1].ends_with("replies next"), "{says:?}");
+    assert!(says[2].starts_with("said And that") && !says[2].contains("replies next"), "that one is at work: {says:?}");
     assert_eq!(says.len(), 3, "nobody said the rest: {says:?}");
     w.all[0].add(
         w.talk,

@@ -54,7 +54,7 @@ pub fn listens(nova: &Nova, thing: ThingId) -> bool {
 /// Beside the round button.
 pub fn button(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let on = listens(nova, thing);
-    let title = if on { "Stop listening" } else { "Speak" };
+    let title = if on { "Stop dictation" } else { "Dictate" };
     ui!(retain doc, at =>
         <button id={format!("voice-{thing}")} class="icon mid with-tool voice" class:on={on} title={title} aria-label={title} aria-pressed={on.to_string()}
             on:click={press(move |n| turns(n, thing))}>if on { <i:hears/> } else { <i:mic/> }</button>

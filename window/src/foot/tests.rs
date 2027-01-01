@@ -361,7 +361,7 @@ fn a_session_in_the_activity_opens_and_what_it_runs_is_stopped() {
     let runs = s.each("#activity .foot-run");
     assert!(runs[0].ends_with("2.0 GB") && runs[1] == "npm run dev1.5 GB" && runs[2] == "Nova256 MB", "{runs:?}");
     s.press("#activity [aria-label^='Stop npm']");
-    s.until("the engine heard it", |s| s.text().contains("does not run here any more"));
+    s.until("the engine heard it", |s| s.text().contains("This is no longer running here."));
     assert_eq!(s.all("#activity").len(), 1, "who stops one may want to stop another");
     // While it works it can be stopped with one press, and one leads there.
     s.press("#says-memory");
@@ -1624,7 +1624,7 @@ fn what_fills_the_context_opens_over_its_number() {
             (number[0] + number[2] - more[0] - more[2]).abs() < 9.0 && more[1] + more[3] <= number[1],
             "{more:?} over {number:?} at {wide}"
         );
-        assert!(!s.says(".foot-more").contains("Shortened"), "nobody did that");
+        assert!(!s.says(".foot-more").contains("Compacted"), "nobody did that");
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(300.0);
     }

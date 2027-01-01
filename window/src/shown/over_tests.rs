@@ -232,7 +232,7 @@ fn a_card_says_when_its_agent_reads_the_answer_only_later() {
     hears.goes_on("go");
     let mut s = agent(&steps, &["cannot-steer"]);
     stands(&mut s);
-    assert_eq!(s.each(".over-card .ask-foot .ask-later"), ["Reads it when it is done"]);
+    assert_eq!(s.each(".over-card .ask-foot .ask-later"), ["Sends when the agent is done"]);
     s.goes_on("go");
     s.until("it is through", |s| s.window.nova.desk.running().is_empty());
     s.run(300.0);

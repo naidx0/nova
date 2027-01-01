@@ -187,7 +187,7 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
     ("holds_auto", When::Rests, "Auto, behind the three dots of its session", |s, _, _| {
         s.press(".pane.on [aria-label=More]");
         s.run(400.0);
-        s.choose("May: as in the settings");
+        s.choose("Permissions: default");
         s.run(400.0);
         let auto = s.each(".pop:not(.closing) .mi").iter().any(|it| it.trim().starts_with("Auto"));
         s.key(Key::Escape, Modifiers::default());
@@ -195,9 +195,9 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
         auto
     }),
     ("alone", When::Never, "Nova takes one that can for what happens by itself", nowhere),
-    ("rooms", When::Rests, "Invite somebody", |s, thing, _| rooms::invites(&s.window.nova, thing)),
+    ("rooms", When::Rests, "Invite people", |s, thing, _| rooms::invites(&s.window.nova, thing)),
     ("thinks", When::Never, "Nova asks whoever can, and nobody chooses that", nowhere),
-    ("offers", When::Rests, "whose plan Offer what to say next counts toward", |s, _, agent| {
+    ("offers", When::Rests, "whose plan Suggest what to write next counts toward", |s, _, agent| {
         let label = info(&s.window.nova.desk, agent).label.clone();
         s.window.nova.desk.setting("help-next").unwrap().about.contains(&label)
     }),
@@ -211,7 +211,7 @@ const PLACES: [(&str, When, &str, Offered); 23] = [
     }),
     ("own_first", When::Never, "whoever has the default has the name of that model in the box", nowhere),
     ("slashes", When::Never, "what it lists is what stands there", nowhere),
-    ("names", When::Rests, "Find a better name", |s, _, _| in_menu(s, "Find a better name")),
+    ("names", When::Rests, "Suggest a new name", |s, _, _| in_menu(s, "Suggest a new name")),
     ("accounts", When::Rests, "Add another account", |s, _, agent| s.window.nova.desk.accounts(0, agent).is_some()),
     ("signs_out", When::Rests, "Sign out", |s, _, agent| known::signs_out(info(&s.window.nova.desk, agent)).is_some()),
 ];
@@ -306,7 +306,7 @@ fn who_has_the_words_is_who_is_named() {
         s.types("Leave out the tea");
         s.key(Key::Enter, Modifiers::default());
         let note = s.window.nova.note().unwrap_or_default().to_owned();
-        assert!(note.contains("has your words"), "{note}");
+        assert!(note.contains("Sent to"), "{note}");
         assert_eq!(note.contains("Check the prices"), helper, "{agent}: {note}");
         // In its talk beside the session its box says it, too.
         let thing = s.window.nova.desk.things().find(|it| !it.inside && it.name.starts_with("Say I ask")).unwrap().id;
@@ -370,8 +370,8 @@ fn unavailable_invitation() -> Screen {
     s.until("the answer", |s| s.says(".pane.on .answer").contains("Here"));
     s.press(".pane.on [aria-label=More]");
     s.run(400.0);
-    assert!(s.says(".pop .mi").contains("Invite somebody"), "{}", s.text());
-    assert!(s.says(".pop .mi").contains("Shares personal instructions"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("Invite people"), "{}", s.text());
+    assert!(s.says(".pop .mi").contains("Includes your personal instructions"), "{}", s.text());
     s
 }
 
@@ -382,6 +382,6 @@ fn room_names_invitation_pictures() {
     for ground in ["night", "black"] {
         s.window.nova.act(|d| d.set("frame", ground));
         s.shots(&format!("names-invite-{ground}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
-        assert!(s.says(".pop .mi").contains("Shares personal instructions"));
+        assert!(s.says(".pop .mi").contains("Includes your personal instructions"));
     }
 }

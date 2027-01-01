@@ -73,7 +73,7 @@ fn the_arrow_has_what_is_open_and_five_that_were_closed_and_a_word_finds_an_olde
     assert_eq!(s.all(".all-tabs > .all-go").len(), 5, "what one wrote last time is gone");
     s.types("nothing");
     s.run(100.0);
-    assert!(s.all(".all-go").is_empty() && s.says(".all-tabs").contains("No tab here is called that"));
+    assert!(s.all(".all-go").is_empty() && s.says(".all-tabs").contains("No matching tabs"));
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn in_a_small_window_the_sweep_is_the_last_line_of_the_list() {
     s.press(at);
     s.run(300.0);
     let line = s.one("#sweep-here");
-    assert_eq!(s.says("#sweep-here"), "Close what nobody needs");
+    assert_eq!(s.says("#sweep-here"), "Close unused tabs");
     s.press_with(line, PointerButton::Primary);
     s.run(400.0);
     assert_eq!((open(&s, &all), s.all(".all-tabs:not(.bye)").len()), (0, 0));

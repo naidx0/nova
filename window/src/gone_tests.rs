@@ -11,7 +11,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is away, last seen 5 min ago. What you write goes out when it is back";
+const SAYS: &str = "Studio is offline, last seen 5 min ago. Messages send when it's back online";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -78,7 +78,7 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
             let said = |it| Some(ui.attr(it, name)?.text()?.to_string());
             all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
         }
-        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("not answering")), "nobody says it");
+        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("Nova isn't responding")), "nobody says it");
         let no = ["is away", "Away", "asleep"];
         let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
         lacks.so(place, wrong.is_empty(), (wrong, &all));
@@ -234,7 +234,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     // Nothing of this talk came before it went.
     lacks.so(
         "a talk that is not here says when",
-        s.each(".talk-later") == ["The conversation shows when Studio is back"],
+        s.each(".talk-later") == ["The session loads when Studio is back online"],
         s.each(".talk-later"),
     );
 
@@ -246,7 +246,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is away. What you write goes out when it is back"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is offline. Messages send when it's back online"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -287,7 +287,7 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
         "Studio is awayWhat you write goes out when it is back",
-        "Mac Studio is away. What you write goes out when it is back",
+        "Mac Studio is offline. Messages send when it's back online",
     );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
@@ -344,7 +344,7 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is offline. Messages send when it's back online"]);
 }
 
 /// In the list it is that sign, with one line at the end of the row and with two and three where the computer stands else. With
@@ -451,11 +451,14 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
         d.show_lines(Lines::Two);
     });
     s.run(500.0);
-    let says = "Mini is away, last seen 5 min ago";
+    let says = "Mini is offline, last seen 5 min ago";
     assert_eq!(s.all(&format!(".session:has(#side-{works}) .far .gone-is")).len(), 1, "{}", s.text());
-    assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
+    assert_eq!(
+        (s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))),
+        (vec!["Mini is offline".into()], says.into())
+    );
     let line = heard(&s, s.one(&format!("#side-{works}")));
-    assert!(line.contains(says) && !line.contains("waits here"), "{line}");
+    assert!(line.contains(says) && !line.contains("Your message is queued here. It sends automatically"), "{line}");
     assert!(s.all(".foot-away").is_empty(), "the one that it came from is there");
 }
 

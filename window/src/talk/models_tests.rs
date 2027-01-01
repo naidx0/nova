@@ -614,7 +614,7 @@ fn pictures_of_how_a_session_begins() {
     s.press(".pane.on [aria-label=More]");
     s.run(400.0);
     s.shot("beside-more");
-    s.choose("New session beside");
+    s.choose("New session to the side");
     s.run(900.0);
     s.shot("beside");
 }
@@ -673,7 +673,7 @@ fn a_model_is_for_its_chat_until_one_press_makes_it_the_one_of_new_chats() {
         s.run(500.0);
         assert!(s.all(".models-new").is_empty(), "{wide}: they begin with it already");
         takes(&mut s, "GPT-6.2 Sol");
-        assert_eq!(s.each(".models-new"), ["Use for new chats"], "{wide}");
+        assert_eq!(s.each(".models-new"), ["Use for new sessions"], "{wide}");
         // It stands on the line of its model, whose name stays whole beside it.
         let (press, name) = (s.one(".models-new"), s.one(".model-row:has(.models-new) .models-name"));
         assert_eq!(s.window.ui.text_content(name), "GPT-6.2 Sol");

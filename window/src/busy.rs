@@ -501,7 +501,7 @@ fn whoever_changes_their_mind_halfway_has_what_they_pressed_last() {
     let at = s.window.nova.desk.tab().unwrap().at;
     let talk = s.window.nova.desk.session_here().unwrap();
     let beside = Kind::Page { url: "https://example.test/beside".into(), profile: Profile::Mine };
-    s.window.nova.act_then_type(|d| d.page_beside(talk, beside, "Beside"));
+    s.window.nova.act_then_type(|d| d.page_beside(talk, beside, "To the side"));
     s.run(400.0);
     let was = s.window.nova.desk.aside(at);
     assert_eq!(was, Some(nova_desk::Aside::Shown));

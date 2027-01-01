@@ -44,13 +44,14 @@ fn an_agent_looks_for_a_service_and_goes_on_in_the_same_turn_when_i_allow_it() {
         "tool find_tool {{\"words\":\"{words} ticket\"}}\nhold\ntool find_tool {{\"words\":\"count\"}}\nsay After it"
     ));
     s.until("the offer", |s| s.says(".lacks").contains("would help here"));
-    assert!(s.says(".lacks").contains(&format!("It looked for \"{words} ticket\"")), "{}", s.says(".lacks"));
+    assert!(s.says(".lacks").contains(&format!("It searched for \"{words} ticket\"")), "{}", s.says(".lacks"));
     press(&mut s, ".lacks-yes");
     s.until("the browser", |s| went(s) == 1);
-    s.until("it waits", |s| s.says(".lacks").contains("Press Allow in your browser"));
+    s.until("it waits", |s| s.says(".lacks").contains("Click Allow in your browser"));
     allow(&s.window.nova.went[0]);
     s.until("it is there", |s| {
-        s.says(".lacks").contains("is connected") && s.says(".lacks").contains("1 tool. It goes on where it was.")
+        s.says(".lacks").contains("is connected")
+            && s.says(".lacks").contains("1 tool. The session continues where it stopped.")
     });
     let here = s.window.nova.here().unwrap();
     assert!(s.window.nova.desk.running().contains(&here), "the turn still goes on");
@@ -73,7 +74,7 @@ fn when_the_turn_is_over_the_agent_is_told_to_go_on() {
     s.until("the browser", |s| went(s) == 1);
     deny(&s.window.nova.went[0]);
     s.until("why not", |s| {
-        s.says(".lacks").contains("You did not allow Nova to connect.") && !s.all(".lacks-yes").is_empty()
+        s.says(".lacks").contains("You didn't allow Nova to connect.") && !s.all(".lacks-yes").is_empty()
     });
     press(&mut s, ".lacks-yes");
     s.until("the browser again", |s| went(s) == 2);
@@ -105,7 +106,7 @@ fn a_link_in_the_box_offers_its_service_before_it_is_sent() {
     let mut s = Screen::new();
     s.types("What is in https://linear.app/acme/issue/PAY-12");
     assert!(
-        s.says(".lacks").contains("Linear would help here") && s.says(".lacks").contains("To open the link you wrote")
+        s.says(".lacks").contains("Linear would help here") && s.says(".lacks").contains("Opens the link you entered")
     );
     s.does(InputEvent::Command(EditCommand::SelectAll));
     s.types("What is in https://example.com");
@@ -145,7 +146,7 @@ fn find_connects_a_service_by_a_few_letters() {
     // It fades, and the browser can be quicker than that.
     s.run(300.0);
     assert!(s.all(".find").is_empty());
-    assert!(s.says(".shop-need").contains("Press Allow in your browser"), "its row says what is next: {}", s.text());
+    assert!(s.says(".shop-need").contains("Click Allow in your browser"), "its row says what is next: {}", s.text());
     allow(&s.window.nova.went[0]);
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
     s.until("it is there", |s| s.works(&row));

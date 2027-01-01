@@ -250,7 +250,7 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         helpers(3)
     ));
     s.watch();
-    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building it"));
+    s.until("all of it", |s| s.all(".helps").len() == 3 && s.says(".told-now:not(.bye)").contains("Building"));
     unwatched(&mut s);
     let clocks = s.all(".talk-now .clock").into_iter().filter(|it| s.rect(*it)[2] > 0.0).count();
     assert_eq!(clocks, 1, "one time in one line");
@@ -276,7 +276,7 @@ fn a_box_without_a_session_has_no_line_of_its_context() {
     s.until("the box", |s| !s.all(".box").is_empty());
     assert!(s.all(".edge").is_empty(), "a new tab");
     s.say("say Good");
-    s.until("it rests", |s| s.says(".answer").contains("Good"));
+    s.until("it rests", |s| s.says(".answer").contains("OK"));
     assert_eq!(s.all(".edge").len(), 1);
     s.press(".side-turns");
     s.run(300.0);
@@ -402,7 +402,7 @@ fn a_talk_alone_has_no_head_and_its_buttons_lie_over_it() {
 fn a_head_comes_over_a_short_talk_in_one_movement() {
     let mut s = Screen::new();
     s.say("say Good");
-    rests(&mut s, "Good");
+    rests(&mut s, "OK");
     let stands = |s: &mut Screen| s.rect(s.one(".row-mine .bubble"))[1];
     let first = stands(&mut s);
     for (from, to) in [(first, first + 48.0), (first + 48.0, first)] {

@@ -536,7 +536,14 @@ mod tests {
             s.run(300.0);
             assert_eq!(sent(&mut s), [""; 0]);
             let at = s.window.nova.desk.now();
-            let letter = Talk { id: 1, title: "Keys".into(), who: "Iris".into(), at, waits: true, ..Talk::default() };
+            let letter = Talk {
+                id: 1,
+                title: "Keyboard shortcuts".into(),
+                who: "Iris".into(),
+                at,
+                waits: true,
+                ..Talk::default()
+            };
             s.window.nova.act(|d| d.hear("other", Down::Waits(vec![letter])));
             assert_eq!((sent(&mut s), s.window.nova.desk.waiting().count()), (vec![], 1), "nobody has said yet where");
             let got = Got::Inbox(GotBrain::Tells(if at_that_one { on } else { here }));
