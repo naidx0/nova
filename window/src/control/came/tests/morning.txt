@@ -152,8 +152,6 @@ key ctrl+c
 press .mail-side [data-does=settle]
 live 1000
 wants not today
-look
-down .mail-list 500
 press .mail-one @ Ines Prado
 live 1000
 nothing
@@ -162,19 +160,6 @@ press .mail-side [data-does=more]
 run 500
 press .mi @ Tomorrow
 live 1500
-wants one who never wrote before
-down .mail-list 0
-look
-press .mail-one @ Pavel
-live 1000
-key r
-live 1500
-type I look where they are and write to you today.
-live 700
-key ctrl+enter
-live 1500
-nothing
-shot pavel-answered
 wants the rest can go
 press #way-everything
 live 1500
@@ -187,6 +172,17 @@ many
 nothing
 shot all-gone
 says .mail-one
+wants one who never wrote before
+press .mail-one @ Pavel
+live 1000
+key r
+live 1500
+type I look where they are and write to you today.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot pavel-answered
 wants does anybody wait
 press #way-needs-you
 live 10000

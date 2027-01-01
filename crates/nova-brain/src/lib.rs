@@ -92,8 +92,8 @@ const TURNS: &str = "
     CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(), placed(new.id, new.talk); END;
     CREATE TEMP TRIGGER e4 AFTER UPDATE OF talk ON main.entries BEGIN SELECT placed(NULL, NULL); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person, others ON main.entries
-        WHEN (old.text, old.mine, old.person, old.others) IS NOT (new.text, new.mine, new.person, new.others) BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person, others, alone ON main.entries
+        WHEN (old.text, old.mine, old.person, old.others, old.alone) IS NOT (new.text, new.mine, new.person, new.others, new.alone) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER p1 AFTER UPDATE OF name ON main.people WHEN old.name <> new.name BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER l1 AFTER INSERT ON main.wrote BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER l2 AFTER DELETE ON main.wrote BEGIN SELECT turned(); END;
@@ -261,6 +261,55 @@ fn machine(handle: &str) -> bool {
         .any(|it| who.contains(it))
 }
 
+/// Whom one writes to there is a shop or an office and nobody by name, and so is what writes from there.
+fn is_place(handle: &str) -> bool {
+    const PLACES: &[&str] = &[
+        "account",
+        "accounts",
+        "admin",
+        "alert",
+        "alerts",
+        "billing",
+        "booking",
+        "bookings",
+        "care",
+        "contact",
+        "customer",
+        "customers",
+        "delivery",
+        "help",
+        "helpdesk",
+        "hello",
+        "info",
+        "invoice",
+        "invoices",
+        "kontakt",
+        "mail",
+        "news",
+        "office",
+        "order",
+        "orders",
+        "payment",
+        "payments",
+        "post",
+        "receipt",
+        "receipts",
+        "reservation",
+        "reservations",
+        "sales",
+        "security",
+        "service",
+        "services",
+        "shipping",
+        "shop",
+        "store",
+        "support",
+        "team",
+    ];
+    let who = handle.split('@').next().unwrap_or_default().to_lowercase();
+    who.split(|c: char| !c.is_alphanumeric()).any(|it| PLACES.contains(&it))
+}
+
 /// The words a person typed as a question to the index: all of them, the last perhaps half typed.
 fn matching(text: &str) -> Option<String> {
     let words: Vec<_> =
@@ -396,7 +445,8 @@ const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), 
     CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END, t.twin, t.long, t.broke, \
     CASE WHEN f.kind = 'meeting' THEN (SELECT json_group_array(name) FROM (SELECT q.name FROM entries e JOIN people q ON q.id = e.person \
     WHERE e.talk = t.id GROUP BY q.id ORDER BY min(e.at), min(e.id))) END, \
-    CASE WHEN f.kind = 'mail' THEN (SELECT e.others FROM entries e WHERE e.talk = t.id ORDER BY e.mine, e.at DESC, e.id DESC LIMIT 1) END \
+    CASE WHEN f.kind = 'mail' THEN (SELECT e.others FROM entries e WHERE e.talk = t.id ORDER BY e.mine, e.at DESC, e.id DESC LIMIT 1) END, \
+    CASE WHEN f.kind = 'mail' AND NOT t.mine THEN (SELECT e.alone FROM entries e WHERE e.talk = t.id ORDER BY e.at DESC, e.id DESC LIMIT 1) END \
     FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person";
 
 /// In place of how many others get an answer: nobody reads one.
@@ -434,7 +484,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         bulk: row.get(10)?,
         others: others.and_then(|it| it.try_into().ok()),
         deaf: others == Some(DEAF),
-        alone: false,
+        alone: row.get::<_, Option<bool>>(26)? == Some(true),
         until: row.get(11)?,
         url: row.get(12)?,
         thing: things.and_then(|it| it.parse().ok()),
@@ -626,6 +676,8 @@ impl Brain {
             ("entries", "re INTEGER"),
             // How many more an answer to all goes to, or that nobody reads one.
             ("entries", "others INTEGER"),
+            // A person wrote it to this person alone.
+            ("entries", "alone INTEGER"),
             // Of a meeting: how long it took, whether it broke off, and what every computer calls it that has it.
             ("talks", "long INTEGER"),
             ("talks", "broke INTEGER NOT NULL DEFAULT 0"),
@@ -880,17 +932,22 @@ impl Brain {
             let robot = it.auto || machine(&it.handle);
             let back = if it.back.is_empty() { &it.handle } else { &it.back };
             let others = it.others.map(|many| if !it.mine && machine(back) { DEAF } else { many.into() });
+            let alone = it.alone && !it.mine && !it.bulk && !robot && !is_place(&it.handle);
             let whom_all = it.mine.then_some(it.to.len() as i64);
             let new = w
                 .prepare_cached(
-                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom, re, others) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom, re, others, alone) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                      ON CONFLICT (feed, ext) DO NOTHING",
                 )?
-                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all, it.re, others])?
+                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all, it.re, others, alone])?
                 > 0;
             if !new && others.is_some() {
                 w.prepare_cached("UPDATE entries SET others = ?3 WHERE feed = ?1 AND ext = ?2 AND others IS NOT ?3")?
                     .execute(params![feed, it.ext, others])?;
+            }
+            if !new && (it.alone || others.is_some()) {
+                w.prepare_cached("UPDATE entries SET alone = ?3 WHERE feed = ?1 AND ext = ?2 AND alone IS NOT ?3")?
+                    .execute(params![feed, it.ext, alone])?;
             }
             // A copy from the inbox may have an alias. The Sent folder is stronger evidence in either order.
             let mut corrected = false;
@@ -970,7 +1027,8 @@ impl Brain {
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
                 let theirs = latest && !it.mine && !agent && !it.over;
-                let last = rules::Last { talk: id, person: who, handle: &it.handle, text };
+                let last =
+                    rules::Last { talk: id, person: who, handle: &it.handle, title: &it.title, text, alone: it.alone };
                 let asks = theirs && !it.bulk && !robot;
                 let asks = asks && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
                 let waits = asks || theirs && it.asks.is_none() && rules::still_waits(&w, id, text)?;
@@ -1656,8 +1714,8 @@ impl Brain {
             let one = |row: &rusqlite::Row<'_>| {
                 let mut it = talk(row)?;
                 if hits.is_some() {
-                    it.hit_mine = Some(row.get(26)?);
-                    it.hit_who = row.get(27)?;
+                    it.hit_mine = Some(row.get(27)?);
+                    it.hit_who = row.get(28)?;
                 }
                 Ok(it)
             };
