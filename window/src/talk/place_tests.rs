@@ -107,6 +107,31 @@ fn finds(shows: bool, away: impl Fn(&mut Screen), may: f32) -> Vec<String> {
         s.window.ui.set_viewport(1000.0, 800.0, 1.0);
         let talk = talk(&mut s, &mut luck, shows);
         s.window.ui.blur();
+        if seed == 1 {
+            s.run(3_000.0);
+            let scroll = s.one(".pane.on .talk-scroll");
+            let mut out = format!("TEN max {:?} waits {} now {}\n", s.window.ui.max_scroll(scroll).y, s.window.nova.flow.next().is_some(), s.now);
+            let rows: Vec<NodeId> = s.window.ui.query_all_in(scroll, ".talk-rows > *").unwrap();
+            for it in rows.into_iter().rev().take(9).collect::<Vec<_>>().into_iter().rev() {
+                let [_, y, _, h] = s.rect(it);
+                let text: String = s.window.ui.text_content(it).chars().take(50).collect();
+                out += &format!("TEN row {y:.1} {h:.1} {text:?}\n");
+            }
+            let all: Vec<NodeId> = s.window.ui.query_all_in(scroll, ".answer").unwrap();
+            for (n, it) in all.into_iter().rev().take(3).enumerate() {
+                let parts: Vec<NodeId> = s.window.ui.query_all_in(it, ".md").unwrap();
+                for part in parts {
+                    let [_, y, _, h] = s.rect(part);
+                    out += &format!("TEN answer {n} part {y:.1} {h:.1}\n");
+                    for block in s.window.ui.query_all_in(part, "p, ul, ol, li, h1, h2, h3, pre, table").unwrap() {
+                        let [_, y, _, h] = s.rect(block);
+                        let text: String = s.window.ui.text_content(block).chars().take(40).collect();
+                        out += &format!("TEN answer {n}   block {y:.1} {h:.1} {text:?}\n");
+                    }
+                }
+            }
+            panic!("{out}");
+        }
         goes_up(&mut s, 900.0 + 700.0 * seed as f32);
         // Where it may stand some lines further up it does not go out over the edge.
         let (read, at) = points(&mut s).into_iter().find(|it| it.1 >= may).unwrap();
@@ -151,6 +176,7 @@ fn one_comes_back_to_the_line_in_a_narrower_window() {
 
 #[test]
 fn one_comes_back_to_the_line_with_larger_letters() {
+    crate::flow::AS_BEFORE.set(true);
     let larger = |s: &mut Screen| {
         s.window.nova.act(|d| d.show_size(125));
         s.run(300.0);
