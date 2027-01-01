@@ -820,6 +820,78 @@ fn words_grow_and_are_all_there_after_a_kill_and_a_restart() {
     assert_eq!(newest(&Store::open(&file).unwrap()), "end");
 }
 
+/// All that was said so far is written anew with each piece that goes into its row, so what grows lies in the small file until that
+/// is full. After a kill it is all there, and when nothing grows any more that file is small again.
+#[test]
+fn what_grows_lies_in_the_small_file_until_that_is_full() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let pieces = PathBuf::from(format!("{}-words", file.display()));
+    let left = || std::fs::read(&pieces).unwrap().iter().filter(|it| **it != 0).count();
+    let all: Vec<_> = (0..30).map(|n| thread(&mut store, &format!("{n}"))).collect();
+    let all: Vec<_> = all.into_iter().map(|it| (it, words(&mut store, it, "", false))).collect();
+    let (mut most, mut saves, mut rev) = (0, 0, store.rev());
+    for n in 0..1_000 {
+        for (_, item) in &all {
+            store.grow(*item, &format!("{n:>15} ")).unwrap();
+        }
+        most = most.max(left());
+        saves += u32::from(store.rev() != rev);
+        rev = store.rev();
+    }
+    assert!((1 << 18..600 << 10).contains(&most), "{most} bytes in the small file");
+    // 30,000 pieces, forty seconds of thirty agents.
+    assert!((1..8).contains(&saves), "{saves} times everything that grows was written into its row");
+    let whole: String = (0..1_000).map(|n| format!("{n:>15} ")).collect();
+    let copy = tempfile::tempdir().unwrap();
+    for end in ["", "-wal", "-words"] {
+        std::fs::copy(format!("{}{end}", file.display()), copy.path().join(format!("nova.db{end}"))).unwrap();
+    }
+    let killed = Store::open(&copy.path().join("nova.db")).unwrap();
+    for (thing, _) in &all {
+        assert_eq!(text(&killed.older(*thing, 9, 1).unwrap()[0]), whole, "after a kill");
+    }
+
+    for (thing, item) in &all {
+        let over = |w: &mut nova_store::Write| {
+            let mut item = w.item(*item)?.unwrap();
+            let Body::Words { done, .. } = &mut item.body else { unreachable!() };
+            *done = true;
+            w.put_item(item)
+        };
+        store.write(Keep::Soon, over).unwrap();
+        assert_eq!(text(&store.older(*thing, 9, 1).unwrap()[0]), whole);
+    }
+    // The host does this a moment after the last words.
+    store.save_words().unwrap();
+    let size = std::fs::metadata(&pieces).unwrap().len();
+    assert!(left() == 0 && size <= 64 << 10, "{} bytes of words, and the file has {size}", left());
+}
+
+/// Who asks the store gets what is said so far, and who asks what is new hears of it, though its row does not have it yet.
+#[test]
+fn what_streams_is_known_before_it_is_in_its_row() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let (here, other) = (thread(&mut store, "here"), thread(&mut store, "other"));
+    let (item, _) = (words(&mut store, here, "one", false), words(&mut store, other, "quiet", false));
+    let rev = store.rev();
+    let ahead = |store: &mut Store, thing| {
+        store.write(Keep::Soon, |w| Ok(w.ahead(thing).map(|it| text(it).to_owned()).collect::<Vec<_>>())).unwrap().0
+    };
+    assert!(ahead(&mut store, here).is_empty() && ahead(&mut store, other).is_empty());
+    store.grow(item, " two").unwrap();
+    assert_eq!((ahead(&mut store, here), ahead(&mut store, other)), (vec!["one two".to_owned()], vec![]));
+    assert_eq!(text(&store.older(here, 9, 1).unwrap()[0]), "one two");
+    let names = |store: &mut Store, what| store.write(Keep::Soon, |w| w.at_work_on(&["three", what])).unwrap().0;
+    assert!(names(&mut store, "two") && !names(&mut store, "four"));
+    let new = |store: &mut Store| store.write(Keep::Soon, |w| w.changed(here, rev)).unwrap().0.len();
+    assert_eq!(new(&mut store), 0);
+    store.save_words().unwrap();
+    assert!(ahead(&mut store, here).is_empty());
+    assert_eq!(new(&mut store), 1);
+}
+
 #[test]
 fn a_thread_opens_at_its_end_and_gives_older_pages() {
     let Place(_folder, file) = place();
@@ -1861,6 +1933,39 @@ fn the_log_gets_small_again_after_a_big_write() {
         words(&mut store, thing, &format!("small {n}"), true);
     }
     assert!(before > 25 && log() < 10, "{before} MB, and then still {} MB", log());
+}
+
+/// The log is emptied when nobody reads in it. A search was under way, and with this step everybody waited five seconds for it,
+/// again and again until it was over.
+#[test]
+fn what_is_cleared_away_waits_for_nobody_who_reads() {
+    let Place(folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let thing = thread(&mut store, "Zugzwang");
+    words(&mut store, thing, "my password is xylophone", true);
+    let is_there = || {
+        let files = std::fs::read_dir(folder.path()).unwrap().map(|it| it.unwrap().path());
+        // The one of the locks has no words in it.
+        let mut files = files.filter(|it| !it.to_string_lossy().ends_with("-shm")).map(|it| std::fs::read(it).unwrap());
+        files.any(|all| all.windows(9).any(|it| it == b"xylophone"))
+    };
+    store.write(Keep::Disk, |w| w.delete_thing(thing)).unwrap();
+    let reads = rusqlite::Connection::open(&file).unwrap();
+    reads.execute_batch("BEGIN").unwrap();
+    let _: i64 = reads.query_row("SELECT count(*) FROM items", [], |r| r.get(0)).unwrap();
+    let (began, mut steps) = (std::time::Instant::now(), 0);
+    while !store.is_read() {
+        assert!(store.clear().unwrap(), "it was emptied under somebody who reads");
+        steps += 1;
+    }
+    assert!(began.elapsed().as_secs() < 3, "{steps} steps took {:?}", began.elapsed());
+    // So it is not over, and the next step says so again.
+    assert!(is_there() && store.clear().unwrap() && store.is_read());
+    reads.execute_batch("COMMIT").unwrap();
+    while store.clear().unwrap() {
+        assert!(!store.is_read());
+    }
+    assert!(!is_there());
 }
 
 /// To move the log into the file took a busy disk more than three seconds, and an act of the person waited for the step of

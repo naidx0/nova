@@ -34,7 +34,7 @@ pub struct Makers {
 
 impl Makers {
     /// In the data folder of its engine, whose list of agents these commands write.
-    fn new(data: &Path, all: &[(&str, &str, Is)]) -> Self {
+    pub fn new(data: &Path, all: &[(&str, &str, Is)]) -> Self {
         SHELL.set(SH);
         let at = data.join("makers");
         std::fs::create_dir(&at).unwrap();
@@ -81,7 +81,7 @@ impl Makers {
         std::fs::write(self.at.join(format!("{agent}.no")), "").unwrap();
     }
 
-    fn has(&self, what: &str) -> bool {
+    pub fn has(&self, what: &str) -> bool {
         self.at.join(what).exists()
     }
 }
@@ -622,7 +622,7 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     b.leaves();
     b.run(400.0);
     let says = b.says("#whole-card");
-    assert!(says.contains("1 works here") && says.contains("2 need a sign-in"), "{says}");
+    assert!(says.contains("1 works here, 1 works through Desk, 1 needs a sign-in"), "{says}");
     a.leaves();
     a.run(400.0);
     assert!(a.all("#whole-card").is_empty(), "{}", a.text());
@@ -647,6 +647,22 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     a.run(16.0);
 }
 
+/// The page Connections said "All of this works" and the card on the first page, a moment later, "Nothing works here yet".
+#[test]
+fn the_list_and_the_card_say_in_one_sentence_what_works_through_the_other_computer() {
+    let there = [("codex", "Codex"), ("grok", "Grok Build")];
+    let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
+    let (mut a, mut b, makers) = two(&there, &here, None);
+    b.until("the list", |s| s.says(".shop-side h2").contains("through Desk"));
+    assert_eq!(b.says(".shop-side h2"), "1 works here, 2 work through Desk");
+    b.leaves();
+    b.run(400.0);
+    assert_eq!(b.says(".whole-sums"), "1 works here, 2 work through Desk");
+    assert_eq!(b.says("#whole-card").matches("through Desk").count(), 1, "once is enough: {}", b.says("#whole-card"));
+    a.run(16.0);
+    drop(makers);
+}
+
 /// Nobody opened the list since this window was, so nobody asked for GitHub there.
 #[test]
 fn the_card_knows_of_github_also_before_the_list_was_opened() {
@@ -654,7 +670,7 @@ fn the_card_knows_of_github_also_before_the_list_was_opened() {
     b.leaves();
     b.run(1_000.0);
     let mut b = b.again();
-    waits(&mut b, "both", |s| s.says("#whole-card").contains("2 need a sign-in"));
+    waits(&mut b, "both", |s| s.says("#whole-card").contains("1 works through Desk, 1 needs a sign-in"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     makers.yes("grok");

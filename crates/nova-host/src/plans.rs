@@ -16,7 +16,7 @@ use crate::{
 };
 use nova_model::{
     Body, Copying, How, Item, ItemId, Kind, Mark, NoCode, Pick, PlanId, Row, RunId, Said, Sent, StepId, Thing, ThingId,
-    Want, What as Doing, Who, Why, Work, called,
+    Through, Want, What as Doing, Who, Why, Work, called,
     plans::{By, DoPlan, Elsewhere, Holds, Plan, STEPS, Set, State, Step, TITLE, Then as Next, WORDS, What},
     tools::{PlanState, WantStep, is, short},
 };
@@ -56,6 +56,9 @@ struct Behind {
     /// The message that it began with, and the one that it is at.
     first: ItemId,
     item: ItemId,
+    /// The message of its first try, when the thread of the plan did that one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tried: Option<ItemId>,
     /// While a correction waits, Stop must still reach the work it corrects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<ItemId>,
@@ -189,6 +192,12 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
         act => it.does(act).or_else(|why| refuse(NoCode::Late, why))?,
     }
     leaves(w, &before, &it)?;
+    if let DoPlan::Stop { step: only, .. } = act {
+        // Nor does it go on by itself once its limit is over.
+        for step in it.steps.iter().filter(|step| step.state.at_limit() && only.is_none_or(|only| only == step.id)) {
+            step.thing.map_or(Ok(()), |thing| decisions::helped(w, thing))?;
+        }
+    }
     w.put_plan(it)?;
     Ok(then)
 }
@@ -399,13 +408,18 @@ impl Host {
             }
             all.sort();
             all.dedup();
-            let mut orders = vec![];
+            let (mut orders, mut through) = (vec![], vec![]);
             for id in all {
+                let was = w.plan(id)?.is_some_and(|it| is_through(&it));
                 orders.extend(look(w, self, id, &core.receipts)?);
+                if !was && let Some(it) = w.plan(id)?.filter(is_through) {
+                    through.extend(comes_to(w, &it)?);
+                }
             }
-            Ok(orders)
+            Ok((orders, through))
         });
-        let Ok((orders, news)) = looked else { return };
+        let Ok(((orders, through), news)) = looked else { return };
+        through.into_iter().for_each(|(end, runs, it)| self.tells_through(end, runs, it));
         for (thing, order) in orders {
             self.order(core, thing, order);
         }
@@ -428,6 +442,43 @@ impl Host {
             wants(w, (self, &places), &me, call, want)
         })
     }
+}
+
+fn is_through(it: &Plan) -> bool {
+    !it.steps.is_empty() && it.steps.iter().all(|step| step.state == State::Done)
+}
+
+/// What a plan came to that is through, without the files: its last end, all its turns, and the rest. Nothing for
+/// one of which the thread itself did one step or none, for there the turn says it all.
+fn comes_to(w: &Write, it: &Plan) -> Result<Option<(Item, Vec<RunId>, Through)>> {
+    let thing = it.thing;
+    let (mut first, mut end) = (None::<Item>, 0);
+    let here: Vec<_> = it.steps.iter().filter(|step| step.thing == Some(thing)).collect();
+    for step in &here {
+        let Some(behind) = w.kept::<Behind>(BEHIND, step.id.0)? else { return Ok(None) };
+        let Some(began) = w.item(behind.tried.unwrap_or(behind.first))? else { return Ok(None) };
+        end = end.max(behind.end);
+        first = first.filter(|it| it.n <= began.n).or(Some(began));
+    }
+    let Some(from) = first.filter(|_| here.len() > 1).map(|it| it.n) else { return Ok(None) };
+    let Some(last) = w.newest_before(thing, 0, end + 1, 1)?.pop().filter(|it| it.n == end) else { return Ok(None) };
+    let (mut took, mut runs, mut before) = (0, vec![], end + 1);
+    loop {
+        let all = w.newest_before(thing, from, before, 500)?;
+        let Some(oldest) = all.last() else { break };
+        before = oldest.n;
+        for item in &all {
+            if let Body::Ended(it) = &item.body {
+                took += it.took;
+                runs.extend(item.run);
+            }
+        }
+    }
+    runs.reverse();
+    let helpers = it.steps.iter().filter(|step| step.thing.is_some_and(|it| it != thing)).count() as u32;
+    let Some(turns) = last.run.map(|it| [it; 2]) else { return Ok(None) };
+    let it = Through { from, turns, steps: it.steps.len() as u32, helpers, took, files: vec![], unsure: 0 };
+    Ok(Some((last, runs, it)))
 }
 
 /// After a start, once every turn that was cut off has its end.
@@ -620,7 +671,10 @@ fn follow(
             step.state = match (why, behind.says.take()) {
                 _ if asked => stopped(BY_YOU),
                 (_, Some((true, came))) => done(step, came),
-                (Why::Done | Why::CutOff, Some((false, why))) => State::Stopped(why),
+                (Why::Done | Why::CutOff, Some((false, why))) => {
+                    gave_up(w, thing, n, &why)?;
+                    State::Stopped(why)
+                }
                 (Why::Done, None) => {
                     let came = gave(w, thing, run)?.map_or_else(|| "Done".into(), |text| words::line(&text));
                     done(step, came)
@@ -636,7 +690,7 @@ fn follow(
                 (Why::Stopped, _) => stopped(BY_YOU),
                 (Why::CutOff, _) => stopped("It was cut off again and again in the middle."),
                 (Why::Failed(why), _) => State::Stopped(words::line(&why)),
-                (Why::Limit { .. }, _) => stopped("The limit of its agent is reached."),
+                (Why::Limit { .. }, _) => stopped(nova_model::plans::AT_LIMIT),
             };
         }
         // Nothing is new since it stopped.
@@ -692,6 +746,14 @@ fn brings(w: &mut Write, thing: ThingId) -> Result<Option<State>> {
         }
         Copying::There | Copying::Goes(_) => Some(State::Works),
     })
+}
+
+/// Where the turn ends stands the same as at its step: nobody reads "Done" of what was not done.
+fn gave_up(w: &mut Write, thing: ThingId, n: u64, why: &str) -> Result<()> {
+    let Some(mut item) = w.newest_before(thing, 0, n + 1, 1)?.pop().filter(|it| it.n == n) else { return Ok(()) };
+    let Body::Ended(end) = &mut item.body else { return Ok(()) };
+    end.gave_up = Some(why.to_owned());
+    w.put_item(item)
 }
 
 fn done(step: &mut Step, came: String) -> State {
@@ -799,14 +861,26 @@ fn begin(
                 let depth = w.chain(home.id)?.depth + 1;
                 w.set_chain(thing, Chain { by: Some(home.id), depth, hops: 0 })?;
             }
-            let behind =
-                Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+            let was = step.before.first().is_some_and(|it| thing == home.id && it.thing == Some(thing));
+            let was = if was { w.kept::<Behind>(BEHIND, step.id.0)? } else { None };
+            let tried = was.map(|it| it.tried.unwrap_or(it.first));
+            let behind = Behind {
+                first: item,
+                item,
+                tried,
+                previous: None,
+                original: None,
+                again: 0,
+                says: None,
+                told: false,
+                end: 0,
+            };
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             // An agent may have written them, and what other steps came to stands behind them.
             foreign::wrote(w, thing, item)?;
             foreign::sees(w, thing, home.id)?;
-            orders.extend(acts::generated(w, thing, item, &step.words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &step.words, step.before.len(), How::Next, |_| true)?);
             (step.state, step.thing) = (State::Works, Some(thing));
             None
         }
@@ -854,14 +928,23 @@ pub fn begins_there(
                 copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;
-            let behind =
-                Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+            let behind = Behind {
+                first: item,
+                item,
+                tried: None,
+                previous: None,
+                original: None,
+                again: 0,
+                says: None,
+                told: false,
+                end: 0,
+            };
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             (step.state, step.thing) = (State::Works, Some(thing));
-            let words = step.words.clone();
+            let (words, times) = (step.words.clone(), step.before.len());
             w.put_plan(it.clone())?;
-            orders.extend(acts::generated(w, thing, item, &words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &words, times, How::Next, |_| true)?);
         }
     }
     w.put_plan(it.clone())?;
@@ -893,8 +976,17 @@ pub fn goes_to(
             other.on.clone_from(&to);
         }
     }
-    let behind =
-        Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+    let behind = Behind {
+        first: item,
+        item,
+        tried: None,
+        previous: None,
+        original: None,
+        again: 0,
+        says: None,
+        told: false,
+        end: 0,
+    };
     w.keep(BEHIND, step.id.0, Some(&behind))?;
     w.keep(DOES, new.0, Some(&Does { plan: it.id, step: step.id }))?;
     if let Some(step) = it.steps.iter_mut().find(|other| other.id == step.id) {
@@ -932,8 +1024,9 @@ fn shows(w: &mut Write, thing: ThingId, before: &Plan, it: &Plan) -> Result<()> 
     }
     let Some(mut row) = w.thing(thing)? else { return Ok(()) };
     let rests = before.at_work() && !it.at_work();
+    // One at a limit is no fault, and its session says itself until when.
     let stopped = it.steps.iter().find_map(|step| match &step.state {
-        State::Stopped(why) => Some((why, step)),
+        State::Stopped(why) if !step.state.at_limit() => Some((why, step)),
         _ => None,
     });
     if let Some(waits) = tools::waiting(w, thing)? {
@@ -1220,7 +1313,8 @@ fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Optio
     let Some(came) = came else {
         return refuse(NoCode::Invalid, WHY);
     };
-    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), &came)?;
+    // Its words stand at the step, so the talk has no second line of them.
+    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), "")?;
     if step.at_work() {
         w.keep(BEHIND, step.id.0, Some(&Behind { says: Some((is_done, came)), ..behind }))?;
         return Ok("The person sees this beside the step when your turn ends.".into());

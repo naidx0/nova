@@ -958,6 +958,23 @@ fn what_an_answer_asks_is_answered_by_key_and_the_box_keeps_its_words() {
     by_key(VISIT, ".part-day", &[Key::Right, Key::Down, Key::Char('2'), Key::Enter], "Thursday 7 January, 15:00");
 }
 
+/// A key of two digits is hard to write: the first nine have a number, and the others their first letters.
+#[test]
+fn of_more_than_nine_to_choose_from_the_others_are_chosen_by_letter() {
+    let all = [
+        "Aachen", "Berlin", "Bremen", "Cologne", "Dresden", "Essen", "Freiburg", "Goslar", "Hamburg", "Jena", "Kassel",
+    ];
+    let mut s = answer(&format!("```choice\ntitle Which town first?\n{}\n```\n", all.join("\n")));
+    s.run(300.0);
+    assert_eq!(s.each(".part-digit"), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    s.window.ui.focus(s.all(".part-pick")[0]);
+    for (key, to) in [('k', "Kassel"), ('b', "Berlin"), ('b', "Bremen"), ('1', "Aachen")] {
+        s.key(Key::Char(key), PLAIN);
+        s.run(48.0);
+        assert_eq!(chosen(&s), [to]);
+    }
+}
+
 /// With the button of an answer there, the arrow of an empty box is not white too.
 #[test]
 fn one_button_is_white_at_a_time() {

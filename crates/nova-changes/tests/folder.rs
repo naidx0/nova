@@ -186,7 +186,7 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 47] = [
+    const CALLS: [(&str, Call); 48] = [
         ("add", Word),
         ("am", Word),
         ("branch", Looks),
@@ -216,6 +216,8 @@ mod unix {
         ("merge-file", Looks),
         ("merge-ours", Word),
         ("merge-tree", Looks),
+        // In the git folder that Nova made, from its own store into it. None of the person's settings count there.
+        ("pack-objects", Looks),
         ("push", Pressed),
         ("read-tree", Looks),
         ("rebase", Word),

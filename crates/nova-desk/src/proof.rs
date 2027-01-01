@@ -12,7 +12,7 @@ use nova_model::{
     Body, Call, CallState, Ended, Item, Ms, NO_TESTS, Proven, Tool, plugs,
     proof::{self, Measured, each_file, is_code, is_several},
 };
-use std::cell::LazyCell;
+use std::{borrow::Cow, cell::LazyCell};
 
 /// So many names of tests, and so many files, stand there by themselves.
 const NAMES: usize = 8;
@@ -28,6 +28,10 @@ pub struct Proof {
     pub added: u32,
     pub removed: u32,
     pub files: usize,
+    /// Files beside them that somebody else had a hand in too, or may have had. They are in no sum.
+    pub unsure: usize,
+    /// It is that of a whole plan, which can be read and committed as one: "6 steps in 14 min".
+    pub plan: Option<String>,
     pub open: Option<Shows>,
 }
 
@@ -114,6 +118,17 @@ fn call(item: &Item) -> Option<&Call> {
     if let Body::Call(call) = &item.body { Some(call) } else { None }
 }
 
+/// What the whole plan came to that ended with this turn.
+pub(crate) fn through(end: &Item) -> Option<&nova_model::Through> {
+    if let Body::Ended(ended) = &end.body { ended.plan.as_deref() } else { None }
+}
+
+/// Whether both name the same file: a step says all of its path, and the folder says it from its own top on.
+fn is_at(said: &str, path: &str) -> bool {
+    let below = |rest: &str| !command::is_whole(path) && rest.ends_with(['/', '\\']);
+    said == path || said.replace('\\', "/").strip_suffix(path).is_some_and(below)
+}
+
 /// "46" of "46 passed".
 fn many(call: &Call, what: &str) -> Option<usize> {
     crate::story::counted(&call.result, what)?.split(' ').next()?.parse().ok()
@@ -176,9 +191,40 @@ fn first_of<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 impl Chat {
-    /// The steps of the turn that ends here, the newest first.
+    /// All that the turn did that ends here, the newest first. Where a whole plan ends with it, all of that.
+    fn work<'a>(&'a self, end: &'a Item) -> impl Iterator<Item = &'a Item> {
+        let from = through(end).map(|it| it.from);
+        let goes_on = move |i: &&Item| from.map_or_else(|| !matches!(i.body, Body::Ended(_)), |from| i.n >= from);
+        let all = (self.from()..end.n).rev().map_while(|n| self.at(n)).take_while(goes_on);
+        all.filter(|i| !matches!(i.body, Body::Ended(_)))
+    }
+
+    /// The steps of the turn that ends here, or of its plan, the newest first.
     fn steps_of<'a>(&'a self, end: &'a Item) -> impl Iterator<Item = &'a Item> {
-        self.before(end.n).filter(|i| i.run == end.run)
+        let plan = through(end).is_some();
+        self.work(end).filter(move |i| plan || i.run == end.run)
+    }
+
+    /// What is known of the end of the turn, and with a whole plan of all its turns as if they were one.
+    fn end_of<'a>(&self, end: &Item, ended: &'a Ended) -> Cow<'a, Ended> {
+        let Some(plan) = through(end) else { return Cow::Borrowed(ended) };
+        let mut all = ended.clone();
+        let tested = self.steps_of(end).find(|i| self.how(i).is_some()).map_or(0, |i| i.n);
+        for item in (plan.from..end.n).filter_map(|n| self.at(n)) {
+            let Body::Ended(it) = &item.body else { continue };
+            all.changed_at = all.changed_at.max(it.changed_at);
+            // What nobody saw in a turn that was over before the tests ran lay there when they did.
+            if item.n > tested {
+                all.seen = [all.seen, it.seen].into_iter().flatten().reduce(|a, b| a && b);
+            }
+            all.wrote.extend(it.wrote.iter().cloned());
+        }
+        Cow::Owned(all)
+    }
+
+    /// Whether this turn is one of a plan that is through: then the line under the last of them says it for all.
+    pub(crate) fn is_told_later(&self, n: u64) -> bool {
+        self.throughs.iter().any(|(from, end)| (*from..*end).contains(&n))
     }
 
     /// Whether a turn is work on code is said here and nowhere else: it changed a file of code, or it changed any file and ran
@@ -192,7 +238,12 @@ impl Chat {
         let run = self.tests_of(end, ended);
         let numbers = self.numbers(ended);
         let ran = run.as_ref().is_some_and(|it| it.0.is != Stand::Never);
-        if !ran && numbers.is_empty() && !files.iter().any(|it| is_code(&it.path) || of_several(it).is_some()) {
+        let plan = through(end);
+        if plan.is_none()
+            && !ran
+            && numbers.is_empty()
+            && !files.iter().any(|it| is_code(&it.path) || of_several(it).is_some())
+        {
             return None;
         }
         // The lines in the file of a drawing say nothing to a person.
@@ -213,6 +264,8 @@ impl Chat {
             added: lines().map(|it| it.added).sum(),
             removed: lines().map(|it| it.removed).sum(),
             files: files.iter().map(|it| of_several(it).unwrap_or(1)).sum(),
+            unsure: plan.map_or(0, |it| it.unsure as usize),
+            plan: plan.map(words::through),
             open,
         })
     }
@@ -252,7 +305,7 @@ impl Chat {
             known.proves && known.tests != command::Tests::None && self.how(i) != Some(How::Empty)
         };
         let read = |item: &'a Item| Some(Well { item, read: command::read(&call(item)?.target) });
-        self.before(end.n).filter(well).filter_map(read).collect()
+        self.work(end).filter(well).filter_map(read).collect()
     }
 
     /// Whether one after it that went well put this step right.
@@ -264,7 +317,7 @@ impl Chat {
     /// Whether the last run of the tests that ended in the turn that ends here fails, or one before it that nothing put right, and
     /// what it said. Nothing where that is not sure. For the quiet line of an answer.
     pub(crate) fn last_tests(&self, end: &Item) -> Option<(bool, String)> {
-        let runs: Vec<_> = self.before(end.n).filter_map(|i| Some((i, self.how(i)?))).collect();
+        let runs: Vec<_> = self.work(end).filter_map(|i| Some((i, self.how(i)?))).collect();
         let well = LazyCell::new(|| self.well(end));
         let bad = runs.iter().find(|it| it.1 == How::Bad && !self.put_right(&well, it.0));
         let ended = || runs.iter().find(|it| matches!(it.1, How::Good | How::Unsaid)).filter(|it| it.1 == How::Good);
@@ -273,6 +326,7 @@ impl Chat {
 
     /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran, or how they ended.
     fn tests_of<'a>(&'a self, end: &'a Item, ended: &Ended) -> Option<(Tests, Option<&'a Item>)> {
+        let ended = &*self.end_of(end, ended);
         let quiet = |is, says: &str| Tests { is, says: says.into() };
         let runs: Vec<_> = self.steps_of(end).filter_map(|i| Some((i, self.how(i)?))).collect();
         let of = |how: How| runs.iter().filter(move |it| it.1 == how).map(|it| it.0);
@@ -447,7 +501,7 @@ impl Chat {
             Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
             Stand::Unsaid if self.kept.get(run).proves => {
                 let Body::Ended(ended) = &end.body else { return of };
-                let why = self.sure(end, ended, run).err().unwrap_or_default();
+                let why = self.sure(end, &self.end_of(end, ended), run).err().unwrap_or_default();
                 let says = passed.filter(|n| *n > 0).map(|n| format!("{n} passed. ")).unwrap_or_default();
                 Ran { rest: format!("{says}{why}"), ..of }
             }
@@ -486,11 +540,12 @@ impl Chat {
 
     /// The step that changed this file first.
     fn first_change<'a>(&'a self, end: &'a Item, path: &str) -> Option<&'a Item> {
+        let is = |it: &str| is_at(it, path);
         let changed = |i: &&Item| {
             call(i).is_some_and(|it| {
                 it.tool == Tool::Write
                     && it.changes.is_some()
-                    && (it.target == path || each_file(it).is_some_and(|all| all.iter().any(|it| it.0 == path)))
+                    && (is(&it.target) || each_file(it).is_some_and(|all| all.iter().any(|it| is(it.0))))
             })
         };
         self.steps_of(end).filter(changed).last()
@@ -506,7 +561,7 @@ impl Chat {
                 return None;
             }
             match each_file(it) {
-                Some(all) => Some(first_of(all.into_iter().find(|it| it.0 == path)?.1.into_iter())),
+                Some(all) => Some(first_of(all.into_iter().find(|it| is_at(it.0, path))?.1.into_iter())),
                 None if is_several(it) => None,
                 None => Some(first_of(it.out.lines())),
             }

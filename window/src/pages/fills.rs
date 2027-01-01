@@ -191,7 +191,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     if fills.adds {
                         <div>{|doc: &mut Document, at| Entry { id: ADDS, name: "example.com", begins: "", secret: false, types: None, enter: Rc::new(added), leave: Some(|n| adds(n, false)) }.draw(doc, at)}</div>
                     } else {
-                        <button id="fills-adds" class="act bare need-quiet" on:click={press(|n| adds(n, true))}><i:plus/>"Add a site"</button>
+                        <button id="fills-adds" class="act bare need-quiet" on:click={press(|n| adds(n, true))}><i:plus/>"Leave out a site"</button>
                     }
                 </div>
             }

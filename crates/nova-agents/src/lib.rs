@@ -11,6 +11,7 @@ mod limits;
 mod logs;
 pub mod makers;
 mod omp;
+pub mod pauses;
 pub mod process;
 mod reads;
 pub mod runs;
@@ -450,6 +451,9 @@ pub enum Event {
         no: Option<String>,
     },
     Plan(Plan),
+    /// The limit that ends this turn is one of credits or money, or its program does not say which. An hour can stand beside it all
+    /// the same. Only before the end of the turn.
+    Pays,
     /// `text` is the question, `why` its reason. It waits until answered or the turn ends.
     Ask {
         key: String,

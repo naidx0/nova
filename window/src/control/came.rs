@@ -9,6 +9,7 @@ use std::rc::Rc;
 use nova_desk::adds::Step;
 use nova_desk::came::{Id, Known, One};
 use nova_desk::notice::About;
+use nova_desk::table::State;
 use nova_desk::through::At as Asked;
 use nova_desk::went::CLEARED;
 use nova_desk::{
@@ -112,21 +113,18 @@ pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
     })
 }
 
-/// All that shows and needs no answer is done with one press, and comes back with one.
+/// All of this list that needs no answer is done with one press, and comes back with one.
 pub fn clears(nova: &mut Nova) {
     let clock = nova.clock;
     change(nova, |page, d| {
         let seen = table::seen(d, page, clock);
         let ids: Vec<_> = talks(d, page)
             .into_iter()
-            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1))
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1) && !it.1.stays())
             .map(|it| it.1.id)
             .collect();
         let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };
-        if !ids.is_empty() {
-            let says = format!("{} that needed no answer", words::many(ids.len() + asks, "thing", "things"));
-            d.do_talks(ids, DoTalk::Done, &says);
-        }
+        d.clear_list(ids, asks);
     });
 }
 
@@ -530,16 +528,15 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
     super::itself::on_page(nova, goes);
 }
 
-fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    // At the side it stands in the head.
-    if beside::is_aside(nova) {
+fn back(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    // Beside a session it stands in the head.
+    if beside::has_back(nova, page) {
         return ui!(retain doc, at => <span></span>);
     }
-    // Over the box it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() {
-        return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
-    }
-    ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
+    // Where the letter covers the list it is the way back and says so, as at the side. Beside the list a cross closes it.
+    ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}>
+        <i:{Icon::X} class="back-shuts"/><i:{Icon::ArrowLeft} class="back-goes"/><span class="back-goes">"Back"</span>
+    </button>)
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
@@ -553,15 +550,15 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = writes {
-                <div class="mail-bar"><span class="mail-from"></span><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span></div>
                 <div>{|doc: &mut Document, at| letter_box::alone(doc, at, nova, page, it)}</div>
             } else if let Some(it) = talk {
-                <div>{|doc: &mut Document, at| bar(doc, at, nova, it)}</div>
+                <div class="mail-stays">{|doc: &mut Document, at| bar(doc, at, nova, page, it)}</div>
                 if let Some(id) = pull { <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div> } else { <div>{|doc: &mut Document, at| whole(doc, at, nova, page, it)}</div> }
             } else if let Some(id) = pull {
                 <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div>
             } else if let Some(asks) = asks {
-                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span></div>
                 <div class="need-place">{|doc: &mut Document, at| inbox::one(doc, at, nova, page, asks)}</div>
             }
         </div> }
@@ -569,7 +566,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
 }
 
 /// Where it is from, and what is done with all of it.
-fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
+fn bar(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> NodeId {
     let id = it.id;
     let name = nova.desk.came().feed(&it.feed).map_or(&*it.feed, |it| &it.name);
     let (short, address) = table::mailbox(nova, name);
@@ -583,7 +580,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
         } else {
             <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Talk(id), "open")}</div>
         }
-        <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
+        <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span>
     </div>)
 }
 
@@ -746,10 +743,13 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
             <p class="mail-rest" role="status">{|doc: &mut Document, at| signs::gone(doc, at, &on, true)}<span>{format!("This is not all of {}", what(it.kind))}</span></p>
         }
+        if let Some(made) = nova.desk.made_of(About::Talk(id)) {
+            <div>{|doc: &mut Document, at| made_by_agent(doc, at, made, (writes && !it.deaf).then_some(id))}</div>
+        }
         if let Some(written) = written {
             <div>{|doc: &mut Document, at| letter_box::draw(doc, at, nova, page, written)}</div>
-        } else if writes {
-            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, id)}</div>
+        } else if writes && !it.deaf {
+            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, it)}</div>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
@@ -762,6 +762,15 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         if !before.is_empty() { <div class="mail-before">
             for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, nova, page, id, one)}</div> }
         </div> }
+    </div>)
+}
+
+/// What the agent said last that was given this letter. `answers`: it can become the answer to it, which the person sends.
+fn made_by_agent(doc: &mut Document, at: NodeId, words: &str, answers: Option<Id>) -> NodeId {
+    ui!(retain doc, at => <div class="mail-agent" role="group" aria-label="What the agent made of it">
+        <p class="mail-by"><b>{State::AgentDone.says()}</b></p>
+        <p class="need-read">{|doc: &mut Document, at| linked(doc, at, words)}</p>
+        if let Some(of) = answers { <button class="act" data-does="answer-with" title="Into the box of your answer. You send it" on:click={press(move |n| letter_box::answers_with(n, of))}>"Answer with this"</button> }
     </div>)
 }
 
@@ -807,7 +816,7 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
     ui!(retain doc, at => <div>
         if !matches!(page.open, Some(At::Talk(_))) {
             <div class="mail-bar">
-                <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
+                <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span>
                 <span>{|doc: &mut Document, at| logo(doc, at, "github", Kind::Service, "")}</span><span class="mail-from fades">{&card.from}</span>
                 <span>{|doc: &mut Document, at| { can(doc, at, "there", "Open in GitHub", move |n| _ = table::goes_to(n, About::Need(Need::Decision(id)))) }}</span>
             </div>

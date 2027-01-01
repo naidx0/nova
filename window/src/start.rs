@@ -152,6 +152,12 @@ pub fn page_ground(ground: Ground) -> u8 {
 }
 
 /// A document of Nova's in the colours of this look.
+#[cfg(test)]
+thread_local! {
+    /// How often all that is laid out was gone through to fit it: once more in a picture in which that wrote anything.
+    pub static FITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn stands_on(ui: &mut Document, ground: Ground) {
     let (root, body) = (ui.root(), ui.body());
     for own in [Ground::Dusk, Ground::Black] {
@@ -426,6 +432,7 @@ pub fn paper() -> Document {
         let body = ui.body();
         ui.toggle_class(body, "retina-type", true);
     }
+    ui.sheets_are_in();
     ui
 }
 
@@ -546,6 +553,9 @@ impl Window {
         }
         let jobs = press::take(&mut self.ui);
         let some = !jobs.is_empty();
+        if some {
+            self.nova.stirs();
+        }
         jobs.into_iter().for_each(|job| job(&mut self.nova));
         if let Some(next) = self.nova.turn() {
             self.wake(next);
@@ -834,6 +844,8 @@ impl Doc for Window {
 
     fn fit(&mut self, _: f64) -> bool {
         self.drawing = true;
+        #[cfg(test)]
+        FITS.set(FITS.get() + 1);
         let (ui, nova) = (&mut self.ui, &self.nova);
         self.areas.iter_mut().for_each(|area| area.fit(ui, nova));
         false
@@ -1115,6 +1127,26 @@ mod tests {
         assert!(icon.ico == include_bytes!("../../assets/nova.ico"));
         // Windows asks for a PNG at registration when showing notifications.
         assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
+    }
+
+    /// Each rule of the sheets held room for what most of them never ask for, lists of one or two had room for four, and a table
+    /// stayed that is only needed while they come in: 3.4 MB in every window.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for() {
+        let holds = || {
+            // SAFETY: it only counts what is alive in the heap.
+            let it = unsafe { libc::mallinfo2() };
+            it.uordblks + it.hblkhd
+        };
+        // What all of them share comes with the first one.
+        drop(super::paper());
+        let before = holds();
+        let ui = super::paper();
+        let with = holds() - before;
+        let rules: usize = ui.sheets().iter().map(|it| it.rules).sum();
+        println!("{with} bytes for {rules} rules");
+        assert!(with / rules < 1_050, "{} bytes for each of {rules} rules", with / rules);
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.

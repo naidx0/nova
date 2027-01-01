@@ -1840,6 +1840,8 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     }
     websites(&mut s);
     s.run(64.0);
+    s.press("#all-on");
+    s.run(600.0);
     for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
         s.press(&format!("[id='site-{site}'] .plug-entry"));
         for _ in 0..presses {
@@ -2284,6 +2286,344 @@ fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
+/// Six sites, and two of them threw the person out.
+fn many_sites(s: &mut Screen) {
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
+        super::signed::came(&mut s.window.nova, &format!("https://{site}.example/home"), None, vec!["sid".into()]);
+    }
+    for it in &mut web(&mut s.window.nova).signed.all {
+        it.signed = !matches!(&*it.site, "bank.example" | "shop.example");
+    }
+}
+
+/// Each site that has a picture in the folder of the pictures, as `bank.png`, has it as its sign.
+fn have_signs(s: &mut Screen) {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES") else { return };
+    let known = &mut web(&mut s.window.nova).known;
+    for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
+        let Ok(png) = std::fs::read(std::path::Path::new(&folder).join(format!("{site}.png"))) else { continue };
+        for address in [format!("https://{site}.example/home"), format!("https://www.{site}.example/orders")] {
+            known.came(&address, site, crate::nova::now());
+            known.has_icon(&address, &png);
+        }
+    }
+}
+
+/// "If it's on it's on, out of sight. It should be like login, bring my browser, keep it a check mark."
+#[test]
+fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    s.press("#connections");
+    s.run(300.0);
+    assert!(s.says("#websites").contains("2 signed out"), "{}", s.says("#websites"));
+    s.press("#websites");
+    s.run(300.0);
+    let rows = |s: &Screen| s.each(".plug-sites [id^='site-'] .plug-what b");
+    assert_eq!(rows(&s), ["bank.example", "shop.example"]);
+    assert_eq!(s.says("#all-on .plug-what"), "4 more are on");
+    s.press("#all-on");
+    s.run(600.0);
+    assert_eq!(
+        rows(&s),
+        ["bank.example", "shop.example", "bread.example", "mail.example", "news.example", "salt.example"]
+    );
+    let on = "[id='site-mail.example']";
+    assert_eq!(s.says(&format!("{on} .plug-line")), "mail.example", "a check mark, no button and no sentence");
+    assert_eq!(s.all(&format!("{on} .plug-end.good .ico")).len(), 1);
+    // Who wants to be out there is not told again.
+    s.press("[id='site-bank.example'] .plug-entry");
+    s.press("[id='site-bank.example'] [data-does=stays-out]");
+    s.run(600.0);
+    assert!(s.all("[id='site-bank.example']").is_empty());
+    assert!(s.says("#websites").contains("1 signed out"), "{}", s.says("#websites"));
+    // All are in again: one line.
+    s.press("#all-on");
+    s.run(600.0);
+    web(&mut s.window.nova).signed.all.iter_mut().for_each(|it| it.signed = true);
+    s.window.nova.act(|_| ());
+    s.run(300.0);
+    assert!(rows(&s).is_empty());
+    assert_eq!(s.says("#all-on .plug-what"), "6 are on");
+    assert!(!s.says("#websites").contains("signed out"));
+}
+
+/// "The UX isn't that easy for adding new websites and pasting something in simply." One field: paste or type, Enter, there.
+#[test]
+fn a_site_is_added_with_one_field() {
+    const FIELD: &str = "#site-adds";
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    websites(&mut s);
+    let goes = |s: &mut Screen, words: &str| {
+        s.press(FIELD);
+        s.types(words);
+        s.key(Key::Enter, PLAIN);
+        s.run(300.0);
+        let url = address_of(s, front(s).expect("its page is in front"));
+        s.press("#connections");
+        s.run(300.0);
+        assert_eq!(s.typed(FIELD), "", "ready for the next one");
+        url
+    };
+    assert_eq!(goes(&mut s, " https://shop.example/orders?page=2 "), "https://shop.example/orders?page=2");
+    assert_eq!(goes(&mut s, "tea.example.com"), "https://tea.example.com");
+    assert_eq!(goes(&mut s, "YouTube"), "https://youtube.com/");
+    assert_eq!(goes(&mut s, "hugging face"), "https://huggingface.co/");
+    // Here it is the name of a site and no word.
+    assert_eq!(goes(&mut s, "box"), "https://box.com/");
+    assert!(goes(&mut s, "bread near me").contains("bread"), "what is no site is looked for");
+}
+
+fn address_of(s: &Screen, thing: ThingId) -> String {
+    match &s.window.nova.desk.thing(thing).unwrap().kind {
+        Kind::Page { url, .. } => url.clone(),
+        kind => panic!("{kind:?}"),
+    }
+}
+
+/// The same where nobody has a site yet, and in the line of an address.
+#[test]
+fn the_name_of_a_well_known_site_leads_there_wherever_one_types_it() {
+    let mut s = Screen::new();
+    s.press("#connections");
+    s.run(300.0);
+    for (words, says) in [("tea.example.com", "Open tea.example.com"), ("youtube", "Open YouTube")] {
+        s.press("#connect");
+        s.instead(words);
+        s.run(100.0);
+        assert_eq!(s.says("#connect-go"), says);
+    }
+    s.press("#connect-go");
+    s.run(300.0);
+    let thing = front(&s).expect("its page is in front");
+    assert_eq!(address_of(&s, thing), "https://youtube.com/");
+    let said = |s: &Screen| s.each(".page-offers .goes-first");
+    page(&mut s);
+    s.key(Key::Char('l'), CTRL);
+    s.run(48.0);
+    s.instead("reddit");
+    s.run(48.0);
+    assert_eq!(said(&s)[0], "Reddit");
+    // A word that one also looks for stays one, and the site stands beside it.
+    s.instead("monday");
+    s.run(48.0);
+    assert_eq!(said(&s)[..2], ["Search Google", "monday"]);
+}
+
+/// The press in the list is the same as the one on its page.
+#[test]
+fn sign_in_in_the_list_fills_in_what_is_kept() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    websites(&mut s);
+    s.run(300.0);
+    s.press("[id='site-shop.example'] [aria-label='Sign in to shop.example']");
+    let thing = front(&s).unwrap();
+    is_numbered(&mut s, thing);
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(super::did(&s.window.nova).last().unwrap(), &(thing, "fill ada".to_owned()));
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the list of sites with two that need somebody.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_the_list_of_sites() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    have_signs(&mut s);
+    websites(&mut s);
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for name in ["folded", "open"] {
+            s.over_nothing();
+            s.shots(&format!("4-{name}-{look}"), &[(1440.0, 900.0), (600.0, 800.0)], 600.0);
+            if !s.all("#all-on").is_empty() {
+                s.press("#all-on");
+            }
+        }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: where one adds a site.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_adding_a_site() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    have_signs(&mut s);
+    let wide = [(1440.0, 900.0), (600.0, 800.0)];
+    websites(&mut s);
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.press("#connections");
+        s.run(300.0);
+        s.press("#site-adds");
+        s.instead("youtube");
+        s.shots(&format!("3-list-{look}"), &wide, 600.0);
+        s.instead("");
+        new_page(&mut s);
+        s.types("youtube");
+        s.shots(&format!("3-new-{look}"), &wide, 600.0);
+        s.instead("");
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: a site that threw the person out.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_a_site_that_wants_a_new_sign_in() {
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    came_with_its_name(&mut s, "Your orders");
+    have_signs(&mut s);
+    let sign = std::env::var_os("NOVA_PICTURES").map(|it| std::path::Path::new(&it).join("shop.png"));
+    says(&mut s, News::Icon(sign.and_then(|it| std::fs::read(it).ok())));
+    for quiet in [true, false] {
+        thrown_out(&mut s);
+        web(&mut s.window.nova).signed.all[0].quiet_for_a_test(quiet);
+        for look in ["ultra", "night"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.over_nothing();
+            s.shots(
+                &format!("2-{}-{look}", if quiet { "before" } else { "after" }),
+                &[(1440.0, 900.0), (600.0, 700.0)],
+                600.0,
+            );
+        }
+    }
+}
+
+/// The site threw the person out: what says that they are in is gone.
+fn thrown_out(s: &mut Screen) {
+    let all = &mut web(&mut s.window.nova).signed.all;
+    all.iter_mut().find(|it| it.site == "shop.example").unwrap().signed = false;
+    says(s, News::Loaded { ok: true });
+    s.run(300.0);
+}
+
+fn went(s: &Screen) -> Vec<String> {
+    super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("go ")).map(|it| it.1.clone()).collect()
+}
+
+/// "The UX isn't that easy as well for relogging into websites." One heard of it only in Connections.
+#[test]
+fn a_site_that_wants_a_new_sign_in_says_so_on_its_page_and_in_its_tab_and_one_press_leads_there() {
+    const AGAIN: &str = ".page-sign [aria-label='Sign in again to shop.example']";
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    forms(&mut s, &[]);
+    signed(&mut s);
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    came(&mut s, "Orders");
+    assert!(s.all(AGAIN).is_empty() && s.all(".tab-out").is_empty(), "one is in");
+    thrown_out(&mut s);
+    assert!(s.says(".page-sign").contains("You are signed out of shop.example"), "{}", s.says(".page-sign"));
+    assert_eq!(s.all(".tab-out").len(), 1);
+    s.press(AGAIN);
+    assert_eq!(went(&s), ["go https://www.shop.example/login"], "where its form stood");
+    // The form is there, and the one sign-in that is kept goes in with the same press.
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(super::did(&s.window.nova).last().unwrap().1, "fill ada");
+    assert!(s.all(".page-sign").is_empty(), "nothing to press while it goes in");
+    signed(&mut s);
+    s.run(300.0);
+    assert!(s.all(AGAIN).is_empty() && s.all(".tab-out").is_empty(), "it goes by itself");
+}
+
+#[test]
+fn with_two_sign_ins_one_chooses_and_without_one_the_form_is_enough() {
+    let out = || {
+        let mut s = Screen::new();
+        page(&mut s);
+        says(&mut s, News::Address("https://www.shop.example/orders".into()));
+        signed(&mut s);
+        thrown_out(&mut s);
+        s.press(".page-sign [aria-label^='Sign in again']");
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address("https://www.shop.example/home".into()));
+        came(&mut s, "Sign in");
+        s
+    };
+    let fills = |s: &Screen| super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("fill")).count();
+    let mut s = out();
+    forms(&mut s, &["ada", "bob"]);
+    assert_eq!((fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()), (0, 2));
+    let mut s = out();
+    forms(&mut s, &[]);
+    assert_eq!((fills(&s), s.all(".page-sign").len()), (0, 0));
+}
+
+/// What is kept goes in only where the press leads to, and not wherever one goes afterwards.
+#[test]
+fn a_press_for_one_site_fills_in_nothing_at_another() {
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    thrown_out(&mut s);
+    s.press(".page-sign [aria-label^='Sign in again']");
+    // It has no form there any more, and the person goes on.
+    for address in ["https://www.shop.example/home", "https://bread.example/"] {
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address(address.into()));
+        came(&mut s, "Hello");
+    }
+    let form = |origin: &str| News::SignIn(Some(Form { origin: origin.into(), names: vec!["ada".into()] }));
+    says(&mut s, form("https://bread.example"));
+    let fills = |s: &Screen| super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("fill")).count();
+    assert_eq!(
+        (fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()),
+        (0, 1),
+        "one press more, for that site"
+    );
+    // Nor when they come back later.
+    says(&mut s, News::SignIn(None));
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(fills(&s), 0);
+}
+
+/// Who wants to be out there is not asked at each page, and the next sign-in begins anew.
+#[test]
+fn who_stays_signed_out_says_so_once() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    thrown_out(&mut s);
+    s.press(".page-sign [aria-label='Not now']");
+    says(&mut s, News::Loading);
+    came(&mut s, "Orders");
+    s.run(300.0);
+    assert!(s.all(".page-sign").is_empty() && s.all(".tab-out").is_empty());
+    signed(&mut s);
+    thrown_out(&mut s);
+    assert_eq!(s.all(".page-sign").len(), 1);
+    // Signed out in Nova itself, and a page of an agent.
+    signed(&mut s);
+    super::signed::signs_out(&mut s.window.nova, "shop.example");
+    says(&mut s, News::Loading);
+    came(&mut s, "Orders");
+    assert!(s.all(".page-sign").is_empty(), "they pressed that");
+    signed(&mut s);
+    thrown_out(&mut s);
+    is_numbered(&mut s, thing).held = Holder::Agent(uuid::Uuid::nil());
+    says(&mut s, News::Title("Orders".into()));
+    assert!(s.all(".page-sign").is_empty());
+}
+
 #[test]
 fn a_sign_in_is_offered_once_and_no_is_no() {
     let mut s = Screen::new();
@@ -2534,12 +2874,13 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     assert_eq!(super::seen(&s.window.nova).signed.asked, ["shop.example"], "one can have signed out there since");
     assert_eq!(s.says(".shop-open h2"), "Websites");
     let row = "[id='site-shop.example']";
-    assert!(s.says(row).contains("Signed in, agents ask first"), "{}", s.says(row));
+    let heard = |s: &Screen| -> String { s.window.ui.attr(s.one(row), "aria-label").unwrap().text().unwrap().into() };
+    assert_eq!((s.says(row), heard(&s)), ("shop.example".into(), "shop.example, Signed in, agents ask first".into()));
     s.press(&format!("{row} .plug-entry"));
     assert!(s.says(row).contains("ada") && !s.says(row).contains("first-word"));
     s.press("[id='agents-shop.example']");
     assert!(
-        s.says(row).contains("agents may use it") && s.says(row).contains("close accounts for this"),
+        heard(&s).contains("agents may use it") && s.says(row).contains("close accounts for this"),
         "{}",
         s.says(row)
     );
@@ -3458,7 +3799,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     // Every agent now, so nothing is left to say of this one.
     says(&mut s, SiteMay::Once);
     let all = says(&mut s, SiteMay::Always);
-    assert!(all.contains("agents may use it") && !all.contains("this time"), "{all}");
+    assert!(all.contains("close accounts for this") && !all.contains("this time"), "{all}");
     assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::May)]);
     s.press("[id='agents-shop.example']");
     assert!(!s.says(row).contains("this time"), "{}", s.says(row));
@@ -5244,7 +5585,8 @@ fn back_and_forward_again_give_the_tab_its_name_at_once() {
         says(&mut s, News::Title(name.into()));
         says(&mut s, News::Loaded { ok: true });
         s.run(200.0);
-        assert!(s.says(".tab.on").contains(name), "{}", s.says(".tab.on"));
+        // The engine gives the name back in real time, and next to nothing of the played one goes by in that.
+        s.comes("the name in its tab", |s| s.says(".tab.on").contains(name));
     }
     // One page that counts in its title is told of as seldom as before.
     let before = s.says(".tab.on");
@@ -6188,7 +6530,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.press("#set-computer");
         s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
         s.run(500.);
-        assert!(s.says(".device").contains("Add a device"));
+        assert!(s.says(".device").contains("Add a computer"));
         assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")));
         s.shot(&format!("setup-join-{look}"));
         s.press("#device-cancel");
@@ -6408,6 +6750,170 @@ fn a_page_that_plays_sound_stays_until_it_is_quiet() {
     super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Sound { plays: false, silent: false });
     still(&mut s);
     assert_eq!((was, open(&s)), (vec![true, true, false], vec![true, false, false]), "the first one is in sight");
+}
+
+/// So many pages of the person's, or of this agent's, that no window has loaded yet.
+fn not_loaded(s: &mut Screen, by: Option<ThingId>, many: u128) -> Vec<ThingId> {
+    use nova_model::{Down, Row, Thing};
+    let desk = &s.window.nova.desk;
+    let space = desk.thing(desk.nova().unwrap()).unwrap().workspace;
+    let ids: Vec<_> = (1..=many).map(|n| ThingId(uuid::Uuid::from_u128(n))).collect();
+    let row = |id: &ThingId| {
+        let profile = if by.is_some() { Profile::Agents } else { Profile::Mine };
+        let kind = Kind::Page { url: format!("https://site-{}.example", id.0.as_u128()), profile };
+        let new = Thing::new(*id, space, kind, "Site".into(), crate::nova::now() - 95_000);
+        Row::Thing(Thing { from: by, behind: by.is_some(), ..new })
+    };
+    let rows = ids.iter().map(row).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 0, rows, anew: false }));
+    ids
+}
+
+/// The pages that began to load, in the order in which they did.
+fn begun(s: &Screen) -> Vec<u128> {
+    super::did(&s.window.nova).iter().filter(|it| it.1 == "opens").map(|it| it.0.0.as_u128()).collect()
+}
+
+/// It is there, or it did not come.
+fn came_or_not(s: &mut Screen, thing: ThingId, news: News) {
+    is_numbered(s, thing);
+    super::hear(&mut s.window.nova, ID, news);
+    s.run(32.0);
+}
+
+/// Four pages side by side, as a window has them that opens again.
+fn four_in_sight() -> (Screen, Vec<ThingId>) {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1800.0, 1000.0, 1.0);
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let all = not_loaded(&mut s, None, 4);
+    s.window.nova.act(|d| {
+        d.go(View::Thing(all[0]));
+        for it in &all[1..] {
+            let pane = d.tab().unwrap().at;
+            d.put_down(nova_desk::Hold::Thing(*it), nova_desk::Onto::Pane(pane, nova_desk::Side::Right));
+        }
+        d.go(View::Thing(all[2]));
+    });
+    s.run(300.0);
+    (s, all)
+}
+
+/// "When you load a lot of websites in, they kind of shove-load so it's all at once." (110)
+#[test]
+fn of_many_pages_two_load_at_once_and_the_one_in_front_is_first() {
+    let (mut s, all) = four_in_sight();
+    let first = begun(&s);
+    assert_eq!((first[0], first.len()), (3, 2), "{first:?}");
+    came_or_not(&mut s, all[2], News::Loaded { ok: true });
+    assert_eq!(begun(&s).len(), 3, "one is there, and the next one begins");
+    let third = ThingId(uuid::Uuid::from_u128(begun(&s)[2]));
+    came_or_not(&mut s, third, News::Failed("This site cannot be found.".into()));
+    assert_eq!(begun(&s).len(), 4, "one that does not come holds up nobody");
+}
+
+/// Each says that it loads, also while it waits for its turn.
+#[test]
+fn a_page_that_waits_for_its_turn_looks_as_one_that_loads() {
+    let (s, _) = four_in_sight();
+    assert_eq!(begun(&s).len(), 2);
+    assert_eq!(s.all(".page-address[aria-label$=loading]").len(), 4);
+}
+
+#[test]
+fn one_that_is_stopped_before_its_turn_does_not_begin_until_it_is_asked_to() {
+    let (mut s, all) = four_in_sight();
+    let waits = *all.iter().find(|it| !begun(&s).contains(&it.0.as_u128())).unwrap();
+    let press = |s: &mut Screen, name: &str| {
+        let pane = s.window.nova.desk.tab().unwrap().panes().into_iter().find(|it| it.view == View::Thing(waits));
+        s.press(&format!("#pane-{} [aria-label={name}]", pane.unwrap().id));
+    };
+    press(&mut s, "Stop");
+    s.jump(5.0);
+    assert_eq!(begun(&s).len(), 3, "all but this one");
+    press(&mut s, "Reload");
+    s.run(300.0);
+    assert_eq!(begun(&s).len(), 4);
+}
+
+#[test]
+fn one_that_hangs_does_not_hold_up_the_next_for_long() {
+    let (mut s, _) = four_in_sight();
+    assert_eq!(begun(&s).len(), 2);
+    s.jump(4.5);
+    assert_eq!(begun(&s).len(), 4);
+}
+
+/// Each tab that one only passed loaded as well, and the one that they wanted had to share with all of them.
+#[test]
+fn what_one_flips_past_does_not_load_and_what_one_stays_on_does() {
+    let mut s = Screen::new();
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    s.run(1_000.0);
+    let all = not_loaded(&mut s, None, 12);
+    s.window.nova.act(|d| d.go(View::Thing(all[0])));
+    s.run(16.0);
+    assert_eq!(begun(&s), [1], "one press, and it loads at once");
+    for it in &all[1..] {
+        s.window.nova.act(|d| d.go(View::Thing(*it)));
+        s.run(80.0);
+    }
+    assert_eq!(begun(&s), [1]);
+    s.run(300.0);
+    assert_eq!(begun(&s), [1, 12]);
+    // Two are on their way. Whoever goes to a third one does not wait for them.
+    s.run(600.0);
+    s.window.nova.act(|d| d.go(View::Thing(all[5])));
+    s.run(16.0);
+    assert_eq!(begun(&s), [1, 12, 6]);
+}
+
+/// Each page that comes tells its name and its sign. Its tab has both already, so nothing in the row goes anywhere.
+#[test]
+fn the_row_stands_still_while_the_pages_come() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let all = not_loaded(&mut s, None, 5);
+    for it in &all {
+        s.window.nova.act(|d| d.go(View::Thing(*it)));
+        s.run(500.0);
+    }
+    let stand = |s: &mut Screen| s.all("#tabs .tab").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+    let before = stand(&mut s);
+    assert_eq!((before.len(), begun(&s).len()), (5, 5));
+    for it in &all {
+        for news in [News::Loading, News::Title("Site".into()), News::Loaded { ok: true }] {
+            came_or_not(&mut s, *it, news);
+            assert_eq!(stand(&mut s), before);
+        }
+    }
+}
+
+/// Its window opens while it works on ten. It waits for the one that it asks for, and nobody waits for the others.
+#[test]
+fn the_pages_of_an_agent_at_work_come_one_after_the_other_and_the_one_it_asks_for_at_once() {
+    use nova_model::{Down, PageAsk, PageWant};
+    let mut s = Screen::new();
+    let talk = talk_at_work(&mut s);
+    let all = not_loaded(&mut s, Some(talk), 10);
+    s.run(300.0);
+    assert_eq!(begun(&s).len(), 2, "{:?}", begun(&s));
+    let wants = *all.iter().find(|it| !begun(&s).contains(&it.0.as_u128())).unwrap();
+    let ask = PageAsk {
+        id: uuid::Uuid::from_u128(77),
+        page: wants,
+        by: talk,
+        limit: 1_000,
+        want: PageWant::Look,
+        given: vec![],
+        person: false,
+        alone: None,
+    };
+    s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
+    assert_eq!(begun(&s).last(), Some(&wants.0.as_u128()));
+    s.run(32.0);
+    assert_eq!(begun(&s).len(), 3, "and no other one with it");
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a session while its agent reads five pages, and a moment after that.

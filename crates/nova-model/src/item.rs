@@ -274,6 +274,9 @@ pub struct Call {
     pub state: CallState,
     pub took: Option<Ms>,
     pub changes: Option<Changes>,
+    /// The number of tests in its result is its own. Who said so read the whole command, and here it can be a shorter one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tested: bool,
     /// Its turn does not wait for it: a command in the background, or a helper that works on. `state` says how it stands,
     /// also after that turn, until it has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -312,6 +315,35 @@ pub struct Call {
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
+}
+
+impl Call {
+    /// Its result is a number of tests and nothing else: "2 failed, 46 passed". Or that there were none.
+    fn counts(&self) -> bool {
+        let one = |it: &str| {
+            let of = it.split_once(' ').filter(|it| it.1 == "passed" || it.1 == "failed");
+            of.is_some_and(|it| it.0.bytes().all(|b| b.is_ascii_digit()))
+        };
+        self.result == NO_TESTS || self.result.split(", ").all(one)
+    }
+
+    /// What came of it, in the words of its engine. Empty where that is a number of tests and it only read: an older engine took
+    /// it from whatever a command printed, also from an old log.
+    pub fn own_result(&self) -> &str {
+        // Of a long command the end is not kept, and there its tests can stand.
+        let only_reads = || match self.tool {
+            Tool::Run => !self.target.ends_with('…') && crate::only_reads(&self.target),
+            // Codex says so of a command that only reads.
+            Tool::Read | Tool::Search => true,
+            _ => false,
+        };
+        if self.counts() && !self.tested && only_reads() { "" } else { &self.result }
+    }
+
+    /// Before its command is made shorter: whether the number in its result stays one of its own.
+    pub fn knows_its_tests(&mut self) {
+        self.tested = self.tool == Tool::Run && self.counts() && !self.own_result().is_empty();
+    }
 }
 
 /// So many of the last lines keep their colours.
@@ -652,6 +684,15 @@ pub struct Ended {
     /// and says that the person stopped it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steered: Option<ItemId>,
+    /// The limit that ended it is one of credits or money, or its program did not say which. Nothing goes on by itself then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pays: bool,
+    /// It did a step of a plan and said that it could not: why. An older window passes over it and says "Done".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gave_up: Option<String>,
+    /// With it a whole plan was through: what all its steps came to. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<Through>>,
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,
@@ -669,6 +710,26 @@ pub struct Ended {
     /// What the same command measured before the first change and after the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<crate::proof::Measured>,
+}
+
+/// What a plan came to whose last step is done, told once under that step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Through {
+    /// The place of the message that its first step began with.
+    pub from: u64,
+    /// Its first turn and its last one that changed something.
+    pub turns: [RunId; 2],
+    pub steps: u32,
+    /// So many of them were done in talks of their own. What those changed is not in here.
+    #[serde(default)]
+    pub helpers: u32,
+    /// How long all of its turns here worked.
+    pub took: Ms,
+    /// What is surely of this thread. What others changed in the same folder is not in it.
+    pub files: Vec<Wrote>,
+    /// Files that somebody else had a hand in too, or may have had.
+    #[serde(default)]
+    pub unsure: u32,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.

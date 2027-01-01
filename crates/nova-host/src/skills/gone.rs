@@ -433,8 +433,9 @@ impl Host {
         id: SkillGoneId,
         workspace: WorkspaceId,
         skill: &SkillId,
+        is: Option<uuid::Uuid>,
     ) -> Result<(), No> {
-        let project = self.skill_project(workspace)?;
+        let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         if let Some(before) = self.gone(id)? {
             if before.skill != *skill {
@@ -449,8 +450,9 @@ impl Host {
             return Err(stays(&comes_with(&plugin)));
         }
         let base = match skill {
+            // It is there for all projects, and goes where there is none as well.
             SkillId::Home(_) => self.home.clone().ok_or_else(missing)?,
-            SkillId::Project(_) => project.clone(),
+            SkillId::Project(_) => project.clone()?,
         };
         let (_, whole) = found(&base, skill)?;
         let mut bases = self
@@ -459,13 +461,16 @@ impl Host {
                 all.iter().map(|it| tools::folder_of(self, w, it.id)).collect::<nova_store::Result<Vec<_>>>()
             })
             .map_err(crate::failed)?;
-        bases.retain(|it| *it == project || !far(it));
+        bases.retain(|it| project.as_ref().is_ok_and(|own| own == it) || !far(it));
         bases.extend(self.home.clone());
         bases.sort();
         bases.dedup();
         let heading = fs::File::open(whole.join("SKILL.md")).and_then(super::heading);
         let last = path_of(skill).rsplit('/').next().unwrap_or_default();
         let name = heading.ok().flatten().map_or_else(|| last.to_owned(), |it| it.0);
+        if is.is_some_and(|is| !super::carries::is_still(&whole, is)) {
+            return Err(stays(&format!("{name} stays, for you changed it here since.")));
+        }
         let links = links_into(&bases, &whole);
         let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links };
         self.notes(id, Some(&gone))?;

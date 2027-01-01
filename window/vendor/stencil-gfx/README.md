@@ -9,7 +9,7 @@ it can go to a newer kit, or to them.
 
 - A window at rest keeps the surface on the screen and lets go of the others after five seconds (`gpu/metal/pool.rs`, on a Mac).
 - What measures when a frame was shown does not keep its surface (`Watch` in `gpu/metal/pool.rs`, on a Mac).
-- Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`). After one picture alone nobody asked before five seconds were over, and on a Mac that kept the second surface too (`REST` in `renderer.rs`).
+- Textures of a quarter of a megabyte and more that nothing uses go after four pictures or a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`). After one picture alone nobody asked before five seconds were over, and on a Mac that kept the second surface too (`REST` in `renderer.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
@@ -28,6 +28,8 @@ it can go to a newer kit, or to them.
   Theirs builds each paint in the next frame of each window, and only on Direct3D 11 once for all.
 - A part without letters is not drawn again on Windows when it is stretched, or shows as it is once more (`has_letters` in `scene.rs`).
   Theirs draws each anew, for ClearType.
+- A canvas has room for the frames that it draws (`FIRST_CAPS` in `canvas.rs`). Theirs begins with room for a thousand boxes, 220 KB
+  for each, and a sign of 14 by 14 points is a canvas.
 - Windows without a graphics card draws with the small programs that theirs keeps for llvmpipe and Adreno (`is_warp` in `gpu/types.rs`),
   also into a window of another order of the colours, and with the small one of a registered paint. It translates each program at its
   first draw and keeps that: 129 pieces of 64 KB for the large one. Three more are small now, for what Nova draws: an edge in a

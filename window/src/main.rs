@@ -62,6 +62,8 @@ mod heap;
 mod helpers;
 #[cfg(test)]
 mod hour;
+#[cfg(test)]
+mod hour_agents_tests;
 mod invites;
 #[cfg(test)]
 mod keyboard;
@@ -70,6 +72,8 @@ mod lately;
 mod left;
 #[cfg(windows)]
 mod letters;
+#[cfg(test)]
+mod light_tests;
 #[cfg(test)]
 mod looks_tests;
 mod lost;

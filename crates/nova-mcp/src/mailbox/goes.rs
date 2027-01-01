@@ -2,7 +2,8 @@
 //! no agent finds it, and Nova calls it only for a press of the person.
 
 use super::{Came, Engine, Fault, Imap, Mailbox, PART, STANDARD, Smtp, Uuid, encoded, flat, is_address, no, read};
-use mail_parser::{AddressList, DateTime};
+use mail_parser::{AddressList, DateTime, Message};
+use nova_model::wrote::Heads;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -118,6 +119,14 @@ fn body(text: &str, files: &[(String, Vec<u8>)]) -> String {
     all + &format!("--{edge}--\r\n")
 }
 
+/// Whom a letter names. Some want their answers somewhere else than where they wrote from.
+pub(super) fn who_is_in(it: &Message<'_>) -> Heads {
+    let (back, wrote) = (addresses(it.reply_to()), addresses(it.from()));
+    let sender = wrote.first().cloned().unwrap_or_default();
+    let from = if back.is_empty() { wrote } else { back };
+    Heads { from, sender, to: addresses(it.to()), cc: addresses(it.cc()), ..Heads::default() }
+}
+
 fn addresses(all: Option<AddressList<'_>>) -> Vec<String> {
     let one = |it: mail_parser::Mailbox<'_>| {
         let (name, at) = (flat(it.name().unwrap_or_default()), flat(it.address()?));
@@ -182,10 +191,7 @@ impl Mailbox {
     pub(super) fn heads(&mut self, id: &str) -> Came<Value> {
         let head = self.piece_of(id, "BODY.PEEK[HEADER]")?;
         let Some(it) = read(&head) else { return no("This letter cannot be read.") };
-        // Some want their answers somewhere else.
-        let (back, wrote) = (addresses(it.reply_to()), addresses(it.from()));
-        let sender = wrote.first().cloned().unwrap_or_default();
-        let from = if back.is_empty() { wrote } else { back };
+        let Heads { from, sender, to, cc, .. } = who_is_in(&it);
         let all = |all: Option<mail_parser::TextList<'_>>| -> Vec<String> {
             all.into_iter().flat_map(|all| all.iter().map(flat).collect::<Vec<_>>()).collect()
         };
@@ -195,7 +201,7 @@ impl Mailbox {
         }
         before.extend(it.message_id().map(flat));
         Ok(json!({
-            "from": from, "sender": sender, "to": addresses(it.to()), "cc": addresses(it.cc()), "before": before,
+            "from": from, "sender": sender, "to": to, "cc": cc, "before": before,
             "subject": flat(it.subject().unwrap_or_default()), "date": it.date().map(|it| it.to_rfc822()).unwrap_or_default(),
         }))
     }

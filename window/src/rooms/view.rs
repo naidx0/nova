@@ -259,7 +259,7 @@ fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, workspace
 fn offer(doc: &mut Document, at: NodeId, made: Option<(&str, &str)>) -> NodeId {
     ui!(retain doc, at =>
         <div class="room-in">
-            <h2 class="room-head">"In their Nova: Connections, I have a link"</h2>
+            <h2 class="room-head">"In their Nova: Connections, Add a computer, I have a code"</h2>
             if let Some((link, digits)) = made {
                 <div>{|doc: &mut Document, at| devices::invites(doc, at, "room", link, digits)}</div>
             } else {

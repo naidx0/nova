@@ -41,23 +41,24 @@ pub fn deck(seed: u64, shift: usize) -> Vec<Step> {
         .into_iter()
         .enumerate()
         .map(|(index, verb)| {
-            let (who, home) = match verb {
-                PhoneNew | PhoneOpen | PhoneEdit | PhonePut | PhoneDraft | PhoneRecover | PhoneSend | PhoneSteer
-                | PhoneChoose | PhonePicks | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine | PhonePause
-                | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup | PhoneSettle
-                | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels | PhoneOlderModels | PhoneModel
-                | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer | PhoneStopCall | PhonePrints
-                | PhoneGoesOn | PhoneLook | PhoneLetter | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply
-                | InboxTicked | InboxUndo | InboxHalt | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
-                RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
-                // The new account on the first host must not be needed for a switch on the second.
-                AccountUse => (2, 1),
-                Say => (if rng.random_bool(0.5) { 1 } else { GUEST }, 0),
-                MakeWorkspace | RenameWorkspace | CloseWorkspace | Make | Rename | Move | Went | Settle | Remember => {
-                    (rng.random_range(0..3), rng.random_range(0..3))
-                }
-                _ => (2, 0),
-            };
+            let (who, home) =
+                match verb {
+                    PhoneNew | PhoneOpen | PhoneEdit | PhonePut | PhoneDraft | PhoneRecover | PhoneSend
+                    | PhoneSteer | PhoneChoose | PhonePicks | PhoneStop | PhonePlan | PhoneOlder | PhoneRoutine
+                    | PhonePause | PhoneName | PhoneFold | PhoneMore | PhonePin | PhoneRename | PhoneGroup
+                    | PhoneSettle | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneModels
+                    | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
+                    | PhoneStopCall | PhonePrints | PhoneGoesOn | PhoneStays | PhoneLook | PhoneLetter
+                    | PhoneOlderLetters | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
+                    | InboxSent | InboxOlder | InboxSettled => (PHONE, 0),
+                    RoomName | PhoneRead | PhoneLeave => (GUEST, 0),
+                    // The new account on the first host must not be needed for a switch on the second.
+                    AccountUse => (2, 1),
+                    Say => (if rng.random_bool(0.5) { 1 } else { GUEST }, 0),
+                    MakeWorkspace | RenameWorkspace | CloseWorkspace | Make | Rename | Move | Went | Settle
+                    | Remember => (rng.random_range(0..3), rng.random_range(0..3)),
+                    _ => (2, 0),
+                };
             Step { index, who, home, verb }
         })
         .collect()
@@ -75,6 +76,7 @@ pub async fn sees(world: &mut World, store: &Shop, step: Step) -> Result<()> {
             | PhoneStopCall
             | PhonePrints
             | PhoneGoesOn
+            | PhoneStays
             | PhoneLook
             | PhoneLetter
             | PhoneOlderLetters
@@ -191,6 +193,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Board => desk.show_as_board(index % 2 == 0),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
+        // Off, the session would stay that `PhoneStays` has to stay.
+        Resumes => {
+            let id = desk.own_novas().find(|it| it.0 == home).expect("its computer").1.id;
+            return send(act(Act::Resumes { id, on: true }), None);
+        }
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
         // At the time that `Rights` has, too: the clocks of these windows are hours apart, and the later choice counts.
         AgentMay => {
@@ -454,6 +461,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetSkills => return send(get(Get::Skills(work.project)), None),
         // This window sits at another computer, so none of it reaches the logs of this one.
         GetSessions => return send(get(Get::Sessions), ended),
+        GetSessionsThere => return send(get(Get::SessionsThere), ended),
         Bring => {
             let (id, agent, session) = (ThingId::new(), fine().agent, name);
             return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);
@@ -473,7 +481,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // None is there, so none goes and none comes back.
         RemoveSkill => {
             let (id, skill) = (nova_model::SkillGoneId::new(), nova_model::SkillId::Project("notes".into()));
-            return send(act(Act::RemoveSkill { id, workspace: work.project, skill }), missing);
+            return send(act(Act::RemoveSkill { id, workspace: work.project, skill, is: None }), missing);
         }
         BringSkill => {
             let id = nova_model::SkillGoneId::new();
@@ -667,6 +675,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         ChangesKeep => {
             return send(change(DoChanges::Keep { thing: gone, span: Span::Last, what, kept: true }), missing);
         }
+        ChangesKeepOwn => return send(change(DoChanges::KeepOwn { thing: gone, span: Span::Last }), missing),
         ChangesDrop => return send(change(DoChanges::Drop { thing: gone, span: Span::Last, what }), missing),
         ChangesUndo => return send(change(DoChanges::Undo { thing: gone }), missing),
         ChangesCommit => {
@@ -962,8 +971,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return Ok(Receipt::Window);
         }
         PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneStopCall | PhonePrints | PhoneGoesOn
-        | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject | PhoneComputer
-        | PhoneLook | PhoneLetter | PhoneOlderLetters => {
+        | PhoneStays | PhoneModels | PhoneOlderModels | PhoneModel | PhoneEffort | PhoneForNew | PhoneProject
+        | PhoneComputer | PhoneLook | PhoneLetter | PhoneOlderLetters => {
             let mut tap = |message: serde_json::Value| {
                 let done = tab::act(desk, &message.to_string());
                 done.then(|| tab::view(desk))
@@ -978,6 +987,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     | PhoneStopCall
                     | PhonePrints
                     | PhoneGoesOn
+                    | PhoneStays
                     | PhoneLook
                     | PhoneLetter
                     | PhoneOlderLetters
@@ -1027,6 +1037,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                         json!({"action":"goes_on", "thread":on, "helper":one.ok_or_else(gone)?["thread"], "without":false}),
                     )?;
                     Some(Say)
+                }
+                PhoneStays => {
+                    let later = screen["later"][0].as_str().ok_or_else(gone)?;
+                    tap(json!({"action":"stays", "thread":on, "decision":later}))?;
+                    Some(Undo)
                 }
                 PhoneModels => {
                     let list = tap(json!({"action":"models", "thread":on}))?;
@@ -1202,9 +1217,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         TerminalFind => return send(terminal(TerminalUp::Find { text: "till".into(), count: 3 }), None),
         TerminalWords => return send(terminal(TerminalUp::Words { era: 0, from: (0, 0), to: (0, 4) }), None),
-        KeyNew | KeyClose | KeyReopen | KeyControl | KeyInbox | KeySettings | KeyWaiting | KeyUsage | KeySize
-        | KeyNova | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane
-        | KeyFind | KeyEscape => {
+        KeyNew | KeyNewHere | KeyClose | KeyReopen | KeyControl | KeyInbox | KeySettings | KeyWaiting | KeyUsage
+        | KeySize | KeyNova | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab
+        | KeyPane | KeyFind | KeyEscape => {
             let choices: Vec<_> = KEYS.iter().filter(|key| Verb::command(&key.1) == verb).collect();
             if choices.is_empty() {
                 return Err(issue("setup", "no key for command"));

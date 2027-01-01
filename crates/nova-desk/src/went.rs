@@ -51,6 +51,7 @@ struct New {
     h: usize,
     make: Act,
     of: Vec<About>,
+    to: ThingId,
 }
 
 /// The whole of a talk was asked for, and goes to this session when it is there.
@@ -58,9 +59,7 @@ struct New {
 struct Sends {
     ask: u64,
     id: Id,
-    to: ThingId,
-    /// Nothing: into the box, where the person says something to it first.
-    new: Option<New>,
+    new: New,
     head: String,
     line: String,
     /// Its computer is an older one and gives only what it has.
@@ -159,6 +158,17 @@ fn quoted(head: &str, body: &str) -> String {
     let all = plain(&format!("{head}\n\n{body}"), most);
     let lines: String = all.lines().map(|it| format!("> {}\n", it.trim_end())).collect();
     format!("{FROM_INBOX}\n{}", inert(&lines))
+}
+
+fn along(it: Letter, head: &str, body: &str) -> String {
+    let (from, says, tells) = (ThingId(Uuid::nil()), it.says.clone(), quoted(head, body));
+    Along { from, says, tells, points: false, shapes: vec![], only: false, letter: Some(Box::new(it)) }.file()
+}
+
+/// "The lease and 2 more".
+fn named(title: &str, many: usize) -> String {
+    let more = if many > 1 { format!(" and {} more", many - 1) } else { String::new() };
+    plain(title, NAME) + &more
 }
 
 /// So many messages of it go along, and so many letters.
@@ -288,7 +298,7 @@ impl Desk {
 
     /// A session begins with it as soon as its words are here.
     fn goes_to_new(&self, of: About) -> bool {
-        self.to_agents.sends.iter().any(|it| it.new.is_some() && About::Talk(it.id) == of)
+        self.to_agents.sends.iter().any(|it| About::Talk(it.id) == of)
     }
 
     /// What it says now: with other words it is there again.
@@ -399,24 +409,42 @@ impl Desk {
         let all: Vec<_> = of.iter().filter_map(|it| self.about_it(*it)).collect();
         let Some((title, ..)) = all.first() else { return false };
         let Some((h, workspace)) = self.space_for(to) else { return false };
-        let more = if all.len() > 1 { format!(" and {} more", all.len() - 1) } else { String::new() };
-        let name = plain(title, NAME) + &more;
+        let name = named(title, all.len());
         let kind = Kind::Thread { pick: Some(pick.clone()) };
         let make = Act::Make { id: to, workspace, kind, name: Some(name).filter(|it| !it.is_empty()) };
-        self.gives_all(of, all, to, Some(New { pick, h, make, of: of.to_vec() }));
+        self.gives_all(of, all, New { pick, h, make, of: of.to_vec(), to });
         true
     }
 
-    /// Into the box of a new tab in front. The person says what to do with it, and to whom.
+    /// Into the box of a new tab in front, each as a chip. The person says what to do with it, and to whom.
     pub fn say_with(&mut self, of: &[About]) {
-        let all: Vec<_> = of.iter().filter_map(|it| self.about_it(*it)).collect();
+        let all: Vec<_> = of.iter().filter_map(|it| self.letter_of(*it)).collect();
         if !all.is_empty() {
             let new = self.new_tab(Strip::Agent);
-            self.gives_all(of, all, new, None);
+            self.add_letters(new, &all);
         }
     }
 
-    fn gives_all(&mut self, of: &[About], all: Vec<(String, String, String)>, to: ThingId, new: Option<New>) {
+    /// What a session is called that begins with what lies in this box: after the letter, and not after what was said to it.
+    pub(crate) fn named_by_letters(&self, thing: ThingId) -> Option<String> {
+        let all = self.letters_in(thing);
+        let name = all.first().map(|it| named(&it.says, all.len()))?;
+        Some(name).filter(|it| !it.is_empty())
+    }
+
+    /// The session that is done with the letter that one reads. Its last words stand there.
+    pub(crate) fn done_with_open(&self) -> Option<ThingId> {
+        let of = About::Talk(self.came().talk.as_ref()?.0);
+        self.is_with(of).filter(|_| self.stands_with(of) == Some(State::AgentDone))
+    }
+
+    /// What its agent said last, once it is done with this.
+    pub fn made_of(&self, of: About) -> Option<&str> {
+        let thing = self.is_with(of).filter(|_| self.stands_with(of) == Some(State::AgentDone))?;
+        self.last_words(thing, 0).map(str::trim).filter(|it| !it.is_empty())
+    }
+
+    fn gives_all(&mut self, of: &[About], all: Vec<(String, String, String)>, new: New) {
         // Whom the person gives to an agent is somebody that counts for them.
         for it in of {
             if let About::Talk(id) = it
@@ -432,18 +460,20 @@ impl Desk {
             let here = self.came_at(id.on).is_some_and(|h| self.hosts[h].reach == Reach::Here);
             match here.then(|| self.ask_came(id.on, Of::Sends, AskBrain::Whole(id.n))).flatten() {
                 Some(ask) => {
-                    self.to_agents.sends.push(Sends { ask, id, to, new, head, line, old: false });
+                    self.to_agents.sends.push(Sends { ask, id, new, head, line, old: false });
                     self.stale = true;
                     return self.show(Show::Control);
                 }
                 None => {
                     let body = said(&self.copied_of(id), self.feed_of(of[0]) == MEETINGS);
-                    return self.goes_out(to, new, &quoted(&head, if body.is_empty() { &line } else { &body }));
+                    let file = self.goes_along(of[0], &head, if body.is_empty() { &line } else { &body });
+                    return self.goes_out(new, vec![file]);
                 }
             }
         }
-        let each: Vec<_> = all.iter().map(|(_, head, line)| format!("{head}\n{}", plain(line, 600))).collect();
-        self.goes_out(to, new, &quoted("", &each.join("\n\n")));
+        let of = of.iter().filter(|it| self.about_it(**it).is_some());
+        let files = of.zip(&all).map(|(of, (_, head, line))| self.goes_along(*of, head, &plain(line, 600))).collect();
+        self.goes_out(new, files);
     }
 
     /// The talk is there, or nobody can give it: then what is known of it here goes.
@@ -460,7 +490,8 @@ impl Desk {
         let kept = if entries.is_empty() { self.copied_of(it.id) } else { vec![] };
         let met = self.feed_of(About::Talk(it.id)) == MEETINGS;
         let body = said(if entries.is_empty() { &kept } else { entries }, met);
-        self.goes_out(it.to, it.new, &quoted(&it.head, if body.is_empty() { &it.line } else { &body }));
+        let file = self.goes_along(About::Talk(it.id), &it.head, if body.is_empty() { &it.line } else { &body });
+        self.goes_out(it.new, vec![file]);
     }
 
     /// Its computer went before it could give them.
@@ -473,23 +504,29 @@ impl Desk {
         lost.into_iter().for_each(|ask| _ = self.letter_came(ask, &[], false));
     }
 
-    fn goes_out(&mut self, thing: ThingId, new: Option<New>, quote: &str) {
-        let Some(New { pick, h, make, of }) = new else {
-            self.lays_into(thing, &format!("{quote}\n"));
-            return self.show(Show::Box(thing));
-        };
+    /// What the agent reads of it, behind a chip that says what it is. That others wrote it is said only to the agent.
+    fn goes_along(&self, of: About, head: &str, body: &str) -> String {
+        let letter = self.letter_of(of).unwrap_or_else(|| Letter {
+            about: key(of),
+            says: named(head.lines().nth(1).and_then(|it| it.strip_prefix("About: ")).unwrap_or_default(), 1),
+            feed: self.feed_of(of),
+            head: head.to_owned(),
+        });
+        along(letter, head, body)
+    }
+
+    fn goes_out(&mut self, New { pick, h, make, of, to: thing }: New, files: Vec<String>) {
         self.act_on(h, thing.0, make);
         self.notes_went(&of, Some(&Went::To(thing)));
         let item = ItemId(self.luck.id(self.now));
-        let text = format!("{ORDER}\n\n{}", quote.trim_end());
         self.act_on(
             h,
             thing.0,
             Act::Say {
                 thing,
                 item,
-                text,
-                files: vec![],
+                text: ORDER.into(),
+                files,
                 pick: Some(pick),
                 how: How::Now,
                 chosen: vec![],
@@ -634,9 +671,7 @@ impl Desk {
             let Some(Text::Here { head, body, .. }) = self.to_agents.texts.remove(&it.about) else { continue };
             self.to_agents.then.remove(&it.about);
             went.extend(about_of(&it.about));
-            let (from, says, tells) = (ThingId(Uuid::nil()), it.says.clone(), quoted(&head, &body));
-            let letter = Some(Box::new(it));
-            *file = Along { from, says, tells, points: false, shapes: vec![], only: false, letter }.file();
+            *file = along(it, &head, &body);
         }
         if !went.is_empty() {
             self.notes_went(&went, Some(&Went::To(thing)));

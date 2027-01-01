@@ -235,6 +235,8 @@ impl Host {
         round.behind = found.more;
         if !found.may.is_empty() {
             let shells = self.terminals.shells();
+            // A link in an answer that is still under way counts too. What cannot be saved now is there the next time.
+            _ = self.core().store.save_words();
             let (finder, before) = (self.finds()?, round.links.clone());
             let look = tokio::task::spawn_blocking(move || {
                 let links = open_ones(&finder, nova).and_then(|open| before.of(&finder, nova, &open));

@@ -8,6 +8,8 @@ use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 use super::tests::messenger;
 use crate::tests::Screen;
 
+const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+
 const FOUR: &str = "Should I send the note and the 6 invitations? Send the note and all 6 invitations, Send all but the last one, Only send the note, Hold off";
 const OWN: &str = "send a couple only";
 
@@ -145,5 +147,128 @@ fn pictures_of_a_question() {
             s.backspace();
         }
         s.run(300.0);
+    }
+}
+
+/// Twelve, of which two begin alike.
+const TWELVE: &str = "Which town first? Aachen, Berlin, Bremen, Cologne, Dresden, Essen, Freiburg, Goslar, Hamburg, Jena, Kassel, Leipzig";
+
+fn asks_twelve() -> Screen {
+    let mut s = messenger();
+    s.say(&format!("free {TWELVE}"));
+    s.until("a question", |s| s.all(".question .pill").len() == 12);
+    s.over_nothing();
+    s.run(600.0);
+    s
+}
+
+/// "The double digits, it just gets difficult to actually write and use." So the tenth has no number, in sight or typed.
+#[test]
+fn of_more_than_nine_answers_the_others_are_typed_by_their_first_letters() {
+    let mut s = asks_twelve();
+    assert_eq!(s.each(".question .pill kbd"), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    let lit = |s: &mut Screen, words: &str| {
+        s.types(words);
+        s.run(200.0);
+        let lit = s.each(".question .pill.lit-one span:first-child");
+        for _ in words.chars() {
+            s.backspace();
+        }
+        s.run(100.0);
+        lit
+    };
+    assert!(lit(&mut s, "12").is_empty(), "two digits are words");
+    assert_eq!(lit(&mut s, "9"), ["Hamburg"]);
+    assert_eq!(lit(&mut s, "k"), ["Kassel"]);
+    assert!(lit(&mut s, "b").is_empty(), "two begin so");
+    assert_eq!(lit(&mut s, "br"), ["Bremen"]);
+    assert!(lit(&mut s, "brx").is_empty(), "none begins so any more");
+    assert!(lit(&mut s, "leipzig is too far").is_empty(), "these are words of one's own");
+    s.types("lei");
+    s.run(300.0);
+    let (lit, all) = (s.rect(s.one(".question .pill.lit-one")), s.rect(s.one(".question .answers")));
+    assert!(lit[1] >= all[1] - 1.0 && lit[1] + lit[3] <= all[1] + all[3] + 1.0, "it is in sight: {lit:?} in {all:?}");
+    s.backspace();
+    s.backspace();
+    s.backspace();
+    s.types("go");
+    s.run(300.0);
+    let lit = s.rect(s.one(".question .pill.lit-one"));
+    let room = (lit[1] - all[1]).min(all[1] + all[3] - lit[1] - lit[3]);
+    assert!(room >= lit[3] * 0.5, "not in the soft end of the list: {lit:?} in {all:?}");
+    s.backspace();
+    s.backspace();
+    s.types("lei");
+    s.key(Key::Enter, PLAIN);
+    s.until("it is given", |s| s.all(".question .pill").is_empty());
+    s.until("it is said", |s| s.text().contains("Leipzig"));
+}
+
+/// Tab comes to the first answer, as before, and from there the arrows go on.
+#[test]
+fn the_arrows_go_through_the_answers_over_a_box() {
+    let mut s = asks_twelve();
+    s.key(Key::Tab, PLAIN);
+    let here = |s: &Screen| s.window.ui.text_content(s.window.ui.focused().unwrap());
+    assert!(here(&s).starts_with("Aachen"), "{}", here(&s));
+    for _ in 0..9 {
+        s.key(Key::Down, PLAIN);
+    }
+    assert_eq!(here(&s), "Jena");
+    s.key(Key::Up, PLAIN);
+    assert!(here(&s).starts_with("Hamburg"), "{}", here(&s));
+    s.key(Key::End, PLAIN);
+    assert_eq!(here(&s), "Leipzig");
+    s.key(Key::Enter, PLAIN);
+    s.until("it is given", |s| s.all(".question .pill").is_empty());
+}
+
+/// Four answers are as they were: what one types has to be the whole name.
+#[test]
+fn of_a_few_answers_first_letters_are_words() {
+    let mut s = asks();
+    s.types("hol");
+    s.run(200.0);
+    assert!(s.all(".question .pill.lit-one").is_empty());
+}
+
+/// A letter is what one feels most. It looks for no answer where all have a number, and where some have none not in the whole talk.
+#[test]
+fn a_letter_goes_through_nothing_for_the_answers() {
+    for mut s in [messenger(), asks(), asks_twelve()] {
+        s.types("g");
+        s.run(300.0);
+        crate::press::LOOKED.set(0);
+        s.types("o");
+        s.run(300.0);
+        assert_eq!(crate::press::LOOKED.get(), 0, "with {} answers", s.each(".question .pill").len());
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`: twelve answers, as they come and with the first letters of one typed.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_twelve_answers() {
+    let mut s = asks_twelve();
+    for (look, wide) in [("night", 1440.0), ("dusk", 480.0)] {
+        s.window.nova.act(|d| d.set("frame", look));
+        s.shots(&format!("twelve-answers-{look}"), &[(wide, 900.0)], 600.0);
+        s.types("ka");
+        s.shots(&format!("twelve-answers-{look}-typed"), &[(wide, 900.0)], 600.0);
+        s.backspace();
+        s.backspace();
+    }
+}
+
+/// One under the other they have their number before the words. Side by side it stood behind them.
+#[test]
+fn the_number_of_an_answer_stands_before_its_words_also_side_by_side() {
+    let mut s = Screen::new();
+    s.say("free Which one? Red, Blue");
+    s.until("a question", |s| s.all(".question .answers.line .pill kbd").len() == 2);
+    s.run(600.0);
+    for pill in s.all(".question .pill") {
+        let [key, words] = ["kbd", ".fades"].map(|it| s.rect(s.window.ui.query_all_in(pill, it).unwrap()[0]));
+        assert!(key[0] + key[2] <= words[0], "{key:?} {words:?}");
     }
 }

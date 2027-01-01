@@ -86,6 +86,8 @@ pub enum By {
     Copies,
     /// Models that were converted to be shown, and are again when they are needed. `Act::Clear` takes them away.
     Previews,
+    /// No program and no folder: so many compilers of agents pause until there is memory for them again.
+    Waits(u32),
     /// Another program of this computer, by its name. Empty: all that are not named, and to another computer all of them.
     Other(String),
     /// Of a later version.

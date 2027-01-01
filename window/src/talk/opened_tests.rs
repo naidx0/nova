@@ -409,3 +409,15 @@ fn pictures_of_work_that_goes_on() {
         }
     }
 }
+
+/// "212 passed" stood at the head, behind its only step, and as what that printed.
+#[test]
+fn what_the_head_says_its_only_step_does_not_say_once_more() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(860.0, 2_000.0, 1.0);
+    let end = || Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+    hears(&mut s, vec![words("I run all tests:"), ran("npm test", "212 passed"), words("They are green."), end()]);
+    super::tests::opens_work(&mut s);
+    assert!(s.text().contains("Ran the tests"), "{}", s.text());
+    assert_eq!(s.text().matches("212 passed").count(), 1, "{}", s.text());
+}

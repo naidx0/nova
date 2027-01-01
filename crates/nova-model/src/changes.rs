@@ -14,6 +14,10 @@ pub enum Span {
     Job(RunId),
     /// That job with all that the same thread did after it: what was sent back is read together with what came of it.
     Since(RunId),
+    /// A whole plan: from that job to that one, with all that the same thread did between them. Only within the engine. To a
+    /// window it is a `Job` with the id of the end that tells it, so one from before 0.0.13 can read and commit it too.
+    #[serde(skip)]
+    Plan(RunId, RunId),
     /// The turn that this item of the talk is in. Only to look: what comes back says which job that is.
     At(ItemId),
     /// Everything that is not committed, whoever did it.
@@ -232,6 +236,9 @@ pub struct Look {
     /// Names what is compared with what, and in which folder. The same again means that nothing changed.
     pub id: String,
     pub span: Span,
+    /// It is a whole plan. An older window passes over it and calls it a turn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
     /// It is the last job of the thread that changed something.
     pub last: bool,
     /// The name of the folder.
@@ -384,6 +391,9 @@ pub struct FileChange {
     pub kept: bool,
     /// For a file without parts: its place in the steps.
     pub step: u32,
+    /// An agent of this thread said that it changed all of this, and nobody else can have had a hand in it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub surely: bool,
 }
 
 /// Lines that changed together, with a few around them.
@@ -502,6 +512,8 @@ pub struct Line {
 pub enum DoChanges {
     /// It goes into the next commit. `kept: false` takes that back.
     Keep { thing: ThingId, span: Span, what: What, kept: bool },
+    /// All that is surely of this thread goes into the next commit. Nothing is committed with it.
+    KeepOwn { thing: ThingId, span: Span },
     /// The file gets back what it had there before.
     Drop { thing: ThingId, span: Span, what: What },
     /// The last keep or drop.
@@ -538,9 +550,22 @@ pub enum DoChanges {
 }
 
 impl DoChanges {
+    /// Which changes it is about, where it says that.
+    pub fn span(&mut self) -> Option<&mut Span> {
+        match self {
+            Self::Keep { span, .. }
+            | Self::KeepOwn { span, .. }
+            | Self::Drop { span, .. }
+            | Self::Commit { span, .. }
+            | Self::CommitAll { span, .. } => Some(span),
+            _ => None,
+        }
+    }
+
     pub fn thing(&self) -> ThingId {
         match self {
             Self::Keep { thing, .. }
+            | Self::KeepOwn { thing, .. }
             | Self::Drop { thing, .. }
             | Self::Undo { thing }
             | Self::Commit { thing, .. }

@@ -847,12 +847,68 @@ fn holds_git(nova: &Path) -> std::path::PathBuf {
 }
 
 /// Whether this stands in what Nova remembers of changes.
-#[cfg(unix)]
 fn keeps(nova: &Path, words: &str) -> bool {
     let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
     // What a turn adds stands beside the whole, one line each.
     let files = books.flat_map(|it| ["state.json", "steps.jsonl"].map(|name| it.path().join(name)));
     files.filter_map(|it| fs::read_to_string(it).ok()).any(|it| it.contains(words))
+}
+
+/// First a message waited until its turn was on the disk, and only then for git. Both can be done at once: it goes when both are
+/// through.
+#[tokio::test]
+async fn git_looks_while_the_turn_goes_to_the_disk() {
+    let room = tempfile::tempdir().unwrap();
+    let nova = room.path().join("nova");
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    fs::write(nova.join("holds-claims"), thing.to_string()).unwrap();
+    let item = w.say(thing, "edit pay.ts free\\n").await;
+    w.until("its turn is about to go to the disk", |_| nova.join("held-claims").exists()).await;
+    w.until("git has looked", |_| keeps(&nova, "\"before\"")).await;
+    assert_eq!((w.sent(item), times_told(&nova, "edit")), (Some(Sent::Waiting), 0), "nobody was told before that");
+    fs::remove_file(nova.join("holds-claims")).unwrap();
+    w.ended(thing, 1).await;
+    let look = look(&mut w, thing).await;
+    assert_eq!((look.files.len(), &*look.files[0].path, look.notes.len()), (1, "pay.ts", 0), "{:?}", look.notes);
+}
+
+/// A message is taken back in the moment in which its turn begins. Git has looked already, and that turn never was: what the person
+/// writes then is theirs, and no agent's to step back from.
+#[tokio::test]
+async fn what_a_person_writes_as_a_message_is_taken_back_is_no_turn_of_an_agent() {
+    let room = tempfile::tempdir().unwrap();
+    let nova = room.path().join("nova");
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    // A turn before it, or the thread shows all that is in no commit.
+    w.say(thing, "edit first.ts free\\n").await;
+    w.ended(thing, 1).await;
+    let first = look(&mut w, thing).await.files;
+    assert_eq!((first.len(), &*first[0].path), (1, "first.ts"));
+    let befores = || {
+        let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
+        let files = books.flat_map(|it| fs::read_dir(it.path()).into_iter().flatten().flatten().map(|it| it.path()));
+        files.filter_map(|it| fs::read_to_string(it).ok()).map(|it| it.matches("\"before\"").count()).sum::<usize>()
+    };
+    let was = befores();
+    fs::write(nova.join("holds-claims"), thing.to_string()).unwrap();
+    let item = w.say(thing, "edit pay.ts free\\n").await;
+    w.until("its turn is about to go to the disk", |_| nova.join("held-claims").exists()).await;
+    // Where git looks only behind the disk, it never does here.
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while befores() == was && std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    w.ok(Act::TakeBack { item }).await;
+    fs::write(room.path().join("shop/pay.ts"), "of the person\n").unwrap();
+    fs::remove_file(nova.join("holds-claims")).unwrap();
+    // Git looks once more when that turn is let go, and nobody says when that is over.
+    let mut paths = vec![];
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        paths = look(&mut w, thing).await.files.into_iter().map(|it| it.path).collect();
+    }
+    assert!(paths.contains(&"first.ts".to_owned()), "its last turn is not shown any more, only {paths:?}");
+    assert_eq!(times_told(&nova, "edit"), 1, "nobody was told");
 }
 
 /// Every turn waited 20 s for it, and "Waiting for the model" stood there.
@@ -903,4 +959,85 @@ async fn a_note_that_comes_while_the_agent_only_thinks_is_from_the_beginning() {
     w.ended(thing, 1).await;
     let look = look(&mut w, thing).await;
     assert_eq!((look.files.len(), &*look.files[0].path, look.notes.len()), (1, "pay.ts", 0), "{:?}", look.notes);
+}
+
+/// Once all steps are done the last turn says what the whole plan came to: how long it worked and which files are surely its own.
+/// Another session writes into the same folder meanwhile, and a command writes something that nobody said.
+#[tokio::test]
+async fn a_plan_that_is_through_says_once_what_is_surely_its_own() {
+    let room = tempfile::tempdir().unwrap();
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    let workspace = w.things[&thing].workspace;
+    let other = ThingId::new();
+    w.ok(Act::Make { id: other, workspace, kind: Kind::Thread { pick: Some(pick("fine")) }, name: None }).await;
+    // The first and the last one change nothing, as in most plans: one reads first and tests at the end.
+    let steps = [
+        "say I read it",
+        "edit pay.ts charge(cart.total) => charge(cart.total, cart.id)\nhold one\nsay One",
+        "edit id.ts export const id = 1\\n\nquiet by-hand.txt half a thought\\n\nsay Two",
+        "say Three",
+    ];
+    let steps: Vec<_> = steps.iter().map(|it| serde_json::json!({ "words": it })).collect();
+    w.say(thing, &format!("tool plan {}", serde_json::json!({"title": "Pay once", "steps": steps}))).await;
+    w.ended(thing, 1).await;
+    let id = PlanId::of(thing);
+    w.ok(Act::Plan(w.plans[&id].start())).await;
+    let work = room.path().join("shop");
+    w.until("it wrote", |_| fs::read_to_string(work.join("pay.ts")).unwrap().contains("cart.id")).await;
+    w.look_at(other).await;
+    w.say(other, "edit theirs.txt by the other\\n\nsay Mine").await;
+    w.ended(other, 1).await;
+    fs::write(room.path().join("nova/one"), "").unwrap();
+    let through =
+        |w: &Window| w.all(thing).find_map(|it| if let Body::Ended(it) = &it.body { it.plan.clone() } else { None });
+    w.until("what the plan came to", |w| through(w).is_some()).await;
+    let it = through(&w).unwrap();
+    assert_eq!((it.steps, it.helpers, it.unsure), (4, 0, 1), "{it:?}");
+    let files: Vec<_> = it.files.iter().map(|f| (&*f.path, f.added, f.removed, f.new)).collect();
+    assert_eq!(files, [("pay.ts", 1, 1, false), ("id.ts", 1, 0, true)]);
+    let ends: Vec<_> = w.all(thing).filter(|it| matches!(it.body, Body::Ended(_))).cloned().collect();
+    let Body::Ended(last) = &ends.last().unwrap().body else { panic!() };
+    assert!(last.plan.is_some() && ends.len() == 5, "it stands under the last step, and once");
+    let took: i64 = ends[1..].iter().map(|it| if let Body::Ended(it) = &it.body { it.took } else { 0 }).sum();
+    assert_eq!(it.took, took);
+
+    // The page of changes reads it as one, from the line under the last step on.
+    let ask_it = AskChanges::Look { thing, span: Span::At(ends.last().unwrap().id) };
+    let GotChanges::Look(seen) = ask(&mut w, ask_it).await else { panic!() };
+    let files = |it: &Look| it.files.iter().map(|it| it.path.clone()).collect::<Vec<_>>();
+    assert_eq!(files(&seen), ["pay.ts", "id.ts", "by-hand.txt"], "{seen:#?}");
+    // A window from before 0.0.13 knows no plan. It reads a turn, and can keep and commit it by that name.
+    assert_eq!((seen.span, seen.plan), (Span::Job(RunId(ends.last().unwrap().id.0)), true));
+    assert!(seen.commit.message.starts_with("Pay once"), "it is called as the plan is: {}", seen.commit.message);
+    // What the session does after it is not of the plan.
+    w.say(thing, "edit later.txt one\\n\nsay Later").await;
+    w.ended(thing, 6).await;
+    let ask_it = AskChanges::Look { thing, span: seen.span };
+    let GotChanges::Look(again) = ask(&mut w, ask_it).await else { panic!() };
+    assert_eq!(files(&again), files(&seen));
+}
+
+/// A step that stopped and ran again belongs to its plan from its first try on: what that one changed is not lost.
+#[tokio::test]
+async fn what_the_first_try_of_a_step_changed_is_of_the_plan_too() {
+    let room = tempfile::tempdir().unwrap();
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    let stops = "edit id.ts export const id = 1\\n\ncall plan {\"state\": \"stopped\", \"came\": \"The bank is closed\"}\nsay No.";
+    let steps = serde_json::json!([{ "words": stops }, { "words": "say Two" }]);
+    w.say(thing, &format!("tool plan {}", serde_json::json!({"title": "Pay once", "steps": steps}))).await;
+    w.ended(thing, 1).await;
+    let id = PlanId::of(thing);
+    w.ok(Act::Plan(w.plans[&id].start())).await;
+    w.until("it stopped", |w| matches!(w.plans[&id].steps[0].state, nova_model::plans::State::Stopped(_))).await;
+    let (step, was) = (w.plans[&id].steps[0].id, w.plans[&id].steps[0].words.clone());
+    let words = "edit pay.ts charge(cart.total) => charge(cart.total, cart.id)\nsay One".into();
+    let set = nova_model::plans::Set::Words { words, was };
+    w.ok(Act::Plan(nova_model::plans::DoPlan::Step { thing, step, set })).await;
+    w.ok(Act::Plan(nova_model::plans::DoPlan::Again { thing, step, times: 0 })).await;
+    let through =
+        |w: &Window| w.all(thing).find_map(|it| if let Body::Ended(it) = &it.body { it.plan.clone() } else { None });
+    w.until("what the plan came to", |w| through(w).is_some()).await;
+    let mut files: Vec<_> = through(&w).unwrap().files.into_iter().map(|it| it.path).collect();
+    files.sort();
+    assert_eq!(files, ["id.ts", "pay.ts"]);
 }

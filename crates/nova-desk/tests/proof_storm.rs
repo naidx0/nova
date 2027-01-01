@@ -390,7 +390,7 @@ fn tests(t: &mut Turn, it: &mut Told, rng: &mut Rng, easy: bool, exits: bool, (f
     };
     let (result, proven) = match cut {
         true => (String::new(), Proven::Exit),
-        false => (nova_agents::ran(&all, known), nova_agents::proven(&all, exits)),
+        false => (nova_agents::ran(&command, &all, known), nova_agents::proven(&all, exits)),
     };
     it.steps.push(format!("{command}: {ran:?}, {state:?}, {result:?}, {proven:?}"));
     t.shows(proven, &command, state, &result, &all);

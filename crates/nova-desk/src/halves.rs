@@ -3,7 +3,7 @@
 
 use nova_model::{Kind, Ms, ThingId};
 
-use crate::{Desk, PaneId, Tab, TabId, View, words};
+use crate::{Desk, Opens, PaneId, Strip, Tab, TabId, View, words};
 
 /// An open tab that can come into the half.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,9 +23,14 @@ impl Desk {
         (tab.all_ids().len() > 1).then_some((tab, pane))
     }
 
+    /// What stands in the same tab as this half: one sees it already.
+    pub fn beside_half(&self, new: ThingId) -> Vec<ThingId> {
+        self.half(new).map_or(vec![], |(tab, _)| tab.views().into_iter().filter_map(View::thing).collect())
+    }
+
     /// The other tabs for this half, the one used last first.
     pub fn offered(&self, new: ThingId) -> Vec<CanCome> {
-        let Some((half, _)) = self.half(new) else { return vec![] };
+        let Some((half, _)) = self.half(new).filter(|_| !self.whole_halves.contains(&new)) else { return vec![] };
         self.places
             .last_used()
             .filter(|tab| self.can_come(tab, half))
@@ -34,6 +39,31 @@ impl Desk {
                 CanCome { id: tab.id, main: self.names(tab), used }
             })
             .collect()
+    }
+
+    /// A new tab where the keyboard is. In the empty half of a split that is the half itself: it offers no open tab any more.
+    /// What stands in a half is a tab of its own again, in the side of a session one more comes there, and without a split it
+    /// is a new tab like any other.
+    pub fn new_here(&mut self) {
+        let Some(tab) = self.tab() else { return drop(self.new_tab(Strip::Agent)) };
+        let (id, pane, all) = (tab.id, tab.at, tab.all_panes());
+        if tab.tooled(pane) {
+            return self.open_tool(pane, Opens::Page);
+        }
+        let split = all.iter().filter(|it| !tab.tooled(it.id)).count() > 1;
+        let Some(view) = all.iter().find(|it| it.id == pane && split).map(|it| it.view) else {
+            return drop(self.new_tab(Strip::Agent));
+        };
+        self.stale = true;
+        if let View::New(new) = view {
+            return drop(self.whole_halves.insert(new));
+        }
+        let new = ThingId(self.luck.id(self.now));
+        self.keep_tab(view);
+        self.places.makes_room(id, pane, View::New(new), self.strip(view));
+        self.talk_in(view).into_iter().for_each(|it| self.brings_side(it));
+        self.places.find(View::New(new));
+        self.whole_halves.insert(new);
     }
 
     fn can_come(&self, tab: &Tab, half: &Tab) -> bool {

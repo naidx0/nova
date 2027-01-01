@@ -142,6 +142,28 @@ impl Desk {
         }
     }
 
+    /// How often it comes: "Every day at 9:00". Else what is wrong with it or that it waits, in a few words.
+    pub fn how_often(&self, it: &Routine) -> Result<String, String> {
+        if let Some(service) = self.routine_lacks(it) {
+            return Err(format!("Needs {}", service.name));
+        }
+        if it.paused.is_none() && self.waits_in(it) {
+            return Err("Waits for you".into());
+        }
+        if self.went_wrong(it) { Err("Went wrong".into()) } else { Ok(words::due(&it.when)) }
+    }
+
+    /// It did not do it the last time. One that the person turned off is at rest, whatever came of it.
+    pub fn went_wrong(&self, it: &Routine) -> bool {
+        match it.paused {
+            Some(Paused::WentWrong(_)) => true,
+            Some(Paused::ByYou) => false,
+            None => {
+                it.runs.iter().find(|run| run.came != Came::Runs).is_some_and(|run| matches!(run.came, Came::Wrong(_)))
+            }
+        }
+    }
+
     /// When it comes next and how far the clock at the wall is ahead, for `words::comes`. Else why it does not.
     pub fn due_next(&self, it: &Routine) -> Result<(Ms, Ms), String> {
         Err(match (&it.paused, it.next) {

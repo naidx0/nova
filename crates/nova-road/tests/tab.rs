@@ -1634,6 +1634,79 @@ async fn a_session_at_its_limit_says_when_it_goes_on() {
     assert!(row["stands"].as_str().unwrap().contains(':'), "{row}");
 }
 
+/// It goes on by itself when its plan opens, and on the phone one can say no to that as well.
+#[tokio::test]
+async fn what_goes_on_by_itself_says_so_on_the_phone_and_can_be_told_not_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = win.screen()["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"say I begin\nlimit 95"}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
+    let says = |v: &Value| v["later"][1].as_str().unwrap_or_default().to_owned();
+    let view = win.until("when it goes on", |v| says(v).starts_with("It goes on by itself ")).await;
+    assert_eq!((&view["later"][2], &view["inbox"]["count"][0]), (&json!("Do not"), &json!(0)), "nobody is asked");
+    win.press(json!({"action":"stays","thread":thread,"decision":view["later"][0]}));
+    let view = win.until("it asks", |v| v["inbox"]["count"][0] == 1).await;
+    assert_eq!(view["later"], Value::Null);
+}
+
+/// Only what the person wrote is their bubble. What Nova wrote for them says so, and that a step of a plan was tried before.
+#[tokio::test]
+async fn what_nova_wrote_for_the_person_is_no_bubble_of_theirs_on_the_phone() {
+    use nova_model::{Body, Item, ItemId, Said, Sent, ThingId, Who};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let thing: ThingId = serde_json::from_value(thread).unwrap();
+    let said = |text: &str, files: &[&str]| {
+        let files = files.iter().map(|it| it.to_string()).collect();
+        let (pick, answers, chosen) = (None, vec![], vec![]);
+        Body::Said(Said {
+            by: Who::Me,
+            text: text.into(),
+            files,
+            pick,
+            sent: Sent::Taken,
+            answers,
+            left_out: false,
+            chosen,
+        })
+    };
+    let all = [
+        said("Begin", &[]),
+        said("Hold the button", &["nova:wrote/0"]),
+        said("Hold the button", &["nova:wrote/1"]),
+        said("Go on where you stopped.", &["nova:wrote/0"]),
+    ];
+    let item = |(n, body): (u64, Body)| {
+        let at = n as i64 * 10_000;
+        Item { id: ItemId::new(), thing, n, rev: 900, at, run: None, stands: None, body }
+    };
+    let items = (1..).zip(all).map(item).collect();
+    phone.desk.hear("web", Down::Items { thing, rev: 900, items, older: Some(false), anew: true });
+    let rows = phone.screen()["rows"].as_array().unwrap().clone();
+    let all: Vec<_> = rows.iter().map(|it| json!([it["text"], it["by"], it["step"], it["files"]])).collect();
+    assert_eq!(
+        all,
+        [
+            json!(["Begin", "you", null, []]),
+            json!(["Hold the button", null, "", []]),
+            json!(["Hold the button", null, "once before", []]),
+            json!(["It goes on where it stopped.", null, "", []]),
+        ]
+    );
+}
+
 /// A session whose next message waits for its plan, and all that the phone shows then.
 async fn at_its_limit(win: &mut Window) -> (Value, Value) {
     win.until("the first list", |v| v["reach"] == "Here").await;
@@ -2490,6 +2563,25 @@ async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_ph
     phone.press(json!({"action":"goes_on","thread":all[1],"helper":all[1],"without":false}));
     let page = phone.screen();
     assert_eq!((&page["current"], &page["away"]), (&all[1], &Value::Null), "it is at it again");
+}
+
+/// As in the window: who writes yes means yes, and no message follows it.
+#[tokio::test]
+async fn a_yes_in_words_allows_on_the_phone_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.desk.let_agents(0, nova_model::Rights::Asks);
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"ask rm -r builds"}));
+    phone.press(json!({"action":"send","thread":id}));
+    let open = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["always"].is_string()).cloned();
+    let ask = open(&phone.until("it asks", |v| open(v).is_some()).await).unwrap()["ask"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"Yes"}));
+    phone.press(json!({"action":"send","thread":id,"text":"Yes","ask":ask}));
+    phone.until("it heard that", |v| shows(v, "Heard Allow") && v["running"] == false).await;
 }
 
 /// Leave can be given for more than once on the phone, and of several answers one can take more than one.

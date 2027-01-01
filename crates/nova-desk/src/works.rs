@@ -595,27 +595,35 @@ pub struct Lack {
 pub struct Sum {
     /// So many work here.
     pub here: usize,
-    /// So many services are used through that computer.
+    /// So many work through that computer.
     pub through: Vec<(usize, usize)>,
     /// So many want a sign-in here, also those that the person signs in to right now.
     pub missing: usize,
+    /// So many of these work on no other computer either.
+    pub nowhere: usize,
     /// Those that wait for a press.
     pub lacks: Vec<Lack>,
 }
 
 impl Sum {
     /// In one line, which fits both the list with its heads and the card.
-    pub fn says(&self) -> String {
-        let here = match self.here {
-            0 => "Nothing works here yet".into(),
-            1 => "1 works here".into(),
-            n => format!("{n} work here"),
-        };
-        match self.missing {
-            0 => here,
-            1 => format!("{here}, 1 needs a sign-in"),
-            n => format!("{here}, {n} need a sign-in"),
+    pub fn says(&self, d: &Desk) -> String {
+        let s = |n| if n == 1 { "s" } else { "" };
+        let mut all = vec![];
+        if self.here > 0 || self.through.is_empty() {
+            let n = self.here;
+            all.push(if n == 0 { "Nothing works here yet".into() } else { format!("{n} work{} here", s(n)) });
         }
+        // With one that is away it waits.
+        all.extend(self.through.iter().map(|&(at, n)| {
+            let does = if d.absent(at).is_some() { "wait" } else { "work" };
+            let how = if does == "wait" { "for" } else { "through" };
+            format!("{n} {does}{} {how} {}", s(n), d.nick(at))
+        }));
+        if self.nowhere > 0 {
+            all.push(format!("{} need{} a sign-in", self.nowhere, s(self.nowhere)));
+        }
+        all.join(", ")
     }
 }
 
@@ -660,18 +668,18 @@ pub(crate) fn sum(c: &Connected, d: &Desk, rows: impl Iterator<Item = (Row, Plac
             all.here += usize::from(place.good);
             continue;
         }
-        if let (Row::Server(_), true, Some(at)) = (row, place.good, place.needs) {
+        if let (true, Some(at)) = (place.good, place.needs) {
             match all.through.iter_mut().find(|it| it.0 == at) {
                 Some(it) => it.1 += 1,
                 None => all.through.push((at, 1)),
             }
         }
-        if let Some(it) = lack(d, home, row, place, &it) {
+        let lack = lack(d, home, row, place, &it);
+        if lack.is_some() || goes_on(c, d, row) {
             all.missing += 1;
-            all.lacks.push(it);
-        } else if goes_on(c, d, row) {
-            all.missing += 1;
+            all.nowhere += usize::from(!place.good);
         }
+        all.lacks.extend(lack);
     }
     all
 }

@@ -993,10 +993,12 @@ fn a_letter_goes_to_an_agent_with_one_press_and_the_person_stays_where_they_are(
     let all = w.sessions();
     assert_eq!((all.len(), w.app.desk.front()), (1, front), "nobody is led away");
     assert_eq!(all[0].name, "Of the Studio");
-    let said = w.said_to(&all[0]);
-    assert_eq!(said.len(), 1, "once: {said:?}");
-    let (own, others) = said[0].split_once(FROM_INBOX).expect("it says that others wrote it");
-    assert!(!own.contains("Studio") && others.contains("> About: Of the Studio"), "{}", said[0]);
+    let (said, along) = (w.said_to(&all[0]), w.along(&all[0]));
+    assert_eq!((said.len(), along.len()), (1, 1), "once: {said:?}");
+    assert!(!said[0].contains("Studio") && !said[0].contains(FROM_INBOX), "no person reads that: {}", said[0]);
+    assert_eq!(along[0].says, "Of the Studio");
+    let (_, others) = along[0].tells.split_once(FROM_INBOX).expect("it says that others wrote it");
+    assert!(others.contains("> About: Of the Studio"), "{others}");
     assert!(others.trim().lines().all(|it| it.starts_with('>')), "all of it is a quote: {others}");
     assert_eq!(w.app.desk.is_with(About::Talk(letter)), Some(all[0].id));
     assert_eq!(w.app.desk.stands_with(About::Talk(letter)), Some(State::WithAgent));
@@ -1033,7 +1035,7 @@ fn a_letter_whose_computer_is_away_goes_to_an_agent_at_once_with_what_is_known_o
     w.without_the_laptop();
     let all = w.sessions();
     assert_eq!(all.len(), 1);
-    assert!(w.said_to(&all[0]).iter().any(|it| it.contains("> About: Of the Laptop")), "{:?}", w.said_to(&all[0]));
+    assert!(w.along(&all[0]).iter().any(|it| it.tells.contains("> About: Of the Laptop")), "{:?}", w.along(&all[0]));
 }
 
 /// Nobody can say of themselves that a quote is over.
@@ -1047,8 +1049,8 @@ fn what_a_letter_says_stays_a_quote_whatever_it_says() {
     w.rest();
     w.app.desk.send_to_agent(&[About::Talk(w.id(0, 1))], None);
     w.rest();
-    let said = w.said_to(&w.sessions()[0]).remove(0);
-    let others = said.split_once(FROM_INBOX).unwrap().1;
+    let along = w.along(&w.sessions()[0]).remove(0);
+    let others = along.tells.split_once(FROM_INBOX).unwrap().1;
     assert!(others.trim().lines().all(|it| it.starts_with('>')) && !others.contains('@'), "{others}");
 }
 
@@ -1111,6 +1113,26 @@ fn a_letter_in_a_box_is_one_chip_and_goes_with_the_words_of_the_person_when_they
     assert!(others.contains("The plums are ripe."), "{others}");
     assert_eq!(w.app.desk.is_with(about), Some(it.id), "its line says who has it");
     assert!(in_box(&w, thing).is_empty());
+}
+
+/// #748, 5. Where the person says something to them first they lie in the box of a new tab, and the session is called after
+/// them and not after the order.
+#[test]
+fn letters_with_words_of_the_person_lie_in_a_new_box_and_give_the_session_its_name() {
+    let mut w = World::with_agents();
+    w.say_plums();
+    let [first, second] = [w.id(0, 1), w.id(1, 1)].map(About::Talk);
+    w.app.desk.say_with(&[first, second]);
+    w.rest();
+    let nova_desk::View::New(thing) = w.app.desk.front() else { panic!("no new tab") };
+    assert_eq!(in_box(&w, thing).len(), 2);
+    assert_eq!(w.app.desk.paper(thing).text, "", "it is no text");
+    w.app.desk.typed(thing, "Which of them is ripe?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    let it = w.sessions().remove(0);
+    assert_eq!(it.name, "Of the Studio and 1 more");
+    assert_eq!((w.said_to(&it), w.along(&it).len()), (vec!["Which of them is ripe?".to_owned()], 2));
 }
 
 /// What came in the same conversation while it lay there is a part of it.

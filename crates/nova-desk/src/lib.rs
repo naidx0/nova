@@ -21,6 +21,7 @@ mod card;
 pub mod carry;
 mod chart;
 mod chat;
+pub mod cites;
 mod command;
 pub mod connected;
 mod control;
@@ -117,7 +118,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where, telling};
+pub use does::{BROKE, CanDo, Doable, IMPORT, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -172,7 +173,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, MARKS, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -650,6 +651,8 @@ pub struct Desk {
     plugin_query: u64,
     /// This computer said which it has.
     pub(crate) plugins_known: bool,
+    /// They were asked for before its engine was there.
+    pub(crate) plugins_late: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -668,6 +671,8 @@ pub struct Desk {
     /// What the host said about rows that have something laid over them.
     under: HashMap<Uuid, Option<Said>>,
     slips: BTreeMap<Uuid, Slip>,
+    /// The empty halves that are a whole new tab: they offer none that is open.
+    whole_halves: HashSet<ThingId>,
     /// What each act that waits is about.
     acts: HashMap<ActId, Uuid>,
     seq: u64,
@@ -919,6 +924,8 @@ impl Desk {
                 desk.read_uses(&bytes)
             } else if name == carry::PIECE {
                 desk.read_carried(&bytes)
+            } else if name == carry::SETTLED {
+                desk.read_settled(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
             } else if name == wrote::PIECE {
@@ -1185,6 +1192,7 @@ impl Desk {
     /// Observe live changes of mark kind before each row takes effect, including several in one write.
     pub fn hear_with(&mut self, road: &str, down: Down, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
         let Some(h) = self.hosts.iter().position(|h| h.road.as_deref() == Some(road)) else { return };
+        let down = if road == HERE { down } else { self.of_another(h, down) };
         if let Down::Welcome { host, start, nova, .. } = down {
             return self.welcome(h, host, start, nova);
         }
@@ -1377,6 +1385,43 @@ impl Desk {
             self.came_lost(h);
             self.reached(h);
         }
+    }
+
+    /// An engine says "this computer" and means its own. What it says itself is read here with its name. What a person or an
+    /// agent wrote stays as it is.
+    fn of_another(&self, h: usize, mut down: Down) -> Down {
+        let named = |all: &mut [&mut String]| {
+            let of_it = |it: &&mut &mut String| it.contains("this computer") || it.contains("This computer");
+            for it in all.iter_mut().filter(of_it) {
+                **it = words::of_another(it, &self.nick(h));
+            }
+        };
+        match &mut down {
+            // Its name stands beside that already.
+            Down::Bye { words } => *words = words.replace("on this computer", "there"),
+            Down::Done { outcome: nova_model::Outcome::No(no), .. } | Down::NotOpen { no, .. } | Down::Got { got: Err(no), .. } => {
+                named(&mut [&mut no.words]);
+            }
+            Down::Got { got: Ok(Got::Checked(it)), .. } => named(&mut [&mut it.words]),
+            Down::Rows { rows, .. } => {
+                for row in rows {
+                    if let Said::Decision(it) = row
+                        && it.source == "trouble"
+                    {
+                        named(&mut [&mut it.title, &mut it.why]);
+                    }
+                }
+            }
+            Down::Items { items, .. } => {
+                for item in items {
+                    if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
+                        named(&mut [words]);
+                    }
+                }
+            }
+            _ => {}
+        }
+        down
     }
 
     /// Its link ended, or never came about.
@@ -2928,6 +2973,17 @@ impl Desk {
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
     /// thing beside it, or of where the person came from.
     pub fn project_of(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let usual = || {
+            let its = self.places.tab_of(View::New(thing))?.project?;
+            // It can stand on another computer than the last one, where nobody answers now.
+            let there = self.host_of(its.0).is_none_or(|h| h == self.host_for(thing));
+            (there && self.thing(ThingId(its.0)).is_none()).then_some(its)
+        };
+        self.project_chosen(thing).or_else(usual)
+    }
+
+    /// The same without the project of where the person came from, which nobody chose for this one.
+    pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.
         let mine = |t: ThingId| self.rows.get(&t.0).is_some_and(|r| !self.hosts[r.h].room());
         // Nova itself is in none, and so is what it starts by itself: that has the id of Nova where a project stands.
@@ -2937,7 +2993,7 @@ impl Desk {
         let tab = self.places.tab_of(View::New(thing));
         let beside = || tab?.views().into_iter().filter_map(View::thing).find_map(of);
         let chosen = || self.slips.get(&thing.0)?.project.filter(real);
-        of(thing).or_else(chosen).or_else(beside).or_else(|| tab?.project.filter(real))
+        of(thing).or_else(chosen).or_else(beside)
     }
 
     pub fn go_tab(&mut self, id: TabId) {
@@ -3062,7 +3118,11 @@ impl Desk {
         let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
         let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
         goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
+        let back = self.places.leads_to_control(id);
         self.places.close(id, again.then_some(self.now));
+        if back {
+            return self.go(View::Control);
+        }
         self.begin_anew(was);
     }
 
@@ -3180,6 +3240,7 @@ impl Desk {
     pub fn run(&mut self, command: Command) {
         match command {
             Command::New(strip) => drop(self.new_tab(strip)),
+            Command::NewHere => self.new_here(),
             // The window has a place for it beside a session, and that is no matter of the desk.
             Command::Control | Command::Inbox => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),
@@ -3546,6 +3607,12 @@ impl Desk {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.unfold(row);
         }
+    }
+
+    /// The line that was pressed last, when it had one step alone, and that step: it stands where the line stood. The row of the line
+    /// can be there all the same, for another step of its part.
+    pub fn gave_place(&self, thing: ThingId) -> Option<(RowId, RowId)> {
+        self.chat(thing)?.gave_place()
     }
 
     /// When the program of this session made its memory shorter last, as far as that is here.
@@ -3953,7 +4020,7 @@ impl Desk {
         // Each step reads the whole talk again, mostly from the cache. Who does not say how much of it says too much.
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
-        let done = it.why == nova_model::Why::Done;
+        let done = it.why == nova_model::Why::Done && it.gave_up.is_none();
         // What proves its work stands in that line instead.
         let plain = done && self.proof(thing, row).is_none();
         let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
@@ -4091,9 +4158,16 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// Since when its turn goes on.
+    /// Whether the turn that did this is over.
+    pub fn is_of_past(&self, thing: ThingId, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
+    }
+
+    /// Since when its turn goes on, without the time in which it waited for the person.
     pub fn began(&self, thing: ThingId) -> Option<Ms> {
-        self.chat(thing)?.began()
+        let waited = self.thing(thing).and_then(|it| it.times.turn).map_or(0, |it| it.1);
+        // Where nobody knows the beginning it stays so.
+        self.chat(thing)?.began().map(|at| if at > 0 { at + waited } else { at })
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.
@@ -4633,6 +4707,7 @@ impl Desk {
         let mut near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let front = near.len();
         near.extend(self.list.asks().filter(|t| !near.contains(t)).collect::<Vec<_>>());
+        near.extend(self.done_with_open().filter(|t| !near.contains(t)));
         // Removing each question from the front and appending it moves the whole list once per question.
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {

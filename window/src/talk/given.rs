@@ -339,10 +339,18 @@ pub fn of(nova: &Nova, path: &str) -> Icon {
     named.map_or_else(|| icon(path), |id| crate::marks::of(nova, Some(id)))
 }
 
+/// What went along from the Inbox, and where it is there.
+pub fn letter(path: &str) -> Option<(nova_model::Letter, nova_desk::notice::About)> {
+    let it = *Along::of(path)?.letter?;
+    let of = nova_desk::went::about_of(&it.about)?;
+    Some((it, of))
+}
+
 /// What a chip says when one points at it: all of what goes along, the name of what was named, and of a file its path.
 pub fn title(nova: &Nova, path: &str) -> String {
     if let Some(it) = Along::of(path) {
-        return it.tells;
+        // That others wrote a letter is said only to the agent.
+        return if it.letter.is_some() { it.says } else { it.tells };
     }
     if path.starts_with(NAMED) { nova.desk.is_called(path) } else { path.into() }
 }

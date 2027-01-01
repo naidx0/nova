@@ -162,8 +162,8 @@ pub fn draw(doc: &mut Document, at: NodeId, title: &str, all: &[Pick], (many, wh
         <div class="part-asks" class:is-many={many} data-is={title} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)} on:pointerdown={|doc: &mut Document, ev: &mut Event| sums::presses(doc, ev)}>
             <div class="part-picks" role={if many { "group" } else { "radiogroup" }} aria-label={title}>
                 for (n, it) in all.iter().enumerate(), key = n {
-                    <button class="part-pick part-takes" role={role} aria-checked="false" data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| picks(doc, ev.current)}>
-                        <i class="part-tick" aria-hidden="true">if n < 9 { <span class="part-digit digits">{(n + 1).to_string()}</span> }<i:{Icon::Check}/></i>
+                    <button class="part-pick part-takes" role={role} aria-checked="false" title={(n >= rove::NUMBERED).then_some(rove::LETTERS)} data-is={&it.name} disabled={true} on:click={|doc: &mut Document, ev: &mut Event| picks(doc, ev.current)}>
+                        <i class="part-tick" aria-hidden="true">if n < rove::NUMBERED { <span class="part-digit digits">{(n + 1).to_string()}</span> }<i:{Icon::Check}/></i>
                         <span class="part-about">
                             <span class="part-top"><b>{&it.name}</b>if it.advice { <span class="part-advice">"My advice"</span> }</span>
                             if it.notes().next().is_some() {
@@ -279,7 +279,8 @@ fn in_sight(doc: &Document, asks: NodeId) -> Vec<NodeId> {
     within(doc, asks, if hours { ".part-hours.is-open .part-takes" } else { TAKES })
 }
 
-/// A digit chooses, up and down choose the one beside it, and Enter sends. With several to take they only go there.
+/// A digit chooses, up and down choose the one beside it, and Enter sends. With several to take they only go there. Of more
+/// than have a number the first letters choose too.
 pub fn keys(doc: &mut Document, ev: &mut Event) {
     let asks = ev.current;
     if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
@@ -310,6 +311,14 @@ pub fn keys(doc: &mut Document, ev: &mut Event) {
             match first_open(doc, row).map(|it| in_sight(doc, it)) {
                 Some(open) => open.first().copied().into_iter().for_each(|it| rove::goes(doc, it)),
                 None => sends(doc, asks),
+            }
+        }
+        Some(Key::Char(_)) => {
+            let all = within(doc, asks, ".part-pick");
+            if let Some(pick) =
+                rove::spelled(doc, ev, &all).filter(|it| !doc.has_class(asks, "is-many") && Some(*it) != at)
+            {
+                picks(doc, pick);
             }
         }
         _ if doc.has_class(asks, "is-cards") => {

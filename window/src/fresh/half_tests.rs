@@ -22,7 +22,10 @@ fn sessions(s: &mut Screen, names: &[&str]) -> Vec<ThingId> {
             d.keep_tab(View::Thing(it));
             d.rename(it, name);
         });
-        s.until("its name", |s| s.window.nova.desk.thing(it).is_some_and(|it| it.name == *name));
+        // Who still works has a row under the box too, and a turn ends a moment after its answer: that waits for the disk.
+        s.until("its name, and it rests", |s| {
+            s.window.nova.desk.thing(it).is_some_and(|it| it.name == *name && !it.busy())
+        });
         it
     };
     names.iter().map(one).collect()
@@ -64,6 +67,54 @@ fn the_half_of_a_split_offers_the_open_tabs_and_one_press_puts_one_there() {
     assert_eq!(has_keyboard(&s), box_id(all[0]));
 }
 
+/// What is held for a new tab in this half: Control on a Mac, Alt elsewhere.
+const SPLIT: Modifiers = Modifiers { secondary: cfg!(target_os = "macos"), alt: !cfg!(target_os = "macos"), ..PLAIN };
+
+/// "Show it's like Control-T to open a new tab. It's in the split, Command-T to open a new tab in general."
+#[test]
+fn the_half_of_a_split_says_the_key_for_a_new_tab_there_and_the_plus_the_one_in_general() {
+    let (here, general) = if cfg!(target_os = "macos") { ("Ctrl+T", "Cmd+T") } else { ("Alt+T", "Ctrl+T") };
+    let title = |s: &Screen| {
+        let it = s.window.ui.attr(s.one("#new-tab"), "title");
+        it.and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default()
+    };
+    for by_key in [false, true] {
+        let mut s = Screen::new();
+        let all = sessions(&mut s, &["Labels", "Prices", "Receipt"]);
+        assert_eq!(title(&s), format!("New tab, {general}"));
+        splits(&mut s);
+        assert_eq!(s.says(".pane.on .open-here-new"), format!("New tab{here}"));
+        let new = s.window.nova.here().unwrap();
+        if by_key {
+            s.key(Key::Char('t'), SPLIT);
+        } else {
+            s.press(".pane.on .open-here-new");
+        }
+        s.run(500.0);
+        assert!(s.all(".open-here").is_empty(), "it is a whole new tab");
+        assert_eq!((in_panes(&s), s.window.nova.desk.tabs().len()), (vec![View::Thing(all[2]), View::New(new)], 3));
+        assert_eq!(has_keyboard(&s), box_id(new));
+        assert!(s.all(".pane.on .kinds button").len() > 2, "it offers what every new tab does: {}", s.says(".pane.on"));
+        s.shots(if by_key { "half-by-key" } else { "half-pressed" }, &[(1440.0, 900.0)], 400.0);
+    }
+}
+
+/// In a half with a talk that is a tab of its own again, and the talk beside it stays where it is.
+#[test]
+fn in_a_half_with_a_session_the_key_opens_a_new_tab_there() {
+    let mut s = Screen::new();
+    let all = sessions(&mut s, &["Labels", "Receipt"]);
+    splits(&mut s);
+    s.press(".pane.on .open-here .goes");
+    s.run(500.0);
+    assert_eq!(in_panes(&s), [View::Thing(all[1]), View::Thing(all[0])]);
+    s.key(Key::Char('t'), SPLIT);
+    s.run(500.0);
+    let new = s.window.nova.here().unwrap();
+    assert_eq!(in_panes(&s), [View::Thing(all[1]), View::New(new)]);
+    assert_eq!((s.window.nova.desk.tabs().len(), has_keyboard(&s)), (2, box_id(new)));
+}
+
 #[test]
 fn what_one_types_in_the_half_finds_a_session_that_comes_there_and_the_box_stays() {
     let mut s = Screen::new();
@@ -92,6 +143,26 @@ fn what_one_types_in_the_half_finds_a_session_that_comes_there_and_the_box_stays
     s.press_with(row, stencil_ui::PointerButton::Primary);
     s.run(500.0);
     assert_eq!(in_panes(&s), [View::Thing(all[2]), View::Thing(all[0])]);
+}
+
+/// One splits most often while an agent works, and what stands right beside is offered nowhere in the half.
+#[test]
+fn what_works_right_beside_is_not_listed_in_the_half_once_more() {
+    let mut s = Screen::new();
+    let all = sessions(&mut s, &["Labels", "Prices", "Receipt"]);
+    let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[0])).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    s.run(300.0);
+    s.say("hold\nsay It is counted");
+    s.until("it works", |s| s.window.nova.desk.running().contains(&all[2]));
+    splits(&mut s);
+    assert_eq!(s.each(".pane.on .open-here .goes-first"), ["Prices"]);
+    assert_eq!(s.each(".pane.on .others .goes-first"), ["Labels"]);
+    // Also once the half is a new tab that offers none of the open ones: what works elsewhere is there then, and this is not.
+    s.press(".pane.on .open-here-new");
+    s.run(500.0);
+    assert!(!s.each(".pane.on .others .goes-first").contains(&"Receipt".to_owned()), "{}", s.text());
+    std::fs::write(s.folder().join("go"), "").unwrap();
 }
 
 #[test]

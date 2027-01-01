@@ -6,8 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools, WROTE};
 use nova_link::Line;
 use nova_model::{
-    Act, ActId, Body, Call, CallState, Do, Down, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, RunId, Thing,
-    ThingId, Tool, Who, Wrote,
+    Act, ActId, Body, Call, CallState, Do, Down, Ended, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, PlanId,
+    RunId, Thing, ThingId, Through, Tool, Who, Wrote,
     changes::{AskChanges, DoChanges, GotChanges, Holds, Paper, Pull, Span},
     files::{self, FileKind},
 };
@@ -140,6 +140,8 @@ enum Note {
     },
     /// It was at work before the folder was noted.
     Late,
+    /// It never was.
+    Never,
 }
 
 impl Diary {
@@ -168,6 +170,13 @@ impl Diary {
         let why = host.write(Keep::Soon, |w| Ok(why(&w.newest(thing, 0, 40)?, self.run, item))).unwrap_or_default();
         if let Some(notes) = &self.notes {
             let _ = notes.send(Note::Step { item, path, why });
+        }
+    }
+
+    /// The turn did not come about: what is different since then is nobody's work in it.
+    pub fn never_was(self) {
+        if let Some(notes) = &self.notes {
+            let _ = notes.send(Note::Never);
         }
     }
 
@@ -213,6 +222,16 @@ fn message(thing: &Thing, newest: &[Item]) -> String {
     } else {
         format!("{first}\n\n{said}")
     }
+}
+
+/// The job of an item of the talk. The end that tells a whole plan stands for all of that, and its id is a name for it.
+fn of_talk(w: &nova_store::Write, span: Span) -> Result<Span, Error> {
+    let (Span::At(ItemId(id)) | Span::Job(RunId(id))) = span else { return Ok(span) };
+    let Some(item) = w.item(ItemId(id))? else { return Ok(span) };
+    Ok(match &item.body {
+        Body::Ended(Ended { plan: Some(plan), .. }) => Span::Plan(plan.turns[0], plan.turns[1]),
+        _ => item.run.map_or(span, Span::Job),
+    })
 }
 
 impl Host {
@@ -342,17 +361,25 @@ impl Host {
 
     /// Before an agent gets to work: how everything lies now. Where that cannot be told the turn goes without.
     pub fn begins(self: &Arc<Self>, thing: ThingId, run: RunId, folder: PathBuf) -> Diary {
-        let shelf = self.changes.shelf.clone();
+        Self::looks_at(self.changes.shelf.clone(), thing, run, folder)
+    }
+
+    fn looks_at(shelf: Arc<Shelf>, thing: ThingId, run: RunId, folder: PathBuf) -> Diary {
         let (notes, mut told) = mpsc::unbounded_channel::<Note>();
         let (says, noted) = watch::channel(None);
+        // At once, and not when this thread has time for it again: it goes on to write, and waits for the disk.
+        let begun = spawn_blocking(move || {
+            let book = shelf.book(&folder)?;
+            book.begins(thing, run).map(|()| book)
+        });
         let over = tokio::spawn(async move {
-            let begun = spawn_blocking(move || {
-                let book = shelf.book(&folder)?;
-                book.begins(thing, run).map(|()| book)
-            });
             let Ok(Ok(book)) = begun.await else { return Default::default() };
             says.send_replace(Some(Instant::now()));
             while let Some(note) = told.recv().await {
+                if matches!(note, Note::Never) {
+                    let _ = spawn_blocking(move || book.never_was(run)).await;
+                    return Default::default();
+                }
                 let book = book.clone();
                 let _ = spawn_blocking(move || match note {
                     Note::Step { item, path, why } => book.step(run, Some(item), path.as_deref(), &why),
@@ -360,6 +387,7 @@ impl Host {
                         book.late(run);
                         Ok(())
                     }
+                    Note::Never => Ok(()),
                 })
                 .await;
             }
@@ -375,6 +403,29 @@ impl Host {
             ends.await.unwrap_or_default()
         });
         Diary { run, notes: Some(notes), noted, early: false, over, ran: false }
+    }
+
+    /// A plan is through: which files it changed stands under its last step once git has said it. Where that is none, or nobody
+    /// knows, each step says for itself what it did.
+    pub fn tells_through(self: &Arc<Self>, end: Item, runs: Vec<RunId>, mut it: Through) {
+        let host = self.clone();
+        spawn_blocking(move || {
+            let Ok(book) = host.book(end.thing) else { return };
+            // One that changed nothing is not remembered: mostly the first one reads, and the last one tests.
+            let Some(turns) = book.turns(&runs) else { return };
+            let Ok(own) = book.own(end.thing, Span::Plan(turns[0], turns[1])) else { return };
+            if own.files.is_empty() {
+                return;
+            }
+            (it.turns, it.files, it.unsure) = (turns, own.files, own.unsure);
+            // Said again by each step, when this does not get there.
+            let _ = host.write(Keep::Soon, |w| {
+                let Some(mut item) = w.item(end.id)? else { return Ok(()) };
+                let Body::Ended(ended) = &mut item.body else { return Ok(()) };
+                ended.plan = Some(Box::new(it));
+                w.put_item(item)
+            });
+        });
     }
 
     /// Asks git, so nobody may wait for it.
@@ -420,13 +471,27 @@ impl Host {
         let of = |look: &str| self.changes.shelf.with(look);
         Ok(match ask {
             AskChanges::Look { thing, span } => {
+                let asked = span;
                 let known = self.write(Keep::Soon, |w| {
-                    let run = if let Span::At(item) = span { w.item(item)?.and_then(|i| i.run) } else { None };
-                    let words = w.thing(thing)?.map(|it| Ok::<_, Error>(message(&it, &w.newest(thing, 0, 60)?)));
-                    Ok((run.map_or(span, Span::Job), words.transpose()?.unwrap_or_default()))
+                    let span = of_talk(w, asked)?;
+                    let mut about = w.thing(thing)?;
+                    // A whole plan has a name of its own.
+                    if let Span::Plan(..) = span
+                        && let Some(plan) = w.plan(PlanId::of(thing))?.filter(|it| !it.title.is_empty())
+                    {
+                        about.iter_mut().for_each(|it| it.name.clone_from(&plan.title));
+                    }
+                    let words = about.map(|it| Ok::<_, Error>(message(&it, &w.newest(thing, 0, 60)?)));
+                    Ok((span, words.transpose()?.unwrap_or_default()))
                 });
                 let (span, words) = known.map_err(failed)?;
-                GotChanges::Look(Box::new(self.book(thing)?.look(thing, span, &words)?))
+                let mut look = self.book(thing)?.look(thing, span, &words)?;
+                if let (Span::Plan(..), Span::At(end)) = (span, asked) {
+                    (look.span, look.plan) = (Span::Job(RunId(end.0)), true);
+                } else if let Span::Plan(..) = span {
+                    (look.span, look.plan) = (asked, true);
+                }
+                GotChanges::Look(Box::new(look))
             }
             AskChanges::Files { look, from } => GotChanges::Files(of(&look)?.files(&look, from)?),
             AskChanges::Lines { look, file, from, count } => {
@@ -468,7 +533,7 @@ impl Host {
         most: usize,
     ) -> Result<(String, String), No> {
         let host = self.clone();
-        self.looks(move || host.book(thing)?.words(thing, span, most)).await
+        self.looks(move || host.book(thing)?.words(thing, host.span_of(span)?, most)).await
     }
 
     /// Does it once, however often it is asked for: what came of it is kept with its id.
@@ -502,9 +567,9 @@ impl Host {
                             host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
-                        (Act::RemoveSkill { id, workspace, skill }, _) => {
-                            let (mine, id, workspace, skill) = (host.clone(), *id, *workspace, skill.clone());
-                            blocking(move || mine.remove_skill(id, workspace, &skill)).await
+                        (Act::RemoveSkill { id, workspace, skill, is }, _) => {
+                            let (mine, id, workspace, skill, is) = (host.clone(), *id, *workspace, skill.clone(), *is);
+                            blocking(move || mine.remove_skill(id, workspace, &skill, is)).await
                         }
                         (Act::BringSkill { id, workspace }, _) => {
                             let (mine, id, workspace) = (host.clone(), *id, *workspace);
@@ -566,7 +631,15 @@ impl Host {
         self.core().store.act(it, not_yet).ok().map(|(outcome, _)| outcome)
     }
 
-    fn carry_out(self: &Arc<Self>, it: DoChanges) -> Result<(), No> {
+    /// Which jobs these changes are, when they are named by a place in the talk.
+    fn span_of(self: &Arc<Self>, span: Span) -> Result<Span, No> {
+        self.write(Keep::Soon, |w| of_talk(w, span)).map_err(failed)
+    }
+
+    fn carry_out(self: &Arc<Self>, mut it: DoChanges) -> Result<(), No> {
+        if let Some(span) = it.span() {
+            *span = self.span_of(*span)?;
+        }
         if let DoChanges::Switch { thing, name } = &it {
             return self.switch(*thing, name);
         }
@@ -574,6 +647,7 @@ impl Host {
         match it {
             DoChanges::Switch { .. } => Ok(()),
             DoChanges::Keep { thing, span, what, kept } => book.keep(thing, span, &what, kept),
+            DoChanges::KeepOwn { thing, span } => book.keep_own(thing, span),
             DoChanges::Drop { thing, span, what } => book.put_back(thing, span, &what),
             DoChanges::Undo { .. } => book.undo(),
             DoChanges::Commit { thing, span, message, kept } => book.commit(thing, span, &message, kept),
@@ -658,4 +732,32 @@ fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
     spawn_blocking(work).await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova failed at this. Nothing was changed.")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whoever begins a turn writes it down next, and that thread waits for the disk. What it woke right before would wait with it.
+    #[tokio::test]
+    async fn git_looks_though_the_thread_that_asked_does_not_rest() {
+        let room = tempfile::tempdir().unwrap();
+        let (work, nova) = (room.path().join("shop"), room.path().join("nova"));
+        let made = std::process::Command::new("git").args(["init", "-q"]).arg(&work).status().unwrap();
+        assert!(made.success());
+        let shelf = Changes::new(&nova, true).shelf.clone();
+        let diary = Host::looks_at(shelf, ThingId::new(), RunId::new(), work);
+        let looked = || {
+            let books = std::fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
+            let mut all = books.filter_map(|it| std::fs::read_to_string(it.path().join("state.json")).ok());
+            all.any(|it| it.contains("\"before\""))
+        };
+        let began = Instant::now();
+        // Nothing is awaited here: this thread is at work.
+        while !looked() {
+            assert!(began.elapsed() < Duration::from_secs(20), "git waits until this one rests");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(diary);
+    }
 }

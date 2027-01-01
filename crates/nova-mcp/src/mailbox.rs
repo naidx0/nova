@@ -8,6 +8,7 @@
 use crate::{KNOWN, LINE, NEWEST, PROTOCOL, came, tell};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mail_parser::{DateTime, Message, MessageParser};
+use nova_model::wrote::{Begins, address_of, whom};
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
@@ -685,11 +686,21 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
     let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
     let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let heads = goes::who_is_in(&letter);
+    let gets = |begins| {
+        let (to, cc) = whom(begins, mine, &heads, own);
+        to.len() + cc.len()
+    };
+    let others = gets(Begins::All).saturating_sub(gets(Begins::Answer));
+    let mut to_whom = letter.to().into_iter().flat_map(|all| all.mailboxes()).filter_map(|it| it.address());
+    let only_them = !mine && others == 0 && to_whom.any(|it| it.trim().to_lowercase() == own);
+    let back = heads.from.first().map(|it| address_of(it));
     let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
         "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
+        "others": others, "alone": only_them, "back": back,
     }))
 }
 
@@ -1036,6 +1047,8 @@ impl Mailbox {
             let seen = having(&flags, "\\seen");
             // Its own mark, and what it put with the adverts, networks and forums. It may be read with the same password.
             let (mut important, mut aside, mut talks) = (None, vec![], BTreeMap::new());
+            // Receipts, bills and what else a program sends about something of the person.
+            let mut programs = vec![];
             if sent && gmail {
                 talks = imap.threads(&all)?;
             } else if gmail {
@@ -1045,6 +1058,7 @@ impl Mailbox {
                 for name in ["promotions", "social", "forums"] {
                     aside.extend(imap.search(&format!("UID {which} X-GM-RAW \"category:{name}\""))?);
                 }
+                programs = imap.search(&format!("UID {which} X-GM-RAW \"category:updates\""))?;
             }
             // Each folder counts for itself: the first one that was sent is not the first one that came.
             let folder = if sent { "sent-" } else { "" };
@@ -1057,6 +1071,9 @@ impl Mailbox {
                 }
                 it["important"] = json!(important.as_ref().map(|all| all.contains(&number)));
                 it["aside"] = json!(aside.contains(&number));
+                if aside.contains(&number) || programs.contains(&number) {
+                    it["alone"] = json!(false);
+                }
                 it["url"] = json!(talks.get(&number).map(|it| thread_at(&own, *it)));
                 Some(it)
             };
@@ -1073,6 +1090,7 @@ impl Mailbox {
         let changed = std::cell::RefCell::new(std::collections::BTreeSet::new());
         self.with(|imap| {
             let now = era(&imap.ask("SELECT INBOX")?);
+            let mut all = vec![];
             for id in ids {
                 // One without a name of its own has its number, which means the same letter only while the inbox stays.
                 let numbered = id.split_once('-').and_then(|(era, n)| Some((era, n.parse::<u32>().ok()?)));
@@ -1081,12 +1099,13 @@ impl Mailbox {
                     Some((_, n)) => imap.search(&format!("{was} UID {n}"))?,
                     None => imap.search_for(&[(was, String::new()), ("HEADER Message-ID", format!("<{id}>"))])?,
                 };
-                if found.is_empty() {
-                    continue;
+                if !found.is_empty() {
+                    changed.borrow_mut().insert((*id).to_owned());
+                    all.extend(found);
                 }
-                changed.borrow_mut().insert((*id).to_owned());
-                let which = found.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-                imap.ask(&format!("UID STORE {which} {how}FLAGS.SILENT (\\Seen)"))?;
+            }
+            if !all.is_empty() {
+                imap.ask(&format!("UID STORE {} {how}FLAGS.SILENT (\\Seen)", numbered(&all)))?;
             }
             // From here on it only looks again.
             imap.inbox().map(|_| ())

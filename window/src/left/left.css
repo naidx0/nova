@@ -25,6 +25,9 @@
    uncovers it. The open sessions keep more than half of the list. It stays as high as five lines, their button and what fades:
    more of them come below, and nothing one looks at moves. */
 .rest-place { flex: none; }
+/* As long as nobody took it or closed it. */
+.bring-offers { flex: none; display: flex; align-items: center; }
+.bring-offers > .row { flex: 1; min-width: 0; }
 .rest { max-height: min(calc((100vh - var(--top-high) - var(--foot-high)) * 0.45), calc(var(--tall) * 5px + 68px)); }
 .rest-more { display: flex; justify-content: space-between; }
 .rest-more > .head { width: auto; }
@@ -317,6 +320,7 @@ div.bring-place { width: min(580px, 100vw - 32px); left: calc(50% - min(290px, 5
 .bring-line .fades { flex: 1; min-width: 0; }
 .bring-source { display: flex; align-items: center; gap: 5px; flex: none; }
 .bring-source .ico { width: 14px; height: 14px; }
+.bring-goes { flex: none; padding: 10px 10px 0; }
 .bring-issues { flex: none; padding: 8px 10px 0; }
 .bring-issues:empty { display: none; }
 .bring-ends { align-items: center; margin-top: auto; }

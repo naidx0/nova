@@ -398,6 +398,52 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
     }
 }
 
+/// "One press opens a line with one step alone" (99, #743), also when words and two more steps came after it. The part that they are in
+/// is looked at by itself then, and the line before it was no longer known as one of a single step: the press opened the line alone.
+#[test]
+fn a_line_with_one_step_alone_opens_it_also_when_more_came_after_it() {
+    let mut w = Works::new();
+    w.reads();
+    w.does(ran("npm run shop"));
+    w.says("It goes on.");
+    w.does(read("src/last.ts"));
+    // With this one only the last part is looked at anew.
+    w.does(read("src/more.ts"));
+    w.press("npm run shop");
+    let step = w.0.app.desk.gave_place(w.1).unwrap_or_else(|| panic!("the line alone is open: {:#?}", w.sees()));
+    let rows = (0..w.0.app.desk.rows(w.1)).filter_map(|at| w.0.app.desk.row(w.1, at));
+    let open: Vec<_> =
+        rows.filter(|it| matches!(&it.is, Is::Live { it, .. } if it.open.is_some())).map(|it| it.id).collect();
+    assert_eq!(open, [step.1], "{:#?}", w.sees());
+}
+
+/// A line with one step alone gives its place to that step, and the desk says so. The step over it, that one shut before, is the line of
+/// its part then, with the same name: the window took that line for the one that was pressed (99, #743, storm 50).
+#[test]
+fn a_line_with_one_step_alone_says_which_step_takes_its_place() {
+    let mut w = Works::new();
+    w.reads();
+    let first = w.does(read("src/first.ts"));
+    w.press("Read first.ts");
+    let second = w.does(ran("npm run shop"));
+    w.does(read("src/last.ts"));
+    let row = |w: &Works, says: &str| {
+        let at = w.sees().iter().position(|it| it.contains(says)).unwrap_or_else(|| panic!("{says}: {:#?}", w.sees()));
+        w.0.app.desk.row(w.1, at).unwrap().id
+    };
+    w.0.app.desk.hand_at(w.1, Hand::At(row(&w, "first.ts")));
+    w.press("Read first.ts");
+    assert_eq!(w.0.app.desk.gave_place(w.1), None, "a step stands for itself");
+    let line = row(&w, "npm run shop");
+    w.press("npm run shop");
+    w.0.app.desk.hand_at(w.1, Hand::At(row(&w, "npm run shop")));
+    w.0.act();
+    let step = row(&w, "npm run shop");
+    assert_eq!((step.item, line.part), (second.id, Part::Past), "{:#?}", w.sees());
+    assert_eq!(w.0.app.desk.gave_place(w.1), Some((line, step)));
+    assert_eq!(row(&w, "first.ts"), RowId { item: first.id, part: Part::Past }, "{:#?}", w.sees());
+}
+
 /// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
 /// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
 #[test]

@@ -59,6 +59,11 @@ impl News {
         !self.first && self.shows.is_empty() && self.own.is_empty()
     }
 
+    /// Nothing but these, if anything.
+    pub fn is_only(&self, is: impl Fn(&Show) -> bool) -> bool {
+        !self.first && self.own.is_empty() && self.shows.iter().all(is)
+    }
+
     /// Any of these: `news.any(|show| matches!(show, Show::List | Show::Computers))`.
     pub fn any(&self, is: impl Fn(&Show) -> bool) -> bool {
         self.first || self.shows.iter().any(is)

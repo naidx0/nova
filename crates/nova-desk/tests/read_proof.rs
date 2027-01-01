@@ -14,7 +14,7 @@ fn stands(t: &mut Turn) -> String {
 fn runs(t: &mut Turn, command: &str, out: &str, exit: i64, exits: bool) {
     let known = exits.then_some(exit);
     let state = if exits && exit != 0 { CallState::Failed } else { CallState::Done };
-    t.shows(nova_agents::proven(out, exits), command, state, &nova_agents::ran(out, known), out);
+    t.shows(nova_agents::proven(out, exits), command, state, &nova_agents::ran(command, out, known), out);
 }
 
 fn after_a_change(command: &str, out: &str, exit: i64, exits: bool) -> String {

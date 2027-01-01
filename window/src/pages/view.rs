@@ -182,7 +182,8 @@ pub fn afresh(nova: &mut Nova, thing: ThingId) {
 fn loads(nova: &mut Nova, thing: ThingId, _how: &str, does: fn(&Pages, PageId)) {
     #[cfg(test)]
     super::web(nova).did(thing, _how);
-    if page(nova, thing).is_some_and(|p| p.trouble.is_some())
+    // So does one that was stopped before it was its turn.
+    if page(nova, thing).is_some_and(|p| p.trouble.is_some() || p.begun.is_none())
         && let Some(page) = page_mut(nova, thing)
     {
         (page.trouble, page.loading) = (None, true);

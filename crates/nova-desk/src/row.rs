@@ -192,6 +192,8 @@ pub struct Message<'a> {
     pub now: bool,
     /// All of a long one is seen.
     pub open: bool,
+    /// Nova wrote it and not the person: a quiet line, and how often the same step of a plan was tried here before.
+    pub by_nova: Option<u32>,
 }
 
 impl Message<'_> {
@@ -363,6 +365,23 @@ impl Question<'_> {
     pub fn says(&self) -> &str {
         self.answer.as_deref().or(self.yours.as_deref()).unwrap_or("Not answered")
     }
+
+    /// The button that these words are, when it asks for leave: a yes, a no, or what the button itself says. None: they say
+    /// more than that, or it has answers of its own. Whoever shows a box must know that the words were begun for this one.
+    pub fn means(&self, text: &str) -> Option<Answer> {
+        self.wants.as_ref()?;
+        let text = text.trim().to_lowercase().replace('\u{2019}', "'");
+        if self.always.is_some_and(|it| it.to_lowercase() == text) {
+            return Some(Answer::AllowAlways);
+        }
+        let said: Vec<_> = text.split([' ', '\n', ',', '.', '!']).filter(|it| !it.is_empty()).collect();
+        if words::NO.contains(&&*said.join(" ")) {
+            return Some(Answer::Deny);
+        }
+        let yes = said.iter().any(|it| words::YES.contains(it))
+            && said.iter().all(|it| words::YES.contains(it) || words::WITH_YES.contains(it));
+        yes.then_some(Answer::Allow)
+    }
 }
 
 /// How a turn ended. Each has a sign of its own.
@@ -442,13 +461,17 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             let (to, text) = nova_model::to_helpers(text)
                 .filter(|_| !matches!(by, Who::Agent(_)))
                 .map_or((None, text), |(names, text)| (Some(words::to(&names)), text));
+            let by_nova = nova_model::tools::by_nova(files);
+            // To the agent it is an order, and to who reads along it is what happened.
+            let text = if by_nova.is_some() && text == nova_model::GO_ON { words::WENT_ON } else { text };
             Is::Said(Message {
                 by,
+                by_nova,
                 asked: asked.filter(|_| each.is_empty()),
                 text,
                 each,
                 // There they only say whom it is for.
-                files: if to.is_some() { &[] } else { files },
+                files: if to.is_some() || by_nova.is_some() { &[] } else { files },
                 to,
                 waits_for: pick.as_ref().filter(|_| *sent == Sent::Waiting && !sending),
                 reads: match sent {
@@ -485,7 +508,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             {
                 ""
             } else {
-                &call.result
+                call.own_result()
             },
             out: (&*call.out).into(),
             // What it is for has its verb in it.
@@ -770,7 +793,8 @@ impl Chat {
             }
             Some(Made::Ends(end, worked)) => {
                 let Body::Ended(ended) = &item.body else { return None };
-                let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
+                let why =
+                    words::end(&ended.why, wall.now, wall.ahead).or_else(|| ended.gave_up.clone()).unwrap_or_default();
                 match end.clone() {
                     Some(end) if end.is == End::Stopped && !worked => Is::End(end.says),
                     Some(end) => Is::Over(end, why),

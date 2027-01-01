@@ -148,6 +148,15 @@ pub enum State {
     Stopped(String),
 }
 
+/// Why a step stands whose agent met the limit of its plan. That is no fault, and it goes on from there.
+pub const AT_LIMIT: &str = "The limit of its agent is reached.";
+
+impl State {
+    pub fn at_limit(&self) -> bool {
+        matches!(self, Self::Stopped(why) if why == AT_LIMIT)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Then {
