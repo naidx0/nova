@@ -425,11 +425,7 @@ impl Surface {
 				}
 				// Nova: what was made opaque before it was shown is nothing to go
 				// on from once something comes through the window.
-				#[cfg(test)]
-				let goes_on = crate::nova_surface_tests::NO_REOPEN.load(Ordering::Relaxed);
-				#[cfg(not(test))]
-				let goes_on = false;
-				if !goes_on && swap.config.opaque && !config.opaque {
+				if swap.config.opaque && !config.opaque {
 					swap.chain.holds.lock().make_contiguous().fill(0);
 				}
 				swap.config = config;
@@ -565,11 +561,7 @@ impl backend::Surface<Direct3D11> for Surface {
 		// gets no second one of its own while the first lives, so the next frame
 		// asks for it ([`Acquired::Outdated`]).
 		let waits = |swap: &Swap| !swap.keeps_buffers(&config, alpha) && !swap.is_free();
-		#[cfg(test)]
-		let asks = crate::nova_surface_tests::NO_MEND.load(Ordering::Relaxed);
-		#[cfg(not(test))]
-		let asks = false;
-		if !asks && self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
+		if self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
 			self.swap = None;
 			return Ok(());
 		}
@@ -676,6 +668,11 @@ impl Drawable {
 		self.chain.window
 	}
 
+	/// Nova: what goes to the screen.
+	pub(super) fn picture(&self) -> &ID3D11Texture2D {
+		&self.texture.0.raw
+	}
+
 	/// Nova: says whether the picture that was presented last is on the screen, or a later one. None when the system does not
 	/// tell.
 	pub(super) fn shown(&self) -> impl Fn() -> Option<bool> + Send + 'static {
@@ -747,47 +744,55 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	code.ok().map_err(|error| shared.error("present", &error))
 }
 
+/// Nova: the texels of a picture, row by row.
+#[cfg(test)]
+pub fn texels(picture: &ID3D11Texture2D) -> Vec<[u8; 4]> {
+	use windows::Win32::Graphics::Direct3D11::{
+		D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+	};
+	// SAFETY: a staging copy of it, made by its own device; the mapping is
+	// read before it ends.
+	unsafe {
+		let device = picture.GetDevice().unwrap();
+		let context = device.GetImmediateContext().unwrap();
+		let mut desc = D3D11_TEXTURE2D_DESC::default();
+		picture.GetDesc(&mut desc);
+		(desc.Usage, desc.BindFlags, desc.MiscFlags) = (D3D11_USAGE_STAGING, 0, 0);
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+		let mut copy = None;
+		device
+			.CreateTexture2D(&desc, None, Some(&mut copy))
+			.unwrap();
+		let (copy, mut mapped) = (copy.unwrap(), Default::default());
+		context.CopyResource(&copy, picture);
+		context
+			.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+			.unwrap();
+		let texels = (0..desc.Height as usize)
+			.flat_map(|y| {
+				let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+				std::slice::from_raw_parts(row.cast::<[u8; 4]>(), desc.Width as usize).to_vec()
+			})
+			.collect();
+		context.Unmap(&copy, 0);
+		texels
+	}
+}
+
 /// Nova: what the tests of a window ask of its buffers
 /// (`nova_surface_tests.rs`).
 #[cfg(test)]
 impl Surface {
 	/// The texels of the frame that was shown last, row by row.
 	pub(in crate::gpu) fn front(&self) -> Vec<[u8; 4]> {
-		use windows::Win32::Graphics::Direct3D11::{
-			D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
-		};
 		let chain = &self.swap.as_ref().expect("a surface that is set up").chain;
-		let immediate = self.shared.immediate.lock();
-		// SAFETY: the chain's buffers and a staging copy of one, under the
-		// context's lock; the mapping is read before it ends.
-		unsafe {
+		let _immediate = self.shared.immediate.lock();
+		// SAFETY: one of the chain's buffers, under the context's lock.
+		let front = unsafe {
 			let count = chain.raw.GetDesc1().unwrap().BufferCount;
-			let front = chain.raw.GetBuffer::<ID3D11Texture2D>(count - 1).unwrap();
-			let mut desc = D3D11_TEXTURE2D_DESC::default();
-			front.GetDesc(&mut desc);
-			(desc.Usage, desc.BindFlags, desc.MiscFlags) = (D3D11_USAGE_STAGING, 0, 0);
-			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
-			let mut copy = None;
-			self
-				.shared
-				.device
-				.CreateTexture2D(&desc, None, Some(&mut copy))
-				.unwrap();
-			let (copy, mut mapped) = (copy.unwrap(), Default::default());
-			immediate.context.CopyResource(&copy, &front);
-			immediate
-				.context
-				.Map(&copy, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
-				.unwrap();
-			let texels = (0..desc.Height as usize)
-				.flat_map(|y| {
-					let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
-					std::slice::from_raw_parts(row.cast::<[u8; 4]>(), desc.Width as usize).to_vec()
-				})
-				.collect();
-			immediate.context.Unmap(&copy, 0);
-			texels
-		}
+			chain.raw.GetBuffer::<ID3D11Texture2D>(count - 1).unwrap()
+		};
+		texels(&front)
 	}
 
 	/// As where nothing can be composed: the window itself has the chain.

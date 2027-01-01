@@ -1,7 +1,7 @@
 //! Nova: a window on Windows draws into the very buffers that it shows
 //! (`canvas/onto.rs`), as one on a Mac does (`nova_tests.rs`).
 
-use std::num::NonZeroIsize;
+use std::{num::NonZeroIsize, sync::mpsc};
 
 use stencil_color::Rgba;
 use windows::{
@@ -16,8 +16,10 @@ use windows::{
 };
 
 use crate::{
-	BlendMode, Gpu, Layer, Paint, Presented, Radii, Rect, Renderer, Scene, Surface,
+	Beside, BlendMode, Gpu, Layer, Paint, Presented, Radii, Rect, Renderer, Scene, Surface,
+	gpu::d3d11::texels,
 	nova_scenes::{NoGlyphs, SIZE, crowded, list, next, squares},
+	with_next_picture,
 };
 
 /// Half of what lies behind such a window comes through.
@@ -36,7 +38,7 @@ impl Drop for Place {
 struct Window {
 	/// Goes before the window that it lies over.
 	surface: Surface,
-	_place:  Place,
+	place:   Place,
 	size:    [u32; 2],
 	clear:   Rgba,
 	/// Nothing behind it comes through, whatever it draws.
@@ -84,7 +86,7 @@ impl Window {
 		if alone {
 			surface.inner_mut().alone();
 		}
-		let mut window = Self { surface, _place: place, size: SIZE, clear, closed: false };
+		let mut window = Self { surface, place, size: SIZE, clear, closed: false };
 		window.closes(gpu, clear.0[3] == 1.0);
 		window.becomes(gpu, SIZE);
 		Some(window)
@@ -180,6 +182,16 @@ fn nova_a_frame_touches_nothing_but_what_changed() {
 	assert_eq!(window.front().last(), Some(&[0, 0, 0, 255]), "another ground");
 }
 
+/// Squares of these colors, and among them the hole for a page of the web.
+fn holed(colors: &[u64]) -> Scene {
+	let mut scene = squares(colors);
+	let page = Rect::new(300.0, 200.0, 240.0, 160.0);
+	scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(page) });
+	scene.fill(page, Radii::default(), &Paint::Solid(Rgba::BLACK));
+	scene.pop_layer();
+	scene
+}
+
 /// Nothing comes through a window until a page of the web is open, and its
 /// pictures are made opaque before they are shown. The hole through which one
 /// sees the page can be in one of these already: a picture is drawn first, and
@@ -190,11 +202,7 @@ fn nova_a_hole_is_open_as_soon_as_something_comes_through_the_window() {
 	let gpu = Gpu::new().unwrap();
 	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
 	let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
-	let mut scene = squares(&(0..84).collect::<Vec<_>>());
-	let page = Rect::new(300.0, 200.0, 240.0, 160.0);
-	scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(page) });
-	scene.fill(page, Radii::default(), &Paint::Solid(Rgba::BLACK));
-	scene.pop_layer();
+	let scene = holed(&(0..84).collect::<Vec<_>>());
 	for closed in [true, false, true, false] {
 		window.closes(&gpu, closed);
 		// Each of the buffers, and the first once more.
@@ -204,6 +212,34 @@ fn nova_a_hole_is_open_as_soon_as_something_comes_through_the_window() {
 			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown);
 			window.is_whole(&gpu, &mut whole, &scene, &format!("closed: {closed}, picture {n}"));
 		}
+	}
+	assert_eq!(gpu.failures(), 0);
+}
+
+/// Who looks at a picture right before it goes out, to cut the still of a sign
+/// out of it, finds there what one sees then: all of it, though little was
+/// drawn anew, and opaque where nothing comes through the window. So it is
+/// with the first picture after the window was switched too.
+#[test]
+fn nova_a_picture_is_whole_before_it_goes_out() {
+	let gpu = Gpu::new().unwrap();
+	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
+	let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
+	let mut colors: Vec<u64> = (0..84).collect();
+	for n in 0..24 {
+		let closed = n / 4 % 2 == 0;
+		if n % 4 == 0 {
+			window.closes(&gpu, closed);
+		}
+		colors[n * 3] = 500 + n as u64;
+		let (says, hears) = mpsc::channel();
+		let before = move |picture: &_| says.send(texels(picture)).unwrap();
+		let does = Beside { before: Some(Box::new(before)), ..Beside::default() };
+		with_next_picture(window.place.0.0 as isize, does);
+		let (scene, when) = (holed(&colors), format!("closed: {closed}, picture {n}"));
+		assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown);
+		window.is_whole(&gpu, &mut whole, &scene, &when);
+		assert!(hears.recv().unwrap() == window.front(), "{when}: another than the one shown");
 	}
 	assert_eq!(gpu.failures(), 0);
 }
@@ -318,28 +354,4 @@ fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 		assert_eq!(refused.end(), Ok(()), "alone: {alone}");
 		assert_eq!(gpu.failures(), 0, "alone: {alone}");
 	}
-}
-
-/// Trial: the window goes on from what was made opaque, as before.
-pub static NO_REOPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Trial: a window with a chain of its own asks for a second one while the first lives, as before.
-pub static NO_MEND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn without(mend: &std::sync::atomic::AtomicBool, does: fn()) {
-	mend.store(true, std::sync::atomic::Ordering::Relaxed);
-	let said = std::panic::catch_unwind(does);
-	let said = said.map_err(|it| it.downcast::<String>().map_or_else(|_| "something else".into(), |it| *it));
-	panic!("without the mend: {said:?}");
-}
-
-/// Trial, red on purpose so that one can read it.
-#[test]
-fn zz_trial_the_hole_without_its_mend() {
-	without(&NO_REOPEN, nova_a_hole_is_open_as_soon_as_something_comes_through_the_window);
-}
-
-/// Trial, red on purpose so that one can read it.
-#[test]
-fn zz_trial_the_window_that_grows_without_its_mend() {
-	without(&NO_MEND, nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one);
 }
