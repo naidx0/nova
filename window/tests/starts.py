@@ -37,6 +37,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
 `--streams`: instead of all that, what words that stream cost, see `streams.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
+`--opens`: instead of all that, how long the first opening of a menu, the settings and a diagram takes, see `opens.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -613,6 +614,7 @@ def main():
     ask.add_argument("--scrolls", action="store_true")
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
+    ask.add_argument("--opens", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -657,6 +659,9 @@ def main():
         if ask.streams:
             import streams
             return streams.by_turns(programs, ask.rounds)
+        if ask.opens:
+            import opens
+            return opens.by_turns(programs, min(ask.rounds, 8))
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)
