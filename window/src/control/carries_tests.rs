@@ -251,6 +251,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     b.press("#yes-no");
     b.run(500.0);
     assert_eq!(line(&b).0, "");
+    assert!(b.all(".shop-next").is_empty(), "a head with nothing under it");
 
     goes_away(&mut b);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
@@ -266,6 +267,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     b.until("it is gone", |s| !has(s, "soup"));
     b.run(600.0);
     assert_eq!(line(&b).0, "");
+    assert!(b.all(".shop-next").is_empty(), "a head with nothing under it");
 
     b.press("[id^=computer-]");
     b.run(600.0);
