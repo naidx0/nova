@@ -83,7 +83,7 @@ pub use rooms::Person;
 pub use routines::Routine;
 pub use runs::only_reads;
 pub use servers::Server;
-pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
+pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, signed_in_to, works_with};
 pub use sessions::*;
 pub use signed::{OutOf, SignOut, Signed, SignedSite};
 pub use site::*;

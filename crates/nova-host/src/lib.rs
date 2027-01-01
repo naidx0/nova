@@ -2432,6 +2432,9 @@ impl Host {
                 }
             }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
+            if !silent && agent.help().no_model {
+                let _ = self.write(Keep::Soon, |w| signed::plans_in(w, &info));
+            }
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
             }

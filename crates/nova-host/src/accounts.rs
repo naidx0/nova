@@ -465,6 +465,10 @@ impl Host {
             let key = |id| OutOf::Account(account_key(agent.name(), id));
             all.extend(kept(w, agent.name())?.all().map(key));
         }
+        for agent in self.agents.iter().filter(|it| it.help().no_model) {
+            let plan = |it| OutOf::Plan(agent.name().into(), it);
+            all.extend(signed::plans(w, agent.name())?.into_keys().map(plan));
+        }
         Ok(all)
     }
 
@@ -573,6 +577,9 @@ impl Host {
             let mut core = self.core();
             // A question that has begun can still be answered about the one before.
             core.changed(&key);
+            if let Some((_, plan)) = command.rsplit_once(' ') {
+                _ = core.store.write(Keep::Soon, |w| signed::came_in_to(w, &key, plan));
+            }
             core.plan_of(&key)
         };
         let host = self.clone();

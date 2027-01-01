@@ -3,13 +3,17 @@
 
 use super::{kept, outs};
 use crate::{Host, LOOK, accounts, decisions, health, updates};
-use nova_model::{DoAccount, Ms, OutOf, SignOut, health::Is, of_account};
+use nova_model::{AgentInfo, DoAccount, Ms, OutOf, SignOut, health::Is, of_account, signed_in_to};
 use nova_store::{Keep, Result, Write, now};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 use tokio::{task::spawn_blocking, time::timeout};
 
 const SINCE: &str = "signed in since";
+const PLANS: &str = "signed in to plans since";
 /// GitHub among the accounts.
 pub(crate) const GITHUB: &str = "github";
 /// Each try starts a program, so what failed rests for this long, unless the person says it again.
@@ -42,6 +46,28 @@ fn came_after(w: &Write, key: &str, at: Ms) -> Result<bool> {
     Ok(w.kept::<Since>(SINCE, health::key(SINCE, key))?.is_some_and(|it| it.is && it.at > at))
 }
 
+/// The plans of others that this agent was signed in to when it was last looked at, and since when.
+pub(crate) fn plans(w: &Write, agent: &str) -> Result<BTreeMap<String, Ms>> {
+    Ok(w.kept(PLANS, health::key(PLANS, agent))?.unwrap_or_default())
+}
+
+/// The same that `is_in` does for an account.
+pub(crate) fn plans_in(w: &mut Write, info: &AgentInfo) -> Result<()> {
+    let id = health::key(PLANS, &info.name);
+    let had = w.kept::<BTreeMap<String, Ms>>(PLANS, id)?;
+    let since = |plan: &str| had.as_ref().map_or(0, |had| had.get(plan).copied().unwrap_or(w.now));
+    let now: BTreeMap<_, _> = signed_in_to(&info.models).map(|it| (it.to_owned(), since(it))).collect();
+    if had.as_ref() == Some(&now) { Ok(()) } else { w.keep(PLANS, id, Some(&now)) }
+}
+
+/// Somebody signed in to this one just now, perhaps once more.
+pub(crate) fn came_in_to(w: &mut Write, agent: &str, plan: &str) -> Result<()> {
+    let (mut all, at) = (plans(w, agent)?, w.now);
+    let Some(since) = all.get_mut(plan) else { return Ok(()) };
+    *since = at;
+    w.keep(PLANS, health::key(PLANS, agent), Some(&all))
+}
+
 enum Went {
     /// Nobody is in there any more, or only who came later. Or its program is not on this computer.
     Out,
@@ -60,12 +86,13 @@ pub(crate) async fn leaves(host: Arc<Host>) {
         let mut more = false;
         for it in waits.iter().filter(|it| it.on == host.me.id && it.waits()) {
             let went = match &it.of {
-                OutOf::Account(_) | OutOf::Github
+                OutOf::Account(_) | OutOf::Plan(..) | OutOf::Github
                     if rests.get(&it.of).is_some_and(|(at, until)| *at == it.at && now() < *until) =>
                 {
                     Went::Waits
                 }
                 OutOf::Account(key) => host.leaves_account(key, it).await,
+                OutOf::Plan(agent, plan) => host.leaves_plan(agent, plan, it).await,
                 OutOf::Github => host.leaves_github(it).await,
                 _ => continue,
             };
@@ -153,6 +180,42 @@ impl Host {
         });
         self.account_done(&mut core, &DoAccount::SignsOut { agent: key.into() });
         Went::Out
+    }
+
+    async fn leaves_plan(self: &Arc<Self>, name: &str, plan: &str, it: &SignOut) -> Went {
+        let Some(agent) = self.agent_of(name) else { return Went::Out };
+        // Whichever of them a session works with, its program reads all of its sign-ins.
+        let at_work = || self.write(Keep::Soon, |w| accounts::at_work(w, name)).unwrap_or(true);
+        if at_work() {
+            return Went::Waits;
+        }
+        let is_in = |info: &AgentInfo| signed_in_to(&info.models).any(|it| it == plan);
+        let info = self.look(&*agent, crate::By::Passing).await;
+        if info.silent() {
+            return Went::Failed;
+        }
+        if info.version.is_none() || !is_in(&info) {
+            return Went::Out;
+        }
+        match self.write(Keep::Soon, |w| plans(w, name)) {
+            Ok(all) if all.get(plan).is_some_and(|since| *since > it.at) => return Went::Out,
+            Ok(_) => {}
+            Err(_) => return Went::Waits,
+        }
+        let gate = self.gate(name);
+        let Ok(_starts) = gate.starts.try_write() else { return Went::Waits };
+        let Some(_work) = self.core().working() else { return Went::Waits };
+        if at_work() || !self.still_waits(it) {
+            return Went::Waits;
+        }
+        let did = self.asking(&*agent, agent.signs_out_of(plan.into())).await;
+        let info = self.look(&*agent, crate::By::Passing).await;
+        match did {
+            true if is_in(&info) => Went::Stays,
+            true => Went::Out,
+            false if info.silent() || is_in(&info) => Went::Failed,
+            false => Went::Out,
+        }
     }
 
     async fn leaves_github(self: &Arc<Self>, it: &SignOut) -> Went {
