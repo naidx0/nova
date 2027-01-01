@@ -76,6 +76,7 @@ fn plays(data: &Path) {
             choose Round to 10 cents? Yes: 4.27 becomes 4.30, No\n\
             say Good. I put them in one after the other.\nedit src/prices.ts export const bread = 4.3;\nrun npm run prices\nhold prices-2\nran npm run prices => 31 of 62\nlimit 90".into()),
         ("goes-on", "say I go on where it stopped.\nedit src/prices.ts export const cake = 32;\nsay All 62 prices are in.".into()),
+        (SLOW, slow),
         (WHY, "say So that a second press finds the same id. Made at the press, each press would have one of its own, and the bank would see two payments.".into()),
         (NEXT, "say The shop now charges once, however often you press.\\nAnd it will soon be three times as fast on a phone.".into()),
     ];
