@@ -116,7 +116,7 @@ async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
     let said = vec![
         to("shop.example", "https://ada:s3cret@login.shop.example/in?user=ada&token=abc#ada"),
         // One of these letters is a door.
-        to("wiki.example", "https://wiki.example/login/sk-of-nobody-0123456789/in"),
+        to("wiki.example", "https://wiki.example/login/sk-of-nobody-0123456789"),
         to("desk.example", "https://desk.example/in/aB3dE5fG7hJ9kL1mN2pQ4rS6"),
         // It is not what it says it is.
         to("bank.example", "https://evil.example/in"),
