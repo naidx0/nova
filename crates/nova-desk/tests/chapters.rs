@@ -332,9 +332,14 @@ fn a_step_that_somebody_opened_goes_into_no_bunch() {
     assert_eq!(w.sees(), ["Read pay.rs", "Read order.rs", "Read tax.rs"], "and it is not folded (99)");
     w.press("Read pay.rs");
     // "Never under a hand" (LEAD, 31 December, #743): who shut it has the pointer there, and then it goes.
+    let went = w.0.app.desk.went_in(w.1);
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read pay.rs", "Read order.rs", "Read tax.rs"], "nothing folds for who reads further up");
     w.0.app.desk.hand_at(w.1, Hand::Away);
     w.0.act();
     assert_eq!(w.sees(), ["Read 2 files", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears it, or all over that line comes down");
     assert_eq!(w.opened(), ["Read pay.rs, order.rs and 1 more"]);
 }
 
