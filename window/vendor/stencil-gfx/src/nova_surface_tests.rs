@@ -464,11 +464,14 @@ fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 	}
 }
 
-/// Trial: how long all programs of this name, or this one, were busy so far, ms.
-fn busy(who: &str) -> f64 {
-	let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", who]).output().unwrap();
-	let said = String::from_utf8_lossy(&said.stdout).trim().replace(',', ".");
-	said.parse::<f64>().map_or(f64::NAN, |it| it * 1e3)
+/// Trial: how long this program and the composer were busy so far, ms.
+fn busy() -> [f64; 2] {
+	let ours = format!("(Get-Process -Id {}).CPU", std::process::id());
+	let asks = format!("{ours}; (Get-Process dwm | Measure-Object -Property CPU -Sum).Sum");
+	let said = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &asks]).output().unwrap();
+	let said = String::from_utf8_lossy(&said.stdout).replace(',', ".");
+	let mut said = said.split_whitespace().map(|it| it.parse::<f64>().map_or(f64::NAN, |it| it * 1e3));
+	[said.next().unwrap_or(f64::NAN), said.next().unwrap_or(f64::NAN)]
 }
 
 /// Trial, red on purpose so that one can read it: a window on the screen with a square that changes and a list that rolls. The time of this
@@ -481,8 +484,6 @@ fn zz_trial_what_a_picture_takes() {
 	let Some(mut window) = Window::new(&gpu, Rgba([0.1, 0.1, 0.1, 1.0])) else { panic!("no window here") };
 	// SAFETY: its own window.
 	_ = unsafe { ShowWindow(window.place.0, SW_SHOWNOACTIVATE) };
-	let ours = format!("(Get-Process -Id {}).CPU", std::process::id());
-	let composer = "(Get-Process dwm | Measure-Object -Property CPU -Sum).Sum";
 	let mut said = format!("{:?}\n", gpu.device.info());
 	let list = list();
 	for size in [SIZE, [1440, 900], [2560, 1440]] {
@@ -493,7 +494,13 @@ fn zz_trial_what_a_picture_takes() {
 		let (mut scrolled, mut seed) = (0.0, 7);
 		let mut colors: Vec<u64> = (0..84).collect();
 		for round in 0..2 {
-			for (name, seals, tells_nothing) in [("before", true, true), ("not drawn over", false, true), ("and told", false, false)] {
+			for (name, seals, tells_nothing, empties) in [
+				("before", true, true, false),
+				("not drawn over", false, true, false),
+				("and told", false, false, false),
+				("and emptied by Windows", false, false, true),
+			] {
+				crate::EMPTIES.store(empties, Relaxed);
 				crate::SEALS.store(seals, Relaxed);
 				crate::TELLS_NOTHING.store(tells_nothing, Relaxed);
 				write!(said, "{size:?} round {round}, {name}:").unwrap();
@@ -516,13 +523,13 @@ fn zz_trial_what_a_picture_takes() {
 					};
 					let mut took: Vec<_> = (0..60).map(|_| shows(&mut window, &mut renderer)).collect();
 					took.sort_by(f64::total_cmp);
-					let from = [busy(&ours), busy(composer)];
+					let from = busy();
 					let began = Instant::now();
 					for n in 1..=60_u32 {
 						shows(&mut window, &mut renderer);
 						std::thread::sleep((began + n * Duration::from_millis(33)).saturating_duration_since(Instant::now()));
 					}
-					let to = [busy(&ours), busy(composer)];
+					let to = busy();
 					let per = |i: usize| (to[i] - from[i]) / 60.0;
 					let parts = window.surface.inner().shown().last().map(|it| (it.0, it.1.len()));
 					write!(said, "  {what}: {:.2} ({:.2} to {:.2}), busy {:.2}, the composer {:.2} {parts:?};", took[30], took[6], took[54], per(0), per(1)).unwrap();
@@ -531,5 +538,7 @@ fn zz_trial_what_a_picture_takes() {
 			}
 		}
 	}
+	crate::EMPTIES.store(false, Relaxed);
+	crate::TELLS_NOTHING.store(false, Relaxed);
 	panic!("{said}");
 }

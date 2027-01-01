@@ -200,12 +200,13 @@ impl backend::Commands<Direct3D11> for Commands {
 	}
 
 	fn empties(&mut self, rect: [u32; 4], color: PremulRgba) -> bool {
-		if self.pool.empties {
+		let empties = self.pool.empties && crate::EMPTIES.load(std::sync::atomic::Ordering::Relaxed);
+		if empties {
 			let index = self.recorded.empties.len();
 			self.recorded.empties.push((rect, color));
 			self.recorded.list.push(Command::Empty(index));
 		}
-		self.pool.empties
+		empties
 	}
 
 	fn pipeline(&mut self, pipeline: &Pipeline) {
