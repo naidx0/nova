@@ -160,7 +160,8 @@ fn one_git_for_a_turn_says_of_every_file_what_one_for_each_said() {
 #[test]
 fn all_that_is_noted_of_a_folder_at_once_is_what_git_makes_of_it() {
     let odd: Vec<u8> = (0..600).flat_map(|n| [1 + (n % 7) as u8, b'x', b'\r', b'\n']).collect();
-    let texts: [(&str, &[u8]); 10] = [
+    let wide: Vec<u8> = b"one\r\ntwo\r\n".iter().flat_map(|it| [*it, 0]).collect();
+    let texts: [(&str, &[u8]); 11] = [
         ("lf", b"one\ntwo\n"),
         ("crlf", b"one\r\ntwo\r\n"),
         ("mixed", b"one\ntwo\r\n"),
@@ -171,8 +172,10 @@ fn all_that_is_noted_of_a_folder_at_once_is_what_git_makes_of_it() {
         ("letter", b"1"),
         ("sign", b"\r"),
         ("id", b"$Id$\nsmall\n"),
+        ("wide", &wide),
     ];
-    let attributes = "*.a text\n*.b -text\n*.c eol=crlf\n*.d filter=loud\n*.e text=auto\n*.f ident\n";
+    let attributes = "*.a text\n*.b -text\n*.c eol=crlf\n*.d filter=loud\n*.e text=auto\n*.f ident\n\
+                      *.h working-tree-encoding=UTF-16LE\n";
     for ends in ["false", "true", "input"] {
         for attributes in ["", attributes] {
             world::alone();
@@ -181,14 +184,15 @@ fn all_that_is_noted_of_a_folder_at_once_is_what_git_makes_of_it() {
             let w = World::plain();
             w.write(".gitattributes", attributes);
             for (name, text) in texts {
-                for kind in ["a", "b", "c", "d", "e", "f", "g"] {
-                    // Each of these starts a program.
-                    if kind == "d" && name != "crlf" {
+                for kind in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+                    // Each of the first starts a program, and of the others git wants letters of two bytes.
+                    if kind == "d" && name != "crlf" || kind == "h" && name != "wide" {
                         continue;
                     }
                     // None of them is another one's twin.
+                    let more: &[u8] = if name == "wide" { b"z\0" } else { b"z" };
                     (0..2)
-                        .for_each(|n| w.write(&format!("{kind}/{name}-{n}.{kind}"), [text, &b"z".repeat(n)].concat()));
+                        .for_each(|n| w.write(&format!("{kind}/{name}-{n}.{kind}"), [text, &more.repeat(n)].concat()));
                 }
             }
             #[cfg(unix)]
