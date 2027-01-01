@@ -5011,6 +5011,81 @@ fn what_was_on_its_way_when_the_line_broke_says_so_and_nothing_works() {
     assert_eq!(w.all[1].file.items[&t].len(), 1, "once");
 }
 
+/// The net is gone here, or an older Nova is there that says no goodbye: no new line comes about, and nobody ever says why. What
+/// turned went on turning, and Find said for good that it is looking.
+#[test]
+fn a_line_that_is_not_there_after_a_minute_ends_the_waiting_and_nobody_calls_its_computer_away() {
+    let mut w = World::new(2);
+    let t = w.thread(1, "Uploads");
+    // The other one has said what it found.
+    w.app.desk.find("uploads");
+    w.rest();
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::COMING.into() });
+    w.app.desk.typed(t, "Make it faster");
+    w.app.desk.send(t, None);
+    w.act();
+    let stands = |w: &World| {
+        let d = &w.app.desk;
+        let it = d.computer_at(&road(1)).unwrap();
+        (it.reach, it.words, d.searching(), d.not_searched(), d.absent_from(t).map(|it| it.says()))
+    };
+    let note = |w: &World| said(w.rows(t).last().unwrap()).1;
+    w.app.now += 59_000;
+    w.act();
+    assert_eq!(stands(&w), (Reach::Coming, String::new(), true, None, None));
+    let waits = ("Make it faster".into(), None, false, true);
+    assert_eq!(said(w.rows(t).last().unwrap()), waits, "it goes with the new line, and can be taken back until then");
+    assert!(w.app.desk.goes_on_without().iter().all(|it| !it.says(0).contains("PC 1")));
+    let due = w.app.desk.due().expect("the window comes back for it");
+    assert!(due <= w.app.now + 1_000, "{}", due - w.app.now);
+
+    w.app.now += 1_000;
+    w.act();
+    let silent = "PC 1 is not answering";
+    let finds = format!("{silent}. Only names and last lines from there are searched.");
+    // Its sign has the short name.
+    let nick = w.app.desk.nick(1);
+    let sign = Some(format!("{nick} is not answering"));
+    assert_eq!(stands(&w), (Reach::Away, "Not answering".into(), false, Some(finds), sign));
+    assert_eq!(note(&w), Some("Goes out when PC 1 is back".into()));
+    assert!(w.app.desk.goes_on_without().iter().any(|it| it.says(0) == format!("{silent}.")));
+    assert_eq!(w.app.desk.away_from(t), "Its computer is not answering");
+
+    // Now it says so itself, or it is known.
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
+    assert_eq!(stands(&w).4, Some(format!("{nick} is away")));
+    w.app.link_anew(&mut w.all, 1);
+    w.rest();
+    assert_eq!((stands(&w).0, note(&w)), (Reach::Here, None));
+    assert_eq!(w.all[1].file.items[&t].len(), 1, "once");
+}
+
+/// A computer that slept did not try in that time, and right after that it says nothing of the others yet. One that was never
+/// reached since the window began has a minute as well.
+#[test]
+fn the_minute_for_a_line_counts_from_when_this_computer_is_awake() {
+    let mut w = World::new(1);
+    w.app.desk.link("new");
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    let reach = |w: &World| [road(0), "new".into()].map(|it| w.app.desk.computer_at(&it).unwrap().reach);
+    w.app.now += 30_000;
+    w.act();
+    w.app.now += 3 * 3_600_000;
+    w.act();
+    assert_eq!(reach(&w), [Reach::Coming; 2], "it slept for three hours");
+    w.app.now += 5_000;
+    w.act();
+    w.app.now += 90_000;
+    w.act();
+    assert_eq!(reach(&w), [Reach::Coming; 2], "it slept for a minute and a half");
+    w.app.now += 59_000;
+    w.act();
+    assert_eq!(reach(&w), [Reach::Coming; 2]);
+    w.app.now += 1_000;
+    w.act();
+    assert_eq!(reach(&w), [Reach::Away; 2]);
+}
+
 /// A message waits for its turn behind something that is not over, in the list at the box. One that goes out now is in the
 /// talk at once: in the list it would stand for one picture, and all would hop.
 #[test]
@@ -7760,12 +7835,12 @@ fn an_address_opens_a_page_and_words_start_an_agent_or_are_looked_for() {
     // A page that a page opens stands beside it on the strip, with the same sign-ins.
     let opened = w.app.desk.page_from(page, "https://bank.example/pay".into(), "bank.example", false).unwrap();
     w.rest();
-    assert_eq!(*w.tabs()[1].last().unwrap(), "bank.example");
+    assert_eq!(w.tabs()[1], ["stripe.example", "bank.example", "localhost:3000"]);
     let project = |id| w.app.desk.entry(id).unwrap().project.to_owned();
     assert_eq!(project(opened), project(page));
     w.app.desk.went(opened, "https://bank.example/done", "Paid");
     w.rest();
-    assert_eq!(*w.tabs()[1].last().unwrap(), "Paid");
+    assert_eq!(w.tabs()[1], ["stripe.example", "Paid", "localhost:3000"]);
     let kind = w.all[0].things().into_iter().find(|t| t.id == opened).unwrap().kind;
     assert_eq!(kind, mine("https://bank.example/done"));
     w.app.desk.settle(opened, true);
@@ -17942,7 +18017,7 @@ const STOPS: [(&str, Press, fn(&Act) -> bool); 5] = [
     ("a server", |d, t, _| d.turn_job(t, JobId(t.0), false), |it| matches!(it, Act::Job { .. })),
     (
         "a plan",
-        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None }),
+        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None, seen: None }),
         |it| matches!(it, Act::Plan(DoPlan::Stop { .. })),
     ),
 ];
@@ -18114,11 +18189,9 @@ fn a_stop_that_left_as_the_line_broke_is_given_up_too() {
             assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: too early");
             w.app.now = pressed + 30_000;
             w.act();
-            assert_eq!(
-                w.app.notes,
-                [words::no_stop(words::COMPUTER_SILENT)],
-                "{what}, and it heard of a break: {breaks}"
-            );
+            // It can have arrived, so nobody says that nothing there can be stopped.
+            let says = matches!(&w.app.notes[..], [one] if one.starts_with("No answer: "));
+            assert!(says, "{what}, and it heard of a break: {breaks}: {:?}", w.app.notes);
             assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
         }
     }

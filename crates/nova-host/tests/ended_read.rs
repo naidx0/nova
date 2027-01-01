@@ -528,3 +528,102 @@ async fn a_stop_before_it_heard_what_it_lost_holds_and_it_hears_that_later() {
     assert!(text.contains("what you waited for ended with it") && text.contains("cargo test"), "{text}");
     assert!(!text.contains("go on"), "{text}");
 }
+
+/// The same, and then the person answers, or stops it there. An answer sets it going once, with that answer. A stop ends it.
+#[tokio::test]
+async fn after_its_helper_came_an_answer_sets_it_going_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread().await;
+    let start = serde_json::json!({"words": "say Counting\nwait", "name": "Helper"});
+    w.say(thing, &format!("tool start {start}\nask rm -rf /")).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing) && it.name == "Helper")).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    w.until("its words", |w| w.words(helper) == ["Counting"]).await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    host.kill_and_start();
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.look_at(helper).await;
+    w.until("the helper is done", |w| w.words(helper).contains(&"I went on")).await;
+    w.wait(4_000).await;
+    assert_eq!(w.asks(thing)[0].state, AskState::Open);
+    let many = || told(folder.path()).iter().filter(|it| it.contains(GOES_ON)).count();
+    let before = w.ends(thing).len();
+    w.ok(Act::Answer { ask: w.asks(thing)[0].id, answer: Answer::Allow }).await;
+    w.ended(thing, before + 1).await;
+    w.wait(500).await;
+    let yes = told(folder.path()).iter().filter(|it| it.contains("My answer: Yes, do it.")).count();
+    assert_eq!((many(), yes), (1, 1));
+    w.say(thing, "say Hello").await;
+    w.ended(thing, before + 2).await;
+    assert_eq!(many(), 1, "it is told a second time");
+}
+
+#[tokio::test]
+async fn after_its_helper_came_a_stop_ends_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread().await;
+    let start = serde_json::json!({"words": "say Counting\nwait", "name": "Helper"});
+    w.say(thing, &format!("tool start {start}\nask rm -rf /")).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing) && it.name == "Helper")).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    w.until("its words", |w| w.words(helper) == ["Counting"]).await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    host.kill_and_start();
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.look_at(helper).await;
+    w.until("the helper is done", |w| w.words(helper).contains(&"I went on")).await;
+    w.wait(4_000).await;
+    assert_eq!(w.asks(thing)[0].state, AskState::Open);
+    w.ok(Act::Stop { thing }).await;
+    w.until("it is stopped", |w| !w.busy(thing) && w.asks(thing)[0].state == AskState::Over).await;
+    w.say(thing, "say Hello").await;
+    w.until("it answers", |w| w.words(thing).contains(&"Hello")).await;
+    assert_eq!(told(folder.path()).iter().filter(|it| it.contains(GOES_ON)).count(), 0);
+}
+
+/// The person presses Stop, and the engine ends before it hears that. What goes on by itself is the same work, so the press is
+/// for it too, however it goes on.
+#[tokio::test]
+async fn a_stop_that_was_on_its_way_stops_what_went_on_by_itself() {
+    for waited in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+        let host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "check").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        if waited {
+            let call = Call { tool: Tool::Run, target: "cargo test".into(), behind: true, ..Call::default() };
+            p.tell(Event::Call { part: "job".into(), call }).await;
+            p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+            p.end(key, Why::Done).await;
+            w.until("its end", |w| w.ends(thing).len() == 1).await;
+        } else {
+            p.words("w", "I begin.").await;
+            w.until("it is at work", |w| w.words(thing).contains(&"I begin.")).await;
+        }
+        let press = w.thing(thing).halt(false);
+        drop((w, host));
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        w.look_at(thing).await;
+        let mut p = programs.next().await;
+        p.begin().await;
+        p.words("w2", "I go on.").await;
+        w.until("it went on", |w| w.things.contains_key(&thing) && w.words(thing).contains(&"I go on.")).await;
+        w.ok(press).await;
+        w.until("it is stopped", |w| !w.busy(thing) && w.ends(thing).last() == Some(&Why::Stopped)).await;
+    }
+}

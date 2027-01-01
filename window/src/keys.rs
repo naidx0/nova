@@ -32,8 +32,8 @@ pub fn field_went(doc: &mut Document) {
     doc.set_state(doc.root(), Late(doc.now));
 }
 
-/// The box of this talk had the Escape that comes to the window now.
-struct Escapes(ThingId);
+/// The box of this talk had the Escape that comes to the window now, and whether something is open over that box.
+struct Escapes(ThingId, bool);
 
 /// The key that comes now was down already.
 struct Held(bool);
@@ -45,7 +45,8 @@ pub fn is_held(doc: &Document) -> bool {
 
 /// From the box: once nothing is left that it closes, Escape is for the agent there, or closes the empty half of a split.
 pub fn escapes(doc: &mut Document, thing: ThingId) {
-    doc.set_state(doc.root(), Escapes(thing));
+    let open = doc.focused().is_some_and(|it| crate::talk::is_open_over(doc, it));
+    doc.set_state(doc.root(), Escapes(thing, open));
 }
 
 pub fn listen(doc: &mut Document) {
@@ -115,12 +116,18 @@ pub fn listen(doc: &mut Document) {
                 if key.name == "escape" && (windows::escape(n) || control::beside::escape(n)) {
                     return;
                 }
+                // Nor what closes who helps, or what a command says, over the box.
+                if let Some(Escapes(thing, true)) = from
+                    && crate::talk::folds(n, thing)
+                {
+                    return;
+                }
                 let stops = from.filter(|_| !n.desk.escape_closes());
                 does(n, key);
                 if command == Command::Control {
                     control::front(n);
                 }
-                if let Some(Escapes(thing)) = stops {
+                if let Some(Escapes(thing, _)) = stops {
                     if n.act(|d| d.leaves_half(thing)) {
                         n.focus_box();
                     } else {

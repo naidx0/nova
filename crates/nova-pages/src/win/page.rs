@@ -85,6 +85,11 @@ pub struct Own {
     pub refused: RefCell<Vec<(String, May)>>,
     /// The engine's name of the page's own frame.
     pub main: RefCell<String>,
+    /// Its loads wait for a word of `goes_there`.
+    watched: Cell<bool>,
+    /// Where it was not let go, until the engine has given up that very load, by its number. A page that is closed before then lets
+    /// the request go on, so a run hears of it only afterwards.
+    stops: RefCell<Option<(u64, String, bool)>>,
     /// What it was let do since this document came, each site in it with its own.
     pub given: RefCell<Vec<(String, May)>>,
     /// The person silenced it.
@@ -341,6 +346,14 @@ impl Page {
         });
         self.fire(session, "Target.setAutoAttach", &frames);
         self.signals(session);
+        if session.is_empty() {
+            self.watched.set(false);
+            // A new engine has another name for it. With the old one every document here would count as one within the page.
+            self.main.take();
+            if self.shared.board().nobody.is_some() {
+                self.watches();
+            }
+        }
         self.fire(
             session,
             "Page.addScriptToEvaluateOnNewDocument",
@@ -351,6 +364,33 @@ impl Page {
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": TAKES_A_FILE, "runImmediately": true }),
         );
+    }
+
+    /// From the first word of a run on, whatever this page loads as a document waits until `goes_there` has spoken. The engine
+    /// asks a site already while `NavigationStarting` is being answered, a site that it is sent on to as well, and an address
+    /// that signs out has done so then.
+    pub fn watches(&self) {
+        if self.control().is_some() && !self.watched.replace(true) {
+            let documents = json!([{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }]);
+            self.fire("", "Fetch.enable", &json!({ "patterns": documents }));
+        }
+    }
+
+    fn goes_there(&self, what: &Value) {
+        let (id, request) = (&what["requestId"], &what["request"]);
+        let whole =
+            what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
+        let posts = request["method"] != "GET";
+        let to = request["url"].as_str().unwrap_or_default();
+        if whole && self.shared.board().stops(to, posts) {
+            let (shared, to) = (self.shared.clone(), to.to_owned());
+            let fails = json!({ "requestId": id, "errorReason": "Aborted" });
+            // As in `stops`: heard of once the request is gone.
+            let gone = move |_| drop(shared.note(|board| board.may_go(&to, posts)));
+            self.call("", "Fetch.failRequest", &fails, Box::new(gone));
+        } else {
+            self.fire("", "Fetch.continueRequest", &json!({ "requestId": id }));
+        }
     }
 
     /// What was typed can stand in the next address, and on a busy computer that comes here before the word of it. The engine
@@ -395,6 +435,10 @@ impl Page {
             let waits = self.opener.take().map(|o| o.1).into_iter().chain(self.dialog.take().map(|d| d.1));
             for wait in waits.chain(self.far.clear()) {
                 let _ = wait.Complete();
+            }
+            // What still waits would go on without us.
+            if self.watched.get() {
+                self.fire("", "Page.stopLoading", &json!({}));
             }
             if let Some(control) = self.control.take() {
                 control.stand_up();
@@ -1445,14 +1489,20 @@ impl Page {
                         return args.SetCancel(true);
                     }
                     let kind = ask(|k| args.cast::<ICoreWebView2NavigationStartingEventArgs3>()?.NavigationKind(k));
+                    // Only what hands something over says of which kind that is.
+                    let posts = ask(|p| args.RequestHeaders()?.Contains(w!("Content-Type"), p)).as_bool();
+                    if page.watched.get() && page.shared.board().stops(&address, posts) {
+                        *page.stops.borrow_mut() = Some((ask(|id| args.NavigationId(id)), address, posts));
+                        return args.SetCancel(true);
+                    }
                     let was_there = kind != COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
-                    // Only what is sent has a kind of its own. Who goes back to an answer sees it out of what the engine kept.
-                    let sends = ask(|has| args.RequestHeaders()?.Contains(w!("Content-Type"), has)).as_bool();
-                    if sends {
+                    // Who goes back to an answer sees it out of what the engine kept.
+                    if posts {
                         page.answers.borrow_mut().insert(address.clone());
                     }
-                    page.posts.set(sends || was_there && page.answers.borrow().contains(&address));
-                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address) {
+                    page.posts.set(posts || was_there && page.answers.borrow().contains(&address));
+                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts)
+                    {
                         return args.SetCancel(true);
                     }
                     page.far.goes_to(&address);
@@ -1521,6 +1571,11 @@ impl Page {
                 Ok(())
             });
             on!(view, add_NavigationCompleted, NavigationCompletedEventHandler, |page, _, args| {
+                let id = args.as_ref().map(|args| ask(|id| args.NavigationId(id)));
+                let stopped = page.stops.borrow_mut().take_if(|it| id == Some(it.0));
+                if let Some((_, address, posts)) = stopped {
+                    page.shared.note(|board| board.may_go(&address, posts));
+                }
                 if page.moving.get() {
                     return Ok(());
                 }
@@ -1785,6 +1840,7 @@ impl Page {
                 "Page.fileChooserOpened",
                 "Runtime.bindingCalled",
                 "Page.screencastFrame",
+                "Fetch.requestPaused",
             ]
             .into_iter()
             .chain(super::log::TOLD)
@@ -1808,6 +1864,9 @@ impl Page {
     fn heard(self: &Rc<Self>, name: &str, what: &Value) {
         if name == "Page.screencastFrame" {
             return self.seen(what);
+        }
+        if name == "Fetch.requestPaused" {
+            return self.goes_there(what);
         }
         if name.starts_with("Network.") {
             return self.loads(name, what);
@@ -1851,6 +1910,9 @@ impl Page {
         // SAFETY: the engine passes live objects on this thread.
         unsafe {
             let download = args.DownloadOperation()?;
+            if !self.may_keep(&read(|p| download.Uri(p))) {
+                return args.SetCancel(true);
+            }
             // The engine takes a broken one up again by itself, as a new one. The old one goes on for ever, with a reason.
             let uri = read(|p| download.Uri(p));
             let broke = |(it, _): &File| ask(|r| it.InterruptReason(r)).0 != 0 && read(|p| it.Uri(p)) == uri;

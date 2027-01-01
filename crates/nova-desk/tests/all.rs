@@ -16,6 +16,7 @@ mod door;
 mod drafts;
 mod folds_tries;
 mod habits;
+mod halts;
 mod health;
 mod helpers;
 mod hints;

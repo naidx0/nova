@@ -57,10 +57,16 @@ fn hides(t: &mut Told) -> f32 {
 fn lines(t: &mut Told) -> Vec<NodeId> {
     let ([_, top, ..], dock) = (t.s.rect(t.s.one(".talk-scroll")), t.s.rect(t.s.one(".dock"))[1]);
     let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does, .told-head, .took)");
+    // Who reads further up has the round button over the last of it, and a press there goes to the end.
+    let [x, above, wide, tall] = t.s.rect(t.s.one(".to-end"));
+    let over = |[left, y, w, high]: [f32; 4]| {
+        let (at, mid) = (left + w / 2.0, y + high / 2.0);
+        (x..=x + wide).contains(&at) && (above..=above + tall).contains(&mid)
+    };
     all.into_iter()
         .filter(|it| {
-            let [_, y, _, high] = t.s.rect(*it);
-            y >= top && y + high <= dock && high > 10.0
+            let it = t.s.rect(*it);
+            it[1] >= top && it[1] + it[3] <= dock && it[3] > 10.0 && !over(it)
         })
         .collect()
 }
@@ -138,7 +144,12 @@ fn a_line_keeps_its_place_however_high_what_it_opens_is() {
 fn what_one_reads_stands_still_in_every_storm() {
     let many = std::env::var("NOVA_STORMS").ok().and_then(|it| it.parse().ok()).unwrap_or(4);
     let mut worst = Worst::default();
-    (1..=many).for_each(|seed| storm(seed, &mut worst));
+    let from = std::env::var("NOVA_FROM").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
+    (from..from + many).for_each(|seed| storm(seed, &mut worst));
+    // Those that found something once.
+    if many == 4 {
+        [14, 25, 37].into_iter().for_each(|seed| storm(seed, &mut worst));
+    }
     for (rule, (by, when)) in RULES.iter().zip(&worst.0) {
         println!("{rule}: {by:.1} points, {when}");
     }
@@ -176,7 +187,6 @@ fn storm(seed: u64, worst: &mut Worst) {
             0..=6 => {
                 // Who opened a line reads there, and the talk does not lead them away from it.
                 let (above, stood) = (!follows(&t) || opened, reads(&mut t));
-                opened &= what != 6;
                 if let Some((id, n)) = run.take() {
                     t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
                 }

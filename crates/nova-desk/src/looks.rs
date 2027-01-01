@@ -68,7 +68,7 @@ impl Desk {
             Fares::Stopped { failed: true } => "Failed",
             Fares::Stopped { failed: false } => "Stopped",
             Fares::Aside => words::ASIDE,
-            _ if it.away.is_some() => words::AWAY,
+            _ if let Some(gone) = &it.away => gone.word(),
             Fares::Waits => "Waits",
             Fares::Quiet => "Quiet",
             Fares::Works => match mark {

@@ -320,6 +320,8 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
             // Mostly there is nothing new, and then nobody is woken.
             if host.write(Keep::Soon, |w| differs(w, name, &seen))? {
                 host.write(Keep::Disk, |w| sync(w, name, seen))?;
+                // A letter can be in the Inbox before its card is here.
+                host.says_waits(false);
             }
         }
         // One who never used it here is not told that they do not use it.
