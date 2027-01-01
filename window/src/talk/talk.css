@@ -12,6 +12,9 @@
 .talk-on-glass .talk-fades { display: none; }
 .talk-fades { position: absolute; z-index: 1; top: 0; left: 0; right: 12px; height: var(--gone, 0px); background: linear-gradient(to top, transparent, var(--out-1) 18%, var(--out-2) 38%, var(--out-3) 58%, var(--out-4) 76%, var(--out-5) 90%, var(--page)); pointer-events: none; }
 .talk-rows { padding-top: calc(16px + var(--over, 0px)); }
+.talk-scroll.has-older { display: flex; flex-direction: column; }
+.has-older > * { flex: none; }
+.has-older > .talk-rows { margin-top: auto; }
 /* All of a talk is its words, not the room beside them. */
 .talk-scroll.all-taken.all-taken { background-image: none; }
 .all-taken .talk-row { background: var(--soft); }
