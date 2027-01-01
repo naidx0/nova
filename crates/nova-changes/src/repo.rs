@@ -593,7 +593,9 @@ impl Repo {
         let all = ["-c", "core.bigFileThreshold=1", "-c", "core.autocrlf=false"];
         let mut rest = None;
         if packs {
-            let (stay, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|it| self.stays(it, converts));
+            // An attribute can say that a file is a text whatever is in it: one with letters of two bytes, say.
+            let says = converts && self.says_how(&paths.iter().map(String::as_str).collect::<Vec<_>>())?;
+            let (stay, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|it| self.stays(it, converts, says));
             if stay.len() >= PACKS && take(&stay, &all).is_ok() {
                 rest = Some(others);
             }
@@ -620,14 +622,14 @@ impl Repo {
     }
 
     /// Git can read this file and keeps it as it lies there. With `core.autocrlf` (`converts`) that is one in which the sign is not
-    /// that git looks for, and one that is no text.
-    fn stays(&self, path: &str, converts: bool) -> bool {
+    /// that git looks for, and one that is no text as long as no attribute `says` more.
+    fn stays(&self, path: &str, converts: bool, says: bool) -> bool {
         let place = self.place(path);
         let Ok(about) = fs::symlink_metadata(&place) else { return false };
         if !about.is_file() || !converts {
             return about.is_file() && File::open(place).is_ok();
         }
-        about.len() <= 8 << 20 && fs::read(place).is_ok_and(|it| !it.contains(&b'\r') || it.contains(&0))
+        about.len() <= 8 << 20 && fs::read(place).is_ok_and(|it| !it.contains(&b'\r') || !says && it.contains(&0))
     }
 
     pub fn set_to(&self, name: &str) -> Result<Option<String>> {
