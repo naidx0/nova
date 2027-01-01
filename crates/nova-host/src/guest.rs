@@ -374,6 +374,8 @@ impl Guest {
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
+                // As the step that opened it.
+                Body::Showed(it) => *it = nova_model::Showed::default(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }

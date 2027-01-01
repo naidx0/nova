@@ -4840,7 +4840,7 @@ fn what_a_later_turn_made_again_is_old_where_it_stood_before() {
                 Some((
                     w.app
                         .desk
-                        .made(t, row.id.item, it)
+                        .made(t, row.id.item, &it)
                         .iter()
                         .map(|it| (it.name.clone(), it.old, it.changes()))
                         .collect(),

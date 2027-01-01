@@ -3,7 +3,7 @@
 
 use crate::{Desk, chat::Chat, words};
 use nova_model::files::{self, FileKind};
-use nova_model::{Ended, ItemId, Kind, ThingId, Wrote};
+use nova_model::{Body, Ended, ItemId, Kind, Rev, ThingId, Wrote};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Out<'a> {
@@ -46,6 +46,12 @@ fn rank(url: &str) -> u8 {
 }
 
 impl Desk {
+    /// Another number when something was shown once more in the turn that goes on.
+    pub fn shown_again(&self, thing: ThingId, item: ItemId) -> Option<Rev> {
+        let item = self.chat(thing)?.item(item)?;
+        matches!(item.body, Body::Showed(_)).then_some(item.rev)
+    }
+
     pub fn made<'a>(&'a self, thing: ThingId, item: ItemId, ended: &'a Ended) -> Vec<Out<'a>> {
         let whole = !self.chat(thing).is_some_and(Chat::older);
         let out = |url: &'a str, name, is, port| {

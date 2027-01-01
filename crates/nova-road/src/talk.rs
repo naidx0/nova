@@ -127,7 +127,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let out = open.then(|| said.iter().map(whole).collect::<Vec<_>>().join("\n\n"));
             json!({"passed":all.iter().map(one).collect::<Vec<_>>(), "out":out, "opens":true, "open":open, "follows":follows})
         }
-        Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, ended).iter().map(|it| {
+        Is::Made(ended) => json!({"made":desk.made(thread, row.id.item, &ended).iter().map(|it| {
             let fact = it.port.map(|port| format!("localhost:{port}")).or(it.changes());
             json!({"name":it.name, "kind":it.is, "fact":fact, "old":it.old, "url":Some(it.url).filter(|it| on_the_net(it)), "file":files::file_path(it.url)})
         }).collect::<Vec<_>>()}),

@@ -686,6 +686,7 @@ impl Window {
                 | Body::Shared(_)
                 | Body::Speaks(_)
                 | Body::Unknown(_) => false,
+                Body::Showed(it) => !it.urls.is_empty(),
             };
             assert!(!open, "still open: {item:?}");
         }

@@ -1294,7 +1294,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Read { read, open, rest } => _ = super::sources::draw(doc, node, nova, (thing, id), read, [open, rest]),
         Is::Made(it) => {
             _ = with(doc, node, nova, (thing, id), told, shown.worked, |doc, at| {
-                crate::files::card(doc, at, nova, thing, id.item, it)
+                crate::files::card(doc, at, nova, thing, id.item, &it)
             })
         }
         Is::Saw(_) => {

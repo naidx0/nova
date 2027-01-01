@@ -641,6 +641,16 @@ fn end_turn(
             // Asked with our own tool: it stays open, and the answer is the next message.
             Body::Ask(_) if item.run.is_none() && !stopped => continue,
             Body::Ask(ask) => ask.state = AskState::Over,
+            // All of it stands together now.
+            Body::Showed(it) => {
+                let it = std::mem::take(it);
+                let other = |url: &String| !ended.made.iter().any(|had| nova_model::files::one_thing(had, url));
+                let more: Vec<_> = it.urls.into_iter().filter(other).collect();
+                ended.made.extend(more);
+                let other = |site: &nova_model::Site| !ended.sites.iter().any(|had| had.port == site.port);
+                let more: Vec<_> = it.sites.into_iter().filter(other).collect();
+                ended.sites.extend(more);
+            }
             Body::Did(_)
             | Body::Plan(_)
             | Body::Ended(_)
@@ -1506,6 +1516,7 @@ fn hush(w: &mut Write, thing: ThingId, but: Option<ItemId>) -> Result<()> {
             Body::Thought { took, .. } => *took = Some((w.now - item.at).max(0)),
             _ => continue,
         }
+        made::leaves_place(w, &item)?;
         w.put_item(item)?;
     }
     Ok(())
@@ -3547,9 +3558,10 @@ impl Worker {
         let mut rows = None;
         let looks_back = |w: &mut Write| {
             let items = w.newest(self.thing, 0, sources::BACK)?;
-            Ok((sources::rows(&items, t.run), made::told(w, items, t.run)?))
+            let so_far = made::so_far(w, self.thing)?;
+            Ok((sources::rows(&items, t.run), made::told(w, items, t.run, false)?, so_far))
         };
-        if let Ok((mut all, mut told)) = host.write(Keep::Soon, looks_back) {
+        if let Ok((mut all, mut told, shown)) = host.write(Keep::Soon, looks_back) {
             told.changed |= !ended.wrote.is_empty();
             rows = Some(all.clone());
             let (thing, run, at, mut work) = (self.thing, t.run, t.at, std::mem::take(&mut self.work));
@@ -3560,7 +3572,7 @@ impl Worker {
                 let numbers = engine.finds().and_then(|it| measured(&it, thing, run, at, &so_far)).unwrap_or_default();
                 all.looks(&folder);
                 let (made, sites, code) = made::all(&told, &folder, t.at);
-                let seen = made.iter().chain(&code).filter_map(|url| library::look(url)).collect();
+                let seen = made.iter().chain(&code).chain(&shown).filter_map(|url| library::look(url)).collect();
                 (all, made, sites, seen, work, numbers)
             };
             if let Ok((all, made, sites, all_seen, work, numbers)) = spawn_blocking(looks).await {
@@ -3910,6 +3922,7 @@ impl Worker {
                         let Some(mut item) = w.item(id)? else { return Ok(()) };
                         if let Body::Thought { text, .. } = &mut item.body {
                             item.body = Body::Words { text: std::mem::take(text), done: true };
+                            made::leaves_place(w, &item)?;
                             w.put_item(item)?;
                         }
                         Ok(())

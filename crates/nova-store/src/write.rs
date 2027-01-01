@@ -577,6 +577,7 @@ fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
         Body::Said(said) => matches!(said.sent, Sent::Waiting | Sent::Starting),
         Body::Call(call) => call.state == CallState::Running,
         Body::Ask(ask) => ask.state == AskState::Open,
+        Body::Showed(it) => !it.urls.is_empty(),
         body => streams(body).is_some(),
     };
     let json = json(item);
