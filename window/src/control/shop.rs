@@ -464,7 +464,8 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let every = lacks.len() > 1;
     let now = page.stands.is_none().then(|| holds_now(nova, page));
     let Some(held) = page.stands.as_ref().or(now.as_ref()) else { return at };
-    let (before, over, apart, next) = (&held.before, held.over, held.apart, &held.next);
+    // No head stays over lines that are gone.
+    let (before, over, apart, next) = (&held.before, held.over && carries::any(nova), held.apart, &held.next);
     let there: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
     let well = lines(held.well.iter().copied().filter(|at| there.contains(at)).collect());
     let through = page.connected.sum(d).filter(|it| !it.through.is_empty()).map(|it| it.says(d));
