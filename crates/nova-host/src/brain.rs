@@ -178,6 +178,7 @@ struct Read {
 
 /// The letters as a mailbox gives them.
 fn letters_in(came: &Value) -> Vec<Came> {
+    let now = now();
     let text = |of: &Value, name: &str| of[name].as_str().unwrap_or_default().to_owned();
     let one = |one: &Value| {
         let mine = one["mine"] == true;
@@ -191,7 +192,7 @@ fn letters_in(came: &Value) -> Vec<Came> {
             name: text(one, "name"),
             mine,
             // A letter from the future is one with a wrong clock.
-            at: one["at"].as_i64().unwrap_or_else(now).min(now()),
+            at: one["at"].as_i64().unwrap_or(now).min(now),
             text: text(one, "text"),
             seen: one["seen"] == true,
             bulk: one["bulk"] == true,
