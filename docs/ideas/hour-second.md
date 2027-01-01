@@ -86,7 +86,7 @@ Played again on `naid/hour-second` after the rows 8, 3, 4, 2, 5, 7 and 1 of #748
 | The card over the first row (30) | 15 points of it | None |
 | A new tab while the Desk is away (39) | Stands on the Desk | Stands on the Laptop, and goes back while it is empty |
 
-Counted from "Nova is on the Laptop" until one goes on there: **8 presses before, 4 now**, two at each computer. Before, a paste and a letter to oneself came on top; now four words and six digits are typed, and there is one walk.
+Counted from "Nova is on the Laptop" until the session is open there: **8 presses before, 5 now**. At the Desk the plug and "Add a computer", at the Laptop "I have Nova on another computer", "Allow" and the session. Before, a paste and a letter to oneself came on top; now four words and six digits are typed, and there is one walk.
 
 Steps 28 and 32 belong to another branch (113 and row 6).
 
