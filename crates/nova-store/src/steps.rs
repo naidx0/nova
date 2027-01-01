@@ -278,6 +278,74 @@ fn a_small_search_skips_other_threads_without_changing_the_best_hits() {
     }
 }
 
+/// So many pages of the big file were written since the last time that this was asked.
+fn pages(store: &Store) -> i32 {
+    let (mut now, mut most) = (0, 0);
+    let what = rusqlite::ffi::SQLITE_DBSTATUS_CACHE_WRITE;
+    // SAFETY: the connection is open, and it only fills in two numbers.
+    unsafe { rusqlite::ffi::sqlite3_db_status(store.db.handle(), what, &raw mut now, &raw mut most, 1) };
+    now
+}
+
+/// Agents write a few hundred times a minute each, and the disk gets whole pages of 4 KB. So a change costs the pages of what
+/// changed and of its place among the changes, and no other.
+#[test]
+fn a_step_writes_only_the_pages_of_what_changed() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let (id, call) = (thing.id, ItemId::new());
+    let body = |target: &str| Body::Call(Call { target: target.into(), ..Call::default() });
+    let begins = |w: &mut crate::Write| {
+        w.put_thing(thing)?;
+        w.add(id, call, None, body("")).map(drop)
+    };
+    store.write(Keep::Soon, begins).unwrap();
+    pages(&store);
+    let mut each = vec![];
+    for n in 0..200 {
+        let step = |w: &mut crate::Write| {
+            w.change_thing(id, |it| it.line = format!("Step {n}"))?;
+            let mut item = w.item(call)?.unwrap();
+            item.body = body(&format!("part {n}"));
+            w.put_item(item)
+        };
+        store.write(Keep::Soon, step).unwrap();
+        each.push(pages(&store));
+    }
+    each.sort_unstable();
+    assert_eq!(each[100], 4, "its row, its item, and for each where it stands among the changes: {each:?}");
+}
+
+/// Whatever stands in the file, a start goes on behind it, and a window that has all of it gets nothing twice.
+#[test]
+fn a_start_goes_on_behind_the_last_change_whatever_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("nova.db");
+    let mut store = Store::open(&file).unwrap();
+    let mut thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    store.write(Keep::Soon, |w| w.put_thing(thing.clone())).unwrap();
+    for round in 0..4 {
+        for n in 0..50 {
+            thing.line = format!("{round} {n}");
+            store.write(Keep::Soon, |w| w.put_thing(thing.clone())).unwrap();
+        }
+        // The last change is one of a talk alone in every other round.
+        if round % 2 == 0 {
+            let said = Body::Words { text: "One more".into(), done: true };
+            store.write(Keep::Soon, |w| w.add(thing.id, ItemId::new(), None, said).map(drop)).unwrap();
+        }
+        let since = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
+        drop(store);
+        store = Store::open(&file).unwrap();
+        assert!(store.rev() > since.rev, "{} after {}", store.rev(), since.rev);
+        assert_eq!(store.from(Some(since)).unwrap(), since.rev, "it is from this file's past");
+        assert!(store.rows(since.rev).unwrap().is_empty());
+        let ahead = Since { rev: since.rev + 1, ..since };
+        assert_eq!(store.from(Some(ahead)).unwrap(), 0, "nobody was given that in the last start");
+    }
+}
+
 /// How sure the last write was must not count for the words: they come once a second, and each would wait for the disk.
 #[test]
 fn words_that_stream_never_wait_for_the_disk() {
