@@ -168,11 +168,13 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
 #[test]
 fn who_comes_back_finds_what_they_read_in_the_first_picture() {
     let number = |name: &str| std::env::var(name).ok().and_then(|it| it.parse::<u64>().ok());
-    let seeds = match number("NOVA_SEED") {
-        Some(own) => own..own + 1,
-        None => 0..number("NOVA_ROUNDS").unwrap_or(3),
+    // In the sixth a row that one reads gets higher meanwhile, in a pane as wide as before.
+    let seeds: Vec<_> = match (number("NOVA_SEED"), number("NOVA_ROUNDS")) {
+        (Some(own), _) => vec![own],
+        (None, Some(many)) => (0..many).collect(),
+        (None, None) => vec![0, 1, 2, 5],
     };
-    let all: Vec<_> = seeds.map(storm).collect();
+    let all: Vec<_> = seeds.into_iter().map(storm).collect();
     let most = all.iter().map(|it| it.0).fold(0.0, f32::max);
     let faults: Vec<_> = all.into_iter().flat_map(|it| it.1).collect();
     println!("the largest jump: {most:.1} points, {} faults", faults.len());
