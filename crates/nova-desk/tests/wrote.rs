@@ -346,3 +346,103 @@ fn who_is_known_at_either_computer_is_found_once() {
     w.app.desk.look_for_names("");
     assert!(w.app.desk.names_found().is_empty());
 }
+
+/// One letter goes on to somebody else and waits. An answer to it is a letter of its own.
+#[test]
+fn an_answer_does_not_land_in_the_letter_that_goes_on_to_somebody_else() {
+    let mut w = World::new();
+    let on = w.begins(Begins::Forward);
+    w.rest();
+    w.types(on, "Look at page two, Dan.");
+    w.after(1_000);
+    let answer = w.begins(Begins::Answer);
+    w.rest();
+    assert_ne!(answer, on);
+    assert_eq!((w.text(on), w.text(answer)), ("Look at page two, Dan.", ""));
+    assert_eq!(w.begins(Begins::All), answer, "that one is there already");
+}
+
+/// Its answer got lost, and when the line is back that computer names it no more, for it went long ago.
+#[test]
+fn a_letter_that_went_while_the_line_was_broken_is_not_called_one_that_did_not() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.after(1_000);
+    let says = w.app.desk.letter(id).unwrap().it.says.clone();
+    assert!(w.app.desk.send_letter(id));
+    w.app.cut(&mut w.all, LAPTOP);
+    w.all[LAPTOP].hears_letter(DoLetter::Send { id, says });
+    w.all[LAPTOP].letters_go();
+    let went = w.all[LAPTOP].wrote.replace(vec![]).unwrap();
+    w.rest();
+    w.app.desk.look_at_came();
+    w.after(100);
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((it.it.stage, &*it.it.says.text), (Stage::Unknown, "Page four is right."), "{it:?}");
+    assert!(!it.wrong.contains("did not go"), "{}", it.wrong);
+    w.after(20_000);
+    w.app.desk.look_at_came();
+    w.after(20_000);
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((it.it.stage, &*it.it.says.text), (Stage::Unknown, "Page four is right."), "and its words stay here");
+    // Its computer knows it still. A second press sends nothing twice.
+    w.all[LAPTOP].wrote = Some(went);
+    let sent = w.sent();
+    assert!(w.app.desk.send_letter(id));
+    w.rest();
+    assert!(matches!(w.app.desk.letter(id).unwrap().it.stage, Stage::Sent(_)), "{:?}", w.app.desk.letter(id));
+    assert_eq!(w.sent(), sent + 1);
+}
+
+/// Send was refused, and the next look came right after it.
+#[test]
+fn words_that_were_typed_just_before_a_refused_send_stay() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.after(1_000);
+    w.types(id, "Page four is right, and five is not.");
+    w.app.desk.type_letter(id, |it| it.to = vec!["Ada".into()]);
+    assert!(w.app.desk.send_letter(id));
+    w.rest();
+    w.app.desk.look_at_came();
+    w.rest();
+    let it = w.app.desk.letter(id).unwrap();
+    assert_eq!((&*it.it.says.text, &*it.it.says.to), ("Page four is right, and five is not.", &["Ada".to_owned()][..]));
+    assert!(it.wrong.contains("Ada is no address"), "{}", it.wrong);
+    w.after(10_000);
+    let there = &w.all[LAPTOP].wrote.as_ref().unwrap()[0];
+    assert_eq!((&*there.says.text, there.stage), ("Page four is right, and five is not.", Stage::Draft));
+    assert!(w.app.desk.letter(id).unwrap().wrong.contains("Ada is no address"), "it still says why it did not go");
+}
+
+/// "Try again" brings the address for its answers, and the box shows that one. What the person changed meanwhile stands.
+#[test]
+fn the_address_that_comes_later_stands_in_the_box_unless_one_named_another() {
+    for changes in [false, true] {
+        let mut w = World::new();
+        w.all[LAPTOP].mute = true;
+        let id = w.begins(Begins::Answer);
+        w.rest();
+        w.all[LAPTOP].wrote.as_mut().unwrap()[0].says.to = vec!["ada@old.example".into()];
+        w.all[LAPTOP].wrote.as_mut().unwrap()[0].at += 1;
+        w.app.desk.look_at_came();
+        w.rest();
+        assert_eq!(w.app.desk.letter(id).unwrap().it.says.to, ["ada@old.example"]);
+        w.all[LAPTOP].mute = false;
+        w.types(id, "Page four");
+        w.app.desk.begin_again(id);
+        if changes {
+            w.app.desk.type_letter(id, |it| it.to = vec!["dan@example.com".into()]);
+        }
+        w.rest();
+        w.after(1_000);
+        let to = if changes { "dan@example.com" } else { "Ada <ada@example.com>" };
+        let it = w.app.desk.letter(id).unwrap();
+        assert_eq!((&*it.it.says.to, &*it.it.says.text), (&[to.to_owned()][..], "Page four"));
+        assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says, it.it.says);
+    }
+}

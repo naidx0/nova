@@ -671,3 +671,61 @@ async fn no_agent_sends_a_letter_and_none_sees_what_is_being_written() {
     }
     assert_eq!(post.sent(), Vec::<String>::new());
 }
+
+/// The names come from its mailbox only when the person has pressed Send already. It goes to whom they saw.
+#[tokio::test]
+async fn a_letter_that_is_held_goes_to_whom_the_box_showed_also_when_the_names_come_late() {
+    let folder = tempfile::tempdir().unwrap();
+    let shop = PROOF.replace("Subject:", "Reply-To: orders@elsewhere.example\nSubject:");
+    let post = PostOffice::open("abcd", &[&shop]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    post.goes_away(true);
+    let it = s.begins(Begins::Answer, Some(talk)).await;
+    assert_eq!(it.says.to.len(), 1, "{it:?}");
+    let saw = says(&it, "Page four is right.");
+    post.goes_away(false);
+    post.thinks(Duration::from_millis(300));
+    let had = s.w.no.len() + s.w.got.len();
+    let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
+    for (n, does) in (7_000..).zip([again, DoLetter::Send { id: it.id, says: saw.clone() }]) {
+        s.w.send(Up::Get { id: n, get: Get::Inbox(AskBrain::Letter(does)) });
+    }
+    s.w.until("both", |w| w.no.len() + w.got.len() == had + 2).await;
+    post.thinks(Duration::ZERO);
+    let there = s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    assert_eq!((&there.says.to, there.says.cc.len()), (&saw.to, 0), "{there:?}");
+    assert_eq!(rcpt(&post.sent()[0]), ["ada@example.com"]);
+}
+
+/// The person adds a file that is called as one of those that come with the letter. Both go, and none is written over.
+#[tokio::test]
+async fn a_file_of_the_person_is_not_written_over_by_one_of_the_same_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::quick(folder.path());
+    let mut s = Desk::open(folder.path(), &post).await;
+    let talk = s.talk("The proof").await.id;
+    post.goes_away(true);
+    let it = s.begins(Begins::Forward, Some(talk)).await;
+    let own = folder.path().join("Proof.txt");
+    fs::write(&own, "My own page two.").unwrap();
+    s.does(DoLetter::File { id: it.id, path: own.display().to_string(), gift: false }).await.unwrap();
+    // What an earlier try left there is no file of the letter, and takes no name from one.
+    let lies = folder.path().join("letters").join(it.id.simple().to_string());
+    fs::write(lies.join("proof 2.txt"), "half").unwrap();
+    post.goes_away(false);
+    let again = DoLetter::Begin { id: it.id, feed: it.feed.clone(), begins: it.begins, talk: Some(talk) };
+    s.does(again).await.unwrap();
+    let it = s.comes(it.id, |it| !it.comes && it.files.len() == 2).await;
+    assert_eq!(it.files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["Proof.txt", "proof 2.txt"]);
+    let says = Says { to: vec!["dan@example.com".into()], ..it.says.clone() };
+    s.does(DoLetter::Send { id: it.id, says }).await.unwrap();
+    s.comes(it.id, |it| matches!(it.stage, Stage::Sent(_))).await;
+    let sent = post.sent();
+    let letter = read(&sent[0]);
+    let files: Vec<_> =
+        letter.attachments().map(|it| String::from_utf8_lossy(&it.decoded()).trim().to_owned()).collect();
+    assert_eq!(files, ["My own page two.", "Page two has a mistake."]);
+}

@@ -265,6 +265,54 @@ fn one_that_is_refused_is_said_also_in_a_session() {
     assert!(said.contains("nobody@example.com"), "{said}");
 }
 
+/// An answer to Bo is begun, and the same letter goes on to Dan. What stands in the box is always the letter that Send sends.
+#[test]
+fn the_box_shows_the_letter_that_it_sends() {
+    let (post, mut s) = with(&[LEASE]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| s.says(".mail-open").contains("until autumn"));
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("bo@example.com"));
+    s.press("#letter-text");
+    s.types("Half an answer");
+    s.key(Key::Escape, Modifiers::default());
+    s.until("it lies there", |s| s.says(".letter-row").contains("Half an answer"));
+    plain(&mut s, Key::Char('f'));
+    s.until("its file", |s| s.says(".letter-file").contains("lease.txt"));
+    s.press("#letter-to");
+    s.types("dan@example.com");
+    s.key(Key::Enter, ctrl());
+    s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
+    s.run(300.0);
+    if !s.all("#letter-to").is_empty() {
+        assert!(value(&s, "#letter-to").contains("bo@example.com"), "{}", value(&s, "#letter-to"));
+        assert_eq!((&*value(&s, "#letter-text"), &*value(&s, "#letter-subject")), ("Half an answer", "Re: The lease"));
+    }
+    let letter = went(&mut s, &post);
+    assert!(letter.contains("RCPT TO:<dan@example.com>") && !letter.contains("RCPT TO:<bo@"), "{letter}");
+}
+
+/// Its answers go to another address than the one it came from. That is known only when its mailbox is there again.
+#[test]
+fn try_again_brings_the_address_for_its_answers_into_the_box() {
+    let (post, mut s) = with(&[LADDERS]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| s.says(".mail-open").contains("three metres"));
+    post.goes_away(true);
+    plain(&mut s, Key::Char('r'));
+    s.until("whom one knows", |s| s.says(".letter-wrong").contains("does not answer"));
+    assert!(value(&s, "#letter-to").contains("ada@example.com"));
+    s.press("#letter-text");
+    s.types("I have one.");
+    post.goes_away(false);
+    s.press("[data-does=again]");
+    s.until("the other one", |s| s.says(".letter-elsewhere").contains("another address"));
+    s.run(100.0);
+    let there = (value(&s, "#letter-to"), value(&s, "#letter-text"));
+    assert!(there.0.contains("orchard@example.com") && !there.0.contains("ada@example.com"), "{there:?}");
+    assert_eq!(there.1, "I have one.");
+}
+
 #[test]
 fn without_a_connection_a_letter_is_written_and_kept_and_gets_its_names_later() {
     let (post, mut s) = with(&[PROOF]);
