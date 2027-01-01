@@ -4985,7 +4985,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use nova_model::WorkspaceId;
-    use nova_store::Store;
+    use nova_store::{Chain, Store};
 
     /// Whether two commands are the same is read from it. Which file was changed first says nothing more.
     #[test]
@@ -5163,6 +5163,36 @@ mod tests {
             tools::waits_no_more(w, it, "is done")?;
             self.rested(w)
         }
+    }
+
+    /// Whose agent is back when somebody opens their session, and may go soon before: only where the person writes next.
+    #[test]
+    fn an_answer_is_new_where_the_person_would_write_next() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let cases: [(&str, u32, fn(&mut Thing)); 7] = [
+            ("new", 0, |_| ()),
+            ("read", 0, |it| it.mark = Mark::Seen),
+            ("of long ago", 0, |it| it.touched -= 61_000),
+            ("of a helper inside a turn", 0, |it| it.inside = true),
+            ("where the person never spoke", 0, |it| it.spoke = None),
+            ("to another agent", 1, |_| ()),
+            ("where nobody answers", 0, |it| it.kind = Kind::Thread { pick: None }),
+        ];
+        store.write(Keep::Soon, |w| {
+            let all = Sessions::new(w, cases.len())?;
+            for (id, (what, hops, change)) in all.all.iter().zip(cases) {
+                let mut it = w.thing(*id)?.unwrap();
+                (it.mark, it.spoke) = (Mark::Fresh, Some(it.touched));
+                change(&mut it);
+                w.put_thing(it)?;
+                w.set_chain(*id, Chain { hops, ..w.chain(*id)? })?;
+                let is = news(w, *id, Duration::from_secs(60))?.is_some();
+                assert_eq!(is, what == "new", "an answer {what}");
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Each of two left a command that goes on, and each asked the other. While both run nobody wakes anybody.
