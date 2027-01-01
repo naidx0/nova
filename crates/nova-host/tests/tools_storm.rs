@@ -341,9 +341,12 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
     for Answered { thing, ask, act, words } in answers {
         let ok = w.done.iter().any(|(id, outcome)| id == act && *outcome == Outcome::Ok);
         let end = format!("My answer: {words}");
-        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one.
-        let said =
-            |i: &Item| if let Body::Said(s) = &i.body { s.text.lines().filter(|l| *l == end).count() } else { 0 };
+        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one. What
+        // Nova says again after an end, as it may not have reached the agent, is none of its own.
+        let said = |i: &Item| match &i.body {
+            Body::Said(s) if s.by != Who::Agent(i.thing) => s.text.lines().filter(|l| *l == end).count(),
+            _ => 0,
+        };
         let later = w.all(*thing).map(said).sum::<usize>();
         let end = format!("The person answers: {words}");
         let into = results.iter().filter(|said| said.ends_with(&end)).count();
