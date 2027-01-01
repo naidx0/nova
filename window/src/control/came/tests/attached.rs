@@ -94,14 +94,13 @@ fn a_question_without_a_file_has_no_room_for_one() {
          Message-ID: <plans@example.com>\n\nWhich of the two do you want?\n",
     );
     // In the list it is a letter as soon as all of the mailbox was read. Who comes by its card reads the question itself.
-    // That list and what waits for the person are two answers of the engine, and the second can come later.
-    let asks = |s: &Screen| {
-        let mut all = s.window.nova.desk.waiting();
-        all.find(|it| it.title.contains("Which of the two") && it.card.is_some()).map(|it| it.id)
+    let card = |s: &Screen| {
+        let all = s.window.nova.desk.came();
+        all.talks().find(|it| it.title.contains("Which of the two")).and_then(|it| it.card)
     };
-    s.until("its talk waits with its card", |s| asks(s).is_some());
-    let talk = asks(&s).unwrap();
-    super::super::comes_to(&mut s.window.nova, talk);
+    s.until("its talk has its card", |s| card(s).is_some());
+    let asks = nova_desk::through::At::Need(nova_desk::Need::Decision(card(&s).unwrap()));
+    crate::control::table::shows_beside(&mut s.window.nova, crate::control::table::Is::Asks(asks));
     s.until("it is read as a question", |s| !s.all(".mail-open .need-more").is_empty());
     s.run(600.0);
     let more = s.all(".mail-open .need-more").pop().unwrap();
