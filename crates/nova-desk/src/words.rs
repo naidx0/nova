@@ -232,8 +232,9 @@ pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub fn shows_when(name: &str) -> String {
     format!("The conversation shows when {name} is back")
 }
-pub(crate) fn it_is_away(computer: &str) -> String {
-    if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
+/// While a line to it is made.
+pub fn connects(computer: &str) -> String {
+    format!("Connecting to {computer}")
 }
 
 /// Of a letter that was sent in that moment.

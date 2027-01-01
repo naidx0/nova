@@ -12,8 +12,14 @@ export const says = {
     seen: ms => ms < MINUTE ? "Away" : "Away, last seen " + short(ms) + " ago",
 }
 
-/** The whole sentence of a computer that is away, for who has the page read aloud. `silent`: it only does not answer. */
-export const gone = (name, ms, means, silent) => `${name} is ${silent ? "not answering" : "away"}${ms < MINUTE ? "" : ", last seen " + short(ms) + " ago"}${means && ". " + means}`
+/** Behind the name of a computer from which nothing comes. `silent`: it only does not answer, and may be awake. */
+const stands = silent => silent ? "is not answering" : "is away"
+
+/** The whole sentence of a computer that is away, for who has the page read aloud. */
+export const gone = (name, ms, means, silent) => `${name} ${stands(silent)}${ms < MINUTE ? "" : ", last seen " + short(ms) + " ago"}${means && ". " + means}`
+
+/** In the place of a picture that lies there. */
+export const lies = ({nick, silent}) => `On ${nick}, which ${stands(silent)}`
 
 const step = ms => ms < HOUR ? MINUTE : ms < 2 * DAY ? HOUR : DAY
 

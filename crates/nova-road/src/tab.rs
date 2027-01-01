@@ -230,6 +230,8 @@ fn unsent(desk: &Desk, thread: ThingId) -> bool {
     !paper.text.is_empty()
         || !paper.files.is_empty()
         || desk.waits_to_go(thread)
+        // It was handed to a line that is gone by now, so nobody knows whether it arrived.
+        || desk.is_saying(thread) && desk.computer_at("web").is_none_or(|it| it.reach != Reach::Here)
         || desk.talk(thread).any(|row| matches!(row.is, Is::Said(m) if *m.by == Who::Me && m.note.is_some()))
 }
 

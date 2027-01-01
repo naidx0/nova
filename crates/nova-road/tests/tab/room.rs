@@ -165,6 +165,24 @@ async fn a_guest_phone_sees_the_writer_and_keeps_a_draft_when_the_grant_changes(
     tokio::join!(home.close(), phone.close());
 }
 
+/// The page still said that the computer is here, and the net was gone already. What a guest said in that moment may have arrived or
+/// not, and who leaves the room then is asked before those words are lost.
+#[tokio::test]
+async fn a_guest_is_asked_about_words_of_which_nobody_knows_whether_they_arrived() {
+    let Room { mut owner, mut guest, thread, who, ends: (home, phone), _host, _dir } = shared().await;
+    owner.desk.let_guest(thread, who, May::Write);
+    owner.flush();
+    guest.press(json!({"action":"open","thread":thread}));
+    guest.until("may write", |v| v["room"] == "write").await;
+    say(&mut guest, thread, "From the bridge");
+    assert_eq!(guest.screen()["unsent"], false, "they are on their way");
+    guest.desk.hear("web", Down::Bye { words: nova_link::COMING.into() });
+    assert_eq!(guest.screen()["unsent"], true);
+    let press = json!({"action":"leave","thread":thread,"discard":false}).to_string();
+    assert_eq!(tab::leave(&mut guest.desk, &press), None, "nobody knows whether these words arrived");
+    tokio::join!(home.close(), phone.close());
+}
+
 /// The line broke, and nobody knows yet whether the computer is away. What a guest says waits for it like the words of the
 /// owner, and a phone that is offline can leave the room by itself.
 #[tokio::test]

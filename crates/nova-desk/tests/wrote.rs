@@ -151,6 +151,39 @@ fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_ta
     assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.");
 }
 
+/// The line breaks while its words are on their way, and for more than a minute there is none. Nobody knows that the computer with
+/// the mailbox is away, and the letter does not say it.
+#[test]
+fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    w.app.desk.writing_turn();
+    let road = w.app.road(LAPTOP);
+    w.app.desk.hear(&road, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    w.app.desk.writing_turn();
+    let says = |w: &World| {
+        let it = w.app.desk.letter(id).unwrap();
+        (it.it.says.text.clone(), it.wrong.clone())
+    };
+    let text = || "Page four is right.".to_owned();
+    assert_eq!(says(&w), (text(), "Connecting to Laptop".into()));
+    for _ in 0..14 {
+        w.app.now += 5_000;
+        w.app.desk.time(w.app.now);
+        w.app.desk.writing_turn();
+    }
+    assert_eq!(says(&w), (text(), "Laptop is not answering".into()));
+    w.app.link_anew(&mut w.all, LAPTOP);
+    w.rest();
+    w.after(6_000);
+    assert_eq!(says(&w), (text(), String::new()));
+    assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, text(), "it is kept there");
+}
+
 #[test]
 fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
     let mut w = World::new();

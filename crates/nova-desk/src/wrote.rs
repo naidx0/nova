@@ -194,6 +194,12 @@ impl Desk {
         Some(id)
     }
 
+    /// Why it cannot go to its computer now. Of one to which a line is made nobody knows that it is away.
+    fn keeps_letter_here(&self, on: HostId) -> String {
+        let Some(h) = self.came_at(on) else { return words::COMPUTER_AWAY.into() };
+        self.absent(h).map_or_else(|| words::connects(&self.nick(h)), |it| it.says())
+    }
+
     fn asks_letter(&mut self, id: Uuid, did: Did) {
         let Some(it) = self.letter(id) else { return };
         let (on, says) = (it.on, it.it.says.clone());
@@ -209,7 +215,7 @@ impl Desk {
         let away = self.came_at(on).is_none_or(|h| self.away(h));
         let (asked, later) =
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
-        let wrong = self.came_at(on).map(|h| words::it_is_away(&self.nick(h))).unwrap_or_default();
+        let wrong = self.keeps_letter_here(on);
         let Some(it) = self.letter_mut(id) else { return };
         match asked {
             Some(ask) => {
@@ -632,11 +638,11 @@ impl Desk {
                 continue;
             };
             // The line broke. When it is back the next look says what its engine heard of it.
-            let on = self.came_at(self.writes.all[n].on).map(|h| self.nick(h)).unwrap_or_default();
+            let wrong = self.keeps_letter_here(self.writes.all[n].on);
             let it = &mut self.writes.all[n];
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
-            it.wrong = words::it_is_away(&on);
+            it.wrong = wrong;
             if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
             }
