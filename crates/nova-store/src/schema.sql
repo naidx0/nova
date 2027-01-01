@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS clearing (key INTEGER PRIMARY KEY, until INTEGER NOT 
 
 -- Names (at the key of the item with place 0), messages and answers. Holds the index only, not the words.
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2');
+-- Messages and answers that are not in `words` yet: see `Store::indexes`.
+CREATE TABLE IF NOT EXISTS words_left (key INTEGER PRIMARY KEY);
 
 -- What a thread waits for: the end of what another thread (`upon`) does about message `id`, or the person's answer to
 -- question `id`. `held`: a call of its agent is still there to take it. `answer` is there once it is known; a row goes in

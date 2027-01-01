@@ -45,6 +45,7 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
             Ok((thing, middle, gone.map(|t| t.id)))
         })
         .unwrap();
+    store.indexes(1).unwrap();
     let used = |agent: &str| {
         let spent = Some(Spent { output: Some(5), ..Spent::default() });
         Body::Ended(Ended { agent: agent.into(), spent, ..Ended::default() })
@@ -239,6 +240,7 @@ fn a_small_search_skips_other_threads_without_changing_the_best_hits() {
             Ok(())
         })
         .unwrap();
+    store.indexes(1).unwrap();
     let mut finder = store.finder().unwrap();
     let mut ids = HashMap::from([(named, ()), (body, ())]);
     let count = Arc::new(AtomicU64::new(0));
@@ -338,6 +340,34 @@ fn an_answer_writes_no_page_of_the_index() {
     }
     each.sort_unstable();
     assert_eq!(each[100], 5, "itself, its name, its place among the changes, the counter, and that it waits: {each:?}");
+}
+
+/// Until a page of it waits it does nothing, and then all of them go in with hardly more pages than one. What is long goes in with
+/// the answer itself, as it would fill a page alone.
+#[test]
+fn answers_go_into_the_index_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    let mut all = vec![];
+    for n in 1..=320 {
+        let body = Body::Words { text: format!("Part {n} is done, and its test is green."), done: true };
+        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+        pages(&store);
+        store.indexes(crate::PAGE).unwrap();
+        let wrote = pages(&store);
+        assert_eq!(wrote > 0, n % 16 == 0, "{wrote} pages after {n}");
+        all.extend((wrote > 0).then_some(wrote));
+    }
+    all.sort_unstable();
+    assert!(all.len() == 20 && all[10] <= 10, "for sixteen: {all:?}");
+    let body = Body::Words { text: "This one is long. ".repeat(300), done: true };
+    store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+    pages(&store);
+    store.indexes(1).unwrap();
+    assert_eq!(pages(&store), 0, "the long one waited");
 }
 
 /// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.

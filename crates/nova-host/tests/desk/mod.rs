@@ -116,6 +116,13 @@ pub fn program(folder: &Path) -> Command {
     host
 }
 
+/// How many messages and answers are not in the index of the search yet.
+pub fn wait_for_the_index(folder: &Path) -> i64 {
+    let db = rusqlite::Connection::open(folder.join("nova.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.query_row("SELECT count(*) FROM words_left", [], |r| r.get(0)).unwrap()
+}
+
 /// What the agent was told so far, a line each.
 pub fn told(folder: &Path) -> Vec<String> {
     let log = std::fs::read_to_string(folder.join("pretend.log")).unwrap_or_default();
