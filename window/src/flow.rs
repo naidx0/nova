@@ -29,8 +29,6 @@ const MOSTLY: f64 = 2.0 / 3.0;
 /// Letters a second that an agent usually writes, and the longest pause that is guessed from it.
 const USUAL: f64 = 150.0;
 const GUESS: f64 = 0.6;
-/// Whoever begins with more letters than this has given somebody enough to read until the next piece.
-const BLOCK: usize = 240;
 /// Lines of a table until it is one: its head, the line under it and the first row (`words::on_its_way`).
 const HEAD: usize = 3;
 /// Of so many threads at the most it is known how they send.
@@ -102,8 +100,6 @@ struct Beat {
     agent: String,
     /// The place of the lowest thing in it that was heard of. 0 when there was none.
     lowest: u64,
-    /// What has only its first piece until now.
-    only: Option<ItemId>,
     /// What begins with a table, and how many of its first lines are still to come.
     head: Option<(ItemId, usize)>,
     /// When its last piece came.
@@ -221,7 +217,6 @@ impl Flow {
         for down in all {
             match down {
                 Down::Grow { thing, item, at, text } => {
-                    self.beat(road, thing).only = None;
                     let head = self.head(road, thing, item, &text);
                     let rest = text[head..].to_owned();
                     if head > 0 {
@@ -236,15 +231,6 @@ impl Flow {
                     now.push(down);
                 }
                 Down::Items { thing, rev, mut items, older, anew } => {
-                    // All of it was in its first piece, so it does not come word by word. What still comes before it does.
-                    let only = self.beat(road, thing).only.filter(|id| items.iter().any(|it| it.id == *id));
-                    self.lines
-                        .extract_if(.., |it| {
-                            it.road == road
-                                && it.thing == thing
-                                && it.all.iter().all(|it| matches!(it, Next::Words { item, .. } if Some(*item) == only))
-                        })
-                        .for_each(|mut it| it.out(&mut now));
                     let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
                     let down = Down::Items { thing, rev, items, older, anew };
                     self.after(road, down, clock, &mut now, |it| it.thing == thing);
@@ -296,7 +282,7 @@ impl Flow {
             return None;
         }
         let text = match &mut last.body {
-            Body::Words { text, done: false } | Body::Thought { text, took: None } if text.len() <= BLOCK => text,
+            Body::Words { text, done: false } | Body::Thought { text, took: None } => text,
             _ => return None,
         };
         // What it did before this is no pause between two pieces.
@@ -314,7 +300,6 @@ impl Flow {
             letter + first(&text[letter..])?
         };
         let rest = text.split_off(begins);
-        beat.only = Some(last.id);
         (!rest.is_empty()).then_some((last.id, text.len() as u64, rest))
     }
 
@@ -389,7 +374,6 @@ impl Flow {
             thing,
             agent: String::new(),
             lowest: 0,
-            only: None,
             head: None,
             came: f64::MIN,
             said: 0.0,
