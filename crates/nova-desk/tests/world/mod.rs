@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use nova_desk::*;
-use nova_model::{Row as Fact, carry, files::Files, *};
+use nova_model::{Row as Fact, carry, files::Files, wrote, *};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use uuid::Uuid;
@@ -104,6 +104,17 @@ pub struct Engine {
     pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
     pub came_how: Vec<(brain::How, i64)>,
+    /// The letters that the person writes there. None: it is from before that.
+    pub wrote: Option<Vec<wrote::Wrote>>,
+    pub wrote_did: Vec<wrote::DoLetter>,
+    /// Why the mailbox does not take the next one.
+    pub wrote_wrong: String,
+    /// That mailbox does not answer, so nobody says whom a letter names.
+    pub mute: bool,
+    /// Nobody gets to this computer now.
+    pub off: bool,
+    /// Whom one finds there by a few letters.
+    pub known: Vec<String>,
     /// It is from before one kept what another one has.
     pub came_old: bool,
     /// It still works out who wrote last in what is from before.
@@ -255,6 +266,12 @@ impl Engine {
             came_files: vec![],
             sites: vec![],
             came_how: vec![],
+            wrote: None,
+            wrote_did: vec![],
+            wrote_wrong: String::new(),
+            mute: false,
+            off: false,
+            known: vec![],
             came_old: false,
             came_sorting: false,
             made_old: false,
@@ -778,6 +795,9 @@ impl Engine {
                         Got::Inbox(brain::GotBrain::Stream(brain::Stream {
                             ways: !self.came_old,
                             sorting: self.came_sorting,
+                            writes: self.wrote.is_some(),
+                            wrote: self.wrote.clone().unwrap_or_default(),
+                            now: self.now,
                             feeds,
                             open: talks.len() as u32,
                             talks,
@@ -845,6 +865,24 @@ impl Engine {
                     {
                         let was = self.came_how.iter().find(|it| it.0.key == how.key).map_or(0, |it| it.1);
                         Got::Inbox(brain::GotBrain::Did(was))
+                    }
+                    Get::Inbox(brain::AskBrain::Letter(it)) => {
+                        let gone =
+                            |had: &wrote::Wrote| !matches!(had.stage, wrote::Stage::Draft | wrote::Stage::Unknown);
+                        let had = self.wrote.iter().flatten().find(|had| had.id == it.id());
+                        if matches!(it, wrote::DoLetter::Keep { .. }) && had.is_some_and(gone) {
+                            let words = "It has gone already.".into();
+                            let no = Down::Got { id, got: Err(No { code: NoCode::Late, words }) };
+                            line.down.push_back(no);
+                            return true;
+                        }
+                        self.wrote_did.push(it.clone());
+                        let all = self.wrote.get_or_insert_default();
+                        Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute))
+                    }
+                    Get::Inbox(brain::AskBrain::Names(words)) => {
+                        let fits = |it: &&String| it.to_lowercase().contains(&words.to_lowercase());
+                        Got::Inbox(brain::GotBrain::Names(self.known.iter().filter(fits).cloned().collect()))
                     }
                     Get::Inbox(mut it) => {
                         if let brain::AskBrain::Do { how, talks, .. } = &mut it {
@@ -961,6 +999,22 @@ impl Engine {
         }
         if let Some(line) = self.lines.get_mut(&at) {
             line.down.push_back(page);
+        }
+    }
+
+    /// The time to take it back is over: it goes, or the mailbox says why not.
+    /// Its answer gets lost.
+    pub fn hears_letter(&mut self, it: wrote::DoLetter) -> brain::GotBrain {
+        let all = self.wrote.get_or_insert_default();
+        writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute)
+    }
+
+    pub fn letters_go(&mut self) {
+        for it in self.wrote.iter_mut().flatten().filter(|it| matches!(it.stage, wrote::Stage::Holds(_))) {
+            self.now += 1;
+            it.at = self.now;
+            it.wrong = std::mem::take(&mut self.wrote_wrong);
+            it.stage = if it.wrong.is_empty() { wrote::Stage::Sent(self.now) } else { wrote::Stage::Draft };
         }
     }
 
@@ -1674,6 +1728,7 @@ impl Link {
             }
             Up::Close { thing } => drop(self.open.remove(&thing)),
             Up::Do(it) => self.acts.push(it),
+            Up::Get { get, .. } if get.is_once() && (self.away || self.at.is_none()) => return,
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
@@ -1759,6 +1814,63 @@ impl Link {
         let gets = self.gets.iter().map(|(id, get)| Up::Get { id: *id, get: get.clone() });
         acts.chain(open).chain(self.watch.map(|since| Up::Watch { since })).chain(gets).collect()
     }
+}
+
+/// As `nova_host::wrote` does it.
+fn writes_letter(
+    now: &mut Ms,
+    all: &mut Vec<wrote::Wrote>,
+    came: &[brain::Talk],
+    given: &HashMap<Uuid, Vec<u8>>,
+    it: wrote::DoLetter,
+    mute: bool,
+) -> brain::GotBrain {
+    use wrote::{Begins, DoLetter, Paper, Stage, Wrote};
+    *now += 1;
+    let (id, now) = (it.id(), *now);
+    if let DoLetter::Begin { id, feed, begins, talk } = &it
+        && all.iter().all(|it| it.id != *id)
+    {
+        let of = came.iter().find(|it| Some(it.id) == *talk);
+        let mut new = Wrote { id: *id, feed: feed.clone(), begins: *begins, talk: *talk, ..Wrote::default() };
+        if let Some(of) = of.filter(|_| *begins != Begins::Forward) {
+            new.says.subject = format!("Re: {}", of.title);
+            new.lacks = "proof@example.com".into();
+        } else if mute && *begins == Begins::Forward {
+            (new.says.text, new.lacks) = ("\n\nFrom: Ada".into(), "proof@example.com".into());
+        }
+        all.push(new);
+    }
+    let Some(one) = all.iter_mut().find(|it| it.id == id) else { return brain::GotBrain::Well };
+    one.at = now;
+    match it {
+        DoLetter::Begin { .. } if mute || one.lacks.is_empty() => {}
+        DoLetter::Begin { .. } => {
+            let who = &came.iter().find(|it| Some(it.id) == one.talk).unwrap().who;
+            if one.begins != Begins::Forward {
+                one.says.to = vec![format!("{who} <{}@example.com>", who.to_lowercase())];
+            }
+            one.lacks.clear();
+        }
+        DoLetter::Keep { says, .. } => one.says = says,
+        DoLetter::File { path, .. } => {
+            let name = path.rsplit('/').next().unwrap().to_owned();
+            one.files.push(Paper { name, size: given.values().map(|it| it.len() as u64).max().unwrap_or(1) });
+        }
+        DoLetter::NoFile { name, .. } => one.files.retain(|it| it.name != name),
+        DoLetter::From { feed, .. } => one.feed = feed,
+        DoLetter::Send { says, .. } => {
+            one.says = says;
+            one.wrong.clear();
+            one.stage = Stage::Holds(now + wrote::HOLDS);
+        }
+        DoLetter::Back(_) => one.stage = Stage::Draft,
+        DoLetter::Drop(id) => {
+            all.retain(|it| it.id != id);
+            return brain::GotBrain::Well;
+        }
+    }
+    brain::GotBrain::Letter(Box::new(one.clone()))
 }
 
 /// The program around a desk: it does what it is told, in order.
@@ -1969,6 +2081,9 @@ impl App {
                 self.cut(computers, at);
                 return true;
             }
+            if computers[at].off {
+                return false;
+            }
             link.at = Some(computers[at].dial());
             return true;
         }
@@ -2028,6 +2143,8 @@ impl App {
         if !link.away {
             link.away = true;
             link.old.clear();
+            // The link says this only once, and here the window hears nothing of that but the end of the line.
+            link.gets.retain(|(_, get)| !get.is_once());
             self.desk.time(self.now);
             let road = self.road(at);
             self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });

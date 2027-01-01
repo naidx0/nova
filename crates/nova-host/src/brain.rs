@@ -46,10 +46,10 @@ use uuid::Uuid;
 const AGENTS: &str = "agents";
 const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
-const MAILS: &str = "mail:";
+pub const MAILS: &str = "mail:";
 const SLACK: &str = "slack";
-/// Files that came with letters lie here, each for so long.
-pub(crate) const LETTERS_AT: &str = "letters";
+/// Files that came with letters lie here, each for so long. Those of letters that one writes lie elsewhere.
+pub(crate) const LETTERS_AT: &str = "attached";
 const KEPT: Duration = Duration::from_secs(30 * 86_400);
 /// So many packs of letters in one go. The next look goes on from there.
 const PACKS: usize = 40;
@@ -109,7 +109,7 @@ pub static BEFORE_SAID: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
-    calls: Calls,
+    pub calls: Calls,
     pub asked: Notify,
     /// The person named a folder with meetings, or came to look.
     pub named: Notify,
@@ -348,7 +348,7 @@ impl Inbox {
         crate::lock(&self.open).clone()
     }
 
-    fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
+    pub fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
         match &mut *crate::lock(&self.brain) {
             Ok(brain) => {
                 let mut gone = crate::lock(&self.gone);
@@ -586,7 +586,7 @@ impl Host {
     }
 
     /// Which talk has which open card of a letter.
-    fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
+    pub fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
         let letters = self.letter_cards();
         self.inbox.with(|b| {
             let mut of = HashMap::new();
@@ -601,7 +601,7 @@ impl Host {
 
     /// Something is another one now. Every window of the person hears what waits for them, whether it shows the Inbox or not,
     /// and also when that is the same: one on another computer that shows the list asks for it then, and not seconds later.
-    fn waits_now(self: &Arc<Self>) {
+    pub fn waits_now(self: &Arc<Self>) {
         self.says_waits(true);
     }
 
@@ -631,7 +631,15 @@ impl Host {
 
     /// Talks were done, and their cards are with them.
     fn close_cards(self: &Arc<Self>, talks: &[i64], batch: i64) {
-        let Ok(letters) = self.letters_of() else { return };
+        let closed = self.closes(talks);
+        if !closed.is_empty() {
+            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
+        }
+    }
+
+    /// The cards of these talks are done. Gives which.
+    pub fn closes(self: &Arc<Self>, talks: &[i64]) -> Vec<DecisionId> {
+        let Ok(letters) = self.letters_of() else { return vec![] };
         let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it).copied()).collect();
         let closed = self.write(Keep::Soon, |w| {
             let mut closed = vec![];
@@ -646,11 +654,7 @@ impl Host {
             }
             Ok(closed)
         });
-        if let Ok(closed) = closed
-            && !closed.is_empty()
-        {
-            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
-        }
+        closed.unwrap_or_default()
     }
 
     /// What was done under this number is taken back, the talks and their cards in one moment: whoever looked in between would
@@ -1135,17 +1139,13 @@ impl Host {
             let wrong = looks.await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
         }
+        self.found_letters();
     }
 
     /// While somebody could see it a mailbox says by itself that something came, or was read or put away elsewhere. Then
     /// Nova looks at that moment, here and for the cards.
     async fn hears_mail(self: &Arc<Self>, it: &Server) -> Result<(), String> {
-        let one = self.at_mailbox(it).await;
-        // The round began before its password was refused, say.
-        let now = self.write(Keep::Soon, |w| w.server(it.id)).map_err(|e| e.to_string())?;
-        if now.is_none_or(|it| it.works != Works::Yes) {
-            return Err(String::new());
-        }
+        let one = self.at_mailbox_that_works(it).await?;
         let client = self.inbox.calls.client(self, it).await?;
         let on = !self.core().windows.is_empty();
         let said = self.inbox.calls.call(it, &client, HEARS_MAIL, &json!({"on": on})).await;
@@ -1408,7 +1408,7 @@ impl Host {
     }
 
     /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
-    async fn takes_file(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
+    async fn gives_attached(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
         let gone = || no(NoCode::Missing, "This letter is not here any more.");
         let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
         let mailbox = feed.strip_prefix(MAILS).and_then(|it| Uuid::parse_str(it).ok()).ok_or_else(gone)?;
@@ -1502,13 +1502,16 @@ impl Host {
             tokio::spawn(async move { host.judges().await });
             return Ok(GotBrain::Well);
         }
+        if let AskBrain::Letter(it) = it {
+            return self.does_letter(it).await;
+        }
         if let AskBrain::Place(id) = it {
             return self.place_of(id).await.map(GotBrain::Place);
         }
         match it {
             AskBrain::Files(letter) => return self.files_of(letter).await,
             AskBrain::CardFiles(card) => return self.files_of_card(card).await,
-            AskBrain::Attached { letter, file } => return self.takes_file(letter, file).await,
+            AskBrain::Attached { letter, file } => return self.gives_attached(letter, file).await,
             _ => {}
         }
         if let AskBrain::Whole(id) = it {
@@ -1519,6 +1522,7 @@ impl Host {
         let marks = matches!(it, AskBrain::Do { .. } | AskBrain::Back(_) | AskBrain::Undo(_));
         let done = spawn_blocking(move || match it {
             AskBrain::Look(look) => {
+                let bare = look.bare;
                 // What has a card is found, however short ago somebody looked.
                 host.from_cards();
                 // Whoever looks sees what an agent said just now.
@@ -1542,6 +1546,9 @@ impl Host {
                 host.say_waits(waits, false);
                 drop(saying);
                 let mut it = it;
+                if !bare {
+                    (it.wrote, it.writes) = (host.wrote()?, true);
+                }
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
                 for one in host.write(Keep::Soon, |w| w.servers()).unwrap_or_default() {
@@ -1606,7 +1613,10 @@ impl Host {
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
             }
-            AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => Ok(GotBrain::Well),
+            AskBrain::Names(words) => host.inbox.with(|b| b.names(&words).map(GotBrain::Names)),
+            AskBrain::Letter(_) | AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => {
+                Ok(GotBrain::Well)
+            }
             AskBrain::Files(_) | AskBrain::CardFiles(_) | AskBrain::Attached { .. } => Ok(GotBrain::Well),
         });
         let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));

@@ -56,7 +56,7 @@ fn what_came_with_a_letter_stands_under_it_by_its_whole_name_and_nothing_of_it_i
     reads(&mut s, "Which of the two");
     s.until("its files", |s| s.all(".came-file").len() == 2);
     assert!(s.each(".came-name")[0].ends_with("with all its sizes and colors.txt"), "{:?}", s.each(".came-name"));
-    let letters = s.folder().join("letters");
+    let letters = s.folder().join("attached");
     assert!(!letters.exists(), "nothing is brought before a press");
     // A page could do something, so it is laid into the downloads by its name, and opened by nobody.
     let downloads = s.folder().join("downloads");
@@ -95,6 +95,9 @@ fn pictures_of_what_came_with_a_letter() {
     }
 }
 
+/// Where one writes the letter itself.
+const WORDS: &str = "#letter-text";
+
 /// Reads the question, and has scrolled or written there. Then somebody opens the letter on their phone.
 fn is_read_elsewhere(writes: bool) -> Screen {
     let (mut s, post) = inbox();
@@ -102,13 +105,15 @@ fn is_read_elsewhere(writes: bool) -> Screen {
     s.until("its files", |s| s.all(".came-file").len() == 2);
     if writes {
         let reply = |s: &Screen| {
-            let all = s.all(".need-ways button, .need button").into_iter();
+            let all = s.all(".mail-open button").into_iter();
             all.filter(|it| s.window.ui.text_content(*it).contains("Reply")).last()
         };
         s.until("it can be answered", |s| reply(s).is_some());
         let reply = reply(&s).unwrap();
         s.press_with(reply, PointerButton::Primary);
-        s.until("the field", |s| !s.all(".need-reply textarea").is_empty());
+        s.until("the field", |s| !s.all(WORDS).is_empty());
+        let words = s.all(WORDS)[0];
+        s.press_with(words, PointerButton::Primary);
         s.types("The first, please");
     }
     let its = |s: &Screen| {
@@ -132,5 +137,5 @@ fn a_letter_that_one_reads_as_a_question_stays_when_it_is_read_on_the_phone() {
 fn an_answer_that_one_writes_stays_when_the_letter_is_read_on_the_phone() {
     let s = is_read_elsewhere(true);
     let said = |it: &NodeId| s.window.ui.input_value(*it) == "The first, please";
-    assert!(s.all(".need-reply textarea").iter().any(said), "the field went while one wrote:\n{}", s.text());
+    assert!(s.all(WORDS).iter().any(said), "the field went while one wrote:\n{}", s.text());
 }

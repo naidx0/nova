@@ -24,6 +24,7 @@ use nova_model::{
     terminal::{Size, Spot, TerminalUp},
     tools::{Deed, PartKind, Shape, When},
     waiting::Words,
+    wrote::{Begins, DoLetter, Says},
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
 use serde_json::json;
@@ -344,7 +345,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
         | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
         | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
-        | MailFromAsks => {
+        | MailFromAsks | MailNames => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -376,6 +377,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFromOn => from("messages", DoFeed::On(false)),
                 MailFromAgents => from("messages", DoFeed::Agents(true)),
                 MailFromAsks => from("messages", DoFeed::Asks(true)),
+                MailNames => AskBrain::Names("ada".into()),
                 _ => unreachable!(),
             };
             return send(get(Get::Inbox(ask)), None);
@@ -386,6 +388,23 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailAttached => {
             let ask = AskBrain::Attached { letter: i64::MAX, file: brain::Attached::default() };
             return send(get(Get::Inbox(ask)), missing);
+        }
+        // No mailbox is connected here, so none of them is there, and nothing leaves a day that is only played.
+        LetterBegin | LetterKeep | LetterFile | LetterNoFile | LetterFrom | LetterSend | LetterBack | LetterDrop => {
+            let (id, says) = (Uuid::now_v7(), Says::default());
+            let feed = String::from("mail:none");
+            let (does, no) = match verb {
+                LetterBegin => (DoLetter::Begin { id, feed, begins: Begins::New, talk: None }, missing),
+                LetterKeep => (DoLetter::Keep { id, says }, missing),
+                LetterFile => (DoLetter::File { id, path: "never/made.txt".into(), gift: false }, Some(NoCode::Failed)),
+                LetterNoFile => (DoLetter::NoFile { id, name: "made.txt".into() }, missing),
+                LetterFrom => (DoLetter::From { id, feed }, missing),
+                LetterSend => (DoLetter::Send { id, says }, missing),
+                LetterBack => (DoLetter::Back(id), missing),
+                LetterDrop => (DoLetter::Drop(id), None),
+                _ => unreachable!(),
+            };
+            return send(get(Get::Inbox(AskBrain::Letter(does))), no);
         }
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {

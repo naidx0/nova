@@ -56,7 +56,7 @@ impl Post {
     }
 }
 
-async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
+pub async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
     mailbox_of(w, post, "me@example.com").await
 }
 
@@ -346,12 +346,12 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
     let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
     assert_eq!(other, "This letter is not here any more.");
-    assert!(!at.join("letters").exists(), "nothing is brought before somebody asks");
+    assert!(!at.join("attached").exists(), "nothing is brought before somebody asks");
     let file = files[0].clone();
     let ask = AskBrain::Attached { letter, file };
     let GotBrain::Attached(path) = s.asked(ask.clone()).await else { panic!("no file") };
     assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.4\n");
-    assert!(Path::new(&path).starts_with(at.join("letters")) && path.ends_with("a plan.pdf"), "{path}");
+    assert!(Path::new(&path).starts_with(at.join("attached")) && path.ends_with("a plan.pdf"), "{path}");
     assert_eq!(std::fs::read_dir(Path::new(&path).parent().unwrap()).unwrap().count(), 1, "nothing half lies there");
     #[cfg(windows)]
     assert!(std::fs::read_to_string(format!("{path}:Zone.Identifier")).unwrap().contains("ZoneId=3"));
@@ -362,7 +362,7 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     }
     // It lies there already, so it is the same one, and one that was put away is brought again.
     assert_eq!(s.asked(ask.clone()).await, GotBrain::Attached(path.clone()));
-    std::fs::remove_dir_all(at.join("letters")).unwrap();
+    std::fs::remove_dir_all(at.join("attached")).unwrap();
     assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
     let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
     assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");

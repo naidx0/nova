@@ -612,6 +612,17 @@ impl Host {
         Some(self.servers.grant(it.id).lock_owned().await)
     }
 
+    /// The same for who looks by themselves. Nothing when its password was refused since they began, or is tried now.
+    pub(crate) async fn at_mailbox_that_works(
+        self: &Arc<Self>,
+        it: &Server,
+    ) -> std::result::Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+        let one = self.at_mailbox(it).await;
+        let now = self.write(Keep::Soon, |w| w.server(it.id)).map_err(|e| e.to_string())?;
+        let works = one.is_none() || now.is_some_and(|it| it.works == Works::Yes);
+        works.then_some(one).ok_or_else(String::new)
+    }
+
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
     /// unless it runs an installer or keeps printing progress (up to five times `start`).
     async fn try_server(self: Arc<Self>, mut it: Server) {

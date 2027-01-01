@@ -45,6 +45,7 @@ mod jobs;
 mod kill;
 mod leave;
 mod lends;
+mod letters;
 mod letters_tries;
 mod library;
 mod limits;

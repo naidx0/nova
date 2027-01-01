@@ -81,6 +81,7 @@ mod waiting;
 mod whereabouts;
 mod windows;
 mod words;
+mod wrote;
 
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
@@ -205,6 +206,8 @@ pub struct Limits {
     pub tick: Duration,
     /// How often new mail is looked for, while a window is open.
     pub mail: Duration,
+    /// For so long a letter can be taken back after Send.
+    pub undo: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
     /// The program that brings this computer to the newest Nova, when it can do that by itself.
@@ -291,6 +294,7 @@ impl Default for Limits {
             page: Duration::from_secs(60),
             tick: Duration::from_secs(30),
             mail: Duration::from_secs(120),
+            undo: Duration::from_millis(nova_model::wrote::HOLDS.unsigned_abs()),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
             newest: None,
@@ -432,6 +436,7 @@ struct Host {
     left: Notify,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
+    letters: wrote::Letters,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
     unused: unused::Unused,
@@ -722,6 +727,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         left: Notify::new(),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
+        letters: wrote::Letters::default(),
         routine: Notify::new(),
         unused: Default::default(),
         routines_at: AtomicI64::new(0),
@@ -761,6 +767,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
+    running.spawn(loops::keeps(host.clone(), "sending", wrote::sends));
     running.spawn(brain::sorts_old(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
@@ -1940,7 +1947,21 @@ impl Host {
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
-            Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
+            Get::Inbox(it) => {
+                let turn = host.letter_turn(&it);
+                self.spawn(async move {
+                    // Until its answer is known the next thing that is done with the same letter waits.
+                    let _next = if let Some((before, next)) = turn {
+                        if let Some(before) = before {
+                            _ = before.await;
+                        }
+                        Some(next)
+                    } else {
+                        None
+                    };
+                    give(host.asked_of_inbox(it).await.map(Got::Inbox));
+                });
+            }
             Get::Plans => self.spawn(async move {
                 give(Ok(Got::Plans(host.ask_plans().await)));
             }),

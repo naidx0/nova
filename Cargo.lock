@@ -2887,6 +2887,7 @@ dependencies = [
  "granit-parser",
  "image",
  "libc",
+ "mail-parser",
  "memchr",
  "nova-agents",
  "nova-brain",
