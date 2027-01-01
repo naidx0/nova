@@ -1787,6 +1787,11 @@ impl<B: Backend> Drawable<B> {
 		self.raw.hold(frame);
 	}
 
+	/// Nova: [`backend::Drawable::is_opaque`].
+	pub(crate) fn is_opaque(&mut self) {
+		self.raw.is_opaque();
+	}
+
 	/// Nova: [`backend::Drawable::before`].
 	pub(crate) const fn before(&self) -> Option<&Texture<B>> {
 		self.before.as_ref()

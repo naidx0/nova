@@ -212,6 +212,16 @@ struct State<'a> {
 	views:    [u32; 2],
 }
 
+/// `[x, y, width, height]` as Windows has it.
+pub(super) const fn corners([x, y, w, h]: [u32; 4]) -> RECT {
+	RECT {
+		left:   x as i32,
+		top:    y as i32,
+		right:  (x + w) as i32,
+		bottom: (y + h) as i32,
+	}
+}
+
 impl Immediate {
 	/// The state of `context`.
 	pub(super) fn new(context: ID3D11DeviceContext1) -> Self {
@@ -517,14 +527,8 @@ impl Immediate {
 
 	/// Limits draws to `rect`.
 	fn scissor(&self, rect: [u32; 4]) {
-		let rect = RECT {
-			left:   rect[0] as i32,
-			top:    rect[1] as i32,
-			right:  (rect[0] + rect[2]) as i32,
-			bottom: (rect[1] + rect[3]) as i32,
-		};
 		// SAFETY: one rectangle.
-		unsafe { self.context.RSSetScissorRects(Some(&[rect])) };
+		unsafe { self.context.RSSetScissorRects(Some(&[corners(rect)])) };
 	}
 
 	/// Draws with `pipeline` from here on.
