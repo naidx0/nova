@@ -22,15 +22,23 @@ const CTRL: Modifiers = Modifiers { primary: true, secondary: false, shift: fals
 const PHOTOS: &str = "The photos in the shop load slowly. Find out why and mend it.";
 const PRICES: &str = "Put the spring prices into the shop.";
 const NEWS: &str = "Write two lines for the shop's news.";
+const SHOW: &str = "Show me the page before and now.";
 const ON: &str = "Now do the same for the photos of the jars.";
 
 fn plays(data: &Path) {
     let all = [
-        (PHOTOS, "read src/photos.ts\nrun npm run measure\nran npm run measure => 6.8 s\nedit src/photos.ts export const FIRST = 3;\nsay The page asked for all 48 photos at once. Now it asks for three, and the rest come as one swipes. It opens in 2 seconds and not in 7."),
+        (
+            PHOTOS,
+            "read src/photos.ts\nrun npm run measure\nran npm run measure => 6.8 s\nedit src/photos.ts export const FIRST = 3;\nsay The page asked for all 48 photos at once. Now it asks for three, and the rest come as one swipes. It opens in 2 seconds and not in 7.",
+        ),
         (PRICES, "read prices.csv\nsay I put them in one after the other.\nwait"),
         (NEWS, "say The shop opens three times as fast on a phone.\\nThe photos come as you swipe."),
-        (ON, "read src/jars.ts\nedit src/jars.ts export const FIRST = 3;\nsay The jars load the same way now: three at first."),
+        (
+            ON,
+            "read src/jars.ts\nedit src/jars.ts export const FIRST = 3;\nsay The jars load the same way now: three at first.",
+        ),
         ("And the footer?", "say The footer has no photos."),
+        (SHOW, "say Before and now:\\n\\n```compare\\nwas.png | Before\\nis.png | Now\\n```"),
     ];
     let all: Map<_, _> = all.into_iter().map(|(said, does)| (said.to_owned(), json!(does))).collect();
     std::fs::write(data.join("plays.json"), Value::Object(all).to_string()).unwrap();
@@ -39,7 +47,8 @@ fn plays(data: &Path) {
 /// The agents of the Desk, all signed in.
 fn desk(data: &Path) {
     let one = |(name, label, models): (&str, &str, &[&str])| {
-        let models: Vec<_> = models.iter().map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]})).collect();
+        let models: Vec<_> =
+            models.iter().map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]})).collect();
         json!({"name": name, "label": label, "version": "1.0.0", "signed_in": true, "models": models, "says_who": true, "sign_in": "true"})
     };
     let all: Value = [
@@ -55,6 +64,12 @@ fn desk(data: &Path) {
     let shop = data.join("shop");
     std::fs::create_dir_all(shop.join("src")).unwrap();
     std::fs::write(shop.join("src/photos.ts"), "export const FIRST = 48;\n").unwrap();
+    for (name, ground) in [("was.png", [90, 96, 120, 255]), ("is.png", [236, 190, 84, 255])] {
+        let (wide, mut to) = (480, vec![]);
+        let tone = |at: u32| stencil_ui::color::Rgba8(if at % wide / 40 == 3 { [40, 44, 58, 255] } else { ground });
+        stencil_image::encode_png(wide, 300, &(0..wide * 300).map(tone).collect::<Vec<_>>(), &mut to).unwrap();
+        std::fs::write(shop.join(name), to).unwrap();
+    }
     std::fs::write(shop.join("prices.csv"), "honey,8.50\njam,4.20\n").unwrap();
 }
 
@@ -211,12 +226,10 @@ fn second(book: &MemoryLookup, wide: f32) -> (Seat, TurnsOff, Makers) {
 /// They are saved at the Desk, as if the person had kept each at its site.
 fn saves(s: &mut Screen) {
     let all: Vec<_> = (0..180).map(|n| format!("https://shop-{n}.example")).collect();
-    let all = all.iter().map(|it| &**it).chain(["https://bank.example", "https://mail.example", "https://bread.example"]);
-    let new = all.map(|origin| Login {
-        origin: origin.into(),
-        name: "ada".into(),
-        secret: Secret::new("made-up".into()),
-    });
+    let all =
+        all.iter().map(|it| &**it).chain(["https://bank.example", "https://mail.example", "https://bread.example"]);
+    let new =
+        all.map(|origin| Login { origin: origin.into(), name: "ada".into(), secret: Secret::new("made-up".into()) });
     let n = &mut s.window.nova;
     let (new, _) = signed::logins(n).keep_all(new.collect()).unwrap();
     signed::doors(n, &new);
@@ -241,7 +254,11 @@ fn world(wide: f32, name: &'static str) -> World {
 
 /// What a person does for it, and with pictures or not. The link goes in a way that Nova has none for.
 fn pairs(t: &mut Two, looks: bool) {
-    let shot = |t: &mut Two, laptop: bool, what: &str| if looks { t.shot(laptop, what) };
+    let shot = |t: &mut Two, laptop: bool, what: &str| {
+        if looks {
+            t.shot(laptop, what)
+        }
+    };
     shot(t, false, "everything-works");
     shot(t, true, "first-window");
     t.b.press("[id^=\"setup-start-\"]");
@@ -250,7 +267,10 @@ fn pairs(t: &mut Two, looks: bool) {
     shot(t, true, "link-wanted");
     t.a.press("#connections");
     shot(t, false, "connections");
-    t.a.s.every();
+    if t.a.s.all("#add-computer").is_empty() {
+        t.a.press("#shop-every");
+        shot(t, false, "show-all");
+    }
     t.a.press("#add-computer");
     shot(t, false, "add-a-computer");
     t.a.press("#add-device");
@@ -341,7 +361,7 @@ fn shut(wide: f32) {
 
 /// What works at the Desk works here, too: passwords, agents, a project that is not on this disk.
 fn fills(wide: f32) {
-    let World { mut t, makers, .. } = world(wide, "3-fills");
+    let World { mut t, far, makers, photos, .. } = world(wide, "3-fills");
     pairs(&mut t, false);
     t.b.s.leaves();
     t.both("how many", |_, b| b.says("#whole-card").contains("passwords"));
@@ -383,6 +403,20 @@ fn fills(wide: f32) {
     t.b.escape();
     t.b.press("#connections");
     t.here("connections-after");
+    // Agents answer at both now. The Desk was used last, and then its lid closes.
+    t.b.s.leaves();
+    t.b.s.window.nova.act(|d| d.go(View::Thing(photos)));
+    t.both("the talk", |_, b| b.says(".answer").contains("2 seconds"));
+    t.b.s.window.nova.focus_box();
+    t.b.s.run(64.0);
+    t.b.s.say(ON);
+    t.both("its answer", |_, b| b.says(".talk").contains("three at first"));
+    t.b.s.key(Key::Char('t'), CTRL);
+    t.here("new-tab-while-the-desk-is-on");
+    far.off();
+    t.both("that it is away", |_, b| b.text().contains("away") || !b.all(".foot-away").is_empty());
+    t.b.s.key(Key::Char('t'), CTRL);
+    t.here("new-tab-while-the-desk-is-away");
 }
 
 /// Before anything is paired one begins on the Laptop, and the same afterwards on the way through its settings.
@@ -396,6 +430,58 @@ fn alone(wide: f32) {
     t.b.s.leaves();
     t.b.press(".minute-later");
     t.here("later");
+}
+
+/// The evening with both: the lid of the Desk, a picture, a session that begins on the Laptop, and a newer Nova.
+fn both(wide: f32) {
+    let World { mut t, photos, .. } = world(wide, "5-both");
+    crate::setup::here_for_a_test(&t.b.s);
+    pairs(&mut t, false);
+    t.b.s.leaves();
+    t.goes(400.0);
+    // The first number takes an agent of the Desk.
+    t.b.s.key(Key::Char('1'), Modifiers::default());
+    t.goes(600.0);
+    t.here("used-with-1");
+    t.b.s.window.nova.focus_box();
+    t.b.s.run(64.0);
+    t.b.s.say(NEWS);
+    t.both("its answer", |_, b| b.says(".answer").contains("three times"));
+    t.here("begun-here-runs-there");
+    t.there("seen-from-the-desk");
+    t.b.s.window.nova.act(|d| d.go(View::Thing(photos)));
+    t.both("the talk", |_, b| b.says(".answer").contains("2 seconds"));
+    t.b.s.window.nova.focus_box();
+    t.b.s.run(64.0);
+    t.b.s.say(SHOW);
+    t.both("the pictures", |_, b| b.says(".talk").contains("Before and now:"));
+    t.goes(2_000.0);
+    t.here("a-picture-of-the-desk");
+    t.b.press("[id^=\"more-\"], .pane-head .more, [aria-label=\"More\"]");
+    t.here("menu-of-the-session");
+    t.b.escape();
+    let road = t.b.s.window.nova.roads().into_iter().find(|it| it != crate::nova::HERE).unwrap();
+    // The line breaks as it does when a lid closes: nothing said goodbye.
+    t.b.s.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
+    t.b.s.run(400.0);
+    let name = format!("{wide}-5-both-90-laptop-lid-closed");
+    t.b.s.still(&name);
+    let host = nova_model::Host {
+        id: t.b.s.window.nova.desk.host_on(&road).unwrap(),
+        name: "Desk".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: "0.0.1".into(),
+    };
+    let (start, nova) = (nova_model::StartId::new(), ThingId::new());
+    t.b.s.window.nova.act(|d| {
+        d.hear(&road, nova_model::Down::Welcome { protocol: nova_model::PROTOCOL, host, start, nova });
+    });
+    t.b.s.sheet("computers");
+    t.b.s.run(600.0);
+    let name = format!("{wide}-5-both-91-laptop-an-older-nova-there");
+    t.b.s.still(&name);
 }
 
 macro_rules! plays {
@@ -414,4 +500,6 @@ plays! {
     second_shut_1440: shut 1440.0;
     second_fills_1440: fills 1440.0;
     second_alone_1440: alone 1440.0;
+    second_both_1440: both 1440.0;
+    second_fills_860: fills 860.0;
 }
