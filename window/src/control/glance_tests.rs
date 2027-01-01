@@ -118,6 +118,12 @@ fn pictures_of_connections_at_a_glance() {
             s.over_nothing();
             s.run(600.0);
             s.still(&format!("glance-{look}-{wide}"));
+            // What would help is the last part of it.
+            let side = s.one(".shop-side");
+            s.window.ui.scroll_to(side, 0.0, 9_000.0, stencil_ui::ScrollBehavior::Auto);
+            s.run(600.0);
+            s.still(&format!("glance-end-{look}-{wide}"));
+            s.window.ui.set_scroll(side, 0.0, 0.0);
         }
     }
 }
@@ -204,7 +210,7 @@ fn one_button_is_filled_and_never_two() {
     has(&mut s, vec![expired("linear")]);
     s.until("it needs the person", |s| s.each(".shop-needs b") == ["Linear"]);
     assert_eq!(s.each(".shop-side .act.main"), ["Sign in again"]);
-    has(&mut s, vec![expired("linear"), expired("notion")]);
+    has(&mut s, vec![expired("notion")]);
     s.until("both need the person", |s| s.all(".shop-needs .shop-need").len() == 2);
     assert_eq!(s.each(".shop-side .act.main"), ["Sign in to all"]);
 }
@@ -226,6 +232,11 @@ fn what_one_opens_stands_in_the_place_of_the_list_and_back_is_where_one_was() {
         s.press_with(row, stencil_ui::PointerButton::Primary);
         s.run(400.0);
         assert!(s.all(".shop-yours").is_empty() && s.says(".shop-of h2") == name, "{}", s.text());
+        // The line that it was at is gone with the list, so nothing waits for it to leave.
+        assert!(
+            !s.window.nova.see::<super::Links>().0.borrow().connected.still,
+            "held for a pointer that is elsewhere"
+        );
         let (page, head) = (s.rect(s.one(".shop-side")), s.rect(s.one(".shop-of h2")));
         assert!(head[1] >= page[1] && head[1] < page[1] + 60.0, "from its top: {head:?}");
         if by_key {
@@ -270,6 +281,12 @@ fn what_one_can_add_has_a_page_of_its_own() {
     assert!(s.says("#connect-figma").contains("Designs"), "{}", s.says("#connect-figma"));
     let group = s.one(".shop-grid[aria-label=\"Design\"]");
     assert!(s.window.ui.text_content(group).contains("Figma"));
+    // The way back stays in sight down there.
+    let (side, back) = (s.one(".shop-side"), s.one("#shop-shut"));
+    s.window.ui.set_scroll(side, 0.0, 400.0);
+    s.run(300.0);
+    let ([_, top, _, _], [_, y, _, h]) = (s.rect(side), s.rect(back));
+    assert!(y >= top && y + h < top + 60.0, "{y} under {top}");
     s.press("#shop-shut");
     s.run(400.0);
     assert_eq!(s.all(".shop-yours").len(), 1);

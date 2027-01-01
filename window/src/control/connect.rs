@@ -48,6 +48,8 @@ pub struct Plugs {
     toggled: Vec<usize>,
     /// What somebody just added stands in the list and says there how far it is, so the page shows that.
     pub came: bool,
+    /// Somebody came back to add the next one while it was still on its way, and stays there.
+    pub stays: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -215,7 +217,7 @@ impl Plugs {
             self.words.clear();
         }
         self.wants.extend(ids.iter().map(|id| (*id, Far::New)));
-        self.came |= !ids.is_empty();
+        self.came |= !ids.is_empty() && !std::mem::take(&mut self.stays);
     }
 
     /// Somebody connected it here, and it is not said yet whether it works.

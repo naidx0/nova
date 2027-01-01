@@ -1273,9 +1273,9 @@
 .shop-needs .shop-what span.good { color: var(--good); }
 .shop-agents { margin-bottom: 20px; }
 .shop-agents .shop-head { margin: 0 0 4px; }
-.shop-next { margin: 12px 0 0; }
+.shop-next .shop-head { margin-left: 0; margin-right: 0; }
+.shop-next .shop-need { min-height: 38px; }
 .shop-next .shop-need > .icon { margin-left: -4px; margin-right: -8px; }
-.shop-next .whole-over { margin-top: 0; }
 /* Its fade hangs over, so that its words end where a number does. */
 .shop-end.fades { margin-right: -14px; }
 .shop-end.good { color: var(--good); }
@@ -1288,6 +1288,10 @@
 :is(.shop-line, .shop-need).here { background: var(--kind); }
 .shop-line b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
 .shop-line.off b { color: var(--words3); }
+/* Whose it is, in quiet. In a line it stands at the right, and by what needs the person behind the name. */
+.shop-whose { flex: none; max-width: 70%; font: var(--second); color: var(--words3); }
+.shop-whose.fades { margin-right: -14px; }
+.shop-what b > .shop-whose { display: inline; margin-left: 8px; color: var(--words3); }
 .shop-end { flex: none; max-width: 60%; font: var(--second); color: var(--words3); }
 .shop-end.good { display: flex; align-items: center; gap: 6px; }
 .shop-end.wrong { color: var(--stopped); }
@@ -1296,20 +1300,20 @@
 .shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
 .shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
-.shop-adds > h3 { margin: 24px 0 4px; font: var(--second); color: var(--words3); }
+.shop-adds h3 { margin: 24px 0 4px; font: var(--second); color: var(--words3); }
 /* The field begins where the words do. */
 .shop-field { margin-top: 8px; }
 .shop-field .plug-field { height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
 .shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
 .shop-field .plug-says { padding-left: 0; }
-.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 -10px; }
-.shop-one { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; height: 40px; padding: 0 10px; border-radius: var(--r-row); text-align: left; }
-.shop-one:hover { background: var(--raised); }
-.shop-one b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
-/* As in the list, and not as what stands in one that is open. */
-.shop-more .shop-adds .shop-sign, .shop-more .shop-adds .shop-sign .ico { width: 18px; height: 18px; }
+.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shop-one { display: flex; align-items: center; gap: 12px; width: 100%; min-width: 0; height: 100%; min-height: 56px; padding: 6px 10px 6px 14px; border-radius: var(--r-row); text-align: left; background: var(--soft); }
+.shop-one:hover { background: var(--soft-on); }
+.shop-more .shop-adds .shop-sign, .shop-more .shop-adds .shop-sign .ico { width: 22px; height: 22px; }
 
 .shop-of { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+/* However far down one is, the way back is at the same place. */
+.shop-open > .shop-of { position: sticky; top: 0; z-index: 2; min-height: 46px; margin-top: -6px; padding-top: 6px; background: var(--page); }
 /* The way back stands before the edge of the words where there is room. */
 .shop-of #shop-shut { margin-left: -8px; }
 .shop-of h2 { flex: 1; min-width: 0; font: var(--title); }

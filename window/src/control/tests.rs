@@ -2343,8 +2343,7 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     };
     s.every();
     let (field, grid) = (ends(&mut s, ".plug-field"), ends(&mut s, ".shop-grid"));
-    // The ground of what one can press hangs over at both ends, so that all words begin on one edge.
-    assert_eq!(field, (grid.0 + 10.0, grid.1 - 10.0), "the field begins and ends with what is under it");
+    assert_eq!(field, grid, "the field begins and ends with the tiles under it");
     let add = s.one("#add-agent");
     s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
     s.run(300.0);
@@ -2411,7 +2410,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.until("the tick", |s| s.says(".yes-done") == "Done");
     s.run(1_500.0);
     connected(&mut s);
-    s.until("it works", |s| hears(s, "me@example.com, new mail comes to the Inbox"));
+    s.until("it works", |s| hears(s, "Email, me@example.com, new mail comes to the Inbox"));
     assert!(s.all("#yes-field").is_empty(), "there is nothing more to say");
     let id = s.window.nova.desk.servers()[0].id;
     if s.all(&format!("#agents-{id}")).is_empty() {
@@ -2438,7 +2437,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     s.press(&format!("#agents-{id}"));
     s.until("it asks again", |s| !s.all(".sheet:not(.bye) #yes").is_empty());
     s.press(".sheet:not(.bye) #yes");
-    s.until("agents may", |s| hears(s, "me@example.com, new mail comes to the Inbox, agents may read it"));
+    s.until("agents may", |s| hears(s, "Email, me@example.com, new mail comes to the Inbox, agents may read it"));
     // One more switch for all that goes to the model of Nova, off, with what goes there.
     let thinks = |s: &Screen| s.window.nova.desk.servers()[0].thinks;
     let says = s.told(&format!("#server-{id}"));
@@ -2907,8 +2906,8 @@ fn the_field_finds_a_service_by_a_few_letters_and_by_its_link() {
     let mut s = Screen::new();
     connected(&mut s);
     s.every();
-    let quiet = s.each("[aria-label=\"Services\"] .shop-one b");
-    assert!(quiet.len() > 12 && quiet[..3] == ["Linear", "Notion", "Gmail"], "{quiet:?}");
+    let quiet = s.each(".shop-one b");
+    assert!(quiet.len() > 12 && quiet[..3] == ["Linear", "Notion", "Airtable"], "{quiet:?}");
     let names = |s: &Screen| s.each(".plug-one");
     s.every();
     s.press("#connect");
@@ -2920,7 +2919,7 @@ fn the_field_finds_a_service_by_a_few_letters_and_by_its_link() {
     assert!(names(&s).is_empty() && s.all("#connect-go").is_empty());
     assert!(s.says(".plug-says").contains("Paste its link or command"));
     key(&mut s, Key::Escape);
-    assert_eq!(s.each("[aria-label=\"Services\"] .shop-one b"), quiet);
+    assert_eq!(s.each(".shop-one b"), quiet);
 }
 
 /// Option and an arrow go by word on a Mac, so the way to the next pane has Command as well, and Settings says so.
@@ -5356,22 +5355,20 @@ fn what_stands_under_each_other_begins_on_one_edge() {
         ("browser", set),
         ("computers", set),
         ("connected", ".shop-yours .shop-head, .shop-yours .shop-line"),
-        ("connected", ".shop-adds > h3, .shop-one"),
+        ("connected", ".shop-adds h3, .shop-grid"),
         ("keys", set),
     ] {
         settings(&mut s, name);
         s.run(300.0);
-        if all.contains(".shop-one") {
+        if all.contains(".shop-grid") {
             s.every();
-        }
-        let mut edges = begins(&mut s, all);
-        if all.contains(".shop-one") {
-            // Three stand beside each other, and the first of them under the head.
+            // Three stand beside each other, and the ground of the first of them begins under the head.
+            let mut edges = begins(&mut s, ".shop-one");
             edges.sort_by(f32::total_cmp);
             edges.dedup();
             assert_eq!(edges.len(), 3, "{edges:?}");
-            edges.truncate(1);
         }
+        let edges = begins(&mut s, all);
         assert_eq!(edges.len(), 1, "{name}: {all}");
         key(&mut s, Key::Escape);
         s.run(300.0);

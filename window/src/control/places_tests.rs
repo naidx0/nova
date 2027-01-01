@@ -45,7 +45,7 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
     let all =
         s.all(".shop [aria-label=\"Services\"] .shop-line:not(#add-service), .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it| ui.attr(it, "aria-label").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
-    let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
+    let there = |it| ["On Desk", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
     all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
@@ -154,7 +154,7 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(64.0);
     assert!(b.says(&row).contains("Desk is away"), "{}", b.says(&row));
-    assert!(!b.says(&row).contains("Through"), "{}", b.says(&row));
+    assert!(!b.says(&row).contains("On Desk"), "{}", b.says(&row));
     let heard = b.window.ui.attr(b.one(&row), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains("Desk is away"), "{heard}");
     assert_eq!(under(&b, THERE).len(), 3);
@@ -286,7 +286,7 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     engine.off();
     b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is away").count() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
-    assert!(!all(&b).contains("Through"), "{}", all(&b));
+    assert!(!all(&b).contains("On Desk"), "{}", all(&b));
     assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();

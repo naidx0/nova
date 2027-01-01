@@ -297,6 +297,8 @@ pub struct Page {
     stands: Option<shop::Stood>,
     /// What the page shows.
     side: shop::Side,
+    /// The next picture of it begins at its top, wherever one was.
+    tops: Cell<bool>,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
     rises: Cell<bool>,
     left_at: Option<At>,
@@ -560,6 +562,8 @@ impl Page {
             let free = self.plugs.words.trim().is_empty();
             if std::mem::take(&mut self.plugs.came) && free && self.side == shop::Side::Add {
                 self.side = Default::default();
+                shop::turns(self);
+                self.tops.set(true);
             }
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
@@ -2025,6 +2029,8 @@ pub struct Control {
     down: Option<Down>,
     /// Until then what one reads does not move to what was said last.
     quiet: f64,
+    /// Which page of Connections was drawn last, and how far down one was on each.
+    stood: shop::Places,
 }
 
 struct Down {
@@ -2067,7 +2073,7 @@ const AGAIN: f64 = 2.0;
 impl Control {
     fn of(at: NodeId, is: Is) -> Self {
         let (due, due_wall, lines, said, chosen, down) = Default::default();
-        Self { at, is, due, due_wall, lines, said, chosen, down, quiet: 0.0 }
+        Self { at, is, due, due_wall, lines, said, chosen, down, quiet: 0.0, stood: Default::default() }
     }
 
     pub fn settings(at: NodeId) -> Self {
@@ -2172,6 +2178,7 @@ impl Area for Control {
             Is::Settings => return settings(doc, self.at, nova, page),
             Is::Connections => {
                 let was = page.rises.take().then(|| shop::stand(doc)).unwrap_or_default();
+                self.stood.leaves(doc, self.at, page);
                 shop::draw(doc, self.at, nova, page);
                 return shop::rises(doc, &was);
             }
@@ -2243,6 +2250,7 @@ impl Area for Control {
             }
         }
         if self.is == Is::Connections {
+            self.stood.lands(doc, self.at);
             skill_table::fit(doc, self.at, nova);
         }
         if let Some(mut down) = self.down.take() {

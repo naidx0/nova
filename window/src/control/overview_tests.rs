@@ -248,7 +248,7 @@ fn no_letter_on_the_page_is_thicker_than_the_words_around_it() {
         &[".shop-needs .shop-sign", ".shop-yours .shop-sign", ".shop-next .shop-sign"],
     );
     s.every();
-    looks(&s, &[".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-what span"], &[".shop-grid .shop-sign"]);
+    looks(&s, &[".shop h2", ".shop h3", ".shop b", ".shop .shop-what span"], &[".shop-grid .shop-sign"]);
 }
 
 /// None of them is on this computer.
@@ -307,10 +307,20 @@ fn what_one_gets_by_a_service_is_read_to_its_end_in_a_narrow_window() {
     for wide in [1440.0, 860.0, 480.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(300.0);
-        let all = s.all(".shop-one .shop-what > *");
-        assert!(all.len() > 50, "{}", all.len());
+        let all = s.all(".shop-one");
+        assert!(all.len() > 30, "{}", all.len());
         for it in all {
-            assert!(!cut(&mut s, it), "{wide}: {}", s.window.ui.text_content(it));
+            // What is longer goes on in a second line, and never out of its tile.
+            let [x, y, w, h] = s.rect(it);
+            for what in s.window.ui.query_all_in(it, ".shop-what > *").unwrap() {
+                let [left, top, room, high] = s.rect(what);
+                assert!(!s.window.ui.matches(what, ".fades"));
+                assert!(
+                    left >= x && left + room <= x + w && top + high <= y + h,
+                    "{wide}: {}",
+                    s.window.ui.text_content(it)
+                );
+            }
         }
     }
 }

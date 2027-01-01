@@ -76,7 +76,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, (it, numbers): 
     let page = &it.page;
     // One that has only its address says that once.
     let site = if it.only_named {
-        "Only named"
+        "Not opened"
     } else if page.name == sources::bare(page.address) {
         ""
     } else {
@@ -134,7 +134,8 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova, (thing, id): (ThingId, RowId
     let unread = RowId { part: nova_desk::Part::Unread, ..id };
     let cites = Cites::of(nova.desk.whole_answer(thing, id.item).unwrap_or_default());
     let list = cited(read, &cites);
-    let numbers = list.iter().any(|it| it.numbered);
+    // Two are told from each other without one.
+    let numbers = list.len() > 2 && list.iter().any(|it| it.numbered);
     let long = list.iter().any(|it| it.n > 99);
     // Then the searches are all there is, and one press is enough.
     let alone = list.is_empty() && read.unread().next().is_none();

@@ -577,7 +577,7 @@ fn apart(d: &Desk) -> Option<(String, String)> {
 /// The press with which all agents have them.
 fn brings(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let comes = d.brings_own_skills();
-    ui!(retain doc, at => <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Bringing" } else { "Bring over" }}</button>)
+    ui!(retain doc, at => <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Importing" } else { "Import" }}</button>)
 }
 
 fn stay(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
@@ -598,7 +598,7 @@ pub fn next(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
         <div class="own-skills">
             <div id="next-skills" class="shop-need" role="group" aria-label="Skills">
                 <i class="shop-sign"><i:{Icon::Skill}/></i>
-                if let Some((name, what)) = &says { <span class="shop-what"><b class="fades">{name}</b><span class="fades">{what}</span></span> }
+                if let Some((name, what)) = &says { <span class="shop-what" title={(!over).then_some(what)}><b class="fades">{name}</b></span>if over { <span class="shop-end">{what}</span> } }
                 else { <div class="shop-what">{|doc: &mut Document, at| stay(doc, at, d)}</div> }
                 if all.is_some() && !over { <span>{|doc: &mut Document, at| brings(doc, at, d)}</span> }
                 if !over { <button id="next-not-skills" class="icon small" title="Not now" aria-label="Not now: skills" on:click={press(|n| links(n, |_, d| d.needs_not(OWN)))}><i:x/></button> }
