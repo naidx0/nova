@@ -492,6 +492,38 @@ fn the_newest_key_comes_back_into_the_next_engine() {
     }
 }
 
+/// The computer shuts down or starts again, and the system ends Nova right after this word: no window closes before that.
+#[cfg(windows)]
+#[test]
+fn the_newest_key_gets_its_days_when_the_computer_ends() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_ENDSESSION};
+    let data = Data::new();
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/key-once");
+    let given = w.site.log();
+    // Of each one that is written back: whether it was the last that the site gave.
+    let writes: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let into = writes.clone();
+    WRITES_BACK.set(Some(Box::new(move |name, value| {
+        if name == "key" {
+            let last = crate::site::keys(&given.lock().expect("the list"));
+            into.borrow_mut().push(value.parse() == Ok(last));
+        }
+    })));
+    w.until("its key", || w.heard(page, |n| *n == News::Title("has it".into())));
+    // Somebody kept the computer from ending: all goes on.
+    // SAFETY: a live window of this thread.
+    unsafe { SendMessageW(w.window, WM_ENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
+    w.wait(Duration::from_secs(1));
+    assert!(writes.borrow().is_empty(), "the computer goes on, and so does the page");
+    // SAFETY: as above.
+    unsafe { SendMessageW(w.window, WM_ENDSESSION, Some(WPARAM(1)), Some(LPARAM(0))) };
+    let all = writes.take();
+    WRITES_BACK.set(None);
+    assert_eq!(all, [true], "each one that was written, and whether it was the newest");
+}
+
 /// A session that ends with the engine by the site's own word, as most are.
 #[cfg(windows)]
 #[test]
