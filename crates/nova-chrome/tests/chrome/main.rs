@@ -97,7 +97,7 @@ impl World {
 fn start(tab: &Tab, want: Want) -> Arc<Mutex<Option<Answer>>> {
     let slot = Arc::new(Mutex::new(None));
     let into = slot.clone();
-    tab.ask(Ask { by: ME, want, limit: Duration::from_secs(14) }, move |answer| {
+    tab.ask(Ask { by: ME, want, limit: Duration::from_secs(14), alone: None }, move |answer| {
         assert!(into.lock().expect("the list").replace(answer).is_none(), "answered twice");
     });
     slot

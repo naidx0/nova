@@ -16,7 +16,7 @@ another one by now, that session does not come and says why, and the others stil
 
 **Read first, then written in parts.** The log is read before the store is held. A long one is written down in parts, at a place
 that nobody sees (`Write::begin_old`, `put_old`). One short step gives all of it to the new session (`take_old`). An engine that ends
-in the middle leaves a rest that the next one clears away.
+in the middle leaves a rest that the next one clears away. Where a full disk stopped it, the rest goes as soon as there is room.
 
 **Both sides of the talk, and of the work only what it was.** Of a command its program, and for a short list of programs the first plain
 word: "git commit" (`crates/nova-agents/src/transcript.rs`, `DO_MANY`). Of an address its host. No arguments, no output, no pictures.

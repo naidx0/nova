@@ -1210,6 +1210,7 @@ async fn a_stop_that_was_pressed_long_ago_goes_nowhere() {
     };
     let thing = ThingId::new();
     let stop = |secs| Up::Do(Do { id: ago(secs), act: Act::Stop { thing } });
+    let halt = |secs| Up::Do(Do { id: ago(secs), act: Act::Halt { thing, task: 3, now: false, with: vec![] } });
     // Whatever ends something by its name can wait as long as a message does.
     let settles = Up::Do(Do { id: ago(7_200), act: Act::Settle { id: thing, settled: true, at: None } });
     let (_folder, local) = folder();
@@ -1220,7 +1221,7 @@ async fn a_stop_that_was_pressed_long_ago_goes_nowhere() {
     assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
 
     let (young, soon_old) = (stop(5), stop(29));
-    for it in [stop(7_200), stop(31), young.clone(), soon_old.clone(), settles.clone()] {
+    for it in [stop(7_200), stop(31), halt(31), young.clone(), soon_old.clone(), settles.clone()] {
         up.send((None, it)).unwrap();
     }
     for it in [&young, &soon_old, &settles] {
@@ -1248,7 +1249,7 @@ async fn what_begins_something_and_was_pressed_long_ago_goes_nowhere() {
         Act::StartNow { thing, at: None },
         Act::StartNow { thing, at: Some(nova_model::StartAt { new, on: HostId::new() }) },
         Act::GoOn { thing, new, on: Some(HostId::new()) },
-        Act::Job { thing, job, on: true },
+        Act::Job { thing, job, on: true, since: None },
         Act::Switch { thing, pick },
     ];
     let says = |secs, act: &Act| Up::Do(Do { id: ago(secs), act: act.clone() });

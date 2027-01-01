@@ -192,7 +192,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                         let counts = !crew.is_empty() && it.line.starts_with(&words::at_work(nova.desk.helpers(it.id) as usize));
                         // What it waits for and until when says the word already.
                         let does = if settled || counts || matches!(sign, Sign::Waits | Sign::Limit) { "" } else { waits.map_or(&*it.line, |it| it.text) };
-                        let does = if [word, words::AWAY].contains(&does) { "" } else { does };
+                        let does = if does == word || gone.is_some_and(|it| it.word() == does) { "" } else { does };
                         let wants = waits.map_or("", |it| it.wants);
                         let then = if settled { thing.map(|it| it.put_away()) } else { it.seen };
                         // Until one knows the model the sign of its agent stands there alone.
@@ -241,7 +241,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                     for (at, (sign, says)) in facts.into_iter().enumerate().filter(|(n, it)| !it.1.is_empty() || *n == MAKER && !agent.is_empty()), key = at {
                                         <p><span class="about-sign"><i:{sign}/></span><span class="about-says">{says}</span></p>
                                     }
-                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
+                                    if let Some(it) = gone { <p class="about-gone"><span class="about-sign">{|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)}</span><span class="about-says">{|doc: &mut Document, at| { let it = it.clone(); clock::tells(doc, at, it.seen, move |ms| it.tells(ms)) }}</span></p> }
                                 </div>
                             </div>
                         )

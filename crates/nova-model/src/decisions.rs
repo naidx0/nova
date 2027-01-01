@@ -205,6 +205,11 @@ impl Decision {
         self.source == MAIL || SERVICES.contains(&&*self.source)
     }
 
+    /// It came in, and nobody wrote or sent an answer to it yet.
+    pub fn is_plain(&self) -> bool {
+        self.came_in() && self.draft.is_empty() && self.came.is_empty() && !self.busy
+    }
+
     /// Whether what was decided can be taken back now.
     pub fn can_undo(&self) -> bool {
         let back = |way: &Way| matches!(way.does, Does::Back | Does::There);

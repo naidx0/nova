@@ -171,7 +171,8 @@ fn an_extension_works_in_the_persons_pages_and_never_in_an_agents() {
     // And an agent never gets to a page of the person's that has one.
     let ended: Rc<RefCell<Option<Answer>>> = Rc::default();
     let into = ended.clone();
-    let ask = Ask { by: w.agent, want: Want::Look { all: true, picture: true }, limit: Duration::from_secs(5) };
+    let ask =
+        Ask { by: w.agent, want: Want::Look { all: true, picture: true }, limit: Duration::from_secs(5), alone: None };
     w.pages.ask(page, ask, move |answer| *into.borrow_mut() = Some(answer));
     let answer = ended.take().expect("no, at once");
     assert_eq!((answer.end, &*answer.text, answer.pictures.len()), (End::Failed, "This page is the person's own.", 0));
