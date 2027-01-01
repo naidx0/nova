@@ -508,36 +508,64 @@ fn a_turn_of_the_wheel_asks_no_part_of_the_window() {
     assert!(asked <= 20, "asked {asked} times for sixty turns of the wheel");
 }
 
-/// What a light goes over is a layer of its own on the graphics card. It was kept for half a minute after the light had gone out:
-/// the tab and the row of each session that had worked, 21 of them with ten sessions in tabs.
-#[test]
-fn what_a_light_went_over_leaves_the_card_soon_after() {
+/// A session more in a tab of its own, which says hello. Each picture until a moment after that is drawn, and then `saw` looks.
+fn says_hello(s: &mut Screen, n: usize, saw: &mut dyn FnMut(&mut Screen)) {
     use std::time::{Duration, Instant};
-    let mut s = Screen::new();
-    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
-    let mut most = 0;
     let mut draws = |s: &mut Screen, pictures: usize| {
         for _ in 0..pictures {
             s.moment_of(|_| ());
-            most = most.max(s.card().memory(0).hidden.count);
+            saw(s);
         }
     };
-    for n in 0..2 {
-        s.press("#new-tab");
-        draws(&mut s, 24);
-        s.say(&format!("say Hello {n}."));
-        let end = Instant::now() + Duration::from_secs(20);
-        while !s.says(".answer").contains(&format!("Hello {n}.")) {
-            assert!(Instant::now() < end, "never: Hello {n}.");
-            draws(&mut s, 1);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        draws(&mut s, 48);
+    s.press("#new-tab");
+    draws(s, 24);
+    s.say(&format!("say Hello {n}."));
+    let end = Instant::now() + Duration::from_secs(20);
+    while !s.says(".answer").contains(&format!("Hello {n}.")) {
+        assert!(Instant::now() < end, "never: Hello {n}.");
+        draws(s, 1);
+        std::thread::sleep(Duration::from_millis(5));
     }
-    draws(&mut s, 180);
+    draws(s, 48);
+}
+
+/// What a light goes over is a layer of its own on the graphics card. It was kept for half a minute after the light had gone out:
+/// the tab and the row of each session that had worked, 22 of them with ten sessions in tabs.
+#[test]
+fn what_a_light_went_over_leaves_the_card_soon_after() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    let mut most = 0;
+    let mut saw = |s: &mut Screen| most = most.max(s.card().memory(0).hidden.count);
+    (0..2).for_each(|n| says_hello(&mut s, n, &mut saw));
+    for _ in 0..180 {
+        s.moment_of(|_| ());
+        saw(&mut s);
+    }
     assert!(most >= 2, "no light made a layer, {most} were kept at the most");
     // Real time, for the card counts in it. A busy computer only waits longer.
-    std::thread::sleep(Duration::from_millis(5_500));
+    std::thread::sleep(std::time::Duration::from_millis(5_500));
     s.card().trim_fragments();
     assert_eq!(s.card().memory(0).hidden.count, 0, "of {most}");
+}
+
+/// The glasses of a talk and the soft ground round its box need more than fifteen pieces of the card for a moment, each a bit
+/// smaller than a megabyte. They were kept for thirty pictures and then for five seconds more, so at each new tab the room of the
+/// one before was still there.
+#[test]
+fn the_room_that_a_glass_needed_is_given_back_in_a_second() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    let free = |s: &mut Screen| {
+        let it = s.card().memory(0);
+        it.root.pool + it.recycler
+    };
+    let mut most = 0;
+    says_hello(&mut s, 0, &mut |s| most = most.max(free(s)));
+    assert!(most > 3_000_000, "no glass needed room, {most} bytes at the most");
+    std::thread::sleep(std::time::Duration::from_millis(1_200));
+    s.card().trim_fragments();
+    let left = free(&mut s);
+    // The small ones stay as before.
+    assert!(left * 2 < most, "{left} bytes of {most} are still there");
 }
