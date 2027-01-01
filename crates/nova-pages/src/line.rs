@@ -174,6 +174,14 @@ pub struct Board {
     pub seen: bool,
     /// Somebody watches the talk of its agent.
     pub followed: bool,
+    /// Somebody rests on its line over the box.
+    pub rested: bool,
+    /// Who looks at it for them, as a run of its own beside the program. 0 is nobody. See `eyes`.
+    pub eyes: u64,
+    /// It was with somebody else before. What a person wrote there for a password goes first.
+    pub unwiped: bool,
+    /// A picture is being made, with every password covered until it is there. Another one waits.
+    pub pictured: bool,
     /// It was moved along with what the agent read.
     pub reads: bool,
     pub dialog: Option<Dialog>,
@@ -208,10 +216,12 @@ impl Board {
             self.known = None;
             self.went.clear();
             self.links.clear();
+            self.unwiped = true;
         }
         (self.run, self.cut, self.holder) = (run, None, holder);
-        self.answers.clear();
-        self.waits.clear();
+        let eyes = self.eyes;
+        self.answers.retain(|call, _| call >> 32 == eyes);
+        self.waits.retain(|call, _| call >> 32 == eyes);
         self.lines.clear();
         self.did = Default::default();
         self.pictures.clear();
@@ -219,6 +229,20 @@ impl Board {
         self.sign_in = None;
         (self.nobody, self.left, self.sought) = (None, None, None);
         fresh
+    }
+
+    /// Whether this one may still touch the page.
+    pub fn lets(&self, run: u64) -> bool {
+        run == self.run && self.cut.is_none() || self.is_eyes(run)
+    }
+
+    /// It goes for good. Nobody can say any more that they stopped looking, so whoever looks for them ends here.
+    pub fn unwatched(&mut self) {
+        (self.followed, self.rested, self.eyes) = (false, false, 0);
+    }
+
+    fn is_eyes(&self, run: u64) -> bool {
+        run != 0 && run == self.eyes
     }
 
     /// Nobody sits at the agent whose program this is, so it ends here, before this was done.
@@ -365,7 +389,7 @@ impl Shared {
         let shared = self.clone();
         Box::new(move |answer| {
             shared.note(|board| {
-                if board.run == run && board.waits.remove(&call).is_some() {
+                if (board.run == run || board.is_eyes(run)) && board.waits.remove(&call).is_some() {
                     board.answers.insert(call, answer);
                 }
             });
@@ -437,7 +461,7 @@ impl Line {
     }
 
     fn is_over(&self, board: &Board) -> bool {
-        board.run != self.run || board.cut.is_some() || Instant::now() >= self.until
+        !board.lets(self.run) || Instant::now() >= self.until
     }
 
     /// Sleeps until `look` finds something on the board. `None` when `most` has passed.
@@ -461,6 +485,12 @@ impl Line {
 
     pub fn pause(&self, time: Duration) -> Step<()> {
         self.wait(time, |_| None::<()>).map(|_| ())
+    }
+
+    /// One picture after the other: what covers the passwords for one would come off in the middle of the next.
+    pub fn pictures(&self) -> Step<Pictured> {
+        self.wait(Duration::from_secs(3600), |board| (!std::mem::replace(&mut board.pictured, true)).then_some(()))?;
+        Ok(Pictured(self.shared.clone()))
     }
 
     /// Asks without waiting for the answer.
@@ -504,6 +534,15 @@ impl Line {
 
     pub fn job(&self, job: impl FnOnce(PageId, u64) -> Job) {
         self.shared.jobs().push(job(self.shared.page, self.run));
+    }
+}
+
+/// Until this goes nobody else makes a picture of the page.
+pub struct Pictured(Arc<Shared>);
+
+impl Drop for Pictured {
+    fn drop(&mut self) {
+        self.0.note(|board| board.pictured = false);
     }
 }
 

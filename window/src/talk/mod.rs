@@ -65,6 +65,8 @@ mod back_read_tests;
 #[cfg(test)]
 mod back_tests;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod long_tests;
 pub mod may;
 mod opened;
@@ -126,6 +128,8 @@ mod sources;
 mod sources_tests;
 #[cfg(test)]
 mod story_tests;
+#[cfg(test)]
+mod stopped_tests;
 #[cfg(test)]
 mod stream_tests;
 mod swap;
@@ -404,8 +408,9 @@ pub struct Talk {
     shuts: f64,
     /// When that line was shut, until something new comes or the person goes elsewhere: nothing goes to the end for it.
     was_shut: Option<f64>,
-    /// How the last row stood when a line was opened, until something new came after that.
-    last: Option<(RowId, u32)>,
+    /// How the rows stood from that of the opened line to the end, until something new came there. Not only the last one: who helps
+    /// stays at the end as long as they work, and what comes next stands over them.
+    had: Vec<(RowId, u32)>,
     news: bool,
     /// All that came since is in sight together with that line, and the talk goes on with what comes.
     along: bool,
@@ -909,7 +914,9 @@ impl Talk {
             doc.wake_at(doc.now);
             return false;
         }
-        self.along || doc.offset_in(line, self.scroll).y - end >= TOP * nova.larger()
+        // Nothing has to move for it, or that line is in sight too once the talk has gone to its end.
+        let stands = end - doc.node(self.scroll).scroll.y < 0.5;
+        self.along || stands || doc.offset_in(line, self.scroll).y - end >= TOP * nova.larger()
     }
 
     fn knows_rows(&self, doc: &Document) -> bool {
@@ -1252,10 +1259,14 @@ impl Area for Talk {
                 *id = step.filter(|it| it.0 == *id).map_or(*id, |it| it.1);
             }
         }
-        let last = || nova.desk.row_ids(thing).next_back();
+        let from = |line: Option<RowId>| {
+            let mut all: Vec<_> = nova.desk.row_ids(thing).rev().take_while(|it| Some(it.0) != line).collect();
+            all.extend(nova.desk.row_ids(thing).rev().nth(all.len()));
+            all
+        };
         if let Some(did) = did {
             self.eye.opened.set(line.map(|it| it.0));
-            (self.last, self.news, self.along) = (last(), false, false);
+            (self.had, self.news, self.along) = (line.map_or(vec![], |_| from(self.line_row)), false, false);
             self.leaves = if did.leaves { nova.clock + SOON } else { 0.0 };
         }
         if sent {
@@ -1263,7 +1274,9 @@ impl Area for Talk {
             self.was_shut = None;
             self.eye.opened.set(None);
         }
-        self.news |= self.reads_there() && last() != self.last;
+        if !self.news && self.reads_there() {
+            self.news = from(self.line_row) != self.had;
+        }
         // The turn before goes into its line with the message that comes, in one movement.
         let had = |it: &RowId| it.part == nova_desk::Part::Live && nova.desk.row_ids(thing).all(|row| row.0 != *it);
         // Of a card that was answered the lines stand there already, as one saw them.

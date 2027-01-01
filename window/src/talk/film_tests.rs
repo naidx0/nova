@@ -1200,7 +1200,10 @@ fn who_opens_a_line_while_tests_run_sees_what_comes_after_it() {
                     }
                     if at < news + 1_500.0 {
                         let (now, top) = (line_in(s, row), s.rect(s.one(".talk-scroll"))[1]);
-                        assert!(now >= top, "{how}, at {at}: what was opened is in sight too, {now} under {top}");
+                        let dock = s.rect(s.one(".dock"))[1];
+                        // Both have room, with what stands free over the line and under the last of it.
+                        let fits = hides(s) + dock - now < dock - top - 36.0;
+                        assert!(now >= top || !fits, "{how}, at {at}: what was opened is in sight too, {now} under {top}");
                     }
                 }
             });

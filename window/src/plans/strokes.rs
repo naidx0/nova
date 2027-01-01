@@ -1,5 +1,5 @@
-//! How far a plan or a list is, in one sign: short upright strokes, one for each step. What is done is full, what runs half lit,
-//! what is to come pale. No ring: every ring for a number is out (50, 51).
+//! How far a plan or a list is, in one sign: short upright strokes, one for each step. What is done is a light blue, what runs
+//! the brightest, what is to come pale. No ring: every ring for a number is out (50, 51).
 
 use nova_desk::Far;
 use stencil_ui::css::Property;
@@ -25,11 +25,13 @@ pub fn draw(doc: &mut Document, at: NodeId, steps: &[Far]) -> NodeId {
     node
 }
 
-fn light(far: Far) -> f32 {
+/// Its colour, one of tokens.css, and how much of it. At one that waits or stopped nobody works, so it is not as bright.
+fn ink(far: Far) -> (&'static str, f32) {
     match far {
-        Far::Done => 1.0,
-        Far::Works | Far::Waits | Far::Stopped | Far::Limit => 0.62,
-        Far::ToCome => 0.26,
+        Far::Done => ("--plan-done", 1.0),
+        Far::Works => ("--words", 1.0),
+        Far::Waits | Far::Stopped | Far::Limit => ("--words", 0.62),
+        Far::ToCome => ("--words3", 0.3),
     }
 }
 
@@ -49,10 +51,12 @@ impl Painted for Strokes {
         if !cx.in_view(cx.content) {
             return;
         }
-        let (rect, ink) = (cx.content.raw(), cx.style.color(Property::Color));
+        let rect = cx.content.raw();
         for (at, far) in of(&self.0).into_iter().enumerate() {
             let one = Rect::new(rect.x + at as f32 * NEXT, rect.y, WIDE, rect.h);
-            cx.scene.fill(one, Radii::all(WIDE / 2.0), &Paint::Solid(ink.with_alpha(ink.a() * light(far))));
+            let (name, part) = ink(far);
+            let ink = cx.style.var_color(name).unwrap_or_else(|| cx.style.color(Property::Color));
+            cx.scene.fill(one, Radii::all(WIDE / 2.0), &Paint::Solid(ink.with_alpha(ink.a() * part)));
         }
     }
 }

@@ -17,7 +17,7 @@ mod tests;
 pub mod under;
 
 use nova_model::ThingId;
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 use stencil_ui::{Document, ExitTransition, NodeId, color::Rgba, ui};
 
 use crate::clock;
@@ -25,7 +25,7 @@ use crate::marks;
 use crate::nova::Nova;
 use crate::start::Icon;
 pub use cells::Cells;
-use cells::{Line, Ring};
+use cells::{Arc, Hexagon};
 pub use face::{Face, Form, Mood};
 #[cfg(test)]
 pub use gleam::Gleam;
@@ -75,11 +75,11 @@ fn cell(doc: &mut Document, at: NodeId, place: usize, rests: bool, works: bool) 
 }
 
 /// Which sign each that helps has.
-struct Places(Arc<HashMap<ThingId, usize>>);
+struct Places(std::sync::Arc<HashMap<ThingId, usize>>);
 
 pub fn knows(doc: &mut Document, desk: &nova_desk::Desk) {
     let (root, now) = (doc.root(), desk.places_of_helpers());
-    if doc.state::<Places>(root).is_none_or(|it| !Arc::ptr_eq(&it.0, now)) {
+    if doc.state::<Places>(root).is_none_or(|it| !std::sync::Arc::ptr_eq(&it.0, now)) {
         doc.set_state(root, Places(now.clone()));
     }
 }
@@ -137,8 +137,8 @@ pub fn go_on(doc: &mut Document) {
 pub fn at_work(doc: &Document) -> bool {
     let works = |it: NodeId| {
         doc.painted::<Dots>(it).is_some()
-            || doc.painted::<Ring>(it).is_some_and(|it| !it.still)
-            || doc.painted::<Line>(it).is_some()
+            || doc.painted::<Arc>(it).is_some_and(|it| !it.still)
+            || doc.painted::<Hexagon>(it).is_some()
             || doc.painted::<Cells>(it).is_some_and(|it| !it.still)
             || doc.painted::<Face>(it).is_some_and(|it| it.at_work())
             || doc.painted::<gleam::Gleam>(it).is_some_and(|it| it.at_work())
@@ -148,13 +148,13 @@ pub fn at_work(doc: &Document) -> bool {
 
 /// A session at work, wherever it is one of many: in a list, in its tab, in a plan. `still`: it only waits for something that it
 /// began.
-pub fn ring(doc: &mut Document, at: NodeId, still: bool) -> NodeId {
+pub fn one_of_many(doc: &mut Document, at: NodeId, still: bool) -> NodeId {
     let node = ui!(retain doc, at => <i class="glyph" style="width: 14px; height: 14px" aria-hidden="true"></i>);
-    let was = doc.painted::<Ring>(node).map(|it| it.still);
+    let was = doc.painted::<Arc>(node).map(|it| it.still);
     if was != Some(still) {
         // Where its place was there before it, it comes out of the dot that stood there.
         let came = doc.parent(at).filter(|it| was.is_none() && stood(doc, *it)).map(|_| doc.now);
-        doc.set_painted(node, Ring { still, ink: Rgba::BLACK, came });
+        doc.set_painted(node, Arc { still, ink: Rgba::BLACK, came });
     }
     lent::offers(doc, node);
     node
@@ -181,11 +181,11 @@ pub fn turns(doc: &mut Document, node: NodeId, light: &'static str) {
 }
 
 /// Over the box of a talk while its agent is at work, whatever it does. The words beside it say that.
-pub fn line(doc: &mut Document, at: NodeId) -> NodeId {
+pub fn over_box(doc: &mut Document, at: NodeId) -> NodeId {
     let node = ui!(retain doc, at => <i class="glyph" style="width: 16px; height: 16px" aria-hidden="true"></i>);
-    if doc.painted::<Line>(node).is_none() {
+    if doc.painted::<Hexagon>(node).is_none() {
         let came = doc.closest(at, ".box-above").filter(|it| stood(doc, *it)).map(|_| doc.now);
-        doc.set_painted(node, Line { ink: Rgba::BLACK, came });
+        doc.set_painted(node, Hexagon { ink: Rgba::BLACK, came });
     }
     lent::offers(doc, node);
     node

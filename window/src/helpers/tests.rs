@@ -137,20 +137,20 @@ fn a_helper_on_another_computer_says_so_in_both_lists() {
     s.run(400.0);
     turns(&mut s, &[who[1]], 701, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    // Away it is one sign with its short name, in the place of its computer's name, and neither a word nor a second one.
-    let line = s.window.ui.closest(s.one(".helpers-on .gone"), ".helpers-line").unwrap();
+    // Away it is one sign with its short name, where the others have their word, and neither a word nor a second one.
+    let line = s.window.ui.closest(s.one(".helpers-word .gone"), ".helpers-line").unwrap();
     let says = s.window.ui.text_content(line);
     assert!(says.contains("Part 2") && says.contains("Mini") && !says.contains("Away"), "{says}");
     let heard = s.window.ui.attr(line, "aria-label").and_then(|it| it.text().map(|it| it.into_owned()));
     assert!(heard.as_deref().is_some_and(|it| it.contains("Mini is away")), "{heard:?}");
     assert_eq!(s.all(".helpers-line .gone").len(), 1);
     s.shot("a-helper-away");
-    // All of them there: each has the sign in that place, for their session is here.
+    // All of them there: each has the sign, for their session is here.
     turns(&mut s, &who, 702, |it| it.on = mini(Some(5)));
     s.run(300.0);
-    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-on .gone").len()), (0, 3));
+    assert_eq!((s.all(".helpers-where").len(), s.all(".helpers-word .gone").len()), (0, 3));
     s.shot("all-helpers-away");
-    // Their session went on there too: one line over the list names the computer, and the sign stands where the word is.
+    // Their session went on there too: one line over the list names the computer, and the sign stands there too.
     let there = ran("Mac mini", "fine");
     let on = nova_model::afar::On { host: there.host.clone(), nick: None, away: Some(5), lost: false };
     turns(&mut s, &who, 703, |it| (it.ran, it.on) = (vec![there.clone()], Some(Box::new(on.clone()))));

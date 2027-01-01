@@ -2021,7 +2021,8 @@ fn a_message_does_not_hold_a_thought_back_from_its_work() {
     assert_eq!(talk(true), talk(false));
 }
 
-/// In Nova's own talk nothing is put together: a message of another session is no failure, no step and no row of a talk.
+/// In Nova's own talk a message of another session is no failure, no step and no row of a talk: whom it asked stands once among
+/// those who have a task of it.
 #[test]
 fn novas_talk_has_no_rows_of_messages() {
     let talk = |with: bool| {
@@ -2047,7 +2048,8 @@ fn novas_talk_has_no_rows_of_messages() {
         let fold = format!("Fold {{ took: 60000, about: \"{steps}\", failed: \"\", open: false }}");
         vec!["Words { text: \"Half\", live: false }".to_owned(), fold]
     };
-    assert_eq!((talk(false), talk(true)), (says("1 step"), says("2 steps")));
+    let tasks = [vec!["Job { away: false, open: true }".to_owned()], says("1 step")].concat();
+    assert_eq!((talk(false), talk(true)), (says("1 step"), tasks));
 }
 
 /// The same message stands in both talks. From either one goes to it in the other, and from all messages to its very words.
@@ -16098,6 +16100,61 @@ fn a_session_says_where_its_agent_works_and_goes_into_the_project_of_that_folder
     w.app.desk.move_to_its_work(b);
     w.rest();
     assert_eq!((space(&w, b), w.app.desk.projects().len()), (made, before + 2));
+}
+
+/// A choice goes with what was chosen. Who begins behind a session of a folder that is off the list stays in that folder, and
+/// the box says so.
+#[test]
+fn a_new_session_begins_in_the_folder_that_its_box_names() {
+    let ways = [
+        ("nobody chose", "Shop"),
+        ("chosen", "tea"),
+        ("chosen, then off the list", "Shop"),
+        ("behind one of its own", "tea"),
+    ];
+    for (way, name) in ways {
+        let mut w = World::new(1);
+        let tea = w.app.desk.project_for(0, "/code/tea".into());
+        w.rest();
+        let its = w.all[0].thread(tea, "its");
+        w.rest();
+        if way == "behind one of its own" {
+            w.app.desk.go(View::Thing(its));
+            w.rest();
+        }
+        let new = w.app.desk.new_tab(Strip::Agent);
+        if way.starts_with("chosen") {
+            w.app.desk.choose_project(new, tea);
+        }
+        if way.contains("off") || way.contains("own") {
+            w.app.desk.close_project(tea, true);
+        }
+        w.rest();
+        let named = w.app.desk.goes_into(new).map(|it| it.id);
+        w.app.desk.typed(new, "Boil it");
+        w.app.desk.send(new, None);
+        w.rest();
+        let space = w.app.desk.thing(new).expect("it began").workspace;
+        let shop = w.all[0].spaces().into_iter().find(|it| *it != tea);
+        assert_eq!(Some(space), if name == "tea" { Some(tea) } else { shop }, "{way}");
+        assert_eq!(named, Some(space), "{way}: what the box says");
+    }
+}
+
+/// Nova tells its own folder by what it is. A person can call one of theirs by any word.
+#[test]
+fn a_folder_that_is_called_no_project_is_read_by_its_own_name() {
+    let mut w = World::new(1);
+    let theirs = w.app.desk.project_for(0, format!("/code/{}", words::NO_PROJECT));
+    let own = w.all[0].space(words::FIRST_SPACE);
+    w.rest();
+    let all = [(theirs, "theirs"), (own, "own")].map(|(space, name)| w.all[0].thread(space, name));
+    w.rest();
+    let foot = |id| {
+        let all = w.app.desk.numbers_of(id);
+        all.into_iter().find(|it| it.fact == nova_desk::Fact::Folder).map(|it| it.words)
+    };
+    assert_eq!(all.map(foot), [Some(words::NO_PROJECT.into()), Some(words::FIRST_SPACE.into())]);
 }
 
 #[test]

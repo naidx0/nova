@@ -80,7 +80,12 @@ impl<'a> Doing<'a> {
     /// How far each step is, those around the one it is at when there are many.
     pub fn circles(&self) -> impl Iterator<Item = Far> {
         let from = self.at.saturating_sub(MOST / 2).min(self.steps.len().saturating_sub(MOST));
-        self.steps.iter().enumerate().skip(from).take(MOST).map(|(at, (far, _))| match far {
+        self.each().skip(from).take(MOST)
+    }
+
+    /// How far each step is, while somebody works at it.
+    pub fn each(&self) -> impl Iterator<Item = Far> {
+        self.steps.iter().enumerate().map(|(at, (far, _))| match far {
             // The agent does not say where it is, only what is behind it.
             Far::ToCome if at == self.at && !self.page => Far::Works,
             far => *far,

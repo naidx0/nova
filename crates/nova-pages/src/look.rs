@@ -200,9 +200,12 @@ fn corner(line: &Line, session: &str, frame: &str) -> Step<i64> {
     Ok(context)
 }
 
+pub fn asks_for(context: i64, expression: &str) -> Value {
+    json!({ "expression": expression, "contextId": context, "returnByValue": true, "awaitPromise": true })
+}
+
 pub fn evaluate(line: &Line, session: &str, context: i64, expression: &str) -> Step<Value> {
-    let params = json!({ "expression": expression, "contextId": context, "returnByValue": true, "awaitPromise": true });
-    let answer = line.call(session, "Runtime.evaluate", params)?;
+    let answer = line.call(session, "Runtime.evaluate", asks_for(context, expression))?;
     match answer["exceptionDetails"]["exception"]["description"].as_str() {
         Some(why) => Err(No::Why(why.into())),
         None => Ok(answer["result"]["value"].clone()),

@@ -604,3 +604,30 @@ fn no_computer_is_named_in_the_list_also_when_there_are_several() {
         assert!(!all.contains(&w.app.desk.nick(h)), "{} in {all}", w.app.desk.nick(h));
     }
 }
+
+/// Told by a person, 1 January: the models of their other computer stood there as "Opus", "Fable" and "Sonnet" a whole day after
+/// its Nova had learned to say "Opus 5.6". The window had asked the engine from before, and the new one nobody.
+#[test]
+fn a_computer_whose_nova_was_updated_is_asked_for_its_agents_anew() {
+    let claude =
+        |label: &str| vec![agent("claude", "Claude Code", vec![model("opus", label, Some("claude-opus-5-6"))])];
+    let mut w = world(claude("Opus"));
+    let t = w.thread(0, "a");
+    let name = |w: &mut World| {
+        w.app.desk.choose_model(t);
+        let name = w.app.desk.choosing().unwrap().all[0].name.clone();
+        w.app.desk.close_models();
+        name
+    };
+    assert_eq!(name(&mut w), "Opus");
+    let asked = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Get { get: Get::Agents, .. })).count();
+    let before = asked(&w);
+    // Its line broke, and the same engine is at the other end: there each of its programs would start for nothing.
+    w.app.cut(&mut w.all, 0);
+    w.rest();
+    assert_eq!((name(&mut w), asked(&w)), ("Opus".into(), before));
+    w.all[0].agents = claude("Opus 5.6");
+    w.all[0].restart();
+    w.rest();
+    assert_eq!((name(&mut w), asked(&w)), ("Opus 5.6".into(), before + 1));
+}

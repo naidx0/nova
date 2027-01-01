@@ -77,7 +77,7 @@ fn lines(t: &mut Told) -> Vec<NodeId> {
 }
 
 /// `DBG="storm 3, step 29, did 3"` says where each row is in the pictures of that step.
-fn dump(t: &mut Told, when: &str, what: &str) {
+pub(super) fn dump(t: &mut Told, when: &str, what: &str) {
     if !std::env::var("DBG").is_ok_and(|it| it == when) {
         return;
     }
@@ -385,7 +385,7 @@ fn what_one_reads_stands_still_in_every_storm() {
     (from..from + many).for_each(|seed| storm(seed, &mut worst));
     // Those that found something once.
     if many == 4 {
-        [14, 25, 37].into_iter().for_each(|seed| storm(seed, &mut worst));
+        [14, 25, 37, 101].into_iter().for_each(|seed| storm(seed, &mut worst));
     }
     for (rule, (by, when)) in RULES.iter().zip(&worst.0) {
         println!("{rule}: {by:.1} points, {when}");
