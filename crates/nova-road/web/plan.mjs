@@ -1,4 +1,4 @@
-import {button, el, icon, logo, node, sign} from "./kit.mjs"
+import {button, el, icon, node, sign} from "./kit.mjs"
 
 const history = el("history"), unfolded = new Set()
 function said(line, about, view, press, open) {
@@ -20,7 +20,7 @@ function step(it, n, ...rest) {
     item.dataset.state = it.state
     // One that is to come has its number, as in the window.
     const state = it.state === "stopped" ? node("span", "stopped") : it.state === "needs you" ? sign("asks") :
-        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "at work" ? logo(14, "run") :
+        it.state === "done" ? icon("check") : it.state === "proposed" ? icon("plus") : it.state === "at work" ? sign("working") :
         it.state === "waits for its plan" ? sign("limit") : node("span", "", n)
     const place = node("span", "sign")
     place.append(state)

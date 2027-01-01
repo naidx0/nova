@@ -1,11 +1,10 @@
 //! The signs as pictures, for a system that plays them by itself. The same arithmetic as when we paint them.
 
 use std::collections::HashMap;
-use std::f64::consts::TAU;
 
 use stencil_ui::color::Rgba;
 
-use super::cells::{self, STEP, blunt, next_of_comb};
+use super::cells::{self, LAP, blunt};
 use super::gleam::HALF;
 use super::letters::Letters;
 use super::small::{Bit, dots};
@@ -17,33 +16,33 @@ use nova_desk::Shape;
 pub enum Plays {
     Cells(Shape),
     Ring,
+    Line,
     Dots,
 }
 
-/// How much of each dot a cell covers that lies there, is so large and so turned. For one place alone. Many pictures of a round
-/// differ only in their light, and what costs time is the edges: without this a Mac was at the Comb for 295 ms.
+/// How much of each dot a cell covers that lies there and is so large, or a part of a line. For one place alone. Many pictures of a round
+/// differ only in their light, and what costs time is the edges: without this a Mac was at one sign for 295 ms.
 pub type Covers = HashMap<[i64; 4], Vec<f64>>;
 
 /// In a second, as when we paint them.
 const RATE: f64 = 30.0;
+/// Of the light in the list, which only gets brighter and darker. So there is a whole number of them in a round, and on a screen
+/// of 60 they come evenly.
+const LIGHTS: f64 = 20.0;
 
 impl Plays {
     /// When each of its pictures comes, in seconds, and last when it is where it began.
     pub fn times(self) -> Vec<f64> {
-        let seconds = match self {
-            // One picture lasts for each rest: 115 for a round, and not 270.
-            Plays::Ring => {
-                let turns = 6.0 * STEP;
-                let next = |at: &f64| Some(next_of_comb(*at, 1.0 / RATE)).filter(|it| *it < turns);
-                return std::iter::successors(Some(0.0), next).chain([turns]).collect();
-            }
-            Plays::Cells(Shape::Think) => 0.9,
-            Plays::Cells(Shape::Read) | Plays::Dots => 4.0 / 3.0,
-            Plays::Cells(Shape::Write) => 2.0,
+        let (seconds, rate) = match self {
+            Plays::Ring => (LAP, LIGHTS),
             // Two rounds, for a whole number of pictures.
-            Plays::Cells(Shape::Run | Shape::Helpers) => 1.5,
+            Plays::Line => (2.0 * LAP, RATE),
+            Plays::Cells(Shape::Run | Shape::Helpers) => (1.5, RATE),
+            Plays::Cells(Shape::Think) => (0.9, RATE),
+            Plays::Cells(Shape::Read) | Plays::Dots => (4.0 / 3.0, RATE),
+            Plays::Cells(Shape::Write) => (2.0, RATE),
         };
-        (0..=(seconds * RATE).round() as usize).map(|n| n as f64 / RATE).collect()
+        (0..=(seconds * rate).round() as usize).map(|n| n as f64 / rate).collect()
     }
 
     /// How it looks at this second, in a square of so many dots, `inside` of a whole number of them.
@@ -56,23 +55,34 @@ impl Plays {
         ink: Rgba,
         known: &mut Covers,
     ) -> Vec<u8> {
-        let bits: Vec<(Bit, f64)> = match self {
-            Plays::Cells(does) => cells::cells(does, t).map(|it| (it, 0.0)).into(),
-            Plays::Ring => cells::comb(t).into(),
-            Plays::Dots => dots(t, 1.0).map(|it| (it, 0.0)).collect(),
+        let bits: Vec<Bit> = match self {
+            Plays::Cells(does) => cells::cells(does, t).into(),
+            Plays::Ring => cells::arc(t).into(),
+            Plays::Line => vec![cells::line(t).0],
+            Plays::Dots => dots(t, 1.0).collect(),
         };
         let mut all = vec![0.0; room[0] * room[1]];
-        for (([x, y], half, light), turn) in bits {
-            // After a sixth a cell looks as before.
-            let is = |it: f64| (it * 1e6).round() as i64;
-            let key = [is(x), is(y), is(half), is(turn / TAU * 6.0).rem_euclid(1_000_000)];
-            let covers = known.entry(key).or_insert_with(|| {
-                let (at, half) = ([inside[0] + x * size, inside[1] + y * size], half * size);
-                bit(at, half, (self != Plays::Dots).then(|| blunt(at, half, turn)), room)
-            });
+        let is = |it: f64| (it * 1e6).round() as i64;
+        let mut lies = |covers: &[f64], light: f64| {
             for (under, covers) in all.iter_mut().zip(covers) {
                 *under += *covers * light * (1.0 - *under);
             }
+        };
+        for ([x, y], half, light) in bits {
+            let covers = known.entry([is(x), is(y), is(half), 0]).or_insert_with(|| {
+                let (at, half) = ([inside[0] + x * size, inside[1] + y * size], half * size);
+                bit(at, half, (self != Plays::Dots).then(|| blunt(at, half, 0.0)), room)
+            });
+            lies(covers, light);
+        }
+        let runs = if self == Plays::Line { cells::line(t).1.to_vec() } else { vec![] };
+        for run in runs {
+            let covers = known.entry([is(run[0]), is(run[1]), 0, 1]).or_insert_with(|| {
+                let there = |[x, y]: [f64; 2]| [inside[0] + x * size, inside[1] + y * size];
+                let (points, edge) = (cells::points(run).map(there), cells::edge(run).map(there));
+                along(&points, cells::WIDE * size / 2.0, &edge, room)
+            });
+            lies(covers, run[2]);
         }
         all.into_iter().flat_map(|part| dot(ink, part)).collect()
     }
@@ -96,6 +106,28 @@ fn bit([x, y]: [f64; 2], half: f64, edge: Option<[[f64; 2]; 12]>, [wide, high]: 
         };
     }
     all
+}
+
+/// How much of each dot of the room lies in a line, of which one knows the middle, half of its width and its edge.
+fn along(points: &[[f64; 2]], half: f64, edge: &[[f64; 2]], [wide, high]: [usize; 2]) -> Vec<f64> {
+    let far = |[x, y]: [f64; 2], two: &[[f64; 2]]| {
+        let ([ax, ay], [bx, by]) = (two[0], two[1]);
+        let (dx, dy) = (bx - ax, by - ay);
+        let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        (x - ax - part * dx).hypot(y - ay - part * dy)
+    };
+    // From the middle of a dot to its corner.
+    const CORNER: f64 = 0.71;
+    let of = |n: usize| {
+        let at = [(n % wide) as f64, (n / wide) as f64];
+        let middle = at.map(|it| it + 0.5);
+        match points.windows(2).map(|two| far(middle, two)).fold(f64::MAX, f64::min) - half {
+            off if off > CORNER => 0.0,
+            off if off < -CORNER => 1.0,
+            _ => covers(at, |dot| round(edge, dot) != 0),
+        }
+    };
+    (0..wide * high).map(of).collect()
 }
 
 /// The light along the line of the box: as wide as in talk.css, with its stops.
@@ -182,6 +214,16 @@ fn covers([x, y]: [f64; 2], within: impl Fn([f64; 2]) -> bool) -> f64 {
     let at = |n: usize| (n as f64 + 0.5) / EACH as f64;
     let all = (0..EACH * EACH).filter(|n| within([x + at(n % EACH), y + at(n / EACH)]));
     all.count() as f64 / (EACH * EACH) as f64
+}
+
+/// How often an edge goes round it, whatever way its corners go.
+fn round(edge: &[[f64; 2]], [x, y]: [f64; 2]) -> i32 {
+    let passes = |i: usize| {
+        let ([ax, ay], [bx, by]) = (edge[i], edge[(i + 1) % edge.len()]);
+        let crosses = (ay <= y) != (by <= y) && ax + (y - ay) / (by - ay) * (bx - ax) > x;
+        i32::from(crosses) * if by > ay { 1 } else { -1 }
+    };
+    (0..edge.len()).map(passes).sum()
 }
 
 /// All its corners go round the same way.

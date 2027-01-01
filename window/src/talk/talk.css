@@ -11,7 +11,7 @@
    a picture of its own first, 3 ms of the card after a rest. */
 .talk-on-glass .talk-fades { display: none; }
 .talk-fades { position: absolute; z-index: 1; top: 0; left: 0; right: 12px; height: var(--gone, 0px); background: linear-gradient(to top, transparent, var(--out-1) 18%, var(--out-2) 38%, var(--out-3) 58%, var(--out-4) 76%, var(--out-5) 90%, var(--page)); pointer-events: none; }
-.talk-rows { padding-top: 16px; }
+.talk-rows { padding-top: calc(16px + var(--over, 0px)); }
 .talk-scroll.has-older { display: flex; flex-direction: column; }
 .has-older > * { flex: none; }
 .has-older > .talk-rows { margin-top: auto; }
@@ -329,7 +329,8 @@
 /* What stands open over a chapter has air under it. That of its own would move the line that one presses. */
 .in-story:not(.row-chapter) + .row-chapter { padding-top: 12px; }
 /* What it thinks streams whole. Over, a long one goes to its first six lines, and "more" stands at the end of the last one. */
-.told-thought { position: relative; padding: 3px 0 4px; color: var(--words3); cursor: default; --place: 250ms; }
+/* One line of it is as high as that of a step, which takes its place. */
+.told-thought { position: relative; padding: 4px 0; color: var(--words3); cursor: default; --place: 250ms; }
 .told-thought.no-words { display: none; }
 .told-thinks { overflow: hidden; }
 .told-thought:not(.live, .open) .told-thinks { max-height: 132px; }
@@ -346,6 +347,8 @@
 /* A step stands where it was done. What is new comes from a little below, and nothing else moves. */
 .told-now { font: var(--work); color: var(--words2); --place: 250ms; --came: 240ms; --late: 500ms; }
 .told-comes { animation: told-comes var(--came) var(--lands); }
+.told-turns { animation: told-turns var(--came) var(--lands); }
+@keyframes told-turns { from { opacity: 0; } }
 @keyframes told-comes { from { transform: translateY(10px); opacity: 0; } }
 /* The open place goes on to the next step: it closes here while it opens there, so both take as long. */
 .told-place { --unrolls: var(--place); }
@@ -396,7 +399,8 @@
 .told-code .told-more { background: var(--ok-tint); color: var(--words); }
 .told-code .told-less { background: var(--bad-tint); color: var(--words3); }
 .told-code .told-where { color: var(--words3); }
-.told-quiet { height: 26px; font: var(--work); color: var(--words3); }
+/* As high as the step under it, which goes into it: nothing moves for that. */
+.told-quiet { height: 30px; font: var(--work); color: var(--words3); }
 .told-quiet:is(:hover, .wrong) { color: var(--words); }
 /* Commands, only for whoever pressed that line: all of them in one block. */
 .told-step { padding: 0 12px; background: var(--under-output); }
@@ -706,7 +710,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .changed .lines { gap: 6px; }
 .row-plan:has(.card:not(.away)) { padding-top: 6px; padding-bottom: 18px; }
 .card { display: inline-grid; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
-.card.away { display: none; }
+.card.away, .plan-beside .card.at-side { display: none; }
+.plan-beside .row-plan:has(.card.at-side) { padding: 0; }
 .card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
 .card-name span { font: var(--interface); color: var(--words3); }
 .todo { display: flex; gap: 8px; color: var(--words2); }

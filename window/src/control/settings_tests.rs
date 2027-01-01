@@ -401,3 +401,75 @@ fn pictures_of_the_short_pages() {
     s.types("sign");
     shows(&mut s, "find");
 }
+
+/// The arrows go from one page to the next as they stand there, and none is left out.
+#[test]
+fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
+    let mut s = opened();
+    s.press("#list-general");
+    s.run(400.0);
+    s.press("#list-set-up");
+    s.run(400.0);
+    let pages: Vec<_> = s.each(".set-list-name").into_iter().filter(|it| it != "General").collect();
+    let mut seen = vec![s.says(".set-list.on .set-list-name")];
+    for _ in 1..pages.len() {
+        s.key(Key::Right, PLAIN);
+        s.run(300.0);
+        seen.push(s.says(".set-list.on .set-list-name"));
+    }
+    assert_eq!(seen, pages);
+}
+
+/// Whoever pressed a switch that they found by typing is still in what they looked for.
+#[test]
+fn escape_leaves_what_was_looked_for_first_wherever_the_keys_are() {
+    let mut s = opened();
+    s.press("#settings-find");
+    s.types("history");
+    s.run(400.0);
+    s.press("#visits");
+    s.run(300.0);
+    s.key(Key::Escape, PLAIN);
+    s.run(600.0);
+    assert!(!s.all("#settings-find").is_empty(), "the settings stay");
+    assert_eq!(s.window.ui.input_value(s.one("#settings-find")), "");
+}
+
+/// By key the way goes on where it led.
+#[test]
+fn a_way_that_was_found_keeps_the_keys() {
+    let mut s = opened();
+    let mut lost = vec![];
+    for words in ["shortcuts", "folder", "phone", "set up"] {
+        s.press("#settings-find");
+        s.instead(words);
+        s.run(300.0);
+        s.key(Key::Enter, PLAIN);
+        s.run(300.0);
+        s.key(Key::Enter, PLAIN);
+        s.run(600.0);
+        let on = s.window.ui.focused().filter(|it| s.window.ui.matches(*it, ".centre.set *"));
+        if on.is_none() {
+            lost.push((words, s.says(".set-head h2")));
+        }
+    }
+    assert!(lost.is_empty(), "nobody has the keys: {lost:?}");
+}
+
+/// What a page was called until now is what somebody types who looks for it.
+#[test]
+fn typing_finds_by_the_names_that_were_there_before() {
+    let mut s = opened();
+    s.until("Nova is there, which names them", |s| s.window.nova.desk.setting("names").is_some());
+    let mut none = vec![];
+    for words in ["general", "this nova", "this mac", "while you write", "names", "sign ins", "sign-ins"] {
+        s.press("#settings-find");
+        s.instead(words);
+        s.run(200.0);
+        let says = s.says(".settings-page");
+        if says == "Nothing by that name" {
+            none.push(words);
+        }
+    }
+    assert!(none.is_empty(), "{none:?}");
+}

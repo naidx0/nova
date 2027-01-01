@@ -126,27 +126,26 @@ fn works() -> (Screen, Told) {
     (s, told)
 }
 
-/// "Every step stays, and everything that happens streams. What runs shows live under its line: a page or a picture a small
-/// picture" (LEAD, 30 December, #730). Each that it read stands in its line with its own under it, also once it speaks. Until then
-/// there were only words while it worked, and one line with all of them once it spoke.
+/// "What runs shows live under its line: a page or a picture a small picture" (LEAD, 30 December, #730). The one that it read last
+/// has its own under it, also once it speaks. Those before are in the line that counts, and a press shows each with its own (99, #743).
 #[test]
-fn what_it_reads_has_its_line_and_its_small_picture_and_keeps_both() {
+fn what_it_reads_has_its_line_and_its_small_picture() {
     let (mut s, mut told) = works();
-    let words = ["Read im_3.1_ground.png", "Read notes.md", "Read im_3.2_outline.png", "Read im_3.3_section.png"];
-    s.until("all four", |s| s.each(".told-now:not(.bye) .told-what") == words);
-    let first = s.all(".told-now")[0];
+    let last = |s: &Screen| s.each(".told-now:not(.bye) .told-what");
+    s.until("the last of four", |s| last(s) == ["Read im_3.3_section.png"]);
     told.read(&s, "im_3.4_roof.png");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!(s.each(".told-now:not(.bye) .told-what")[4], "Read im_3.4_roof.png");
-    assert_eq!(s.all(".told-now")[0], first, "in the same place");
-    s.until("the small ones", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 4);
-    let stood = s.rect(first);
+    assert_eq!((last(&s), s.says(".told-quiet")), (vec!["Read im_3.4_roof.png".into()], "Read 4 files".into()));
+    s.until("the small one", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 1);
+    let stood = s.rect(s.one(".told-now"));
     told.says(&s, "All of them have the same outline.");
     told.hears(&mut s);
     s.run(600.0);
-    assert_eq!((s.each(".told-now:not(.bye)").len(), drawn(&s, ".row-live .read-tiny .seen-stage")), (5, 4));
-    assert_eq!(s.rect(first)[0], stood[0]);
+    assert_eq!((last(&s).len(), drawn(&s, ".row-live .read-tiny .seen-stage")), (1, 1));
+    assert_eq!(s.rect(s.one(".told-now"))[0], stood[0]);
+    s.press(".told-quiet");
+    s.until("all of the small ones", |s| drawn(s, ".row-live .read-tiny .seen-stage") == 4);
 }
 
 #[test]
@@ -349,7 +348,10 @@ fn a_small_one_is_pulled_into_the_box() {
     let (mut s, mut told) = works();
     told.says(&s, "Done.");
     told.hears(&mut s);
+    s.until("the line that counts", |s| !s.all(".told-quiet").is_empty());
+    s.press(".told-quiet");
     s.until("the small ones", |s| drawn(s, ".read-tiny .seen-stage") == 3);
+    s.run(400.0);
     let middle = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
     let shot = s.all(".read-tiny")[2];
     let from = middle(s.rect(shot));

@@ -1,15 +1,16 @@
 // The signs of the window for who works, drawn the same way: window/src/signs/cells.rs. All of them keep one clock.
 const CELLS = [[-.5, -1], [.5, -1], [-1, 0], [0, 0], [1, 0], [-.5, 1], [.5, 1]], ROUND = [0, 1, 5, null, 2, 4, 3]
-const LIGHT = [1, .2, .3, .45, .62, .82], HALF = .158, NEXT = HALF * Math.sqrt(3) + .052
+const LAP = 1.25, WAY = .345, CORNER = .148, HALF = .158, NEXT = HALF * Math.sqrt(3) + .052
 const soft = v => (v = Math.min(1, Math.max(0, v))) * v * (3 - 2 * v), out = v => 1 - (1 - v) ** 3, over = (v, all) => (v % all + all) % all
 
-/** Six in a ring, for a list. Still: it waits. */
+/** Seven cells that stand, and a light that goes round the outer six, for a list. Still: it waits. */
 function ring(t, still) {
-    const step = still ? 0 : Math.floor(t * 8)
-    return LIGHT.map((_, i) => {
-        const at = i * Math.PI / 3, light = LIGHT[over(i - step, 6)]
-        return [.5 + .34 * Math.sin(at), .5 - .34 * Math.cos(at), .12, still && light < 1 ? .32 : light]
+    const cells = [0, 1, 2, 3, 4, 5].map(i => {
+        const at = (i + .5) * Math.PI / 3, past = over(t / LAP * 6 - i, 6)
+        const light = past > 4.5 ? soft((past - 4.5) / 1.5) : Math.max(1 - past / 3.6, 0) ** 1.4
+        return [.5 + WAY * Math.sin(at), .5 - WAY * Math.cos(at), CORNER, still ? .32 : .22 + .78 * light]
     })
+    return [...cells, [.5, .5, CORNER, still ? 1 : .5]]
 }
 /** Seven cells, for what is done this second: thinking turns, reading goes down, writing fills, running goes round. */
 function cells(kind, t) {
@@ -32,19 +33,23 @@ function cells(kind, t) {
         return [x + .5, y + .5, half, light]
     })
 }
-export function atwork(canvas, t, kind, size, ink) {
-    const wide = Math.round(size * Math.min(3, devicePixelRatio || 1)), x = canvas.getContext("2d"), round = kind === "ring" || kind === "waits"
+/** The next picture: each one of the screen, or with less motion eight a second. */
+export const later = (draws, calm) => calm ? setTimeout(() => draws(performance.now()), 125) : requestAnimationFrame(draws)
+/** Calm: it stays in its place and only gets brighter and darker, as the window does it. */
+export function atwork(canvas, t, kind, size, ink, calm) {
+    const breath = calm && kind !== "waits" ? .5 + .5 * soft(.5 + .5 * Math.cos(t / 2.4 * 2 * Math.PI)) : 1
+    if (calm) t = .6
+    const wide = Math.round(size * Math.min(3, devicePixelRatio || 1)), x = canvas.getContext("2d")
     if (canvas.width !== wide) {
         canvas.width = canvas.height = wide
         canvas.style.width = canvas.style.height = size + "px"
     }
     x.clearRect(0, 0, wide, wide)
     x.fillStyle = `rgb(${ink})`
-    for (const [a, b, half, light] of round ? ring(t, kind === "waits") : cells(kind, t)) {
-        x.globalAlpha = light
+    for (const [a, b, half, light] of kind === "ring" || kind === "waits" ? ring(t, kind === "waits") : cells(kind, t)) {
+        x.globalAlpha = light * breath
         x.beginPath()
-        if (round) x.arc(a * wide, b * wide, half * wide, 0, 7)
-        else for (let i = 0; i < 6; i++) x.lineTo((a + half * Math.sin(i * Math.PI / 3)) * wide, (b - half * Math.cos(i * Math.PI / 3)) * wide)
+        for (let i = 0; i < 6; i++) x.lineTo((a + half * Math.sin(i * Math.PI / 3)) * wide, (b - half * Math.cos(i * Math.PI / 3)) * wide)
         x.fill()
     }
     x.globalAlpha = 1
