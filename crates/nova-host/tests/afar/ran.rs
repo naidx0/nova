@@ -228,18 +228,21 @@ async fn a_press_that_goes_there_twice_undoes_nothing_that_came_after_it() {
     let id = helper(&mut near, it.boss, "Count").await.id;
     until_row(&mut near, id, "it is done", |it| !it.busy() && it.line == "One").await;
     let settle = |settled| Act::Settle { id, settled, at: None };
-    let both: [(Act, Act, fn(&Thing) -> bool); 2] = [
-        (Act::Seen { id }, Act::Unseen { id }, |it| it.mark == Mark::Fresh),
-        (settle(true), settle(false), |it| !it.settled),
+    // Each says what it makes of the row and not what the row is no longer: a row of before is that too.
+    type Is = fn(&Thing) -> bool;
+    let both: [(Act, Is, Act, Is); 2] = [
+        (Act::Seen { id }, |it| it.mark == Mark::Seen, Act::Unseen { id }, |it| it.mark == Mark::Fresh),
+        (settle(true), |it| it.settled, settle(false), |it| !it.settled),
     ];
-    for (here, there, is) in both {
+    for (here, is_here, there, is_there) in both {
         it.wire.no_done.store(true, SeqCst);
         near.does(here).await;
-        until_row(&mut far, id, "it is done there", |it| !is(it)).await;
+        until_row(&mut near, id, "it is so here", is_here).await;
+        until_row(&mut far, id, "it is done there", is_here).await;
         it.wire.cut();
         it.wire.no_done.store(false, SeqCst);
         far.does(there.clone()).await;
         it.wire.mend();
-        until_row(&mut near, id, &format!("it is here as it is there: {there:?}"), is).await;
+        until_row(&mut near, id, &format!("it is here as it is there: {there:?}"), is_there).await;
     }
 }
