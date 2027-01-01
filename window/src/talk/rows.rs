@@ -33,7 +33,7 @@ pub struct Around {
     thing: ThingId,
     /// It is Nova's own talk, which looks like one between people.
     messenger: bool,
-    /// The line above the box has this list while it is worked by.
+    /// The line above the box has this list while it is worked by, and a question stands in its place.
     above: Option<ItemId>,
     /// A plan at its side has this list.
     beside: Option<ItemId>,
@@ -44,7 +44,7 @@ impl Around {
         Self {
             thing,
             messenger: nova.desk.nova() == Some(thing),
-            above: nova.desk.plan_now(thing).map(|(item, _)| item),
+            above: nova.desk.list_now(thing),
             beside: nova.desk.own_list(thing).filter(|_| nova.desk.plan(thing).is_none()).map(|(item, _)| item),
         }
     }

@@ -3598,6 +3598,12 @@ impl Desk {
         self.chat(thing)?.plan_now()
     }
 
+    /// The list of a turn that is not over, also while that waits for an answer. It comes into the talk with the end.
+    pub fn list_now(&self, thing: ThingId) -> Option<ItemId> {
+        let goes_on = self.around(thing).now.is_some() || !self.questions(thing).is_empty();
+        self.chat(thing).filter(|_| goes_on)?.plan_now().map(|it| it.0)
+    }
+
     /// Who helps with what goes on there: threads it started for this and helpers of its own program, the oldest first.
     pub fn helping(&self, thing: ThingId) -> Vec<Helper> {
         let Some(chat) = self.chat(thing) else { return vec![] };
