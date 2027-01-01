@@ -49,7 +49,6 @@ fn once(a: &mut Computer, b: &mut Computer) {
     a.screen.until("both see each other", |s| s.window.nova.desk.own_computers().len() == 2);
     assert_eq!(b.sees(), 2);
 
-    b.screen.press("#shop-shut");
     b.screen.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.screen.window.nova.desk.front().thing().unwrap();
     let there = b.screen.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|it| *it != 0).unwrap();

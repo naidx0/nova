@@ -19,7 +19,6 @@ fn a_computer_that_was_off_is_found_again_and_hears_what_waited_for_it() {
     b.run(1_500.0);
     a.until("both see each other", |s| s.window.nova.desk.own_computers().len() == 2);
 
-    b.press("#settings-close");
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
     let there = b.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|it| *it != 0).unwrap();
