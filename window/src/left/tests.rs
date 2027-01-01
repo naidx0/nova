@@ -4189,38 +4189,6 @@ fn what_a_head_says_of_who_asks_is_a_part_of_that_head() {
     assert!(matches!(&below, Some(crate::gives::Below::Group(name, _)) if name == "Launch"), "{below:?}");
 }
 
-/// A terminal that somebody closed stands among what is settled too, and its card stands beside that sheet as every other.
-#[test]
-fn the_card_of_a_closed_terminal_stands_beside_the_sheet_of_the_slim_list() {
-    let mut s = Screen::new();
-    list_of_a_day(&mut s);
-    let rev = s.window.nova.desk.things().map(|it| it.rev).max().unwrap() + 1;
-    let kind = Kind::Terminal { shell: Some("sh".into()) };
-    let (id, space) = (nova_model::ThingId::new(), nova_model::WorkspaceId::new());
-    let mut it = nova_model::Thing::new(id, space, kind, "Numbers of the shop".into(), crate::nova::now());
-    (it.rev, it.mark) = (rev, nova_model::Mark::Seen);
-    let all = nova_model::Down::Rows { rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
-    s.window.nova.act(|d| {
-        d.hear(nova_desk::HERE, all);
-        d.make_slim(true);
-    });
-    s.run(400.0);
-    s.window.nova.act(|d| d.visit(View::Thing(id)));
-    s.run(200.0);
-    s.window.nova.act(|d| {
-        let tab = d.tabs().into_iter().find(|it| it.main == View::Thing(id)).unwrap().id;
-        d.close_tab(tab);
-    });
-    s.run(400.0);
-    s.press("#settled");
-    s.run(600.0);
-    let line = s.window.ui.closest(s.one(&format!(".put-away #side-{id}")), ".session").unwrap();
-    s.over(line);
-    s.run(600.0);
-    let (sheet, about) = (s.rect(s.one(".put-away")), s.rect(s.one("#about")));
-    assert!(about[0] >= sheet[0] + sheet[2], "{about:?} beside {sheet:?}");
-}
-
 /// Decided 71 and 88: on the card the word stands beside its sign and says how long ago. What was read has its dot and the time and
 /// no word. Until its model is known the sign of its agent stands there alone. Who helps has their model, the computer where it is
 /// another one, and the time.

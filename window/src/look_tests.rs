@@ -2820,6 +2820,10 @@ fn film_of_the_list_while_three_change() {
         let mut it = film.s.window.nova.desk.thing(named(&film.s, name)).unwrap().clone();
         // As an engine writes it: this is a moment with the person (decided 131).
         it.moment = if mark == Mark::Asks { Some(crate::nova::now()) } else { it.moment };
+        if mark != Mark::Seen {
+            it.touched = crate::nova::now();
+            it.times.note(&mark, it.touched);
+        }
         (it.rev, it.mark, it.line) = (it.rev + 1000, mark, line.into());
         film.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
         film.rolls(1300.0);
