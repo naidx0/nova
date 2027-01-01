@@ -1309,6 +1309,32 @@ pub mod tests {
         assert_eq!(s.window.nova.desk.front(), front);
     }
 
+    /// Its answer and the end of the half minute can come before the same picture, and the answer first.
+    #[test]
+    fn a_file_that_comes_half_a_minute_after_the_press_stays_away_from_what_one_does_then() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        for (waits, comes) in [(nova_model::STOP_WAITS, false), (nova_model::STOP_WAITS - 1, true)] {
+            WALL.set(Some(pressed));
+            super::super::open(&mut s.window.nova, talk, "notes.md", false);
+            let id = opening(&s);
+            WALL.set(Some(pressed + waits));
+            hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+            assert_eq!(s.window.nova.desk.front() != front, comes, "after {waits} ms");
+            let note = s.window.nova.note().unwrap_or_default();
+            assert_eq!(note, "Studio is not answering", "after {waits} ms");
+        }
+    }
+
     /// The window begins with this file in front, and the line to its computer is not there yet. The page was empty for good.
     #[test]
     fn a_page_of_a_file_says_what_it_waits_for_and_when_nobody_brings_it() {

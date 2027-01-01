@@ -348,6 +348,27 @@ async fn the_phone_recovers_the_last_edit_after_the_thread_is_already_gone() {
     assert!(!std::fs::read_to_string(dir.path().join("turns")).unwrap().contains("Keep the last line."));
 }
 
+/// No line came about for a minute, and nobody knows why. The phone says that, and not that the computer is away.
+#[tokio::test]
+async fn a_computer_that_only_does_not_answer_is_not_called_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    let now = phone.desk.now();
+    let stands = |phone: &mut Window| {
+        let it = phone.screen();
+        json!([it["reach"], it["silent"], it["status"]])
+    };
+    phone.desk.hear("web", Down::Bye { words: nova_link::COMING.into() });
+    assert_eq!(stands(&mut phone), json!(["Connecting", false, ""]));
+    phone.desk.time(now + 60_000);
+    assert_eq!(stands(&mut phone), json!(["Away", true, "Not answering"]));
+    // Now it is known.
+    phone.desk.hear("web", Down::Bye { words: nova_link::AWAY.into() });
+    assert_eq!(stands(&mut phone), json!(["Away", false, nova_link::AWAY]));
+}
+
 #[tokio::test]
 async fn the_phone_can_keep_a_deleted_threads_words_once_or_explicitly_throw_them_away() {
     let dir = tempfile::tempdir().unwrap();

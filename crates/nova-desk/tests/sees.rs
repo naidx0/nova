@@ -4987,7 +4987,8 @@ fn a_line_that_is_not_there_after_a_minute_ends_the_waiting_and_nobody_calls_its
     w.app.now += 59_000;
     w.act();
     assert_eq!(stands(&w), (Reach::Coming, String::new(), true, None, None));
-    assert_eq!(note(&w), None, "it goes with the new line");
+    let waits = ("Make it faster".into(), None, false, true);
+    assert_eq!(said(w.rows(t).last().unwrap()), waits, "it goes with the new line, and can be taken back until then");
     assert!(w.app.desk.goes_on_without().iter().all(|it| !it.says(0).contains("PC 1")));
     let due = w.app.desk.due().expect("the window comes back for it");
     assert!(due <= w.app.now + 1_000, "{}", due - w.app.now);
@@ -5026,6 +5027,11 @@ fn the_minute_for_a_line_counts_from_when_this_computer_is_awake() {
     w.app.now += 3 * 3_600_000;
     w.act();
     assert_eq!(reach(&w), [Reach::Coming; 2], "it slept for three hours");
+    w.app.now += 5_000;
+    w.act();
+    w.app.now += 90_000;
+    w.act();
+    assert_eq!(reach(&w), [Reach::Coming; 2], "it slept for a minute and a half");
     w.app.now += 59_000;
     w.act();
     assert_eq!(reach(&w), [Reach::Coming; 2]);

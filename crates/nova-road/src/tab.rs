@@ -1210,7 +1210,8 @@ mod tests {
     #[test]
     fn only_the_owner_is_told_which_computer_is_away_and_since_when() {
         use nova_model::{Down, Host, HostId, Row, StartId, Thing, WorkspaceId};
-        for owner in [true, false] {
+        // Of one that only does not answer nobody knows that it is away, and nothing says so.
+        for (owner, silent) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut desk = Desk::open(Vec::new(), 1_750_000_000_000, [1; 16]);
             desk.link("web");
             let (nova, now) = (ThingId::new(), desk.now());
@@ -1233,13 +1234,20 @@ mod tests {
             desk.go(View::Thing(thread));
             let _ = desk.take();
             desk.hear("web", Down::Items { thing: thread, rev: 1, items: vec![], older: Some(false), anew: true });
-            desk.hear("web", Down::Bye { words: words::AWAY.into() });
-            let shown = view(&desk);
+            let gone = if silent { nova_model::COMING } else { words::AWAY };
+            desk.hear("web", Down::Bye { words: gone.into() });
+            desk.time(if silent { now + 60_000 } else { now });
+            let mut shown = view(&desk);
             let which = json!({"nick":"Studio", "made":"studio", "seen":now});
             assert_eq!((&shown["reach"], &shown["owner"]), (&json!("Away"), &json!(owner)));
             assert_eq!(shown["which"], if owner { which } else { Value::Null });
             let helps = &shown["helping"]["all"][0];
-            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!("Studio is away")), "{shown}");
+            let says = if silent { "Studio is not answering" } else { "Studio is away" };
+            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!(says)), "{shown}");
+            let word = if silent { words::SILENT } else { words::AWAY };
+            assert_eq!((&shown["silent"], &shown["threads"][0]["stands"]), (&json!(silent), &json!(word)), "{shown}");
+            shown["reach"].take();
+            assert_eq!(shown.to_string().to_lowercase().contains("away"), !silent, "{shown}");
         }
     }
 }
