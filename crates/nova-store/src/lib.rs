@@ -51,6 +51,9 @@ const VERSION: i64 = 1;
 /// ahead, so a rev that a window saw is never given to something else.
 const SKIP: Rev = 1 << 20;
 const PLACES: i64 = 1 << 32;
+/// A change to a row has its `rev` there, so `host` need not have it too: each page more is one more for the disk. An older
+/// version knows only `host`. So that stays less than `SKIP` behind.
+const LAGS: Rev = 1 << 10;
 /// In `clearing`, of a place that is being written: how far it is cleared away. An older version begins with it at once.
 const COMES: i64 = -1;
 /// How big the log may stay, in bytes.
@@ -158,6 +161,8 @@ pub struct Store {
     host: HostId,
     start: StartId,
     rev: Rev,
+    /// What stands in `host`, see `LAGS`.
+    noted: Rev,
     keep: Keep,
     growing: HashMap<ItemId, Growing>,
     pieces: Pieces,
@@ -280,6 +285,7 @@ impl Store {
         // By itself the index would put a tenth of its words together anew in the middle of a delete. `clear` does it in steps.
         tx.execute("INSERT INTO words (words, rank) VALUES ('deletemerge', 0)", [])?;
         let start = StartId::new();
+        tx.execute("UPDATE host SET rev = max(rev, (SELECT coalesce(max(rev), 0) FROM rows))", [])?;
         tx.execute("UPDATE starts SET last = (SELECT rev FROM host) WHERE last IS NULL", [])?;
         tx.execute("INSERT INTO starts VALUES (?, NULL)", [start.0])?;
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
@@ -292,8 +298,18 @@ impl Store {
         tx.commit()?;
         let (pieces, left) = Pieces::open(&PathBuf::from(format!("{}-words", file.display())))?;
         let growing = HashMap::new();
-        let mut store =
-            Self { db, file: file.into(), host, start, rev, keep: Keep::Disk, growing, pieces, aside: None };
+        let mut store = Self {
+            db,
+            file: file.into(),
+            host,
+            start,
+            rev,
+            noted: rev,
+            keep: Keep::Disk,
+            growing,
+            pieces,
+            aside: None,
+        };
         // Damage to one item must not cost the others. It says so itself when it is opened.
         let _ = store.take_in(left);
         store.growing.clear();
@@ -395,13 +411,19 @@ impl Store {
             let mut write = Write { db: self.db.transaction()?, growing: &self.growing, now: now(), news };
             let value = change(&mut write)?;
             let Write { db, mut news, .. } = write;
-            if news.rows.is_empty() && news.items.is_empty() {
+            let some = !news.rows.is_empty() || !news.items.is_empty();
+            let notes = some && (news.rows.is_empty() || news.rev - self.noted >= LAGS);
+            if !some {
                 // Nobody may hear of a `rev` that is not in the file.
                 news.rev = self.rev;
-            } else {
+            }
+            if notes {
                 db.prepare_cached("UPDATE host SET rev = ?")?.execute([news.rev])?;
             }
             db.commit()?;
+            if notes {
+                self.noted = news.rev;
+            }
             (value, news)
         };
         self.rev = news.rev;
@@ -641,7 +663,7 @@ impl Store {
         for g in grown {
             g.saved = streams(&g.item.body).map_or(0, str::len);
         }
-        self.rev = rev;
+        (self.rev, self.noted) = (rev, rev);
         Ok(self.pieces.wipe()?)
     }
 }
