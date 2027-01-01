@@ -332,6 +332,8 @@ fn another_window_and_the_next_start_have_the_same_order() {
         s.window.nova.act(|d| d.put_in_group(*id, Some(name)));
     }
     s.until("three heads", |s| s.all(HEADS).len() == 3);
+    // Only this window goes on by itself, so what it has to say goes out before the other one waits for it.
+    s.run(400.0);
     let mut two = s.second();
     two.until("three there", |s| s.all(HEADS).len() == 3);
     two.run(400.0);
