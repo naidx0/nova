@@ -29,8 +29,8 @@ const BESIDE: [usize; 3] = [2, 3, 4];
 const GAP: usize = 10;
 /// So many stand there at first.
 const FIRST: usize = 9;
-/// Of more sentences and more letters nobody would see anything, in a panel of the first rows and of all after them.
-const ROOM: [(usize, usize); 3] = [(9, 1_200), (7, 700), (5, 400)];
+/// So many sentences, and letters, are on a panel of the first rows and of all after them. More of them is a wall of text.
+const ROOM: [(usize, usize); 3] = [(4, 480), (3, 300), (2, 200)];
 /// So many that wait are answered on their panel. The next one comes when one of them was.
 const DECIDED: usize = 4;
 /// Given so often in four weeks, a sentence on a panel is as bright as it gets.

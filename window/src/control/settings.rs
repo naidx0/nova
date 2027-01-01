@@ -264,7 +264,7 @@ pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
     let (of, sign) = match name {
         AGENTS_MAY => (Of::Agents, Icon::MayAsks),
         "Inbox" => (Of::Letters, Icon::Inbox),
-        "While you write" => (Of::Memory, Icon::Brain),
+        "While you write" => (Of::Memory, Icon::Memories),
         PROGRAMS => (Of::Computers, Icon::Terminal),
         // The lines that the window shows.
         _ => (Of::Looks, Icon::List),
