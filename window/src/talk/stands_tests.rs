@@ -236,6 +236,80 @@ fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
     assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
 }
 
+/// Who reads further up keeps the row that they read, also when what runs under it was open and ends with a line (130, #743, storm
+/// 27). The talk fitted on its page then, and all came down by the way that they had gone up in it.
+#[test]
+fn a_talk_that_gets_shorter_than_its_page_takes_nobody_along_who_reads_further_up() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    hears(&mut t, words("The shop is right."));
+    t.n += 1;
+    let (id, n) = (ItemId::new(), t.n);
+    t.hears(id, n, Body::Call(Call { out: "ok\n".repeat(39), ..runs("npm test") }), 5_000);
+    t.s.run(1_000.0);
+    let step = *t.s.all(".told-does").last().unwrap();
+    t.s.press_with(step, PointerButton::Primary);
+    t.s.run(1_000.0);
+    t.s.wheel(".talk-scroll", -100_000.0);
+    t.s.run(600.0);
+    t.s.wheel(".talk-scroll", 10.0);
+    t.s.run(600.0);
+    t.s.over_nothing();
+    assert!(under(&t) > 50.0, "it is further up: {}", under(&t));
+    let row = t.s.all(".row-live")[0];
+    let was = t.s.rect(row)[1];
+    t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+    for picture in 0..40 {
+        t.s.frame();
+        let now = t.s.rect(row)[1];
+        assert!((now - was).abs() <= 1.0, "picture {picture}: {was} -> {now}");
+    }
+}
+
+/// A step that one shut waits under the pointer, and the line under it has one step alone. Pressed, that step stands open in its place,
+/// and the one that waited is the line, where it stood (99, #743, storm 50). It came from where the other line had been.
+#[test]
+fn a_step_that_waited_becomes_the_line_where_it_stands() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    t.s.run(1_000.0);
+    let find = |t: &Told, says: &str| {
+        let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
+        let found = all.into_iter().find(|it| t.s.window.ui.text_content(*it).contains(says));
+        found.unwrap_or_else(|| panic!("no line says {says}: {:?}", t.s.each(".talk-row")))
+    };
+    let press = |t: &mut Told, says: &str| {
+        let line = find(t, says);
+        t.s.press_with(line, PointerButton::Primary);
+    };
+    press(&mut t, "first.ts");
+    t.s.run(1_000.0);
+    t.s.over_nothing();
+    hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+    hears(&mut t, Body::Call(read("src/last.ts")));
+    t.s.run(1_000.0);
+    press(&mut t, "first.ts");
+    t.s.run(1_000.0);
+    let at = |t: &mut Told, says: &str| {
+        let line = find(t, says);
+        t.s.rect(line)[1]
+    };
+    let was = ["first.ts", "npm run shop"].map(|it| at(&mut t, it));
+    press(&mut t, "npm run shop");
+    for picture in 0..40 {
+        let now = ["first.ts", "npm run shop"].map(|it| at(&mut t, it));
+        assert!(
+            was.iter().zip(now).all(|(was, now)| (now - was).abs() <= 1.0),
+            "picture {picture}: {was:?} -> {now:?}"
+        );
+        t.s.frame();
+    }
+    let open = t.s.each(".told-came").join(" / ");
+    assert!(open.contains("npm run shop"), "and it is open: {open}");
+}
+
 /// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
 /// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
 #[test]
