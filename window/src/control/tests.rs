@@ -1612,7 +1612,11 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     s.wheel(".shop-yours", 600.0);
     s.press("#shop-dots");
     s.choose("Check everything");
-    s.until("all of it was asked", |s| s.window.nova.see::<super::Links>().0.borrow().connected.found());
+    // As the menu asks it: what was found is there, and no agent is being looked at any more.
+    s.until("all of it was asked", |s| {
+        let found = s.window.nova.see::<super::Links>().0.borrow().connected.found();
+        found && !nova_desk::connected::checking(&s.window.nova.desk)
+    });
     s.press("#shop-dots");
     assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Copy results".to_owned()));
     s.key(Key::Escape, Modifiers::default());
