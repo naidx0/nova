@@ -349,7 +349,7 @@ fn begins(nova: &mut Nova) {
     let this = takes_part(nova, &all);
     let control = match Control::of(&nova.data) {
         Ok(control) => control,
-        Err(why) => return nova.tell(format!("Nova could not ask them: {why}.")),
+        Err(why) => return nova.tell(format!("Nova couldn't reach them: {why}.")),
     };
     {
         let mut both = both();
@@ -403,18 +403,18 @@ pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Offer {
         _ => (older.to_string(), "Update them"),
     };
     let words = if strange.is_empty() {
-        format!("{who} computers have an older Nova")
+        format!("{who} computers have an older version of Nova")
     } else {
-        format!("The Nova on {} does not fit this one", words::and(strange))
+        format!("Nova on {} has an incompatible version", words::and(strange))
     };
     let later = all.iter().filter(|it| !it.here).count();
     let mut under = match later {
-        0 => "They get the newest now".to_owned(),
-        later if later == older => "They get the newest when they are back".into(),
-        _ => "They get the newest now, or when they are back".into(),
+        0 => "They will be updated now".to_owned(),
+        later if later == older => "They will be updated when they're back online".into(),
+        _ => "They will be updated now, or when they're back online".into(),
     };
     if this {
-        under += ". This computer goes last";
+        under += ". This computer is updated last";
     }
     Offer { words, under, button }
 }
@@ -422,8 +422,8 @@ pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Offer {
 /// Of the one that is older, in its own line: what its press cannot do at once.
 fn alone(it: &Behind) -> Option<&'static str> {
     match (it.here, it.strange) {
-        (false, _) => Some("Gets the newest when it is back"),
-        (_, true) => Some("Does not fit this one"),
+        (false, _) => Some("Updates when it's back online"),
+        (_, true) => Some("Incompatible version"),
         _ => None,
     }
 }
@@ -440,14 +440,14 @@ pub(super) fn button(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 
 /// What another computer has: "Nova 0.0.13", and behind it how that is beside the newest, when they differ.
 fn has(theirs: Option<&str>, away: bool, newest: Version, looked: bool, alike: bool) -> String {
-    let Some(theirs) = theirs else { return "Its version is not known yet".into() };
+    let Some(theirs) = theirs else { return "Version unknown".into() };
     let short = theirs.parse::<Version>().map_or_else(|()| theirs.to_owned(), |it| it.to_string());
-    let seen = if away { " when last seen" } else { "" };
+    let seen = if away { " when last online" } else { "" };
     let is = match beside(theirs, &newest.whole()) {
         _ if alike => "",
         Beside::Older => ", older",
         // Without a look nobody knows whether there is a newer one still.
-        _ if looked => ", the newest",
+        _ if looked => ", up to date",
         _ if newest > place::mine() => ", newer than here",
         _ => "",
     };
@@ -475,7 +475,7 @@ pub(super) enum Does {
 impl Does {
     pub fn word(self) -> &'static str {
         match self {
-            Self::Finish => "Finish now",
+            Self::Finish => "Update now",
             Self::Cancel => "Cancel",
         }
     }
@@ -485,18 +485,18 @@ impl Does {
 pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
     let say = |words: &str| Tells { words: words.into(), ..Tells::default() };
     let far = match stands {
-        Stands::Dials => return say("Asking"),
-        Stands::Away if here => return say("Asking"),
-        Stands::Away => return Tells { does: Some(Does::Cancel), ..say("Gets it when it is back") },
-        Stands::NotBack => return say("Went to change over and is not back yet"),
-        Stands::Old => return say("Its Nova is too old to be told. Update it there once"),
+        Stands::Dials => return say("Connecting"),
+        Stands::Away if here => return say("Connecting"),
+        Stands::Away => return Tells { does: Some(Does::Cancel), ..say("Updates when it's back online") },
+        Stands::NotBack => return say("Restarting to update"),
+        Stands::Old => return say("Nova is too old there to update from here. Update it on that computer once"),
         Stands::Says(it) => &it.far,
     };
     // As it stands everywhere else.
     let short = |it: &str| it.parse::<Version>().map_or_else(|()| it.to_owned(), |it| it.to_string());
     match far {
         HowNew::Rests | HowNew::Looks => say("Checking"),
-        HowNew::Getting { version, percent } => say(&format!("Getting {}, {percent}%", short(version))),
+        HowNew::Getting { version, percent } => say(&format!("Downloading {}, {percent}%", short(version))),
         HowNew::Waits { sessions, terminals, .. } => {
             let many = |n: usize, one: &str| match n {
                 0 => None,
@@ -508,26 +508,28 @@ pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
             let more = (sessions.len() > named).then(|| format!("{} more", sessions.len() - named));
             let all: Vec<_> = sessions[..named].iter().cloned().chain(more).chain(terminals.clone()).collect();
             if all.is_empty() {
-                return say("Finishes in a moment");
+                return say("Finishing the update");
             }
             let whole = words::and(sessions.iter().cloned().chain(terminals).collect());
-            let tip = Some(format!("It waits for {whole}. Finish now stops that."));
-            Tells { words: format!("Waits for {}", words::and(all)), tip, does: Some(Does::Finish) }
+            let tip = Some(format!("Waiting for {whole}. Updating now stops that."));
+            Tells { words: format!("Waiting for {}", words::and(all)), tip, does: Some(Does::Finish) }
         }
-        HowNew::Changes { version } | HowNew::Opens { version } => say(&format!("Changes over to {}", short(version))),
-        HowNew::Newest => say("Has the newest"),
-        HowNew::Bad { version } => say(&format!("{} did not open there, so the one before is back", short(version))),
+        HowNew::Changes { version } | HowNew::Opens { version } => say(&format!("Updating to {}", short(version))),
+        HowNew::Newest => say("Up to date"),
+        HowNew::Bad { version } => {
+            say(&format!("{} didn't start there, so the previous version is back", short(version)))
+        }
         HowNew::Unread { version } => {
-            say(&format!("{} cannot open the work there. Nothing was stopped", short(version)))
+            say(&format!("{} can't open the data there. Nothing was stopped", short(version)))
         }
-        HowNew::NoRoom => say("No room for it there. Make some on its disk, then try again"),
-        HowNew::Away => say("It does not reach the place with new versions. It tries again by itself"),
+        HowNew::NoRoom => say("The disk there is full. Free up space, then try again"),
+        HowNew::Away => say("Couldn't check for updates there. Nova tries again automatically"),
         HowNew::Refused { why } => {
-            Tells { tip: Some(why.clone()), ..say("Nothing was taken there. It tries again by itself") }
+            Tells { tip: Some(why.clone()), ..say("The update failed there. Nova tries again automatically") }
         }
         HowNew::Off => say("Updates are off there. Turn them on in its settings"),
-        HowNew::Cannot => say("That copy does not update itself. Get the newest there"),
-        HowNew::Other => say("Goes on there"),
+        HowNew::Cannot => say("That copy can't update itself. Download the latest version there"),
+        HowNew::Other => say("Continues there"),
     }
 }
 
@@ -556,7 +558,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let left: Vec<_> = all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && run.2)).collect();
     let this = takes_part(nova, &left);
     let one = if let ([one], false) = (&left[..], this || last) { Some(one) } else { None };
-    let offer = (left.len() + usize::from(this) > 1 && !left.is_empty() && !last).then(|| offer(&left, this, others.len() + 1));
+    let offer =
+        (left.len() + usize::from(this) > 1 && !left.is_empty() && !last).then(|| offer(&left, this, others.len() + 1));
     let well = alike && left.is_empty() && !others.is_empty() && newest == mine;
     let lines: Vec<_> = others
         .iter()
@@ -575,7 +578,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         .collect();
     ui!(retain doc, at =>
         <div class="update-others" role="status">
-            if well { <div class="settings-line settings-told update-well"><span>{format!("All on {mine}{}", if looked { ", the newest" } else { "" })}</span></div> }
+            if well { <div class="settings-line settings-told update-well"><span>{format!("All on {mine}{}", if looked { ", up to date" } else { "" })}</span></div> }
             for it in offer, key = it.button {
                 <div class="settings-line settings-told">
                     <span>{&it.words}<span class="settings-about">{&it.under}</span></span>
@@ -589,10 +592,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         if let Some((_, it, _)) = run { <span class="settings-about update-state" title={it.tip.clone()}>{&it.words}</span> }
                     </span>
                     for what in run.and_then(|it| it.1.does), key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
-                    if older.is_some() { {|doc: &mut Document, at| button(doc, at, "Update it")} }
+                    if older.is_some() { {|doc: &mut Document, at| button(doc, at, "Update")} }
                 </div>
             }
-            if last { <div class="settings-line settings-told update-last"><span>"This computer"<span class="settings-about">"Goes last"</span></span></div> }
+            if last { <div class="settings-line settings-told update-last"><span>"This computer"<span class="settings-about">"Updated last"</span></span></div> }
         </div>
     )
 }

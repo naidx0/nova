@@ -107,8 +107,8 @@ fn changes() -> Screen {
     connected(&mut s);
     s.until("its row", |s| row(s).starts_with("Antigravity, signed in"));
     chooses(&mut s, "Change account");
-    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?");
-    assert_eq!(s.says(".yes-line"), "The new one takes the place of this one, also in the Antigravity app");
+    assert_eq!(s.says(".yes-title"), "Switch Antigravity account?");
+    assert_eq!(s.says(".yes-line"), "The new account replaces this one, also in the Antigravity app");
     assert_eq!(did(&s).len(), 0, "nothing is signed out before the yes");
     s.press("#yes");
     s.until("the old one is out and the new one is asked for", |s| did(s) == ["logout", "login"]);
@@ -170,7 +170,7 @@ fn who_signed_in_is_in_while_an_answer_from_before_is_still_to_come() {
 fn who_stops_halfway_hears_that_the_old_account_is_out_and_has_a_way_back() {
     let mut s = changes();
     s.press("#yes-no");
-    s.until("what stands now", |s| s.window.nova.note() == Some("The old account is signed out"));
+    s.until("what stands now", |s| s.window.nova.note() == Some("Signed out of the old account"));
     s.until("the question has gone", |s| s.all(".yes-all").is_empty());
     s.until("its sign-in runs no more", |s| terminals(s) == 0);
     s.until("the row says so", |s| row(s).starts_with("Antigravity, not signed in"));
@@ -181,7 +181,7 @@ fn who_stops_halfway_hears_that_the_old_account_is_out_and_has_a_way_back() {
 fn a_change_that_did_not_work_says_so_and_why() {
     let mut s = changes();
     goes(&s, "no");
-    soon(&mut s, "why", |s| s.says(".yes-title") == "Antigravity did not sign in. It was stopped");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign in to Antigravity. It was stopped");
     s.press("#yes-close");
     s.run(300.0);
     assert_eq!(terminals(&s), 0);
@@ -196,7 +196,7 @@ fn nobody_is_asked_for_a_new_account_while_the_old_one_is_still_in() {
     connected(&mut s);
     chooses(&mut s, "Change account");
     s.press("#yes");
-    soon(&mut s, "why", |s| s.says(".yes-title") == "Antigravity did not sign out");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign out of Antigravity");
     assert_eq!(did(&s), ["logout"]);
 }
 
@@ -220,7 +220,7 @@ fn a_program_that_answers_slowly_has_not_failed() {
         s.jump(crate::first::AGAIN);
         s.run(200.0);
     }
-    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?", "it has not answered yet");
+    assert_eq!(s.says(".yes-title"), "Switch Antigravity account?", "it has not answered yet");
     std::fs::rename(s.folder().join("out"), s.folder().join("agents.json")).unwrap();
     s.until("the new one is asked for", |s| did(s) == ["logout", "login"]);
 }
@@ -255,8 +255,8 @@ fn grok_and_devin_change_their_account_in_the_same_way() {
         }
         s.until("its row", |s| row(s).starts_with(&format!("{label}, signed in")));
         chooses(&mut s, "Change account");
-        assert_eq!(s.says(".yes-title"), format!("Change the account of {label}?"));
-        assert_eq!(s.says(".yes-line"), "The new one takes the place of this one");
+        assert_eq!(s.says(".yes-title"), format!("Switch {label} account?"));
+        assert_eq!(s.says(".yes-line"), "The new account replaces this one");
         s.press("#yes");
         soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
         if name == "devin" {
@@ -282,7 +282,7 @@ fn devin_is_not_asked_for_a_new_account_when_it_says_that_it_did_not_sign_out() 
     s.until("its row", |s| row(s).starts_with("Devin, signed in"));
     chooses(&mut s, "Change account");
     s.press("#yes");
-    soon(&mut s, "why", |s| s.says(".yes-title") == "Devin did not sign out. You are offline");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign out of Devin. You are offline");
     assert_eq!(did(&s), ["logout"]);
     s.press("#yes-close");
     s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
@@ -299,7 +299,7 @@ fn a_new_account_of_devin_counts_once_a_talk_has_said_it() {
     s.press("#yes");
     soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
     goes(&s, "no");
-    soon(&mut s, "why", |s| s.window.nova.note() == Some("Devin did not sign in. It was stopped"));
+    soon(&mut s, "why", |s| s.window.nova.note() == Some("Couldn't sign in to Devin. It was stopped"));
     connected(&mut s);
     s.until("the row says so", |s| row(s).starts_with("Devin, not signed in"));
 }
@@ -312,7 +312,7 @@ fn sign_in_beside_a_change_that_waits_shows_the_same_terminal() {
     s.until("its terminal", |s| s.all(".term").len() == 1);
     crate::first::change::asks(&mut s.window.nova, 0, "pretend", None);
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Antigravity changes its account. Finish that first");
+    assert_eq!(s.says(".yes-title"), "Antigravity is already switching accounts. Finish that first");
     s.press("#yes-close");
     connected(&mut s);
     s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
@@ -363,7 +363,7 @@ fn who_has_no_plan_changes_the_account_there_and_the_session_goes_on() {
     assert_eq!(starts(&s), 1);
     s.press_with(s.all(".goes-on button")[0], stencil_ui::PointerButton::Primary);
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?");
+    assert_eq!(s.says(".yes-title"), "Switch Antigravity account?");
     s.press("#yes");
     soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
     goes(&s, "in");
@@ -387,7 +387,7 @@ fn an_account_at_work_is_not_taken_away() {
     connected(&mut s);
     for what in ["Change account", "Sign out"] {
         chooses(&mut s, what);
-        assert_eq!(s.says(".yes-title"), "A session works with this account. Stop it, or wait until it is done");
+        assert_eq!(s.says(".yes-title"), "A session is using this account. Stop it or wait until it's done");
         s.press("#yes-close");
         s.run(300.0);
     }
@@ -405,9 +405,11 @@ fn what_the_engine_does_not_take_signs_nobody_out() {
     let rows = vec![nova_model::Row::Thing(rests)];
     s.window.nova.act(|d| d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false }));
     chooses(&mut s, "Change account");
-    assert_eq!(s.says(".yes-title"), "Change the account of Antigravity?");
+    assert_eq!(s.says(".yes-title"), "Switch Antigravity account?");
     s.press("#yes");
-    s.until("why", |s| s.says(".yes-title").starts_with("A session works with this account."));
+    s.until("why", |s| {
+        s.says(".yes-title").starts_with("A session is using this account. Stop it, or wait until it's done.")
+    });
     assert_eq!((terminals(&s), did(&s).len()), (0, 0));
 }
 
@@ -430,7 +432,9 @@ fn who_closes_the_terminal_while_it_signs_in_hears_that_it_did_not() {
     s.until("its terminal", |s| s.all(".term").len() == 1);
     let front = s.window.nova.desk.front().thing().unwrap();
     s.window.nova.act(|d| d.settle(front, true));
-    soon(&mut s, "why", |s| s.window.nova.note() == Some("Antigravity did not sign in. The sign-in did not finish"));
+    soon(&mut s, "why", |s| {
+        s.window.nova.note() == Some("Couldn't sign in to Antigravity. The sign-in did not finish")
+    });
     assert_eq!((terminals(&s), did(&s).len()), (0, 2));
 }
 
@@ -503,10 +507,10 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
 #[test]
 fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
     for (says, note) in [
-        ("error sending request for url\n", "Devin did not sign out. You are offline"),
-        ("Error: the vault said no\n", "Devin did not sign out"),
+        ("error sending request for url\n", "Couldn't sign out of Devin. You are offline"),
+        ("Error: the vault said no\n", "Couldn't sign out of Devin"),
         // Silence is no proof.
-        ("", "Devin did not sign out"),
+        ("", "Couldn't sign out of Devin"),
     ] {
         let mut s = one("devin", "Devin", true);
         std::fs::write(s.folder().join("sticks"), says).unwrap();
@@ -555,7 +559,7 @@ fn a_sign_out_without_a_word_counts_once_a_talk_has_said_it() {
             connected(&mut s);
             s.until("the row says so", |s| row(s).starts_with("Devin, not signed in"));
         } else {
-            soon(&mut s, "so", |s| s.window.nova.note() == Some("Nova cannot tell whether Devin signed out"));
+            soon(&mut s, "so", |s| s.window.nova.note() == Some("Couldn't confirm that Devin signed out"));
             assert_eq!(terminals(&s), 1);
         }
     }
@@ -610,7 +614,7 @@ fn pictures_of_a_change() {
     let mut s = changes();
     looks(&mut s, "2-signs-in");
     goes(&s, "no");
-    soon(&mut s, "why", |s| s.says(".yes-title").starts_with("Antigravity did not sign in"));
+    soon(&mut s, "why", |s| s.says(".yes-title").starts_with("Couldn't sign in to Antigravity"));
     looks(&mut s, "5-went-wrong");
     let mut s = changes();
     goes(&s, "in");

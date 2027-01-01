@@ -83,7 +83,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     </div>
                 }
             } else if all.len() > 1 {
-                <button id="may-each" class="act bare" on:click={press(|n| { n.my::<Each>().0 = true; n.changed(nova_desk::Show::Control); })}>"Choose for each computer"</button>
+                <button id="may-each" class="act bare" on:click={press(|n| { n.my::<Each>().0 = true; n.changed(nova_desk::Show::Control); })}>"Set for each computer"</button>
             }
             if !lasting.is_empty() {
                 <h4 class="head may-head">"Always allowed"</h4>

@@ -73,7 +73,7 @@ fn waits(s: &mut Screen) {
     used(s, "Opus 5.6", "say Nine fields are ready.");
     plays(s, &[(ASKED, "limit 90"), (MORE, "limit 90")]);
     s.say(ASKED);
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     s.say(MORE);
     s.until("both", |s| s.says(".pane.on").contains(MORE));
     s.run(300.0);
@@ -118,7 +118,7 @@ fn what_waits_at_a_limit_goes_on_with_the_other_agent_at_one_press() {
         [2, 1],
         "once by the plan that is used up, and once by the new one"
     );
-    assert!(!s.says(".pane.on").contains("Plan opens") && s.all(WAY).is_empty());
+    assert!(!s.says(".pane.on").contains("Plan resets") && s.all(WAY).is_empty());
     let pick = s.window.nova.desk.pick_of(s.window.nova.here().unwrap()).unwrap();
     assert_eq!((&*pick.agent, pick.model.as_deref()), ("codex", Some("GPT-6.1 Terra")));
 }
@@ -127,7 +127,7 @@ fn each(s: &Screen) -> bool {
     s.window.ui.attr(s.one("#each-time"), "aria-checked").is_some_and(|it| it.text().as_deref() == Some("true"))
 }
 
-const NOTE: &str = "The plan of Claude Code is used up. Codex goes on.";
+const NOTE: &str = "Claude Code reached its plan limit. Codex continues.";
 
 /// The line to tick stands beside the one press. From then on nobody has to press anything, and it is taken back behind the dots
 /// of the plan.
@@ -141,7 +141,7 @@ fn each_time_is_ticked_once_and_taken_back_in_usage() {
     s.run(400.0);
     assert_eq!(
         (s.each(".agent-one b"), s.says("#each-time")),
-        (vec!["Codex".into()], "Each time this plan is used up".into())
+        (vec!["Codex".into()], "Each time this plan reaches its limit".into())
     );
     assert!(!each(&s), "nobody chose it");
     s.press("#each-time");
@@ -166,12 +166,12 @@ fn each_time_is_ticked_once_and_taken_back_in_usage() {
     s.press("#usage");
     s.until("the page", |s| !s.all("[id^=\"beside-more-claude\"]").is_empty());
     s.press("[id^=\"beside-more-claude\"]");
-    s.choose("When this plan is used up");
+    s.choose("When this plan reaches its limit");
     s.run(400.0);
     assert!(each(&s) && s.says(".agents-on .head") == "Each time, go on with");
     s.press("#each-time");
     s.run(300.0);
-    assert!(!each(&s) && s.says(".agents-on .head") == "Go on with", "it stays open and says so");
+    assert!(!each(&s) && s.says(".agents-on .head") == "Continue with", "it stays open and says so");
     s.window.nova.act(|d| d.look_again());
     s.run(600.0);
     assert_eq!(chosen(&s), None);
@@ -305,10 +305,10 @@ fn when_the_other_agent_cannot_begin_all_waits_again_and_one_line_says_why() {
     s.window.nova.act(|d| d.pick(thing, broken));
     s.run(200.0);
     s.press(".pane.on .switch-now");
-    s.until("why", |s| s.says(".pane.on .talk").contains("Codex could not begin. Codex is not signed in."));
-    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan opens") && s.each(WAY).len() == 1);
+    s.until("why", |s| s.says(".pane.on .talk").contains("Codex couldn't start. Codex is not signed in."));
+    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan resets") && s.each(WAY).len() == 1);
     s.run(1_000.0);
-    assert!(s.says(".pane.on .talk-does").contains("Plan opens") && speaks(&s).is_empty());
+    assert!(s.says(".pane.on .talk-does").contains("Plan resets") && speaks(&s).is_empty());
     assert!(s.says(".pane.on").contains(ASKED) && s.says(".pane.on").contains(MORE));
     assert_eq!(s.window.nova.desk.pick_of(thing).unwrap().agent, "claude");
     assert_eq!([ASKED, MORE].map(|it| told(&s, it)), [1, 0], "nobody asked the first one again");
@@ -330,7 +330,7 @@ fn nothing_beside_the_way_is_cut_in_a_narrow_window() {
         plays(&s, &[(ASKED, "limit 1600")]);
         used(&mut s, "Opus 5.6", "say Ready.");
         s.say(ASKED);
-        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+        s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
         s.shots(&format!("65-13-tomorrow-{}", all.len()), &[(480.0, 640.0)], 400.0);
         for wide in [480.0, 560.0, 860.0] {
             s.window.ui.set_viewport(wide, 800.0, 1.0);
@@ -386,7 +386,7 @@ fn pictures_of_the_way_to_another_agent() {
     let mut s = with(&["claude", "codex"]);
     quiet(&mut s);
     s.say(ASKED);
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     pictures_of(&mut s, "1-waits");
     if !s.all(".pane.on .past-more").is_empty() {
         s.press(".pane.on .past-more");
@@ -406,7 +406,7 @@ fn pictures_of_several_other_agents() {
     let mut s = with(&["claude", "codex", "antigravity", "grok", "omp", "devin", "opencode"]);
     quiet(&mut s);
     s.say(ASKED);
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     pictures_of(&mut s, "4-several");
     if !s.all(WAY).is_empty() {
         s.press(WAY);
@@ -455,7 +455,7 @@ fn pictures_of_accounts_and_other_agents() {
     s.run(200.0);
     s.window.nova.act(|d| d.begin_with(0, "claude"));
     s.say(ASKED);
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     s.press(WAY);
     pictures_of(&mut s, "9-accounts-open");
 }
@@ -499,13 +499,13 @@ fn pictures_of_one_that_cannot_begin() {
     let mut s = with(&["claude", "codex"]);
     quiet(&mut s);
     s.say(ASKED);
-    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("until when", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     let thing = s.window.nova.here().unwrap();
     let broken = nova_model::Pick { agent: "codex".into(), model: Some("broken".into()), effort: None };
     s.window.nova.act(|d| d.pick(thing, broken));
     s.run(200.0);
     s.press(".pane.on .switch-now");
-    s.until("why", |s| s.says(".pane.on .talk").contains("could not begin"));
-    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan opens"));
+    s.until("why", |s| s.says(".pane.on .talk").contains("couldn't start."));
+    s.until("it waits again", |s| s.says(".pane.on .talk-does").contains("Plan resets"));
     pictures_of(&mut s, "12-cannot-begin");
 }

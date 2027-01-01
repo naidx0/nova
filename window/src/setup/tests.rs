@@ -48,9 +48,11 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
         ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
             it.engine = Some(runs.clone())
         }),
-        ("Now on 0.0.9", "You have the newest version", &|it| it.new = Some(v)),
-        ("No room for the update", "No room for the update", &|it| it.line = Line::Full("full".into())),
-        ("Update did not come", "Update could not be checked. Nova tries again by itself", &|it| {
+        ("Now on 0.0.9", "Nova is up to date", &|it| it.new = Some(v)),
+        ("Not enough disk space for the update", "Not enough disk space for the update", &|it| {
+            it.line = Line::Full("full".into())
+        }),
+        ("Update failed", "Couldn't check for updates. Nova tries again automatically", &|it| {
             it.line = Line::Refused { why: "why".into(), long: true }
         }),
         ("0.0.9 did not open here", "0.0.9 did not open here", &|it| it.back = Some((v, false))),
@@ -90,7 +92,7 @@ fn that_a_new_one_did_not_open_goes_from_the_bottom_line_at_a_press_and_stays_in
     let said = s.window.nova.my::<Said>();
     (said.back, said.look) = (Some((Version(0, 0, 9), false)), Look::Looked(crate::nova::now()));
     s.run(48.0);
-    let words = format!("0.0.9 did not open here, so {} is back", super::place::built());
+    let words = format!("0.0.9 didn't start, so {} is back", super::place::built());
     assert_eq!(s.says(".foot-news"), format!("{words}OK"));
     s.press("#news-does");
     s.run(48.0);
@@ -162,7 +164,7 @@ fn no_button_about_updates_is_ever_dead() {
         // Below as well one sees what can be pressed: the one that brings the new version most of all.
         assert_eq!(s.each(".foot-news .act.main"), filled, "{name}");
         let words = s.each(".foot-news .act.bare");
-        assert_eq!(words, if name == "new" { vec!["What is new"] } else { vec![] }, "{name}");
+        assert_eq!(words, if name == "new" { vec!["What's new"] } else { vec![] }, "{name}");
         assert_eq!(s.rect(s.one(".foot"))[3], height, "{name}: the line keeps its height");
         for it in s.all(".foot-news .act") {
             let ([_, y, _, h], [_, top, _, all]) = (s.rect(it), s.rect(s.one(".foot")));
@@ -229,10 +231,10 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     let runs =
         |threads, programs: &[&str]| Runs { threads, programs: programs.iter().map(|it| (*it).into()).collect() };
     let words = |it: Runs, sessions: &[&str]| it.words(sessions.iter().map(|it| (*it).into()).collect());
-    assert_eq!(words(runs(1, &[]), &["Fix the login"]), "The update waits for Fix the login");
-    assert_eq!(words(runs(1, &["node"]), &["Fix the login"]), "The update waits for Fix the login and node");
-    assert_eq!(words(runs(2, &["node", "top"]), &["One", "Two"]), "The update waits for One, Two and 2 more");
-    assert_eq!(words(runs(2, &[]), &["One"]), "The update waits for 2 sessions", "one works that has no row");
+    assert_eq!(words(runs(1, &[]), &["Fix the login"]), "The update is waiting for Fix the login");
+    assert_eq!(words(runs(1, &["node"]), &["Fix the login"]), "The update is waiting for Fix the login and node");
+    assert_eq!(words(runs(2, &["node", "top"]), &["One", "Two"]), "The update is waiting for One, Two and 2 more");
+    assert_eq!(words(runs(2, &[]), &["One"]), "The update is waiting for 2 sessions", "one works that has no row");
 
     let mut s = Screen::new();
     super::waits(&mut s.window.nova, Some(runs(0, &["node"])));
@@ -247,14 +249,14 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     s.run(48.0);
     assert!(s.all(".foot-news").is_empty(), "it was said");
     s.sheet("computers");
-    s.until("the way to it", |s| s.says("#update-now") == "Finish now");
+    s.until("the way to it", |s| s.says("#update-now") == "Update now");
     assert!(s.text().contains("It finishes when 1 program is done"));
     // On a Mac each thing that Nova may do there says how it stands, too.
     let about = s.one(".update-stands[role=status]");
     let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
     assert_eq!(
         names.as_deref(),
-        Some("The update waits for top. Finish now stops that."),
+        Some("The update is waiting for top. Finish now stops that."),
         "the names are under the pointer"
     );
     s.press("#update-now");
@@ -344,7 +346,7 @@ fn a_link_from_outside_shows_what_it_names_and_waits_for_the_list() {
     links(&mut s.window.nova, &link);
     s.until("the first session", |s| s.window.nova.here() == Some(one));
     links(&mut s.window.nova, &["nova://000000".into()]);
-    s.until("that it is gone", |s| s.window.nova.note() == Some("It is not here any more"));
+    s.until("that it is gone", |s| s.window.nova.note() == Some("No longer available"));
     assert_eq!(s.window.nova.here(), Some(one));
 
     // One that starts the window is there before anything else is.
