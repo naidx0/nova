@@ -27,9 +27,9 @@ mod card;
 pub mod change;
 pub mod edge;
 #[cfg(test)]
-mod sides_tests;
-#[cfg(test)]
 mod read_tests;
+#[cfg(test)]
+mod sides_tests;
 #[cfg(test)]
 mod tests;
 pub mod unsent;
@@ -1043,11 +1043,11 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     };
     let row = ui!(retain doc, at =>
         <div class={format!("session {light}")} class:from-top={lines != Lines::Three && !tile} class:sleeps={sleeps.is_some()} class:on={here} class:naming-it={naming}
-            on:pointerenter={move |doc: &mut Document, _: &mut Event| {
+            // Not when it enters: a row that goes to its new place comes under a pointer that lies still.
+            on:pointermove={move |doc: &mut Document, _: &mut Event| {
                 let on = of.clone();
                 soon(doc, move |n| card::over(n, id, on));
             }}
-            on:pointermove={|doc: &mut Document, _: &mut Event| soon(doc, card::moved)}
             on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| card::out(n, id))}
             on:pointerdown={|doc: &mut Document, _: &mut Event| soon(doc, card::hush)}
             on:focusin={move |doc: &mut Document, ev: &mut Event| if doc.matches(ev.target, ":focus-visible") {

@@ -48,7 +48,12 @@ pub struct Rests {
     hushed: Option<ThingId>,
 }
 
+/// The pointer moves over this one.
 pub fn over(nova: &mut Nova, id: ThingId, line: String) {
+    let it = nova.see::<Rests>();
+    if !it.keyed && it.on.as_ref().is_some_and(|(on, _)| *on == id) {
+        return moved(nova);
+    }
     // It would lie under what is held.
     if moving::is_held(nova) {
         return away(nova);
@@ -87,7 +92,7 @@ pub fn hush(nova: &mut Nova) {
 }
 
 /// It moves on the same one. That draws nothing.
-pub fn moved(nova: &mut Nova) {
+fn moved(nova: &mut Nova) {
     let due = nova.clock + AFTER;
     if nova.see::<Rests>().on.is_some() && !nova.see::<Rests>().said {
         nova.quiet::<Rests>().due = due;

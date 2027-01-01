@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use nova_desk::{Left as Line, Lines};
-use nova_model::{Down, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId};
+use nova_model::{
+    Down, Host, HostId, Kind, Mark, Ms, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
 
 use crate::tests::Screen;
@@ -251,8 +253,12 @@ fn no_row_moves_while_the_keyboard_is_in_the_list() {
     s.window.ui.focus(line);
     s.key(Key::Down, Modifiers::default());
     let before = rows(&mut s);
+    let at = s.window.ui.focused().and_then(|it| s.window.ui.attr(it, "id")?.text().map(|it| it.to_string()));
+    assert!(at.as_ref().is_some_and(|it| it.ends_with(&before[3].0.to_string())), "{at:?}");
     crowd.change(&mut s, 12, |it, now| (it.mark, it.line, it.moment) = (Mark::Asks, LONG.into(), Some(now)));
     s.run(600.0);
+    let now = s.window.ui.focused().and_then(|it| s.window.ui.attr(it, "id")?.text().map(|it| it.to_string()));
+    assert_eq!(now, at, "the keyboard stays with its session");
     let order = |all: &[(ThingId, [i32; 4])]| all.iter().map(|it| it.0).collect::<Vec<_>>();
-    assert_eq!(order(&rows(&mut s)), order(&before), "the next key down goes to another session than the one under it");
+    assert_eq!(order(&rows(&mut s)), order(&before), "the rows go from under the eye of who reads them by key");
 }
