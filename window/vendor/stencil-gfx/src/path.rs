@@ -1440,6 +1440,11 @@ impl PathStore {
 			.map(|buffer| gpu::Bind::buffer(buffer, 0, buffer.size()))
 	}
 
+	/// Nova: what it takes on the card.
+	pub(crate) fn bytes(&self) -> u64 {
+		self.buffer.as_ref().map_or(0, gpu::Buffer::size)
+	}
+
 	/// Whether paths can be kept: the device binds the rows and the GPU had
 	/// room for them. Without it every path is encoded with the frame that
 	/// draws it.
@@ -1801,6 +1806,26 @@ mod tests {
 		store.full = true;
 		store.begin_frame(&gpu.device);
 		assert_eq!((store.epoch(), store.next), (1, 1), "rotation starts a distinct generation");
+	}
+
+	/// Nova: one that is full is followed by one twice as large, and the
+	/// largest by another of its size.
+	#[test]
+	fn nova_a_store_of_outlines_is_as_large_as_it_has_to_be() {
+		let gpu = crate::Gpu::new().unwrap();
+		let mut store = PathStore::new(&gpu.device);
+		if !store.keeps() {
+			return;
+		}
+		let mut sizes = vec![store.bytes()];
+		for _ in 0..6 {
+			// A picture that it has room for changes nothing.
+			store.begin_frame(&gpu.device);
+			store.full = true;
+			store.begin_frame(&gpu.device);
+			sizes.push(store.bytes());
+		}
+		assert_eq!(sizes, [512, 1024, 2048, 4096, 4096, 4096, 4096].map(|it| it << 10));
 	}
 
 	#[test]
