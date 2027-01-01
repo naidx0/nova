@@ -104,8 +104,16 @@ fn site(name: &str) -> What {
 }
 
 fn agent(name: &str, label: &str, signed_in: Option<bool>) -> AgentInfo {
-    let version = Some("1.0.0".into());
-    AgentInfo { name: name.into(), label: label.into(), version, signed_in, says_who: true, ..AgentInfo::default() }
+    let (version, can) = (Some("1.0.0".into()), Can { signs_out: true, ..Can::default() });
+    AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version,
+        signed_in,
+        can,
+        says_who: true,
+        ..AgentInfo::default()
+    }
 }
 
 fn accounts(all: &[(&str, &str, Option<bool>)]) -> Option<Accounts> {
@@ -462,11 +470,8 @@ fn a_press_with_an_older_engine_here_goes_to_one_that_knows_it() {
 #[test]
 fn an_agent_without_a_command_for_it_hears_no_word() {
     let mut it = All::new(1);
-    let can = |signs_out| Can { signs_out, ..Can::default() };
-    it.all[MAC].agents = vec![
-        AgentInfo { can: can(true), ..agent("codex", "Codex", Some(true)) },
-        AgentInfo { can: can(false), ..agent("omp", "OMP", Some(true)) },
-    ];
+    let omp = AgentInfo { can: Can::default(), ..agent("omp", "OMP", Some(true)) };
+    it.all[MAC].agents = vec![agent("codex", "Codex", Some(true)), omp];
     it.rest();
     for name in ["codex", "omp"] {
         it.app.desk.sign_out(&What::Agent(name.into()), &[MAC]);
