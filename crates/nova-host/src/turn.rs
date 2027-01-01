@@ -1851,8 +1851,10 @@ impl Worker {
         self.ahead = true;
         let came = self.ready(&pick, folder, None).await;
         self.ahead = false;
-        if !matches!(came, Started::Yes) {
-            self.let_go();
+        let reads = self.host.core().opened == Some(self.thing);
+        match &mut self.live {
+            Some(live) if matches!(came, Started::Yes) => live.ahead = !reads,
+            _ => self.let_go(),
         }
     }
 
@@ -2096,7 +2098,7 @@ impl Worker {
         let early = self.live.as_ref().is_some_and(|l| l.early.is_some() || l.ahead);
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
         let inside = Instant::now() + host.limits.inside;
-        let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen);
+        let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen.min(host.limits.fresh));
         let rest_services = Instant::now() + host.limits.unused();
         let answers = Instant::now() + RECEIPT;
         let tidy = Instant::now() + host.limits.tidy;
@@ -2292,6 +2294,7 @@ impl Worker {
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
                         tight = Instant::now() + host.limits.tight;
+                        unseen = unseen.max(Instant::now() + host.limits.wakes);
                         if !owes {
                             wakes = Instant::now() + host.limits.wakes;
                         }
@@ -2345,7 +2348,7 @@ impl Worker {
                 }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
                 () = sleep_until(unseen), if idle && thing != host.nova => {
-                    let stays = host.stays_unseen(thing, rests);
+                    let stays = host.stays_unseen(thing, rests).await;
                     unseen = if stays > Instant::now() {
                         stays
                     } else {
@@ -4705,12 +4708,19 @@ impl Host {
     }
 
     /// Until when one that rests since then stays though no window shows it.
-    fn stays_unseen(&self, thing: ThingId, rests: Instant) -> Instant {
+    async fn stays_unseen(self: &Arc<Self>, thing: ThingId, rests: Instant) -> Instant {
         if self.shows(thing) {
             return Instant::now() + self.limits.unseen;
         }
+        if let Some(stays) = self.stays_for_who_comes_back(thing, rests) {
+            return stays;
+        }
         let gone = self.core().sight.get(&thing).map_or(rests, |it| it.at.max(rests));
-        self.stays_for_who_comes_back(thing, rests).unwrap_or(gone + self.limits.unseen)
+        // Only where it would begin again for who opens its answer, see `Host::brings_back`, and not for who is quick to do that.
+        let late = self.core().comes_late;
+        let fresh = late && self.write(Keep::Soon, |w| news(w, thing, self.limits.news)).is_ok_and(|it| it.is_some());
+        let back = fresh && !self.is_short() && spawn_blocking(self.limits.spare).await.unwrap_or(false);
+        gone + if back { self.limits.fresh.min(self.limits.unseen) } else { self.limits.unseen }
     }
 
     /// The same for one that somebody goes to and fro with. It would begin anew each time, so it has as long since it was
@@ -4738,12 +4748,31 @@ impl Host {
     pub(crate) fn rests(&self, thing: ThingId, on: bool) {
         if on {
             self.feels();
+            let rested = &mut self.core().rested;
+            rested.retain(|it| *it != thing);
+            rested.push(thing);
+            let over = rested.len().saturating_sub(self.limits.ready);
+            rested.drain(..over);
         }
         self.ready.send_modify(|all| {
             all.retain(|it| *it != thing);
             all.extend(on.then_some(thing));
         });
     }
+}
+
+/// An answer to the person that came not long ago and that nobody has seen: who would answer there next, and for how long it has
+/// waited. Where agents talk to each other, or a routine or another program began it, the next words come from them, and they open
+/// nothing before.
+pub(crate) fn news(w: &mut Write, thing: ThingId, lately: Duration) -> Result<Option<(Soon, Duration)>> {
+    let new = |it: &Thing| it.mark == Mark::Fresh && !it.inside && it.spoke.is_some();
+    let Some(it) = w.thing(thing)?.filter(new) else { return Ok(None) };
+    let Kind::Thread { pick: Some(pick) } = it.kind else { return Ok(None) };
+    if w.chain(thing)?.hops > 0 {
+        return Ok(None);
+    }
+    let waited = Duration::from_millis(w.now.saturating_sub(it.touched).max(0) as u64);
+    Ok(Some((Soon { thing, workspace: it.workspace, pick }, waited)).filter(|_| waited <= lately))
 }
 
 /// Whether the agent of this session may begin because somebody writes there: it goes on with a talk that it knows, and
@@ -4966,7 +4995,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use nova_model::WorkspaceId;
-    use nova_store::Store;
+    use nova_store::{Chain, Store};
 
     /// Whether two commands are the same is read from it. Which file was changed first says nothing more.
     #[test]
@@ -5144,6 +5173,36 @@ mod tests {
             tools::waits_no_more(w, it, "is done")?;
             self.rested(w)
         }
+    }
+
+    /// Whose agent is back when somebody opens their session, and may go soon before: only where the person writes next.
+    #[test]
+    fn an_answer_is_new_where_the_person_would_write_next() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let cases: [(&str, u32, fn(&mut Thing)); 7] = [
+            ("new", 0, |_| ()),
+            ("read", 0, |it| it.mark = Mark::Seen),
+            ("of long ago", 0, |it| it.touched -= 61_000),
+            ("of a helper inside a turn", 0, |it| it.inside = true),
+            ("where the person never spoke", 0, |it| it.spoke = None),
+            ("to another agent", 1, |_| ()),
+            ("where nobody answers", 0, |it| it.kind = Kind::Thread { pick: None }),
+        ];
+        store.write(Keep::Soon, |w| {
+            let all = Sessions::new(w, cases.len())?;
+            for (id, (what, hops, change)) in all.all.iter().zip(cases) {
+                let mut it = w.thing(*id)?.unwrap();
+                (it.mark, it.spoke) = (Mark::Fresh, Some(it.touched));
+                change(&mut it);
+                w.put_thing(it)?;
+                w.set_chain(*id, Chain { hops, ..w.chain(*id)? })?;
+                let is = news(w, *id, Duration::from_secs(60))?.is_some();
+                assert_eq!(is, what == "new", "an answer {what}");
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Each of two left a command that goes on, and each asked the other. While both run nobody wakes anybody.

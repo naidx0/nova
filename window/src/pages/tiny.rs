@@ -1,7 +1,7 @@
 //! A small page that an agent wrote into its answer. It stands there as a still picture until the pointer or the keyboard
 //! comes to it: then it is alive in its place, and a press that was quicker is felt as soon as it is there. From then on it
-//! stays as the person left it while its talk is open. Out of sight it sleeps with all it has. How it is shut in is told in
-//! `nova_pages::shut_in`.
+//! stays as the person left it while its talk is open. Out of sight it sleeps with all it has, and one that the pointer only
+//! passed goes after half an hour. How it is shut in is told in `nova_pages::shut_in`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -181,6 +181,10 @@ struct Runs {
     by: By,
     /// Somebody looks at it, or could.
     seen: bool,
+    /// When nobody did any more.
+    left: f64,
+    /// A hand pressed or typed in it.
+    used: bool,
 }
 
 impl Runs {
@@ -197,6 +201,8 @@ impl Runs {
             shown: false,
             by: By::Near,
             seen: true,
+            left: 0.0,
+            used: false,
         }
     }
 }
@@ -831,10 +837,18 @@ fn unpacks(nova: &mut Nova, key: Key) {
     });
 }
 
-/// Before each picture. One that stands there needs no other copy of itself.
-pub fn rests(nova: &mut Nova) {
-    let now = nova.clock;
+/// Before each picture. One that stands there needs no other copy of itself. And a page in which nobody did anything gives its
+/// place back once it is out of sight for as long as a tab may be: it would keep 31 MB, and where no other page is open the whole
+/// engine. Gives when that is due for the next one.
+pub fn rests(nova: &mut Nova) -> Option<f64> {
+    let (now, alone) = (nova.clock, nova_pages::alone().as_secs_f64());
     nova.quiet::<super::Web>().tiny.dots.rests(now, |_| false);
+    let passed = seen(nova).tiny.lives.iter().filter(|it| !it.seen && !it.used && !it.ends);
+    let (at, id) = passed.map(|it| (it.left + alone, it.id)).min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if at <= now {
+        ends(nova, id);
+    }
+    Some(at.max(now))
 }
 
 struct Still {
@@ -958,7 +972,7 @@ fn wakes(nova: &mut Nova, is: Wants, at: NodeId, by: By) {
     let Some(runs) = tiny.lives.last_mut() else { return };
     runs.at = Some(at);
     if by != By::Near {
-        runs.by = by;
+        (runs.by, runs.used) = (by, true);
     }
     if runs.loaded {
         sits(nova, page);
@@ -1016,6 +1030,7 @@ pub fn hear(nova: &mut Nova, id: PageId, says: &Says) -> bool {
         // One that only sits for its picture takes the keys from nobody.
         Says::Focus(on) => {
             runs.keys = *on && live;
+            runs.used |= runs.keys;
             if runs.keys {
                 does(nova, "keys", |pages| pages.keyboard(Some(id)));
                 nova.later(|doc, _| doc.blur());
@@ -1156,7 +1171,8 @@ pub fn beat(doc: &mut Document, nova: &Nova) {
             hand(doc, move |n| closes(n, id));
         } else if there != runs.seen {
             hand(doc, move |n| {
-                web(n).tiny.of(id).into_iter().for_each(|it| it.seen = there);
+                let now = n.clock;
+                web(n).tiny.of(id).into_iter().for_each(|it| (it.seen, it.left) = (there, now));
                 if !there {
                     after(n, LEFT, move |n| looks(n, id));
                 }
@@ -1479,6 +1495,46 @@ mod tests {
         });
         s.until("it is over", |s| alive(s).is_empty());
         assert_eq!(seen(&s.window.nova).closed, [PageId(11)]);
+    }
+
+    /// The pointer went over it on its way to something else, and nobody did anything in it. It slept there for as long as its talk
+    /// was open, with 31 MB, and kept the whole engine for itself. One in which somebody did something stays as they left it.
+    #[test]
+    fn a_small_page_that_the_pointer_only_passed_goes_after_half_an_hour_out_of_sight() {
+        for used in [false, true] {
+            let mut s = stand(&format!("{PAGE}\n{}", "Much to read.\n\n".repeat(120)));
+            let button = s.one(".inlay-use");
+            s.over(button);
+            s.run(100.0);
+            loads(&mut s, 11);
+            if used {
+                // The engine says that the person pressed there.
+                hears(&mut s, 11, Says::Focus(true));
+            }
+            s.over_nothing();
+            s.wheel(".talk-scroll", 1e6);
+            s.run(300.0);
+            s.jump(1_790.0);
+            s.run(300.0);
+            assert_eq!(alive(&s), [11], "somebody may come back to it");
+            s.jump(20.0);
+            s.run(300.0);
+            if used {
+                assert_eq!(alive(&s), [11], "what they did there is gone");
+                continue;
+            }
+            s.until("its place is free again", |s| alive(s).is_empty());
+            assert_eq!(seen(&s.window.nova).closed, [PageId(11)]);
+            s.wheel(".talk-scroll", -1e6);
+            s.run(300.0);
+            let high = s.rect(s.one(".inlay"))[3];
+            assert_eq!((high, s.all(".inlay-none").len(), s.all(".inlay-lives").len()), (140.0, 0, 0), "its picture");
+            let button = s.one(".inlay-use");
+            s.over(button);
+            s.run(100.0);
+            loads(&mut s, 12);
+            assert_eq!(alive(&s), [12], "and it is there again for who comes to it");
+        }
     }
 
     #[test]
