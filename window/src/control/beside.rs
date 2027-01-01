@@ -205,6 +205,7 @@ pub fn opens(nova: &mut Nova, of: ThingId, then: impl FnOnce(&mut Nova) + 'stati
 fn begins(nova: &mut Nova) {
     hint::forgets(nova);
     change(nova, |page, d| {
+        page.remembers(d);
         page.leave();
         d.hold_needs(false);
         d.look_for(|it| {
@@ -364,8 +365,18 @@ pub fn by_fingers(doc: &mut Document, ev: &mut Event) {
     }
 }
 
-/// What stands over its lines: what it is, how many, and the ways to its other places. At the side it is the way back while
-/// one reads.
+/// The field for that stands in the head.
+fn looks_for(nova: &Nova, page: &Page) -> bool {
+    page.finds || !nova.desk.came().look.words.is_empty()
+}
+
+/// The way back stands there, and not at what one reads.
+pub fn has_back(nova: &Nova, page: &Page) -> bool {
+    session(nova).is_some() && (is_aside(nova) || !looks_for(nova, page))
+}
+
+/// What stands over its lines: what it is, how many, and the ways to its other places. While one reads it is
+/// the way back.
 pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let over = at(nova).is_none_or(|it| it.1 == At::Over);
     let lines = table::lines(&nova.desk, page);
@@ -376,8 +387,9 @@ pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeI
         false => came::EVERYTHING,
     };
     let key = crate::keys::here("Ctrl+0");
-    let reads = !over && page.reading();
-    let finds = !reads && (page.finds || !nova.desk.came().look.words.is_empty());
+    // Over the box one reads on while one looks for something, and its field stays.
+    let finds = looks_for(nova, page) && (over || !page.reading());
+    let reads = page.reading() && !finds;
     let lists = !reads && !finds;
     ui!(retain doc, host => <div class="small-head">
         if finds { <div class="small-find">{|doc: &mut Document, at| came::field(doc, at, nova, page)}</div> }

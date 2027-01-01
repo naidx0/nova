@@ -1377,6 +1377,28 @@ async fn what_is_written_in_an_old_session_goes_to_nobody_who_has_signed_out() {
     assert_eq!(starts(at).len(), 2, "the old program had it");
 }
 
+/// Somebody signs out just as a turn ends, and sends the next one. A session finds that by itself, and did so before it heard that
+/// nobody is in there any more: one of ten times on a busy computer.
+#[tokio::test]
+async fn what_is_sent_right_after_signing_out_goes_to_no_program_of_the_account_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    fs::write(at.join("holds-ends"), thing.to_string()).unwrap();
+    says(&mut w, thing, "say One").await;
+    while !at.join("held-ends").exists() {
+        w.wait(5).await;
+    }
+    w.ok(out()).await;
+    w.say(thing, "say Two").await;
+    fs::remove_file(at.join("holds-ends")).unwrap();
+    w.ended(thing, 2).await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
 /// Nova types the command that signs out in a new terminal, as the window has it do. What came of it.
 async fn types(at: &Path, w: &mut Window) -> Vec<String> {
     let mut asks = begins(at, w, "echo Goodbye").await;

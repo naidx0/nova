@@ -520,6 +520,20 @@ fn what_another_computer_had_is_known_after_a_restart_while_it_sleeps() {
     assert!(!two.list.stands(d, Line::GitHub).about.is_empty() && !nick.is_empty());
 }
 
+/// Somebody opens Nova and goes to the Connections at once, while its engine only begins. "Nova's engine is not answering. Try
+/// again" stood there and stayed, also when it was there for long.
+#[test]
+fn who_opens_the_connections_before_the_engine_is_there_has_all_of_them_once_it_is() {
+    let mut two = Two::new(&["Mac", "Desk"]);
+    two.set(MAC, Kind::Plugin, Good);
+    two.app.close_and_open(&mut two.all);
+    two.app.desk.ask_server(servers::AskServer::Plugins);
+    assert!(two.app.desk.added.is_none(), "nobody added anything");
+    two.arrives();
+    two.arrives();
+    assert_eq!(two.app.desk.plugins.len(), 1, "and nobody has to press for it");
+}
+
 /// Somebody who is only in one session of another person is told of none of it.
 #[test]
 fn a_room_of_somebody_else_is_no_computer_of_mine() {

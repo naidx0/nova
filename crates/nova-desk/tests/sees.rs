@@ -10584,6 +10584,26 @@ fn a_deleted_thread_leaves_what_stood_beside_it() {
     );
 }
 
+/// A file that came with a letter, or a ticket: a tab that the Inbox opened. Nothing else is open, and no new chat comes.
+#[test]
+fn a_page_that_the_inbox_opened_closes_back_to_the_inbox() {
+    let mut w = World::new(1);
+    let nova = w.app.desk.nova().unwrap_or(w.app.desk.new_tab(Strip::Agent));
+    let page = || Kind::Page { url: "https://linear.app/orchard/issue/APP-7".into(), profile: Profile::Mine };
+    w.app.desk.go(View::Control);
+    // Also when it was open already.
+    for _ in 0..2 {
+        w.app.desk.page_as_tab(nova, page(), "APP-7");
+        w.rest();
+        assert_ne!(w.app.desk.front(), View::Control);
+        w.app.desk.go(View::Control);
+    }
+    w.app.desk.page_as_tab(nova, page(), "APP-7");
+    w.rest();
+    w.press("Ctrl+w");
+    assert_eq!(w.app.desk.front(), View::Control);
+}
+
 /// Who closes everything wants to begin something. The Inbox is for who goes there.
 #[test]
 fn the_last_one_closed_leaves_a_new_chat_whichever_way_it_goes() {

@@ -458,6 +458,9 @@ impl Desk {
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
             self.questions(thing).iter().flat_map(|q| q.choices).map(|it| it.label.to_lowercase()).collect();
+        // So is a yes or a no in words, to what it asks leave for.
+        let was = self.slips.get(&thing.0).map_or("", |it| &*it.text);
+        let means = self.questions(self.who_asks(thing)).first().is_some_and(|q| q.means(was) != q.means(text));
         let begins = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty()) && !text.is_empty();
         let guess = begins.then(|| self.guess_seen(thing));
         let slip = self.slip(thing);
@@ -484,7 +487,7 @@ impl Desk {
         let writes = slip.text != text;
         slip.by_hand.changes(&slip.text, text, by_hand);
         slip.text = text.into();
-        if link || ways || gives || sends || plate {
+        if link || ways || gives || means || sends || plate {
             self.show(Show::Box(thing));
         }
         if writes {
@@ -1360,10 +1363,14 @@ impl Desk {
         }
     }
 
-    /// Own words are an answer to every question. Where a program takes only what it offers they are a no, and then what to do
-    /// instead.
+    /// Own words are an answer to every question. A yes that is written out is one. Else, where a program takes only what it
+    /// offers, they are a no, and then what to do instead.
     pub fn answer_in_words(&mut self, thing: ThingId, ask: AskId, words: &str) {
-        let Some(free) = self.questions(thing).iter().find(|q| q.id == ask).map(|q| q.free) else { return };
+        let all = self.questions(thing);
+        let Some((free, means)) = all.iter().find(|q| q.id == ask).map(|q| (q.free, q.means(words))) else { return };
+        if let Some(answer) = means {
+            return self.act(thing.0, Act::Answer { ask, answer });
+        }
         let answer = if free { Answer::Words(words.into()) } else { Answer::Deny };
         self.act(thing.0, Act::Answer { ask, answer });
         if !free {

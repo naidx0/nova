@@ -155,6 +155,11 @@ pub const ALLOW_LASTING: &str = "Always allow this, in every session";
 pub const ALLOW_THEIRS: &str = "Always, by its program's own rules";
 pub const DISALLOW: &str = "Take back what is always allowed";
 pub const DENY: &str = "Do not allow";
+/// Each of them says yes by itself to what an agent wants to do.
+pub(crate) const YES: [&str; 10] = ["yes", "y", "yeah", "ok", "okay", "sure", "allow", "go", "do", "run"];
+/// They may stand beside one that does.
+pub(crate) const WITH_YES: [&str; 3] = ["ahead", "it", "please"];
+pub(crate) const NO: [&str; 6] = ["no", "n", "nope", "don't", "dont", "do not allow"];
 pub const LATER: &str = "Later";
 pub const OPEN: &str = "Open";
 pub const REPLY: &str = "Answer";
@@ -1901,7 +1906,11 @@ pub fn answers_each(text: &str) -> Vec<(&str, &str)> {
 /// The questions that a message answers.
 pub(crate) fn answered(text: &str) -> Vec<&str> {
     let each = answers_each(text);
-    if each.is_empty() { answers(text).map(|it| it.0).into_iter().collect() } else { each.into_iter().map(|it| it.0).collect() }
+    if each.is_empty() {
+        answers(text).map(|it| it.0).into_iter().collect()
+    } else {
+        each.into_iter().map(|it| it.0).collect()
+    }
 }
 
 /// One picture that an answer shows, `shots/before.png | Before`: its file, and what stands under it.

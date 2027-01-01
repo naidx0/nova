@@ -106,6 +106,8 @@ A helper that stands in line says what is missing and how many are before it, in
 
 When the person takes the pairing with a computer back, what works on either of the two for the other one is stopped, also when the line between them was gone in that moment. What came until then stays. Paired again, nothing of before goes on by itself.
 
+A step that asks for leave is answered by its buttons or in words. What is written and says nothing but yes, or nothing but no, is that button, which lights up before Enter, in the window and on the phone. A digit allows nothing, "Always allow this" takes its own full words, and words that were begun before the question came are never an answer. Whatever else is written is what to do instead (#748).
+
 Some yeses only who sits at that computer can give: to lend one of its windows, or to let Nova use its mouse. A helper there waits for one without an end, and nobody answers it from here or goes round it. Over its box stands "Waits for a yes at Desk", with "Show it there" behind it, which brings its session in front on that computer. The Inbox says the same and has no answers.
 
 A press on a step of the work leads to the very place. A file, also one of another computer, opens beside the talk. A page on which one has to sign in, a page of that computer alone and a lent window come in front on the computer that has them, and one line says so: "In front on Desk now". Nobody works in it for that, and no picture of it comes here. When there is no way there, the line says what to do: "Desk is away", "It is not lent any more", "It is on Barn. Open it there". A guest brings nothing in front.

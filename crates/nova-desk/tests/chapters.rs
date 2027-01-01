@@ -360,6 +360,114 @@ fn a_window_hears_of_each_step_that_goes_into_the_line() {
     assert_ne!(w.0.app.desk.went_in(w.1), went);
 }
 
+/// Who reads further up has all of it stand. Two that they shut there, one after the other, both go into the line once nobody is
+/// there any more, and not only the last one.
+#[test]
+fn two_steps_that_one_shut_further_up_both_go_into_the_line() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    for step in ["npm run shop", "npm run till"] {
+        // One opens it while it is the newest, and then it stays a row of its own.
+        w.does(ran(step));
+        w.press(step);
+    }
+    w.does(read("src/tax.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run shop", "npm run till"] {
+        w.press(step);
+    }
+    let (stands, went) = (w.sees(), w.0.app.desk.went_in(w.1));
+    assert!(stands.len() > 3, "nothing folds for who reads further up: {stands:?}");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read 1 file, ran 2 commands", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears of it");
+}
+
+/// Whoever shuts the line that counts means all in it. A step that they opened and shut in there goes along, also while they read
+/// further up, and does not stay behind as a row of its own.
+#[test]
+fn a_line_that_one_shuts_takes_along_what_one_shut_in_it() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.does(ran("npm run till"));
+    w.does(read("src/tax.rs"));
+    let line = "Read 1 file, ran 2 commands";
+    assert_eq!(w.sees(), [line, "Read tax.rs"]);
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    w.press(line);
+    let open = w.sees();
+    for _ in 0..2 {
+        w.press("npm run shop");
+    }
+    assert_eq!(w.sees(), open, "it is shut again, and stands where it stood");
+    w.press(line);
+    assert_eq!(w.sees(), [line, "Read tax.rs"]);
+}
+
+/// Each of them waits for its own hand, also where something was said between them: the one that the pointer is at stays, and the
+/// other one goes into its line.
+#[test]
+fn of_two_steps_that_one_shut_only_the_one_under_the_pointer_waits() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.says("Two things are open:\n\n- the tax\n- the total");
+    w.does(read("src/tax.rs"));
+    w.does(ran("npm run till"));
+    w.press("npm run till");
+    w.does(read("src/sum.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run shop", "npm run till"] {
+        w.press(step);
+    }
+    let at = |w: &Works, step: &str| w.sees().iter().position(|it| it == step);
+    assert!(at(&w, "npm run shop").is_some() && at(&w, "npm run till").is_some(), "{:#?}", w.sees());
+    let till = w.0.app.desk.row(w.1, at(&w, "npm run till").unwrap()).unwrap().id;
+    w.0.app.desk.hand_at(w.1, Hand::At(till));
+    w.0.act();
+    assert!(at(&w, "npm run shop").is_none() && at(&w, "npm run till").is_some(), "{:#?}", w.sees());
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert!(at(&w, "npm run till").is_none(), "{:#?}", w.sees());
+}
+
+/// Two that go in at one time, each in a part of its own. The window hears of it also when the last of them alone would say no
+/// more than what stood there before.
+#[test]
+fn the_window_hears_of_steps_that_one_shut_in_two_parts() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.does(read("src/tax.rs"));
+    w.says("Two things are open:\n\n- the tax\n- the total");
+    w.does(read("src/sum.rs"));
+    w.does(ran("npm run till"));
+    w.press("npm run till");
+    w.says("Two more are open:\n\n- the van\n- the key");
+    w.does(read("src/van.rs"));
+    w.says("One is left:\n\n- the bread");
+    w.does(read("src/bread.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run till", "npm run shop"] {
+        w.press(step);
+    }
+    let stand = |w: &Works| w.sees().iter().filter(|it| it.starts_with("npm run ")).count();
+    assert_eq!(stand(&w), 2, "{:#?}", w.sees());
+    let went = w.0.app.desk.went_in(w.1);
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(stand(&w), 0, "{:#?}", w.sees());
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears of it");
+}
+
 /// "A step opens its card only when it runs longer than about a second. The card keeps its height until the next one is there"
 /// (99, #743): it stands under the newest step, also when that is over, and a short one has none.
 #[test]

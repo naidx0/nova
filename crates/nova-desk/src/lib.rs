@@ -650,6 +650,8 @@ pub struct Desk {
     plugin_query: u64,
     /// This computer said which it has.
     pub(crate) plugins_known: bool,
+    /// They were asked for before its engine was there.
+    pub(crate) plugins_late: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -3111,7 +3113,11 @@ impl Desk {
         let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
         let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
         goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
+        let back = self.places.leads_to_control(id);
         self.places.close(id, again.then_some(self.now));
+        if back {
+            return self.go(View::Control);
+        }
         self.begin_anew(was);
     }
 
