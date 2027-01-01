@@ -367,7 +367,7 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
 #[test]
 fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     let why = "src/button.ts is open in another session";
-    let stops = format!("call plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
+    let stops = format!("read src/pay.ts\ncall plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
     let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
         {"words": "say Read"}, {"words": stops}, {"words": "say Written down"},
     ]}));
@@ -380,6 +380,15 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     assert!(shop.s.all(".row-ended .end-failed").len() == 1, "{}", shop.s.text());
     assert_eq!(shop.s.says(".ended").trim(), why);
     assert!(!shop.s.text().contains("Planned src"), "{}", shop.s.text());
+    // That it told its plan so is no step that one has to read.
+    // Who comes back finds what it did in one line.
+    shop.s.window.nova.act(|d| d.go(View::Control));
+    shop.s.run(600.0);
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.run(600.0);
+    let says = shop.s.says(".talk-rows");
+    let plans = says.matches("Planned").count();
+    assert!(says.contains("Read pay.ts") && plans == 1, "only where it made the plan: {says}");
 
     shop.s.window.nova.act(|d| d.go(View::Plan(thing)));
     shop.s.run(300.0);
