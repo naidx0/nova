@@ -482,6 +482,8 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// The lines that count with one step alone, and that step.
+    lines_of_one: RefCell<HashMap<RowId, RowId>>,
     /// The step that somebody shut, and whose hand is still there. It goes into the line over it when that is gone.
     shut_at: Option<u64>,
     /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
@@ -1277,6 +1279,11 @@ impl Chat {
             from.remove(&id);
             to.insert(id);
             return self.refresh(n, n, &[], &[]);
+        }
+        // A line with one step alone says what that one says, and opens it where it stands.
+        let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
+        if let Some(one) = one {
+            return self.unfold(one);
         }
         // What several steps say in one row opens into those steps, and each of them as a row of its own does.
         let id = match self.made(id) {
@@ -3062,6 +3069,7 @@ impl Chat {
             }
         }
         self.lines_went.set(0);
+        self.lines_of_one.borrow_mut().clear();
         let mut stood = self.lines_from.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
         stood.retain(|first, _| *first >= self.from());
@@ -3137,6 +3145,7 @@ impl Chat {
             let (id, open) = (past, shows);
             let failed = self.failed(first..until, its);
             let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
+            let alone = gone.len() == 1 && done.len() == 1;
             // One alone says what its own line said.
             let one = if let [one] = done[..] {
                 crate::deeds::step(one, &self.kept, false, crate::OpenPlace::No, false)
@@ -3146,6 +3155,9 @@ impl Chat {
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
             let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
             let at = gone[0].0;
+            if alone {
+                self.lines_of_one.borrow_mut().insert(id, slots[at].id);
+            }
             let slot = Slot { id, version: version(id, &line), inside: 2, ..slots[at] };
             made.push((id, line));
             if open {
