@@ -39,6 +39,8 @@ mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
 #[cfg(test)]
+mod overview_read;
+#[cfg(test)]
 mod overview_tests;
 mod own;
 mod panels;
