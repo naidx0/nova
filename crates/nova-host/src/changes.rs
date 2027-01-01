@@ -348,11 +348,12 @@ impl Host {
     fn looks_at(shelf: Arc<Shelf>, thing: ThingId, run: RunId, folder: PathBuf) -> Diary {
         let (notes, mut told) = mpsc::unbounded_channel::<Note>();
         let (says, noted) = watch::channel(None);
+        // At once, and not when this thread has time for it again: it goes on to write, and waits for the disk.
+        let begun = spawn_blocking(move || {
+            let book = shelf.book(&folder)?;
+            book.begins(thing, run).map(|()| book)
+        });
         let over = tokio::spawn(async move {
-            let begun = spawn_blocking(move || {
-                let book = shelf.book(&folder)?;
-                book.begins(thing, run).map(|()| book)
-            });
             let Ok(Ok(book)) = begun.await else { return Default::default() };
             says.send_replace(Some(Instant::now()));
             while let Some(note) = told.recv().await {
