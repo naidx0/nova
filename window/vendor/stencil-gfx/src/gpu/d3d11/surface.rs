@@ -423,6 +423,11 @@ impl Surface {
 					flush_back_buffer(immediate);
 					return Err(error);
 				}
+				// Nova: what was made opaque before it was shown is nothing to go
+				// on from once something comes through the window.
+				if swap.config.opaque && !config.opaque {
+					swap.chain.holds.lock().make_contiguous().fill(0);
+				}
 				swap.config = config;
 				return Ok(swap);
 			},

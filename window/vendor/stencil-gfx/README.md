@@ -14,13 +14,14 @@ it can go to a newer kit, or to them.
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
 - Round dots around a box stand three widths apart, not one (`shaders/prim.wgsl`), so one sees each of them.
-- A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac and
-  on Direct3D 11). What that one lacks is drawn on a Mac, for a copy makes the driver hold memory for copies, and copied on Windows
+- A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac and on
+  Direct3D 11). What that one lacks is drawn on a Mac, for a copy makes the driver hold memory for copies, and copied on Windows
   from the picture shown last, which the swapchain keeps (`Chain::holds` in `gpu/d3d11/surface.rs`). A frame that is drawn and waits
   holds that chain, so a window that changes its size then gets a new one, and one that nothing composes has none until the next
-  frame, for Windows gives it no second one (`configure` there). What a window draws into is BGRA on both (`TARGET_FORMAT`). What a
-  node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other. On Windows each program that
-  drew into both was translated twice without a graphics card.
+  frame, for Windows gives it no second one (`configure` there). A window through which nothing comes has its pictures made opaque,
+  and goes on from them. So the first one after that is drawn whole, or the hole for a page would stay shut. What a window draws
+  into is BGRA on both (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for
+  `stencil-model` knows no other. On Windows each program that drew into both was translated twice without a graphics card.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 - The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on
