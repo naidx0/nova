@@ -537,6 +537,7 @@ impl Desk {
         // Those that never left are in no turn that its computer knows of.
         let here: Vec<_> = listed.iter().copied().filter(|it| self.never_said(thing, *it).is_some()).collect();
         all.extend(here);
+        all.extend(self.just_left(thing));
         // The last one first: each goes above what stands in the box.
         all.sort_by_key(|it| std::cmp::Reverse(listed.iter().position(|id| id == it)));
         for item in all {
@@ -565,6 +566,19 @@ impl Desk {
             }
         }
         left
+    }
+
+    /// What the person said into the turn that runs, and its computer has not shown yet that it has it.
+    fn just_left(&self, thing: ThingId) -> Vec<ItemId> {
+        let Some((chat, slip)) = self.chat(thing).filter(|it| it.has_turn()).zip(self.slips.get(&thing.0)) else {
+            return vec![];
+        };
+        let back = |id: ItemId| slip.acts.iter().any(|it| matches!(it.act, Act::TakeBack { item } if item == id));
+        let left = slip.acts.iter().filter(|it| it.left && it.no.is_none()).filter_map(|it| match it.act {
+            Act::Say { item, .. } => Some(item),
+            _ => None,
+        });
+        left.filter(|id| chat.item(*id).is_none() && !back(*id)).collect()
     }
 
     /// Until then the window that changes a message there may still say something.
