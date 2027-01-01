@@ -323,6 +323,10 @@ struct Page {
     has_mine: bool,
     /// A form for signing in stands there.
     form: Option<nova_pages::Form>,
+    /// One stood in this page or in the one before it, and where: what was sent there takes a moment to be a sign-in.
+    form_at: Option<(String, bool)>,
+    /// The person pressed "Sign in again", so what is kept for it goes into the form that comes.
+    again: bool,
     /// A sign-in that could be kept.
     offer: Option<nova_pages::Offer>,
     /// The file it brought last.
@@ -1348,6 +1352,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
             (page.took, page.named) = (None, Named::Before);
+            page.form_at = page.form_at.take().filter(|it| it.1).map(|it| (it.0, false));
             // Only a page that counts in its title waits before it is told of again.
             page.tell_at = 0.0;
         }
@@ -1445,9 +1450,14 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Refused(what) => wishes::refused(nova, thing, what),
         Says::Listens(all) => page.listens = all,
         Says::Asleep(on) => page.sleeps = on,
-        Says::SignIn(form) => page.form = form,
+        Says::SignIn(form) => signed::form(nova, thing, form),
         Says::Offers(offer) => signed::offers(nova, thing, offer),
-        Says::Signed { address, door, marks } => signed::came(nova, &address, door, marks),
+        Says::Signed { address, door, marks } => {
+            let form = page.form_at.take().map(|it| it.0);
+            page.again = false;
+            signed::came(nova, &address, door, marks);
+            signed::stood(nova, &address, form);
+        }
         Says::AsPerson(on) => page.as_person = on,
         Says::HasMine(on) => page.has_mine = on,
         Says::Makes(far) => web.makes.iter_mut().filter(|it| it.thing == thing).for_each(|it| it.is_at(far)),

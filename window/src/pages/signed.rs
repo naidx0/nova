@@ -74,6 +74,12 @@ pub struct Site {
     /// The programs that it starts without a question: who, how its addresses begin, and what it is called.
     #[serde(default)]
     starts: Vec<(String, String, String)>,
+    /// Where the form of the last sign-in stood.
+    #[serde(default)]
+    form: String,
+    /// The person wants to be out there, and does not hear of it until they sign in again.
+    #[serde(default)]
+    quiet: bool,
 }
 
 impl Site {
@@ -88,6 +94,11 @@ impl Site {
             _ if self.only_kept() => "A password is kept",
             _ => "Signed out",
         }
+    }
+
+    #[cfg(test)]
+    pub fn quiet_for_a_test(&mut self, on: bool) {
+        self.quiet = on;
     }
 
     /// Something is kept for it, and the person was never signed in there with Nova.
@@ -478,9 +489,65 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
         all.len() - 1
     });
     let it = &mut all[at];
-    (it.address, it.marks, it.signed) = (address.split(['?', '#']).next().unwrap_or(address).into(), marks, true);
+    (it.address, it.marks, it.signed) = (plain(address), marks, true);
+    it.quiet = false;
     it.doors.extend(door.filter(|door| !it.doors.contains(door)));
     changed(nova);
+}
+
+/// Without what may say who somebody is.
+fn plain(address: &str) -> String {
+    address.split(['?', '#']).next().unwrap_or(address).into()
+}
+
+/// The form of that sign-in stood there.
+pub fn stood(nova: &mut Nova, address: &str, form: Option<String>) {
+    let Some(form) = form else { return };
+    if web(nova).signed.at(address).is_some_and(|it| std::mem::replace(&mut it.form, form.clone()) != form) {
+        changed(nova);
+    }
+}
+
+/// A form for signing in stands in this page, or none does any more.
+pub fn form(nova: &mut Nova, thing: ThingId, form: Option<Form>) {
+    let Some(page) = page_mut(nova, thing) else { return };
+    let mut name = None;
+    if let Some(it) = &form {
+        page.form_at = Some((plain(&page.address), true));
+        // With more than one the person says who they are, and with none they type it.
+        name = it.names.first().filter(|_| std::mem::take(&mut page.again) && it.names.len() == 1).cloned();
+    }
+    page.form = form;
+    if let Some(name) = name {
+        fills(nova, thing, &name);
+    }
+}
+
+/// The site at which the person was signed in and is not any more, when this is a page of it. Not where they sign in just now.
+fn is_out<'a>(nova: &'a Nova, thing: ThingId) -> Option<&'a Site> {
+    let its = |p: &&super::Page| p.mine && !p.loading && p.trouble.is_none() && p.form_at.is_none();
+    let page = page(nova, thing).filter(its).filter(|p| !matches!(p.held, Holder::Agent(_)))?;
+    let site = site_of(&page.address)?;
+    let out = |it: &&Site| it.site == site && !it.signed && !it.quiet && !it.marks.is_empty();
+    seen(nova).signed.all.iter().find(out)
+}
+
+/// The same for its tab.
+pub fn wants_sign_in(nova: &Nova, thing: ThingId) -> bool {
+    is_out(nova, thing).is_some()
+}
+
+/// To where its form stood. What is kept for it goes in there with the same press.
+fn signs_in_again(nova: &mut Nova, thing: ThingId) {
+    let Some(it) = is_out(nova, thing) else { return };
+    let to = [&it.form, &it.address].into_iter().find(|it| !it.is_empty()).cloned().unwrap_or_default();
+    if let Some(page) = page_mut(nova, thing) {
+        page.again = true;
+    }
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("go {to}"));
+    seen(nova).with(thing, |pages, id| pages.go(id, &to));
+    nova.focus_box();
 }
 
 /// Where the forms stand for which something is kept, by any window of this computer.
@@ -880,6 +947,7 @@ fn called(name: &str) -> &str {
 /// One quiet pill at the lower end of the page: whether a sign-in is to be kept, or with which one to fill in.
 pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let it = shows(nova, thing);
+    let out = is_out(nova, thing).filter(|_| it.is_none() && !wishes::stands(nova, thing)).map(|it| it.site.clone());
     let over = page(nova, thing).is_some_and(|p| p.hand.is_some());
     ui!(retain doc, at =>
         <div class="page-signs">
@@ -907,6 +975,16 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                             </span>
                         </div>
                     }
+                </div>
+            } else if let Some(site) = out {
+                <div class="page-sign" class:over-hand={over}>
+                    <div class="glass floats page-yours" role="group" aria-label="Signed out">
+                        <p>{format!("You are signed out of {site}")}</p>
+                        <span class="page-sign-acts">
+                            <button id={first_id(thing)} class="act page-way main page-does" aria-label={format!("Sign in again to {site}")} on:click={press(move |n| signs_in_again(n, thing))}>"Sign in again"</button>
+                            <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| { sets(n, &site, |it| it.quiet = true); n.focus_box(); })}><i:x/></button>
+                        </span>
+                    </div>
                 </div>
             }
         </div>
@@ -991,7 +1069,7 @@ fn sign_out(nova: &mut Nova, site: &str) {
     let doors = web(nova).signed.all.iter().find(|it| it.site == site).map_or(vec![], |it| it.doors.clone());
     web(nova).signed.settles(&all, doors);
     sets(nova, site, |it| {
-        (it.signed, it.agents) = (false, false);
+        (it.signed, it.agents, it.quiet) = (false, false, true);
         address.clone_from(&it.address);
     });
     // Nobody may have opened a page since Nova started.

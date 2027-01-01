@@ -996,6 +996,7 @@ fn draw(
     let its_sound = plays(nova, tab);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let (called, main) = (tab.look.name.to_string(), tab.main);
+    let out = tab.main.thing().is_some_and(|it| pages::signed::wants_sign_in(nova, it));
     let node = ui!(retain doc, at =>
         <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={its_sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
             title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
@@ -1047,6 +1048,7 @@ fn draw(
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }
             else { <span class="grows fades" class:from-right={marks::from_right(&says)}>{says}</span> }
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
+            if out { <i class="tab-out" role="img" title="Signed out" aria-label="Signed out"><i:{Icon::Key}/></i> }
             if let Some(it) = its_sound { {|doc: &mut Document, at| sound(doc, at, &[it])} }
             <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>

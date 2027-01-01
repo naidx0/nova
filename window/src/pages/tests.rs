@@ -2284,6 +2284,30 @@ fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: a site that threw the person out.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_a_site_that_wants_a_new_sign_in() {
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    came_with_its_name(&mut s, "Your orders");
+    for quiet in [true, false] {
+        thrown_out(&mut s);
+        web(&mut s.window.nova).signed.all[0].quiet_for_a_test(quiet);
+        for look in ["ultra", "night"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.over_nothing();
+            s.shots(
+                &format!("2-{}-{look}", if quiet { "before" } else { "after" }),
+                &[(1440.0, 900.0), (600.0, 700.0)],
+                600.0,
+            );
+        }
+    }
+}
+
 /// The site threw the person out: what says that they are in is gone.
 fn thrown_out(s: &mut Screen) {
     let all = &mut web(&mut s.window.nova).signed.all;
