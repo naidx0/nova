@@ -50,7 +50,7 @@ mod system {
     };
     use tokio::net::{UnixListener, UnixStream};
 
-    pub struct Listener(UnixListener, u32);
+    pub struct Listener(pub(super) UnixListener, pub(super) u32);
 
     pub fn listen(folder: &Path) -> io::Result<Listener> {
         let place = &folder.join("host.sock");
@@ -230,5 +230,41 @@ mod system {
 
     fn check(ok: i32) -> io::Result<()> {
         if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{fs, os::fd::AsFd, os::unix::fs::MetadataExt, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{UnixListener, UnixSocket, UnixStream},
+        time::timeout,
+    };
+
+    /// As when it has no number left for one more line. Here it refuses because nobody listens at the place yet; a Mac only
+    /// waits then.
+    #[tokio::test]
+    async fn who_comes_after_the_system_refused_for_a_while_gets_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let place = &folder.path().join("host.sock");
+        let socket = UnixSocket::new_stream().unwrap();
+        socket.bind(place).unwrap();
+        let same = std::os::unix::net::UnixListener::from(socket.as_fd().try_clone_to_owned().unwrap());
+        let me = fs::metadata(place).unwrap().uid();
+        let mut door = LocalDoor(system::Listener(UnixListener::from_std(same).unwrap(), me));
+        #[cfg(target_os = "linux")]
+        assert!(system::next(&mut door.0).await.is_err(), "the specimen");
+        let said = timeout(Duration::from_millis(300), door.next()).await;
+        assert!(said.is_err(), "the door is done: {:?}", said.map(|it| it.err()));
+
+        let _listens = socket.listen(8).unwrap();
+        let mut stays = UnixStream::connect(place).await.unwrap();
+        let mut came = timeout(Duration::from_secs(20), door.next()).await.unwrap().unwrap();
+        stays.write_all(b"here").await.unwrap();
+        let mut words = [0; 4];
+        came.read_exact(&mut words).await.unwrap();
+        assert_eq!(&words, b"here");
     }
 }
