@@ -259,7 +259,7 @@ fn high(nova: &Nova, id: ThingId, alike: &[bool]) -> (Option<u32>, f32) {
     (own, gap)
 }
 
-/// The pointer came into the list or left it: until then no row changes its place or its height.
+/// The pointer or the keys came into the list or left it: until then no row changes its place or its height.
 fn holds(nova: &mut Nova, held: bool) {
     let (mine, alike) = (nova.see::<Mine>(), nova.desk.away_alike());
     if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two {
@@ -361,7 +361,15 @@ impl Area for Left {
                 if lines.is_empty() && !tiles {
                     <button id="bring-empty" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/>{bring::NAME}</button>
                 }
-                <div class="list scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
+                <div class="list scrolls soft-end"
+                    on:keydown={|doc: &mut Document, ev: &mut Event| {
+                        crate::press::stands_by_key(doc, ev, holds);
+                        keys(doc, ev);
+                    }}
+                    on:focusin={|doc: &mut Document, ev: &mut Event| if doc.matches(ev.target, ":focus-visible") {
+                        crate::press::stands_by_key(doc, ev, holds);
+                    }}
+                    on:focusout={|doc: &mut Document, ev: &mut Event| crate::press::leaves_by_key(doc, ev)}
                     on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, holds)}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     if matches!(lines.first(), Some(Line::One(_))) { <p class="head pins"><span>"Pinned"</span></p> }
