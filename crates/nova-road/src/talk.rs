@@ -223,7 +223,7 @@ pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
     let one = |it: nova_desk::Waits| {
         let id = RowId { item: it.item, part: nova_desk::Part::Item };
         json!({"id":name(id), "text":it.text, "by":"you", "note":it.note.as_deref().unwrap_or(words::QUEUED), "again":false,
-            "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
+            "waits":!it.sent, "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
     };
     desk.said_waiting(thread).into_iter().map(one).collect()
 }
