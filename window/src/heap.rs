@@ -13,6 +13,22 @@ fn holds() -> usize {
     unsafe { libc::mstats() }.bytes_used
 }
 
+/// The same once nothing is under way any more. A Mac keeps large pieces that were let go of for the next one who asks, and
+/// counts them as if they were used.
+fn rests(s: &mut crate::tests::Screen) -> usize {
+    let (end, first) = (Instant::now() + Duration::from_secs(20), holds());
+    let (mut was, mut same) = (first, 0);
+    while same < 10 && Instant::now() < end {
+        crate::weighs::gives_back();
+        std::thread::sleep(Duration::from_millis(50));
+        s.run(16.0);
+        let is = holds();
+        (was, same) = (is, if is.abs_diff(was) < 10_000 { same + 1 } else { 0 });
+    }
+    println!("{first} bytes at once, and {was} once nothing was under way, the same for {same} looks");
+    was
+}
+
 /// The kit keeps words that it has set in letters for the next time. A paragraph that comes in pieces is another text with
 /// each of them, so up to 16 MB of words that were long gone stood there.
 #[test]
@@ -224,10 +240,11 @@ fn diagrams_that_nobody_sees_go() {
         s.run(100.0);
         // They are looked through twice before they go. The words that were set for them go by a rule of their own, and sooner.
         (0..2).for_each(|_| s.jump(crate::shown::pictures::DRAWINGS.max(crate::lately::STAYS) + 1.0));
-        holds()
+        rests(&mut s)
     };
     // With the first one come the letters and the rules that all of them share.
     let before = shows(0, 2);
     let left = shows(2, 26).saturating_sub(before);
+    println!("{left} bytes of 24 drawings");
     assert!(left < 2_000_000, "{left} bytes of 24 drawings that nobody can see");
 }
