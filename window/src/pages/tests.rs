@@ -5187,10 +5187,12 @@ fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
     s.key(Key::Char('l'), CTRL);
     s.key(Key::Escape, PLAIN);
     s.run(1_500.0);
-    hears(&mut s, all[4], News::Title("Lamp seven with a long name".into()));
-    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
     let before = s.all("#tabs .tab").first().copied().unwrap();
-    // The name comes back from its computer in real time, and from then on the row is looked at for forty pictures.
+    // The name comes back from its computer in real time. So the row is looked at from the first picture after the page said it,
+    // and for forty more once the tab has it.
+    is_numbered(&mut s, all[4]);
+    super::hear(&mut s.window.nova, ID, News::Title("Lamp seven with a long name".into()));
+    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
     let (mut wide, mut left, end) = (vec![], 40, Instant::now() + Duration::from_secs(20));
     while left > 0 && Instant::now() < end {
         s.run(16.0);
