@@ -672,6 +672,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     tiny::rests(nova);
     brings::tells(nova);
     crossing::turn(nova);
+    crate::control::carries::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {

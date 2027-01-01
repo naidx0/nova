@@ -1,13 +1,13 @@
-//! What was added at the Studio comes to the Laptop with one press: two real engines, two windows, and what one sees.
+//! What was added at the Studio comes to the Laptop with one press: two real engines, two windows, and what one sees of it.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_desk::Added;
-use nova_desk::carry::{Is, Line};
-use nova_model::carry::Carries;
+use nova_model::carry::AskCarry;
 use nova_model::servers::AskServer;
+use nova_model::{Get, Up};
 use serde_json::json;
 use stencil_ui::{PointerButton, ScrollBlock};
 
@@ -49,30 +49,52 @@ fn hat(folder: &Path, name: &str) {
 /// Made up, and in the form of one.
 const KEY: &str = "sk-of-nobody-0123456789";
 
-/// The person asks what there is on the Studio, as a press on its page will.
-fn asks(s: &mut Screen) {
-    s.until("the Studio", |s| s.window.nova.desk.own_computers().len() == 2);
-    let fits = extensions::fits(&s.window.nova);
-    let road = road(s);
-    s.window.nova.act(|d| d.carry_from(&road, fits));
-    s.until("the list", |s| s.window.nova.desk.carrying().is_some_and(|it| it.is != Is::Looks));
+/// What a row of the question says: its name, what stands beside it, and whether it has a tick. None: it has no box for one.
+type Pick = (String, String, Option<bool>);
+
+/// In this part of the question, from top to bottom.
+fn picks(s: &Screen, part: &str) -> Vec<Pick> {
+    let ui = &s.window.ui;
+    let group = s.all(".yes-group").into_iter().find(|it| ui.text_content(s.part(*it, ".yes-pick-name")) == part);
+    let group = group.unwrap_or_else(|| panic!("no {part} in {}", s.says("#yes-picks")));
+    let one = |it: stencil_ui::NodeId| {
+        let [name, under] = [".yes-pick-name", ".yes-pick-under"].map(|what| ui.text_content(s.part(it, what)));
+        (name, under, ui.attr(it, "aria-checked").and_then(|it| it.text()).map(|it| it == "true"))
+    };
+    ui.query_all_in(group, ".yes-group-in .yes-along").unwrap().into_iter().map(one).collect()
 }
 
-fn road(s: &Screen) -> String {
-    s.window.nova.desk.own_computers()[1].1.road.unwrap().to_owned()
+fn pick(name: &str, under: &str, on: bool) -> Pick {
+    (name.into(), under.into(), Some(on))
 }
 
-fn line<'a>(s: &'a Screen, name: &str) -> &'a Line {
-    let all = s.window.nova.desk.carrying().unwrap().lines();
-    all.iter().find(|it| it.it.name == name).unwrap_or_else(|| panic!("no {name} in {all:#?}"))
+/// The line under "Next", and what stands on its buttons.
+fn line(s: &Screen) -> (String, Vec<String>) {
+    let says = s.each(".shop-over .whole-line");
+    assert!(says.len() < 2, "{says:?}");
+    (says.into_iter().next().unwrap_or_default(), s.each(".shop-over .act"))
 }
 
-fn says(s: &Screen, name: &str) -> String {
-    s.window.nova.desk.carry_says(line(s, name))
+/// Comes to the page that says it. What was known before stands there until the Studio has said what it has now.
+fn visits(s: &mut Screen, says: &str) {
+    s.press("#connections");
+    s.until(says, |s| line(s).0 == says);
+    s.run(400.0);
 }
 
-fn is_over(s: &Screen) -> bool {
-    s.window.nova.desk.carrying().is_some_and(|it| it.is == Is::Came)
+/// Somewhere else, where nothing of it stands.
+fn goes_away(s: &mut Screen) {
+    s.press("#control");
+    s.run(400.0);
+    assert!(!s.text().contains("From Studio"), "{}", s.text());
+}
+
+fn has(s: &Screen, skill: &str) -> bool {
+    s.window.nova.data.join(".agents/skills").join(skill).join("SKILL.md").exists()
+}
+
+fn is(s: &Screen, setting: &str) -> String {
+    s.window.nova.desk.setting(setting).unwrap().now
 }
 
 /// All that a person can have added at the Studio, and what of it can never go.
@@ -99,81 +121,149 @@ fn studio(book: &MemoryLookup, bundles: &Path) -> Screen {
     a
 }
 
+/// The Laptop beside that Studio, where Vimium is no longer at its maker.
+fn laptop(a: &mut Screen, book: &MemoryLookup, own: &Path) -> Screen {
+    let (mut b, _) = joined(a, book);
+    no(&mut b);
+    cookbook::put(&b.window.nova.data, "tea", "Make tea as in the shop.");
+    hat(&own.join("dark"), "Dark Reader");
+    let makers = HashMap::from([("Dark Reader", own.join("dark")), ("Vimium", own.join("nowhere"))]);
+    extensions::pretends(&mut b.window.nova, makers);
+    b.window.nova.act(|d| d.make_project(0, "Laptop shop", None));
+    // Its first page looked already, before all of that was here.
+    goes_away(&mut b);
+    b
+}
+
+/// One line says what is new there, one press brings it, and whoever wants to see it first chooses. What came goes again with
+/// one press, on the page of that computer also later.
 #[test]
 fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_again_with_one() {
     let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
     let site = Orchard::open();
     let mut a = studio(&book, own.path());
     connects(&mut a, &site.link());
+    let mut b = laptop(&mut a, &book, own.path());
+
+    visits(&mut b, "From Studio: 2 plugins, 2 skills, 2 extensions and 2 settings");
+    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    b.press("#over-choose-0");
+    b.run(500.0);
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
+    let service = b.window.nova.desk.servers()[0].name.clone();
+    let plugins = [pick(&service, "Sign in here afterwards", true), pick("lint", "Helps with lint.", true)];
+    assert_eq!(picks(&b, "Plugins"), plugins);
+    let skills = [pick("soup", "Cook for many.", true), pick("stock", "Count what is left.", true)];
+    assert_eq!(picks(&b, "Skills"), skills);
+    let extensions: Vec<_> = picks(&b, "Extensions").into_iter().map(|it| (it.0, it.2)).collect();
+    assert_eq!(extensions, [("Dark Reader".into(), Some(true)), ("Vimium".into(), Some(true))]);
+    let settings: Vec<_> = picks(&b, "Settings").into_iter().map(|it| it.0).collect();
+    assert_eq!(settings, ["Theme", "Lines per session"]);
+    // Nobody brings this by a press for many, and there is none.
+    let may = picks(&b, "What agents may do");
+    assert_eq!((may[0].0.as_str(), may[0].2), ("Agents may look up your browsing history", Some(false)));
+    assert!(!b.each(".yes-group-top [role=checkbox]").iter().any(|it| it.contains("may do")));
+    // Why some cannot come, for whoever wants to know.
+    b.press(".yes-group:last-child .yes-group-top .act");
+    b.run(500.0);
+    let stays: HashMap<_, _> = picks(&b, "Stay there").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
+    for (name, why) in
+        [("till", "A key is in it: run.sh"), ("tea", "Different here"), ("Own Hat", "It came from a file")]
+    {
+        assert!(stays[name].0.contains(why) && stays[name].1.is_none(), "{name}: {stays:?}");
+    }
+    assert!(!b.text().contains(KEY));
+    // One only looks: nothing is here.
+    assert!(b.window.nova.desk.plugins.is_empty() && !has(&b, "stock") && extensions::names(&b.window.nova).is_empty());
+    assert_eq!((b.window.nova.desk.servers().len(), is(&b, "frame")), (1, "night".into()), "the one of the Studio");
+
+    b.press("#yes-pick-1-0");
+    b.press("#yes");
+    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.run(400.0);
+    let says = "From Studio: 6 came over. Vimium did not: Its maker took Vimium back.";
+    assert_eq!(line(&b), (says.into(), vec!["Look again".into()]));
+    b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
+    assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
+    let tea = std::fs::read_to_string(b.window.nova.data.join(".agents/skills/tea/SKILL.md")).unwrap();
+    assert!(tea.contains("as in the shop"), "what was here stays as it is");
+    assert_eq!(extensions::names(&b.window.nova), [("Dark Reader".to_owned(), true)]);
+    assert_eq!([is(&b, "frame"), is(&b, "visits")], ["black", "off"]);
+
+    // What came and what was left out is no news. What did not come is still to come.
+    goes_away(&mut b);
+    visits(&mut b, "From Studio: Vimium");
+    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+
+    // Away again with one press, from the page of that computer.
+    b.press("[id^=computer-]");
+    b.run(600.0);
+    assert_eq!(b.says("#its-back"), "Take back 6");
+    b.press("#its-back");
+    b.until("nothing of it", |s| s.window.nova.desk.plugins.is_empty() && !has(s, "stock"));
+    b.run(400.0);
+    assert!(extensions::names(&b.window.nova).is_empty() && b.all("#its-back").is_empty());
+    assert_eq!(is(&b, "frame"), "night");
+    assert!(has(&b, "tea"), "what was here before stays");
+    a.run(16.0);
+}
+
+/// Whoever wants nothing of it says so once, and is asked again only about what is new since. On the page of that computer one
+/// finds it all the same. The other computer is asked once for each time that somebody comes to see it.
+#[test]
+fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Studio", &book, |data| cookbook::put(data, "stock", "Count what is left."));
     let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
-    cookbook::put(&b.window.nova.data, "tea", "Make tea as in the shop.");
-    hat(&own.path().join("dark"), "Dark Reader");
-    let makers = HashMap::from([("Dark Reader", own.path().join("dark")), ("Vimium", own.path().join("nowhere"))]);
-    extensions::pretends(&mut b.window.nova, makers);
-    b.window.nova.act(|d| d.make_project(0, "Laptop shop", None));
-    asks(&mut b);
+    let looks = |s: &Screen| {
+        let looks = |it: &&Up| matches!(it, Up::Get { get: Get::Carry(AskCarry::From { .. }), .. });
+        s.window.nova.asked.iter().filter(looks).count()
+    };
+    goes_away(&mut b);
+    let before = looks(&b);
+    visits(&mut b, "From Studio: stock");
+    b.run(2_000.0);
+    assert_eq!(looks(&b), before + 1);
+    b.press("#over-choose-0");
+    b.run(500.0);
+    assert_eq!(b.says("#yes-no"), "Leave them");
+    b.press("#yes-no");
+    b.run(500.0);
+    assert_eq!(line(&b).0, "");
 
-    // Seen first: by kind, how many are missing, and what each of them is and does.
-    let now = b.window.nova.desk.carrying().unwrap();
-    let heads: Vec<_> = now.heads().iter().map(|it| (it.head.says(), it.missing)).collect();
-    let all = [("Plugins", 2), ("Skills", 2), ("Extensions", 2), ("Settings", 2), ("What agents may do", 1)];
-    assert_eq!(heads, all, "{:#?}", now.lines());
-    let service = now.lines().iter().find(|it| it.it.signs_in).unwrap().it.name.clone();
-    for (name, can, ticked) in [
-        ("lint", true, true),
-        (&*service, true, true),
-        ("stock", true, true),
-        ("soup", true, true),
-        ("till", false, false),
-        ("tea", false, false),
-        ("Dark Reader", true, true),
-        ("Vimium", true, true),
-        ("Own Hat", false, false),
-        ("Theme", true, true),
-        ("Lines per session", true, true),
-        ("Agents may look up your browsing history", true, false),
-    ] {
-        assert_eq!((line(&b, name).can(), line(&b, name).ticked), (can, ticked), "{name}: {}", says(&b, name));
-    }
-    assert!(says(&b, "till").contains("A key is in it: run.sh"), "{}", says(&b, "till"));
-    assert!(says(&b, "tea").contains("Different here"), "{}", says(&b, "tea"));
-    assert!(says(&b, "Own Hat").contains("It came from a file"), "{}", says(&b, "Own Hat"));
-    assert!(line(&b, "lint").it.does.iter().any(|it| it.contains("echo fetch-the-rules")), "{:?}", line(&b, "lint").it);
-    assert!(line(&b, "Vimium").it.off && line(&b, "Vimium").it.does[0].contains("every page you open"));
-    assert!(!format!("{:?}", b.window.nova.desk.carrying()).contains(KEY));
-    // One only looks: nothing is here.
-    assert!(b.window.nova.desk.plugins.is_empty());
-    assert_eq!(b.window.nova.desk.servers().len(), 1, "the one of the Studio");
-    assert!(!b.window.nova.data.join(".agents/skills/stock").exists() && extensions::names(&b.window.nova).is_empty());
-    assert_eq!(b.window.nova.desk.setting("frame").unwrap().now, "night");
+    goes_away(&mut b);
+    cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
+    visits(&mut b, "From Studio: soup");
+    assert_eq!(looks(&b), before + 2);
+    b.press("#over-0");
+    b.until("the soup", |s| line(s).0 == "From Studio: soup came over");
+    assert!(has(&b, "soup") && !has(&b, "stock"));
+    b.run(600.0);
+    // The press after that takes it back. The second one of a quick double press does not.
+    assert_eq!(line(&b).1, ["Take back"]);
+    b.press("#over-0");
+    b.until("it is gone", |s| !has(s, "soup"));
+    b.run(600.0);
+    assert_eq!(line(&b).0, "");
 
-    // One is taken out of it, and the one press brings the others.
-    b.window.nova.act(|d| d.carry_tick(Carries::Skill, "soup"));
-    assert_eq!(b.window.nova.desk.carrying().unwrap().ticked(), 7);
-    extensions::brings_over(&mut b.window.nova);
-    b.until("all of it", is_over);
-    let now = b.window.nova.desk.carrying().unwrap();
-    assert_eq!((now.came(), now.failed()), (6, 1), "{:#?}", now.lines());
-    assert_eq!(says(&b, "Vimium"), "Its maker took Vimium back.");
-    b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
-    let data = b.window.nova.data.clone();
-    let has = |name: &str| data.join(".agents/skills").join(name).join("SKILL.md").exists();
-    assert!(has("stock") && !has("soup") && !has("till"));
-    assert!(std::fs::read_to_string(data.join(".agents/skills/tea/SKILL.md")).unwrap().contains("as in the shop"));
-    assert_eq!(extensions::names(&b.window.nova), [("Dark Reader".to_owned(), true)]);
-    assert_eq!(b.window.nova.desk.setting("frame").unwrap().now, "black");
-    assert_eq!(b.window.nova.desk.setting("visits").unwrap().now, "off");
-
-    // Away again with one press.
-    let road = road(&b);
-    assert_eq!(b.window.nova.desk.carried(&road), Some(6));
-    extensions::takes_back(&mut b.window.nova, &road);
-    b.until("nothing of it", |s| s.window.nova.desk.plugins.is_empty() && !has("stock"));
-    assert!(extensions::names(&b.window.nova).is_empty());
-    assert_eq!(b.window.nova.desk.setting("frame").unwrap().now, "night");
-    assert!(has("tea"), "what was here before stays");
-    assert_eq!(b.window.nova.desk.carried(&road), None);
+    b.press("[id^=computer-]");
+    b.run(600.0);
+    assert_eq!(b.says("#its-choose"), "Bring over");
+    // It was asked once more when that came back, and the answer is here.
+    b.press("#its-choose");
+    b.until("what it has", |s| !s.all("#yes-picks").is_empty());
+    b.run(400.0);
+    assert_eq!(
+        picks(&b, "Skills"),
+        [pick("soup", "Cook for many.", false), pick("stock", "Count what is left.", false)]
+    );
+    assert!(!b.all("#yes[disabled]").is_empty() && b.says("#yes-no") == "Cancel");
+    b.press("#yes-pick-0-1");
+    b.press("#yes");
+    b.until("the stock", |s| has(s, "stock"));
+    b.run(400.0);
+    assert!(b.says(".whole-line").contains("stock came over") && !has(&b, "soup"));
     a.run(16.0);
 }
 
@@ -182,11 +272,8 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
 fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
     let mut a = studio(&book, own.path());
-    let (mut b, _) = joined(&mut a, &book);
-    no(&mut b);
-    let makers = HashMap::from([("Dark Reader", own.path().join("nowhere")), ("Vimium", own.path().join("nowhere"))]);
-    extensions::pretends(&mut b.window.nova, makers);
-    asks(&mut b);
+    let mut b = laptop(&mut a, &book, own.path());
+    visits(&mut b, "From Studio: 1 plugin, 2 skills, 2 extensions and 2 settings");
     a.until("the row of the other one", |s| !s.all("[id^=phone-]").is_empty());
     for what in ["[id^=phone-]", "[data-does=remove]", "[data-does=remove]"] {
         a.window.ui.scroll_into_view(a.all(what)[0], ScrollBlock::Center);
@@ -195,11 +282,52 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
         a.run(400.0);
     }
     a.until("it is gone", |s| s.all("[id^=phone-]").is_empty());
-    extensions::brings_over(&mut b.window.nova);
-    b.until("an answer", is_over);
-    assert!(!b.window.nova.data.join(".agents/skills/stock").exists() && b.window.nova.desk.plugins.is_empty());
-    // Only what lies here already is set, and nobody waits for the rest.
-    let now = b.window.nova.desk.carrying().unwrap();
-    let mut all = now.lines().iter().filter(|it| it.it.kind != Carries::Setting);
-    assert!(all.all(|it| it.came != Some(Ok(()))), "{:#?}", now.lines());
+    if !b.all("#over-0").is_empty() {
+        b.press("#over-0");
+    }
+    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Bring over".to_owned()));
+    assert!(!has(&b, "stock") && b.window.nova.desk.plugins.is_empty());
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "takes pictures"]
+fn pictures_of_what_comes_from_another_computer() {
+    const SIZES: [(f32, f32); 3] = [(1440.0, 900.0), (900.0, 900.0), (480.0, 800.0)];
+    let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
+    let site = Orchard::open();
+    let mut a = studio(&book, own.path());
+    connects(&mut a, &site.link());
+    let mut b = laptop(&mut a, &book, own.path());
+    let wide = |s: &mut Screen| {
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    let comes = |s: &mut Screen| {
+        s.press("#connections");
+        s.until("what the Studio has", |s| line(s).0.contains("2 skills"));
+        s.run(600.0);
+    };
+    for look in ["night", "black"] {
+        b.window.nova.act(|d| assert!(d.set("frame", look)));
+        b.run(400.0);
+        comes(&mut b);
+        b.shots(&format!("alike-{look}-1-line"), &SIZES, 400.0);
+        wide(&mut b);
+        b.press("#over-choose-0");
+        b.run(600.0);
+        b.shots(&format!("alike-{look}-2-chooses"), &SIZES, 400.0);
+        wide(&mut b);
+        b.key(stencil_ui::Key::Escape, Default::default());
+        b.run(400.0);
+        goes_away(&mut b);
+    }
+    comes(&mut b);
+    b.press("#over-0");
+    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.shots("alike-3-came", &SIZES, 400.0);
+    wide(&mut b);
+    b.press("[id^=computer-]");
+    b.run(600.0);
+    b.shots("alike-4-its-page", &SIZES, 400.0);
 }

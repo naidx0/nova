@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::look_tests::Film;
 use super::{crossing, signed, web};
+use crate::control::cookbook;
 use crate::devices::tests::{joined, screen};
 use crate::first::round_tests::{Is, Makers, two_with};
 use crate::nova::HERE;
@@ -1127,6 +1128,49 @@ fn new_computer() -> (Screen, Screen, Makers) {
     }
     both(&mut a, &mut b, "how many there are", |_, b| b.says("#whole-card").contains("184 passwords"));
     (a, b, makers)
+}
+
+/// All that is new at the Desk is one line with one press. What else it has comes at once, and for the passwords the Desk asks.
+#[test]
+fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
+    let (mut a, mut b) = two_of(|a| {
+        saves(a, &ALL);
+        cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
+    });
+    both(&mut a, &mut b, "all of it", |_, b| b.says(LINE).contains("stock and 4 passwords"));
+    assert_eq!(b.all("[id^=set-over-]").len(), 1);
+    b.press(LINE);
+    both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
+    assert!(b.says("#set-over-1").contains("Say yes on Desk"), "{}", b.text());
+    // The line of what came is no button for anything here.
+    b.press(LINE);
+    b.run(900.0);
+    b.press(LINE);
+    b.run(300.0);
+    assert!(b.window.nova.data.join(".agents/skills/stock/SKILL.md").exists());
+    a.run(400.0);
+    a.press("#yes");
+    both(&mut a, &mut b, "they came", |a, b| {
+        b.all("[id^=set-over-] .set-tick").len() == 2 && a.all("#yes-picks").is_empty()
+    });
+    assert_eq!(has(&mut b, ALL[2].0, ALL[2].1).as_deref(), Some(ALL[2].2));
+    b.key(stencil_ui::Key::Escape, Default::default());
+    b.run(300.0);
+
+    // In Connections, where nothing of it is new now. One more there, and a skill, are one line again.
+    goes_away(&mut b);
+    saves(&mut a, &[NEW]);
+    cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
+    b.press("#connections");
+    both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
+    b.press("#over-choose-0");
+    b.run(500.0);
+    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("The passwords too".into(), "Bring over 1".into()));
+    b.press("#yes-along");
+    b.press("#yes");
+    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("soup came over"));
+    assert!(!b.text().contains("new password") && a.all("#yes-picks").is_empty(), "left out: {}", b.text());
 }
 
 #[test]

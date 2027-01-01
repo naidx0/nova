@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use nova_desk::carry::Fits;
-use nova_model::carry::{Carried, Carries};
+use nova_model::carry::{Carried, Carries, Ticked};
 use nova_model::{Ms, ThingId};
 use nova_pages::extension::{BY_SITE, Extension, OFFERS, Offer, covers, door, sign_in, unpack};
 use stencil_kit::MenuItem;
@@ -209,7 +209,6 @@ fn puts(nova: &mut Nova, it: Extension) -> Result<(), String> {
 // From one computer of the person to another. The files come from the maker each time, and what it kept stays there.
 
 /// Which of them can come to this computer.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn fits(nova: &Nova) -> Fits {
     Fits { extends: seen(nova).extensions.there, offers: OFFERS.iter().map(|it| it.name.to_owned()).collect() }
 }
@@ -243,18 +242,16 @@ pub fn tells_others(nova: &mut Nova) {
     nova.desk.carry_extensions(all);
 }
 
-/// The one press of the person: all that is ticked on the page of that computer. The extensions among it come one after the
-/// other. The page that calls this is drawn anew (#668, 86), until then only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn brings_over(nova: &mut Nova) {
+/// The one press of the person: all that is new on that computer, or what they `picked` of it. The extensions among it come
+/// one after the other.
+pub fn brings_over(nova: &mut Nova, road: &str, picked: Option<&[Ticked]>) {
     let offer = |name: &str| OFFERS.iter().find(|it| it.name == name);
-    let all = nova.desk.carry_bring();
+    let all = nova.desk.carry_bring(road, picked);
     mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((offer(&name)?, on))));
     next(nova);
 }
 
 /// Away again with one press, what came with the last one from that computer, and what the extensions kept here.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn takes_back(nova: &mut Nova, road: &str) {
     let names = nova.desk.carry_back(road);
     let all = seen(nova).extensions.all.iter().filter(|it| names.contains(&it.name)).map(|it| it.key.clone());

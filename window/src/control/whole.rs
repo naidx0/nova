@@ -6,10 +6,10 @@ use nova_desk::{Desk, Over, View, words};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{connected, links};
+use super::{carries, connected, links};
 use crate::first::round;
 use crate::nova::Nova;
-use crate::pages::{self, crossing};
+use crate::pages;
 use crate::press::press;
 use crate::start::Icon;
 
@@ -76,30 +76,6 @@ fn there(d: &Desk) -> Option<String> {
     (!all.is_empty()).then_some(line)
 }
 
-/// The passwords that the other computers have, each with its press: only what is new, or what came just now.
-pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let mut all = crossing::lines(nova);
-    all.retain(is_over);
-    ui!(retain doc, at =>
-        <div>
-            for (n, it) in all.iter().enumerate(), key = it.road.clone() {
-                <div class="whole-over">
-                    <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
-                    if let Some(next) = it.next { <button id={format!("over-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| crossing::bring(n, &road) })}>{next}</button> }
-                </div>
-            }
-        </div>
-    )
-}
-
-fn is_over(it: &crossing::Line) -> bool {
-    it.knows && !it.old && (it.next.is_some() || it.came)
-}
-
-pub fn has_over(nova: &Nova) -> bool {
-    crossing::lines(nova).iter().any(is_over)
-}
-
 /// On the first page of a computer that was just paired. `signs`: the page under it asks for a sign-in itself, and one at a
 /// time is enough.
 pub fn card(doc: &mut Document, at: NodeId, nova: &Nova, signs: bool) -> NodeId {
@@ -120,7 +96,7 @@ pub fn card(doc: &mut Document, at: NodeId, nova: &Nova, signs: bool) -> NodeId 
                     }
                     <button id="whole-close" class="icon" title="Close" aria-label="Close" on:click={press(closes)}><i:x/></button>
                 </div>
-                <div>{|doc: &mut Document, at| over(doc, at, nova)}</div>
+                <div>{|doc: &mut Document, at| carries::over(doc, at, nova)}</div>
                 if goes { {|doc: &mut Document, at| round::draw(doc, at, nova)} }
                 for line in lines.iter().flatten(), key = line.clone() { <p class="whole-line">{line}</p> }
             </div>

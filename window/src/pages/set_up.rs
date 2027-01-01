@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
-use nova_desk::Over;
+use nova_desk::carry::Next;
+use nova_desk::{Over, Show};
 use nova_model::ThingId;
 use nova_pages::fresh::{self, Fresh};
 use nova_pages::origin_of;
@@ -24,7 +25,7 @@ use super::brings::{self, bin, chooses, count};
 use super::sign_ins;
 use super::{Pixels, crossing, icon, seen, signed, web};
 use crate::areas::Area;
-use crate::control::connect;
+use crate::control::{carries, connect};
 use crate::devices;
 use crate::float::{Ask, Under};
 use crate::marks;
@@ -692,18 +693,19 @@ const AGAIN: &str = "Sites ask you to sign in again";
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let first = std::mem::take(&mut self.first);
-        if !first && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
+        let carries = news.any(|show| matches!(show, Show::Control));
+        if !first && !carries && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
             return;
         }
         let (all, short, node) = (its(nova), self.short, self.at);
         let several = all.several();
         let sessions = if short { vec![] } else { devices::sessions(nova) };
-        let over = if short { vec![] } else { crossing::lines(nova) };
+        let over = if short { vec![] } else { carries::lines(nova) };
         ui!(retain doc, node =>
             <div class="set-up scrolls" on:keydown={move |doc: &mut Document, ev: &mut Event| {
                 rove::along(doc, ev, node, "button:not([disabled])", [&[Key::Up], &[Key::Down]]);
             }}>
-                for (n, it) in over.iter().enumerate(), key = it.road.clone() { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
+                for (n, it) in over.iter().enumerate(), key = (it.road.clone(), it.passwords) { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
                 if !over.is_empty() { <div class="set-apart"></div> }
                 if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, nova)}</div> }
                 for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, nova, it, several && all.came().is_some())}</div> }
@@ -798,17 +800,20 @@ fn everything(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 /// What another computer of the person has for this one.
-fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> NodeId {
-    let end = match it.next {
-        Some(next) => End::More(vec![it.says.clone()], next),
+fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line) -> NodeId {
+    // The whole line is the press here. So what came only stands there, and is taken back where a button says it.
+    let next = it.next.filter(|next| *next != carries::Does::Things(Next::Back));
+    let end = match next {
+        Some(next) => End::More(vec![it.says.clone()], next.says()),
         None if it.came => End::Tick(it.says.clone(), None),
+        None if it.works => End::Works("Comes in"),
         None => End::Says(it.says.clone()),
     };
-    let (road, presses) = (it.road.clone(), it.next.is_some() || it.old);
+    let (road, does) = (it.road.clone(), next.or(it.old.then_some(carries::Does::Passwords(""))));
     let sign = |doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made));
     row(doc, at, &format!("set-over-{n}"), sign, &format!("From {}", it.name), end, move |n| {
-        if presses {
-            crossing::bring(n, &road);
+        if let Some(does) = does {
+            carries::goes(n, &road, does);
         }
     })
 }

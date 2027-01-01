@@ -14,6 +14,7 @@ pub mod beside;
 mod beside_tests;
 pub mod came;
 pub mod cards;
+pub mod carries;
 #[cfg(test)]
 mod cards_tests;
 #[cfg(test)]
@@ -60,7 +61,7 @@ mod skill_table_tests;
 pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
-mod cookbook;
+pub mod cookbook;
 mod service;
 pub mod settings;
 #[cfg(test)]

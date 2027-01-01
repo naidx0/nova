@@ -22,7 +22,8 @@ pub const MARKS: &str = "settled-passwords";
 /// The sites where passwords are kept, whichever window kept them. Only the window reads it.
 pub const DOORS: &str = "kept-doors";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 7] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, MARKS, DOORS];
+pub const SHARED: [&str; 8] =
+    [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, MARKS, DOORS, crate::carry::SETTLED];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,6 +295,8 @@ impl Desk {
         } else if name == PIECE {
             self.hear_taste(bytes);
             return self.taste_was.kept.clone();
+        } else if name == crate::carry::SETTLED {
+            return self.settled_too(bytes);
         }
         bytes.to_vec()
     }

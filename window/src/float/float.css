@@ -28,6 +28,12 @@
 .yes-many { flex: none; color: var(--on-glass); }
 .yes-pick-under { flex: 0 1 auto; min-width: 0; max-width: 50%; color: var(--on-glass); font: var(--second); }
 .yes-group-in { padding-left: 26px; }
+/* Nothing to take away or to add: its words stand where those of the others do, and why it stays has the room. */
+.yes-still { margin: 0; }
+.yes-still:hover { background: none; }
+.yes-group-top > .yes-still { padding-left: 36px; }
+.yes-group-in .yes-still .yes-pick-name { flex: 0 1 auto; max-width: 50%; }
+.yes-group-in .yes-still .yes-pick-under { flex: 1 1 0; max-width: none; text-align: right; }
 .yes-ways { display: flex; justify-content: center; gap: 8px; margin-top: 20px; }
 .yes-along + .yes-ways { margin-top: 12px; }
 .yes-done { display: flex; align-items: center; justify-content: center; gap: 8px; font: var(--name); color: var(--words); animation: appears var(--comes) var(--lands); }

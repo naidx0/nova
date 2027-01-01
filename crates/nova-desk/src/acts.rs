@@ -33,7 +33,7 @@ use uuid::Uuid;
 use nova_model::waiting::Held;
 
 /// A thread was sent before anyone knew which workspaces there are.
-const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
+pub(crate) const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
 

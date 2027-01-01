@@ -921,6 +921,8 @@ impl Desk {
                 desk.read_uses(&bytes)
             } else if name == carry::PIECE {
                 desk.read_carried(&bytes)
+            } else if name == carry::SETTLED {
+                desk.read_settled(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
             } else if name == wrote::PIECE {
