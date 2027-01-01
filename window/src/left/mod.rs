@@ -1032,8 +1032,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let key = if place == Place::Group { format!("in-{id}") } else { format!("side-{id}") };
     // It can be in two places, and its name is written in one of them.
     let naming = nova.see::<Mine>().naming == Some(Named::Session(id)) && key == line_of(nova, id);
-    // That sign has a place of its own, which nothing takes from it. With three lines it is the one of the computer.
-    let sleeps = gone.filter(|_| lines != Lines::Three && !tile);
+    // That sign has a place of its own, which nothing takes from it. Where a line says the computer it is the one of that.
+    let sleeps = gone.filter(|_| !tile && (lines == Lines::One || lines == Lines::Two && !works_there));
     // It is not theirs to sort whose session it is not.
     let own = !change::guest(nova, id);
     // A terminal without a session is only closed, and opens again.
@@ -1064,7 +1064,10 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let far = |doc: &mut Document, at: NodeId, alone: bool| {
         ui!(retain doc, at => <span class="far" class:alone={alone}>
             if let Some(it) = gone {
-                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)} }
+                // Where the sign of one that is awake stands, and as bright. Without a mark one that does not answer would look
+                // like that.
+                if lines == Lines::Two { <span class="far-gone">{|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)}if it.silent { <i:{Icon::Unheard} class="gone-asks"/> }</span> }
+                else { {|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)} }
                 // Its sign alone does not say which of two that look the same it is, and with two lines each says its computer.
                 if two || lines == Lines::Two { <span class="far-name">{&it.nick}</span> }
             } else { <i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span> }
