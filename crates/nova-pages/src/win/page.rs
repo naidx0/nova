@@ -126,6 +126,11 @@ pub struct Own {
     comes: Cell<bool>,
     /// The page itself said that it is. The engine can say it a moment later.
     said_itself: Cell<bool>,
+    /// Where it went last, and whether that did not come. The engine then tries again by itself, and nobody is told of it
+    /// until something comes.
+    missed: RefCell<(String, bool)>,
+    /// It loads once more for the engine's own page about a site that proves nothing: only there can one go on.
+    warns: Cell<bool>,
 }
 
 /// And under which name it comes down, which is no other's.
@@ -1095,6 +1100,7 @@ impl Page {
     }
 
     fn navigate(&self, control: &Control, address: &str) {
+        self.missed.borrow_mut().1 = false;
         *self.folder.borrow_mut() = folder(address);
         self.far.goes_to(address);
         // SAFETY: a live view on its own thread.
@@ -1182,7 +1188,14 @@ impl Page {
         })
     }
 
+    /// Whether the engine draws its own pages, which are those of Edge, where one does not come. It counts from the next load.
+    fn own_errors(&self, on: bool) {
+        // SAFETY: as above.
+        self.with(|c| drop(unsafe { c.view.Settings().and_then(|it| it.SetIsBuiltInErrorPageEnabled(on)) }));
+    }
+
     pub fn reload(self: &Rc<Self>) {
+        self.missed.borrow_mut().1 = false;
         self.with(|c| {
             // An address that was only a file left nothing here that could be loaded again.
             // SAFETY: as above.
@@ -1196,6 +1209,7 @@ impl Page {
     }
 
     pub fn afresh(self: &Rc<Self>) {
+        self.missed.borrow_mut().1 = false;
         self.with(|c| {
             // SAFETY: as above.
             match read(|p| unsafe { c.view.Source(p) }) == "about:blank" {
@@ -1573,6 +1587,11 @@ impl Page {
                     if !ask(|is| args.IsRedirected(is)).as_bool() {
                         page.beyond.borrow_mut().take_if(|it| it.to != address);
                     }
+                    let tries_again = *page.missed.borrow() == (address.clone(), true);
+                    if tries_again {
+                        return Ok(());
+                    }
+                    *page.missed.borrow_mut() = (address, false);
                 }
                 page.said_itself.set(false);
                 page.starts_to_load();
@@ -1605,6 +1624,9 @@ impl Page {
             on!(view, add_ContentLoading, ContentLoadingEventHandler, |page, _, args| {
                 page.broken.set(args.is_some_and(|a| ask(|b| a.IsErrorPage(b)).as_bool()));
                 if !page.broken.get() {
+                    if std::mem::take(&mut page.missed.borrow_mut().1) {
+                        page.starts_to_load();
+                    }
                     page.gave_back();
                 }
                 page.went_beyond();
@@ -1665,10 +1687,32 @@ impl Page {
                 let harmless = why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
                     || code != 0
                     || why == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED;
-                if !ok && !harmless {
-                    page.shared.note(|board| board.trouble = Some(trouble(why).into()));
+                let warns = page.warns.take();
+                if warns {
+                    page.own_errors(false);
+                    page.missed.borrow_mut().1 = false;
+                }
+                if !ok && page.missed.borrow().1 {
+                    return Ok(());
+                }
+                let trouble = (!ok && !harmless).then(|| trouble(why));
+                if trouble == Some(UNPROVEN) && !warns {
+                    page.missed.borrow_mut().1 = true;
+                    page.warns.set(true);
+                    page.own_errors(true);
+                    // SAFETY: as above.
+                    page.with(|c| drop(unsafe { c.view.Reload() }));
+                    return Ok(());
+                }
+                if let Some(why) = trouble {
+                    page.shared.note(|board| board.trouble = Some(why.into()));
                 }
                 page.is_there(ok);
+                // Where a site proves nothing the page of the engine has the only way on, so Nova lays nothing over it.
+                if let Some(why) = trouble.filter(|it| *it != UNPROVEN) {
+                    page.missed.borrow_mut().1 = true;
+                    page.tell(News::Failed(format!("The page could not be loaded: {why}.")));
+                }
                 Ok(())
             });
             on!(view, add_NewWindowRequested, NewWindowRequestedEventHandler, |page, _, args| {
@@ -2281,6 +2325,8 @@ fn reason(text: &str) -> Option<String> {
     Some(it["error"]["message"].as_str().or(it["message"].as_str())?.into())
 }
 
+const UNPROVEN: &str = "the site cannot prove who it is";
+
 fn trouble(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match why {
         COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "there is no site by that name",
@@ -2294,7 +2340,7 @@ fn trouble(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => "the site cannot prove who it is",
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => UNPROVEN,
         _ => "something went wrong on the way",
     }
 }
