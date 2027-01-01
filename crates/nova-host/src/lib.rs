@@ -8,6 +8,7 @@
 
 mod accounts;
 mod acts;
+mod again;
 mod app;
 mod awake;
 mod batches;
@@ -71,6 +72,7 @@ mod stays;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod there;
 mod tidy;
 mod tools;
 mod turn;
@@ -762,8 +764,11 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
+    #[cfg(unix)]
+    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
-    host.pick_up().map_err(|e| e.to_string())?;
+    host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
+    there::says(&host.folder);
 
     servers::cut(&host);
     awake::tells(&host);
@@ -777,6 +782,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
     running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
+    running.spawn(loops::keeps(host.clone(), "being there", there::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
@@ -2345,10 +2351,27 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
+    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    #[cfg(unix)]
+    async fn those_before_are_gone(self: &Arc<Self>) {
+        let until = Instant::now() + GONE;
+        loop {
+            // Another engine on this computer has sessions of its own.
+            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
         let plans = core.plans.clone();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
+            again::starts(w, end)?;
+            tools::sleep_after(w, end == there::End::LongAgo)?;
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
             busy.retain(|it| !far.contains(it));
@@ -2358,15 +2381,24 @@ impl Host {
                     busy.push(it.id);
                 }
             }
+            let lost = if end == there::End::Wanted {
+                crate::commands::forgets_timers(w)?;
+                vec![]
+            } else {
+                crate::commands::lost(w, &busy)?
+            };
             // All of them first: what one thread waited for may be another one that was cut off, too.
             for thing in &busy {
                 windows::over(w, *thing, true)?;
-                turn::cut_off_by_start(w, *thing)?;
+                again::cut_off(self, w, *thing, end)?;
             }
             turn::pick_up(w)?;
+            // Before anybody hears of one that goes on that it is done.
+            let mut orders = vec![];
+            crate::commands::tells_lost(w, lost, end == there::End::JustNow, &mut orders)?;
             tools::pick_up(w)?;
             self.swarm.lines_up(w, &busy, &plans)?;
-            let mut orders = plans::pick_up(w, self)?;
+            orders.extend(plans::pick_up(w, self)?);
             crate::commands::restart(w, &mut orders)?;
             Ok((busy, orders))
         })?;

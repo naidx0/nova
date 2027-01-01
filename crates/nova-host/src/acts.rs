@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms,
-    routines, servers,
+    accounts, again, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans,
+    rooms, routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     unused, waiting, windows, words,
@@ -308,6 +308,7 @@ pub fn perform(
                 let all = jobs::with_helpers(w, *id)?;
                 all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
                 for it in all.iter().copied() {
+                    again::rests(w, it)?;
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
@@ -371,6 +372,7 @@ pub fn perform(
                 errands::answered(w)?;
             }
             if by == Who::Me {
+                again::written(w, *thing)?;
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
                 if how.uses_draft() {
@@ -431,6 +433,12 @@ pub fn perform(
             if !matches!(said.sent, Sent::Unsure | Sent::NotSent) {
                 return refuse(NoCode::Late, "This message does not need to be sent again.");
             }
+            if again::goes_along(w, item.thing, item.id)? {
+                return refuse(NoCode::Late, "Nova is sending this along already.");
+            }
+            if by == Who::Me {
+                again::written(w, item.thing)?;
+            }
             if let Act::SendAgainWith { pick, .. } = act {
                 here(&agent_is_here, pick)?;
                 let mut thread = thing_of(w, item.thing)?;
@@ -482,6 +490,7 @@ pub fn perform(
                 all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
                 return Ok(Some((*thing, Order::Ends(all))));
             }
+            again::stopped(w, *thing)?;
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {
                 crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
