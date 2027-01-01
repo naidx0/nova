@@ -19,6 +19,8 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
 pub const COMING: &str = "Connecting";
+/// The line broke after something that is said only once. See `Get::is_once`.
+pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 /// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
@@ -445,6 +447,13 @@ pub enum Gone {
     Server(ServerId),
     Plan(PlanId),
     Draft(DraftId),
+}
+
+impl Get {
+    /// The person did it now, and not hours later. After a break the link does not ask it again: it answers with `BROKE`.
+    pub fn is_once(&self) -> bool {
+        matches!(self, Self::Inbox(crate::brain::AskBrain::Letter(crate::wrote::DoLetter::Send { .. })))
+    }
 }
 
 /// Something to know. It changes nothing, except `Use`, which has an id of its own so that it counts once.

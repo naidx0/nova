@@ -56,7 +56,7 @@ impl Post {
     }
 }
 
-async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
+pub async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
     mailbox_of(w, post, "me@example.com").await
 }
 

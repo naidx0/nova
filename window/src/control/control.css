@@ -976,6 +976,41 @@
 .mail-bubble.mine { align-self: flex-end; background: var(--pressed); }
 .mail-bubble-by { font: var(--second); color: var(--idle); }
 
+/* The box in which one writes a letter. */
+.letter { position: relative; margin: 6px 0 18px; padding: 8px 16px 14px; border-radius: var(--r-pane); background: var(--surface); }
+.letter::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--ask); opacity: 0; pointer-events: none; transition: opacity var(--lets-go) var(--lands); }
+.letter.takes::after { opacity: 1; }
+.letter-line { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.letter-to { display: flex; align-items: center; gap: 6px; }
+.letter-grows { flex: 1; min-width: 0; }
+.letter-name-of { flex: none; width: 78px; font: var(--interface); color: var(--words3); }
+.letter-field { flex: 1; min-width: 0; height: 32px; padding: 0; background: none; font: var(--interface); color: var(--words); caret-color: var(--words); }
+.letter-field::placeholder, .letter-text::placeholder { color: var(--words3); }
+.letter-elsewhere { padding: 2px 0 6px 88px; font: var(--second); color: var(--ask); }
+.letter-text { display: block; width: 100%; margin-top: 6px; padding: 10px 0; field-sizing: content; min-height: 132px; max-height: 460px; background: none; font: var(--talk); color: var(--words); caret-color: var(--words); overflow-wrap: anywhere; white-space: pre-wrap; }
+.letter-names { position: absolute; left: 78px; top: 36px; z-index: 3; width: min(420px, 100% - 78px); min-width: 260px; padding: 6px; border-radius: 16px; }
+.letter-name { height: 34px; text-align: left; }
+.letter-name > .fades:first-child { flex: 0 1 auto; color: var(--words); }
+.letter-address { flex: 1; min-width: 0; color: var(--words3); }
+.letter-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 12px; }
+.letter-file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; height: 30px; padding: 0 5px 0 10px; border-radius: var(--r-row); background: var(--chosen); font: var(--interface); color: var(--words); }
+.letter-file > .ico { flex: none; width: 14px; height: 14px; color: var(--words3); }
+.letter-file > .fades { min-width: 0; max-width: 220px; }
+.letter-size { flex: none; font: var(--second); color: var(--words3); }
+.letter-comes { padding-right: 12px; color: var(--words3); }
+.letter-wrong { display: flex; align-items: center; gap: 12px; padding: 4px 0 12px; font: var(--interface); color: var(--stopped); }
+.letter-acts, .letter-ways { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.letter-ways { padding: 8px 0 16px; }
+.letter-alone > .mail-head { overflow-wrap: anywhere; }
+.letter-rows { flex: none; padding: 0 14px 0 8px; }
+.letter-row { display: grid; grid-template-columns: var(--cols); height: 40px; gap: 0 14px; padding: 0 12px; font: var(--row-still); color: var(--words3); text-align: left; white-space: nowrap; }
+.letter-row .mail-sign .ico { width: 15px; height: 15px; }
+.letter-state { flex: none; margin-right: 10px; font: var(--second); color: var(--ask); }
+.letter-state.bad { color: var(--stopped); }
+.letter-more { margin: 2px 0 6px 38px; }
+.letter-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.small .letter { padding: 6px 12px 12px; }
+
 .pull-number { margin-left: 8px; font: var(--title); font-weight: 400; color: var(--idle); }
 .pull-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 6px; font: var(--interface); color: var(--words3); }
 .pull-how code { padding: 0 7px; border-radius: var(--r-chip); background: var(--raised); font: var(--code); color: var(--words2); }

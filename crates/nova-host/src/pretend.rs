@@ -832,6 +832,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
             place: ms(1_000),
+            undo: ms(600),
             ..all.limits
         };
     }
@@ -2010,10 +2011,18 @@ impl Talk {
 }
 
 /// Only in memory. With a file `no-keys` in the folder it takes none, with `slow-keys` it needs a moment to forget one. With
-/// `older-keys` they lie in the keychain, and what stands in that file is what the person says there: `yes` or `no`.
+/// `older-keys` they lie in the keychain, and what stands in that file is what the person says there: `yes` or `no`. With
+/// `kept-keys` they lie in that file, and the next engine has them, too.
 pub struct PretendKeys {
     pub folder: PathBuf,
     pub all: Mutex<HashMap<String, String>>,
+}
+
+impl PretendKeys {
+    fn kept(&self) -> Option<HashMap<String, String>> {
+        let text = std::fs::read_to_string(self.folder.join("kept-keys")).ok()?;
+        Some(serde_json::from_str(&text).unwrap_or_default())
+    }
 }
 
 impl Keys for PretendKeys {
@@ -2021,7 +2030,8 @@ impl Keys for PretendKeys {
         if self.folder.join("older-keys").exists() {
             return Err(nova_keys::OLDER.into());
         }
-        Ok(crate::lock(&self.all).get(of).cloned())
+        let here = crate::lock(&self.all).get(of).cloned();
+        Ok(here.or_else(|| self.kept()?.remove(of)))
     }
 
     fn put(&self, of: &str, value: &str) -> std::result::Result<(), String> {
@@ -2029,6 +2039,10 @@ impl Keys for PretendKeys {
             return Err(NO_STORE.into());
         }
         crate::lock(&self.all).insert(of.into(), value.into());
+        if let Some(mut kept) = self.kept() {
+            kept.insert(of.into(), value.into());
+            _ = std::fs::write(self.folder.join("kept-keys"), serde_json::to_string(&kept).unwrap_or_default());
+        }
         Ok(())
     }
 
