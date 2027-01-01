@@ -264,8 +264,9 @@ fn a_session_that_goes_under_the_hand_gets_nothing() {
     let (mut s, all) = sessions(&["Till", "Receipt"]);
     let tab = tab_of(&s, all[1]);
     let to = over(&mut s, tab, all[0]);
+    // No picture comes between the two: one still holds it over what stands there no more.
     s.window.nova.act(|d| d.delete(all[0]));
-    s.until("it is gone", |s| s.window.nova.desk.thing(all[0]).is_none());
+    assert!(s.window.nova.desk.thing(all[0]).is_none());
     lets_go(&mut s, to);
     assert_eq!(s.window.nova.note(), Some("That session is not there any more."));
     assert!(s.all(".carried").is_empty());
