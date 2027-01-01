@@ -524,6 +524,8 @@ struct Running {
     asks: HashMap<AskId, String>,
     plan: Option<ItemId>,
     spent: Option<Spent>,
+    /// The limit that it is about to end with is no everyday one.
+    pays: bool,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
     /// How it sends, where somebody wants to know.
@@ -3187,6 +3189,7 @@ impl Worker {
             asks: HashMap::new(),
             plan: None,
             spent: None,
+            pays: false,
             writes: (Duration::ZERO, Instant::now()),
             pieces,
         };
@@ -3763,6 +3766,7 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
+            Event::Pays => t.pays = true,
             Event::Used(spans, plan) => {
                 if let Some(live) = &self.live {
                     live.says_used(&host, thing, spans, plan);
@@ -4898,7 +4902,7 @@ impl Running {
     /// Another turn runs now, or is waited for. Nothing of the one before belongs to it.
     fn turns(&mut self, runs: Runs, run: RunId) {
         (self.runs, self.run, self.at, self.beat, self.heard) = (runs, run, now(), now(), Instant::now());
-        (self.plan, self.spent) = (None, None);
+        (self.plan, self.spent, self.pays) = (None, None, false);
         self.silent = (runs == Runs::Own).then(|| (Instant::now(), true));
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();
@@ -4924,7 +4928,8 @@ impl Running {
         let why = if self.stopped.is_some() { Why::Stopped } else { why };
         let (took, goes_on) = ((now() - self.at).max(0), self.goes_on);
         let steered = self.cut_for.filter(|_| goes_on.is_none());
-        Ended { why, took, spent: self.spent, model: self.model.clone(), goes_on, steered, ..Ended::default() }
+        let pays = self.pays && matches!(why, Why::Limit { .. });
+        Ended { why, took, spent: self.spent, model: self.model.clone(), goes_on, steered, pays, ..Ended::default() }
     }
 
     /// When the program has had long enough.

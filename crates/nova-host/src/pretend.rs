@@ -1491,7 +1491,11 @@ impl Talk {
                     self.fill().await?;
                 }
                 "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
-                "limit" => {
+                "limit" | "costs" => {
+                    // One that is about money has an hour too.
+                    if step.eq_ignore_ascii_case("costs") {
+                        self.tell(Event::Pays).await?;
+                    }
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));
                 }

@@ -395,6 +395,23 @@ fn a_key_that_goes_up_in_a_talk_that_fits_its_page_leaves_it_followed() {
     assert!(faults.is_empty(), "{faults:#?}");
 }
 
+/// The same for who is led to a message there: all of the talk is seen already, and what comes next is, too.
+#[test]
+fn who_is_led_to_a_message_in_a_talk_that_fits_its_page_goes_on_with_it() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    s.say("say Plums are in.\nstream 6 letters");
+    s.until("it began", |s| s.says(".answer").contains("Plums are in."));
+    let thing = s.window.nova.here().unwrap();
+    let first = s.window.nova.desk.row_ids(thing).next().unwrap().0.item;
+    s.window.nova.act(move |d| d.go_to(thing, Some(first)));
+    s.until("it is over", |s| s.window.nova.desk.running().is_empty());
+    s.run(1_500.0);
+    let scroll = s.one(".pane.on .talk-scroll");
+    let (y, most) = (s.window.ui.node(scroll).scroll.y, s.window.ui.max_scroll(scroll).y);
+    assert!(most >= 100.0 && most - y <= 2.0, "it stands at {y} of {most}");
+}
+
 /// Who reads further up is there again at the same line: while its agent goes on, after more than a minute in another tab, when a
 /// talk of more than 100 items has let go of its beginning, and when they left in the middle of a glide.
 #[test]

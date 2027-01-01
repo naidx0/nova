@@ -128,6 +128,59 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-side"));
 }
 
+/// The page opens where the pointer lies, and a service asks for its sign-in only a moment after it came. Its line comes all
+/// the same: the head said "needs you", and there was nothing to press until the pointer went away.
+#[test]
+fn what_one_just_connected_gets_its_line_also_under_a_pointer_that_rests() {
+    let site: Arc<Orchard> = Orchard::open();
+    let mut s = arrives(0);
+    site.holds(true);
+    super::tests::connects(&mut s, &site.link());
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet that it wants a sign-in: {}", s.says(".shop-side"));
+    site.holds(false);
+    s.until("its sign-in waits", |s| {
+        s.window.nova.desk.servers()[0].login == Some(nova_model::servers::Login::Waiting)
+    });
+    s.run(400.0);
+    assert_eq!(s.each(".shop-needs .shop-need .act"), ["Cancel"], "{}", s.says(".shop-side"));
+}
+
+/// The same for one that does not work after all: the head says so, and under it stands why.
+#[test]
+fn what_one_just_connected_and_does_not_work_gets_its_line_under_the_pointer_too() {
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/mcp", door.local_addr().unwrap());
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let it = Arc::clone(&waits);
+    super::orchard::serve(door, move |_, _, _| {
+        while it.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let mut s = arrives(0);
+    super::tests::connects(&mut s, &link);
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet: {}", s.says(".shop-side"));
+    waits.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.until("it does not answer", |s| {
+        matches!(s.window.nova.desk.servers()[0].works, nova_model::servers::Works::No(_))
+    });
+    s.run(400.0);
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
+}
+
 /// At most one screen, also with six that need the person and with all that could help.
 #[test]
 fn the_first_page_is_one_screen() {

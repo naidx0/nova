@@ -1863,6 +1863,26 @@ mod late_look {
         });
     }
 
+    /// The window shows at once what a press does, so the next press comes before the computer has answered the first one.
+    #[test]
+    fn a_press_right_behind_do_not_counts() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            for _ in 0..2 {
+                it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+                let read = goes_on(&it.w, a).unwrap().clone();
+                it.w.ok(Act::Undo { decision: read.id }).await;
+                it.w.ok(press(&read, "Go on then")).await;
+            }
+            it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+        });
+    }
+
     /// The switch in the settings. What was to go on waits for the person from then on, too.
     #[test]
     fn without_the_switch_a_limit_asks() {
@@ -1879,6 +1899,30 @@ mod late_look {
             it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
             let (b, _) = second_limit(&mut it, nova_store::now() + 60_000).await;
             assert!(goes_on(&it.w, a).is_none() && goes_on(&it.w, b).is_none());
+        });
+    }
+
+    /// Nobody pays for what they did not press. With an hour beside it "Go on then" stands there, and waits for the press.
+    #[test]
+    fn a_limit_about_money_asks_also_when_it_says_an_hour() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Pays).await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
+            let card = open(&it.w)[0].clone();
+            assert!(
+                goes_on(&it.w, a).is_none() && card.choices.iter().any(|way| way.label == "Go on then"),
+                "{card:?}"
+            );
+            nova_store::AHEAD.store(600_000, Relaxed);
+            it.w.thread_with(pick_of("made")).await;
+            it.w.wait(300).await;
+            assert!(it.starts.is_empty() && it.w.thing(a).mark == Mark::Stopped);
         });
     }
 

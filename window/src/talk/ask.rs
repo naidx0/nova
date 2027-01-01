@@ -11,7 +11,7 @@ use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ScrollBlock, ui};
 use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
-use crate::press::{drawn, focus, opens, press};
+use crate::press::{focus, opens, press};
 use crate::shown::card::{self, Over};
 use crate::start::Icon;
 use crate::{helpers, plans, rove, windows};
@@ -289,10 +289,15 @@ pub fn began(nova: &mut Nova, to: ThingId, open: Option<AskId>, anew: bool) {
     }
 }
 
-/// The answer that the words in this box lit may be further down in a long list.
-pub fn shows_lit(nova: &mut Nova) {
-    nova.later(|doc, _| {
-        if let Some(lit) = drawn(doc, ".pane.on .question .lit-one, .reach-place-of .question .lit-one") {
+/// The answer that the words in this box lit may be further down in a long list. This comes with every letter, so it looks only
+/// where an open question has more answers than have a number, and there at those alone.
+pub fn shows_lit(nova: &mut Nova, to: ThingId) {
+    let (_, all) = asked(nova, to);
+    let Some(id) = all.first().filter(|q| q.choices.len() > rove::NUMBERED).map(|q| q.id) else { return };
+    nova.later(move |doc, _| {
+        let all = doc.get_element_by_id(&answers_id(id));
+        let lit = all.and_then(|all| doc.query_all_in(all, ".lit-one").ok()?.first().copied());
+        if let Some(lit) = lit {
             comes_into_sight(doc, lit);
         }
     });

@@ -580,7 +580,8 @@ impl Finder {
 
     /// Whether for anything there is a word of this kind that begins so.
     pub fn has_kept(&self, kind: &str, begins: &str) -> Result<bool> {
-        let mut any = self.0.prepare_cached("SELECT EXISTS (SELECT 1 FROM kept WHERE kind = ?1 AND instr(json, ?2) = 1)")?;
+        let mut any =
+            self.0.prepare_cached("SELECT EXISTS (SELECT 1 FROM kept WHERE kind = ?1 AND instr(json, ?2) = 1)")?;
         Ok(any.query_row([kind, &format!("\"{begins}")], |r| r.get(0))?)
     }
 

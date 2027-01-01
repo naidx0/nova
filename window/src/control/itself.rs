@@ -155,7 +155,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
             <div>{|doc: &mut Document, at| now::draw(doc, at, nova)}</div>
             <div>{|doc: &mut Document, at| own::wants(doc, at, nova, page)}</div>
             <section aria-label={ITSELF}><h3 id="routines" class="head"><span class="grows">{ITSELF}</span>if d.works_alone() { <button id="new-routine" class="act bare" on:click={press(begins)}><i:plus/>"New"</button> }</h3>
-            <div class="side-plate">
+            <div class="side-plate routines">
             for it in routines.iter().copied(), key = it.id.to_string() { <div class="does-one" class:wrong={d.went_wrong(it)} on:keydown={|doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Escape) { shuts(doc, ev); }}>{|doc: &mut Document, at| routine(doc, at, nova, page, it)}</div> }
             for it in removed.iter(), key = format!("gone-{}", it.id) {
                 <div>{|doc: &mut Document, at| undo_just(doc, at, it)}</div>
@@ -425,6 +425,7 @@ fn routine(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routin
     let item = Item {
         bare: true,
         title,
+        tips: true,
         dim: it.paused == Some(Paused::ByYou),
         about,
         calls,

@@ -397,6 +397,8 @@ async fn at_its_limit_a_task_that_the_new_one_cannot_begin_stands_there_again() 
         let mut t = at_work().await;
         let (w, thing) = (&mut t.w, t.thing);
         let until = nova_store::now() + 3 * 3_600_000;
+        // With the switch on it would go on by itself, and no card would ask.
+        w.ok(Act::Resumes { id: w.nova.unwrap(), on: false }).await;
         t.a.end(t.first, Why::Limit { until: Some(until) }).await;
         let stands = |w: &Window| {
             let it = w.thing(thing);

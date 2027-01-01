@@ -112,7 +112,7 @@ pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
     })
 }
 
-/// All that shows and needs no answer is done with one press, and comes back with one.
+/// All of this list that needs no answer is done with one press, and comes back with one.
 pub fn clears(nova: &mut Nova) {
     let clock = nova.clock;
     change(nova, |page, d| {
@@ -123,10 +123,7 @@ pub fn clears(nova: &mut Nova) {
             .map(|it| it.1.id)
             .collect();
         let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };
-        if !ids.is_empty() {
-            let says = format!("{} that needed no answer", words::many(ids.len() + asks, "thing", "things"));
-            d.do_talks(ids, DoTalk::Done, &says);
-        }
+        d.clear_list(ids, asks);
     });
 }
 

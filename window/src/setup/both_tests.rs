@@ -176,9 +176,9 @@ fn have(s: &Screen) -> Vec<String> {
     s.each(".update-has")
 }
 
-/// The one press, with what it will do.
+/// The line with the one press.
 fn offered(s: &Screen) -> String {
-    s.says(".update-others .settings-line:has(#update-all)")
+    s.says(".settings-line:has(#update-all)")
 }
 
 /// Nothing goes on at any of them, and nothing is to be pressed.
@@ -207,7 +207,12 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     // That one is newer: this one goes, if it did not just look and find nothing.
     mini.greets(&mut s, "9.0.0");
     s.run(48.0);
-    assert_eq!(offered(&s), "This computer has an older NovaIt gets the newest nowUpdate it");
+    assert!(
+        offered(&s).contains("One of your computers has a newer one") && offered(&s).ends_with("Update it"),
+        "{}",
+        offered(&s)
+    );
+    assert!(!s.text().contains("has an older Nova") && s.all("#newer-look").is_empty(), "said once, with one press");
     s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
     s.run(48.0);
     assert!(is_well(&s), "a button that does nothing");
@@ -217,26 +222,63 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     assert!(is_well(&s));
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
-    assert_eq!(offered(&s), "Mac mini has an older NovaIt gets the newest nowUpdate it");
+    assert_eq!(offered(&s), "Mac miniNova 0.0.1, olderUpdate it", "in its own line");
     // This one has a newer one ready, and goes with it.
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
-    assert_eq!(offered(&s), "Mac mini has an older NovaIt gets the newest now. This computer goes lastUpdate both");
+    let both_go = "Both computers have an older NovaThey get the newest now. This computer goes lastUpdate both";
+    assert_eq!(offered(&s), both_go);
     mini.greets(&mut s, &here);
     s.run(48.0);
-    assert!(s.says(".update-others").starts_with("Mac mini needs the update, too"), "{}", s.says(".update-others"));
+    assert_eq!(offered(&s), both_go);
     // It sleeps, and is known from before.
     mini.sleeps(&mut s);
     s.run(48.0);
-    assert!(s.says(".update-others").contains("It gets the newest when it is back"), "{}", s.says(".update-others"));
+    assert!(offered(&s).contains("They get the newest now, or when they are back"), "{}", offered(&s));
     // The two do not speak the same words any more: it is there all the same.
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(48.0);
     assert_eq!(
         offered(&s),
-        "The Nova on Mac mini does not fit this oneIt gets the newest now. This computer goes lastUpdate both"
+        "The Nova on Mac mini does not fit this oneThey get the newest now. This computer goes lastUpdate both"
     );
+}
+
+/// The press stands in the line of the one that is older. Two that are have one over them, and no name stands there twice.
+#[test]
+fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    let here = super::place::built();
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    let mut air = Other::there(&mut s, 2, "MacBook Air", &here.whole());
+    let shop = Other::there(&mut s, 3, "Mac Studio", &here.whole());
+    s.run(48.0);
+    let once = |s: &Screen| {
+        let says = s.says(".update-others");
+        for name in ["Mac mini", "MacBook Air", "Mac Studio"] {
+            assert_eq!(says.matches(name).count(), 1, "{name}: {says}");
+        }
+        assert_eq!((s.all(".update-one").len(), s.all("#update-all").len()), (3, 1), "{says}");
+    };
+    once(&s);
+    assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniNova 0.0.1, olderUpdate it");
+    // It is away: the press is for later.
+    mini.sleeps(&mut s);
+    s.run(48.0);
+    once(&s);
+    let later = "Mac miniNova 0.0.1 when last seen, olderGets the newest when it is backUpdate it";
+    assert_eq!(s.says(".update-one:has(#update-all)"), later);
+    // Two.
+    air.greets(&mut s, "0.0.1");
+    s.run(48.0);
+    once(&s);
+    assert!(s.all(".update-one:has(#update-all)").is_empty());
+    assert_eq!(offered(&s), "2 computers have an older NovaThey get the newest now, or when they are backUpdate them");
+    drop(shop);
 }
 
 /// At all times, in the same place, and whether that is the newest. When all have the same that is said once.
@@ -559,7 +601,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     mini.hangs_up();
     mini.hears();
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    let words = "Mac mini9.0 did not open there, so the one before is back";
+    let words = "Mac mini9.0 did not open there, so the one before is backUpdate it";
     s.until("that it fell back", |s| lines(s) == [words]);
     assert_eq!(kept(&s), None, "it is not tried again and again");
     presses(&mut s, "#update-all");
@@ -643,29 +685,42 @@ fn what_is_said_of_each_state_is_short_and_plain() {
 }
 
 #[test]
-fn the_offer_names_who_gets_it_now_and_who_later() {
-    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, older: true, strange: false };
-    let words = |all: &[Behind], this| offer(all, this, all.len() + 1).map(|it| (it.words, it.under, it.button));
-    let is = |a: &str, b: &str, c| Some((a.to_owned(), b.to_owned(), c));
-    assert_eq!(words(&[], true), None);
-    assert_eq!(
-        words(&[of("One", true), of("Two", true)], false),
-        is("One and Two have an older Nova", "They get the newest now", "Update them")
-    );
-    assert_eq!(
-        words(&[of("One", true), of("Two", false)], true),
-        is(
-            "One and Two have an older Nova",
-            "They get the newest now, Two when it is back. This computer goes last",
-            "Update all"
-        )
-    );
-    assert_eq!(
-        words(&[of("One", false), of("Two", false)], false),
-        is("One and Two have an older Nova", "They get the newest when they are back", "Update them")
-    );
-    let many = ["One", "Two", "Three", "Four"].map(|it| of(it, true));
-    assert_eq!(words(&many, false), is("4 computers have an older Nova", "They get the newest now", "Update them"));
+fn the_press_over_them_says_how_many_get_it_now_and_later() {
+    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, strange: false };
+    let (now, later) = (of("One", true), of("Two", false));
+    for (all, this, many, is) in [
+        (
+            vec![of("One", true), of("Two", true)],
+            false,
+            3,
+            ["2 computers have an older Nova", "They get the newest now", "Update them"],
+        ),
+        (
+            vec![now, later],
+            true,
+            3,
+            [
+                "All computers have an older Nova",
+                "They get the newest now, or when they are back. This computer goes last",
+                "Update all",
+            ],
+        ),
+        (
+            vec![of("One", false), of("Two", false)],
+            false,
+            4,
+            ["2 computers have an older Nova", "They get the newest when they are back", "Update them"],
+        ),
+        (
+            vec![of("One", true)],
+            true,
+            3,
+            ["2 computers have an older Nova", "They get the newest now. This computer goes last", "Update them"],
+        ),
+    ] {
+        let it = offer(&all, this, many);
+        assert_eq!([&*it.words, &*it.under, it.button], is);
+    }
 }
 
 /// The person pressed it at another computer, and here a window is open.

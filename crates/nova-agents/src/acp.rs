@@ -1282,10 +1282,12 @@ impl Speaks {
                 Sent::Prompt => {
                     let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64;
                     let why = if self.name == "opencode" {
+                        desk.pays(opencode::pays(error, &words));
                         opencode::failure(error, words, now)
                     } else if error["data"]["status"] == 429
                         && let Some(wait) = error["data"]["retryAfterMs"].as_i64()
                     {
+                        desk.pays(!crate::limits::is_everyday(&words));
                         Why::Limit { until: Some(now.saturating_add(wait)) }
                     } else {
                         Why::Failed(words)

@@ -9,8 +9,8 @@ use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words, wrote};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
     brain::{
-        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, Habit, How, Kind, Look, MailWay, Moved, Pull, Same,
-        Sift, Sifts, Stand, Stream, Talk, Which,
+        AskBrain, DoFeed, DoTalk, Entry, Fact, Feed, GotBrain, Habit, How, Kind, Look, MailWay, Moved, Pull, Rest,
+        Same, Sift, Sifts, Stand, Stream, Talk, Which,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -160,11 +160,27 @@ pub struct Just {
     pub until: Ms,
 }
 
+/// So it begins when it is said for the first time.
+const HERE_ONLY: &str = "Cleared here.";
+
+/// `first`: it is said once what that does not do.
+fn cleared(many: usize, first: bool) -> String {
+    let all = crate::words::many(many, "thing", "things");
+    if first {
+        format!("{all} cleared. They are still in your mailbox.")
+    } else {
+        format!("{all} that needed no answer")
+    }
+}
+
 /// What was done last, as long as a computer owes the number with which it is taken back.
 struct Doing {
     owe: HashSet<Uuid>,
     did: Vec<Id>,
     since: Ms,
+    /// How many it were here, of a whole list. What more there was each computer says for its sources, and two of them can
+    /// have the same one.
+    all: Option<(usize, HashMap<String, u32>)>,
 }
 
 /// Something that was done here and that its computer has not confirmed.
@@ -195,6 +211,9 @@ pub(crate) struct Held {
     /// The question that is on its way with it.
     #[serde(skip)]
     ask: Option<u64>,
+    /// And all that its computer finds beside them.
+    #[serde(default)]
+    rest: Option<Box<Rest>>,
 }
 
 /// What another computer of the person had last, for when it is away. `turn`: which of them it is.
@@ -338,7 +357,20 @@ struct Part {
 impl Held {
     fn empty(key: Uuid, on: HostId) -> Self {
         let (talks, at, same, does) = (vec![], vec![], vec![], DoTalk::Seen);
-        Self { key, on, talks, does, at, same, live: false, back: false, sorted: None, undoes: false, ask: None }
+        Self {
+            key,
+            on,
+            talks,
+            does,
+            at,
+            same,
+            live: false,
+            back: false,
+            sorted: None,
+            undoes: false,
+            ask: None,
+            rest: None,
+        }
     }
 
     fn alike(&self) -> HashMap<u64, &Ms> {
@@ -785,6 +817,25 @@ impl Came {
     /// What this source is called on each computer that has it.
     pub fn sources(&self, key: &str) -> &[(HostId, String)] {
         self.feed_at(key).map_or(&[], |n| &self.sources[n])
+    }
+
+    /// What of this list is not here yet, on this computer. Nothing: all of it is here.
+    fn rest_on(&self, on: HostId, talks: &[Id]) -> Option<Rest> {
+        let part = self.parts.iter().find(|it| it.on == on)?;
+        part.stream.as_ref().filter(|it| it.more)?;
+        let goes: HashSet<_> = talks.iter().filter(|it| it.on == on).map(|it| it.n).collect();
+        let but = part.talks.iter().map(|it| it.id.n).filter(|n| !goes.contains(n)).collect();
+        // Who waits stands on top, however old it is. All else goes by time, and in Important what went to many comes last.
+        let of = |bulk: bool| part.talks.iter().filter(move |it| !it.waits && it.bulk == bulk).map(|it| it.at);
+        let (plain, bulk) = (of(false).min(), of(true).min());
+        let newest = of(false).chain(of(true)).max()?;
+        let oldest = plain.into_iter().chain(bulk).min()?;
+        let upto = if self.look.worth && self.look.which == Which::Open {
+            [plain.unwrap_or(newest), bulk.unwrap_or(newest)]
+        } else {
+            [oldest; 2]
+        };
+        Some(Rest { look: self.look_on(on, &part.look), but, upto })
     }
 
     /// The same look in the words of this computer.
@@ -1498,7 +1549,7 @@ impl Desk {
                     same.iter_mut().for_each(|it| it.at = Ms::MAX);
                 }
                 let at = if it.live { vec![] } else { it.at.clone() };
-                let how = How { key: Some(it.key), at, same, sorted: it.sorted };
+                let how = How { key: Some(it.key), at, same, sorted: it.sorted, rest: it.rest.clone() };
                 let ask = if it.undoes {
                     AskBrain::Back(it.key)
                 } else {
@@ -1664,6 +1715,31 @@ impl Desk {
     }
 
     pub fn do_talks(&mut self, talks: Vec<Id>, does: DoTalk, says: &str) {
+        self.does_with(talks, does, says, &HashMap::new());
+    }
+
+    /// All of this list that needs nobody is done, also what of it is not here yet. `talks`: those that the person has seen.
+    /// `asks`: so many questions went with the same press.
+    pub fn clear_list(&mut self, talks: Vec<Id>, asks: usize) {
+        let mut rests = HashMap::new();
+        for (h, on) in self.own_came() {
+            if self.hosts[h].reach == Reach::Here
+                && let Some(rest) = self.came.rest_on(on, &talks)
+            {
+                rests.insert(on, rest);
+            }
+        }
+        if talks.is_empty() && rests.is_empty() {
+            return;
+        }
+        let own = talks.len() + asks;
+        self.does_with(talks, DoTalk::Done, &cleared(own, false), &rests);
+        if let Some(doing) = &mut self.came.doing {
+            doing.all = Some((own, HashMap::new()));
+        }
+    }
+
+    fn does_with(&mut self, talks: Vec<Id>, does: DoTalk, says: &str, rests: &HashMap<HostId, Rest>) {
         let first = if does == DoTalk::Done && !says.is_empty() { self.says_clear(&talks) } else { None };
         let says = first.unwrap_or(says);
         let own = self.own_came();
@@ -1692,7 +1768,7 @@ impl Desk {
                 }
             }
         }
-        of.retain(|it| !it.1.is_empty() || !it.2.is_empty());
+        of.retain(|it| !it.1.is_empty() || !it.2.is_empty() || rests.contains_key(&it.0));
         let (mut owe, mut away) = (HashSet::new(), false);
         for (on, talks, same) in of {
             let Some(h) = self.came_at(on) else { continue };
@@ -1705,7 +1781,8 @@ impl Desk {
             };
             let at = talks.iter().map(at).collect();
             let key = self.luck.id(self.now);
-            let it = Held { talks, does: does.clone(), at, same, live: here, ..Held::empty(key, on) };
+            let rest = rests.get(&on).cloned().map(Box::new);
+            let it = Held { talks, does: does.clone(), at, same, live: here, rest, ..Held::empty(key, on) };
             // It is there at once. What the computer says later is what counts.
             self.over_came(&it);
             self.came.held.push(it);
@@ -1726,7 +1803,7 @@ impl Desk {
                 let back = Back::Batches(vec![]);
                 self.came.just = Some(Just { back, at: self.now, words: says.into(), until: self.now + JUST });
             }
-            self.came.doing = (!owe.is_empty()).then(|| Doing { owe, did: vec![], since: self.now });
+            self.came.doing = (!owe.is_empty()).then(|| Doing { owe, did: vec![], since: self.now, all: None });
         }
         self.show(Show::Control);
     }
@@ -1745,6 +1822,9 @@ impl Desk {
         if let Some(part) = self.came.part(it.on) {
             // An answer that was on its way does not know of it.
             part.asks_anew();
+            if let Some(stream) = part.stream.as_mut().filter(|_| it.rest.is_some()) {
+                stream.more = false;
+            }
             if let Some(stand) = stand_of(&it.does) {
                 part.puts(it, stand, &names);
             }
@@ -2032,7 +2112,13 @@ impl Desk {
                     self.show(Show::Control);
                 }
             }
-            (Of::Do(words), Ok(GotBrain::Did(n))) => {
+            (Of::Do(words), Ok(got @ (GotBrain::Did(_) | GotBrain::DidAll { .. }))) => {
+                let (n, rest) = match got {
+                    GotBrain::DidAll { batch, rest } => (batch, rest),
+                    GotBrain::Did(n) => (n, vec![]),
+                    _ => return,
+                };
+                let names = self.names_on(on);
                 let Some(held) = self.confirmed(id) else { return };
                 if held.back {
                     self.ask_came(on, Of::Rest, AskBrain::Undo(n));
@@ -2042,6 +2128,19 @@ impl Desk {
                 } else if let Some(doing) = self.came.doing.as_mut().filter(|it| it.owe.contains(&held.key)) {
                     doing.owe.remove(&held.key);
                     doing.did.push(Id { on, n });
+                    let words = match &mut doing.all {
+                        Some((own, more)) if !words.is_empty() => {
+                            for (feed, many) in rest {
+                                let had = more.entry(source_of(&names, &feed).to_owned()).or_default();
+                                *had = many.max(*had);
+                            }
+                            match *own + more.values().sum::<u32>() as usize {
+                                1 => words,
+                                many => cleared(many, words.starts_with(HERE_ONLY)),
+                            }
+                        }
+                        _ => words,
+                    };
                     let (back, over) = (Back::Batches(doing.did.clone()), doing.owe.is_empty());
                     let at = doing.since;
                     let long = self.now - at >= LATER;

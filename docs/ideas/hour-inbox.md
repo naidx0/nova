@@ -114,6 +114,19 @@ From "I open Nova" to "Nothing needs you": **46 presses, 16 keys beside what one
 | The rest away | 3 | 0 | 0 |
 | Does anybody wait | 7 | 0 | 1 |
 
+### After rows 1, 2, 7 and 4
+
+The same morning on `naid/hour-inbox` 84a74fb1: **39 presses, 18 keys and 5 looks.** What is not named here is as before.
+
+| Steps | Presses | Keys | Looks | Why |
+|---|---|---|---|---|
+| The two tickets | 7, now 6 | 0 | 1, now 0 | Back from Linear the ticket stands open |
+| Bo, the lease with two files | 6, now 2 | 2, now 4 | 2, now 0 | The tab of a file closes back to its letter |
+| The rest away | 3, now 2 | 0 | 0 | One press for all 118 |
+| Does anybody wait | 7, now 6 | 0 | 1, now 0 | Back from the session the ticket stands open |
+
+The five looks that are left: two for the agent's words to Elif (row 5), one for the code (row 6), one for Ines and one for Pavel (row 3).
+
 What was not as written: the ticket is not answered in Nova, its press leads to Linear, and what one does there is not counted. The boiler was not found, and the half beside a session was played for itself and is not in the count.
 
 Once more, after a change: in `window/`, `NOVA_PICTURES=<folder> cargo nextest run --locked --run-ignored all -E 'test(a_morning_with_a_hundred_and_twenty_letters)' --no-capture`. The steps with their presses stand in `window/src/control/came/tests/morning.txt`. `NOVA_STEPS=<file>` plays others.

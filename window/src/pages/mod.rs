@@ -25,8 +25,6 @@ pub use hand::page_of;
 pub use known::SORTS as WALKS;
 #[cfg(test)]
 mod hour_tests;
-#[cfg(test)]
-mod second_hour_tests;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -35,6 +33,8 @@ pub mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
+#[cfg(test)]
+pub(crate) mod second_hour_tests;
 #[cfg(test)]
 mod shop_tests;
 #[cfg(test)]

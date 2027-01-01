@@ -622,6 +622,8 @@ struct Speaks {
     before: Option<Value>,
     now: Value,
     limit: Option<i64>,
+    /// What is used up is not the plan but credits, or what somebody lets it spend.
+    credits: bool,
     /// Steers that it has and has not read yet.
     steers: Vec<String>,
     /// The two stretches of its plan as they were said last: a later word may leave one out.
@@ -1363,6 +1365,9 @@ impl Speaks {
                 let windows = ["primary", "secondary"].map(|name| &params["rateLimits"][name]);
                 let full = windows.iter().filter(|window| window["usedPercent"].as_f64() >= Some(100.0));
                 self.limit = full.filter_map(|window| Some(window["resetsAt"].as_i64()? * 1000)).max();
+                let reached = params["rateLimits"]["rateLimitReachedType"].as_str();
+                self.credits = reached.is_some_and(|it| it != "rate_limit_reached")
+                    || params["rateLimits"]["spendControlReached"] == true;
                 // Another model may have a plan of its own. That one is not said here.
                 if params["rateLimits"]["limitId"].as_str().is_none_or(|id| id == "codex") {
                     for (old, window) in self.spans.iter_mut().zip(windows) {
@@ -1662,7 +1667,10 @@ impl Speaks {
         let why = match text(&turn["status"]) {
             "completed" => Why::Done,
             "interrupted" => Why::Stopped,
-            _ if error["codexErrorInfo"] == "usageLimitExceeded" => Why::Limit { until: self.limit },
+            _ if error["codexErrorInfo"] == "usageLimitExceeded" => {
+                desk.pays(self.credits || !crate::limits::is_everyday(text(&error["message"])));
+                Why::Limit { until: self.limit }
+            }
             _ => Why::Failed(text(&error["message"]).into()),
         };
         // It counts over the whole talk, and may say the same count twice.

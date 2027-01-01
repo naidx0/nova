@@ -262,6 +262,97 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
+/// #748, 4. A window has the first of them, and its press is for the whole list. What it has and leaves stays, and so does what
+/// came since it looked.
+#[tokio::test]
+async fn all_of_a_list_goes_as_one_and_comes_back_as_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let now = nova_store::now();
+    let mut b = nova_brain::Brain::open(&at.join("brain.db")).unwrap();
+    b.feed("old", brain::Kind::Mail, "old@example.com", "").unwrap();
+    let came = |n: i64, bulk| nova_brain::Came {
+        ext: n.to_string(),
+        talk: n.to_string(),
+        title: format!("Letter {n}"),
+        handle: format!("who{n}@example.com"),
+        at: now - n * 60_000,
+        text: "It is out.".into(),
+        bulk,
+        asks: Some(n == 41),
+        ..Default::default()
+    };
+    b.put("old", &(1..=50).map(|n| came(n, n % 5 == 0)).collect::<Vec<_>>(), None, now).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let all = s.stream(Which::Open).await.talks;
+    assert_eq!(all.len(), 50);
+    let of = |n: i64| all.iter().find(|it| it.title == format!("Letter {n}")).unwrap();
+    // It has the first ten, and leaves the third. The first came when it had looked already.
+    let talks = (2..=10).filter(|n| *n != 3).map(|n| of(n).id).collect();
+    let rest = brain::Rest { look: Look::default(), but: vec![of(3).id], upto: [of(10).at; 2] };
+    let how = How { rest: Some(Box::new(rest)), ..How::default() };
+    let did = s.asked(AskBrain::Do { talks, does: DoTalk::Done, how }).await;
+    let GotBrain::DidAll { batch, rest } = did else { panic!("{did:?}") };
+    assert_eq!(rest, [("old".to_owned(), 39)], "from the eleventh on, but for the one that waits");
+    let left = |it: Stream| {
+        let mut left: Vec<_> = it.talks.into_iter().map(|it| it.title).collect();
+        left.sort();
+        left
+    };
+    assert_eq!(left(s.stream(Which::Open).await), ["Letter 1", "Letter 3", "Letter 41"]);
+    s.asked(AskBrain::Undo(batch)).await;
+    assert_eq!(s.stream(Which::Open).await.talks.len(), 50);
+}
+
+/// #748, 4. The mailbox hears of a hundred letters one after the other, and a file waited behind all of them.
+#[tokio::test]
+async fn what_the_person_asks_for_goes_before_what_was_cleared() {
+    const MANY: usize = 60;
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let all: Vec<_> = (0..MANY)
+        .map(|n| {
+            format!("From: Ada <ada@example.com>\nSubject: List {n}\nMessage-ID: <list{n}@example.com>\n\nIt is out.\n")
+        })
+        .collect();
+    let all: Vec<_> = std::iter::once(PLANS).chain(all.iter().map(|it| &**it)).collect();
+    let post = PostOffice::open("abcd", &all).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let letter = s.letters("The plans").await[0].id;
+    let look = Look { count: 100, ..Look::default() };
+    let GotBrain::Stream(seen) = s.asked(AskBrain::Look(look)).await else { panic!("no stream") };
+    let talks: Vec<_> = seen.talks.iter().filter(|it| it.title != "The plans").map(|it| it.id).collect();
+    assert_eq!(talks.len(), MANY);
+    post.is_slow(Duration::from_millis(10));
+    s.asked(AskBrain::Do { talks, does: DoTalk::Done, how: How::default() }).await;
+    // The mailbox is in the middle of it.
+    for _ in 0..1200 {
+        if !post.is_read().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let began = std::time::Instant::now();
+    let GotBrain::Files { files, .. } = s.asked(AskBrain::Files(letter)).await else { panic!("no files") };
+    let (read, took) = (post.is_read().len(), began.elapsed());
+    println!("the file came after {took:?}, with {read} of {MANY} read");
+    assert_eq!(files.len(), 1);
+    assert!(read < MANY / 2, "{read} letters went before it");
+    // And the rest of them goes on behind it.
+    for _ in 0..1200 {
+        if post.is_read().len() == MANY {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("only {} of {MANY} are read", post.is_read().len());
+}
+
 /// #743, 80. The rounds are as seldom here as in the real one: every two minutes.
 #[tokio::test]
 async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_over_here() {
