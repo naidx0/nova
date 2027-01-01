@@ -181,13 +181,14 @@ async fn back_after(line: Line, rests: u64, away: Away, mut quiet: Option<&mut V
     let since = Instant::now();
     let before: Vec<_> = windows.iter().map(|w| w.welcomes).collect();
     let ends = gone.is_some();
-    if let Some(dir) = gone {
-        hosts.insert(at, Side::starts(&line, at as u8, keys[at].clone(), dir).await);
-    }
+    // It is at its new address from the first moment on.
     if away.moved
         && let Line::Made(net) = &line
     {
         net.move_node(at as u8);
+    }
+    if let Some(dir) = gone {
+        hosts.insert(at, Side::starts(&line, at as u8, keys[at].clone(), dir).await);
     }
     if away.how == End::Sleeps {
         // The kit says so when a real network is back. Of a made-up one it knows nothing.
