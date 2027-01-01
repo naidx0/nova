@@ -24,6 +24,8 @@ thread_local! {
 pub(crate) struct Pieces {
     file: File,
     end: u64,
+    /// The file stands at `end`: what was written last went there whole.
+    there: bool,
 }
 
 impl Pieces {
@@ -34,18 +36,21 @@ impl Pieces {
         file.read_to_end(&mut all)?;
         let lines = all.split_inclusive(|b| *b == b'\n').filter(|line| line.ends_with(b"\n"));
         let pieces = lines.map_while(|line| serde_json::from_slice(line).ok()).collect();
-        Ok((Self { file, end: all.len() as u64 }, pieces))
+        Ok((Self { file, end: all.len() as u64, there: false }, pieces))
     }
 
     pub fn add(&mut self, item: ItemId, at: u64, more: &str) -> io::Result<()> {
         let line = json(&(item, at, more)) + "\n";
-        self.goes(self.end)?;
+        if !std::mem::take(&mut self.there) {
+            self.goes(self.end)?;
+        }
         if let Err(e) = self.file.write_all(line.as_bytes()) {
             // Half a piece would hide those that come after it.
             let _ = self.file.set_len(self.end);
             return Err(e);
         }
         self.end += line.len() as u64;
+        self.there = true;
         Ok(())
     }
 
@@ -60,6 +65,7 @@ impl Pieces {
         if self.end == 0 {
             return Ok(());
         }
+        self.there = false;
         self.goes(0)?;
         io::copy(&mut io::repeat(0).take(self.end), &mut self.file)?;
         if self.end > BIG {
