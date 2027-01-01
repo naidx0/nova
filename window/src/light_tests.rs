@@ -180,7 +180,8 @@ impl Talk {
     fn of(turns: usize) -> Self {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-        s.say("say Hello.");
+        // It works on until somebody stops it: one that has ended has no light, and nothing to draw.
+        s.say("say Hello.\nwait");
         s.until("an answer", |s| s.says(".answer").contains("Hello"));
         let thing = s.window.nova.here().unwrap();
         s.window.nova.by_itself();
@@ -198,6 +199,10 @@ impl Talk {
         s.window.nova.hear(nova_desk::HERE, vec![down]);
         s.run(2_000.0);
         Self { s, thing, item, at: head.len() as u64 }
+    }
+
+    fn works(&self) -> bool {
+        self.s.window.nova.desk.at_work(self.thing).is_some()
     }
 
     /// The agent writes on, as often as it does: in each twelfth picture.
@@ -328,6 +333,7 @@ fn a_long_talk_under_the_wheel() {
 fn an_agent_at_work_in_a_long_talk() {
     let (mut it, mut all) = (Talk::of(60), Pictures::default());
     (0..120).for_each(|_| all.takes(&mut it.s, |_| ()));
+    assert!(it.works(), "its agent has ended");
     all.says("a talk of 60 turns whose agent works");
 }
 
@@ -442,4 +448,42 @@ fn a_letter_in_a_talk_looks_through_nothing_for_a_question_that_is_not_there() {
     }
     assert_eq!(it.s.typed(".pane.on textarea").len(), 16);
     assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for twelve letters");
+}
+
+/// Before each picture all thirty parts of the window were asked whether something is to be done, also while only a light goes
+/// over the line of an agent at work. When nothing came they are asked ten times a second.
+#[test]
+fn nobody_is_asked_for_a_picture_in_which_nothing_came() {
+    let mut it = Talk::of(12);
+    let (from, drawn) = (crate::nova::TURNS.get(), crate::start::FITS.get());
+    (0..120).for_each(|_| it.s.frame());
+    let (rests, drawn) = (crate::nova::TURNS.get() - from, crate::start::FITS.get() - drawn);
+    assert!(it.works() && drawn >= 80, "its light stood still: laid out {drawn} times in two seconds");
+    assert!(rests <= 25, "asked {rests} times in two seconds of an agent at work");
+    let from = crate::nova::TURNS.get();
+    (0..120).for_each(|n| it.streams(n));
+    let words = crate::nova::TURNS.get() - from;
+    // Words leave at most thirty times a second.
+    assert!(words <= 85, "asked {words} times in two seconds of words");
+}
+
+/// A talk that is read at its end glides there while words come. It went on from inside of its layout, and so each picture of
+/// that was laid out twice, with all that is asked in there.
+#[test]
+fn a_talk_on_its_way_to_its_end_is_laid_out_once_in_a_picture() {
+    let mut it = Talk::of(12);
+    (0..24).for_each(|n| it.streams(n));
+    let talk = it.s.one(".talk-scroll");
+    let (mut alone, mut twice) = (0, 0);
+    for n in 24..144 {
+        let was = (it.s.says(".answer").len(), it.s.window.ui.node(talk).scroll.y, crate::start::FITS.get());
+        it.streams(n);
+        // With new words the end is known only once their row is laid out.
+        if it.s.says(".answer").len() == was.0 && it.s.window.ui.node(talk).scroll.y != was.1 {
+            alone += 1;
+            twice += usize::from(crate::start::FITS.get() - was.2 > 1);
+        }
+    }
+    assert!(alone > 20, "on its way in {alone} pictures without new words");
+    assert!(twice <= 2, "{twice} of {alone} pictures were laid out more than once");
 }
