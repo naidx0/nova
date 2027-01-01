@@ -430,7 +430,9 @@ impl Page {
         let whole = session.is_empty()
             && what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
         let posts = request["method"] != "GET";
-        let to = request["url"].as_str().unwrap_or_default();
+        // The engine keeps apart what stands behind the `#`.
+        let to = [&request["url"], &request["urlFragment"]].map(|it| it.as_str().unwrap_or_default()).concat();
+        let to = &*to;
         if whole && self.shared.board().stops(to, posts) {
             let (shared, to) = (self.shared.clone(), to.to_owned());
             let fails = json!({ "requestId": id, "errorReason": "Aborted" });
