@@ -34,9 +34,7 @@ const REACTS: Duration = Duration::from_millis(80);
 /// How often a long piece of typing asks whether its field still has the keyboard. `inside.js` counts on it.
 const STILL_THERE: Duration = Duration::from_millis(150);
 
-/// Between two pictures for the person's eyes lies so much at the least, and ten times what the last one took.
-const LOOKS: Duration = Duration::from_millis(500);
-/// Such a picture is so many dots wide.
+/// A picture for the person's eyes is so many dots wide.
 const WIDE: f64 = 1360.0;
 /// So many dots has the longer side of a picture of the whole page for the agent, as one of a drawing. It pays for each of
 /// them, and a part of the page comes with all that it has.
@@ -44,20 +42,10 @@ const MOST: f64 = 1568.0;
 
 pub struct Hand {
     pub line: Line,
-    /// The page was with somebody else before. What a person wrote there for a password goes first.
-    pub fresh: std::cell::Cell<bool>,
-    pub told: std::cell::RefCell<Told>,
+    /// The word for a step whose thing is not found yet, for whoever watches.
+    verb: Cell<Option<&'static str>>,
     /// What a run of a routine wrote into a search: the address that finds it, and the words. See `seeks`.
     pub sought: std::cell::RefCell<Option<(String, String)>>,
-}
-
-/// What whoever watches was told: the word for a step whose thing is not found yet, when the next picture may come, and
-/// the last one.
-#[derive(Default)]
-pub struct Told {
-    verb: Option<&'static str>,
-    next: Option<Instant>,
-    jpeg: String,
 }
 
 /// A thing in the page, held for one step.
@@ -97,6 +85,10 @@ struct Spot {
 }
 
 impl Hand {
+    pub fn new(line: Line) -> Self {
+        Self { line, verb: Cell::default(), sought: Default::default() }
+    }
+
     /// One helper by its name, and written down when it changes something.
     pub fn step(&self, name: &str, args: &[Value]) -> Step<Value> {
         #[cfg(test)]
@@ -112,11 +104,11 @@ impl Hand {
             });
         }
         match name {
-            "press" => self.told.borrow_mut().verb = Some("Presses"),
-            "type" => self.told.borrow_mut().verb = Some("Types into"),
-            "choose" => self.told.borrow_mut().verb = Some("Chooses in"),
-            "drag" => self.told.borrow_mut().verb = Some("Drags"),
-            "upload" => self.told.borrow_mut().verb = Some("Adds a file to"),
+            "press" => self.verb.set(Some("Presses")),
+            "type" => self.verb.set(Some("Types into")),
+            "choose" => self.verb.set(Some("Chooses in")),
+            "drag" => self.verb.set(Some("Drags")),
+            "upload" => self.verb.set(Some("Adds a file to")),
             "goto" => self.does("Opens a page"),
             "back" => self.does("Goes back"),
             "scroll" => self.does("Scrolls"),
@@ -134,12 +126,9 @@ impl Hand {
         } else if changes && done != Err(No::Over) {
             did_not_come(&self.line, args.first().and_then(Value::as_str).filter(|_| name == "goto" && done.is_err()));
         }
-        self.told.borrow_mut().verb = None;
+        self.verb.set(None);
         if changes && done != Err(No::Over) {
             self.line.record(|board| board.did.ends(done.is_ok()));
-        }
-        if !matches!(name, "say" | "picture" | "yourTurn" | "answer") {
-            self.shows();
         }
         done
     }
@@ -152,28 +141,7 @@ impl Hand {
         }
     }
 
-    /// What it has in front of it now, when somebody watches and it is time. Never while a password of the person may stand
-    /// there, and what goes wrong here is nothing the agent has to know.
-    fn shows(&self) {
-        let board = self.line.shared.board();
-        let may = board.followed && board.dialog.is_none() && !self.fresh.get();
-        drop(board);
-        let began = Instant::now();
-        if !may || self.told.borrow().next.is_some_and(|at| began < at) {
-            return;
-        }
-        let shot = self.small();
-        let mut told = self.told.borrow_mut();
-        told.next = Some(Instant::now() + LOOKS.max(began.elapsed() * 10));
-        if let Ok((jpeg, size)) = shot
-            && !jpeg.is_empty()
-            && told.jpeg != jpeg
-        {
-            told.jpeg.clone_from(&jpeg);
-            self.line.job(|page, run| Job::Tell { page, run, news: News::Before { jpeg, size } });
-        }
-    }
-
+    /// What it has in front of it now, for whoever watches, and the one that stays when it is done.
     pub(crate) fn small(&self) -> Step<(String, [f64; 2])> {
         let (frames, all) = all_frames(&self.line)?;
         let (clip, size) = self.in_sight(&frames, |w, _| WIDE / w)?;
@@ -459,7 +427,7 @@ impl Hand {
 
     /// Before anything else is done or read. A page that keeps a password stays closed.
     pub fn wipe(&self) -> Step<()> {
-        if !self.fresh.get() {
+        if !self.line.shared.board().unwiped {
             return Ok(());
         }
         for frame in &frames(&self.line)? {
@@ -469,7 +437,7 @@ impl Hand {
                 );
             }
         }
-        self.fresh.set(false);
+        self.line.record(|board| board.unwiped = false);
         Ok(())
     }
 
@@ -495,7 +463,7 @@ impl Hand {
 
     fn find(&self, what: &Value) -> Step<Held> {
         let held = self.found(what)?;
-        let verb = self.told.borrow_mut().verb.take();
+        let verb = self.verb.take();
         if let Some(verb) = verb {
             self.does(&format!("{verb} {}", split_role(&held.words).1));
         }
@@ -1705,6 +1673,7 @@ impl Hand {
 
     /// With every password covered, or none. `all`: every document of the page is among them.
     fn taken(&self, frames: &[Frame], all: bool, params: Value) -> Step<String> {
+        let _alone = self.line.pictures()?;
         let cover = |on: bool| {
             for frame in frames {
                 let _ = evaluate(&self.line, &frame.session, frame.context, &format!("nova.cover({on})"));

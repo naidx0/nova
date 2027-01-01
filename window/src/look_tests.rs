@@ -3164,3 +3164,93 @@ fn who_splits_the_view_is_offered_the_open_tabs() {
     });
     WALL.set(None);
 }
+
+/// 754, part 3: Nova gives two things away, one leaves and comes back, and reads what came of them.
+#[test]
+#[ignore = "pictures to look at"]
+fn who_worked_for_nova() {
+    const WISH: &str = "Find a hotel in Oslo for three nights with a pool, and see what I owe the tax office.";
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        s.until("Nova is known", |s| s.window.nova.desk.nova().is_some());
+        s
+    };
+    let over = |s: &Screen, name: &str| {
+        s.window.nova.desk.errands().iter().any(|it| {
+            it.what == name && it.thing.and_then(|it| s.window.nova.desk.thing(it)).is_none_or(|it| !it.busy())
+        })
+    };
+    each("754", makes, |it| {
+        let away = it.s.window.nova.desk.front();
+        let start = |name: &str, does: &str| format!("call start {}", json!({"name": name, "words": does}));
+        let does = [
+            start("Hotel in Oslo", "sleep 2500\nsay Fjord has a pool and takes 1,200 kroner a night."),
+            start("Tax letter", "run read the letters\nhold\nsay 4,200 kroner, due on 15 April."),
+            "say Two are on it. I tell you what they find.".into(),
+        ];
+        plays(it.s.folder(), &[(WISH, &does.join("\n"))]);
+        let came = [
+            "say Fjord is free on those nights and has a pool. It takes 1,200 kroner a night.",
+            "say You owe the tax office 4,200 kroner, due on 15 April.",
+        ];
+        std::fs::write(it.s.folder().join("left"), came.join("\n")).unwrap();
+        crate::reach::page(&mut it.s.window.nova);
+        it.s.run(300.0);
+        it.s.say(WISH);
+        it.s.until("both are sent", |s| s.window.nova.desk.errands().len() == 2);
+        it.s.until("its words", |s| s.says(".talk").contains("Two are on it"));
+        it.shot("1-sent");
+        it.s.window.nova.act(|d| d.go(away));
+        it.shot("2-elsewhere");
+        it.s.until("the first is done", |s| over(s, "Hotel in Oslo"));
+        crate::reach::page(&mut it.s.window.nova);
+        it.s.until("what came of it", |s| s.says(".talk").contains("Fjord is free"));
+        it.shot("3-one-is-done");
+        it.s.window.nova.act(|d| d.go(away));
+        std::fs::write(it.s.folder().join("go"), "").unwrap();
+        it.s.until("the other, too", |s| over(s, "Tax letter"));
+        crate::reach::page(&mut it.s.window.nova);
+        it.s.until("what came of that", |s| s.says(".talk").contains("You owe the tax office"));
+        it.s.until("Nova rests", |s| s.window.nova.desk.errands().iter().all(|it| it.state.over()));
+        it.shot("4-both-are-done");
+    });
+    // Those that its agent sends within its own program.
+    each("754-own", makes, |it| {
+        let away = it.s.window.nova.desk.front();
+        let does = "help a asks Explore | Hotels in Oslo | Find three with a pool.\nhelp a behind\n\
+                    help b asks Explore | Letters of the tax office | Find what is owed.\nhelp b behind\n\
+                    help a read hotels.md\nsay Two are on it. I tell you what they find.\nhold\n\
+                    help a done Fjord has a pool.\nhelp b done 4,200 kroner.\n\
+                    say Fjord has a pool and is free. You owe 4,200 kroner, due on 15 April.";
+        plays(it.s.folder(), &[(WISH, does)]);
+        crate::reach::page(&mut it.s.window.nova);
+        it.s.run(300.0);
+        it.s.say(WISH);
+        it.s.until("its words", |s| s.says(".talk").contains("Two are on it"));
+        it.shot("1-sent");
+        it.s.window.nova.act(|d| d.go(away));
+        it.shot("2-elsewhere");
+        std::fs::write(it.s.folder().join("go"), "").unwrap();
+        crate::reach::page(&mut it.s.window.nova);
+        it.s.until("what came of them", |s| s.says(".talk").contains("Fjord has a pool and is free"));
+        let nova = it.s.window.nova.desk.nova().unwrap();
+        it.s.until("Nova rests", |s| !s.window.nova.desk.paper(nova).works);
+        it.shot("3-both-are-done");
+    });
+    // The same in an ordinary session.
+    each("754-session", makes, |it| {
+        let of = it.s.window.nova.here().unwrap();
+        let does = "help a asks Explore | Hotels in Oslo | Find three with a pool.\nhelp a behind\n\
+                    help b asks Explore | Letters of the tax office | Find what is owed.\nhelp b behind\n\
+                    help a read hotels.md\nsay Two are on it. I tell you what they find.\nhold\n\
+                    help a done Fjord has a pool.\nhelp b done 4,200 kroner.\n\
+                    say Fjord has a pool and is free. You owe 4,200 kroner, due on 15 April.";
+        it.s.say(does);
+        it.s.until("its words", |s| s.says(".talk").contains("I tell you what they find."));
+        it.shot("1-sent");
+        std::fs::write(it.s.folder().join("go"), "").unwrap();
+        it.s.until("what came of them", |s| s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works);
+        it.shot("2-both-are-done");
+    });
+}

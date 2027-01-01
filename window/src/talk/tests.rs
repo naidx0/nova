@@ -5873,7 +5873,7 @@ fn commands_that_run_on_are_one_small_sign_and_are_stopped_there() {
     s.run(300.0);
     assert_eq!(s.each(".going-name"), ["npm run dev", "npm run types"]);
     assert!(
-        s.all(".going-line").into_iter().all(|it| s.rect(it)[3] == 28.0) && s.all(".going .clock").len() == 2,
+        s.all(".going-line").into_iter().all(|it| s.rect(it)[3] == 42.0) && s.all(".going .clock").len() == 2,
         "{}",
         s.text()
     );
@@ -6210,7 +6210,7 @@ fn no_name_of_a_helper_ends_in_dots() {
     assert!(hint.starts_with(whole) && hint.contains("Explore"), "{hint}");
 }
 
-/// Its Stop is there without the pointer, beside the time on the first line, and on the edge of the signs above.
+/// Its Stop is there without the pointer, beside the time in the middle of both lines, and on the edge of the signs above.
 #[test]
 fn the_stop_of_a_line_stands_beside_its_time() {
     let mut s = talk(&format!("{}wait", many(3).1));
@@ -6416,7 +6416,7 @@ fn who_failed_or_was_stopped_waits_for_what_now() {
     let [words, buttons] = [".helper-now", ".helper-acts"]
         .map(|it| s.window.ui.query_all_in(line(&s, "Prices").unwrap(), it).unwrap()[0])
         .map(|it| s.rect(it));
-    assert!(words[1] + words[3] <= buttons[1] + 0.6, "{words:?} under {buttons:?}");
+    assert!(words[0] + words[2] <= buttons[0] + 0.6, "{words:?} under {buttons:?}");
     s.press(".crew-glass .helper-stop");
     s.until("it rests", |s| line(s, "Letter").is_some_and(|it| s.window.ui.text_content(it).contains("Let it go on")));
     s.run(300.0);
@@ -6433,7 +6433,7 @@ fn who_failed_or_was_stopped_waits_for_what_now() {
     s.still("story-11-480");
     let row = line(&s, "Prices").unwrap();
     let [name, acts] = [".helper-name .fades", ".goes-on"].map(|it| s.window.ui.query_all_in(row, it).unwrap()[0]);
-    assert!(s.window.ui.max_scroll(name).x < 1.0 && s.rect(name)[1] + s.rect(name)[3] <= s.rect(acts)[1]);
+    assert!(s.window.ui.max_scroll(name).x < 1.0 && s.rect(name)[0] + s.rect(name)[2] <= s.rect(acts)[0] + 0.6);
     s.press(".crew-glass [data-does=\"without\"]");
     s.until("only the other", |s| line(s, "Prices").is_none() && line(s, "Letter").is_some());
     s.press(".crew-glass .helps [data-does=\"again\"]");
@@ -6508,9 +6508,12 @@ fn who_failed_within_the_program_stays_after_the_turn() {
     let ways: Vec<_> =
         s.window.ui.query_all_in(it, ".goes-on .act").unwrap().into_iter().map(|it| s.rect(it)).collect();
     let [x, y, wide, high] = s.rect(it);
+    let name = s.rect(s.window.ui.query_all_in(it, ".helper-name .fades").unwrap()[0]);
     assert!(
         ways.len() == 2
-            && ways.iter().all(|w| w[0] >= x && w[0] + w[2] <= x + wide && w[1] >= y + 18.0 && w[1] + w[3] <= y + high),
+            && ways.iter().all(|w| {
+                w[0] + 0.6 >= name[0] + name[2] && w[0] + w[2] <= x + wide && w[1] >= y && w[1] + w[3] <= y + high
+            }),
         "{ways:?} in {:?}",
         [x, y, wide, high]
     );
@@ -8209,7 +8212,7 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     assert_eq!(s.each(".told-quiet"), ["Read 1 file, ran 1 command"], "one line counts what is done (99, #743)");
     assert_eq!(
         (s.says(".step-now"), strokes(&s)),
-        ("Mend it".into(), vec![[1, 0, 2]]),
+        ("Mend it".into(), vec![[1, 1, 1]]),
         "how far it is say the strokes"
     );
     assert!(s.all(".took").is_empty(), "it is not over");
@@ -10554,8 +10557,20 @@ fn looks_at(s: &mut Screen, name: &str, pictures: &[&str]) -> nova_model::ThingI
     page
 }
 
-fn says_looks(
+pub(super) fn says_looks(
     s: &mut Screen,
+    t: nova_model::ThingId,
+    page: Option<nova_model::ThingId>,
+    name: &str,
+    pictures: &[&str],
+) {
+    says_looks_from(s, nova_desk::HERE, t, page, name, pictures);
+}
+
+/// The same from the computer at the end of this road.
+pub(super) fn says_looks_from(
+    s: &mut Screen,
+    road: &str,
     t: nova_model::ThingId,
     page: Option<nova_model::ThingId>,
     name: &str,
@@ -10596,7 +10611,7 @@ fn says_looks(
         older: Some(false),
         anew: true,
     };
-    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.window.nova.act(|d| d.hear(road, down));
     s.run(200.0);
 }
 
@@ -10647,7 +10662,8 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
         s.until("the picture", |s| shows(s) == Some(n));
         let stage = s.one(".seen-shot .seen-stage");
         assert_eq!(super::sees::held_images(&s.window.ui, stage), n as usize, "both images during the fade");
-        s.run(300.0);
+        // One that follows sooner is there at once (`live_tests`), and this is about one that fades.
+        s.run(1_100.0);
         let held = super::sees::held_images(&s.window.ui, stage);
         println!("live preview: {held} image(s) at rest after frame {n}");
         assert_eq!(held, 1, "release the old image after the fade");
@@ -11963,7 +11979,9 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);
-        assert_eq!((s.says(".going-name"), s.says(".going-says")), ("npm run import".into(), quiet.into()));
+        // Each such row has two lines: one that is not quiet runs.
+        let stands = if quiet.is_empty() { "Runs" } else { quiet };
+        assert_eq!((s.says(".going-name"), s.says(".going-says")), ("npm run import".into(), stands.into()));
         s.still(&format!("command-{name}-behind"));
     }
 }

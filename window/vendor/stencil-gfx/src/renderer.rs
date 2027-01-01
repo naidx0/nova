@@ -4397,6 +4397,7 @@ impl Renderer {
 			glyphs: self.sh.atlas.bytes(),
 			letters: self.sh.atlas.counts()[0],
 			names: self.sh.atlas.counts()[1],
+			outlines: self.sh.path_store.bytes(),
 			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
 			free_images: self.sh.free_images.bytes,
 			largest: each,

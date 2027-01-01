@@ -195,11 +195,46 @@
   };
   const cover = (on) => {
     secrets();
+    // Who covers them can be stopped in the middle, and the person goes on in this page.
+    clearTimeout(cover.ends);
+    if (on) cover.ends = setTimeout(() => cover(false), 3000);
     for (const el of secret.keys()) {
       if (on) el.style.setProperty("-webkit-text-security", "disc", "important");
       else el.style.removeProperty("-webkit-text-security");
     }
   };
+  const isCovered = (el) => el.style.getPropertyValue("-webkit-text-security") === "disc";
+
+  // Whoever watches an agent at work gets a new picture when something changed here, and the page itself says so: nobody has
+  // to ask while it rests. What only Nova does for a picture is no change.
+  const STIRS = ["scroll", "input", "change", "load", "resize", "focusin", "focusout", "pointerover", "pointerdown", "play", "seeked",
+    "transitionrun", "transitionend", "animationstart", "animationend"];
+  const WATCHES = 5000;
+  let stirred = 0, hears = null, eyes = null, asked = 0;
+  const stirs = () => {
+    stirred++;
+    if (hears) return asked = performance.now(), hears();
+    // Nobody came back for a while, so nobody looks any more.
+    if (eyes && performance.now() - asked > WATCHES) {
+      eyes.disconnect();
+      eyes = null;
+      for (const kind of STIRS) removeEventListener(kind, stirs, true);
+    }
+  };
+  const watches = () => {
+    asked = performance.now();
+    if (!eyes) {
+      stirred++;
+      eyes = new MutationObserver((all) => { if (all.some((m) => m.attributeName !== "style" || !secret.has(m.target))) stirs(); });
+      for (const kind of STIRS) addEventListener(kind, stirs, { capture: true, passive: true });
+    }
+    for (const root of [document, ...everywhere("*").filter((el) => el.shadowRoot).map((el) => el.shadowRoot)]) {
+      eyes.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    }
+  };
+  // A film, a drawing and what the sheet of styles moves go on without a word.
+  const goesOn = () => document.getAnimations().some((it) => it.playState === "running") ||
+    everywhere("video, canvas, img[src*='.gif']").some((el) => (el.localName !== "video" || !el.paused && !el.ended) && isSeen(el));
 
   // Signing in. Nova hears whether a form for it stands here, and what the person sent it with.
   const isSeen = (el) => [...el.getClientRects()].some((r) => r.width > 1 && r.height > 1) && getComputedStyle(el).visibility === "visible";
@@ -993,8 +1028,18 @@
     // A secret stands in the words of the page or in a field for something else, where a picture would show it.
     stands() {
       const all = known().filter((s) => s.length >= 4), has = (text) => all.some((s) => text.includes(s));
-      return all.length > 0 && (has(document.body?.innerText ?? "") ||
+      // One that came or got its number since they were covered stands there as it is.
+      return [...secret.keys()].some((el) => el.value && el.isConnected && !isCovered(el)) || all.length > 0 &&
+        (has(document.body?.innerText ?? "") ||
         [...document.querySelectorAll(FIELDS)].some((el) => !secret.has(el) && has(String(el.value))));
+    },
+    // Comes back when something changed since `seen`, a number that it gave before. `all`: also for what goes on by itself.
+    stirs: (seen, all) => {
+      watches();
+      hears?.();
+      if (stirred !== seen) return stirred;
+      if (all && goesOn()) return ++stirred;
+      return new Promise((done) => { hears = () => { hears = null; done(stirred); }; });
     },
     // What a person wrote into the fields for secrets goes before an agent comes. False: the page put it back.
     wipe() {

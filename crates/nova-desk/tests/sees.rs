@@ -1162,7 +1162,7 @@ fn what_failed_is_said_when_nothing_put_it_right() {
             w.press(0);
             let red = w.sees().iter().position(|it| it == "  > Ran the tests 2 failed").unwrap();
             w.press(red);
-            assert_eq!(w.sees()[red..red + 2], ["  v Ran the tests 2 failed", "    Ran npm test"]);
+            assert_eq!(w.sees()[red..red + 2], ["  v Ran the tests", "    Ran npm test"], "the step says it now");
         }
     }
 }
@@ -2021,7 +2021,8 @@ fn a_message_does_not_hold_a_thought_back_from_its_work() {
     assert_eq!(talk(true), talk(false));
 }
 
-/// In Nova's own talk nothing is put together: a message of another session is no failure, no step and no row of a talk.
+/// In Nova's own talk a message of another session is no failure, no step and no row of a talk: whom it asked stands once among
+/// those who have a task of it.
 #[test]
 fn novas_talk_has_no_rows_of_messages() {
     let talk = |with: bool| {
@@ -2047,7 +2048,8 @@ fn novas_talk_has_no_rows_of_messages() {
         let fold = format!("Fold {{ took: 60000, about: \"{steps}\", failed: \"\", open: false }}");
         vec!["Words { text: \"Half\", live: false }".to_owned(), fold]
     };
-    assert_eq!((talk(false), talk(true)), (says("1 step"), says("2 steps")));
+    let tasks = [vec!["Job { away: false, open: true }".to_owned()], says("1 step")].concat();
+    assert_eq!((talk(false), talk(true)), (says("1 step"), tasks));
 }
 
 /// The same message stands in both talks. From either one goes to it in the other, and from all messages to its very words.
