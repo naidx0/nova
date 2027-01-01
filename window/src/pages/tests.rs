@@ -17,7 +17,8 @@ use super::{Page, seen, web};
 use crate::tests::Screen;
 
 const ID: PageId = PageId(7);
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub(super) const PLAIN: Modifiers =
+    Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const CTRL: Modifiers = Modifiers { primary: true, ..PLAIN };
 
 #[test]
@@ -54,7 +55,7 @@ pub fn page(s: &mut Screen) -> ThingId {
 
 /// The engine gives each page a number of its own. The one that is spoken of here has `ID`, and whoever had it before gets
 /// another: what the page says would go to one of the two by chance.
-fn is_numbered(s: &mut Screen, thing: ThingId) -> &mut Page {
+pub(super) fn is_numbered(s: &mut Screen, thing: ThingId) -> &mut Page {
     let open = &mut web(&mut s.window.nova).open;
     let free = (100..).map(PageId).find(|id| open.values().all(|it| it.id != Some(*id)));
     open.iter_mut().filter(|(at, it)| **at != thing && it.id == Some(ID)).for_each(|(_, it)| it.id = free);
@@ -107,7 +108,7 @@ pub fn is_there(s: &Screen, thing: ThingId) -> bool {
     super::page(&s.window.nova, thing).is_some_and(|it| it.id.is_some())
 }
 
-fn front(s: &Screen) -> Option<ThingId> {
+pub(super) fn front(s: &Screen) -> Option<ThingId> {
     super::front(&s.window.nova)
 }
 
@@ -282,7 +283,7 @@ fn address(s: &Screen) -> String {
 }
 
 /// As the window without a screen has it, after it loaded.
-fn came(s: &mut Screen, title: &str) {
+pub(super) fn came(s: &mut Screen, title: &str) {
     says(s, News::Title(title.into()));
     says(s, News::Loaded { ok: true });
 }
@@ -1838,12 +1839,10 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     for site in ["open.example", "shut.example", "other.example"] {
         super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
     }
-    websites(&mut s);
+    vault(&mut s);
     s.run(64.0);
-    s.press("#all-on");
-    s.run(600.0);
     for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
-        s.press(&format!("[id='site-{site}'] .plug-entry"));
+        opens_site(&mut s, site);
         for _ in 0..presses {
             s.press(&format!("[id='agents-{site}']"));
         }
@@ -1855,7 +1854,7 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
         ["open.example", "shut.example", "other.example"].map(|site| all.iter().find(|it| it.0 == site).unwrap().1)
     };
     assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::May]);
-    assert!(s.says("[id='site-shut.example']").contains("Signed in, closed to agents"));
+    assert!(s.says(ONE).contains("Signed in, closed to agents"));
     assert_eq!(to(&mut s, "Never"), [Agents::May, Agents::Never, Agents::Never]);
     assert_eq!(to(&mut s, "Ask"), [Agents::May, Agents::Ask, Agents::Ask]);
     // A yes for all at another site opens no closed one.
@@ -1864,7 +1863,7 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::May]);
     // One press there takes a site back while all others stay open.
     to(&mut s, "Everywhere");
-    s.press("[id='site-other.example'] .plug-entry");
+    opens_site(&mut s, "other.example");
     s.press("[id='agents-other.example']");
     assert_eq!(to(&mut s, "Everywhere"), [Agents::May, Agents::Never, Agents::Never]);
 }
@@ -2310,70 +2309,29 @@ fn have_signs(s: &mut Screen) {
     }
 }
 
-/// "If it's on it's on, out of sight. It should be like login, bring my browser, keep it a check mark."
+/// "If it's on it's on, out of sight." Only what needs somebody has a button, and it stands on top.
 #[test]
-fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
+fn the_vault_shows_first_what_needs_somebody_and_says_nothing_of_the_rest() {
     let mut s = Screen::new();
     many_sites(&mut s);
-    s.press("#connections");
-    s.run(300.0);
-    assert!(s.says("#websites").contains("2 signed out"), "{}", s.says("#websites"));
-    s.press("#websites");
-    s.run(300.0);
-    let rows = |s: &Screen| s.each(".plug-sites [id^='site-'] .plug-what b");
-    assert_eq!(rows(&s), ["bank.example", "shop.example"]);
-    assert_eq!(s.says("#all-on .plug-what"), "4 more are on");
-    s.press("#all-on");
-    s.run(600.0);
-    assert_eq!(
-        rows(&s),
-        ["bank.example", "shop.example", "bread.example", "mail.example", "news.example", "salt.example"]
-    );
-    let on = "[id='site-mail.example']";
-    assert_eq!(s.says(&format!("{on} .plug-line")), "mail.example", "a check mark, no button and no sentence");
-    assert_eq!(s.all(&format!("{on} .plug-end.good .ico")).len(), 1);
+    vault(&mut s);
+    let rows = |s: &Screen| s.each(".vault-row .vault-of");
+    let rest = ["bread.example", "mail.example", "news.example", "salt.example"];
+    assert_eq!(rows(&s), [&["bank.example", "shop.example"], &rest[..]].concat());
+    assert_eq!(s.each(".vault-row > .act"), ["Sign in", "Sign in"]);
+    assert_eq!(s.says("[id='site-mail.example']"), "mail.example", "no button and no sentence");
     // Who wants to be out there is not told again.
-    s.press("[id='site-bank.example'] .plug-entry");
-    s.press("[id='site-bank.example'] [data-does=stays-out]");
+    opens_site(&mut s, "bank.example");
+    s.press("#vault-more");
+    s.choose("Stay signed out");
     s.run(600.0);
-    assert!(s.all("[id='site-bank.example']").is_empty());
-    assert!(s.says("#websites").contains("1 signed out"), "{}", s.says("#websites"));
-    // All are in again: one line.
-    s.press("#all-on");
-    s.run(600.0);
+    assert_eq!(rows(&s), [&["shop.example"], &rest[..]].concat());
+    assert!(s.all(ONE).is_empty(), "nothing of it is left to show");
+    // All are in again.
     web(&mut s.window.nova).signed.all.iter_mut().for_each(|it| it.signed = true);
     s.window.nova.act(|_| ());
     s.run(300.0);
-    assert!(rows(&s).is_empty());
-    assert_eq!(s.says("#all-on .plug-what"), "6 are on");
-    assert!(!s.says("#websites").contains("signed out"));
-}
-
-/// "The UX isn't that easy for adding new websites and pasting something in simply." One field: paste or type, Enter, there.
-#[test]
-fn a_site_is_added_with_one_field() {
-    const FIELD: &str = "#site-adds";
-    let mut s = Screen::new();
-    many_sites(&mut s);
-    websites(&mut s);
-    let goes = |s: &mut Screen, words: &str| {
-        s.press(FIELD);
-        s.types(words);
-        s.key(Key::Enter, PLAIN);
-        s.run(300.0);
-        let url = address_of(s, front(s).expect("its page is in front"));
-        s.press("#connections");
-        s.run(300.0);
-        assert_eq!(s.typed(FIELD), "", "ready for the next one");
-        url
-    };
-    assert_eq!(goes(&mut s, " https://shop.example/orders?page=2 "), "https://shop.example/orders?page=2");
-    assert_eq!(goes(&mut s, "tea.example.com"), "https://tea.example.com");
-    assert_eq!(goes(&mut s, "YouTube"), "https://youtube.com/");
-    assert_eq!(goes(&mut s, "hugging face"), "https://huggingface.co/");
-    // Here it is the name of a site and no word.
-    assert_eq!(goes(&mut s, "box"), "https://box.com/");
-    assert!(goes(&mut s, "bread near me").contains("bread"), "what is no site is looked for");
+    assert!(rows(&s).len() == 6 && s.all(".vault-row > .act").is_empty());
 }
 
 fn address_of(s: &Screen, thing: ThingId) -> String {
@@ -2417,7 +2375,7 @@ fn the_name_of_a_well_known_site_leads_there_wherever_one_types_it() {
 fn sign_in_in_the_list_fills_in_what_is_kept() {
     let mut s = Screen::new();
     many_sites(&mut s);
-    websites(&mut s);
+    vault(&mut s);
     s.run(300.0);
     s.press("[id='site-shop.example'] [aria-label='Sign in to shop.example']");
     let thing = front(&s).unwrap();
@@ -2434,16 +2392,11 @@ fn pictures_of_the_list_of_sites() {
     let mut s = Screen::new();
     many_sites(&mut s);
     have_signs(&mut s);
-    websites(&mut s);
+    vault(&mut s);
     for look in ["ultra", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
-        for name in ["folded", "open"] {
-            s.over_nothing();
-            s.shots(&format!("4-{name}-{look}"), &[(1440.0, 900.0), (600.0, 800.0)], 600.0);
-            if !s.all("#all-on").is_empty() {
-                s.press("#all-on");
-            }
-        }
+        s.over_nothing();
+        s.shots(&format!("4-{look}"), &[(1440.0, 900.0), (600.0, 800.0)], 600.0);
     }
 }
 
@@ -2458,14 +2411,14 @@ fn pictures_of_a_list_that_nothing_seals() {
     hello(&mut s, [Hello::NotThere]);
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
-    websites(&mut s);
+    vault(&mut s);
     let wide = [(1440.0, 900.0), (600.0, 800.0)];
     for look in ["ultra", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
         s.over_nothing();
         s.shots(&format!("5-nothing-seals-{look}"), &wide, 600.0);
     }
-    s.press("[id='site-shop.example'] .plug-entry");
+    opens_site(&mut s, "shop.example");
     s.over_nothing();
     s.shots("5-nothing-seals-open", &wide, 600.0);
 }
@@ -2478,12 +2431,11 @@ fn pictures_of_adding_a_site() {
     many_sites(&mut s);
     have_signs(&mut s);
     let wide = [(1440.0, 900.0), (600.0, 800.0)];
-    websites(&mut s);
+    vault(&mut s);
     for look in ["ultra", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
-        s.press("#connections");
-        s.run(300.0);
-        s.press("#site-adds");
+        vault(&mut s);
+        s.press("#vault-find");
         s.instead("youtube");
         s.shots(&format!("3-list-{look}"), &wide, 600.0);
         s.instead("");
@@ -2691,7 +2643,12 @@ fn a_key_fills_in_and_with_two_it_goes_to_them() {
 }
 
 fn forms_at(s: &mut Screen, origin: &str) {
-    says(s, News::SignIn(Some(Form { origin: origin.into(), names: vec!["ada".into()] })));
+    forms_at_as(s, origin, &["ada"]);
+}
+
+pub(super) fn forms_at_as(s: &mut Screen, origin: &str, names: &[&str]) {
+    let names = names.iter().map(|it| (*it).to_owned()).collect();
+    says(s, News::SignIn(Some(Form { origin: origin.into(), names })));
     s.run(300.0);
 }
 
@@ -2788,14 +2745,22 @@ fn the_menu_of_the_page_switches_it_off_and_on() {
     }
 }
 
+/// The vault with where nothing is filled in at its side.
+fn where_to_fill_in(s: &mut Screen) {
+    vault(s);
+    s.press("#vault-all");
+    s.choose("Where to fill in");
+    s.run(300.0);
+}
+
 #[test]
-fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
+fn the_vault_has_one_switch_and_the_sites_that_are_left_out() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
     offers(&mut s, "bob");
     s.press(".page-sign .page-way:not(.page-does)");
-    websites(&mut s);
+    where_to_fill_in(&mut s);
     s.run(300.0);
     // No to keeping is in the same list.
     assert_eq!(s.each(".fills-name"), ["shop.example New passwords not kept"]);
@@ -2816,8 +2781,8 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     assert_eq!(s.each(".fills-name"), [both[0]]);
     s.press("#note-undo");
     s.run(300.0);
-    // A press on the note puts the settings away, as every press beside them.
-    websites(&mut s);
+    // A press on the note can have put it away.
+    where_to_fill_in(&mut s);
     s.run(300.0);
     assert_eq!(s.each(".fills-name"), both, "each as it was");
     for n in 0..9 {
@@ -2874,7 +2839,7 @@ fn pictures_of_where_nothing_is_filled_in() {
             }
             super::signed::asks_never(&mut s.window.nova, "figma.com", true);
             super::signed::asks_never(&mut s.window.nova, "github.com", true);
-            websites(&mut s);
+            where_to_fill_in(&mut s);
             s.run(500.0);
             let line = s.one("#fills-on");
             s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -2885,62 +2850,75 @@ fn pictures_of_where_nothing_is_filled_in() {
 }
 
 #[test]
-fn a_site_has_a_row_in_connections_with_everything_in_it() {
+fn a_site_has_a_row_in_the_vault_with_everything_behind_it() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
     let all = super::signed::logins(&mut s.window.nova);
     all.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
     super::web(&mut s.window.nova).signed.asked.clear();
-    websites(&mut s);
+    vault(&mut s);
     s.run(64.0);
     assert_eq!(super::seen(&s.window.nova).signed.asked, ["shop.example"], "one can have signed out there since");
-    assert_eq!(s.says(".shop-open h2"), "Websites");
     let row = "[id='site-shop.example']";
-    let heard = |s: &Screen| -> String { s.window.ui.attr(s.one(row), "aria-label").unwrap().text().unwrap().into() };
-    assert_eq!((s.says(row), heard(&s)), ("shop.example".into(), "shop.example, Signed in, agents ask first".into()));
-    s.press(&format!("{row} .plug-entry"));
-    assert!(s.says(row).contains("ada") && !s.says(row).contains("first-word"));
+    let heard = |s: &Screen| -> String {
+        s.window.ui.attr(s.one(&format!("{row} .vault-opens")), "aria-label").unwrap().text().unwrap().into()
+    };
+    assert_eq!(
+        (s.says(row), heard(&s)),
+        ("shop.exampleada".into(), "shop.example, ada, Signed in, agents ask first".into())
+    );
+    opens_site(&mut s, "shop.example");
+    assert!(s.says(ONE).contains("ada") && !s.text().contains("first-word"));
     s.press("[id='agents-shop.example']");
     assert!(
-        heard(&s).contains("agents may use it") && s.says(row).contains("close accounts for this"),
+        heard(&s).contains("agents may use it") && s.says(ONE).contains("close accounts for this"),
         "{}",
-        s.says(row)
+        s.says(ONE)
     );
     assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::May)]);
-    s.press(&format!("{row} [data-does=anew]"));
+    of_name(&mut s, "Another password");
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     assert!(s.all("#site-password").is_empty());
     all.forget("https://other.example", "ada").unwrap();
-    s.press(&format!("{row} [data-does=forget]"));
+    of_name(&mut s, "Forget");
     assert_eq!(all.names(DOOR).unwrap(), Vec::<String>::new());
     // What lies in the file.
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
     assert!(kept.contains("sid") && !["ada", "word"].iter().any(|w| kept.contains(w)), "{kept}");
-    s.press(&format!("{row} [data-does=sign-out]"));
-    assert!(s.all(row).is_empty(), "nothing is left to say about it");
+    s.press("#vault-more");
+    s.choose("Sign out");
+    s.run(300.0);
+    assert!(s.all(row).is_empty() && s.all(ONE).is_empty(), "nothing is left to say about it");
     // The browser knows only where one is signed in: there it asks before an agent comes in.
     assert_eq!(super::signed::open_to(&s.window.nova), []);
 }
 
-/// Connections, with the websites opened.
-fn websites(s: &mut Screen) {
-    s.press("#connections");
-    s.run(64.0);
-    if s.all(".plug-sites").is_empty() {
-        s.press("#websites");
-    }
+/// The vault, where the sites stand.
+fn vault(s: &mut Screen) {
+    s.press("#vault");
     s.run(300.0);
 }
 
-/// "Bring over from a browser" at the websites, or what leads there while there is none.
+/// One site of it, opened at its side.
+fn opens_site(s: &mut Screen, site: &str) {
+    s.press(&format!("[id='site-{site}'] .vault-opens"));
+    s.run(64.0);
+}
+
+const ONE: &str = ".vault-one";
+
+/// This, for the first name that is kept there.
+fn of_name(s: &mut Screen, says: &str) {
+    s.press("#vault-as-0");
+    s.choose(says);
+    s.run(64.0);
+}
+
+/// "Bring over from a browser" in the vault, or what leads there from Connections.
 fn brings_over(s: &mut Screen) {
-    if s.all("#bring-over").is_empty() && !s.all("#websites").is_empty() {
-        s.press("#websites");
-        s.run(300.0);
-    }
     if !s.all("#bring-over").is_empty() {
         return s.press("#bring-over");
     }
@@ -3029,15 +3007,14 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     says_yes(&mut s);
     assert_eq!(all.names(DOOR).unwrap(), ["ada", "bob"]);
     assert_eq!(all.names("https://site3.example").unwrap(), ["ada"]);
-    // Twenty rows would bury the others.
-    assert!(s.all("[id='site-site3.example']").is_empty());
-    websites(&mut s);
-    s.press("#all-kept");
-    assert!(s.says("[id='site-site3.example']").contains("A password is kept"));
+    vault(&mut s);
+    assert_eq!(s.says("[id='site-site3.example']"), "site3.exampleada");
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
-    for word in ["older-word", "newer-word", "bobs-word", "word-3", "bob", "ada"] {
+    for word in ["older-word", "newer-word", "bobs-word", "word-3"] {
         assert!(!s.text().contains(word) && !kept.contains(word), "{word}");
     }
+    // Who signs in there stands in the table, and in no file.
+    assert!(!["bob", "ada"].iter().any(|name| kept.contains(name)), "{kept}");
     // One yes for both, and nothing more of the file afterwards.
     assert!(!file.exists() && s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
 }
@@ -3454,18 +3431,19 @@ fn agents_see_where_i_was_only_while_the_switch_is_on() {
     s.until("the old one is gone", |_| !file.exists());
 }
 
-/// Without a website there is no heading over nothing, and the button stands with what else one can add.
+/// In the vault it stands beside the field, and large where nothing is in yet. Connections has it with what else one can add.
 #[test]
-fn bring_over_stands_at_the_websites_or_else_with_what_one_can_add() {
+fn bring_over_stands_once_in_the_vault_and_with_what_one_can_add() {
     let mut s = Screen::new();
     page(&mut s);
     s.press("#connections");
-    assert!(s.all("#websites").is_empty());
     s.every();
-    assert_eq!(s.all(".shop-in #setup-here").len(), 1);
+    assert_eq!((s.all(".shop-in #setup-here").len(), s.all("#bring-over").len()), (1, 0));
+    vault(&mut s);
+    assert_eq!((s.all("#bring-over").len(), s.all(".vault-none #bring-over").len()), (1, 1));
     signed(&mut s);
-    websites(&mut s);
-    assert_eq!((s.all("#bring-over").len(), s.all(".plug-sites .plug-kind #bring-over").len()), (1, 1));
+    vault(&mut s);
+    assert_eq!((s.all("#bring-over").len(), s.all(".vault-head #bring-over").len()), (1, 1));
 }
 
 /// It hung over the right edge of what it stands in.
@@ -3474,7 +3452,7 @@ fn the_menu_of_bring_over_stays_within_the_page() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
-    websites(&mut s);
+    vault(&mut s);
     for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
@@ -3482,7 +3460,7 @@ fn the_menu_of_bring_over_stays_within_the_page() {
         s.run(400.0);
         let line = s.one("#set-file");
         let menu = s.window.ui.closest(line, ".sheet").unwrap();
-        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".shop")));
+        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".vault")));
         assert!(x >= left && x + w <= left + room, "at {wide}: {x} and {w} wide in {left} and {room}");
         s.key(Key::Escape, PLAIN);
         s.run(300.0);
@@ -3799,13 +3777,13 @@ fn what_i_give_beside_a_talk_goes_to_that_talk_and_behind_what_i_wrote() {
 
 /// An agent came to a site of mine, and I answered in the talk.
 #[test]
-fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
+fn what_i_said_to_one_agent_stands_in_the_vault_and_is_taken_back_there() {
     let mut s = Screen::new();
     let agent = page(&mut s);
     signed(&mut s);
-    websites(&mut s);
-    let row = "[id='site-shop.example']";
-    s.press(&format!("{row} .plug-entry"));
+    vault(&mut s);
+    let row = ONE;
+    opens_site(&mut s, "shop.example");
     assert!(s.says(row).contains("agents ask first"), "{}", s.says(row));
     let says = |s: &mut Screen, may| {
         super::signed::said(&mut s.window.nova, agent, "shop.example", may);
@@ -3963,10 +3941,10 @@ fn without_hello_it_is_as_before_and_the_row_says_so() {
 }
 
 fn row(s: &mut Screen) -> String {
-    websites(s);
+    vault(s);
     s.run(64.0);
-    s.press("[id='site-shop.example'] .plug-entry");
-    s.says("[id='site-shop.example']")
+    opens_site(s, "shop.example");
+    s.says(ONE)
 }
 
 #[test]
@@ -4020,10 +3998,7 @@ fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
     assert!(long <= y + h - 16.0, "{long} is over the edge of the page, whose pane ends at {}", y + h);
     s.press(".note .page-way");
     s.run(400.0);
-    assert!(
-        s.all(".note").is_empty() && crate::control::connected::in_front(&s.window.nova),
-        "seen, and there is more about it"
-    );
+    assert!(s.all(".note").is_empty() && s.window.nova.desk.front() == View::Vault, "seen, and there is more about it");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     assert!(row(&mut s).contains("change them at their sites"), "a note goes, and this is to be read again");
 }
@@ -4055,12 +4030,12 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     offers(&mut s, "bob");
     s.press(".page-sign .page-does");
     assert_eq!(after(&s).0, 0);
-    websites(&mut s);
+    vault(&mut s);
     s.run(64.0);
-    let row = "[id='site-shop.example']";
-    s.press(&format!("{row} .plug-entry"));
+    let row = ONE;
+    opens_site(&mut s, "shop.example");
     assert!(s.says(row).contains(&format!("sealed. {HELLO} opens them")), "{}", s.says(row));
-    s.press(&format!("{row} [data-does=anew]"));
+    of_name(&mut s, "Another password");
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
@@ -4140,19 +4115,19 @@ fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
     assert_eq!((after(&s), holds("first-word")), ((1, 1), true));
-    websites(&mut s);
+    vault(&mut s);
     let line = format!("Set up {HELLO}");
-    assert_eq!(s.says(".plug-sites").contains(&line), cfg!(windows), "{}", s.says(".plug-sites"));
+    assert_eq!(s.says(".vault").contains(&line), cfg!(windows), "{}", s.says(".vault"));
     row(&mut s);
-    s.press("[id='site-shop.example'] [data-does=anew]");
+    of_name(&mut s, "Another password");
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     assert_eq!(after(&s).0, 2, "it is asked again when something is to be kept");
     assert!(!holds("first-word") && !holds("second-word") && holds("sealed"));
-    assert!(s.says("[id='site-shop.example']").contains("sealed. "));
-    s.press("[id='site-shop.example'] .plug-entry");
-    assert!(!s.says(".plug-sites").contains(&line), "{}", s.says(".plug-sites"));
+    assert!(s.says(ONE).contains("sealed. "));
+    opens_site(&mut s, "shop.example");
+    assert!(!s.says(".vault").contains(&line), "{}", s.says(".vault"));
 }
 
 /// As in Windows, whose store takes only so much for one site.
@@ -4641,9 +4616,9 @@ fn who_listens_beside_a_talk_is_told_by_its_session() {
     assert!(!seen(&s.window.nova).open.contains_key(&beside), "the call is over, and nobody sees the page");
 }
 
-/// What I let a site do stands in its row in Connections until Nova is closed, with a switch for each.
+/// What I let a site do stands with it in the vault until Nova is closed, with a switch for each.
 #[test]
-fn a_yes_to_a_site_can_be_taken_back_in_connections() {
+fn a_yes_to_a_site_can_be_taken_back_in_the_vault() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     signed(&mut s);
@@ -4652,14 +4627,14 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
         says(s, News::Wishes(Some(Wish { origin: origin.into(), what })));
         s.run(600.0);
         s.press(answer);
-        websites(s);
+        vault(s);
         s.run(64.0);
     };
     wants(&mut s, "https://no.example", May::Hear, "[data-does=no]");
     assert!(s.all("[id='site-no.example']").is_empty(), "a no is no row");
     wants(&mut s, "https://meet.call.example", May::Hear, "[data-does=allow]");
-    let row = "[id='site-call.example']";
-    s.press(&format!("{row} .plug-entry"));
+    let row = ONE;
+    opens_site(&mut s, "call.example");
     let says = s.says(row);
     assert!(says.contains("meet.call.example may listen to your microphone"), "{says}");
     assert!(
@@ -4673,8 +4648,8 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
     }
     // Where one is signed in it stands in the same row.
     wants(&mut s, "https://www.shop.example", May::See, "[data-does=allow]");
-    let row = "[id='site-shop.example']";
-    s.press(&format!("{row} .plug-entry"));
+    let row = ONE;
+    opens_site(&mut s, "shop.example");
     let says = s.says(row);
     assert!(says.contains("shop.example may use your camera") && says.contains("Agents may use it as you"), "{says}");
 }
@@ -4875,7 +4850,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     zoom(&mut s, "https://call.example");
     assert_eq!(s.all(".page-wish").len(), 1);
 
-    // Always is for this site and this program, and can be taken back where the websites stand.
+    // Always is for this site and this program, and can be taken back in the vault.
     s.press(".page-wish .centre-switch");
     s.run(600.0);
     s.press(".page-wish [data-does=allow]");
@@ -4893,9 +4868,9 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     assert!(s.all(".page-wish").is_empty(), "Escape is a no");
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
     assert!(kept.contains("zoommtg") && !kept.contains("join"), "what lies in the file: {kept}");
-    websites(&mut s);
-    s.press("[id='site-call.example'] .plug-entry");
-    assert!(s.says("[id='site-call.example']").contains("call.example may open Zoom"));
+    vault(&mut s);
+    opens_site(&mut s, "call.example");
+    assert!(s.says(ONE).contains("call.example may open Zoom"));
     s.press("[id='starts-zoommtg-https://call.example']");
     go(&mut s, one);
     zoom(&mut s, "https://call.example");
@@ -5354,11 +5329,11 @@ fn pictures_of_addresses_and_sign_ins() {
     all.keep(DOOR, "bob", Secret::new("second-word".into())).unwrap();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
-    websites(&mut s);
-    s.press("[id='site-shop.example'] .plug-entry");
-    s.shots("websites", &WIDE, 600.0);
+    vault(&mut s);
+    opens_site(&mut s, "shop.example");
+    s.shots("vault", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press("[id='site-shop.example'] .plug-entry");
+    opens_site(&mut s, "shop.example");
     // Another width closes a menu, so it is opened anew at each.
     for (wide, high) in WIDE {
         s.window.ui.set_viewport(wide, high, 2.0);

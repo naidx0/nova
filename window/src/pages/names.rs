@@ -42,6 +42,13 @@ const MORE: &[(&str, &str)] = &[
     ("Zoom", "zoom.us"),
 ];
 
+/// What people call the site of this address, where that is known.
+pub fn called(site: &str) -> Option<&'static str> {
+    // One that has two names goes by the newer one.
+    let more = MORE.iter().rfind(|it| it.1 == site).map(|it| it.0);
+    more.or_else(|| services::all().find(|it| it.site() == site).map(|it| it.name))
+}
+
 /// Who types one of these can as well look for the word, or ask an agent about it.
 const WORDS: &[&str] =
     &["box", "intercom", "linear", "medium", "monday", "neon", "notion", "sentry", "square", "stripe", "x", "zoom"];

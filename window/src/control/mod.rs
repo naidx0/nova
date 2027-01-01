@@ -14,9 +14,9 @@ pub mod beside;
 mod beside_tests;
 pub mod came;
 pub mod cards;
-pub mod carries;
 #[cfg(test)]
 mod cards_tests;
+pub mod carries;
 #[cfg(test)]
 mod carries_tests;
 pub mod connect;
@@ -128,6 +128,8 @@ pub enum List {
     Notifications,
     /// The page Connections. It is a tab and stands in no settings.
     Connected,
+    /// The page Vault, in a tab as well.
+    Vault,
     Keys,
     /// This one with its Nova and what it allows, and the way to the others.
     Computers,
@@ -1643,8 +1645,10 @@ pub fn open(nova: &mut Nova, list: List) {
                 doc.focus(page);
             }
         });
-        // The person can have signed out there since, or the site did it.
-        return crate::pages::signed::look(nova);
+        return;
+    }
+    if list == List::Vault {
+        return crate::pages::vault::open(nova);
     }
     if GENERAL.contains(&list) {
         nova.act(|d| d.opens_general(true));
@@ -1687,6 +1691,7 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
         Where::Memory => itself::inbox(nova, Only::Memory),
         Where::Library => itself::inbox(nova, Only::Library),
         Where::Connections => open(nova, List::Connected),
+        Where::Vault => open(nova, List::Vault),
         Where::Keys => open(nova, List::Keys),
         Where::Routines => itself::show(nova, None),
         Where::Changes => nova.desk.session_here().into_iter().for_each(|it| crate::changes::come(nova, it)),
@@ -2311,6 +2316,7 @@ fn sign_of(list: List) -> Icon {
         List::Notifications => Icon::Bell,
         List::Computers => crate::marks::computer(Default::default()),
         List::Connected => Icon::Plug,
+        List::Vault => Icon::Key,
         List::Keys => Icon::Keyboard,
         List::Inbox | List::Nova => Icon::Settings,
     }

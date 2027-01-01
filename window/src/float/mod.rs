@@ -699,7 +699,7 @@ impl Area for Float {
                                 <button id="note-undo" class="act page-way" on:click={press(move |n| { n.untell(); does(n); })}>{says}</button>
                             }
                             if !nova.note_goes() {
-                                if nova.warns_of_a_connection() { <button class="act page-way" on:click={press(|n| control::open(n, List::Connected))}>"Connections"</button> }
+                                if nova.warns_of_passwords() { <button class="act page-way" on:click={press(|n| control::open(n, List::Vault))}>{nova_desk::words::VAULT}</button> }
                                 <button class="icon" title="Close" aria-label="Close" on:click={press(Nova::heeds)}><i:x/></button>
                             }
                         </p>

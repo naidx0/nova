@@ -639,9 +639,9 @@ impl Nova {
     }
 
     /// What one has to know, whatever else is said meanwhile. It stands there until one closes it or goes where more is said:
-    /// among the connections, when it is about one.
-    pub fn warn(&mut self, words: &'static str, connection: bool) {
-        self.warning = Some((words, connection));
+    /// in the vault, when it is about passwords.
+    pub fn warn(&mut self, words: &'static str, passwords: bool) {
+        self.warning = Some((words, passwords));
         self.untell();
     }
 
@@ -661,7 +661,7 @@ impl Nova {
         self.note.as_ref().map(|(words, _)| &**words).or(self.warning.map(|it| it.0))
     }
 
-    pub fn warns_of_a_connection(&self) -> bool {
+    pub fn warns_of_passwords(&self) -> bool {
         self.warning.is_some_and(|it| it.1)
     }
 

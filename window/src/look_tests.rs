@@ -533,7 +533,13 @@ fn filling_in_a_password() {
         assert!(it.press(&[".pane.on button[id^=more-][aria-label=More]"]));
         it.shot("3-page-menu");
         it.escape();
-        it.opens(List::Connected);
+        // In the vault since 0.0.15, and before in Connections.
+        if it.press(&["#vault"]) {
+            assert!(it.press(&["#vault-all"]));
+            it.s.choose("Where to fill in");
+        } else {
+            it.opens(List::Connected);
+        }
         it.to(&["#fills-on", "#bring-over"]);
         it.shot("4-switch");
     });

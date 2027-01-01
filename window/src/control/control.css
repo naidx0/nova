@@ -107,12 +107,7 @@
 .centre-list-head.first > .centre-head { margin-top: 0; }
 .centre-none { padding: 12px var(--side, 12px); color: var(--words3); }
 .centre-lead { padding: 4px var(--side, 12px); font: var(--interface); color: var(--words3); }
-.centre-ends { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
 .centre-new { padding: 4px 0 2px; }
-/* Their signs and words stand under those of the services. */
-.plugs .centre-ends { margin-left: -10px; }
-.plugs .centre-ends:has(> .act > .ico:first-child) { margin-left: -36px; }
-.plugs .centre-ends .act { gap: 10px; }
 
 /* One row of a list. */
 .row-of { padding: 0 var(--side, 12px); border-radius: var(--r-row); }
@@ -291,42 +286,23 @@
 .plug-what .gone-is { display: grid; }
 .plug-looked { display: flex; flex-direction: column; gap: 12px; margin: 12px -10px 0 calc(-28px - var(--hang)); padding: 14px 10px 14px calc(28px + var(--hang)); border-radius: var(--r-sheet); background: var(--surface); font: var(--second); color: var(--words3); animation: appears var(--comes) var(--lands); }
 .plug-looked b { display: block; font: var(--name); color: var(--words); }
-.plug-looked code, .plug-more code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
+.plug-looked code { display: block; font: var(--code); color: var(--words2); overflow-wrap: anywhere; user-select: text; }
 .plug-acts { display: flex; gap: 4px; }
 .plug-head { width: calc(100% + 24px); margin: 18px -12px 0; }
 /* The name of a group is a heading: larger than a row, and nearer to what is under it than to what is above. */
 .set :is(.centre-head, .plug-head) { height: 28px; margin-top: 30px; font: var(--nova); color: var(--words); }
 .set :is(.settings-page > :first-child > .centre-head:first-child, .settings-page > :first-child > .may-do > .centre-head:first-child, .settings-page > .centre-head:first-child) { margin-top: 2px; }
-.plug-kind .plug-head { flex: 1; width: auto; margin-right: 0; }
-.plug-kind { display: flex; align-items: flex-end; gap: 6px; }
 /* The plate of an opened first row does not touch what stands above it. The list stays as long as it was. */
 .set h2.plug-head { margin-top: 22px; }
-.set :is(.plug-kind, h2.plug-head) { margin-bottom: 8px; }
-.set .plug-kind > .plug-head { margin-bottom: 0; }
-/* What is still to do is a tile and what is done is not. */
-.plug-kind .act.bare, .plug-line > .act.bare { background: var(--under); }
-.plug-kind .act.bare:hover, .plug-kind .act.bare[aria-expanded="true"], .plug-line > .act.bare:hover { background: var(--soft-on); }
-.plug-line > .act.bare { color: var(--words); }
-.plug-row { margin: 0 -10px 0 calc(-28px - var(--hang)); padding: 0 10px 0 var(--hang); }
-.plug-line { display: flex; align-items: center; gap: 14px; min-height: 52px; }
+.set h2.plug-head { margin-bottom: 8px; }
 /* What one can add says more than two lines, so it stands from its name down, with air to the next. */
 .plug-offer { align-items: flex-start; padding: 10px 0; }
 .plug-offer .plug-mark { margin-top: 1px; }
 .plug-offer .act.bare { margin-top: -4px; }
-.plug-entry { min-height: 52px; align-items: center; gap: 10px; padding: 8px 0; }
-.plug-entry > :first-child { flex: none; width: 18px; }
 .plug-mark { flex: none; color: var(--words); }
-.site-adds { margin-bottom: 12px; }
-.site-says { margin: 12px 0; }
-.plug-mark.all-on .ico { width: 12px; height: 12px; margin: 3px; color: var(--words3); }
 .plug-what { flex: 1; min-width: 0; }
 .plug-what b { display: block; font: var(--row-still); }
 .plug-what span { display: block; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
-/* Its end: what is unusual, then the tick of what works. */
-.plug-end { flex: none; display: flex; align-items: center; gap: 8px; max-width: 260px; font: var(--second); color: var(--words3); }
-.plug-end:empty { display: none; }
-.plug-end.good { color: var(--good); }
-.plug-end .ico { width: 14px; height: 14px; }
 .plug-state { flex: 0 1 auto; max-width: 160px; }
 /* The same from the plus of a box, as #plus. */
 .plug-glass { --hang: 12px; width: 584px; max-width: 90vw; padding: 8px; }
@@ -335,10 +311,7 @@
 .plug-glass .plug-one { height: 36px; }
 .plug-glass .plug-one:hover, .plug-glass .plug-one.on { background: var(--soft); }
 .plug-glass .plug-says { padding: 10px 12px 6px 40px; }
-.plug-more { padding-left: 28px; }
 .plug-asks { padding-bottom: 12px; }
-.plug-row.comes { animation: plug-comes var(--comes) var(--lands); }
-@keyframes plug-comes { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .plug-what .skill-note { color: var(--words2); white-space: normal; }
 .skills-into, .skill-found { display: flex; align-items: center; gap: 14px; }
 .skills-into b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -368,7 +341,7 @@
 /* Under the field, as wide as that, with its words where all the others begin. */
 .plugs .connect { margin: 12px -10px 4px calc(-28px - var(--hang)); padding: 12px 10px 12px calc(28px + var(--hang)); }
 /* The ground of a field lies around the words, which stay on their line. */
-.set .connect .types, .plug-more .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
+.set .connect .types { width: calc(100% + 20px); margin: 0 -10px; padding: 0 10px; }
 /* Their card has more room at the left than at the right. They keep the same from both. */
 .plugs .connect .types { width: calc(100% + 2px - var(--hang)); }
 .connect-whose { font: var(--interface); overflow-wrap: anywhere; }
@@ -388,8 +361,6 @@
 .device-digits { display: flex; gap: 16px; padding: 6px 0; font: var(--aloud); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; color: var(--words); user-select: text; }
 .device-words { flex-wrap: wrap; gap: 0; padding-bottom: 0; letter-spacing: 0; overflow-wrap: anywhere; animation: appears var(--changes) var(--lands); }
 .device .centre-ways > .act.bare:first-child { margin-left: -10px; }
-/* The dots begin where the words do, and not the room around them. */
-.plug-more .icon.mid:first-child { margin-left: -6px; }
 /* It worked, in the place where the digits stood. */
 .device-came { display: flex; align-items: center; gap: 10px; min-height: 34px; font: var(--name); color: var(--words); animation: appears var(--changes) var(--lands); }
 .device-came .ico { flex: none; color: var(--ok-ink); }

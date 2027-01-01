@@ -238,7 +238,7 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
     let sites = pages::signed::open_to(nova)
         .into_iter()
         .filter(|it| it.1 == nova_pages::Agents::May)
-        .map(|it| (it.0, "Go there as you", List::Connected, None));
+        .map(|it| (it.0, "Go there as you", List::Vault, None));
     servers.chain(sites).collect()
 }
 

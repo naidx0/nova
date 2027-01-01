@@ -85,6 +85,9 @@ pub(crate) mod small;
 pub mod tiny;
 mod took;
 mod typed;
+pub mod vault;
+#[cfg(test)]
+mod vault_tests;
 mod view;
 mod whole;
 mod wishes;

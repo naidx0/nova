@@ -32,7 +32,7 @@ use crate::nova::{HERE, Nova};
 use crate::press::{choice, hand, press, soon, taken};
 use crate::start::Icon;
 use crate::talk::projects;
-use crate::{changes, marks, setup};
+use crate::{changes, marks, pages, setup};
 
 pub const SHEET: Sheet = sheet!("foot.css");
 
@@ -362,7 +362,8 @@ impl Area for Foot {
         }
         (self.roomy, self.plug, self.open) = (roomy, plug, open);
         let over = nova.desk.over() == Over::Settings;
-        let (settings, usage) = (over, nova.desk.front() == View::Usage && !over);
+        let [usage, vault] = [View::Usage, View::Vault].map(|it| nova.desk.front() == it && !over);
+        let settings = over;
         let mark = control::cards::mark(nova);
         let road = front(nova);
         let mut numbers = nova.desk.numbers(nova.see::<Busy>().of(road));
@@ -388,6 +389,10 @@ impl Area for Foot {
                 <button id="usage" class="icon mid" class:on={usage} title={words::USAGE} aria-label={words::USAGE}
                     aria-pressed={usage.to_string()} on:click={press(|n| n.act(|d| d.run(Command::Usage)))}>
                     <i:usage/>
+                </button>
+                <button id="vault" class="icon mid" class:on={vault} title={words::VAULT} aria-label={words::VAULT}
+                    aria-pressed={vault.to_string()} on:click={press(pages::vault::open)}>
+                    <i:key/>
                 </button>
                 if setup::says(nova) { {|doc: &mut Document, at| setup::lines(doc, at, nova)} }
                 </div>

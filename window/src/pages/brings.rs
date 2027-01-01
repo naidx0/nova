@@ -1,5 +1,5 @@
 //! What the person has in another browser comes into Nova: the pages they marked and the sites they use most, and out of a
-//! file that they saved and choose here, their passwords too. All of it behind one button, among the websites.
+//! file that they saved and choose here, their passwords too. All of it behind one button, in the vault.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,7 @@ macro_rules! bin {
 }
 pub(super) use bin;
 const BUTTON: &str = "bring-over";
+const BRINGS: &str = "Bring over from a browser";
 /// Something came over. An older Nova wrote it as well when somebody closed the line that offered it.
 pub(super) const DONE: &str = "brought-over";
 
@@ -272,11 +273,19 @@ pub(super) fn name(file: &Path) -> String {
     file.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// At the heading of the websites, or among what one can add while there are none.
+/// In the vault, or among what one can add while that is empty.
 pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
-        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/>"Bring over from a browser"</button>
+        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/>{BRINGS}</button>
+    )
+}
+
+/// The same where there is something already.
+pub(super) fn small(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let comes = seen(nova).brings.comes;
+    ui!(retain doc, at =>
+        <button id={BUTTON} class="icon" title={BRINGS} aria-label={BRINGS} aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/></button>
     )
 }
 

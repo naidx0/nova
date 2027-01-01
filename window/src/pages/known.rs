@@ -413,6 +413,23 @@ impl Known {
         self.whole()
     }
 
+    /// When the person was in Nova last, at each site.
+    pub fn lasts(&self) -> HashMap<String, Ms> {
+        let mut hosts: HashMap<&str, Ms> = HashMap::new();
+        for it in self.all.values().filter(|it| it.own().times > 0) {
+            let last = hosts.entry(it.site()).or_default();
+            *last = (*last).max(it.own().last);
+        }
+        let mut all: HashMap<String, Ms> = HashMap::new();
+        for (host, at) in hosts {
+            if let Some(site) = nova_model::site_of(&format!("https://{host}/")) {
+                let last = all.entry(site).or_default();
+                *last = (*last).max(at);
+            }
+        }
+        all
+    }
+
     /// The sites where the person was in Nova, the last one first, each with the page of it that they were on most.
     pub fn recent(&self) -> impl Iterator<Item = &Visit> {
         let all = self.recent.get_or_init(|| {

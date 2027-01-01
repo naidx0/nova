@@ -18,7 +18,7 @@ use crate::float::Under;
 use crate::glide::{self, Lines};
 use crate::marks;
 use crate::nova::Nova;
-use crate::pages::{extensions, signed};
+use crate::pages::extensions;
 use crate::press::{Press, drawn, hand, item, press, soon};
 use crate::signs;
 use crate::signs::boxed::sign_of;
@@ -40,8 +40,6 @@ pub enum Side {
     #[default]
     Shop,
     Skills,
-    /// Where one is signed in, and the passwords that are kept.
-    Sites,
     /// Those that are not here.
     Agents,
     Computers,
@@ -289,23 +287,14 @@ fn line(doc: &mut Document, at: NodeId, page: &Page, it: &Line) -> NodeId {
     node
 }
 
-/// What is told in numbers and opens at the right: the skills, the websites.
-fn many(
-    doc: &mut Document,
-    at: NodeId,
-    page: &Page,
-    side: Side,
-    (id, name): (&'static str, &'static str),
-    n: usize,
-    out: usize,
-) -> NodeId {
-    let on = page.open.is_none() && page.side == side;
+/// The skills are told in numbers and open at the right.
+fn skills_line(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
+    let (on, n) = (page.open.is_none() && page.side == Side::Skills, page.skills.many());
     ui!(retain doc, at =>
-        <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
-            <i class="shop-sign"><i:{if side == Side::Skills { Icon::Skill } else { Icon::Globe }}/></i>
-            <b class="fades">{name}</b>
-            if out > 0 { <span class="shop-end digits asks">{format!("{out} signed out")}</span> }
-            else if n > 0 { <span class="shop-end digits">{n.to_string()}</span> }
+        <button id="skills" class="shop-line shop-skills" class:on={on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(Side::Skills))}>
+            <i class="shop-sign"><i:{Icon::Skill}/></i>
+            <b class="fades">"Skills"</b>
+            if n > 0 { <span class="shop-end digits">{n.to_string()}</span> }
         </button>
     )
 }
@@ -326,12 +315,11 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let adds = page.open.is_none() && page.side == Side::Computers;
     let news = |at: &At| matches!(at, At::Connected(row) if matches!(page.connected.stands(d, *row).does, Some((_, Does::Renew(_)))));
     let asks = d.asks_about_updates() && of(d, page, 1).iter().any(news);
-    let (extended, sites) = (extensions::all(nova), signed::sites(nova).len());
-    let browser = !extended.is_empty() || signed::has_any(nova);
+    let extended = extensions::all(nova);
     ui!(retain doc, at =>
         <div class="shop-yours-in" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
             <button id="overview" class="shop-line" class:on={first} aria-pressed={first.to_string()} on:click={Press::clone(&goes(Side::Shop))}><i class="shop-sign"><i:{Icon::Grid}/></i><b class="fades">"Overview"</b></button>
-            if page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Skills, ("skills", "Skills"), page.skills.many(), 0)}</div> }
+            if page.skills.any() { <div>{|doc: &mut Document, at| skills_line(doc, at, page)}</div> }
             for (n, name, all) in groups.iter().filter(|it| !it.2.is_empty() || it.0 == 0 && !removed.is_empty()), key = *name {
                 <div role="group" aria-label={*name}>
                     <h3 class="shop-head">{*name}</h3>
@@ -349,10 +337,9 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     }
                 </div>
             }
-            if browser {
+            if !extended.is_empty() {
                 <div role="group" aria-label="Browser">
                     <h3 class="shop-head">"Browser"</h3>
-                    if signed::has_any(nova) { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Sites, ("websites", "Websites"), sites, signed::out(nova))}</div> }
                     for it in extended.iter(), key = it.key.clone() {
                         <div>{|doc: &mut Document, at| {
                             let side = Side::Extension(it.key.clone());
@@ -719,9 +706,6 @@ fn side(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     match &page.side {
         Side::Shop => shop(doc, at, nova, page),
         Side::Skills => skill_table::draw(doc, at, nova, page),
-        Side::Sites => {
-            opened(doc, at, icon(Icon::Globe), ("websites", "Websites", ""), &[], |doc, at| signed::rows(doc, at, nova))
-        }
         Side::Agents => opened(doc, at, icon(Icon::Cell), ("agents", "Add an agent", ""), &[], |doc, at| {
             agents(doc, at, nova, page)
         }),

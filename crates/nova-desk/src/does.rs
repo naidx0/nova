@@ -32,6 +32,8 @@ pub enum Where {
     Memory,
     Library,
     Connections,
+    /// Passwords, and where one is signed in.
+    Vault,
     /// What Nova does by itself.
     Routines,
     Keys,
@@ -77,6 +79,7 @@ const PLACES: &[(Where, &str, &str)] = &[
         "Connections",
         "sign signin login log out logout account accounts github services integrations computers phone devices pair agents skills plugins mcp servers connectors",
     ),
+    (Where::Vault, crate::words::VAULT, "passwords password sign signin login logins log out logout websites sites"),
     (Where::Routines, "Routines", "schedule scheduled automations automation cron repeat every daily weekly reminder"),
     (Where::Keys, "Keys", "shortcuts keyboard hotkeys keybindings"),
     #[cfg(target_os = "macos")]

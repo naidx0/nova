@@ -74,6 +74,7 @@ const SHEETS: &[Sheet] = &[
     rooms::SHEET,
     reach::SHEET,
     usage::SHEET,
+    pages::vault::SHEET,
     usage::pace::SHEET,
     over::SHEET,
 ];
@@ -122,6 +123,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Inbox(_) => Box::new(control::Control::small(at)),
         View::Usage => Box::new(usage::Page::new(at)),
         View::Connections => Box::new(control::Control::connections(at)),
+        View::Vault => Box::new(pages::vault::Page::new(at)),
         View::Allow(id) => Box::new(pages::allow::Pane::new(at, id)),
     }
 }

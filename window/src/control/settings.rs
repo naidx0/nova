@@ -29,15 +29,16 @@ const SHOW: &str = "Show in Finder";
 const SHOW: &str = "Show in Explorer";
 
 /// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
-const OTHERS: [(&str, &str, List, bool, &str); 15] = [
+const OTHERS: [(&str, &str, List, bool, &str); 16] = [
     ("Set up", "start begin onboarding", List::SetUp, false, ""),
     (
         "Connections",
-        "services agents accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github passwords websites sign login log out",
+        "services agents accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github sign login log out",
         List::Connected,
         false,
         "",
     ),
+    (nova_desk::words::VAULT, "passwords password websites sites sign in login logins log out", List::Vault, false, ""),
     ("Keys", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
     // As it was called before its pages had names of their own.
     ("General", "", List::Appearance, false, ""),
@@ -125,7 +126,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
     };
     let there = |list: List, name: &str| {
-        (list == List::Connected || super::SETTINGS.iter().any(|it| it.0 == list))
+        (matches!(list, List::Connected | List::Vault) || super::SETTINGS.iter().any(|it| it.0 == list))
             && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
             && (name != ALLOWS || cfg!(target_os = "macos"))
