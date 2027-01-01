@@ -1,8 +1,8 @@
 //! Four words in place of the link, for who sits at both computers or has the other person on the phone.
 //!
-//! Both sides make one key out of them. Under that key the computer that shows them listens, only through the relay and only
-//! while its digits are good, and gives whoever calls the link of today. It knows nothing else and takes nobody in: the link
-//! is only an address, and behind it stand the same digits with the same three tries.
+//! Both sides make two keys out of them, one for each end. Under the first the computer that shows them listens, only through
+//! the relay and only while its digits are good, and gives the link of today to whoever calls with the second. It knows nothing
+//! else and takes nobody in: the link is only an address, and behind it stand the same digits with the same three tries.
 use crate::{
     Device,
     exchange::{Unpaired, refused},
@@ -10,7 +10,7 @@ use crate::{
 };
 use argon2::{Algorithm, Argon2, Params, Version};
 use iroh::{
-    Endpoint, EndpointAddr, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, SecretKey,
     endpoint::{Connection, Incoming, QuicTransportConfig},
 };
 use rand::{RngExt, rand_core::UnwrapErr, rngs::SysRng};
@@ -108,19 +108,27 @@ impl Words {
     }
 
     /// Each day has keys of its own, so that nobody can reckon all of them once and know them from then on.
-    fn key(&self, day: u64) -> io::Result<SecretKey> {
-        let cost = Params::new(64 * 1024, 3, 1, Some(32)).map_err(refused)?;
+    fn keys(&self, day: u64) -> io::Result<Keys> {
+        let cost = Params::new(64 * 1024, 3, 1, Some(64)).map_err(refused)?;
         let salt = [&b"nova words "[..], &day.to_be_bytes()].concat();
-        let mut key = Zeroizing::new([0u8; 32]);
+        let mut both = Zeroizing::new([[0u8; 32]; 2]);
         Argon2::new(Algorithm::Argon2id, Version::V0x13, cost)
-            .hash_password_into(self.text().as_bytes(), &salt, &mut *key)
+            .hash_password_into(self.text().as_bytes(), &salt, both.as_flattened_mut())
             .map_err(refused)?;
-        Ok(SecretKey::from_bytes(&key))
+        Ok(Keys { shows: SecretKey::from_bytes(&both[0]), calls: SecretKey::from_bytes(&both[1]) })
     }
 
-    async fn made(self, day: u64) -> io::Result<SecretKey> {
-        tokio::task::spawn_blocking(move || self.key(day)).await.map_err(gone)?
+    async fn made(self, day: u64) -> io::Result<Keys> {
+        tokio::task::spawn_blocking(move || self.keys(day)).await.map_err(gone)?
     }
+}
+
+/// Both ends of a call come from the words. A relay sees the public half of each, and that is not enough to be one of them.
+struct Keys {
+    /// Of the computer that shows the words.
+    shows: SecretKey,
+    /// Of the one where they are typed.
+    calls: SecretKey,
 }
 
 /// In UTC.
@@ -149,17 +157,20 @@ fn hears_one() -> QuicTransportConfig {
 pub(crate) struct Teller {
     at: Endpoint,
     link: Zeroizing<String>,
+    /// To nobody else.
+    to: EndpointId,
 }
 
 impl Teller {
     /// From here on one can call it. Without a relay that answers there is none.
     pub async fn listens(device: &Device, words: Words, day: u64, link: String) -> io::Result<Self> {
-        let at = device.aside(words.made(day).await?, vec![ALPN.to_vec()], deaf()).await?;
+        let Keys { shows, calls } = words.made(day).await?;
+        let at = device.aside(shows, vec![ALPN.to_vec()], deaf()).await?;
         if device.relays() > 0 && timeout(ONLINE, at.online()).await.is_err() {
             at.close().await;
             return Err(Unpaired::Offline.into());
         }
-        Ok(Self { at, link: Zeroizing::new(link) })
+        Ok(Self { at, link: Zeroizing::new(link), to: calls.public() })
     }
 
     /// Until `over`, and to nobody from the moment on when the code is no longer `open`. Then nothing is left of it.
@@ -181,7 +192,7 @@ impl Teller {
                         continue;
                     }
                     called.push_back(Instant::now());
-                    told.spawn(timeout(TAKES, gives(next, self.link.clone())));
+                    told.spawn(timeout(TAKES, gives(next, self.to, self.link.clone())));
                 }
             }
         }
@@ -190,8 +201,12 @@ impl Teller {
     }
 }
 
-async fn gives(next: Incoming, link: Zeroizing<String>) -> io::Result<()> {
+async fn gives(next: Incoming, to: EndpointId, link: Zeroizing<String>) -> io::Result<()> {
     let peer = next.await.map_err(gone)?;
+    if peer.remote_id() != to {
+        peer.close(1u32.into(), b"");
+        return Err(refused(()));
+    }
     let mut to = peer.open_uni().await.map_err(gone)?;
     to.write_all(link.as_bytes()).await.map_err(gone)?;
     to.finish().map_err(gone)?;
@@ -202,18 +217,19 @@ async fn gives(next: Incoming, link: Zeroizing<String>) -> io::Result<()> {
 
 /// The link of the computer that shows these words now. It is looked at as one that was pasted: see `Control::pair`.
 pub(crate) async fn finds(device: &Device, words: Words, today: u64) -> io::Result<Zeroizing<String>> {
-    // Nobody hears who calls: the key is for this once.
-    let from = device.aside(SecretKey::generate(), vec![], hears_one()).await?;
     let mut days = JoinSet::new();
     for (day, later) in [(today, false), (today.saturating_sub(1), true), (today + 1, true)] {
-        let (from, urls) = (from.clone(), device.urls());
+        let device = device.clone();
         days.spawn(async move {
             if later {
                 sleep(ALONE).await;
             }
-            let addr =
-                urls.into_iter().fold(EndpointAddr::new(words.made(day).await?.public()), EndpointAddr::with_relay_url);
-            takes(from.connect(addr, ALPN).await.map_err(gone)?).await
+            let Keys { shows, calls } = words.made(day).await?;
+            let addr = device.urls().into_iter().fold(EndpointAddr::new(shows.public()), EndpointAddr::with_relay_url);
+            let from = device.aside(calls, vec![], hears_one()).await?;
+            let link = async { takes(from.connect(addr, ALPN).await.map_err(gone)?).await }.await;
+            from.close().await;
+            link
         });
     }
     let found = timeout(LOOKS, async {
@@ -226,7 +242,6 @@ pub(crate) async fn finds(device: &Device, words: Words, today: u64) -> io::Resu
     });
     let found = found.await.ok().flatten();
     days.shutdown().await;
-    from.close().await;
     found.ok_or_else(|| Unpaired::Words.into())
 }
 
@@ -283,7 +298,7 @@ mod tests {
     #[test]
     fn each_four_and_each_day_have_a_key_of_their_own() {
         let (one, other) = (Words::new(), Words::new());
-        let key = |words: &Words, day| words.key(day).expect("key").public();
+        let key = |words: &Words, day| words.keys(day).expect("keys").shows.public();
         assert_eq!(key(&one, 20_820), key(&one, 20_820));
         assert_ne!(key(&one, 20_820), key(&one, 20_821));
         assert_ne!(key(&one, 20_820), key(&other, 20_820));
@@ -342,20 +357,13 @@ mod key_tests {
         let _offer = host.invite().await.expect("link");
         let (_, link) = host.open().expect("open").expect("it can be used");
         let words = Words::new();
-        let id = words.key(DAY).expect("key").public();
-        assert!(
-            window
-                .aside(SecretKey::generate(), vec![], hears_one())
-                .await
-                .expect("end")
-                .connect(id, ALPN)
-                .await
-                .is_err()
-        );
+        let Keys { shows, calls } = words.keys(DAY).expect("keys");
+        let id = shows.public();
+        assert!(window.aside(calls.clone(), vec![], hears_one()).await.expect("end").connect(id, ALPN).await.is_err());
         let teller = Teller::listens(&host, words, DAY, link).await.expect("listens");
         let (end, over) = oneshot::channel::<()>();
         let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
-        let from = window.aside(SecretKey::generate(), vec![], crate::dial::limits().build()).await.expect("end");
+        let from = window.aside(calls, vec![], crate::dial::limits().build()).await.expect("end");
         for road in [crate::ALPN, crate::wire::SINGLE] {
             assert!(from.connect(id, road).await.is_err(), "it does not speak the road of Nova");
         }
@@ -381,8 +389,9 @@ mod key_tests {
         assert!(UdpSocket::bind(at).is_err(), "it listens there");
         let (end, over) = oneshot::channel::<()>();
         let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
-        let addr = EndpointAddr::new(words.key(DAY).expect("key").public()).with_ip_addr(at);
-        let from = window.aside(SecretKey::generate(), vec![], hears_one()).await.expect("end");
+        let Keys { shows, calls } = words.keys(DAY).expect("keys");
+        let addr = EndpointAddr::new(shows.public()).with_ip_addr(at);
+        let from = window.aside(calls, vec![], hears_one()).await.expect("end");
         for _ in 0..CALLS {
             let peer = from.connect(addr.clone(), ALPN).await.expect("a call");
             assert_eq!(takes(peer).await.expect("link").as_str(), "a link");
@@ -451,7 +460,7 @@ mod key_tests {
         let book = MemoryLookup::new();
         let (host, relay) = tokio::join!(device(&book), device(&book));
         let words = Words::new();
-        let id = words.key(DAY).expect("key").public();
+        let id = words.keys(DAY).expect("keys").shows.public();
         let teller = Teller::listens(&host, words, DAY, "a link".into()).await.expect("listens");
         let (end, over) = oneshot::channel::<()>();
         let tells = tokio::spawn(teller.tells(async { _ = over.await }, || true));
