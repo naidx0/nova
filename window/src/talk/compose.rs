@@ -457,9 +457,10 @@ pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
     };
     wears(doc, gave);
     let Some(Now(Some(says))) = doc.state::<Now>(line) else { return };
-    let says = *says;
-    let cut = |doc: &mut Document| doc.rect(says).raw().w < doc.scroll_size(says).w - 0.5;
-    while gave < GIVES.len() && cut(doc) {
+    let (says, step) = (*says, drawn_in(doc, line, ".step-now .fades"));
+    let cut = |doc: &mut Document, it: NodeId| doc.rect(it).raw().w < doc.scroll_size(it).w - 0.5;
+    // Half a word of the plan says nothing either.
+    while gave < GIVES.len() && (cut(doc, says) || gave == 0 && step.is_some_and(|it| cut(doc, it))) {
         gave += 1;
         wears(doc, gave);
     }
