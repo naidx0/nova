@@ -2216,3 +2216,32 @@ async fn the_same_start_that_comes_again_is_done_once() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(it.told(1).matches("say Counted").count(), 1, "{}", it.told(1));
 }
+
+/// A Stop waits for the line, and words of its boss do too. The Stop takes them back, and it is not for what somebody
+/// at the other computer began there meanwhile.
+#[tokio::test]
+async fn a_stop_with_words_that_wait_ends_nothing_that_began_there_since() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "wait")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    let row = until_row(&mut near, id, "at work here", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    it.wire.cut();
+    until_row(&mut near, id, "that one is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say Never this"}))).await;
+    until(&mut near, "told", |s| answers(s).matches("Told ").count() == 1).await;
+    near.does(row.halt(false)).await;
+    let there = until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    far.does(there.halt(false)).await;
+    until_row(&mut far, id, "it stopped there", |it| !it.busy()).await;
+    far.does(say(id, "hold\nsay Something else", How::Next)).await;
+    until_row(&mut far, id, "at something else", |it| it.busy()).await;
+    it.wire.mend();
+    until_row(&mut near, id, "that one is here", |it| it.on.as_ref().unwrap().away.is_none()).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.task > there.task).await;
+    assert_eq!(&*row.line, "Something else", "a Stop from before ended it");
+    assert!(!it.told(1).contains("Never this"));
+}
