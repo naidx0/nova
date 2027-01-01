@@ -169,9 +169,12 @@ fn long_ago(path: &Path) -> Result<()> {
 
 fn main() -> Result<()> {
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        // The same fingerprint as card::note, without reading the bundle on a warm start.
-        println!("cargo::rerun-if-changed=src/shaders.bin");
-        let bytes = std::fs::read("src/shaders.bin")?;
+        // A fingerprint as that of card::note, without reading the bundle on a warm start.
+        let mut bytes = vec![];
+        for it in ["src/shaders.bin", "src/shaders-small.bin"] {
+            println!("cargo::rerun-if-changed={it}");
+            bytes.extend(std::fs::read(it)?);
+        }
         let sum =
             bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
         println!("cargo::rustc-env=NOVA_SHADER_BUNDLE={sum:016x}");

@@ -32,7 +32,8 @@ pub fn keep(root: &Path, version: &str) {
 
 /// Puts the finished ones that this program brings along into the folder of its version, by the names they have on this
 /// computer. A new compiler changes every name. A rebuild can bring different shaders under the same version.
-/// True when they are there, and those are all: with Direct3D 11 the kit asks for the same ones on every card.
+/// True when they are there, and those are all: with Direct3D 11 the kit asks for the same ones on every card, and without a card
+/// for some small ones beside them.
 #[cfg(windows)]
 pub fn give(dir: &Path) -> bool {
     let Some(compiler) = compiler() else { return false };
@@ -41,16 +42,22 @@ pub fn give(dir: &Path) -> bool {
     if std::fs::read(&mark).is_ok_and(|given| given == expected.as_bytes()) {
         return true;
     }
-    let Some(all) = crate::brought::unpacked(include_bytes!("shaders.bin")) else { return false };
     let mut whole = true;
-    for it in all {
-        let key = key(&it, &compiler);
-        key.store(dir, &it.code);
-        // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
-        whole &= key.path(dir).is_file();
+    for bytes in BROUGHT {
+        let Some(all) = crate::brought::unpacked(bytes) else { return false };
+        for it in all {
+            let key = key(&it, &compiler);
+            key.store(dir, &it.code);
+            // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
+            whole &= key.path(dir).is_file();
+        }
     }
     whole && std::fs::write(mark, expected).is_ok()
 }
+
+/// The whole ones, and the small ones of a Windows without a graphics card.
+#[cfg(windows)]
+const BROUGHT: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
 
 /// The name of a finished one on this computer.
 #[cfg(windows)]
@@ -234,7 +241,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(super::give(dir.path()));
         let compiler = super::compiler().unwrap();
-        let mut its = crate::brought::unpacked(include_bytes!("shaders.bin")).unwrap();
+        let mut its: Vec<_> = super::BROUGHT.into_iter().flat_map(|it| crate::brought::unpacked(it).unwrap()).collect();
         its.retain(|it| it.source.contains("rb_sheet"));
         let its: Vec<_> = its.iter().map(|it| super::key(it, &compiler).path(dir.path())).collect();
         assert!(!its.is_empty() && its.iter().all(|it| it.is_file()), "the ribbon's own was not brought: {its:?}");
@@ -255,8 +262,8 @@ mod tests {
         assert!(its.iter().any(|it| it.is_file()), "nobody asked for it, so this test sees nothing");
     }
 
-    /// Not a test: `Look: windows:window:test(the_finished_shaders_written_anew)` keeps `shaders.bin` and `shaders.from` with the
-    /// run, for who has no Windows.
+    /// Not a test: `Look: windows:window:test(the_finished_shaders_written_anew)` keeps `shaders.bin`, `shaders-small.bin` and
+    /// `shaders.from` with the run, for who has no Windows.
     #[cfg(windows)]
     #[test]
     #[ignore = "it writes them, by hand"]
@@ -296,15 +303,15 @@ mod tests {
                 .fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
             format!("{sum:016x}\n{compiler}")
         };
-        let bytes = include_bytes!("shaders.bin");
-        let current = marker(bytes);
+        let bytes = super::BROUGHT.concat();
+        let current = marker(&bytes);
         assert_eq!(fs::read_to_string(&mark).unwrap(), current);
         fs::remove_file(&name).unwrap();
         assert!(super::give(dir));
         assert!(!name.exists(), "a warm start should leave the cache alone");
 
         // Same length, same compiler, same folder. Only the bundled bytes differ.
-        let mut other = bytes.to_vec();
+        let mut other = bytes.clone();
         other[bytes.len() / 2] ^= 1;
         let previous = marker(&other);
         assert_ne!(previous, current);
