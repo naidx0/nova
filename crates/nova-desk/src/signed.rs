@@ -7,7 +7,7 @@
 use crate::{
     Asked, Desk, Show, Slip,
     connected::here,
-    services,
+    services, words,
     works::{self, Same},
 };
 use nova_model::{
@@ -269,8 +269,13 @@ impl Desk {
     }
 
     /// What they are asked before that. `name`: as people call it, or "everything".
-    pub fn asks_sign_out(&self, name: &str, _on: &[usize]) -> String {
-        format!("Sign out of {name}?")
+    pub fn asks_sign_out(&self, name: &str, on: &[usize]) -> String {
+        let places = if on.len() > 1 && own(self).iter().all(|h| on.contains(h)) {
+            "all your computers".into()
+        } else {
+            words::and(on.iter().map(|h| self.nick(*h)).collect())
+        };
+        format!("Sign out of {name} on {places}?")
     }
 
     /// The person signs out of this on these computers. Each does it as soon as it has heard it.
