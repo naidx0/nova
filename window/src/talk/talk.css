@@ -427,6 +427,8 @@
 .in-story .sees .work-head > .work-line { flex: 0 1 auto; width: auto; }
 .sees-does { flex: 1; min-width: 0; display: flex; justify-content: flex-end; gap: 6px; font: var(--second); color: var(--words2); }
 .sees-does.asks { color: var(--ask-words); }
+/* Its last letter stands over the edge of the picture, and not where a longer one would fade. */
+.sees-does .fades { margin-right: -14px; }
 .seen-shot, .seen-old { position: relative; display: block; overflow: hidden; transition: opacity var(--goes) var(--lands); }
 .seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-row); }
 /* One thin line lies round every picture, over its dots: a black page ends somewhere too, and nothing stands beside the line. */
@@ -1018,7 +1020,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .talk-does .line-stop { pointer-events: none; opacity: 0; }
 .talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .act.going-end { top: 0; }
-.page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, calc(100vw - 16px)); height: 300px; border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
+.page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, 100%); padding-bottom: min(300px, 62.5%); border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
 
 /* Those that one turn put on some work, in its block in the talk: a line of 32 for each. Their signs stand under the head. */
 .who-helps { margin: 0 -10px; }
