@@ -1161,6 +1161,71 @@ async fn signing_out_drops_pending_sign_in_from_reconnect_replay() {
     }
 }
 
+/// It names no turn. The line broke right after the press, or the computer slept, and two hours later it ended what ran by then.
+#[tokio::test]
+async fn a_stop_that_was_pressed_long_ago_goes_nowhere() {
+    let ago = |secs: u64| {
+        let (now, nanos) = ActId::new().0.get_timestamp().unwrap().to_unix();
+        ActId(uuid::Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, now - secs, nanos)))
+    };
+    let thing = ThingId::new();
+    let stop = |secs| Up::Do(Do { id: ago(secs), act: Act::Stop { thing } });
+    // Whatever ends something by its name can wait as long as a message does.
+    let settles = Up::Do(Do { id: ago(7_200), act: Act::Settle { id: thing, settled: true, at: None } });
+    let (_folder, local) = folder();
+    let mut door = local.listen().unwrap();
+    let (up, mut down) = connect_to(local, "test", Default::default());
+    let id = HostId::new();
+    let mut host = Host::accept(&mut door, id).await;
+    assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+
+    let (young, soon_old) = (stop(5), stop(29));
+    for it in [stop(7_200), stop(31), young.clone(), soon_old.clone(), settles.clone()] {
+        up.send((None, it)).unwrap();
+    }
+    for it in [&young, &soon_old, &settles] {
+        assert_eq!(host.hear().await, *it, "those that are too old do not go out");
+    }
+    drop(host);
+    assert!(matches!(down.recv().await, Some(Down::Bye { .. })));
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
+    let mut host = Host::accept(&mut door, id).await;
+    for it in [&young, &settles] {
+        assert_eq!(host.hear().await, *it, "nor does one that became too old while there was no line");
+    }
+}
+
+/// "Start now" and "Go on at" were pressed as the line broke. Hours later an agent began that nobody waited for any more.
+#[tokio::test]
+async fn what_begins_something_and_was_pressed_long_ago_goes_nowhere() {
+    let ago = |secs: u64| {
+        let (now, nanos) = ActId::new().0.get_timestamp().unwrap().to_unix();
+        ActId(uuid::Uuid::new_v7(uuid::Timestamp::from_unix(uuid::NoContext, now - secs, nanos)))
+    };
+    let (thing, new, job) = (ThingId::new(), ThingId::new(), nova_model::JobId(uuid::Uuid::from_u128(7)));
+    let pick = nova_model::Pick { agent: "claude".into(), model: None, effort: None };
+    let starts = [
+        Act::StartNow { thing, at: None },
+        Act::StartNow { thing, at: Some(nova_model::StartAt { new, on: HostId::new() }) },
+        Act::GoOn { thing, new, on: Some(HostId::new()) },
+        Act::Job { thing, job, on: true },
+        Act::Switch { thing, pick },
+    ];
+    let says = |secs, act: &Act| Up::Do(Do { id: ago(secs), act: act.clone() });
+    let (_folder, local) = folder();
+    let mut door = local.listen().unwrap();
+    let (up, mut down) = connect_to(local, "test", Default::default());
+    let id = HostId::new();
+    let mut host = Host::accept(&mut door, id).await;
+    assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+    for act in &starts {
+        up.send((None, says(7_200, act))).unwrap();
+        let young = says(5, act);
+        up.send((None, young.clone())).unwrap();
+        assert_eq!(host.hear().await, young, "the one that is too old does not go out");
+    }
+}
+
 /// Sending an act with the same ActId twice keeps it only once in the client's replay queue.
 #[tokio::test]
 async fn an_act_with_the_same_id_is_kept_once_across_reconnects() {

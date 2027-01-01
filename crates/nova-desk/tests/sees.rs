@@ -4957,7 +4957,7 @@ fn what_was_on_its_way_when_the_line_broke_says_so_and_nothing_works() {
     w.act();
     assert!(w.app.desk.at_work(t).is_some(), "it is on its way");
     w.away(1);
-    let lost = "PC 1 is away. It goes on when that is back".to_owned();
+    let lost = "PC 1 is away. This goes on when it is back".to_owned();
     assert_eq!(said(&w.rows(t)[0]), ("Make it faster".into(), Some(lost), false, false));
     assert_eq!(w.app.desk.at_work(t), None);
     w.rest();
@@ -5202,6 +5202,91 @@ fn says_to(w: &mut World, t: ThingId, text: &str) {
     w.act();
 }
 
+/// Of each that nobody has read: its words, whether it stands there as one that went, and what is under it.
+fn unread(w: &World, t: ThingId) -> Vec<(String, bool, Option<String>)> {
+    w.app.desk.said_waiting(t).into_iter().map(|it| (it.text.into(), it.sent, it.note)).collect()
+}
+
+/// What goes into the work stands there as sent from the press on, before its engine has said anything, and over all that waits.
+/// Only what one wants to wait does, and what cannot go in (number 117).
+#[test]
+fn what_i_say_into_the_work_is_sent_from_the_press_on() {
+    let sent = |text: &str| (text.to_owned(), true, Some("Sent".to_owned()));
+    let waits = |text: &str| (text.to_owned(), false, None);
+    let (mut w, t, run) = at_work(true, true);
+    w.app.desk.typed(t, "After that.");
+    w.app.desk.send(t, Some(How::Next));
+    assert_eq!(unread(&w, t), [waits("After that.")]);
+    w.act();
+    w.rest();
+    w.app.desk.typed(t, "The other till.");
+    w.app.desk.send(t, None);
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "at once");
+    w.act();
+    w.rest();
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "its engine has it");
+    becomes(&mut w, t, "The other till.", run, Sent::Starting, Some(1));
+    assert_eq!(unread(&w, t), [sent("The other till."), waits("After that.")], "its agent has it");
+    // The one that waits goes in with one press.
+    let item = w.app.desk.said_waiting(t)[1].item;
+    w.app.desk.send_now(t, item);
+    assert_eq!(unread(&w, t), [sent("The other till."), sent("After that.")]);
+
+    let (mut w, t, _) = at_work(false, false);
+    says_to(&mut w, t, "The other till.");
+    w.rest();
+    assert_eq!(unread(&w, t), [waits("The other till.")], "it hears nothing until it is done");
+}
+
+/// Its engine could not hand it over, so it waits, and does not say that it was sent.
+#[test]
+fn what_does_not_get_into_the_work_waits_a_second_later() {
+    let (mut w, t, _) = at_work(true, true);
+    says_to(&mut w, t, "The other till.");
+    w.rest();
+    assert!(unread(&w, t)[0].1);
+    let due = w.app.desk.due().expect("it is looked at again");
+    assert!(due <= w.app.now + 1_000, "{due}");
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    assert_eq!(unread(&w, t), [("The other till.".to_owned(), false, None)]);
+}
+
+/// Over a slow line nothing comes back for seconds, and the message does not blink for that: only its engine says that it waits.
+#[test]
+fn over_a_slow_line_it_stays_as_it_went() {
+    let (mut w, t, run) = at_work(true, true);
+    let later = |w: &mut World, ms: Ms| {
+        w.app.now += ms;
+        w.app.desk.time(w.app.now);
+    };
+    w.app.desk.typed(t, "The other till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 4_000);
+    assert!(unread(&w, t)[0].1, "nobody said that it waits");
+    w.act();
+    w.rest();
+    later(&mut w, 900);
+    assert!(unread(&w, t)[0].1, "its engine has it since a moment");
+    becomes(&mut w, t, "The other till.", run, Sent::Starting, Some(1));
+    later(&mut w, 60_000);
+    assert!(unread(&w, t)[0].1, "its agent has it");
+
+    w.app.desk.typed(t, "The last till.");
+    w.app.desk.send(t, None);
+    later(&mut w, 10_000);
+    assert!(!unread(&w, t)[1].1, "nothing at all came back");
+}
+
+/// At a computer that is away nothing goes into any work.
+#[test]
+fn what_i_say_to_a_computer_that_is_away_is_not_sent() {
+    let (mut w, t, _) = at_work(true, true);
+    w.away(0);
+    says_to(&mut w, t, "The other till.");
+    assert!(unread(&w, t).iter().all(|it| !it.1), "{:?}", unread(&w, t));
+}
+
 /// A long one is folded from the press on that sends it. Its computer can be away for hours, and one reads it all the same.
 #[test]
 fn a_message_that_has_not_arrived_opens_and_is_still_open_when_it_has() {
@@ -5259,9 +5344,9 @@ fn words_to_one_that_works_say_when_they_are_read_and_stand_where_they_were() {
     };
     let note = |w: &World| stands(w, t);
     says_to(&mut w, t, "The milk.");
-    assert_eq!(note(&w), (None, false, true), "at once");
+    assert_eq!(note(&w), (Some("Sent".into()), false, true), "at once");
     w.rest();
-    assert_eq!(note(&w), (None, true, true), "its engine has it");
+    assert_eq!(note(&w), (Some("Sent".into()), true, true), "its engine has it");
     becomes(&mut w, t, "The milk.", run, Sent::Starting, Some(2));
     assert_eq!(note(&w), (Some("Sent".into()), false, true), "its agent has it");
     let more = |w: &mut World, text: &str| {
@@ -8342,11 +8427,8 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     let it = w.app.desk.absent_from(t).unwrap();
     assert_eq!(Some(&it), w.app.desk.absent_at(&road(1)).as_ref());
     assert_eq!((&*it.nick, it.seen), ("Desktop 2", w.app.desk.computer_at(&road(1)).unwrap().seen));
-    assert_eq!(it.tells(0), "Desktop 2 is away. What you send waits here until it is back");
-    assert_eq!(
-        it.tells(5 * 60_000),
-        "Desktop 2 is away, last seen 5 min ago. What you send waits here until it is back"
-    );
+    assert_eq!(it.tells(0), "Desktop 2 is away. What you write goes out when it is back");
+    assert_eq!(it.tells(5 * 60_000), "Desktop 2 is away, last seen 5 min ago. What you write goes out when it is back");
     // One that answers and lets nobody in has said why.
     w.app.desk.hear(&road(1), Down::Bye { words: "It is not open to you.".into() });
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
@@ -13787,6 +13869,29 @@ fn a_step_whose_rest_cannot_come_says_so_and_has_it_when_its_computer_is_back() 
     assert_eq!(lacks(&w), None);
 }
 
+/// Only the line broke. Nobody knows that its computer is away, so nobody says that it has to come back.
+#[test]
+fn a_step_whose_rest_waits_for_a_new_line_says_that_it_is_on_its_way() {
+    let (mut w, t, other) = talk_that_says_much();
+    w.app.desk.go(View::Thing(other));
+    w.rest();
+    w.app.now += 301_000;
+    w.rest();
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.app.desk.go(View::Thing(t));
+    w.act();
+    let far = w.all[0].file.items[&t][1].id;
+    for part in [Part::Fold, Part::Rest, Part::Item] {
+        w.app.desk.unfold(t, RowId { item: far, part });
+        w.act();
+    }
+    let lacks = |w: &World| w.app.desk.lacks_lines(t, RowId { item: far, part: Part::Item });
+    assert_eq!(lacks(&w), Some(("199 more lines are on their way".into(), true)));
+    w.app.link_anew(&mut w.all, 0);
+    w.rest();
+    assert_eq!(lacks(&w), None);
+}
+
 /// Two turns that changed a file in many lines each. The second goes on, and `last` is its newest step.
 fn talk_that_changes(last: Call) -> (World, ThingId, ThingId) {
     let mut w = World::new(1);
@@ -14132,6 +14237,30 @@ fn an_answer_to_a_computer_that_is_away_says_when_it_goes_out() {
     assert_eq!(says(&w), (None, "Delete".into(), Some(words::waits_for(&name))));
     w.rest();
     assert_eq!(says(&w), (Some("Delete".into()), "Delete".into(), None));
+}
+
+/// While only its line is made anew the answer is on its way, and nobody says that it waits for a computer to be back.
+#[test]
+fn an_answer_does_not_say_that_its_computer_is_away_while_the_line_is_made() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "a");
+    let id = w.asks(0, t, "The photos?");
+    w.app.desk.go(View::Thing(t));
+    w.rest();
+    w.app.link_anew(&mut w.all, 0);
+    w.act();
+    assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
+    w.app.desk.answer(t, id, Answer::Picked(vec![1]));
+    w.act();
+    let note = |w: &World| {
+        let row = w.app.desk.row(t, 0).unwrap();
+        let Is::Ask(q) = &row.is else { panic!() };
+        q.note.clone()
+    };
+    assert_eq!(note(&w), None);
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    w.act();
+    assert_eq!(note(&w), Some(words::waits_for(w.app.desk.computers()[0].name)), "now that is known");
 }
 
 #[test]
@@ -16434,6 +16563,41 @@ fn what_runs_for_a_session_is_said_whole_and_stopped_by_its_name() {
     assert!(said);
 }
 
+/// The servers of a session went from its side each time that the line to its computer was made anew, and came back a moment
+/// later. Of a computer that is away nobody says that anything runs, also not while it comes back.
+#[test]
+fn what_runs_for_a_session_stays_while_its_line_is_made_anew() {
+    use nova_model::{Job, JobId, JobKind, JobState};
+    let mut w = World::new(1);
+    let a = w.thread(0, "a");
+    let job = Job {
+        id: JobId(Uuid::from_u128(1)),
+        thing: a,
+        kind: JobKind::Command,
+        words: "npm run dev".into(),
+        folder: String::new(),
+        call: None,
+        terminal: None,
+        ports: vec![],
+        since: 1,
+        state: JobState::Runs,
+        settled: false,
+        idle: Some(1_843),
+    };
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job]));
+    let runs = |w: &World| {
+        let desk = &w.app.desk;
+        (desk.jobs_of(a).len(), desk.jobs_running().len(), desk.left_behind(a).is_some())
+    };
+    assert_eq!(runs(&w), (1, 1, true));
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    assert_eq!(runs(&w), (1, 1, true), "its line is made anew");
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    assert_eq!(runs(&w), (0, 0, false), "it is away");
+    w.app.desk.link(&road(0));
+    assert_eq!(runs(&w), (0, 0, false), "nobody knows yet what runs there now");
+}
+
 fn model_server(n: u128, thing: ThingId, page: &str) -> nova_model::Job {
     use nova_model::{Job, JobId, JobKind, JobState, Port};
     Job {
@@ -17314,6 +17478,34 @@ fn stopping_does_not_get_stuck_after_unlink_refusal_or_unloaded_next_turn() {
     assert!(!w.app.desk.stopping(behind), "new turn on unloaded session must clear stopping");
 }
 
+/// The line broke, and whether that computer is away is not known yet. Nobody says so, and what is written goes once.
+#[test]
+fn a_line_that_broke_is_connecting_until_somebody_knows_more() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.act();
+    let reach = |w: &World| w.app.desk.computers()[0].reach;
+    assert_eq!((reach(&w), w.app.desk.absent_from(t)), (Reach::Coming, None));
+    w.app.desk.typed(t, "Also the refunds");
+    w.app.desk.send(t, None);
+    w.act();
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::AWAY.into() });
+    w.act();
+    assert_eq!(reach(&w), Reach::Away);
+    // Who is away already does not become unsure again.
+    w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+    w.act();
+    assert_eq!(reach(&w), Reach::Away);
+    w.app.cut(&mut w.all, 0);
+    w.rest();
+    assert_eq!((reach(&w), w.app.notes.len()), (Reach::Here, 0));
+    let said = w.all[0].taken.len();
+    w.away(0);
+    w.rest();
+    assert_eq!((said, w.all[0].taken.len()), (1, 1), "it went once");
+}
+
 /// At the start and after a new line nobody has said yet that the computer is away. A talk that is not loaded said so at once.
 #[test]
 fn a_talk_that_is_not_loaded_calls_nobody_away_while_the_line_is_made() {
@@ -17483,6 +17675,42 @@ fn a_stop_that_waits_goes_out_with_a_fresh_line_and_its_time_runs_on() {
             assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
             w.rest();
             assert_eq!(sent(&w), 0, "{what}: too late");
+        }
+    }
+}
+
+/// The line had just broken, and this window did not know it yet: the Stop left and never arrived. It said for ever that it stops.
+#[test]
+fn a_stop_that_left_as_the_line_broke_is_given_up_too() {
+    for (what, press, is) in STOPS {
+        for breaks in [false, true] {
+            let mut w = World::new(1);
+            let t = w.thread(0, "Payments");
+            let item = w.all[0].add(t, Body::Words { text: "I begin.".into(), done: true });
+            w.all[0].change(t, |it| it.mark = Mark::Working { work: Work::Run });
+            w.rest();
+            w.app.notes.clear();
+            press(&mut w.app.desk, t, item);
+            w.act();
+            let sent = |w: &World| w.app.ups.iter().filter(|up| matches!(up, Up::Do(it) if is(&it.act))).count();
+            assert_eq!(sent(&w), 1, "{what}: its computer is there, as far as anybody knows");
+            let pressed = w.app.now;
+            if breaks {
+                w.app.desk.hear(&road(0), Down::Bye { words: nova_model::COMING.into() });
+                w.act();
+            }
+            assert!(w.app.desk.due().is_some_and(|at| at <= pressed + 30_000), "{what}: the window sleeps through it");
+            w.app.now = pressed + 29_999;
+            w.act();
+            assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: too early");
+            w.app.now = pressed + 30_000;
+            w.act();
+            assert_eq!(
+                w.app.notes,
+                [words::no_stop(words::COMPUTER_SILENT)],
+                "{what}, and it heard of a break: {breaks}"
+            );
+            assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
         }
     }
 }

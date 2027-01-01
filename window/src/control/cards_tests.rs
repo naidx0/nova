@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use stencil_ui::{EditCommand, InputEvent};
 use stencil_window::Doc;
 
 use crate::pages::set_up_tests::{at_home, browser};
@@ -102,7 +103,7 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     let mut s = knows(s.again());
     assert_eq!(mark(&s), "");
     gear(&mut s);
-    assert_eq!(s.says(".set-head h2"), "General");
+    assert_eq!(s.says(".set-head h2"), "Appearance");
     s.press("#list-set-up");
     s.run(400.0);
     // What was put off is still one press away.
@@ -111,6 +112,115 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
 }
 
 /// A press on a card that lacks something makes it the wide one, and one on what is done leads to its page.
+/// "It should persist until you pretty much fill out or have populated at least everything so it's easy to see."
+#[test]
+fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
+    let mut s = knows(Screen::new());
+    // Before all was looked at a Mac would say "1 of 4" and then "2 of 5".
+    assert!(s.all(".start-card, .start-line").is_empty(), "nothing is said that is not known");
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    // What a Mac has to allow is one more there, and done.
+    let mac = usize::from(cfg!(target_os = "macos"));
+    assert_eq!(s.says(".start-far"), format!("Set up, {} of {}", 1 + mac, 4 + mac));
+    assert_eq!(
+        (s.says(".start-asks"), s.each(".start-card .act.main")),
+        ("Your other computer".into(), vec!["Add".to_owned()])
+    );
+    assert_eq!(s.all(".start-card > .ribbon").len(), 1);
+    // It has the free half over the box, and the box stands where it stands without it.
+    let sizes = [(1440.0, 900.0), (480.0, 800.0), (1440.0, 760.0), (480.0, 700.0)];
+    let place = |s: &mut Screen, (wide, high): (f32, f32)| {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        let all: Vec<_> = s.all(".start-card, .start-line").into_iter().filter(|it| s.rect(*it)[3] > 0.0).collect();
+        assert!(all.len() < 2, "the card or its line, not both at {wide} by {high}");
+        (all.first().map(|it| s.rect(*it)), s.rect(s.one("[id^=paper-]")))
+    };
+    let with: Vec<_> = sizes.map(|size| place(&mut s, size)).into();
+    for ((wide, high), (it, field)) in sizes.into_iter().zip(&with) {
+        let it = it.unwrap_or_else(|| panic!("nothing at {wide} by {high}"));
+        let head = s.rect(s.one(".top"));
+        assert!(it[1] >= head[1] + head[3], "{it:?} is all in sight at {wide} by {high}");
+        assert!(it[1] + it[3] <= field[1] - 12.0, "{it:?} is over the box {field:?} at {wide} by {high}");
+        assert!(it[0] >= 0.0 && it[0] + it[2] <= wide, "{it:?} at {wide}");
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    // While somebody writes nothing stands there but what they write.
+    s.types("plums");
+    s.run(400.0);
+    assert!(s.all(".start-card").is_empty());
+    "plums".chars().for_each(|_| s.does(InputEvent::Command(EditCommand::DeleteBackward)));
+    s.run(400.0);
+    s.press(".start-later");
+    s.run(400.0);
+    assert!(s.all(".start-card").is_empty());
+    for (size, was) in sizes.into_iter().zip(&with) {
+        assert_eq!(place(&mut s, size).1, was.1, "the box moves for nothing at {size:?}");
+    }
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    assert_eq!(s.says(".start-line"), "Set up, 3 left");
+    let mut s = knows(s.again());
+    s.until("it was looked", |s| !s.all(".start-line").is_empty());
+    assert_eq!(s.says(".start-line"), "Set up, 3 left", "also the next day");
+    s.press(".start-line");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Set up");
+    for _ in 0..3 {
+        s.press("#card-later");
+        s.run(400.0);
+    }
+    s.press("#settings-close");
+    s.run(600.0);
+    assert!(s.all(".start-line, .start-card").is_empty(), "nothing is left");
+    for (size, was) in sizes.into_iter().zip(&with) {
+        assert_eq!(place(&mut s, size), (None, was.1), "the box moves for nothing at {size:?}");
+    }
+}
+
+#[test]
+fn the_card_of_a_new_tab_does_what_it_says() {
+    let mut s = knows(Screen::new());
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    s.press(".start-card .act.main");
+    s.until("where the other computer comes in", |s| s.says(".set-head h2") == "Connections");
+    s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
+    s.run(600.0);
+    // Who can be chosen among stands in the settings.
+    let mut s = with(&json!([]));
+    s.press(".minute-later");
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    assert_eq!(
+        (s.says(".start-asks"), s.says(".start-card .act.main")),
+        ("Which plan do you have?".into(), "Choose".into())
+    );
+    s.press(".start-card .act.main");
+    s.run(600.0);
+    assert_eq!((s.says(".set-head h2"), s.says(".card-head")), ("Set up".into(), "Which plan do you have?".into()));
+}
+
+/// "The setup should always be there, just maybe under Key or something like that."
+#[test]
+fn when_all_is_done_the_set_up_stands_below_the_keys_with_a_way_to_change_each() {
+    let mut s = knows(Screen::new());
+    gear(&mut s);
+    assert_eq!(s.each(".set-list-name")[0], "Set up");
+    assert!(s.all(".card-change").is_empty(), "one thing at a time");
+    for _ in 0..3 {
+        s.press("#card-later");
+        s.run(400.0);
+    }
+    assert_eq!(s.each(".set-list-name").last().unwrap(), "Set up");
+    assert_eq!(s.says(".set-head h2"), "All set");
+    assert_eq!(s.says("#card-agent .card-change"), "Change");
+    // What was put off is found there still.
+    assert_eq!(s.says("#card-services-do"), "Connect");
+    s.press("#card-agent .card-change");
+    s.run(400.0);
+    assert_eq!(s.says(".set-head h2"), "Connections");
+}
+
 #[test]
 fn the_card_that_i_press_is_the_wide_one() {
     let mut s = knows(Screen::new());
@@ -264,7 +374,7 @@ fn who_has_begun_finds_the_settings_where_they_were_with_the_number_beside_it() 
     s.say("say Good");
     s.until("the answer", |s| s.says(".answer").contains("Good"));
     s.press("#settings");
-    assert_eq!(s.says(".set-head h2"), "General");
+    assert_eq!(s.says(".set-head h2"), "Appearance");
     assert_ne!(s.says("#list-set-up .set-count"), "");
     s.press("#list-set-up");
     assert!(s.all("#card-work").is_empty() && s.says(".card-wide .card-head") != "What shall it do first?");
@@ -576,14 +686,14 @@ fn the_keys_stay_on_the_page_and_one_hears_the_next_title() {
     presses(&mut s, "#card-do");
     s.until("they came", |s| !s.all("#card-bookmarks .card-tick").is_empty());
     assert_eq!((s.says(".card-wide .card-head"), has(&s)), ("Your other computer".into(), "card-do".into()));
-    assert_eq!(s.says(".cards-next"), "Your other computer");
-    assert_eq!(s.window.ui.attr(s.one(".cards-next"), "role").unwrap().text().unwrap(), "status");
+    assert_eq!(s.says("#cards-next"), "Your other computer");
+    assert_eq!(s.window.ui.attr(s.one("#cards-next"), "role").unwrap().text().unwrap(), "status");
     presses(&mut s, "#card-later");
-    assert_eq!((s.says(".cards-next"), has(&s)), ("What you work with".into(), "card-do".into()));
+    assert_eq!((s.says("#cards-next"), has(&s)), ("What you work with".into(), "card-do".into()));
     let mut s = with(&codex(false));
     gear(&mut s);
     presses(&mut s, "#card-other");
-    assert_eq!(s.says(".cards-next"), "Which plan do you have?");
+    assert_eq!(s.says("#cards-next"), "Which plan do you have?");
     assert!(has(&s).starts_with("plan-"), "{}", has(&s));
 }
 
@@ -705,4 +815,44 @@ fn pictures_of_the_cards() {
     shows(&mut s, "gear-calls");
     gear(&mut s);
     shows(&mut s, "cards-signed-out");
+}
+
+/// 135 and 136, `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "makes pictures"]
+fn pictures_of_the_set_up_that_stays() {
+    let sizes = [(480.0, 800.0), (1440.0, 900.0)];
+    for (look, says) in [("night", "night"), ("black", "ultra-black")] {
+        let shows = |s: &mut Screen, name: &str| {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(3_000.0);
+            if !s.all(".ribbon > .pull").is_empty() {
+                crate::ribbon::knows();
+                for _ in 0..60 {
+                    s.frame();
+                    s.image();
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+            }
+            s.shots(&format!("135-{name}-{says}"), &sizes, 500.0);
+        };
+        let mut s = with(&json!([]));
+        shows(&mut s, "1-first");
+        let mut s = knows(crate::six::with("claude"));
+        shows(&mut s, "2-tab");
+        s.press(".start-later");
+        shows(&mut s, "3-later");
+        gear(&mut s);
+        shows(&mut s, "4-set-up");
+        s.press("#list-general");
+        shows(&mut s, "5-general");
+        s.press("#list-general");
+        s.press("#list-set-up");
+        s.run(400.0);
+        while !s.all("#card-later").is_empty() {
+            s.press("#card-later");
+            s.run(400.0);
+        }
+        shows(&mut s, "6-all-done");
+    }
 }

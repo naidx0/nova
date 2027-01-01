@@ -133,7 +133,10 @@ fn list(s: &mut Screen, name: &str) {
         // They have a page of their own, and the settings lead to it.
         return s.press("#to-connections");
     }
-    s.press(&format!("#list-{name}"));
+    // In a narrow window the row of them goes on sideways.
+    let there = s.one(&format!("#list-{name}"));
+    s.window.ui.scroll_into_view(there, stencil_ui::ScrollBlock::Nearest);
+    s.press_with(there, PointerButton::Primary);
 }
 
 /// All that Nova knows, in the Inbox.
@@ -802,11 +805,11 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
     assert_eq!([x + w / 2.0, y + h / 2.0], [720.0, 450.0], "in the middle");
     // Left and right go from list to list, and none is larger than another.
     for (goes, name) in [
-        (Key::Right, "General"),
-        (Key::Right, "Keys"),
-        (Key::Left, "General"),
-        (Key::Right, "Keys"),
-        (Key::Left, "General"),
+        (Key::Right, "Appearance"),
+        (Key::Right, "Agents"),
+        (Key::Right, "Browser"),
+        (Key::Left, "Agents"),
+        (Key::Left, "Appearance"),
     ] {
         key(&mut s, goes);
         s.run(100.0);
@@ -847,7 +850,7 @@ fn the_settings_float_over_what_is_open_with_the_keys_and_leave_nothing_behind()
 fn the_way_to_search_is_chosen_in_the_settings_or_is_an_address_of_ones_own() {
     let mut s = Screen::new();
     let with = |s: &Screen| s.window.nova.desk.searches().1.to_owned();
-    s.general();
+    s.sheet("browser");
     assert_eq!(s.says("#search-with"), "Google");
     to_row(&mut s, "#search-with");
     s.press("#search-with");
@@ -900,7 +903,7 @@ fn the_settings_fade_where_they_go_on() {
         let style = &s.window.ui.node(s.one(part)).style().computed;
         assert!(matches!(style.get(Property::MaskImage), css::Value::Images(_)), "{part} is cut off");
     }
-    for name in ["general", "keys"] {
+    for name in ["appearance", "browser", "keys", "computers"] {
         settings(&mut s, name);
         s.run(300.0);
         let page = s.one(".set .centre-scroll");
@@ -1027,7 +1030,7 @@ fn the_frame_choice_is_immediate_and_survives_a_restart() {
 #[test]
 fn how_the_window_is_is_said_in_one_place() {
     let mut s = Screen::new();
-    s.general();
+    s.sheet("appearance");
     s.press("#lines-3");
     assert_eq!(s.window.nova.desk.lines(), nova_desk::Lines::Three);
     let before = s.window.nova.desk.says(nova_desk::Fact::Memory);
@@ -1151,7 +1154,7 @@ fn pictures_of_the_box_the_slider_and_the_plate() {
 #[test]
 fn no_line_of_the_settings_lies_over_another_one_in_any_window_and_size() {
     let mut s = Screen::new();
-    s.general();
+    s.sheet("appearance");
     for (wide, size) in [(1440.0, 100), (1440.0, 200), (1000.0, 200), (640.0, 100), (480.0, 100), (480.0, 150)] {
         s.window.ui.set_viewport(wide, 900.0, 2.0);
         s.window.nova.act(|d| d.show_size(size));
@@ -1188,7 +1191,7 @@ fn what_the_box_offers_is_switched_off_in_the_settings() {
     let mut s = Screen::new();
     s.types("what is the differ");
     assert_eq!(s.says(".quiet .fades"), "ence");
-    s.general();
+    s.sheet("agents");
     let on = |s: &Screen, id: &str| {
         s.window.ui.attr(s.one(id), "aria-checked").and_then(|it| it.text()).as_deref() == Some("true")
     };
@@ -1629,7 +1632,7 @@ fn an_agent_says_that_it_was_updated_and_what_is_in_the_way() {
 #[test]
 fn agents_are_kept_up_to_date_from_the_start_until_one_switches_it_off() {
     let mut s = Screen::new();
-    s.general();
+    s.sheet("agents");
     s.until("the switch", |s| s.window.nova.desk.setting("renews").is_some());
     assert!(s.window.nova.desk.renews());
     s.run(300.0);
@@ -2018,7 +2021,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.window.nova.act(|d| d.show_size(size));
         s.run(300.0);
-        for name in ["general", "keys"] {
+        for name in ["appearance", "browser", "keys", "computers"] {
             // With large letters the row goes on sideways, and one brings the name there first.
             let there = s.one(&format!("#list-{name}"));
             s.window.ui.scroll_into_view(there, stencil_ui::ScrollBlock::Nearest);
@@ -2059,7 +2062,7 @@ fn pictures_of_the_six_in_the_connections() {
     for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("six-connections-{dark}"), &[(480.0, 800.0), (860.0, 1100.0), (1440.0, 1100.0)], 400.0);
-        for name in ["general", "keys"] {
+        for name in ["appearance", "keys"] {
             list(&mut s, name);
             s.shots(&format!("six-{name}-{dark}"), &[(480.0, 800.0)], 400.0);
         }
@@ -3614,12 +3617,15 @@ fn pictures_of_skills_that_come_and_go() {
 
 /// 25 December: "General seems a little bit small, missing some information there."
 #[test]
-fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
+fn the_settings_say_who_begins_whether_nova_calls_and_where_the_work_lies() {
     let mut s = Screen::new();
     s.general();
+    list(&mut s, "agents");
     s.until("who begins", |s| s.says("#begins-with") == "fineHigh");
+    list(&mut s, "computers");
     assert!(s.says(".settings-page").contains(&*s.folder().to_string_lossy()), "{}", s.says(".settings-page"));
     assert_eq!(s.all("#show-work").len(), 1);
+    list(&mut s, "notifications");
     assert!(s.window.nova.desk.calls());
     to_row(&mut s, "#calls");
     s.press("#calls");
@@ -3630,13 +3636,13 @@ fn general_says_who_begins_whether_it_calls_and_where_the_work_lies() {
 
 /// The list of the box is there with an agent that has two models, too.
 #[test]
-fn general_takes_the_model_of_new_sessions_from_the_list_of_the_box() {
+fn the_settings_take_the_model_of_new_sessions_from_the_list_of_the_box() {
     let mut s = Screen::with(|data| {
         let mut agents = made_up("2.1.300", true);
         agents[1]["models"] = json!(["Codex First", "Codex Second"]);
         tells(data, "agents.json", &agents);
     });
-    s.general();
+    s.sheet("agents");
     s.until("who begins", |s| !s.all("#begins-with").is_empty());
     to_row(&mut s, "#begins-with");
     s.press("#begins-with");
@@ -3645,17 +3651,17 @@ fn general_takes_the_model_of_new_sessions_from_the_list_of_the_box() {
     s.press_with(second.unwrap(), PointerButton::Primary);
     s.until("its name", |s| s.says("#begins-with").starts_with("Codex Second"));
     let mut s = s.again();
-    s.general();
+    s.sheet("agents");
     s.until("the choice after reopening", |s| s.says("#begins-with").starts_with("Codex Second"));
 }
 
 /// What a switch costs is told to who points at it.
 #[test]
-fn no_switch_of_general_has_a_line_under_it() {
+fn no_switch_of_the_settings_has_a_line_under_it() {
     let mut s = Screen::new();
     s.say("say Good");
     s.until("it rests", |s| s.says(".answer").contains("Good"));
-    s.general();
+    s.sheet("agents");
     s.until("the switches", |s| !s.all("#names").is_empty() && !s.all("#help-next").is_empty());
     let under: Vec<_> = s
         .all(".settings-line:has([role=switch]) .settings-about")
@@ -3699,7 +3705,7 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
         }
         seen
     };
-    s.general();
+    s.sheet("appearance");
     s.until("the switches", |s| !s.all("#slim").is_empty());
     let general = edges(&mut s, ".set");
     key(&mut s, Key::Escape);
@@ -3715,8 +3721,8 @@ fn a_switch_that_is_off_is_seen_on_every_ground() {
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
     // The lower part of the list, which no other picture has. A picture is larger, so nothing is measured after it.
-    s.general();
-    s.until("the switches again", |s| !s.all("#slim").is_empty());
+    s.sheet("computers");
+    s.until("where the work is", |s| !s.all("#show-work").is_empty());
     let (kept, shows) = (s.one(".settings-told:has(#show-work) .settings-about"), s.one("#show-work"));
     let room = [s.window.ui.scroll_size(kept).w, s.window.ui.box_size(kept).w];
     assert!(room[0] <= room[1] + 0.5, "a long path is not under its button: {room:?}, {:?}", s.rect(shows));
@@ -3733,11 +3739,11 @@ fn pictures_of_general() {
     let mut s = Screen::new();
     for (wide, high) in [(900.0, 700.0), (1440.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 2.0);
-        s.general();
+        s.sheet("agents");
         s.until("who begins", |s| !s.all("#begins-with").is_empty());
         takes(&mut s, &format!("general-{wide}"));
-        let last = s.one("#show-work");
-        s.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::Nearest);
+        list(&mut s, "computers");
+        s.run(300.0);
         takes(&mut s, &format!("general-{wide}-end"));
         s.key(Key::Escape, Modifiers::default());
         s.run(300.0);
@@ -3752,8 +3758,8 @@ fn the_name_of_a_group_stands_apart_from_what_is_above_it() {
     for (wide, size) in [(1440.0, 100), (900.0, 100), (1440.0, 150)] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
         s.window.nova.act(|d| d.show_size(size));
-        for name in ["general", "connected", "keys"] {
-            settings(&mut s, name);
+        for name in ["appearance", "connected", "keys"] {
+            s.sheet(name);
             s.run(300.0);
             let larger = size as f32 / 100.0;
             let (lines, heads) = match name {
@@ -3792,10 +3798,7 @@ fn pictures_of_every_list_of_the_settings() {
         for (wide, size) in [(860.0, 100), (1440.0, 100), (1440.0, 150)] {
             s.window.ui.set_viewport(wide, 900.0, 2.0);
             s.window.nova.act(|d| d.show_size(size));
-            for list in ["general", "connected", "keys", "mac"] {
-                if list == "mac" && !cfg!(target_os = "macos") {
-                    continue;
-                }
+            for list in ["appearance", "browser", "connected", "keys", "computers"] {
                 settings(&mut s, list);
                 s.run(500.0);
                 s.shot(&format!("settings-{list}-{wide}-{size}-{name}"));
@@ -5275,7 +5278,9 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     s.run(300.0);
     assert_eq!(begins(&mut s, ".inbox .types, .centre-lead, .centre-groups .head, .centre-groups .row-of").len(), 1);
     for (name, all) in [
-        ("general", ".set-head, .set .centre-head, .set .settings-line"),
+        ("appearance", ".set-head, .set .centre-head, .set .settings-line"),
+        ("browser", ".set-head, .set .centre-head, .set .settings-line"),
+        ("computers", ".set-head, .set .centre-head, .set .settings-line"),
         ("connected", ".shop-yours .shop-head, .shop-yours .shop-line"),
         ("connected", ".shop-in > :is(h2, h3), .shop-one"),
         ("keys", ".set-head, .set .centre-head, .set .settings-line"),
@@ -5351,13 +5356,18 @@ fn each_skill_has_the_sign_of_skills_and_the_box_takes_its_place() {
 #[test]
 fn no_group_of_the_settings_has_a_sign_at_its_head() {
     let mut s = Screen::new();
-    settings(&mut s, "general");
-    s.run(300.0);
-    let heads = s.all(".set .centre-head");
-    assert!(heads.len() > 4, "{}", s.text());
-    for head in heads {
-        assert!(s.window.ui.query_all_in(head, ".ico, i").unwrap().is_empty(), "{}", s.window.ui.text_content(head));
+    let mut seen = 0;
+    for name in ["appearance", "agents"] {
+        s.sheet(name);
+        for head in s.all(".set .centre-head") {
+            let says = s.window.ui.text_content(head);
+            assert!(s.window.ui.query_all_in(head, ".ico, i").unwrap().is_empty(), "{says}");
+            seen += 1;
+        }
+        key(&mut s, Key::Escape);
+        s.run(400.0);
     }
+    assert!(seen > 4, "{seen}");
 }
 
 /// A long Inbox was cut in the middle of a line where its pane ends.
@@ -5990,10 +6000,10 @@ fn of_many_memories_only_those_in_sight_are_made() {
 
 /// Does it phone home? One line says it where one looks for that, and whom exactly stands under the pointer.
 #[test]
-fn general_says_that_there_is_no_telemetry_and_whom_nova_asks() {
+fn the_settings_say_that_there_is_no_telemetry_and_whom_nova_asks() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.general();
+    s.sheet("computers");
     s.run(400.0);
     let line = s.one("#tells-nobody");
     let says = "No telemetry. Nova goes online for updates, prices and your own computers.";
@@ -6024,7 +6034,7 @@ fn no_heading_of_the_keys_says_what_its_line_says() {
 fn pictures_of_no_telemetry() {
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    s.general();
+    s.sheet("computers");
     s.run(400.0);
     let line = s.one("#tells-nobody");
     for ground in ["night", "ultra"] {
@@ -6043,7 +6053,7 @@ fn pictures_of_no_telemetry() {
 #[test]
 fn what_the_box_learned_is_forgotten_with_one_press() {
     let mut s = Screen::new();
-    s.general();
+    s.sheet("agents");
     s.until("the switches", |s| !s.all("#help-learns").is_empty());
     assert!(s.all("#forget-habits").is_empty(), "nothing was learned yet");
     s.key(Key::Escape, Modifiers::default());
@@ -6051,7 +6061,7 @@ fn what_the_box_learned_is_forgotten_with_one_press() {
     s.types("say It works.");
     s.key(Key::Enter, Modifiers::default());
     s.until("an answer", |s| s.says(".row-answer").contains("It works"));
-    s.general();
+    s.sheet("agents");
     s.until("what it learned", |s| !s.all("#forget-habits").is_empty());
     let line = s.one("#forget-habits");
     for ground in ["gray", "black"] {
@@ -6260,7 +6270,7 @@ fn an_answer_that_was_refused_says_so_wherever_one_answers_again() {
 fn the_wheel_over_the_head_of_the_settings_moves_the_page() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(480.0, 700.0, 1.0);
-    s.general();
+    s.sheet("agents");
     s.run(600.0);
     let at = |s: &Screen| s.window.ui.node(s.one(".set .centre-scroll")).scroll.y;
     let turns = |s: &mut Screen, dy: f32, precise: bool| {

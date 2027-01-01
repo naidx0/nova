@@ -267,7 +267,7 @@ impl Nova {
     /// Something lies over the talk in which somebody may be in the middle of something: the search, a sheet, a question or
     /// the settings, but not their page with the news of Nova. Connections, too, where one signs in and pastes keys.
     pub fn is_covered(&self) -> bool {
-        self.desk.over() != Over::Nothing && !crate::control::is_general(self)
+        self.desk.over() != Over::Nothing && !crate::control::is_computers(self)
             || crate::control::connected::in_front(self)
             || self.see::<Mine>().0.is_some()
             || self.see::<Top>().0.is_some()

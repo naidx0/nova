@@ -91,24 +91,11 @@ impl TurnsOff {
     }
 
     pub fn on(&self) {
-        runs(self.path.clone(), self.name.clone(), self.book.clone(), self.own.clone(), std::future::pending());
+        runs(self.path.clone(), self.name.clone(), self.book.clone(), self.own.clone());
     }
 }
 
-/// The same as `screen`, until it goes away: this computer is off from then on.
-fn screen_that_ends(name: &str, book: &MemoryLookup) -> (Screen, tokio::sync::oneshot::Sender<()>) {
-    let (data, (ends, end)) = (tempfile::tempdir().unwrap(), tokio::sync::oneshot::channel());
-    runs(data.path().into(), name.into(), book.clone(), Arc::default(), async { _ = end.await });
-    (Screen::on(data), ends)
-}
-
-fn runs(
-    path: std::path::PathBuf,
-    name: String,
-    book: MemoryLookup,
-    own: Arc<Memory>,
-    end: impl Future<Output = ()> + Send + 'static,
-) {
+fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Memory>) {
     std::thread::spawn(move || {
         Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
             let device = device(&book, own).await;
@@ -131,10 +118,7 @@ fn runs(
                 nova_host::pretends(&mut all, false);
                 its.outside = all.outside;
             }
-            tokio::select! {
-                _ = nova_host::run_with_door(its, Some(device.managed(&path))) => {}
-                () = end => {}
-            }
+            _ = nova_host::run_with_door(its, Some(device.managed(&path))).await;
         })
     });
 }
@@ -407,7 +391,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
 
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(b.says(".foot-away"), "Desk is away. Your words wait here");
+    assert_eq!(b.says(".foot-away"), "Desk is away. What you write goes out when it is back");
 }
 
 #[test]
@@ -654,7 +638,7 @@ fn only_the_computer_that_got_the_link_answers_for_it() {
 #[test]
 fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     let book = MemoryLookup::new();
-    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut a, desk) = screen_and_engine("Desk", &book, |_| ());
     let (mut b, _) = joined(&mut a, &book);
     b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
     b.press("#yes");
@@ -680,7 +664,7 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.until("it is stopped", |s| s.says(".talk-relay").contains("Stopped4 of 6 done, next: Five"));
     assert_eq!(b.each(".talk-relay button"), ["Go on here"], "at the Desk it goes on with a word in its box");
     b.in_all_looks("relay-stopped");
-    off.send(()).unwrap();
+    desk.off();
     b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     b.run(400.0);
@@ -923,7 +907,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
         s.run(400.0);
     };
     let book = MemoryLookup::new();
-    let (mut a, off) = screen_that_ends("Desk", &book);
+    let (mut a, desk) = screen_and_engine("Desk", &book, |_| ());
     let (mut b, road) = joined(&mut a, &book);
     b.until("whether the other one may, too", |s| !s.all("#yes").is_empty());
     b.press("#yes");
@@ -967,7 +951,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     b.until("how far it came", |s| s.says(".talk-relay").contains("4 of 6 done, next: Five"));
     b.run(1_000.0);
     looks(&mut b, "stopped");
-    off.send(()).unwrap();
+    desk.off();
     b.until("the Desk is away", |s| s.text().contains("Desk is away"));
     b.run(1_000.0);
     looks(&mut b, "away");

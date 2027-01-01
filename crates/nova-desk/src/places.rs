@@ -297,10 +297,36 @@ impl Tree {
         }
     }
 
-    /// Every column is as wide as the others.
+    /// The least that all in it need beside each other.
+    fn least(&self, needs: impl Fn(&Pane) -> f32 + Copy) -> f32 {
+        match self {
+            Self::Pane { hidden: true, .. } => 0.0,
+            Self::Pane { id, view, .. } => needs(&Pane { id: *id, view: *view, area: ALL }),
+            Self::Split { down, parts, .. } => {
+                let [first, second] = [parts[0].least(needs), parts[1].least(needs)];
+                if *down { first.max(second) } else { first + second }
+            }
+        }
+    }
+
+    /// Pulls every edge no further than what stands at its sides needs, from the whole `room` on.
+    fn make_room(&mut self, room: f32, needs: impl Fn(&Pane) -> f32 + Copy) {
+        let Self::Split { down, share, parts, .. } = self else { return };
+        let mut rooms = [room, room];
+        if !*down && !parts.iter().any(Self::is_hidden) {
+            let (least, most) = (parts[0].least(needs) / room, 1.0 - parts[1].least(needs) / room);
+            // Where it is just enough the two are the same but for the last digit.
+            *share = share.clamp(least, most.max(least));
+            rooms = [room * *share, room * (1.0 - *share)];
+        }
+        parts.iter_mut().zip(rooms).for_each(|(part, room)| part.make_room(room, needs));
+    }
+
+    /// Every column is as wide as the others, but for a plan beside its talk.
     fn even(&mut self, added: Option<PaneId>) {
+        let plan = self.is_plan();
         if let Self::Split { id, down, share, before_even, parts } = self {
-            if !*down {
+            if !*down && !plan {
                 let [first, second] = [columns(&parts[0]), columns(&parts[1])];
                 if added.is_some_and(|new| new != *id) {
                     before_even.get_or_insert(*share);
@@ -417,7 +443,7 @@ impl Tab {
 
     /// The pane with the session whose tools stand in this one. In an older tab the last before it that has none, else the
     /// first.
-    fn owner(&self, pane: PaneId) -> Option<PaneId> {
+    pub fn owner(&self, pane: PaneId) -> Option<PaneId> {
         if let Some(of) = self.said(pane) {
             return self.pane_of(of);
         }
@@ -473,6 +499,7 @@ impl Tab {
         if fits(self) {
             return true;
         }
+        let was = self.tree.clone();
         for line in self.dividers().into_iter().filter(|line| !line.down) {
             let (least, most) = self.ends(&line, needs);
             if least <= most
@@ -481,7 +508,16 @@ impl Tab {
                 *share = share.clamp(least, most);
             }
         }
-        fits(self)
+        if fits(self) {
+            return true;
+        }
+        // One edge after the other is not enough where one side stands within the other.
+        self.tree.make_room(1.0, needs);
+        let there = fits(self);
+        if !there {
+            self.tree = was;
+        }
+        there
     }
 
     /// The tab as it can be shown when only so much `fits`: with panes less, the farthest from the keyboard first, and
@@ -726,6 +762,9 @@ pub(crate) struct Places {
     pub visited: Option<(TabId, usize)>,
     /// The last closed at the end, with the place it had.
     closed: Vec<(usize, Tab)>,
+    /// Those that the last sweep closed. All of them are kept until the next one, so that one press has them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) swept: Vec<TabId>,
     /// The groups that are open at the left, by their names, and whether the first one is not.
     pub open: BTreeSet<String>,
     pub shut: bool,
@@ -961,13 +1000,14 @@ impl Places {
     }
 
     fn graft(&mut self, tab: TabId, part: PaneId, side: Side, new: Tree) {
+        let plan = matches!(new, Tree::Pane { view: View::Plan(_), .. });
         let id = self.id();
         let Some(old) = self.tab_mut(tab).and_then(|t| t.tree.part(part)) else { return };
         let parts = if matches!(side, Side::Left | Side::Up) { [new, old.clone()] } else { [old.clone(), new] };
         let down = matches!(side, Side::Up | Side::Down);
         *old = Tree::Split { id, down, share: 0.5, before_even: None, parts: Box::new(parts) };
-        // One more column takes from all of them, not half of the one it came to.
-        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && columns(&t.tree) > 2.0) {
+        // One more column takes from all of them, not half of the one it came to. A plan takes only from its talk.
+        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && !plan && columns(&t.tree) > 2.0) {
             tab.tree.even(Some(id));
         }
     }
@@ -1183,7 +1223,8 @@ impl Places {
         let went = tab.by_itself;
         self.closed.push((at, tab));
         // None of the one kind pushes out one of the other.
-        let same = |it: &(usize, Tab)| it.1.by_itself == went;
+        let swept = &self.swept;
+        let same = |it: &(usize, Tab)| it.1.by_itself == went && !swept.contains(&it.1.id);
         if self.closed.iter().filter(|it| same(it)).count() > if went { WENT } else { CLOSED }
             && let Some(first) = self.closed.iter().position(same)
         {
@@ -1336,7 +1377,27 @@ impl Places {
         let Some(last) = self.closed.iter().rposition(|(_, it)| it.tidied && it.pane_of(view).is_some()) else {
             return;
         };
-        let (at, mut tab) = self.takes(last);
+        self.stands_again(last);
+    }
+
+    pub(crate) fn many_swept(&self) -> usize {
+        self.swept.iter().filter(|id| self.closed.iter().any(|it| it.1.id == **id)).count()
+    }
+
+    /// Those of the last sweep stand where they stood, and nobody goes there. What is in them.
+    pub(crate) fn unsweep(&mut self) -> Vec<View> {
+        let mut back = vec![];
+        for id in std::mem::take(&mut self.swept).into_iter().rev() {
+            if let Some(at) = self.closed.iter().position(|it| it.1.id == id) {
+                self.stands_again(at);
+                back.extend(self.tab(id).map(Tab::views).unwrap_or_default());
+            }
+        }
+        back
+    }
+
+    fn stands_again(&mut self, which: usize) {
+        let (at, mut tab) = self.takes(which);
         if self.is_left(&mut tab) {
             (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
             self.used.push(tab.id);

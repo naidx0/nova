@@ -278,6 +278,9 @@ impl Host {
             }
             return;
         };
+        if !signed_in {
+            self.core().plan_of_nobody(agent);
+        }
         let name = of_account(agent).0;
         if self.key_in_use(name) == agent {
             if signed_in {

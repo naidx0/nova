@@ -398,7 +398,7 @@ fn whatever_things_are_called_their_names_are_read_and_told_apart() {
         s.press("#more-tabs");
         s.run(300.0);
         s.shot(&format!("called-list-{wide}-{size}"));
-        let lines = s.each(".pop:not(.closing) .mi");
+        let lines = s.each(".all-go");
         if lines.iter().any(|it| it.trim().is_empty()) {
             all.push(format!("{at}: a line of the list says nothing: {lines:?}"));
         }
@@ -459,12 +459,12 @@ fn whoever_changes_their_mind_halfway_has_what_they_pressed_last() {
     };
     for part in [48.0, 96.0] {
         button(&mut s, "#more-tabs");
-        films(&mut s, ".pop", "the list at the end", part);
+        films(&mut s, ".sheet", "the list at the end", part);
         s.key(Key::Escape, NONE);
-        films(&mut s, ".pop", "the list at the end goes", part);
+        films(&mut s, ".sheet", "the list at the end goes", part);
         button(&mut s, "#more-tabs");
-        films(&mut s, ".pop", "and comes again", 300.0);
-        assert_eq!(s.all(".pop:not(.closing)").len(), 1, "it was pressed last");
+        films(&mut s, ".sheet", "and comes again", 300.0);
+        assert_eq!(s.all(".sheet:not(.bye)").len(), 1, "it was pressed last");
         s.key(Key::Escape, NONE);
         s.run(300.0);
         button(&mut s, "#find");
