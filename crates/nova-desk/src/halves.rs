@@ -23,6 +23,11 @@ impl Desk {
         (tab.all_ids().len() > 1).then_some((tab, pane))
     }
 
+    /// What stands in the same tab as this half: one sees it already.
+    pub fn beside_half(&self, new: ThingId) -> Vec<ThingId> {
+        self.half(new).map_or(vec![], |(tab, _)| tab.views().into_iter().filter_map(View::thing).collect())
+    }
+
     /// The other tabs for this half, the one used last first.
     pub fn offered(&self, new: ThingId) -> Vec<CanCome> {
         let Some((half, _)) = self.half(new).filter(|_| !self.whole_halves.contains(&new)) else { return vec![] };

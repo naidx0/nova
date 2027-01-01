@@ -509,8 +509,8 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.wheel(".talk-scroll", 50_000.0);
     s.run(600.0);
     // So does a step of the turn that goes on, once it is opened. It is done, so it stands in the line that counts: "In a section
-    // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743).
-    // It is the only one there, and one press opens it.
+    // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743). It is the only
+    // one in that line, and since then one press opens both (99, `de861fe41`). This pressed twice, which shut it again.
     let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
     let step = s.all(".told-quiet").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
     s.press_with(step, stencil_ui::PointerButton::Primary);

@@ -283,9 +283,9 @@ fn rows(nova: &Nova, new: ThingId) -> Vec<Row> {
         Some(it) => held(nova, it),
         None => stands(live(nova)),
     };
-    // In the half of a split it stands among the open tabs already.
-    let offered = nova.desk.offered(new);
-    let there = |id: &ThingId| offered.iter().any(|it| it.main == View::Thing(*id));
+    // In the half of a split it stands among the open tabs already, or right beside.
+    let (offered, beside) = (nova.desk.offered(new), nova.desk.beside_half(new));
+    let there = |id: &ThingId| beside.contains(id) || offered.iter().any(|it| it.main == View::Thing(*id));
     all.retain(|it| !matches!(&it.is, One::Session(id) if there(id)));
     all
 }

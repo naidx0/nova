@@ -138,7 +138,8 @@ mod tests {
                 if it.is_dir() {
                     left.push(it);
                 } else if name.ends_with(".rs") && !name.contains("tests") && name != "unroll.rs" {
-                    let many = std::fs::read_to_string(&it).unwrap().matches("aria-expanded=").count();
+                    // With the space before it: what only looks for one that is open, `[aria-expanded=true]`, folds nothing.
+                    let many = std::fs::read_to_string(&it).unwrap().matches(" aria-expanded=").count();
                     found.extend((many > 0).then_some((name, many)));
                 }
             }

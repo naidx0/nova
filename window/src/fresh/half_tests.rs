@@ -142,6 +142,26 @@ fn what_one_types_in_the_half_finds_a_session_that_comes_there_and_the_box_stays
     assert_eq!(in_panes(&s), [View::Thing(all[2]), View::Thing(all[0])]);
 }
 
+/// One splits most often while an agent works, and what stands right beside is offered nowhere in the half.
+#[test]
+fn what_works_right_beside_is_not_listed_in_the_half_once_more() {
+    let mut s = Screen::new();
+    let all = sessions(&mut s, &["Labels", "Prices", "Receipt"]);
+    let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[0])).unwrap().id;
+    s.window.nova.act(|d| d.close_tab(tab));
+    s.run(300.0);
+    s.say("hold\nsay It is counted");
+    s.until("it works", |s| s.window.nova.desk.running().contains(&all[2]));
+    splits(&mut s);
+    assert_eq!(s.each(".pane.on .open-here .goes-first"), ["Prices"]);
+    assert_eq!(s.each(".pane.on .others .goes-first"), ["Labels"]);
+    // Also once the half is a new tab that offers none of the open ones: what works elsewhere is there then, and this is not.
+    s.press(".pane.on .open-here-new");
+    s.run(500.0);
+    assert!(!s.each(".pane.on .others .goes-first").contains(&"Receipt".to_owned()), "{}", s.text());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+}
+
 #[test]
 fn one_that_has_no_tab_stands_under_the_box_and_comes_into_the_half_too() {
     let mut s = Screen::new();
