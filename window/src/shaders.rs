@@ -268,6 +268,33 @@ mod tests {
         assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
     }
 
+    /// Its file has 5 MB, and every window opened it only to learn what it is called.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_on_windows_that_compiles_nothing_loads_no_compiler() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::core::w;
+        const ROOT: &str = "NOVA_TEST_NO_COMPILER";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let root = std::path::Path::new(&root);
+            keep(root, "1.0");
+            assert!(super::give(&root.join("1.0")));
+            super::make(super::GpuOptions::default(), true).unwrap();
+            // SAFETY: it only asks.
+            let there = unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
+            assert!(there.is_err(), "the compiler is there");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        assert!(super::give(&root.path().join("1.0")));
+        let me = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shaders::tests::a_start_on_windows_that_compiles_nothing_loads_no_compiler"])
+            .env(ROOT, root.path())
+            .output()
+            .unwrap();
+        assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
+    }
+
     /// Not finished, the program of a ribbon takes the compiler of Windows more than ten seconds, and the window waits for it.
     /// The control: with its own one gone the kit makes it, and this test sees that.
     #[cfg(windows)]
