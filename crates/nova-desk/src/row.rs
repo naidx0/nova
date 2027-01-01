@@ -378,7 +378,9 @@ impl Question<'_> {
         if words::NO.contains(&&*said.join(" ")) {
             return Some(Answer::Deny);
         }
-        let yes = said.iter().any(|it| words::YES.contains(it))
+        // "do not" begins so, and Enter comes too early at times.
+        let yes = said != ["do"]
+            && said.iter().any(|it| words::YES.contains(it))
             && said.iter().all(|it| words::YES.contains(it) || words::WITH_YES.contains(it));
         yes.then_some(Answer::Allow)
     }
