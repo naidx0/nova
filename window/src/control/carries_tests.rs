@@ -164,9 +164,11 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
     // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
     assert!(b.all(".yes-group-in").is_empty());
-    let kinds = ["Plugins2", "Skills2", "Extensions2", "Settings2", "What agents may do1", "Stay there3"];
-    assert_eq!(b.each(".yes-group-top .yes-along"), kinds);
-    kinds.iter().for_each(|it| folds(&mut b, it.trim_end_matches(char::is_numeric)));
+    let many = ["2", "2", "2", "2", "0 of 1", "3"];
+    let kinds = ["Plugins", "Skills", "Extensions", "Settings", "What agents may do", "Stay there"];
+    assert_eq!(b.each(".yes-group-top .yes-pick-name"), kinds);
+    assert_eq!(b.each(".yes-group-top .yes-many"), many);
+    kinds.iter().for_each(|it| folds(&mut b, it));
     let service = b.window.nova.desk.servers()[0].name.clone();
     let plugins = [pick(&service, "Sign in here afterwards", true), pick("lint", "Helps with lint.", true)];
     assert_eq!(picks(&b, "Plugins"), plugins);

@@ -138,7 +138,7 @@ fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str, back: Option<us
                 <div class="whole-over">
                     <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
                     if it.chooses { <button id={format!("{id}-choose-{n}")} class="act bare" on:click={press({ let road = it.road.clone(); move |n| chooses(n, &road) })}>"Choose"</button> }
-                    if let Some(many) = back.filter(|_| it.tells_what_came()) { <div>{|doc: &mut Document, at| goes_back(doc, at, &it.road, many)}</div> }
+                    if let Some(many) = back.filter(|_| it.tells_what_came()) { {|doc: &mut Document, at| goes_back(doc, at, &it.road, many)} }
                     if let Some(does) = it.next { <button id={format!("{id}-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| goes(n, &road, does) })}>{does.says()}</button> }
                 </div>
             }
@@ -163,7 +163,7 @@ pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) 
             if chooses_too || under.is_some() {
                 <div class="centre-ways">
                     if chooses_too { <button id="its-choose" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| looks(n, &road) })}>{Next::Bring.says()}</button> }
-                    if let Some(many) = under { <div>{|doc: &mut Document, at| goes_back(doc, at, road, many)}</div> }
+                    if let Some(many) = under { {|doc: &mut Document, at| goes_back(doc, at, road, many)} }
                 </div>
             }
         </div>
