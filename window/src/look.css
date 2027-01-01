@@ -182,7 +182,7 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The place of a ribbon has its ground, and `ribbon::lies` puts the picture on it. It comes in the time of what it lies in: a sheet that
    is closed goes only when all that moves in it is over. The first picture of all comes later, over the ground. */
 .ribbon { position: absolute; inset: 0; border-radius: var(--r-pane); background: #0b0b0c; }
-.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%); }
+.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 var(--thin) rgb(255 255 255 / 8%); }
 .ribbon, .ribbon > .came, .over-ribbon { animation: appears var(--unrolls) var(--lands); }
 @media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
@@ -226,6 +226,9 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The system may play it, over all that we draw. */
 .plays { pointer-events: none; }
 .glyph { position: relative; display: block; flex: none; color: var(--words); }
+/* The ring where another sign comes in its place. It goes out in the middle of that, and takes no room any more. */
+.ring-in { display: block; width: 14px; height: 14px; }
+.ring-in.gives { position: absolute; left: calc(50% - 7px); top: calc(50% - 7px); opacity: 0; transition: opacity var(--turns) var(--runs); }
 
 /* The mark of a thing, see marks.rs. */
 .mark { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; }

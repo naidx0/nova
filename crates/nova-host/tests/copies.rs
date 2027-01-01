@@ -360,15 +360,19 @@ async fn who_dies_while_it_settles_a_clash_puts_nothing_half_into_the_project() 
             shop.host.kill_and_start();
             shop.w.until("the engine again", |w| w.starts.len() > starts).await;
         }
-        shop.w.ended(second, 2).await;
-        shop.until(second, "it is counted", |it| it.waits() && it.counted > 0).await;
+        // With its engine it goes on by itself, and what it left unsettled is said without a press.
+        shop.w.ended(second, if engine { 3 } else { 2 }).await;
+        shop.until(second, "it is counted", |it| it.there() && it.counted > 0).await;
+        shop.w.until("it rests", |w| w.thing(second).mark == Mark::Stopped).await;
         assert_eq!(
             (shop.pay(), &shop.w.thing(second).mark),
             (charges("one(cart)"), &Mark::Stopped),
             "engine: {engine}"
         );
         // They press once more, and still nothing half goes in.
-        shop.presses(second, true).await;
+        if !engine {
+            shop.presses(second, true).await;
+        }
         let clash = "Its changes clash with the project in pay.ts";
         shop.until(second, "it says why", |it| it.stuck.as_deref() == Some(clash)).await;
         assert_eq!((shop.pay(), &shop.copied(second).is), (charges("one(cart)"), &Copying::There), "engine: {engine}");

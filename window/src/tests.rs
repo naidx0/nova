@@ -1638,7 +1638,7 @@ fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1827,9 +1827,10 @@ fn twenty_signs(s: &mut Screen) {
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
     (0..4).for_each(|_| _ = signs::ring(doc, all, false));
-    for does in [nova_desk::Shape::Run, nova_desk::Shape::Think, nova_desk::Shape::Write] {
+    for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
+    signs::line(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -3603,7 +3604,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     _ => false,
                 };
                 let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
-                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
+                    && one.1 == "inset 0 0 0 var(--thin) rgb(255 255 255 / 8%)";
                 if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }

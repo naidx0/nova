@@ -589,6 +589,7 @@ mod tests {
             agent: "claude@2".into(),
             wrote: vec![],
             changed_at: None,
+            seen: None,
             numbers: vec![],
             made: vec![],
             sites: vec![],

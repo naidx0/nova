@@ -272,7 +272,7 @@ type Holds = Rc<dyn Fn(&mut Nova, bool)>;
 
 /// What stands still because the pointer is over it, or because the keys are in it. The kit does not say to what goes away under
 /// the pointer that it left, and over Remote Desktop the pointer goes elsewhere without a word: it lets go as well when nothing
-/// moved for a while. Of the keys one knows when they leave, and they let go by themselves only after longer.
+/// moved for a while. The keys let go in the same way.
 #[derive(Default)]
 struct Stands {
     pointer: By,
@@ -300,10 +300,8 @@ const KEYS: Which = |it| &mut it.keys;
 /// At the root: there are some.
 struct Standing;
 
-/// Nobody means to press what the pointer has lain on for so long without a movement.
+/// Nobody means to press what the pointer has lain on for so long without a movement, or goes on by key after so long.
 const LIES: f64 = 2.0;
-/// Who goes through it by key reads between two keys. After so long nobody does.
-const READS: f64 = 30.0;
 
 /// In `on:pointerenter`: this stands still from now on, until the pointer leaves it or lies still for a while.
 pub fn stands(doc: &mut Document, ev: &Event, holds: impl Fn(&mut Nova, bool) + 'static) {
@@ -392,14 +390,14 @@ pub fn goes(doc: &mut Document, nova: &Nova) {
 
 /// Before each picture. When the next one is due.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
-    let next = [(POINTER, LIES), (KEYS, READS)].map(|(which, lies)| turns(nova, which, lies));
+    let next = [POINTER, KEYS].map(|which| turns(nova, which));
     next.into_iter().flatten().reduce(f64::min)
 }
 
-fn turns(nova: &mut Nova, which: Which, lies: f64) -> Option<f64> {
+fn turns(nova: &mut Nova, which: Which) -> Option<f64> {
     let clock = nova.clock;
     let by = which(nova.quiet::<Stands>());
-    let until = by.moved + lies;
+    let until = by.moved + LIES;
     if by.all.is_empty() || !by.held {
         by.held = false;
         return None;

@@ -84,6 +84,7 @@ pub mod steps;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
 pub use story::{BLOCK, Tally};
+pub use story::{CARD, CLOCK};
 pub mod panels;
 mod swap;
 pub mod table;
@@ -101,15 +102,16 @@ pub mod went;
 pub mod whence;
 pub mod words;
 pub mod works;
+pub mod wrote;
 
 pub use absent::Absent;
-pub use acts::{CameBack, LineNote};
+pub use acts::{CameBack, IN_NUMBERS, LineNote};
 pub use away::Back;
 pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
@@ -157,6 +159,7 @@ use nova_model::{
     files::Files,
     health::{Device, Logged, Part as Of, Spending, Used},
     parts,
+    sums::{self, Sums},
 };
 use places::Places;
 use serde::{Deserialize, Serialize};
@@ -599,6 +602,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    writes: wrote::Writes,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
@@ -887,6 +891,8 @@ impl Desk {
                 desk.read_carried(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
+            } else if name == wrote::PIECE {
+                desk.read_letters(&bytes)
             } else if name.starts_with("came-") {
                 desk.read_came(&name, &bytes)
             } else if name.starts_with("host-") {
@@ -3158,6 +3164,7 @@ impl Desk {
         if self.focus && !focus {
             // Perhaps to go on with it on another device.
             self.write_drafts(true);
+            self.keeps_letters(true);
         }
         self.note_front(focus);
         self.somebody_is_here();
@@ -3191,6 +3198,18 @@ impl Desk {
             let Is::Words { text, .. } = row.is else { return None };
             let (nth, form) = parts::forms(text).enumerate().find(|it| it.1.hears(back))?;
             (chat.item(row.id.item)?.n <= last).then_some((row.id, nth, form))
+        })
+    }
+
+    /// The same for numbers of an answer that the person changed: in which row they are.
+    pub fn sums_of(&self, thing: ThingId, item: ItemId, back: &parts::Back) -> Option<RowId> {
+        let chat = self.chat(thing)?;
+        let last = chat.stands_under(item);
+        (0..self.rows(thing)).rev().find_map(|i| {
+            let row = self.row(thing, i)?;
+            let Is::Words { text, .. } = row.is else { return None };
+            (sums::may_change(text) && Sums::of(text).hears(back).is_some()).then_some(())?;
+            (chat.item(row.id.item)?.n <= last).then_some(row.id)
         })
     }
 
@@ -3446,6 +3465,23 @@ impl Desk {
     pub fn stand(&mut self, thing: ThingId, from: u64) {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.stand(from);
+        }
+    }
+
+    /// Whether anything stands in this talk at that place or behind it.
+    pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
+    }
+
+    /// It is another when something that is done went into the line over it.
+    pub fn went_in(&self, thing: ThingId) -> [u64; 2] {
+        self.chat(thing).map_or([0; 2], Chat::went_in)
+    }
+
+    /// Where somebody is in this talk now: nothing folds under a hand, and it does when that is gone.
+    pub fn hand_at(&mut self, thing: ThingId, hand: Hand) {
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
+            chat.hand(hand);
         }
     }
 
@@ -3921,6 +3957,11 @@ impl Desk {
         self.chat(thing)?.ends_from()
     }
 
+    /// Whether this row is in the turn whose end stands before `from`.
+    pub fn is_of_turn(&self, thing: ThingId, from: u64, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.is_of_turn(from, item))
+    }
+
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
@@ -4333,6 +4374,8 @@ impl Desk {
         self.goes();
         self.keeps_where_one_reads(true);
         self.write_drafts(true);
+        self.keeps_letters(true);
+        self.letters_here(true);
         self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));
@@ -4463,6 +4506,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if !near[..front].contains(&thing) {
                 self.chats[at].stand(u64::MAX);
+                self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);

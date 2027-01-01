@@ -23,6 +23,7 @@ use crate::press::{hand, leaves, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
+pub mod bring;
 mod card;
 pub mod change;
 pub mod edge;
@@ -357,6 +358,9 @@ impl Area for Left {
                 if nova.slim() && !self.over { {|doc: &mut Document, at| top::places(doc, at, nova)} }
                 if here {
                 {|doc: &mut Document, at| reach::tile(doc, at, nova)}
+                if lines.is_empty() && !tiles {
+                    <button id="bring-empty" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/>{bring::NAME}</button>
+                }
                 <div class="list scrolls soft-end"
                     on:keydown={|doc: &mut Document, ev: &mut Event| {
                         crate::press::stands_by_key(doc, ev, holds);
@@ -916,9 +920,6 @@ fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) ->
     )
 }
 
-/// How a row looked when it was drawn last, and whether it turned from work to that.
-struct Was((&'static str, bool));
-
 /// A session: at the left how it stands, then what it is about, and at the end the time. With two lines the project and the
 /// computer stand under it. With three the project stands over it, with a word at its end when the person has to come, and
 /// under it the computer and the time.
@@ -950,7 +951,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
             .is_some_and(|it| matches!(it.kind, Kind::Thread { .. }) && !it.inside)
     };
     // With three lines, and with two when nothing better is to be said. With one the sign says it alone (decided 88), and the card
-    // has the word. What works has the Comb, which turns, and what rests has its dot.
+    // has the word. What works has a light that goes round, and what rests has its dot.
     let word = match sign {
         Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Waits if !settled => stands,
         _ => "",
@@ -1090,8 +1091,13 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     <span ref={&mut whole} retain={if busy { stencil_ui::Retention::FRAGMENT } else { stencil_ui::Retention::NONE }} class="name letters">{nova.desk.letters(id)}</span>
                     if let Some(it) = picture.filter(|_| !busy) { <span class="end">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
                 } else {
-                if let Some(it) = picture { <span class="stands">{|doc: &mut Document, at| marks::picture(doc, at, it)}</span> }
-                else if !settled { <span class="stands"><i:rests class="idle"/></span> }
+                if !settled {
+                    <span class="stands">
+                        if busy { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                        else if let Some(it) = picture { {|doc: &mut Document, at| marks::picture(doc, at, it)} }
+                        else { <i:rests class="idle"/> }
+                    </span>
+                }
                 if lines == Lines::Three {
                     <span class="works-in">
                         // For whom it waits has all of the line.
@@ -1172,11 +1178,6 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
         marks::listed(&[&before, &time, &behind])
     });
     crate::clock::passes(doc, part.or(whole), busy);
-    // It ended while one looks at the list: its ring gives way to the sign. Nobody sees that of a row that comes with it.
-    let was = doc.take_state::<Was>(row).map(|it| it.0);
-    let turned = was
-        .is_some_and(|(was, turned)| if was == light { turned } else { was == "busy" && !light.starts_with("read") });
-    doc.toggle_class(row, "turned", turned);
-    doc.set_state(row, Was((light, turned)));
+    signs::turns(doc, row, light);
     row
 }
