@@ -320,6 +320,36 @@ fn a_step_writes_only_the_pages_of_what_changed() {
     assert_eq!(each[100], 3, "its row, its item, and where that stands among the changes of its talk: {each:?}");
 }
 
+/// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.
+#[test]
+fn who_has_all_up_to_the_end_of_the_last_run_costs_no_look_at_every_row() {
+    let folder = tempfile::tempdir().unwrap();
+    let steps = [20, 600].map(|many| {
+        let file = folder.path().join(format!("{many}.db"));
+        let mut store = Store::open(&file).unwrap();
+        let new = |n: usize| Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, format!("{n}"), 1);
+        store.write(Keep::Soon, |w| (0..many).try_for_each(|n| w.put_thing(new(n)))).unwrap();
+        let had = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
+        drop(store);
+        let mut store = Store::open(&file).unwrap();
+        let changed = new(many);
+        store.write(Keep::Soon, |w| w.put_thing(changed.clone())).unwrap();
+        let since = store.from(Some(had)).unwrap();
+        let count = Arc::new(AtomicU64::new(0));
+        let each = count.clone();
+        let tick = move || {
+            each.fetch_add(1, Ordering::Relaxed);
+            false
+        };
+        store.db.progress_handler(1, Some(tick)).unwrap();
+        let news = store.rows(since).unwrap();
+        store.db.progress_handler(0, None::<fn() -> bool>).unwrap();
+        assert!(matches!(&news[..], [Row::Thing(it)] if it.id == changed.id), "{news:?}");
+        count.load(Ordering::Relaxed)
+    });
+    assert!(steps[0] > 0 && steps[1] < 2 * steps[0], "steps with 20 rows and with 600: {steps:?}");
+}
+
 /// A window that was away hears of each row that changed since, in the order of the changes, and of no other: after a moment,
 /// and from before this start. The same as a look at every row says.
 #[test]
