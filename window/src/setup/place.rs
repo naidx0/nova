@@ -481,7 +481,7 @@ pub mod tests {
         s.window.nova.my::<Said>().line = Line::Nothing;
         s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
         s.run(48.0);
-        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
+        assert_eq!(s.says(".update-stands"), format!("{} is the newest", built()));
         s.shots("updates", &[(1440.0, 900.0), (480.0, 800.0)], 300.0);
     }
 
@@ -527,7 +527,7 @@ pub mod tests {
         assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
         s.sheet("computers");
         s.until("the settings", |s| !s.all("#newer-look").is_empty());
-        assert_eq!(s.says(".update-stands"), "You have the newest versionChecked just now");
+        assert_eq!(s.says(".update-stands"), format!("{} is the newest", built()));
         assert!(asks.try_iter().all(|it| it.starts_with("GET /latest.txt ")), "nothing is fetched");
     }
 
@@ -542,7 +542,7 @@ pub mod tests {
         assert!(s.all("#newer").is_empty(), "this one has no place, so nothing can come");
         assert!(s.text().contains("This copy does not update itself") && s.all("#newer-look").is_empty());
         assert_eq!(s.says("#newer-gets"), "Get the newest");
-        assert!(s.text().contains(concat!("Nova ", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(s.says(".update-mine .update-has"), built().to_string());
 
         let home = Home::new(Places::here().unwrap());
         std::fs::create_dir_all(&home.places.root).unwrap();

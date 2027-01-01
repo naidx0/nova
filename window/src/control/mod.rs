@@ -40,6 +40,8 @@ mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
 #[cfg(test)]
+pub mod glance_tests;
+#[cfg(test)]
 mod overview_read;
 #[cfg(test)]
 mod overview_tests;
