@@ -511,6 +511,9 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// How often somebody else came to be signed in there, or nobody, by the key of the account. A session finds its next message by
+    /// itself, and that can be quicker than `turn::Order::SignedOut`.
+    others: HashMap<String, u64>,
     /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
     early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
@@ -712,6 +715,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            others: HashMap::new(),
             early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),

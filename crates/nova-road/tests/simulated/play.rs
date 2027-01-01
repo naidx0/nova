@@ -326,7 +326,12 @@ mod tests {
         let next = start(dir.path(), &devices);
         let mut fresh = local(dir.path()).await.expect("fresh window");
         fresh.open(thing).await.expect("read again");
-        assert_eq!(fresh.view(thing), shown);
+        let mut read = fresh.view(thing);
+        // What was cut off goes on by itself, and may have done so before this window looked.
+        if read.len() > shown.len() && read.last().is_some_and(|it| *it == (false, WENT_ON.into())) {
+            read.pop();
+        }
+        assert_eq!(read, shown);
         kill(next).await;
     }
 

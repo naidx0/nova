@@ -816,6 +816,11 @@ pub fn is_phone(d: &Desk, row: Row) -> bool {
     matches!(row, Row::Phone(id) if phone(d, id).is_none_or(|it| it.name != "window"))
 }
 
+/// What a device that uses this computer is called. Nothing before the engine said more of it than its key.
+pub fn called(d: &Desk, id: Phone) -> Option<&str> {
+    phone(d, id).map(|it| device(&it.name))
+}
+
 /// What a device calls itself.
 fn device(name: &str) -> &str {
     match name {

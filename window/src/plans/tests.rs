@@ -362,6 +362,55 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
 }
 
+/// A limit is no fault: the step has the clock and not the cross, the list is not red, and after the press it says that it goes
+/// on by itself.
+#[test]
+fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say Read"}, {"words": "say I begin\nlimit 60"}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("it stands", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    shop.s.until("nobody works", |s| s.window.nova.desk.running().is_empty());
+    shop.s.run(600.0);
+    let under = format!("#under-{}", shop.ids()[1]);
+    assert!(!shop.there(".plan .pl-cross") && shop.there(".plan .held"), "{}", shop.page());
+    assert!(shop.s.says(&under).contains("Plan opens at "), "{}", shop.s.says(&under));
+    assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
+    assert!(!shop.s.text().contains("1 failed"), "{}", shop.s.text());
+    let goes_on = |s: &Screen| {
+        let all = s.all("button").into_iter();
+        all.filter(|it| s.window.ui.text_content(*it).starts_with("Go on at ")).next()
+    };
+    shop.s.until("the way on", |s| goes_on(s).is_some());
+    let button = goes_on(&shop.s).unwrap();
+    shop.s.press_with(button, PointerButton::Primary);
+    shop.s.until("it says so", |s| s.says(&under).contains("It goes on by itself at "));
+}
+
+/// Another session met the limit, so the next step waits. Those that are done keep what came of them: each of them said "Plan
+/// opens" in its place.
+#[test]
+fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say It is ten to four"}, {"words": "say Two of them\nhold go"}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("the second", |it| it.steps[1].state == State::Works);
+    shop.s.key(Key::Char('t'), Modifiers { primary: true, ..NONE });
+    shop.s.say("say So do I\nlimit 60");
+    let other = shop.s.window.nova.here().unwrap();
+    shop.s.until("the limit", |s| s.window.nova.desk.thing(other).is_some_and(|it| it.limit.is_some()));
+    std::fs::write(shop.s.folder().join("go"), "").unwrap();
+    let home = shop.home;
+    shop.s.until("the third waits", |s| s.window.nova.desk.waits_for_plan(home).is_some());
+    shop.s.window.nova.act_then_type(|d| d.go(View::Thing(home)));
+    shop.s.run(600.0);
+    let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
+    assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
+    assert!(under(2).starts_with("Plan opens at "), "{}", under(2));
+}
+
 #[test]
 fn a_step_at_work_works_by_the_old_words_until_it_is_told_the_new_ones() {
     let mut shop = Shop::with(json!({"title": "Taxes", "steps": [{"words": "sleep 60000", "helper": true}]}));

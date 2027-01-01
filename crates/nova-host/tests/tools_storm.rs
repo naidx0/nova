@@ -324,9 +324,11 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
                 // Its boss hears of it once, unless the person stopped the boss.
                 let boss = helper.from.unwrap();
                 let title = format!("{} \"{}\" ", tools::short(helper.id.0), helper.name);
-                let times = waited.get(&boss).into_iter().flatten().filter(|t| t.contains(&title)).count();
+                let all: Vec<_> = waited.get(&boss).into_iter().flatten().filter(|t| t.contains(&title)).collect();
+                // What another one found and tells it may name that helper too, in the middle of a line.
+                let times = all.iter().flat_map(|t| t.lines()).filter(|l| l.starts_with(&title)).count();
                 let ok = times == 1 || times == 0 && stopped.contains(&boss);
-                assert!(ok, "seed {seed}: {token} came back {times} times");
+                assert!(ok, "seed {seed}: {token} came back {times} times: {all:#?}");
                 let deep = std::iter::successors(Some(helper.id), |t| w.thing(*t).from).count();
                 assert!(deep <= 4, "seed {seed}: {token} is {deep} deep");
             }
@@ -341,15 +343,21 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
     for Answered { thing, ask, act, words } in answers {
         let ok = w.done.iter().any(|(id, outcome)| id == act && *outcome == Outcome::Ok);
         let end = format!("My answer: {words}");
-        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one.
-        let said =
-            |i: &Item| if let Body::Said(s) = &i.body { s.text.lines().filter(|l| *l == end).count() } else { 0 };
+        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one. What
+        // Nova says again after an end, as it may not have reached the agent, is none of its own.
+        let said = |i: &Item| match &i.body {
+            Body::Said(s) if s.by != Who::Agent(i.thing) => s.text.lines().filter(|l| *l == end).count(),
+            _ => 0,
+        };
         let later = w.all(*thing).map(said).sum::<usize>();
         let end = format!("The person answers: {words}");
         let into = results.iter().filter(|said| said.ends_with(&end)).count();
         let right = later + into <= 1 && (ok || later + into == 0);
         assert!(right, "seed {seed}: {words} (taken: {ok}) came {later} and {into} times");
-        if ok && later + into == 0 {
+        // While another question of a turn that was cut off is open it waits, and goes along with what is said next.
+        let mine = format!("My answer: {words}");
+        let along = |l: &String| (l.starts_with("say ") || l.starts_with("steer ")) && l.split(" / ").any(|it| it == mine);
+        if ok && later + into == 0 && !log.iter().any(along) {
             // Only when the turn that took it was cut off or stopped in that very moment.
             let mut after = w.all(*thing).skip_while(|i| i.id.0 != ask.0);
             let end = after.find_map(|i| if let Body::Ended(e) = &i.body { Some(&e.why) } else { None });

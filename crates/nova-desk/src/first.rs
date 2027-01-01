@@ -69,7 +69,7 @@ impl Could {
     }
 }
 
-fn answers(agent: &AgentInfo) -> bool {
+pub(crate) fn answers(agent: &AgentInfo) -> bool {
     !agent.catalog_failed && !matches!(agent.is(), Is::Missing | Is::SignedOut)
 }
 

@@ -169,19 +169,44 @@ fn after_either_answer_the_list_stands_at_its_top() {
     }
 }
 
-/// On a computer where nobody can answer yet, the ones of the other computer stand over the question for a plan.
+/// On a computer where nobody can answer yet, a new tab begins on the other one, where somebody does: nobody is asked for a
+/// plan, and what was done there stands under the box, also in a narrow window.
 #[test]
-fn a_first_page_offers_who_works_on_the_other_computer() {
+fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
     let site = Orchard::open();
     let (mut a, mut b) = two(&site, true);
+    a.leaves();
+    a.say("say Done there");
+    a.until("its answer", |s| s.says(".answer").contains("Done there"));
     no(&mut b);
     b.leaves();
-    b.run(400.0);
+    b.until("the session of the Desk", |s| s.says(".pane.on .lasts").contains("Say Done there"));
+    b.run(600.0);
+    assert!(b.all(".minute").is_empty(), "nobody is asked for a plan: {}", b.says(".pane.on"));
+    let here = b.window.nova.desk.front().thing().unwrap();
+    assert_eq!(b.window.nova.desk.paper(here).computer, Some("Desk"));
+    for wide in [860.0, 1440.0] {
+        b.window.ui.set_viewport(wide, 900.0, 1.0);
+        b.run(600.0);
+        let row = b.rect(b.part(b.one(".pane.on .lasts"), ".goes"));
+        assert!(row[1] > 0.0 && row[1] + row[3] <= 860.0, "in sight at {wide}: {row:?}");
+        let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
+        assert!(signs.iter().filter(|it| it.starts_with("Sign in")).count() < 2, "one at a time: {signs:?}");
+    }
+    // By hand it is this computer. Then the first question is asked, with those of the Desk over it.
+    let home = b.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|at| b.window.nova.desk.nick(*at) == "Laptop");
+    b.window.nova.act(|d| d.choose_computer(here, home.unwrap()));
     b.until("who works there", |s| !s.all("#lends-codex").is_empty());
     let says = b.says(".minute-lends");
     assert!(says.contains("Codex") && says.contains("Works while Desk is on"), "{says}");
     assert!(!says.contains("Grok"), "nobody is signed in there: {says}");
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
+    let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
+    assert_eq!(signs.iter().filter(|it| it.starts_with("Sign in")).count(), 1, "one at a time: {signs:?}");
+    b.run(600.0);
+    let (card, row) = (b.rect(b.one("#whole-card")), b.rect(b.all(".minute-lends .minute-plan")[0]));
+    assert!(card[1] + card[3] + 20.0 <= row[1], "the card lies over the first row: {card:?} {row:?}");
+    assert!(b.all(".minute-ribbon").iter().all(|it| b.rect(*it)[3] == 0.0), "the ribbon lies over the card");
     b.press("#lends-all");
     b.run(300.0);
     assert!(!under(&b, THERE).is_empty(), "all of the same list");

@@ -214,6 +214,8 @@
 /* The question that it answers, quietly above it. */
 .replies { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 78%; padding: 0 14px 6px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
 .bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* One of several answers that went together, over the last of them. */
+.answered-too { align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; padding-bottom: 12px; }
 /* Who wrote it stands above it. What another agent sends is often a whole report: its beginning comes as a message does. */
 .from { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; font: var(--second); color: var(--words3); }
 .from:hover { color: var(--words); }
@@ -236,7 +238,6 @@
 .told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .end-done .ico { color: var(--ok-ink); }
 :is(.end-wrong, .end-failed) .ico { color: var(--bad); }
-.end-limit .ico { color: var(--stopped); }
 .told-tests { color: var(--words3); }
 .ended-how { display: flex; align-items: center; gap: 10px; min-height: 26px; font: var(--second); }
 .ended-by .ended { padding: 0 0 0 22px; }
@@ -732,6 +733,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .dock {
   --round-box: blur(12px) brightness(3) brightness(0.3334); --soft-sides: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
   --ground-1: color-mix(in srgb, var(--page) 20%, transparent); --ground-2: color-mix(in srgb, var(--page) 58%, transparent); --ground-3: color-mix(in srgb, var(--page) 30%, transparent); --ground-4: color-mix(in srgb, var(--page) 66%, transparent);
+  --goes-to: color-mix(in srgb, var(--page) 76%, transparent);
 }
 /* Under the box, which ends 36 above the foot, it goes out to the page, as the talk does at its upper edge. */
 .dock::before {
@@ -793,21 +795,25 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 }
 /* And before a line that is said there, from the first of it to behind the box. A share of no height is none. */
 .over-lines::before, .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before { --fades-in: 32px; --fades-out: 22px; top: max(-26px, -9999%); bottom: max(-36px, -9999%); height: auto; }
-/* Who is at the end reads until right over the line, so only what goes up behind it goes out there. Further up there is more. */
-.line-alone .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before { opacity: 0; transition: opacity var(--goes) var(--lands); }
-.line-alone.before-the-end .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before { opacity: 1; }
-.line-alone .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::after {
-  --fades-in: 12px; --fades-out: 22px; content: ""; position: absolute; z-index: -1; left: var(--to-side, -16px); right: var(--to-bar, -16px); top: -6px; bottom: -36px; pointer-events: none; backdrop-filter: var(--round-box);
-  background: linear-gradient(to bottom, var(--ground-1), var(--ground-2) var(--fades-in)); mask-image: var(--begins), var(--soft-sides); mask-composite: intersect;
+/* Who is at the end reads until right over the line, so only what goes up behind it goes out there. */
+.line-alone .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::before { --fades-in: 12px; top: -6px; }
+/* Further up the talk goes on behind all that, and where it did so within one line of it one saw an edge (decided 156). So it goes out
+   over four lines, in the curve of its upper edge, and is there again behind the glass of the box. This is colour alone: a blur so
+   high would cost in every picture. */
+.over-lines::after, .box-above::after {
+  content: ""; position: absolute; z-index: -2; left: var(--to-side, -16px); right: var(--to-bar, -16px); top: -96px; height: 126px; pointer-events: none; opacity: 0; transition: opacity var(--goes) var(--lands);
+  background: linear-gradient(to bottom, transparent, var(--out-1) 17px, var(--out-2) 36px, var(--out-3) 56px, var(--out-4) 76px, var(--goes-to) 96px, var(--goes-to) calc(100% - 22px), transparent);
 }
-.line-alone.before-the-end .box-above::after { opacity: 0; }
+.over-lines::after, .box-above:has(> :is(.behind-place:not(:empty), .talk-now:not(.only-signs), .looks-now)):not(:has(> .over-view.open))::after { top: max(-96px, -9999%); bottom: max(-36px, -9999%); height: auto; }
+.goes-under :is(.over-lines, .box-above)::after { opacity: 1; }
 /* Beside signs alone the talk goes on, so it goes out at the box, which is 8 under them, and not over them: where it does with nothing
    there. */
-.box-above:has(> .only-signs):not(:has(> .over-view.open))::before { top: auto; bottom: -38px; }
+.box-above:has(> .only-signs):not(:has(> .over-view.open))::before, .box-above:has(> .only-signs):not(:has(> .over-view.open))::after { top: auto; bottom: -38px; }
 /* A small page that is wider than the words goes out beside the box where they do over it. That begins behind the sides of the box,
    within its round corners, and so far the strips over and under the box end. */
 @container pane (min-width: 1000px) {
   .talk:has(.goes-wide) :is(.over-lines, .box-above) { --to-side: 22px; --to-bar: 22px; }
+  .talk:has(.goes-wide) :is(.over-lines, .box-above)::after { left: -2000px; right: -2000px; }
   .talk:has(.goes-wide) .dock { --soft-sides: linear-gradient(#000, #000); --aside: calc(50% - var(--measure) / 2 + 22px); }
   .talk:has(.goes-wide) .dock::before { left: var(--aside); right: var(--aside); }
   .talk:has(.goes-wide) .dock::after {
@@ -826,7 +832,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 }
 /* In a narrow pane the bar one scrolls with is within that. */
 @container pane (max-width: 740px) { .over-lines, .box-above { --to-bar: -4px; } }
-.fresh :is(.over-lines, .box-above)::before { display: none; }
+.fresh :is(.over-lines, .box-above)::before, .fresh :is(.over-lines, .box-above)::after { display: none; }
 /* One shape with the box: it stands on its straight edge, within its round corners, so that no two corners follow each other. */
 .over-box > .question-place:not(:empty), .box-above > .over-view { position: relative; margin: 0 22px; border-radius: 18px 18px 0 0; box-shadow: none; }
 /* It is narrower than the words behind it: they end before its sides, or single letters stood there. */
@@ -1416,7 +1422,7 @@ a.named:hover { background: var(--pressed); }
 .answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
 .answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
 .answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }
-.answers .pill.lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }
+.answers .lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }
 /* Words in the box are the answer: no other one is lit, and all of them step back. They can still be read and pressed. */
 .answers.writes-own .pill.likely::after { opacity: 0; }
 .answers.writes-own .pill:not(.lit-one, :hover, :focus-visible) { opacity: 0.72; }
@@ -1667,7 +1673,7 @@ a.named:hover { background: var(--pressed); }
 /* The talk ends before these here, so no words come behind them: they need no ground and would be a dark slab in the glass. */
 .talk-on-glass .question-place { background: none; }
 .talk-on-glass .dock { padding: 0 8px 8px; }
-.talk-on-glass .dock::before { display: none; }
+.talk-on-glass .dock::before, .talk-on-glass :is(.over-lines, .box-above)::after { display: none; }
 .talk-on-glass .box { border-radius: 14px; }
 /* Its talk goes on for ever. */
 .talk-on-glass .edge-place { display: none; }

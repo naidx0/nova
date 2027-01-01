@@ -19,7 +19,7 @@ pub const BOX_KEYS: &[(&str, &str)] = &[
 
 /// Of a message what the person typed. Nothing of one that a button said for them.
 fn typed(text: &str) -> &str {
-    let text = words::answers(text).map_or(text, |it| it.1);
+    let text = words::answers_each(text).pop().or(words::answers(text)).map_or(text, |it| it.1);
     if [words::GO_ON, words::GO_ON_WINDOW, words::GO_ON_HELPER, words::LETS_GO_ON].contains(&text) {
         return "";
     }

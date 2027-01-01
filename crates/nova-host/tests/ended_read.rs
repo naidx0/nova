@@ -36,6 +36,11 @@ async fn begins(p: &mut Program) -> (String, String) {
 
 /// A session at work, and it asks these. Then the engine is gone, and another one is there. Its programs begin that slowly.
 async fn cut(folder: &Path, asks: &[&str], behind: Option<&str>, slow: u64) -> (Programs, Here, Window, ThingId) {
+    let asks = asks.iter().enumerate().map(|(n, target)| may(&n.to_string(), target)).collect();
+    cut_at(folder, asks, behind, slow).await
+}
+
+async fn cut_at(folder: &Path, asks: Vec<Event>, behind: Option<&str>, slow: u64) -> (Programs, Here, Window, ThingId) {
     let (a, mut programs) = Puppet::new("a", Duration::ZERO);
     let host = Here::start(folder, &[&a]);
     let mut w = Window::open(folder);
@@ -44,10 +49,11 @@ async fn cut(folder: &Path, asks: &[&str], behind: Option<&str>, slow: u64) -> (
     w.say(thing, "send the letters").await;
     let mut p = programs.next().await;
     p.begin().await;
-    for (n, target) in asks.iter().enumerate() {
-        p.tell(may(&n.to_string(), target)).await;
+    let many = asks.len();
+    for ask in asks {
+        p.tell(ask).await;
     }
-    w.until("its questions", |w| w.asks(thing).len() == asks.len() && w.busy(thing)).await;
+    w.until("its questions", |w| w.asks(thing).len() == many && w.busy(thing)).await;
     if let Some(text) = behind {
         w.say(thing, text).await;
     }
@@ -361,6 +367,37 @@ async fn new_words_at_its_question_end_what_was_cut_off() {
     assert_eq!(w.no(Act::Answer { ask, answer: Answer::Allow }).await, NoCode::Late, "a late yes counts");
     w.wait(300).await;
     assert!(!w.busy(thing) && w.ends(thing).len() == 2, "what waited went all the same");
+}
+
+/// One question of several has an answer, and the person writes something else before the next one. What they said stands at its
+/// question as answered, so its agent hears it too, with those words. A yes to a step is over with what was cut off.
+#[tokio::test]
+async fn an_answer_that_waited_for_another_one_is_heard_with_the_next_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let which = Event::Ask {
+        key: "0".into(),
+        kind: AskKind::Choice { options: vec![], many: false, free: true },
+        text: "Which colour?".into(),
+        why: String::new(),
+        wants: Wants::Leave,
+        helper: None,
+        site: None,
+    };
+    let asks = vec![which, may("1", "send letters/one.txt"), may("2", "send letters/two.txt")];
+    let (mut programs, _host, mut w, thing) = cut_at(folder.path(), asks, None, 0).await;
+    w.ok(Act::Answer { ask: w.asks(thing)[0].id, answer: Answer::Words("Red".into()) }).await;
+    w.ok(Act::Answer { ask: w.asks(thing)[1].id, answer: Answer::Allow }).await;
+    w.wait(300).await;
+    assert!(programs.none(), "one of them is still open");
+    w.say(thing, "Make it large").await;
+    let mut p = programs.next().await;
+    let (key, text) = begins(&mut p).await;
+    assert!(text.starts_with("Make it large") && !text.contains("Yes, do it"), "{text}");
+    assert_eq!(text.matches("You asked: Which colour?\nMy answer: Red").count(), 1, "{text}");
+    p.end(key, Why::Done).await;
+    w.say(thing, "And blue").await;
+    let (_, text) = begins(&mut p).await;
+    assert!(!text.contains("Which colour?"), "it is said again: {text}");
 }
 
 /// The person puts it away as it stands at its question, and brings it back another day.

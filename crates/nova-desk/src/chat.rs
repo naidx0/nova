@@ -482,8 +482,11 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
-    /// The step that somebody shut, and whose hand is still there. It goes into the line over it when that is gone.
-    shut_at: Option<u64>,
+    /// The lines that count with one step alone, and that step.
+    lines_of_one: RefCell<HashMap<RowId, RowId>>,
+    /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
+    /// only for who reads further up, where nothing folds.
+    shut_at: BTreeSet<u64>,
     /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
     /// pointer.
     beside: BTreeSet<ItemId>,
@@ -988,7 +991,7 @@ impl Chat {
     fn came(&mut self, dirty: &[u64], whole: bool) {
         self.changed(dirty, whole);
         // The question above an answer does not say it any more.
-        let above: Vec<_> = dirty.iter().filter_map(|n| self.asked_above(*n)).collect();
+        let above: Vec<_> = dirty.iter().flat_map(|n| self.asked_above(*n)).collect();
         above.into_iter().for_each(|id| self.touch(id));
         // Nor does the row of a question to another session say that it waits, when the answer begins a later turn.
         let answered: HashSet<ItemId> = dirty.iter().filter_map(|n| self.at(*n)).flat_map(hops::answers).collect();
@@ -1279,6 +1282,11 @@ impl Chat {
             to.insert(id);
             return self.refresh(n, n, &[], &[]);
         }
+        // A line with one step alone says what that one says, and opens it where it stands.
+        let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
+        if let Some(one) = one {
+            return self.unfold(one);
+        }
         // What several steps say in one row opens into those steps, and each of them as a row of its own does.
         let id = match self.made(id) {
             Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
@@ -1334,7 +1342,16 @@ impl Chat {
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
         let step = matches!(id.part, Part::Live | Part::Bunch | Part::Step | Part::Item);
-        self.shut_at = Some(n).filter(|_| step && !open.is_empty());
+        if step && !open.is_empty() {
+            self.shut_at.insert(n);
+        } else {
+            // Who presses what holds several steps means all of them.
+            let its = |at: &u64| match id.part {
+                Part::Past => self.chapter_of(*at) == self.chapter_of(n),
+                _ => (first..=last).contains(at),
+            };
+            self.shut_at = self.shut_at.iter().copied().filter(|at| !its(at)).collect();
+        }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
             let (first, last) = self.stretch(n);
@@ -1698,8 +1715,18 @@ impl Chat {
         if std::mem::replace(&mut self.hand, at) != at && self.holds_up.take() && self.end() > self.from() {
             self.refresh(self.chapter, self.end() - 1, &[], &[]);
         }
-        if let Some(n) = self.shut_at.take_if(|n| at != Some(*n)) {
-            self.refresh(n, n, &[], &[]);
+        // Who reads further up has all of it stand, and the pointer can still be at the one that was shut.
+        if hand != Hand::Above && !self.shut_at.is_empty() {
+            let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
+            self.shut_at.retain(|n| at == Some(*n));
+            let went = gone.into_iter().map(|n| {
+                self.refresh(n, n, &[], &[]);
+                self.lines_went.get()
+            });
+            // Each says what went in around it. The last one alone can say what stood there before.
+            if let Some(all) = went.reduce(u64::wrapping_add) {
+                self.lines_went.set(all);
+            }
         }
     }
 
@@ -1867,18 +1894,20 @@ impl Chat {
     pub(crate) fn is_said_below(&self, n: u64, question: &str) -> bool {
         let says = |i: &Item| match &i.body {
             Body::Ask(ask) if ask.text == question => Some(false),
-            Body::Said(said) => words::answers(&said.text).filter(|it| it.0 == question).map(|_| true),
+            Body::Said(said) => words::answered(&said.text).contains(&question).then_some(true),
             _ => None,
         };
         (n + 1..self.end()).filter_map(|n| self.at(n)).find_map(says).unwrap_or(false)
     }
 
-    /// The question that the message at `n` answers.
-    fn asked_above(&self, n: u64) -> Option<ItemId> {
-        let Body::Said(said) = &self.at(n)?.body else { return None };
-        let (question, _) = words::answers(&said.text)?;
-        let asks = |i: &&Item| matches!(&i.body, Body::Ask(ask) if ask.text == question);
-        (self.from()..n).rev().filter_map(|n| self.at(n)).find(asks).map(|i| i.id)
+    /// The questions that the message at `n` answers.
+    fn asked_above(&self, n: u64) -> Vec<ItemId> {
+        let Some(Body::Said(said)) = self.at(n).map(|it| &it.body) else { return vec![] };
+        let above = |question: &str| {
+            let asks = |i: &&Item| matches!(&i.body, Body::Ask(ask) if ask.text == question);
+            (self.from()..n).rev().filter_map(|n| self.at(n)).find(asks).map(|i| i.id)
+        };
+        words::answered(&said.text).into_iter().filter_map(above).collect()
     }
 
     /// A step of Nova that went wrong, and a later one did not: it got there another way.
@@ -3080,6 +3109,7 @@ impl Chat {
             }
         }
         self.lines_went.set(0);
+        self.lines_of_one.borrow_mut().clear();
         let mut stood = self.lines_from.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
         stood.retain(|first, _| *first >= self.from());
@@ -3130,7 +3160,7 @@ impl Chat {
                         !beside(places.start)
                     } else {
                         !self.is_read(places.start, places.end, false)
-                            && self.shut_at.is_none_or(|n| !places.contains(&n))
+                            && !self.shut_at.iter().any(|n| places.contains(n))
                     }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
@@ -3143,7 +3173,9 @@ impl Chat {
             let steps = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).count();
             // One line says no less than that of it would.
             if !gone.is_empty() {
-                self.lines_went.set(self.lines_went.get().wrapping_add(to).wrapping_add(1));
+                // Also of one that was shut, and goes long after those around it.
+                let went = to.wrapping_shl(16).wrapping_add(gone.len() as u64);
+                self.lines_went.set(self.lines_went.get().wrapping_add(went));
             }
             if steps == 0 {
                 // Thoughts alone say nothing of what was done, and they are in the line of the first step.
@@ -3155,6 +3187,7 @@ impl Chat {
             let (id, open) = (past, shows);
             let failed = self.failed(first..until, its);
             let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
+            let alone = gone.len() == 1 && done.len() == 1;
             // One alone says what its own line said.
             let one = if let [one] = done[..] {
                 crate::deeds::step(one, &self.kept, false, crate::OpenPlace::No, false)
@@ -3164,6 +3197,9 @@ impl Chat {
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
             let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
             let at = gone[0].0;
+            if alone {
+                self.lines_of_one.borrow_mut().insert(id, slots[at].id);
+            }
             let slot = Slot { id, version: version(id, &line), inside: 2, ..slots[at] };
             made.push((id, line));
             if open {
@@ -4016,7 +4052,7 @@ mod tests {
                 (fresh.unfolded, fresh.shut, fresh.beside) =
                     (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
                 fresh.read_turns.clone_from(&chat.read_turns);
-                fresh.shut_at = chat.shut_at;
+                fresh.shut_at.clone_from(&chat.shut_at);
                 fresh.begin(chat.items.iter().cloned().collect());
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
@@ -4192,7 +4228,7 @@ mod tests {
             (fresh.unfolded, fresh.shut, fresh.beside) =
                 (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
             fresh.read_turns.clone_from(&chat.read_turns);
-            fresh.shut_at = chat.shut_at;
+            fresh.shut_at.clone_from(&chat.shut_at);
             fresh.begin(chat.items.iter().cloned().collect());
             assert_eq!(shows(chat), shows(&fresh));
         }

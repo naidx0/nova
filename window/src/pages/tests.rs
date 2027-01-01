@@ -1,6 +1,8 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
+use std::time::{Duration, Instant};
+
 use nova_desk::{Command, Hold, Onto, Side, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, Stands, ThingId};
 use nova_pages::{
@@ -283,6 +285,13 @@ fn address(s: &Screen) -> String {
 fn came(s: &mut Screen, title: &str) {
     says(s, News::Title(title.into()));
     says(s, News::Loaded { ok: true });
+}
+
+/// The same, and its tab has the name. That comes back from its computer in real time, and a fast machine plays seconds of pictures
+/// before.
+fn came_with_its_name(s: &mut Screen, title: &str) {
+    came(s, title);
+    s.until("its tab has the name", |s| s.says(".tab.on").contains(title));
 }
 
 fn go(s: &mut Screen, thing: ThingId) {
@@ -5085,7 +5094,7 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
 fn the_menu_of_the_tab_of_a_page_closes_it() {
     let mut s = Screen::new();
     page(&mut s);
-    came(&mut s, "Bread");
+    came_with_its_name(&mut s, "Bread");
     let tab = s.one(".tab.on");
     s.press_with(tab, PointerButton::Secondary);
     s.run(300.0);
@@ -5178,14 +5187,22 @@ fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
     s.key(Key::Char('l'), CTRL);
     s.key(Key::Escape, PLAIN);
     s.run(1_500.0);
-    hears(&mut s, all[4], News::Title("Lamp seven with a long name".into()));
-    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
     let before = s.all("#tabs .tab").first().copied().unwrap();
-    let mut wide = vec![];
-    for _ in 0..40 {
+    // The name comes back from its computer in real time. So the row is looked at from the first picture after the page said it,
+    // and for forty more once the tab has it.
+    is_numbered(&mut s, all[4]);
+    super::hear(&mut s.window.nova, ID, News::Title("Lamp seven with a long name".into()));
+    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
+    let (mut wide, mut left, end) = (vec![], 40, Instant::now() + Duration::from_secs(20));
+    while left > 0 && Instant::now() < end {
         s.run(16.0);
         let [_, _, w, _] = s.rect(before);
         wide.push(crate::glide::shown(&s.window.ui, before, w));
+        if s.says(".tab.on").contains("seven") {
+            left -= 1;
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     let steps: Vec<_> = wide.windows(2).map(|it| (it[1] - it[0]).abs()).filter(|it| *it > 0.05).collect();
     assert!(s.says(".tab.on").contains("seven"), "{}", s.says(".tab.on"));
@@ -5198,7 +5215,7 @@ fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
 fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
     let mut s = Screen::new();
     page(&mut s);
-    came(&mut s, "Bread");
+    came_with_its_name(&mut s, "Bread");
     s.run(3_000.0);
     says(&mut s, News::Loading);
     says(&mut s, News::Address("https://example.test/lamps".into()));
@@ -6171,7 +6188,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.press("#set-computer");
         s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
         s.run(500.);
-        assert!(s.says(".device").contains("Add a device"));
+        assert!(s.says(".device").contains("Add a computer"));
         assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")));
         s.shot(&format!("setup-join-{look}"));
         s.press("#device-cancel");
@@ -6331,6 +6348,68 @@ fn a_page_that_loads_when_the_work_ends_closes_once_it_is_there_and_rests() {
     assert!(!s.window.nova.desk.has_tab(View::Thing(its[1])));
 }
 
+/// Its work is over, and its pages rest.
+fn is_done(s: &mut Screen, talk: ThingId, all: u32) {
+    for n in 1..=all {
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Held(Holder::Nobody));
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Asleep(true));
+    }
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+}
+
+/// Nobody does anything for five seconds.
+fn still(s: &mut Screen) {
+    crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+    s.jump(5.0);
+    s.run(600.0);
+}
+
+/// The pointer lies on a tab, and the person may press there any moment. None goes from under it, and no other comes there.
+#[test]
+fn no_tab_goes_while_the_pointer_is_on_the_tabs() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    let cross = s.one("[aria-label=\"Close bank\"]");
+    let stood = s.middle(cross);
+    s.over(cross);
+    is_done(&mut s, talk, 3);
+    for n in 0..8 {
+        s.over(s.one(if n % 2 == 0 { "[aria-label=\"Close bank\"]" } else { "[aria-label=\"Close tea\"]" }));
+        crate::nova::WALL.set(Some(crate::nova::now() + 1_000));
+        s.jump(1.0);
+    }
+    assert_eq!(open(&s), [true; 3]);
+    assert_eq!(s.middle(s.one("[aria-label=\"Close bank\"]")), stood);
+    s.over_nothing();
+    still(&mut s);
+    assert_eq!(open(&s).iter().filter(|it| **it).count(), 1, "the one in sight stays");
+}
+
+/// It plays, or a film of it runs: it is there until that ends, and then it goes as the others do.
+#[test]
+fn a_page_that_plays_sound_stays_until_it_is_quiet() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Sound { plays: true, silent: false });
+    is_done(&mut s, talk, 3);
+    still(&mut s);
+    let was = open(&s);
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Sound { plays: false, silent: false });
+    still(&mut s);
+    assert_eq!((was, open(&s)), (vec![true, true, false], vec![true, false, false]), "the first one is in sight");
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a session while its agent reads five pages, and a moment after that.
 #[test]
 #[ignore = "it makes pictures"]
@@ -6361,6 +6440,9 @@ fn pages_of_an_agent_before_and_after_its_work() {
         s.jump(5.0);
         s.run(600.0);
         s.picture(&folder.join(format!("{wide}-2-done.png")));
+        s.press("#closed-tabs");
+        s.run(600.0);
+        s.picture(&folder.join(format!("{wide}-3-closed.png")));
         crate::nova::WALL.set(None);
     }
 }

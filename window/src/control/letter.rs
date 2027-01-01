@@ -215,7 +215,79 @@ fn back(nova: &mut Nova, id: Uuid) {
         shows(page, d, id);
         page.letter.new = true;
     });
-    nova.focus_on(TEXT, None);
+    nova.later(move |doc, _| {
+        doc.set_state(doc.root(), Comes { id, since: doc.now, typed: String::new() });
+        lands(doc);
+    });
+}
+
+/// This letter is on its way back into its box, and the keys belong there. Its engine says first that it did not go.
+struct Comes {
+    id: Uuid,
+    since: f64,
+    /// What one typed on before the box was there.
+    typed: String,
+}
+
+/// So long what one types waits for the box, and after the second one the keys stay where they are then.
+const TYPED: f64 = 2_000.0;
+const LATE: f64 = 10_000.0;
+
+/// Where its words stand. One that is on its way out has a field of the same name.
+fn words_of(doc: &Document) -> Option<NodeId> {
+    let all = doc.query_all(&format!("#{TEXT}")).unwrap_or_default();
+    all.into_iter().find(|it| doc.closest(*it, ".bye").is_none())
+}
+
+/// The keys go to the end of its words, as soon as its box stands there.
+fn lands(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let Some(field) = words_of(doc) else { return };
+    let stands = doc.state::<Stands>(root).map(|it| it.0);
+    if doc.state::<Comes>(root).is_none_or(|it| Some(it.id) != stands) {
+        return;
+    }
+    let Some(Comes { id, since, typed }) = doc.take_state(root) else { return };
+    // Whoever writes somewhere else by now stays there.
+    if now - since > LATE || doc.focused().is_some_and(|it| it != field && doc.matches(it, "textarea, input")) {
+        return;
+    }
+    if !typed.is_empty() {
+        let text = doc.input_value(field).to_owned() + &typed;
+        doc.set_input_value(field, &text);
+        hand(doc, move |n| n.act(|d| d.type_letter(id, |it| it.text = text)));
+    }
+    doc.focus(field);
+    doc.select_input_range(field, usize::MAX, usize::MAX);
+}
+
+/// While one writes a letter, each key that is a letter is for it, wherever the keys are. And what gives away, clears or puts
+/// off never does that beside a letter that stands open, also when one only came by it. True: it is for the letter.
+pub fn hears(doc: &mut Document, ev: &mut Event) -> bool {
+    let (root, now) = (doc.root(), doc.now);
+    let on_a_button = doc.focused().is_some_and(|it| doc.matches(it, "button"));
+    let letter = match ev.key {
+        Some(Key::Char(' ')) if on_a_button => return false,
+        Some(Key::Char(it)) => Some(it),
+        Some(Key::Backspace | Key::Delete) => None,
+        _ => return false,
+    };
+    lands(doc);
+    if let Some(comes) = doc.state_mut::<Comes>(root).filter(|it| now - it.since < TYPED) {
+        match letter {
+            Some(it) => comes.typed.push(it),
+            None => _ = comes.typed.pop(),
+        }
+        ev.prevent();
+        return true;
+    }
+    let Some(field) = words_of(doc) else { return false };
+    let away = letter.is_none_or(|it| matches!(it.to_ascii_lowercase(), 's' | 'e' | 'l'));
+    if !away && doc.closest(field, ".letter.mine").is_none() {
+        return false;
+    }
+    doc.focus(field);
+    true
 }
 
 /// The last one that is held, and when Send was pressed for it.
@@ -320,8 +392,11 @@ fn found<'a>(d: &'a Desk, it: &Letter, field: &str) -> Vec<&'a String> {
     d.names_found().iter().filter(|it| !had.contains(&address_of(it))).collect()
 }
 
-/// The names stand only under the field that one is in.
-fn no_names(nova: &mut Nova, field: &'static str) {
+/// One is in this field. The names stand only under that one.
+fn stands_in(nova: &mut Nova, id: Uuid, field: &'static str) {
+    if nova.see::<Mine>().0.borrow().letter.at != Some(id) {
+        change(nova, |page, _| page.letter.at = Some(id));
+    }
     if nova.see::<Mine>().0.borrow().letter.names.is_some_and(|it| it.0 != field) {
         change(nova, |page, _| page.letter.names = None);
     }
@@ -437,7 +512,7 @@ fn line(
     let keys = known.clone();
     let node = ui!(retain doc, host => <div class="letter-line">
         <label class="letter-name-of" for={field}>{name}</label>
-        <input ref={&mut at} id={field} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| no_names(n, field))} class="letter-field" type="text" autocomplete="off" placeholder={holds} aria-label={name} aria-expanded={(!known.is_empty()).to_string()}
+        <input ref={&mut at} id={field} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, field))} class="letter-field" type="text" autocomplete="off" placeholder={holds} aria-label={name} aria-expanded={(!known.is_empty()).to_string()}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if field == ABOUT { n.act(|d| d.type_letter(id, |it| it.subject = text)) } else { names(n, id, field, &text) })}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (field, next), &keys, nth)}/>
         if !known.is_empty() { <div class="letter-names glass" role="listbox" aria-label="People">
@@ -493,7 +568,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         Begins::Forward => "Forward",
     };
     let mut text = NodeId::default();
-    let node = ui!(retain doc, host => <div class="letter" role="group" aria-label={name}
+    let node = ui!(retain doc, host => <div class="letter" class:mine={page.letter.at == Some(id)} role="group" aria-label={name}
         on:dragenter={|doc: &mut Document, ev: &mut Event| over(doc, ev)} on:dragover={|doc: &mut Document, ev: &mut Event| over(doc, ev)} on:dragleave={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "takes")} on:drop={move |doc: &mut Document, ev: &mut Event| dropped(doc, ev, id)}>
         <div class="letter-head">
             if choice { <div class="letter-line"><span class="letter-name-of">"From"</span><button id="letter-from" class="act bare" aria-haspopup="menu" on:click={press(move |n| from(n, id))}><span class="fades">{mailbox}</span><i:chevron-down12/></button></div> }
@@ -509,7 +584,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             }
             <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (ABOUT, TEXT, "About"))}</div>
         </div>
-        <textarea ref={&mut text} id={TEXT} on:focus={|doc: &mut Document, _: &mut Event| hand(doc, |n| no_names(n, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
+        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.type_letter(id, |it| it.text = text)))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], None)}></textarea>
         if files { <div class="letter-files">
@@ -537,6 +612,9 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     if was != Some(id) {
         // Where no other one stood before, no press can be meant for it.
         doc.set_state(root, Stands(id, if was.is_some() { now } else { f64::NEG_INFINITY }));
+    }
+    if doc.state::<Comes>(root).is_some_and(|it| it.id == id) {
+        hand(doc, |n| n.later(|doc, _| lands(doc)));
     }
     node
 }

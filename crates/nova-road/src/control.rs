@@ -37,7 +37,7 @@ const LOOKS: Duration = Duration::from_millis(300);
 const LAST: Duration = Duration::from_secs(5);
 
 /// What the window says of a key that an older Nova left in the keychain.
-pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Add a device and let the system open it once. If you say no, all of them have to be paired again.";
+pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Show a new link and let the system open it once. If you say no, all of them have to be paired again.";
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
@@ -953,6 +953,61 @@ mod tests {
             assert_eq!(timeout(Duration::from_secs(600), road.gone()).await.is_ok(), ends, "{name}");
             engine.abort();
         }
+    }
+
+    /// The way of a window to another computer goes over the engine here. That computer wakes and calls in the moment in which
+    /// a dial to it ends: the window hears it, and does not rest first.
+    #[tokio::test(start_paused = true)]
+    async fn a_window_hears_who_wakes_while_its_dial_ends() {
+        use nova_link::Door as _;
+        let dir = tempfile::tempdir().expect("a folder");
+        let within = dir.path().join("road");
+        fs::create_dir(&within).expect("a folder");
+        let mut door = Local::of(&within).and_then(|it| it.listen()).expect("a pipe");
+        let (dials, mut dialled) = mpsc::unbounded_channel();
+        let engine = tokio::spawn(async move {
+            let awake = tokio::sync::broadcast::Sender::new(8);
+            let mut n = 0;
+            while let Ok(mut window) = door.next().await {
+                let (awake, dials) = (awake.clone(), dials.clone());
+                match read(&mut *window).await {
+                    Ok(Ask::Connect(_)) => {
+                        n += 1;
+                        let last = n == 12;
+                        let _ = dials.send(Instant::now());
+                        tokio::spawn(async move {
+                            sleep(Duration::from_secs(1)).await;
+                            if last {
+                                let _ = awake.send(());
+                            }
+                            let _ = send(&mut *window, Answer::Unavailable).await;
+                        });
+                    }
+                    Ok(Ask::Calls(_)) => {
+                        let mut calls = awake.subscribe();
+                        tokio::spawn(async move {
+                            tokio::select! {
+                                Ok(()) = calls.recv() => drop(send(&mut *window, Answer::Done).await),
+                                _ = window.read_u8() => {}
+                            }
+                        });
+                    }
+                    // Nobody knows whether it is away.
+                    _ => {}
+                }
+            }
+        });
+        let road = Control::of(dir.path()).expect("a road").road(iroh::SecretKey::generate().public());
+        let (_up, _down) = nova_link::connect(road, "window");
+        let mut all = vec![];
+        for _ in 0..14 {
+            all.push(dialled.recv().await.expect("a dial"));
+        }
+        let (before, woke, after) = (all[11] - all[10], all[12] - all[11], all[13] - all[12]);
+        assert!(before > Duration::from_millis(2900), "it rests after a dial: {before:?}");
+        assert!(woke < Duration::from_millis(1500), "it was awake, and the next dial came after {woke:?}");
+        assert!(after > Duration::from_millis(2900), "one call is one dial: {after:?}");
+        engine.abort();
     }
 
     // A named pipe cannot close only its writing half. Until it sees a disconnect the window can stay idle forever.

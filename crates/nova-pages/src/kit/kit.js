@@ -209,7 +209,8 @@
         at.setAttribute('aria-label', [title, ...them.slice(0, 40).map((row) => row.join(' '))].filter(Boolean).join('. '));
         at.replaceChildren(...(head.childNodes.length ? [head] : []), field, names, ...(cut ? [make('p', 'lost', cut)] : []));
         for (const it of names.children) {
-            const half = it.offsetWidth / 2, at = parseFloat(it.style.left) / 100 * room;
+            // Never less than half of it: what the engine cuts off of a part of a point put the first name over the edge.
+            const half = Math.ceil(it.getBoundingClientRect().width / 2), at = parseFloat(it.style.left) / 100 * room;
             if (half) it.style.left = Math.max(half, Math.min(room - half, at)) + 'px';
         }
     };
