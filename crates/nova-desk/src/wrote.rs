@@ -150,7 +150,7 @@ impl Desk {
     /// The answer to this letter that one began. One that goes on to somebody else is none.
     pub fn letter_to(&self, of: Id) -> Option<&Letter> {
         let answers = |it: &&Letter| it.is_draft() && !it.is_soon() && it.it.begins != Begins::Forward;
-        self.writing().filter(answers).find(|it| (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
+        self.writing().filter(answers).find(|it| it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n))
     }
 
     /// Where a letter can go from now. The mailbox that one looks at comes first, then those of this computer.
@@ -617,7 +617,7 @@ impl Desk {
         let now = self.now;
         self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps }| {
             let perhaps = perhaps && !begins;
-            let (typed, kept) = (Some(now).filter(|_| !perhaps), Some(0).filter(|_| !begins));
+            let (typed, kept) = ((!perhaps).then_some(now), (!begins).then_some(0));
             Letter { on, it, begins, of, waits, perhaps, typed, kept, turn: 1, here: true, ..Letter::default() }
         }));
         true
