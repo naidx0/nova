@@ -294,14 +294,14 @@ impl Canvas {
 	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
 	pub(super) fn pathless_clip(&self, clip: u32) -> bool {
-		self.clips_fit(clip, 0.0)
+		self.clips_fit(clip, |kind| kind <= 0.0)
 	}
 
 	/// Clip records are rounded boxes (0), shape sets (1) or paths (2).
-	fn clips_fit(&self, mut clip: u32, max_kind: f32) -> bool {
+	fn clips_fit(&self, mut clip: u32, fits: impl Fn(f32) -> bool) -> bool {
 		while clip != NONE {
 			let record = self.bufs.data[clip as usize + 3];
-			if record[0] > max_kind {
+			if !fits(record[0]) {
 				return false;
 			}
 			let parent = record[1].to_bits();
@@ -327,6 +327,8 @@ impl Canvas {
 			} else {
 				Pipe::PaintedPath
 			}
+		} else if kind == kind::STROKE && paint == NONE && pathless && self.compact {
+			Pipe::SolidStroke
 		} else if kind != kind::PATH && pathless {
 			match kind {
 				kind::RRECT if paint == NONE => Pipe::Rect,
@@ -663,7 +665,9 @@ impl Canvas {
 					Pipe::Rect => Pipe::Fill,
 					Pipe::PrimPathless if self.compact => Pipe::PaintedFill(None),
 					Pipe::Paint(kind) if self.compact && pathless => Pipe::PaintedFill(Some(kind)),
-					Pipe::Prim if self.compact && p.paint == NONE && self.clips_fit(p.clip, 1.0) => {
+					Pipe::Prim
+						if self.compact && p.paint == NONE && self.clips_fit(p.clip, |kind| kind <= 1.0) =>
+					{
 						Pipe::ShapeFill
 					},
 					_ => pipe,
@@ -677,7 +681,22 @@ impl Canvas {
 					pipe
 				}
 			} else {
-				pipe
+				// Nova: an edge without a pattern, and a path within others.
+				match (p.kind & kind::BITS, pipe) {
+					(kind::RRECT, Pipe::PrimPathless)
+						if self.compact && p.p1 == [0.0; 4] && p.extra == NONE =>
+					{
+						Pipe::PaintedFill(None)
+					},
+					(kind::PATH, Pipe::Prim)
+						if self.compact
+							&& p.paint == NONE
+							&& self.clips_fit(p.clip, |kind| kind != 1.0) =>
+					{
+						Pipe::ClippedPath
+					},
+					_ => pipe,
+				}
 			}
 		};
 		let quad = p.quad;

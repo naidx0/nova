@@ -4,7 +4,8 @@
 //! made of the source, and of the path, the size and the date of the compiler on this computer. So nobody can bring a finished
 //! folder. But whoever knows the sources can give each result its name here, and that is what `shaders.bin` holds: every
 //! source with what came of it. It is written by `examples/shaders.rs`. What a card asks for and is not in it is compiled as
-//! before.
+//! before. The small ones that Windows draws with when there is no card lie by themselves, in `shaders-small.bin`: the driver of a
+//! card keeps what it made of the others, and `card.rs` goes by their sum.
 
 use std::io::{Read, Write};
 
@@ -110,6 +111,16 @@ impl One {
         self.profile.starts_with("ps") && !self.source.contains("sample ")
     }
 
+    /// Whether it takes the place of a whole one where Windows draws without a graphics card, and never on a card.
+    pub fn is_small(&self) -> bool {
+        match &*self.entry {
+            "fs_painted_box" | "fs_painted_fill" | "fs_painted_path" | "fs_solid_path" | "fs_solid_stroke" => true,
+            "fs_comp_flat" => self.source.contains("LOCAL_SHAPES = true"),
+            "fs_fill" => self.source.contains("SHAPE_CLIPS = true"),
+            _ => false,
+        }
+    }
+
     /// The empty window draws paths for its icons. The other primitive shader, for shapes without paths, can wait.
     /// The filter is easy to miss in the trace. Without it the first frame takes 100 ms longer on a cold driver.
     pub fn is_first(&self) -> bool {
@@ -138,8 +149,14 @@ impl One {
 mod tests {
     use super::{One, unpacked};
 
+    const FILES: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
+
     fn all() -> Vec<One> {
-        unpacked(include_bytes!("shaders.bin")).unwrap()
+        unpacked(FILES[0]).unwrap()
+    }
+
+    fn small() -> Vec<One> {
+        unpacked(FILES[1]).unwrap()
     }
 
     #[test]
@@ -164,13 +181,25 @@ mod tests {
             Some(ones)
         }
 
-        let expected = previous(include_bytes!("shaders.bin")).unwrap();
-        let actual = all();
-        assert!(!expected.is_empty());
-        assert_eq!(actual.len(), expected.len());
-        for (index, (new, old)) in actual.iter().zip(&expected).enumerate() {
-            assert!(new == old, "different shader at {index}: {}", old.entry);
+        for bytes in FILES {
+            let expected = previous(bytes).unwrap();
+            let actual = unpacked(bytes).unwrap();
+            assert!(!expected.is_empty());
+            assert_eq!(actual.len(), expected.len());
+            for (index, (new, old)) in actual.iter().zip(&expected).enumerate() {
+                assert!(new == old, "different shader at {index}: {}", old.entry);
+            }
         }
+    }
+
+    /// Who has a card waits half a second when `shaders.bin` changes, for its driver sees them all once more.
+    #[test]
+    fn what_draws_without_a_card_lies_by_itself() {
+        let named = |all: Vec<One>, small| -> Vec<_> {
+            all.into_iter().filter(|it| it.is_small() != small).map(|it| it.entry).collect()
+        };
+        assert_eq!(named(all(), false), Vec::<String>::new(), "small ones among the whole");
+        assert_eq!(named(small(), true), Vec::<String>::new(), "others among the small");
     }
 
     #[test]
@@ -220,16 +249,22 @@ mod tests {
     /// the compiler of Windows more than ten seconds.
     #[test]
     fn the_ribbon_was_brought_for_one_sample_and_for_several() {
-        let its: Vec<_> = all().into_iter().filter(|it| it.source.contains("rb_sheet")).collect();
-        let several = its.iter().filter(|it| it.source.contains("sample float2 p")).count();
-        assert_eq!((its.len() - several, several), (1, 1), "with one sample, and with several");
+        for (what, all) in [("whole", all()), ("small", small())] {
+            let its: Vec<_> = all.into_iter().filter(|it| it.source.contains("rb_sheet")).collect();
+            let several = its.iter().filter(|it| it.source.contains("sample float2 p")).count();
+            assert_eq!((its.len() - several, several), (1, 1), "{what}: with one sample, and with several");
+        }
     }
 
     #[test]
     fn everything_that_colours_can_be_drawn_with() {
         let all = all();
-        let alone: Vec<_> =
-            all.iter().filter(|it| it.colours() && it.partner(&all).is_none()).map(|it| &it.entry).collect();
+        let alone: Vec<_> = all
+            .iter()
+            .chain(&small())
+            .filter(|it| it.colours() && it.partner(&all).is_none())
+            .map(|it| it.entry.clone())
+            .collect();
         assert!(alone.is_empty(), "nothing to draw them with: {alone:?}");
     }
 
