@@ -586,6 +586,23 @@ impl Fake for Claude {
         }
     }
 
+    fn writes(&mut self, pieces: u32) {
+        let block = json!({"type": "tool_use", "id": "w1", "name": "Write", "input": {}});
+        send(Self::event(json!({"type": "content_block_start", "index": 1, "content_block": block})));
+        let mut whole = String::new();
+        for more in long("file_path", pieces) {
+            whole += &more;
+            let delta = json!({"type": "input_json_delta", "partial_json": more});
+            send(Self::event(json!({"type": "content_block_delta", "index": 1, "delta": delta})));
+        }
+        send(Self::event(json!({"type": "content_block_stop", "index": 1})));
+        let input: Value = serde_json::from_str(&whole).expect("a whole input");
+        let block = json!({"type": "tool_use", "id": "w1", "name": "Write", "input": input});
+        send(json!({"type": "assistant", "parent_tool_use_id": null, "uuid": "w1", "session_id": "s1",
+            "message": {"id": "m1", "role": "assistant", "content": [block]}}));
+        self.result("w1", "File created successfully", false, json!({"type": "create", "structuredPatch": []}));
+    }
+
     fn plan(&mut self, first: &str, second: &str) {
         let name = |state| match state {
             "done" => "completed",
