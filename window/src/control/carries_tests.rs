@@ -47,7 +47,7 @@ fn hat(folder: &Path, name: &str) {
 }
 
 /// Made up, and in the form of one.
-const KEY: &str = "sk-ant-api03-pretend-for-a-test-and-nothing-else-0123456789";
+const KEY: &str = "sk-of-nobody-0123456789";
 
 /// The person asks what there is on the Studio, as a press on its page will.
 fn asks(s: &mut Screen) {
