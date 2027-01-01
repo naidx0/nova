@@ -1162,7 +1162,7 @@ fn what_failed_is_said_when_nothing_put_it_right() {
             w.press(0);
             let red = w.sees().iter().position(|it| it == "  > Ran the tests 2 failed").unwrap();
             w.press(red);
-            assert_eq!(w.sees()[red..red + 2], ["  v Ran the tests 2 failed", "    Ran npm test"]);
+            assert_eq!(w.sees()[red..red + 2], ["  v Ran the tests", "    Ran npm test"], "the step says it now");
         }
     }
 }

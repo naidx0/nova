@@ -318,7 +318,7 @@ fn a_turn_that_failed() -> Vec<Body> {
     ]
 }
 
-/// Shut its line is red. Opened there is one cross, at the command that failed.
+/// Shut its line is red. Opened there is one cross, at the command that failed, and only there stands what became of it.
 #[test]
 fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     let mut s = Screen::new();
@@ -333,7 +333,8 @@ fn a_turn_that_failed_is_red_when_it_is_shut_and_has_one_cross() {
     super::tests::opens_work(&mut s);
     let crosses = s.all(".talk-row:not(.row-fold) .told-cross").len();
     assert_eq!((crosses, s.all(".told-step.wrong").len()), (1, 1), "{}", s.text());
-    assert!(s.each(".told-head")[1].ends_with("2 failed"), "{:?}", s.each(".told-head"));
+    assert!(s.each(".told-head, .told-quiet").iter().all(|it| !it.contains("failed")), "{}", s.text());
+    assert_eq!(s.each(".told-step.wrong .told-result"), ["2 failed, 9 passed"], "{}", s.text());
     assert_eq!(s.all(".told-head.wrong").len(), 1, "a search without a result did not fail");
 }
 
