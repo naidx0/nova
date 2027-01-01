@@ -2373,6 +2373,34 @@ fn with_two_sign_ins_one_chooses_and_without_one_the_form_is_enough() {
     assert_eq!((fills(&s), s.all(".page-sign").len()), (0, 0));
 }
 
+/// What is kept goes in only where the press leads to, and not wherever one goes afterwards.
+#[test]
+fn a_press_for_one_site_fills_in_nothing_at_another() {
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    thrown_out(&mut s);
+    s.press(".page-sign [aria-label^='Sign in again']");
+    // It has no form there any more, and the person goes on.
+    for address in ["https://www.shop.example/home", "https://bread.example/"] {
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address(address.into()));
+        came(&mut s, "Hello");
+    }
+    let form = |origin: &str| News::SignIn(Some(Form { origin: origin.into(), names: vec!["ada".into()] }));
+    says(&mut s, form("https://bread.example"));
+    let fills = |s: &Screen| super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("fill")).count();
+    assert_eq!((fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()), (0, 1), "one press more, for that site");
+    // Nor when they come back later.
+    says(&mut s, News::SignIn(None));
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(fills(&s), 0);
+}
+
 /// Who wants to be out there is not asked at each page, and the next sign-in begins anew.
 #[test]
 fn who_stays_signed_out_says_so_once() {
