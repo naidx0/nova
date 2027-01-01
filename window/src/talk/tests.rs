@@ -4362,16 +4362,11 @@ fn the_pointer_on_the_line_shows_who_helps_and_a_press_leads_to_the_talk_of_one(
     s.over(line(&s));
     s.run(500.0);
     assert!(there(&s), "one can go into it");
-    let (x, y) = s.middle(line(&s));
     s.press_with(line(&s), PointerButton::Primary);
     s.until("its page", |s| s.all(".talk").len() == 2 && !s.all(".looks-on").is_empty());
     s.run(600.0);
     s.shot("hover-open");
-    assert!(s.window.ui.hit_test(x, y).and_then(|it| s.window.ui.closest(it, ".box-above")).is_some());
-    assert!(there(&s), "the pointer is still on the glass");
-    s.over_nothing();
-    s.run(500.0);
-    assert!(!there(&s));
+    assert!(!there(&s), "the side shows it now, and the pointer that still rests there holds nothing open");
 }
 
 #[test]
