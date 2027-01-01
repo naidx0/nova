@@ -497,7 +497,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if let Some(left) = was.left.filter(|_| shuts) {
             // Nobody could bring its rows again while its computer is away.
             if clock > left + STAYS
-                && away.is_none()
+                && nova.desk.reaches(thing)
                 && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
             {
                 pane.left = None;

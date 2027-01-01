@@ -6868,7 +6868,7 @@ fn a_session_whose_computer_went_away_has_no_light_and_no_stop() {
     s.run(300.0);
     assert!(
         s.all(".edge-light, .send.stops, .talk-now .shines").is_empty()
-            && s.says(".talk-relay").contains("Your words wait here"),
+            && s.says(".talk-relay").contains("What you write goes out when it is back"),
         "{}",
         s.text()
     );
