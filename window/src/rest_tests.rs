@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nova_desk::{HERE, Reach, View};
 use nova_model::ThingId;
-use stencil_ui::{InputEvent, Key, Modifiers};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
 
 use crate::files::Stage;
 use crate::nova::{WALL, box_id, now};
@@ -346,7 +346,16 @@ fn sees(s: &Screen) -> (Vec<String>, usize) {
 fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
     let (mut s, _engine) = apart();
     let all = tabs(&mut s, 0, 2, 3);
-    s.until("its pictures", |s| sees(s).0.iter().any(|it| it.ends_with("true")));
+    // All that are in sight: with the first one alone, a second one that comes a moment later was taken for something that changed.
+    let is_whole = |s: &Screen| {
+        let in_sight = |it: &NodeId| {
+            let it = s.window.ui.rect_now(*it).raw();
+            it.h > 0.0 && it.y < 900.0 && it.y + it.h > 0.0
+        };
+        let all: Vec<_> = s.all(".talk .part-shot").into_iter().filter(in_sight).collect();
+        !all.is_empty() && all.iter().all(|it| s.window.ui.painted::<Stage>(*it).is_some_and(|it| !it.is_tiny))
+    };
+    s.until("its pictures", is_whole);
     let comes_back = |s: &mut Screen, after: f64| {
         s.window.nova.act(|d| d.go(View::Thing(all[0])));
         s.run(300.0);

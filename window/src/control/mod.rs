@@ -1129,6 +1129,10 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     if !here(".centre") || focused.is_some_and(|it| doc.matches(it, "textarea, input")) {
         return false;
     }
+    if set.is_none() && !ev.mods.alt && letter::hears(doc, ev) {
+        return true;
+    }
+    let here = |what: &str| doc.query_all(what).is_ok_and(|all| !all.is_empty());
     let arrow = matches!(ev.key, Some(Key::Left | Key::Right | Key::Up | Key::Down));
     if arrow && set.is_none() && here(".panel-place.here") {
         let (key, along) = (ev.key.unwrap(), ev.mods.alt);

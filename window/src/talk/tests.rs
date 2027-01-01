@@ -336,6 +336,54 @@ fn a_choice_that_is_typed_is_chosen() {
     }
 }
 
+/// A yes that is written out is the button, which lights up before Enter. What stood in the box before the question came allows
+/// nothing, and a digit does not either.
+#[test]
+fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
+    for (typed, lit, heard) in [
+        ("yes", vec!["Allow"], "Allow"),
+        ("ok, do it", vec!["Allow"], "Allow"),
+        ("no", vec!["Do not allow"], "Deny"),
+        ("Always allow this", vec!["Always allow this"], "AllowAlways"),
+        ("1", vec![], "Deny"),
+        ("yes, but keep the newest", vec![], "Deny"),
+    ] {
+        let mut s = Screen::new();
+        s.asks_first();
+        s.say("ask rm -r old");
+        s.until("a question", |s| !s.all(".question .pill").is_empty());
+        s.run(400.0);
+        s.types(typed);
+        s.run(100.0);
+        assert_eq!(s.each(".question .lit-one"), lit, "{typed}");
+        assert_eq!(s.text().contains("Do this instead"), lit.is_empty(), "{typed}");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is answered", |s| s.says(".answer").contains("Heard ") && s.all(".question").is_empty());
+        s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
+        let says = s.says(".answer");
+        let says = says.split("Heard ").nth(1).and_then(|it| it.split(|it: char| !it.is_alphabetic()).next());
+        assert_eq!(says, Some(heard), "{typed}");
+        assert_eq!(
+            s.each(".bubble").iter().any(|it| it.trim() == typed),
+            lit.is_empty(),
+            "{typed}: {:?}",
+            s.each(".bubble")
+        );
+    }
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("hold go\nask rm -r old");
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    s.types("yes");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    assert!(s.all(".question .lit-one").is_empty(), "it was typed for something else");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    assert!(!s.text().contains("Heard Allow"), "{}", s.text());
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
@@ -4695,6 +4743,34 @@ fn an_answer_is_a_bubble_of_its_own_with_the_question_once_above_it() {
         s.picture(&std::path::Path::new(&to).join("answer-next.png"));
     }
     assert_eq!(s.text().matches("The desktop one").count(), 1, "{}", s.text());
+}
+
+/// After a break the answers to all that was asked go to the agent in one message. Each of them stands under its own question, and
+/// nothing of how it is sent is read.
+#[test]
+fn two_answers_in_one_message_stand_each_under_its_own_question() {
+    let text = "You asked: Which colour?\nMy answer: Blue\n\nlike the old one\n\nYou asked: Which size?\nMy answer: 40";
+    let said = Body::Said(Said {
+        by: Who::Me,
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    });
+    let mut s = talk("say Good");
+    s.until("it rests", |s| s.says(".answer").contains("Good") && !s.window.nova.desk.paper(thing(s)).works);
+    hears(&mut s, [said]);
+    assert!(!s.text().contains("You asked") && !s.text().contains("My answer"), "{}", s.text());
+    let row = *s.all(".row-mine").last().unwrap();
+    let [asked, says] = [".replies", ".bubble"].map(|what| s.window.ui.query_all_in(row, what).unwrap());
+    let read = |all: &[NodeId]| all.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>();
+    assert_eq!(read(&asked), ["Which colour?", "Which size?"]);
+    assert_eq!(read(&says), ["Blue\n\nlike the old one", "40"]);
+    let at: Vec<_> = [asked[0], says[0], asked[1], says[1]].map(|it| s.rect(it)).to_vec();
+    assert!(at.windows(2).all(|it| it[0][1] + it[0][3] <= it[1][1]), "one under the other: {at:?}");
 }
 
 /// It says how long ago in words, and the time of the clock to whoever points at that.

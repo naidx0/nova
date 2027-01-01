@@ -573,6 +573,7 @@ impl Host {
     /// began with them has the next message.
     fn another_is_in(self: &Arc<Self>, core: &mut crate::Core, key: &str) {
         core.forget_plan(key);
+        *core.others.entry(key.into()).or_default() += 1;
         // One whose first program only begins has no talk yet, and that program has perhaps read the old sign-in already. So all hear it.
         let all: Vec<_> = core.workers.keys().copied().collect();
         for id in all {

@@ -309,11 +309,12 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
 
 /// Also when a test failed nothing of it stays: the machine waits for it.
 #[cfg(windows)]
-struct Ends(Vec<u32>);
+struct Ends(Vec<u32>, [ThingId; 2]);
 
 #[cfg(windows)]
 impl Drop for Ends {
     fn drop(&mut self) {
+        runs::all().iter().filter(|it| self.1.contains(&ThingId(it.session))).for_each(|it| _ = runs::stop(it));
         for id in &self.0 {
             _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
         }
@@ -331,9 +332,9 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
     w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
     let talks = [w.thread_with(pick_of("claude")).await, w.thread_with(pick_of("claude")).await];
     // One of an engine beside this one, and one that nobody marked.
-    let another = |mark: Option<uuid::Uuid>| {
+    let another = |mark: Option<uuid::Uuid>, how: &str| {
         let mut it = Command::new(&file);
-        it.args(["store", "goes"]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
+        it.args(["store", how]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
         let mut it = it.stdout(std::process::Stdio::piped()).spawn().unwrap();
         // Not to the end: the one of the Store has that end of the pipe too.
         let mut id = String::new();
@@ -343,11 +344,12 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         id.trim().parse::<u32>().unwrap()
     };
     // What the agent opened for the person in a window. That of the Store itself stands in the tests of `nova-agents`.
-    let window = Command::new("charmap").env(runs::SESSION, talks[1].to_string()).spawn().unwrap().id();
-    let others = [another(Some(uuid::Uuid::now_v7())), another(None), window];
+    let window = another(Some(talks[1].0), "window");
+    let others = [another(Some(uuid::Uuid::now_v7()), "goes"), another(None, "goes"), window];
     let lives = |id: u32| runs::born(id).is_some();
-    let (mut all, mut wrong) = (Ends(others.to_vec()), vec![]);
+    let (mut all, mut wrong) = (Ends(others.to_vec(), talks), vec![]);
     for (thing, leaves) in talks.into_iter().zip([true, false]) {
+        w.look_at(thing).await;
         w.say(thing, "runs one of the store").await;
         w.until("it runs one", |w| w.ends(thing).len() == 1).await;
         let said = w.words(thing).concat();
@@ -360,6 +362,13 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
             asks.until(Stays::Leaves).await;
             work.engine.wait().unwrap();
         } else {
+            // The next engine ends what this one has written down, and nothing that only looks like it.
+            let left = work.folder().join("left.json");
+            let end = Instant::now() + Duration::from_secs(20);
+            while !std::fs::read_to_string(&left).is_ok_and(|it| it.contains(&id.to_string())) {
+                assert!(Instant::now() < end, "{:?} and not {id}", std::fs::read_to_string(&left));
+                w.wait(20).await;
+            }
             work.kill();
         }
         let between = lives(id);

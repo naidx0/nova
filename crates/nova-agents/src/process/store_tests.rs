@@ -19,6 +19,11 @@ fn asleep() -> std::process::Child {
     it.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn().unwrap()
 }
 
+fn asks_for_a_console() -> std::process::Child {
+    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    std::process::Command::new(winget().unwrap()).creation_flags(CREATE_SUSPENDED | CREATE_NEW_CONSOLE).spawn().unwrap()
+}
+
 /// Not a test: the agent of the tests below, and its commands. Each line that the agent hears is how it is to start one.
 #[test]
 fn plays_an_agent_or_its_command() {
@@ -35,6 +40,8 @@ fn plays_an_agent_or_its_command() {
             for line in std::io::stdin().lines() {
                 match serde_json::from_str::<String>(&line.unwrap()).unwrap().as_str() {
                     "itself" => println!("{}", asleep().id()),
+                    // One of the Store for the person, as `start pwsh` does it: with a console of its own.
+                    "console" => println!("{}", asks_for_a_console().id()),
                     other => _ = command(other),
                 }
             }
@@ -259,6 +266,7 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
     under[1..].iter().for_each(|id| _ = ends.with(*id));
     // That one is in no job of ours and nobody stands over it, as with any of the Store that `start` has opened.
     until("its window is not there", || shown(session).contains(&under[2])).await;
+    assert_eq!((runs::kind(under[2]), runs::kind(under[1])), (Some(2), Some(3)), "a file says what it is made for");
     let helper = starts(&mut it, "goes", &mut ends).await;
     let named: Vec<_> = it.commands(&keep).unwrap();
     assert!(has(&named, helper) && !under.iter().any(|id| has(&named, *id)), "{named:?}");
@@ -268,11 +276,16 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
     drop(it);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(under.map(lives), [true; 3], "the end of the agent ended it");
+    // One of which nobody knows who started it is named, and the person can end it.
     let left = ends.with(said("goes", Some(session), 1)[0]);
     let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
     assert!(has(&all, left) && !under.iter().any(|id| has(&all, *id)), "{all:?}");
     assert!(all.iter().all(runs::stop));
-    assert_eq!((under.map(lives), lives(left)), ([true; 3], false), "the next engine ended it");
+    assert_eq!((under.map(lives), lives(left)), ([true; 3], false), "it ended with that one");
+    // An engine that was killed wrote this down before anybody saw a window.
+    let ids = under.map(|id| (id, runs::born(id).unwrap()));
+    runs::end_those(&ids[2..]);
+    assert_eq!(under.map(lives), [true; 3], "the next engine ended it");
 }
 
 /// The agent of these has just begun, and nobody has looked at anything yet.
@@ -419,6 +432,24 @@ async fn what_the_person_started_in_a_terminal_that_an_agent_had_opened_is_their
     let named = has(&it.commands(&keep).unwrap(), id);
     assert!(it.stop_commands(&keep).await);
     assert_eq!((named, lives(id)), (false, true), "a Stop ended what the person had started. Its word: {word:?}");
+}
+
+/// This one the agent started itself, so whose it is nobody has to guess. What it is for decides.
+#[tokio::test]
+async fn one_of_the_store_with_a_console_of_its_own_is_the_persons() {
+    if winget().is_none() {
+        return;
+    }
+    let (mut ends, (_, mut it, keep)) = (Ends(vec![]), rests().await);
+    let (mine, its) = (starts(&mut it, "console", &mut ends).await, starts(&mut it, "itself", &mut ends).await);
+    let all = it.commands(&keep).unwrap();
+    assert!(has(&all, its) && !has(&all, mine), "{all:?}");
+    assert!(it.stop_commands(&keep).await);
+    until("its own lives on", || !lives(its)).await;
+    assert!(lives(mine), "a Stop ended it");
+    drop(it);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(lives(mine), "the end of the agent ended it");
 }
 
 /// Nobody looked meanwhile.

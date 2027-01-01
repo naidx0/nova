@@ -24,7 +24,7 @@ fn omp(version: Option<&str>, models: &[&str]) -> Value {
 }
 
 /// The first question with its answers, and what OMP asks.
-const PLANS: [&str; 7] = [
+const PLANS: [&str; 8] = [
     "Which plan do you have?",
     "OMPAll your plans, or a free modelRecommended",
     "Claude CodeClaude",
@@ -32,6 +32,7 @@ const PLANS: [&str; 7] = [
     "AntigravityGoogle AI",
     "Grok BuildSuperGrok",
     "OpenCodeFree models",
+    "I have Nova on another computer",
 ];
 const USES: [&str; 8] = [
     "What should OMP use?",
@@ -298,15 +299,20 @@ fn omp_stands_over_the_six_and_none_of_these_is_larger() {
     });
     for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0), (480.0, 400.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
-        s.until("the question", |s| s.all(".minute-plan").len() == 7);
+        s.until("the question", |s| s.all(".minute-plan").len() == 8);
         s.run(400.0);
         let all: Vec<_> = s.all(".minute-plan").into_iter().map(|it| s.rect(it)).collect();
-        let (omp, six) = (all[0], &all[1..]);
+        let (omp, six, other) = (all[0], &all[1..7], all[7]);
         assert!(six.iter().all(|it| it[2..] == six[0][2..]), "{all:?}");
         assert!(six.chunks(3).all(|row| row.iter().all(|it| it[1] == row[0][1])), "{all:?}");
         assert!(omp[1] < six[0][1] && six[0][1] < six[3][1], "at {wide}: {all:?}");
         let (left, right) = (six[0][0], six[2][0] + six[2][2]);
         assert!((omp[0] - left).abs() < 1.0 && (omp[0] + omp[2] - right).abs() < 1.0, "at {wide}: {all:?}");
+        // Whoever has Nova already finds that under the plans, as wide as they are, and nothing is under the edge.
+        assert!((other[0] - left).abs() < 1.0 && (other[0] + other[2] - right).abs() < 1.0, "at {wide}: {all:?}");
+        assert!(other[1] >= six[5][1] + six[5][3], "at {wide}: {all:?}");
+        let (first, last) = (s.rect(s.one(".fresh-asks")), s.rect(s.one(".minute-else")));
+        assert!(first[1] >= 0.0 && last[1] + last[3] <= high, "{wide} x {high}: {first:?} {last:?}");
         // What each says is in it, also in the least window.
         for it in s.all(".minute-plan span") {
             let (says, its) = (s.rect(it), s.rect(s.window.ui.closest(it, ".minute-plan").unwrap()));
@@ -335,19 +341,18 @@ fn an_answer_is_taken_with_its_number() {
             std::fs::write(data.join("absent"), "").unwrap();
             agents(data, &devin(None, None));
         });
-        s.until("the question", |s| s.all(".minute-plan").len() == 7);
+        s.until("the question", |s| s.all(".minute-plan").len() == 8);
         s
     };
     let mut s = nobody();
-    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6", "7"], "as one reads them");
-    assert_eq!(s.says(".minute-else .minute-key"), "8");
+    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6", "7", "8"], "as one reads them");
+    assert_eq!(s.says(".minute-else .minute-key"), "9");
     s.key(Key::Char('2'), Modifiers { primary: true, ..Default::default() });
     s.run(300.0);
     assert_eq!(minute(&s)[0], PLANS[0], "that is the second tab");
-    s.key(Key::Char('9'), Default::default());
     s.key(Key::Enter, Default::default());
     s.run(300.0);
-    assert_eq!(minute(&s)[0], PLANS[0], "nothing has that number, and Nova takes none by itself");
+    assert_eq!(minute(&s)[0], PLANS[0], "Nova takes none by itself");
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
     assert_eq!(minute(&s), ["Installing Claude Code", "Another plan"]);
@@ -357,11 +362,30 @@ fn an_answer_is_taken_with_its_number() {
     assert_eq!(minute(&s)[0], "Installing Claude Code");
 
     let mut s = nobody();
-    s.key(Key::Char('8'), Default::default());
+    s.key(Key::Char('9'), Default::default());
     s.until("the list of agents", |s| !s.all(".shop").is_empty());
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
     assert!(s.window.nova.see::<super::Minute>().brings.is_none(), "what lies over the question has the keys");
+}
+
+/// Who has Nova already wants to go on with that and not to choose a plan again: one answer, and then the field for the link.
+#[test]
+fn who_has_nova_on_another_computer_is_led_straight_to_the_field_for_its_link() {
+    use stencil_ui::Key;
+    for by_key in [true, false] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &devin(None, None));
+        });
+        s.until("the question", |s| !s.all("#has-nova").is_empty());
+        if by_key { s.key(Key::Char('8'), Default::default()) } else { s.press("#has-nova") }
+        s.until("the field", |s| !s.all("#join-link").is_empty());
+        s.run(300.0);
+        assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")), "one pastes at once");
+        s.types("nova");
+        assert_eq!(s.window.ui.input_value(s.one("#join-link")), "nova");
+    }
 }
 
 /// What OMP is to use is asked in the same way. The quiet button there leads back, and Escape leaves.
@@ -379,6 +403,9 @@ fn enter_takes_the_one_button_and_the_quiet_one_goes_back() {
     let mut s = with(omp(Some("19.9.0"), &[]));
     assert_eq!(minute(&s), USES);
     assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6"]);
+    s.key(Key::Char('9'), Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), USES, "nothing has that number");
     s.press(".minute-other");
     s.run(300.0);
     assert_eq!(minute(&s), PLANS);

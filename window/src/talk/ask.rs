@@ -216,11 +216,15 @@ fn has_numbers(nova: &Nova, thing: ThingId, q: &Question) -> bool {
     !q.many && !q.allows && (q.choices.len() > 1 || nova.desk.nova() == Some(thing))
 }
 
-/// The answer that is typed as it is called, or by its number. It lights up, and Enter gives it: not the digit itself, because
-/// "21:30 is better" begins with one too. Where the answers are numbers themselves only their names count.
+/// The answer that is typed as it is called, or by its number, and to a step that asks for leave a yes or a no in words. It
+/// lights up, and Enter gives it: not the digit itself, because "21:30 is better" begins with one too. Where the answers are
+/// numbers themselves only their names count.
 fn typed(nova: &Nova, thing: ThingId, to: ThingId, q: &Question) -> Option<Answer> {
+    if q.wants.is_some() {
+        return q.means(nova.desk.paper(to).text);
+    }
     let (text, mut all) = (nova.desk.paper(to).text.trim().to_lowercase(), gives(nova, q));
-    if text.is_empty() || q.many || q.wants.is_some() && nova.desk.nova() != Some(thing) {
+    if text.is_empty() || q.many {
         return None;
     }
     let called = all.iter().position(|it| it.0.to_lowercase() == text);
@@ -373,7 +377,7 @@ fn answers(doc: &mut Document, at: NodeId, nova: &Nova, give: Give, q: &Question
                     </button>
                 }
                 if let Some(says) = q.always {
-                    <button class="act bare always" on:click={press(move |n| give.answer(n, Answer::AllowAlways))}>{says}</button>
+                    <button class="act bare always" class:lit-one={lit == Some(Answer::AllowAlways)} on:click={press(move |n| give.answer(n, Answer::AllowAlways))}>{says}</button>
                 }
             </div>
             if !ticks.is_empty() {
