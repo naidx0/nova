@@ -482,6 +482,8 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// The line that was pressed last, and the step that it gave its place to.
+    gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
     lines_of_one: RefCell<HashMap<RowId, RowId>>,
     /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
@@ -1285,8 +1287,10 @@ impl Chat {
         // A line with one step alone says what that one says, and opens it where it stands.
         let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
         if let Some(one) = one {
-            return self.unfold(one);
+            self.unfold(one);
+            return self.gave_place = Some((id, one));
         }
+        self.gave_place = None;
         // What several steps say in one row opens into those steps, and each of them as a row of its own does.
         let id = match self.made(id) {
             Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
@@ -1633,6 +1637,11 @@ impl Chat {
         let Some(last) = here.last() else { return false };
         self.taken = self.item(last.item.id).map(|it| (last.item.at, it.rev));
         true
+    }
+
+    /// The line that was pressed last, when it had one step alone, and that step.
+    pub fn gave_place(&self) -> Option<(RowId, RowId)> {
+        self.gave_place
     }
 
     /// A step stands closed until it is pressed.

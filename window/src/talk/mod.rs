@@ -392,6 +392,8 @@ pub struct Talk {
     pressed: Option<(NodeId, f32, f32)>,
     /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
     line_row: Option<RowId>,
+    /// Its line stood for one step alone, and that step takes its place: its row is another one, and nothing is known of that yet.
+    gave_place: bool,
     /// That row goes from where its line stood: how far down in it that is can be another then.
     by_line: Option<RowId>,
     /// Until then the line that was shut gets lower, and what it leaves free under the talk stays free: else all would come down,
@@ -822,7 +824,8 @@ impl Talk {
 
     /// The line that was pressed last, in the row that took the place of its own.
     fn finds_line(&mut self, doc: &Document) {
-        let gone = |it: NodeId| !doc.is_attached(it);
+        let other = std::mem::take(&mut self.gave_place);
+        let gone = |it: NodeId| other || !doc.is_attached(it);
         let (pressed, opened) = (self.pressed.map(|it| it.0), self.eye.opened.get());
         if !pressed.or(opened).is_some_and(gone) {
             return;
@@ -1151,6 +1154,12 @@ impl Area for Talk {
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
             self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
+            let step = nova.desk.gave_place(thing).filter(|it| self.line_row == Some(it.0));
+            self.gave_place = step.is_some();
+            if self.gave_place {
+                opened::takes_turn(doc);
+            }
+            self.line_row = step.map(|it| it.1).or(self.line_row);
             self.by_line = self.line_row.filter(|_| !did.is_some_and(|it| it.leaves));
             // A key opens without movement, but a card is answered by key as by hand.
             let still =
@@ -1158,9 +1167,11 @@ impl Area for Talk {
             self.lines = if still { vec![] } else { self.lines(doc) };
             self.after = (self.lines.last().map_or(0.0, |it| it.2 + it.3), vec![]);
             // Where one sees them, also on their way: a row that changes gets another node.
-            for (_, node, y, _) in &mut self.lines {
+            for (id, node, y, _) in &mut self.lines {
                 *y = doc.rect(*node).raw().y;
                 crate::glide::forgets(doc, *node);
+                // The step comes from where its line stood, and not the line that another one leaves there.
+                *id = step.filter(|it| it.0 == *id).map_or(*id, |it| it.1);
             }
         }
         if let Some(did) = did {

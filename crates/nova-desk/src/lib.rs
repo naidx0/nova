@@ -3607,6 +3607,12 @@ impl Desk {
         }
     }
 
+    /// The line that was pressed last, when it had one step alone, and that step: it stands where the line stood. The row of the line
+    /// can be there all the same, for another step of its part.
+    pub fn gave_place(&self, thing: ThingId) -> Option<(RowId, RowId)> {
+        self.chat(thing)?.gave_place()
+    }
+
     /// When the program of this session made its memory shorter last, as far as that is here.
     pub fn shortened(&self, thing: ThingId) -> Option<Ms> {
         let is = |it: &&nova_model::Item| matches!(&it.body, Body::Note(it) if it == nova_model::SHORTENED);
