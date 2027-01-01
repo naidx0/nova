@@ -1,0 +1,282 @@
+//! What the other computers of the person have and this one has not, in one line for each of them, with one press: plugins,
+//! services, skills, extensions, settings and passwords. Whoever wants to see all of it before chooses, and what came goes
+//! again with one press.
+//!
+//! The line stands wherever somebody comes for it: under "Next" in Connections, once on the first page after this computer was
+//! paired, in "Set up this computer", and on the page of that computer. Passwords have a way of their own behind it
+//! (`pages/crossing.rs`), because the other computer asks who sits there.
+
+use std::collections::{BTreeSet, HashSet};
+use std::rc::Rc;
+
+use nova_desk::carry::{Carrying, Head, Is, Next};
+use nova_desk::{HERE, Reach, words};
+use nova_model::carry::Ticked;
+use nova_model::computer::Kind;
+use stencil_ui::{Document, NodeId, ui};
+
+use crate::float::{Ask, Group, Pick, Picks, Ticks, Yes};
+use crate::nova::Nova;
+use crate::pages::{crossing, extensions};
+use crate::press::press;
+use crate::start::Icon;
+
+/// Under the second press of a double one stands something else by then, so it takes nothing away.
+const TWICE: f64 = 0.5;
+/// So many stand there without a press.
+const FEW: usize = 8;
+
+#[derive(Default)]
+struct Looked {
+    /// The computers that were asked since somebody looks at this.
+    asked: HashSet<String>,
+    /// When one of these lines was pressed last.
+    pressed: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Does {
+    /// It brings all that is new there.
+    All,
+    Things(Next),
+    Passwords(&'static str),
+}
+
+impl Does {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::All => Next::Bring.says(),
+            Self::Things(next) => next.says(),
+            Self::Passwords(says) => says,
+        }
+    }
+}
+
+pub struct Line {
+    pub road: String,
+    pub name: String,
+    pub made: Kind,
+    pub says: String,
+    /// It is of the passwords alone, and beside it can stand one for all else.
+    pub passwords: bool,
+    /// What the press does.
+    pub next: Option<Does>,
+    pub came: bool,
+    pub works: bool,
+    /// All passwords are known here, and a press asks for them once more.
+    pub old: bool,
+    /// Else it is only for somebody who sets this computer up.
+    news: bool,
+    chooses: bool,
+}
+
+/// By computer. While the person has pressed nothing so far, all that one has is one line.
+pub fn lines(nova: &Nova) -> Vec<Line> {
+    let (d, mut all, mut passwords) = (&nova.desk, vec![], crossing::lines(nova));
+    for (at, it) in d.own_computers() {
+        let Some(road) = it.road.filter(|road| *road != HERE) else { continue };
+        let line = |says: String, next, chooses| Line {
+            road: road.into(),
+            name: d.nick(at),
+            made: it.made,
+            says,
+            passwords: false,
+            next,
+            came: false,
+            works: false,
+            old: false,
+            news: true,
+            chooses,
+        };
+        let things = d.carry_line(road);
+        let brings = things.as_ref().is_some_and(|it| it.next == Some(Next::Bring));
+        let own = passwords.iter().position(|it| it.road == road).map(|at| passwords.remove(at));
+        if let Some(own) = own.as_ref().filter(|it| brings && it.is_new()) {
+            let says = [d.carry_new(road), vec![own.says.clone()]].concat();
+            all.push(line(words::and(says), Some(Does::All), true));
+            continue;
+        }
+        if let Some(it) = things {
+            let is = d.carrying(road).map(|it| &it.is);
+            let (came, works) = (is == Some(&Is::Came), is == Some(&Is::Comes));
+            all.push(Line { came, works, ..line(it.words, it.next.map(Does::Things), brings) });
+        }
+        if let Some(it) = own {
+            let news = it.knows && !it.old && (it.next.is_some() || it.came);
+            let (came, old, next) = (it.came, it.old, it.next.map(Does::Passwords));
+            all.push(Line { passwords: true, came, old, news, ..line(it.says, next, false) });
+        }
+    }
+    all
+}
+
+fn news(nova: &Nova) -> Vec<Line> {
+    lines(nova).into_iter().filter(|it| it.news).collect()
+}
+
+/// Something is new on another computer, or came just now.
+pub fn any(nova: &Nova) -> bool {
+    !news(nova).is_empty()
+}
+
+/// All of it that is news, each with its press.
+pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    draws(doc, at, &news(nova), "over")
+}
+
+fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str) -> NodeId {
+    ui!(retain doc, at =>
+        <div>
+            for (n, it) in all.iter().enumerate(), key = (it.road.clone(), it.passwords) {
+                <div class="whole-over">
+                    <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
+                    if it.chooses { <button id={format!("{id}-choose-{n}")} class="act bare" on:click={press({ let road = it.road.clone(); move |n| chooses(n, &road) })}>"Choose"</button> }
+                    if let Some(does) = it.next { <button id={format!("{id}-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| goes(n, &road, does) })}>{does.says()}</button> }
+                </div>
+            }
+        </div>
+    )
+}
+
+/// On the page of such a computer: the same line. When nothing is new there one chooses from what it has all the same, and
+/// what came goes again from here for as long as it can.
+pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) -> NodeId {
+    let d = &nova.desk;
+    let all: Vec<_> = news(nova).into_iter().filter(|it| it.road == road).collect();
+    let things = all.iter().find(|it| !it.passwords && !it.works);
+    let here = d.own_computers().iter().any(|(h, it)| *h == at && it.reach == Reach::Here);
+    let chooses_too = here && things.is_none() && !all.iter().any(|it| it.works);
+    let back = d.carried(road).filter(|_| all.iter().all(|it| it.next != Some(Does::Things(Next::Back))));
+    ui!(retain doc, node =>
+        <div>
+            <div>{|doc: &mut Document, at| draws(doc, at, &all, "its")}</div>
+            if chooses_too || back.is_some() {
+                <div class="centre-ways">
+                    if chooses_too { <button id="its-choose" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| looks(n, &road) })}>{Next::Bring.says()}</button> }
+                    if let Some(many) = back { <button id="its-back" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| takes_back(n, &road) })}>{format!("{} {many}", Next::Back.says())}</button> }
+                </div>
+            }
+        </div>
+    )
+}
+
+/// The press on such a line.
+pub fn goes(nova: &mut Nova, road: &str, does: Does) {
+    let clock = nova.clock;
+    let last = nova.quiet::<Looked>().pressed.replace(clock);
+    match does {
+        Does::All => {
+            crossing::bring(nova, road);
+            extensions::brings_over(nova, road, None);
+        }
+        Does::Passwords(_) => crossing::bring(nova, road),
+        Does::Things(Next::Bring) => extensions::brings_over(nova, road, None),
+        Does::Things(Next::Cancel) => nova.desk.carry_shut(road),
+        Does::Things(Next::Again) => asks(nova, road, true),
+        Does::Things(Next::Back) if last.is_some_and(|last| clock - last < TWICE) => {}
+        Does::Things(Next::Back) => takes_back(nova, road),
+    }
+}
+
+fn takes_back(nova: &mut Nova, road: &str) {
+    extensions::takes_back(nova, road);
+    nova.quiet::<Looked>().asked.remove(road);
+}
+
+fn asks(nova: &mut Nova, road: &str, pressed: bool) {
+    let fits = extensions::fits(nova);
+    nova.desk.carry_from(road, fits, pressed);
+}
+
+/// Before each picture: who looks at this wants to know what there is, once for each computer until they come again.
+pub fn turn(nova: &mut Nova) {
+    if !crossing::in_sight(nova) {
+        if !nova.see::<Looked>().asked.is_empty() {
+            nova.quiet::<Looked>().asked.clear();
+            nova.desk.carry_seen();
+        }
+        return;
+    }
+    let (all, asked) = (nova.desk.own_computers(), &nova.see::<Looked>().asked);
+    // The engine here is who asks.
+    if !all.iter().any(|(_, it)| it.road == Some(HERE) && it.reach == Reach::Here) {
+        return;
+    }
+    let new = all.iter().filter(|(_, it)| it.reach == Reach::Here).filter_map(|(_, it)| it.road);
+    let new: Vec<_> = new.filter(|road| *road != HERE && !asked.contains(*road)).map(str::to_owned).collect();
+    for road in new {
+        asks(nova, &road, false);
+        nova.quiet::<Looked>().asked.insert(road);
+    }
+}
+
+/// All that it has for this computer, also when nothing of it is new. What one does not know yet is asked for first.
+fn looks(nova: &mut Nova, road: &str) {
+    match nova.desk.carrying(road).is_some_and(|it| it.is == Is::There && !it.heads().is_empty()) {
+        true => chooses(nova, road),
+        false => asks(nova, road, true),
+    }
+}
+
+fn groups(nova: &Nova, it: &Carrying) -> Picks {
+    let d = &nova.desk;
+    let one = |(head, lines): (Head, Vec<&nova_desk::carry::Line>)| Group {
+        name: head.says(),
+        ticks: match head {
+            Head::More => Ticks::Each,
+            Head::Stays => Ticks::No,
+            _ => Ticks::All,
+        },
+        open: head != Head::Stays && lines.len() <= FEW,
+        all: lines
+            .into_iter()
+            .map(|line| Pick { name: line.it.name.clone(), under: d.carry_says(it, line), on: d.carry_is_new(line) })
+            .collect(),
+    };
+    Picks(it.heads().into_iter().map(one).collect())
+}
+
+/// Each with a tick, what is new has one. Whoever takes it away is not offered that again.
+fn chooses(nova: &mut Nova, road: &str) {
+    let d = &nova.desk;
+    let Some(it) = d.carrying(road) else { return };
+    let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(|it| (it.tick(), d.carry_is_new(it))).collect();
+    let (title, picks) = (format!("Bring over from {}", it.from), groups(nova, it));
+    let new = || crossing::lines(nova).iter().any(|it| it.road == road && it.is_new());
+    let along = new().then_some("The passwords too");
+    let no = all.iter().any(|it| it.1).then(|| {
+        let (all, road) = (all.clone(), road.to_owned());
+        let does = move |n: &mut Nova| leaves(n, &road, all.iter().filter(|it| it.1).map(|it| it.0.clone()), true);
+        ("Leave them", Rc::new(does) as Rc<dyn Fn(&mut Nova)>)
+    });
+    let road = road.to_owned();
+    let does = move |n: &mut Nova, yes: Yes| {
+        let on: BTreeSet<_> = yes.picks.on().into_iter().collect();
+        let (takes, other): (Vec<_>, Vec<_>) = all.into_iter().enumerate().partition(|it| on.contains(&it.0));
+        let takes: Vec<Ticked> = takes.into_iter().map(|it| it.1.0).collect();
+        let passwords = yes.along;
+        yes.leaves(n);
+        extensions::brings_over(n, &road, Some(&takes));
+        leaves(n, &road, other.into_iter().filter(|it| it.1.1).map(|it| it.1.0), along.is_some() && !passwords);
+        if passwords && crossing::lines(n).iter().any(|it| it.road == road && it.is_new()) {
+            crossing::bring(n, &road);
+        }
+    };
+    nova.yes_or_no(Ask {
+        sign: Icon::ArrowDown,
+        title,
+        along,
+        picks: Some(picks),
+        yes: Next::Bring.says(),
+        no,
+        does: Box::new(does),
+        ..Ask::default()
+    });
+}
+
+fn leaves(nova: &mut Nova, road: &str, all: impl Iterator<Item = Ticked>, passwords: bool) {
+    nova.desk.carry_leaves(all.collect());
+    if passwords {
+        crossing::leaves(nova, road);
+    }
+}

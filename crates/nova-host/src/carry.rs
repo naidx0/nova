@@ -18,6 +18,7 @@ use nova_model::{
 };
 use nova_store::{Keep, no};
 use std::{
+    collections::{HashMap, hash_map::Entry},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -141,7 +142,18 @@ impl Host {
                 let mut pipe = Pipe::opens(&self.peer(&road).await?).await?;
                 let (_, all) = lists(&mut pipe).await?;
                 let host = self.clone();
-                let looks = move || all.into_iter().map(|it| host.beside(it)).collect::<Came<Vec<_>>>();
+                let looks = move || {
+                    // Each kind is read once, and not for every one of the other computer.
+                    let mut own = HashMap::new();
+                    let mut one = |it: Carried| {
+                        let own = match own.entry(it.kind) {
+                            Entry::Occupied(own) => own.into_mut(),
+                            Entry::Vacant(own) => own.insert(host.own(it.kind)?),
+                        };
+                        host.beside(it, own)
+                    };
+                    all.into_iter().map(&mut one).collect::<Came<Vec<_>>>()
+                };
                 spawn_blocking(looks)
                     .await
                     .map_err(|_| failed("Nova could not look at this computer."))?
@@ -156,26 +168,28 @@ impl Host {
         all.into_iter().find(|it| it.id == road).ok_or_else(|| no(NoCode::Missing, NOT_PAIRED))
     }
 
+    /// All of this kind that is here. A service is looked for by what it starts, and not in a list.
+    fn own(self: &Arc<Self>, kind: Carries) -> Came<Vec<Carried>> {
+        match kind {
+            Carries::Plugin => self.carried_plugins(),
+            Carries::Skill => Ok(self.carried_skills()),
+            Carries::Service => Ok(vec![]),
+            Carries::Extension | Carries::Setting => self.said_by_windows(),
+        }
+    }
+
     /// How one of the other computer stands to what is here now.
-    fn beside(self: &Arc<Self>, it: Carried) -> Came<Coming> {
+    fn beside(self: &Arc<Self>, it: Carried, own: &[Carried]) -> Came<Coming> {
         if let Some(why) = it.stays.clone() {
             return Ok(Coming { it, beside: Beside::Stays(why) });
         }
-        let had = |all: Vec<Carried>| {
-            let had = all.into_iter().find(|had| (had.kind, &had.key) == (it.kind, &it.key))?;
-            Some(if had.stamp == it.stamp { Beside::Same } else { Beside::Other(had.at) })
-        };
-        let known = match it.kind {
-            Carries::Plugin => had(self.carried_plugins()?),
-            Carries::Skill => had(self.carried_skills()),
-            Carries::Service => None,
-            Carries::Extension | Carries::Setting => had(self.said_by_windows()?).or(Some(Beside::Missing)),
-        };
-        let beside = match (known, it.kind) {
-            (Some(known), _) => known,
+        let beside = match (own.iter().find(|had| (had.kind, &had.key) == (it.kind, &it.key)), it.kind) {
+            (Some(had), _) if had.stamp == it.stamp => Beside::Same,
+            (Some(had), _) => Beside::Other(had.at),
             (None, Carries::Plugin) => self.plugin_beside(&it)?,
             (None, Carries::Skill) => self.skill_beside(&it)?,
-            (None, _) => self.service_beside(&it)?,
+            (None, Carries::Service) => self.service_beside(&it)?,
+            (None, Carries::Extension | Carries::Setting) => Beside::Missing,
         };
         let lacks = if beside == Beside::Missing { crate::servers::carries::lacks(&it.starts) } else { None };
         Ok(Coming { it, beside: lacks.map_or(beside, Beside::Stays) })
@@ -214,8 +228,9 @@ impl Host {
 
     async fn lands(self: &Arc<Self>, pipe: &mut Pipe, it: Carried, one: &Ticked) -> Came<Option<Uuid>> {
         // Once more, and now: something else may have come since the list was drawn.
-        let (host, own) = (self.clone(), it.clone());
-        let looked = spawn_blocking(move || host.beside(own)).await.map_err(|_| failed(ANOTHER))??;
+        let (host, one_more) = (self.clone(), it.clone());
+        let looks = move || host.beside(one_more, &host.own(it.kind)?);
+        let looked = spawn_blocking(looks).await.map_err(|_| failed(ANOTHER))??;
         match looked.beside {
             Beside::Missing if is_windows(it.kind) => return Err(no(NoCode::Invalid, ANOTHER)),
             Beside::Missing => {}

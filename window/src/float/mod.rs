@@ -32,7 +32,7 @@ pub mod tests;
 pub mod tidied_tests;
 mod yes;
 
-pub use picks::{Group, Pick, Picks};
+pub use picks::{Group, Pick, Picks, Ticks};
 pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");

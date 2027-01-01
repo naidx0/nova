@@ -12,9 +12,22 @@ use crate::unroll::rolls;
 #[derive(Clone, Default)]
 pub struct Picks(pub Vec<Group>);
 
+/// What of a group one can take away or add.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Ticks {
+    /// Each of them, and all at once.
+    #[default]
+    All,
+    /// Each by itself: nobody adds these by a press for many.
+    Each,
+    /// None. They cannot go, and each says why.
+    No,
+}
+
 #[derive(Clone)]
 pub struct Group {
     pub name: &'static str,
+    pub ticks: Ticks,
     /// One sees what is in it.
     pub open: bool,
     pub all: Vec<Pick>,
@@ -30,6 +43,11 @@ pub struct Pick {
 impl Group {
     fn many(&self) -> usize {
         self.all.iter().filter(|it| it.on).count()
+    }
+
+    fn says(&self) -> String {
+        let (on, all) = (self.many(), self.all.len());
+        if on == all || self.ticks == Ticks::No { all.to_string() } else { format!("{on} of {all}") }
     }
 }
 
@@ -58,7 +76,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
             for (g, group) in picks.0.iter().enumerate(), key = g {
                 <div class="yes-group">
                     <div class="yes-group-top">
-                        <button id={format!("yes-group-{g}")} class="yes-along" role="checkbox" disabled={still}
+                        if group.ticks == Ticks::All { <button id={format!("yes-group-{g}")} class="yes-along" role="checkbox" disabled={still}
                             aria-checked={if group.many() == 0 { "false" } else if group.many() == group.all.len() { "true" } else { "mixed" }}
                             on:click={press(move |n| changes(n, g, |it| {
                                 let on = it.many() == 0;
@@ -66,8 +84,11 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
                             }))}>
                             {|doc: &mut Document, at| tick(doc, at, group.many() > 0)}
                             <span class="yes-pick-name">{group.name}</span>
-                            <span class="yes-many digits">{if group.many() == group.all.len() { group.all.len().to_string() } else { format!("{} of {}", group.many(), group.all.len()) }}</span>
-                        </button>
+                            <span class="yes-many digits">{group.says()}</span>
+                        </button> } else { <p class="yes-along yes-still">
+                            <span class="yes-pick-name">{group.name}</span>
+                            <span class="yes-many digits">{group.says()}</span>
+                        </p> }
                         <button id={format!("yes-show-{g}")} class="act bare" aria-expanded={group.open.to_string()} on:click={press(move |n| changes(n, g, |it| it.open = !it.open))}>
                             {if group.open { "Hide" } else { "Show" }}</button>
                     </div>
@@ -81,14 +102,19 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
 fn within(doc: &mut Document, at: NodeId, g: usize, group: &Group, still: bool) -> NodeId {
     ui!(retain doc, at =>
         <div class="yes-group-in">
-            for (n, pick) in group.all.iter().enumerate(), key = n {
+            if group.ticks == Ticks::No { for (n, pick) in group.all.iter().enumerate(), key = n {
+                <p class="yes-along yes-still">
+                    <span class="yes-pick-name fades">{&pick.name}</span>
+                    <span class="yes-pick-under fades">{&pick.under}</span>
+                </p>
+            } } else { for (n, pick) in group.all.iter().enumerate(), key = n {
                 <button id={format!("yes-pick-{g}-{n}")} class="yes-along" role="checkbox" disabled={still} aria-checked={pick.on.to_string()}
                     on:click={press(move |nova| changes(nova, g, |it| if let Some(it) = it.all.get_mut(n) { it.on = !it.on }))}>
                     {|doc: &mut Document, at| tick(doc, at, pick.on)}
                     <span class="yes-pick-name fades">{&pick.name}</span>
                     <span class="yes-pick-under fades">{&pick.under}</span>
                 </button>
-            }
+            } }
         </div>
     )
 }

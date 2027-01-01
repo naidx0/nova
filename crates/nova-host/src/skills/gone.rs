@@ -434,7 +434,7 @@ impl Host {
         workspace: WorkspaceId,
         skill: &SkillId,
     ) -> Result<(), No> {
-        let project = self.skill_project(workspace)?;
+        let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
         if let Some(before) = self.gone(id)? {
             if before.skill != *skill {
@@ -449,8 +449,9 @@ impl Host {
             return Err(stays(&comes_with(&plugin)));
         }
         let base = match skill {
+            // It is there for all projects, and goes where there is none as well.
             SkillId::Home(_) => self.home.clone().ok_or_else(missing)?,
-            SkillId::Project(_) => project.clone(),
+            SkillId::Project(_) => project.clone()?,
         };
         let (_, whole) = found(&base, skill)?;
         let mut bases = self
@@ -459,7 +460,7 @@ impl Host {
                 all.iter().map(|it| tools::folder_of(self, w, it.id)).collect::<nova_store::Result<Vec<_>>>()
             })
             .map_err(crate::failed)?;
-        bases.retain(|it| *it == project || !far(it));
+        bases.retain(|it| project.as_ref().is_ok_and(|own| own == it) || !far(it));
         bases.extend(self.home.clone());
         bases.sort();
         bases.dedup();
