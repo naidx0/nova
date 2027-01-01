@@ -384,6 +384,24 @@ fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
     assert!(!s.text().contains("Heard Allow"), "{}", s.text());
 }
 
+/// Who writes "do not allow" has "do" in the box on the way, and Enter comes too early at times.
+#[test]
+fn on_the_way_to_a_no_nothing_ever_says_allow() {
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    let mut lit = vec![];
+    for letter in "do not allow".chars() {
+        s.types(&letter.to_string());
+        s.run(50.0);
+        lit.push(s.each(".question .lit-one"));
+    }
+    assert_eq!(lit.pop().unwrap(), ["Do not allow"]);
+    assert!(lit.iter().all(Vec::is_empty), "{lit:?}");
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
