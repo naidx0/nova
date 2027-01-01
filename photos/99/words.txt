@@ -1,0 +1,2 @@
+A finished step folds away
+What is done becomes one short line, so you see what runs now and then the answer, and one press shows every step again.
