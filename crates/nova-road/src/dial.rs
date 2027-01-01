@@ -37,10 +37,15 @@ pub(crate) const SPARE: Duration = Duration::from_secs(3);
 pub(crate) const JOIN_LIMIT: Duration = Duration::from_secs(180);
 pub(crate) const PREFIX: &str = "nova://join/#";
 
+pub(crate) fn six(digits: &str) -> io::Result<()> {
+    let six = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit());
+    if six { Ok(()) } else { Err(refused(())) }
+}
+
 pub(crate) fn parse(link: &str, digits: &str) -> io::Result<(EndpointId, Handle)> {
     let (host, id) = link.strip_prefix(PREFIX).and_then(|v| v.split_once('.')).ok_or_else(|| refused(()))?;
-    let six = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit());
-    if !six || host.len() != 64 || id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    six(digits)?;
+    if host.len() != 64 || id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(refused(()));
     }
     Ok((host.parse().map_err(refused)?, u128::from_str_radix(id, 16).map_err(refused)?.to_be_bytes()))
