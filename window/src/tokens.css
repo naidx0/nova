@@ -110,6 +110,8 @@
      page the box has the ground that it has when it is solid. */
   --writes: rgb(55 55 55); --writes-quiet: #b0b0b0; --writes-filter: blur(12px) brightness(1.8) saturate(2) brightness(0.32);
   --writes-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 11%);
+  /* Round a picture of a page or a program, in every look: seen on a black page, and no frame on a white one. */
+  --shot-edge: inset 0 0 0 var(--thin) rgb(255 255 255 / 18%);
   /* Over a page of the browser, which is no part of the picture that the kit blurs. */
   --over-web: color-mix(in srgb, var(--solid) 90%, transparent); --card-fill: var(--clear-fill);
   /* The ground of a question. In a talk there is only the page behind it, so there it blurs nothing. At the box the talk is, and

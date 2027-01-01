@@ -423,10 +423,14 @@
 .in-story .seen-strip .seen-tile { flex: none; width: 118px; }
 /* What an agent has in front of it, as wide as the words. Its place has its size before there is a picture. */
 .sees .work-head { height: 28px; font: var(--second); }
+/* What it does there ends where the picture ends, so the name takes no more than it needs. */
+.in-story .sees .work-head > .work-line { flex: 0 1 auto; width: auto; }
 .sees-does { flex: 1; min-width: 0; display: flex; justify-content: flex-end; gap: 6px; font: var(--second); color: var(--words2); }
 .sees-does.asks { color: var(--ask-words); }
 .seen-shot, .seen-old { position: relative; display: block; overflow: hidden; transition: opacity var(--goes) var(--lands); }
-.seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-sheet); }
+.seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-row); }
+/* One thin line lies round every picture, over its dots: a black page ends somewhere too, and nothing stands beside the line. */
+:is(.seen-shot, .seen-old, .seen-pane, .read-tiny, .page-look)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shot-edge); pointer-events: none; }
 /* In a low pane what stands over it has room as well. */
 @container pane (max-height: 640px) { .sees:not(.sees-small) .work-head { width: 72%; } .seen-shot { width: 72%; padding-bottom: 45%; } }
 .sees-small .sees-does { flex: 0 1 auto; margin-left: 10px; }
