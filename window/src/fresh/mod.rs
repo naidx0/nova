@@ -440,6 +440,10 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
 #[cfg(test)]
 thread_local! { static MERGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+/// How often all sessions were counted for the room under the box.
+#[cfg(test)]
+thread_local! { static COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// What the list was made of, and what stands in it.
 #[derive(Default)]
 struct All {
@@ -612,6 +616,8 @@ fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: Thi
     let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
     let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
     let free = (page.y + page.h - first) / nova.larger() - FADES;
+    #[cfg(test)]
+    COUNTED.set(COUNTED.get() + 1);
     let (busy, d) = (going::sessions(nova), &nova.desk);
     let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
     let (now, columns) = going::many(nova, thing);

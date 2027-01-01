@@ -1,6 +1,6 @@
 //! The page of a new tab goes on below its first five, for whoever pressed "All sessions".
 
-use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Workspace, WorkspaceId};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Work, Workspace, WorkspaceId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton, ScrollBehavior};
 
 use crate::nova::box_id;
@@ -494,4 +494,44 @@ fn film_of_a_new_tab_that_scrolls() {
     push(&mut s, 14.0);
     push(&mut s, 34.0);
     push(&mut s, -60.0);
+}
+
+/// Two thousand sessions, forty of them at work, in the list at the left and under the box of a new tab.
+fn two_thousand() -> (Screen, Vec<Thing>) {
+    let mut s = begins();
+    let now = s.window.nova.desk.now();
+    let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
+    let all: Vec<_> = (0..2_000)
+        .map(|n| {
+            let made = now - n as i64 * 60_000;
+            let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
+            let group = Some("All of them".into());
+            let kind = Kind::Thread { pick: None };
+            Thing { rev: 1, mark, group, ..Thing::new(ThingId::new(), space.id, kind, name(n), made) }
+        })
+        .collect();
+    let rows = std::iter::once(Row::Workspace(space)).chain(all.iter().cloned().map(Row::Thing)).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 1, rows, anew: false }));
+    s.key(Key::Char('t'), CTRL);
+    super::going::pretends(&mut s.window.nova, vec![]);
+    s.over_nothing();
+    s.run(400.0);
+    if s.all(".list .session").len() < 5 {
+        s.press(".head.group");
+        s.run(900.0);
+    }
+    (s, all)
+}
+
+/// It counted them for each picture, also while one scrolled the list beside it: a third of all that the window did then.
+#[test]
+fn a_new_tab_counts_its_sessions_once_and_not_for_each_picture_of_the_list() {
+    let (mut s, _) = two_thousand();
+    assert!(s.all(".list .session").len() > 5 && !s.all(".pane.on .fresh .now-on .goes").is_empty());
+    let (list, from) = (s.one(".list"), super::COUNTED.get());
+    for _ in 0..30 {
+        s.wheel(".list", 90.0);
+    }
+    assert!(s.window.ui.node(list).scroll.y > 1_000.0, "the list went down");
+    assert_eq!(super::COUNTED.get() - from, 0, "thirty turns of the wheel over the list");
 }
