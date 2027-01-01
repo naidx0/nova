@@ -84,6 +84,16 @@ fn framed(how: &str, port: u16) -> String {
     };
     match how {
         "embed" => format!("<embed width=300 height=100 src={at}>"),
+        // Two that do not say which window is their own.
+        "embeds" => {
+            format!("<embed width=300 height=100 src=http://localhost:{port}/me><embed width=300 height=100 src={at}>")
+        }
+        "alike" => format!("<embed width=300 height=100 src={at}><embed width=300 height=100 src={at}>"),
+        "redirected" => {
+            format!(
+                "<embed width=300 height=100 src={at}><embed width=300 height=100 src=http://localhost:{port}/way?to=in-the-frame>"
+            )
+        }
         "object" => format!("<object width=300 height=100 type=text/html data={at}></object>"),
         "button" => format!("<div role=button aria-label='Show more' {ROOM}>{frame}</div>"),
         "open" | "closed" => part(how),
@@ -701,13 +711,14 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         // One finger-wide target as large as the page, and a picture that comes late.
         "/under-late" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
         "/under-renames" => page("<script>history.replaceState(0,'','/under-renames?'+Date.now())</script><body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
-        // It answers at once, and the next time after twelve seconds, with nothing to see.
+        // It answers at once, and the next time after twelve seconds, with nothing to see. Nobody may keep it: a Mac would bring
+        // it back out of what it kept, and ask no server.
         "/silent" => {
             static BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if BEFORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_secs(12));
             }
-            page("<body><script>fetch('/it-came')</script>")
+            ("Cache-Control: no-store\r\n".into(), page("<body><script>fetch('/it-came')</script>").1)
         }
         // What cannot be loaded again as it stands there.
         "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),

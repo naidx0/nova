@@ -151,11 +151,16 @@ impl Page {
         match method {
             "Page.getFrameTree" => {
                 let page = Rc::downgrade(self);
-                self.tool(0, "novaTool.tree()", move |found| {
-                    if let (Ok(tree), Some(page)) = (&found, page.upgrade()) {
+                self.tool(0, "novaTool.tree()", move |mut found| {
+                    if let (Ok(tree), Some(page)) = (&mut found, page.upgrade()) {
                         let mut owners = page.hand.owners.borrow_mut();
                         owners.clear();
                         note_owners(&tree["frameTree"], &mut owners);
+                        // Each document says that it is there, also one in a part that the site closed.
+                        let own = tree["frameTree"]["frame"]["id"].as_str().unwrap_or_default();
+                        let knows = |doc: &i64| doc.to_string() == own || owners.contains_key(&doc.to_string());
+                        let unseen = !page.hand.docs.borrow().keys().all(knows);
+                        tree["unseen"] = json!(unseen);
                     }
                     done(found);
                 });
