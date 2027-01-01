@@ -73,6 +73,8 @@ mod left;
 #[cfg(windows)]
 mod letters;
 #[cfg(test)]
+mod light_tests;
+#[cfg(test)]
 mod looks_tests;
 mod lost;
 #[cfg(test)]

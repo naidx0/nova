@@ -1,0 +1,403 @@
+//! What one picture is made of, for what a person does most: how long the window works for it, for how many elements the styles
+//! are asked, how many boxes are laid out and how many get a place, and whose they are. The counts are the same on each
+//! computer, the time is not: `cargo nextest run --run-ignored only -E 'test(light_tests::)' --no-capture`. Above all that
+//! only what comes into sight or changed is built, and that nothing is done for a picture in which nothing of it is new.
+#![allow(clippy::unwrap_used, clippy::print_stdout)]
+
+use std::collections::HashMap;
+
+use nova_model::{
+    Body, Call, CallState, Down, Ended, Item, ItemId, Kind, Mark, Row, Said, Sent, Thing, ThingId, Tool, Who, Why,
+    Work, Workspace, WorkspaceId,
+};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, ScrollBehavior, ScrollPhase};
+
+use crate::tests::{Screen, asked};
+
+/// What the pictures of one load were.
+#[derive(Default)]
+struct Pictures {
+    works: Vec<f64>,
+    lays: Vec<f64>,
+    draws: Vec<f64>,
+    styles: Vec<f64>,
+    boxes: Vec<f64>,
+    places: Vec<f64>,
+    whose: [HashMap<String, usize>; 3],
+}
+
+fn middle(all: &[f64]) -> f64 {
+    let mut all = all.to_vec();
+    all.sort_by(f64::total_cmp);
+    all.get(all.len() / 2).copied().unwrap_or_default()
+}
+
+/// The element by its first class, in the next thing above it that has one.
+fn named(s: &Screen, node: NodeId) -> String {
+    let ui = &s.window.ui;
+    let class = |at: NodeId| ui.node(at).classes.first().map(|it| it.text().to_string());
+    let (mut above, mut said) = (ui.node(node).parent, class(node).unwrap_or_else(|| "?".into()));
+    while let Some(at) = above {
+        if let Some(it) = class(at) {
+            said = format!("{it}>{said}");
+            break;
+        }
+        above = ui.node(at).parent;
+    }
+    said
+}
+
+impl Pictures {
+    fn takes(&mut self, s: &mut Screen, does: impl FnOnce(&mut Screen)) {
+        s.window.ui.set_work_trace(true);
+        s.window.ui.take_work_trace();
+        let it = s.moment_of(does);
+        let trace = s.window.ui.take_work_trace().unwrap_or_default();
+        s.window.ui.set_work_trace(false);
+        self.works.push(it.works);
+        self.lays.push(it.lays);
+        self.draws.push(it.draws);
+        self.boxes.push(it.laid as f64);
+        for (to, all) in [&mut self.styles, &mut self.places].into_iter().zip([&trace.restyled, &trace.emitted]) {
+            to.push(all.len() as f64);
+        }
+        for (to, all) in self.whose.iter_mut().zip([&trace.restyled, &trace.laid_out, &trace.emitted]) {
+            for &node in all {
+                if s.window.ui.contains(node) {
+                    *to.entry(named(s, node)).or_default() += 1;
+                }
+            }
+        }
+    }
+
+    fn says(&self, what: &str) {
+        let n = self.works.len();
+        println!(
+            "LIGHT {what}: works {:.2} (styles and places {:.2}), draws {:.2}, styles {:.0}, boxes {:.0}, places {:.0}, of {n}",
+            middle(&self.works),
+            middle(&self.lays),
+            middle(&self.draws),
+            middle(&self.styles),
+            middle(&self.boxes),
+            middle(&self.places),
+        );
+        for (what, whose) in ["styles", "boxes", "places"].iter().zip(&self.whose) {
+            let mut all: Vec<_> = whose.iter().collect();
+            all.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            let all: Vec<_> =
+                all.iter().take(14).map(|(name, many)| format!("{name} {:.1}", **many as f64 / n as f64)).collect();
+            println!("   {what}: {}", all.join(", "));
+        }
+    }
+}
+
+/// So many sessions in the list at the left, every fiftieth of them at work, and a new tab beside it.
+fn sessions(many: usize) -> Screen {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.until("agents", |s| s.all(".agents-come").is_empty());
+    let now = s.window.nova.desk.now();
+    let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
+    let all = (0..many).map(|n| {
+        let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
+        let (kind, group) = (Kind::Thread { pick: None }, Some("All of them".into()));
+        let made = now - n as i64 * 60_000;
+        Row::Thing(Thing {
+            rev: 1,
+            mark,
+            group,
+            line: format!("Step {n} of the receipt"),
+            ..Thing::new(ThingId::new(), space.id, kind, format!("Receipt {n}"), made)
+        })
+    });
+    let rows = std::iter::once(Row::Workspace(space.clone())).chain(all).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 1, rows, anew: false }));
+    s.key(Key::Char('t'), Modifiers { primary: true, ..Modifiers::default() });
+    s.over_nothing();
+    s.run(400.0);
+    if many > 0 && s.all(".list .session").len() < 5 {
+        s.press(".head.group");
+        s.press(".pane.on textarea");
+        s.over_nothing();
+    }
+    // Some seconds after its start a window looks once how far the set up is, and draws for that.
+    s.run(4_000.0);
+    s
+}
+
+fn letter(s: &mut Screen, n: usize) {
+    let letter = ["a", "b", " ", "c", "e"][n % 5];
+    s.does(InputEvent::Text(letter.into()));
+}
+
+fn mine(text: String) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text,
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
+}
+
+/// What an agent did in one turn: what was asked, two steps and an answer.
+fn turn(n: usize) -> [Body; 5] {
+    let step = |tool, target: String| {
+        let (state, took) = (CallState::Done, Some(1_200));
+        Body::Call(Call { tool, target, state, took, ..Call::default() })
+    };
+    let answer = format!(
+        "Part **{n}** rounds once, in `total.ts`.\n\n- The till rounds first\n- The receipt takes its number\n\nThat is all of it."
+    );
+    [
+        mine(format!("What does part {n} of the receipt say?")),
+        step(Tool::Read, format!("src/part-{n}.ts")),
+        step(Tool::Run, format!("npm test -- part-{n}")),
+        Body::Words { text: answer, done: true },
+        Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+    ]
+}
+
+/// A talk in which so many turns are over, and one whose agent works and writes.
+struct Talk {
+    s: Screen,
+    thing: ThingId,
+    item: ItemId,
+    at: u64,
+}
+
+impl Talk {
+    fn of(turns: usize) -> Self {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.say("say Hello.");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.by_itself();
+        let head = "Here it is.\n\n";
+        let mut bodies: Vec<Body> = (0..turns).flat_map(turn).collect();
+        bodies.push(mine("And all of it once more?".into()));
+        bodies.push(Body::Words { text: head.into(), done: false });
+        let mut item = ItemId::new();
+        let items = bodies.into_iter().zip(1..).map(|(body, n)| {
+            let id = ItemId::new();
+            item = id;
+            Item { id, thing, n, rev: 50, at: n as i64 * 1_000, run: None, stands: None, body }
+        });
+        let down = Down::Items { thing, rev: 50, items: items.collect(), older: Some(false), anew: true };
+        s.window.nova.hear(nova_desk::HERE, vec![down]);
+        s.run(2_000.0);
+        Self { s, thing, item, at: head.len() as u64 }
+    }
+
+    /// The agent writes on, as often as it does: in each twelfth picture.
+    fn writes(&mut self, n: usize) -> Vec<Down> {
+        if n % 12 != 0 {
+            return vec![];
+        }
+        let text = format!("- **Line {n}** of `an answer`, long enough to break in its middle in a narrow window.\n");
+        let (at, thing, item) = (self.at, self.thing, self.item);
+        self.at += text.len() as u64;
+        vec![Down::Grow { thing, item, at, text }]
+    }
+}
+
+/// A letter in the box of a new tab.
+fn letters(many: usize) {
+    let (mut s, mut all) = (sessions(many), Pictures::default());
+    (0..40).for_each(|n| all.takes(&mut s, |s| letter(s, n)));
+    all.says(&format!("a letter in a new tab beside {many} sessions"));
+}
+
+#[test]
+#[ignore = "a measure"]
+fn a_letter_beside_no_session() {
+    letters(0);
+}
+
+#[test]
+#[ignore = "a measure"]
+fn a_letter_beside_two_thousand_sessions() {
+    letters(2_000);
+}
+
+/// A turn of the wheel over the list, beside a new tab.
+fn wheel(what: &str, does: impl Fn(&mut Screen, NodeId, usize)) {
+    let (mut s, mut all) = (sessions(2_000), Pictures::default());
+    let list = s.one(".list");
+    (0..60).for_each(|n| all.takes(&mut s, |s| does(s, list, n)));
+    all.says(what);
+}
+
+#[test]
+#[ignore = "a measure"]
+fn the_list_of_two_thousand() {
+    wheel("the list of 2000 scrolled beside a new tab", |s, list, n| {
+        s.window.ui.scroll_to(list, 0.0, 400.0 + n as f32 * 90.0, ScrollBehavior::Instant);
+    });
+}
+
+/// The same as a person does it: the pointer lies in the list.
+#[test]
+#[ignore = "a measure"]
+fn the_list_of_two_thousand_under_the_pointer() {
+    wheel("the list of 2000 under the wheel beside a new tab", |s, list, _| turns(s, list, 90.0));
+}
+
+/// The wheel where the pointer lies, and no picture yet.
+fn turns(s: &mut Screen, list: NodeId, dy: f32) {
+    let (x, y) = s.middle(list);
+    let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
+}
+
+fn letters_in_a_talk(turns: usize) {
+    let (mut it, mut all) = (Talk::of(turns), Pictures::default());
+    (0..40).for_each(|n| all.takes(&mut it.s, |s| letter(s, n)));
+    all.says(&format!("a letter in a talk of {turns} turns"));
+}
+
+#[test]
+#[ignore = "a measure"]
+fn a_letter_in_a_short_talk() {
+    letters_in_a_talk(1);
+}
+
+#[test]
+#[ignore = "a measure"]
+fn a_letter_in_a_long_talk() {
+    letters_in_a_talk(60);
+}
+
+fn words_in_a_talk(turns: usize) {
+    let (mut it, mut all) = (Talk::of(turns), Pictures::default());
+    for n in 0..240 {
+        let said = it.writes(n);
+        all.takes(&mut it.s, |s| {
+            if !said.is_empty() {
+                s.window.nova.hear(nova_desk::HERE, said);
+                s.pictures.invalidate();
+            }
+        });
+    }
+    all.says(&format!("words that stream in a talk of {turns} turns"));
+}
+
+#[test]
+#[ignore = "a measure"]
+fn words_that_stream_in_a_short_talk() {
+    words_in_a_talk(1);
+}
+
+#[test]
+#[ignore = "a measure"]
+fn words_that_stream_in_a_long_talk() {
+    words_in_a_talk(60);
+}
+
+#[test]
+#[ignore = "a measure"]
+fn a_long_talk_under_the_wheel() {
+    let (mut it, mut all) = (Talk::of(60), Pictures::default());
+    let talk = it.s.one(".talk-scroll");
+    (0..60).for_each(|_| all.takes(&mut it.s, |s| turns(s, talk, -90.0)));
+    all.says("a talk of 60 turns under the wheel");
+}
+
+#[test]
+#[ignore = "a measure"]
+fn an_agent_at_work_in_a_long_talk() {
+    let (mut it, mut all) = (Talk::of(60), Pictures::default());
+    (0..120).for_each(|_| all.takes(&mut it.s, |_| ()));
+    all.says("a talk of 60 turns whose agent works");
+}
+
+/// It built every row in sight anew, with all that stands in it, and with two lines there are half as many again in sight.
+#[test]
+fn a_turn_of_the_wheel_builds_only_the_rows_that_come_into_sight() {
+    let mut s = sessions(2_000);
+    let list = s.one(".list");
+    s.wheel(".list", 900.0);
+    s.run(400.0);
+    let (from, y) = (crate::left::BUILT.get(), s.window.ui.node(list).scroll.y);
+    (0..30).for_each(|_| s.wheel(".list", 90.0));
+    let went = s.window.ui.node(list).scroll.y - y;
+    let (built, came) = (crate::left::BUILT.get() - from, (went / 38.0).ceil() as usize);
+    assert!(went > 2_600.0, "the list went down by {went}");
+    assert!(built <= came + 2, "{built} rows were built, and {came} came into sight");
+}
+
+/// The pointer came over the list, and for two seconds the window drew one picture after the other in which nothing was new.
+#[test]
+fn the_pointer_in_the_list_asks_for_no_more_pictures_than_elsewhere() {
+    let mut s = sessions(60);
+    // Nova's face blinks and looks about for half a minute after something happened.
+    asked(&mut s, 35_000.0);
+    let mut comes = |what: &str| {
+        let it = s.one(what);
+        s.over(it);
+        // What is under it lights up.
+        s.run(500.0);
+        asked(&mut s, 1_000.0)
+    };
+    let (elsewhere, list) = (comes(".pane.on .box"), comes(".list"));
+    assert!(list <= elsewhere + 3, "{list} pictures in a second over the list, and {elsewhere} over the box");
+}
+
+/// A new tab has no row in the list, and all of the list was drawn for each letter that one typed there.
+#[test]
+fn a_letter_in_a_new_tab_draws_nothing_of_the_list() {
+    let mut s = sessions(60);
+    letter(&mut s, 0);
+    s.run(100.0);
+    let from = (crate::left::DRAWS.get(), crate::left::BUILT.get());
+    for n in 1..8 {
+        letter(&mut s, n);
+        s.frame();
+    }
+    assert_eq!(s.typed(".pane.on textarea").len(), 8);
+    assert_eq!((crate::left::DRAWS.get() - from.0, crate::left::BUILT.get() - from.1), (0, 0));
+}
+
+/// To find what a letter can mean goes through all sessions and all pages that one knows. Once it is handed on, and once it is
+/// drawn. It was done in each picture too, as long as there were words in the box.
+#[test]
+fn what_a_letter_can_mean_is_looked_for_twice_and_not_in_every_picture() {
+    let mut s = sessions(60);
+    letter(&mut s, 0);
+    s.run(100.0);
+    let from = crate::fresh::FOUND.get();
+    for n in 1..8 {
+        letter(&mut s, n);
+        s.frame();
+    }
+    assert!(crate::fresh::FOUND.get() - from <= 2 * 7, "{} times for seven letters", crate::fresh::FOUND.get() - from);
+    let from = crate::fresh::FOUND.get();
+    s.run(500.0);
+    assert_eq!(crate::fresh::FOUND.get() - from, 0, "and nobody typed any more");
+}
+
+/// The window asked all of them in every picture what they have to tell. It asks those that have something.
+#[test]
+fn a_picture_goes_through_no_session_that_has_nothing_new() {
+    let mut s = sessions(2_000);
+    let list = s.one(".list");
+    // The middle of them: now and then something is new, and then the list is made anew.
+    let gone = |s: &mut Screen, does: &dyn Fn(&mut Screen)| {
+        let mut all: Vec<_> = (0..21)
+            .map(|_| {
+                let from = s.window.nova.desk.rows_seen();
+                does(s);
+                s.frame();
+                s.window.nova.desk.rows_seen() - from
+            })
+            .collect();
+        all.sort_unstable();
+        all[10]
+    };
+    let (rests, wheel) = (gone(&mut s, &|_| ()), gone(&mut s, &|s| turns(s, list, 90.0)));
+    assert!(rests < 50 && wheel < 50, "{rests} sessions for a picture, {wheel} for a turn of the wheel");
+}
