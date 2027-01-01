@@ -1,0 +1,10 @@
+# The same turn in 0.0.10 and in 0.0.14
+
+Made with `talk::film_tests::film_of_chapters` in both (620 by 860, look "black", two dots to a point). For number 182, issue 755, part 5. Only for builders: the model in the pictures is a stand-in.
+
+- `a.png`, `b.png`, `c.png`: the same seconds of both, 0.0.10 above, 0.0.14 below.
+- `0.0.10/`, `0.0.14/`: the film, and one line of JSON for each of its pictures: when, what came from the engine, which lines stood where.
+- `python3 reads.py 0.0.10/chapters-black.jsonl 0.0.14/chapters-black.jsonl`: how many words are in sight and how many come new, second by second, and which lines are gone within a second.
+- `python3 moves.py <film.jsonl> [from ms] [to ms]`: what moves from picture to picture.
+
+A film of your own: from the folder `window`, `NOVA_PICTURES=<folder> CARGO_MANIFEST_DIR=$PWD <program> --exact talk::film_tests::film_of_chapters --include-ignored --nocapture`.
