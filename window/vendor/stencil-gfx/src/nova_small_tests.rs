@@ -14,7 +14,7 @@ use stencil_math::{Affine2, Mat4};
 use crate::{
 	BlendMode, Dash, FillRule, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, Gradient,
 	GradientGeometry, Image, Layer, LineCap, LineJoin, Mask, Paint, PaintDesc, Path, PathBuilder,
-	Radii, Rect, Renderer, Scene, Sense, SenseSink, Shape, ShapeSet, Stop, StrokeStyle, Vec2,
+	Radii, Rect, Renderer, Scene, Sense, SenseSink, Shadow, Shape, ShapeSet, Stop, StrokeStyle, Vec2,
 	register_paint, renderer::Pipe,
 };
 
@@ -189,6 +189,28 @@ fn scenes(ground: Rgba8) -> Vec<(&'static str, Scene)> {
 			scene.stroke(&points, [1.0, 1.5, 6.0][n % 3], &paint, dash, n < 3);
 		}
 	});
+	it("shadows", &|scene| {
+		for n in 0..6 {
+			let (soft, inset) = ([0.0, 9.0, 28.0][n % 3], n > 2);
+			let at = Rect::new(24.3 + 92.0 * (n % 3) as f32, 20.6 + 110.0 * (n / 3) as f32, 61.4, 72.7);
+			let shadow = Shadow {
+				offset: Vec2::new(0.0, soft * 0.3),
+				blur: soft,
+				spread: 1.0,
+				color: color(0x101014, 0.7),
+				inset,
+			};
+			scene.fill(at, Radii::all(8.5), &Paint::Solid(color(0x3b82f6, 0.3)));
+			// One of each kind is cut by a round window.
+			if n == 1 {
+				scene.push_clip(Rect::new(90.0, 10.0, 90.0, 90.0), Radii::all(12.0));
+			}
+			scene.shadow(at, Radii::all(8.5), &shadow);
+			if n == 1 {
+				scene.pop_clip();
+			}
+		}
+	});
 	it("boxes in shapes", &|scene| {
 		let at = Rect::new(20.3, 14.8, 240.0, 180.0);
 		let mut layer = Layer::new(at);
@@ -317,6 +339,12 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 	assert!(never.is_empty(), "nothing here draws with {never:?}");
 	assert!(small.iter().any(|it| matches!(it, Pipe::PaintedFill(Some(_)))));
 	assert!(!whole.iter().any(is), "a small one stood beside itself");
+	// One for all shadows. A window has a soft one from its first picture on, and
+	// that program draws the others too.
+	let shadows = [Pipe::ShadowSharp, Pipe::ShadowSimple];
+	assert!(shadows.iter().all(|it| whole.contains(it)));
+	let more: Vec<_> = shadows.iter().filter(|it| small.contains(it)).collect();
+	assert!(more.is_empty() && small.contains(&Pipe::Shadow), "{more:?} as well");
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 	println!("{most} of 255 at most");
 }
