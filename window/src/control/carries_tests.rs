@@ -319,6 +319,27 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     a.run(16.0);
 }
 
+/// A skill came over with a press and was changed over there since. Whoever comes by sees that the two are not the same any
+/// more, before any press, and this computer still has its own.
+#[test]
+fn what_both_have_and_have_differently_is_said_before_the_press() {
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Studio", &book, |data| cookbook::put(data, "stock", "Count what is left."));
+    let (mut b, _) = joined(&mut a, &book);
+    no(&mut b);
+    goes_away(&mut b);
+    visits(&mut b, "From Studio: stock");
+    b.press("#over-0");
+    b.until("the stock", |s| has(s, "stock") && line(s).0.contains("came over"));
+    goes_away(&mut b);
+
+    cookbook::put(&a.window.nova.data, "stock", "Count it twice.");
+    visits(&mut b, "1 different on Studio");
+    let here = std::fs::read_to_string(b.window.nova.data.join(".agents/skills/stock/SKILL.md")).unwrap();
+    assert!(here.contains("Count what is left."), "nothing of it changed by looking");
+    a.run(16.0);
+}
+
 /// Whoever presses and goes on with something else reads what came of it when they come back, and after that no more.
 #[test]
 fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {
